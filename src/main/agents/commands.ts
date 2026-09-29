@@ -1,0 +1,74 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { Account, SlashCommand } from '../../shared/types'
+import { codexHome } from './models'
+
+// The app's own commands work on every agent.
+const APP: SlashCommand[] = [
+  { name: 'compact', description: 'Condense the conversation to free up context', argumentHint: '' },
+  { name: 'plan', description: 'Toggle plan mode: the agent plans and makes no edits', argumentHint: '' },
+]
+// Codex exec has no /status; the app reads Codex's usage log instead (chats.ts).
+const CODEX_STATUS: SlashCommand = { name: 'status', description: 'Your 5h and weekly Codex usage', argumentHint: '' }
+// Claude built-ins whose state the app owns (model picker, chat list); running them in the session would desync the pane.
+const HIDDEN = new Set(['compact', 'plan', 'model', 'effort', 'clear'])
+
+/** Claude reports its own list (built-ins it runs headless, project/user commands, skills) for this folder. */
+async function claudeCommands(a: Account, cwd: string): Promise<SlashCommand[]> {
+  const q = query({
+    prompt: (async function* (): AsyncGenerator<SDKUserMessage> {})(), // no turn, just the session's metadata
+    options: {
+      cwd,
+      settingSources: ['user', 'project', 'local'],
+      env: { ...(process.env as Record<string, string>), ...(a.configDir ? { CLAUDE_CONFIG_DIR: a.configDir } : {}) },
+    },
+  })
+  try {
+    // Claude Code's own commands first, then the user's commands and skills.
+    return (await q.supportedCommands())
+      .filter((c) => !c.name.startsWith('__') && !HIDDEN.has(c.name))
+      .sort((x, y) => Number(!!y.builtin) - Number(!!x.builtin))
+      .map(({ name, description, argumentHint }) => ({ name, description, argumentHint }))
+  } finally {
+    q.close()
+  }
+}
+
+/** Codex custom prompts: $CODEX_HOME/prompts/<name>.md, invoked as /prompts:<name>. */
+function codexPrompts(a: Account): (SlashCommand & { body: string })[] {
+  const dir = join(codexHome(a), 'prompts')
+  let files: string[] = []
+  try {
+    files = readdirSync(dir).filter((f) => f.endsWith('.md'))
+  } catch {}
+  return files.map((f) => {
+    const raw = readFileSync(join(dir, f), 'utf8')
+    const fm = raw.match(/^---\n([\s\S]*?)\n---\n?/)
+    const field = (k: string) => fm?.[1].match(new RegExp(`^${k}:\\s*(.*)$`, 'm'))?.[1].replace(/^["']|["']$/g, '') ?? ''
+    return { name: `prompts:${f.slice(0, -3)}`, description: field('description'), argumentHint: field('argument-hint'), body: fm ? raw.slice(fm[0].length) : raw }
+  })
+}
+
+// ponytail: listing Claude's commands spawns the CLI, so a folder's list is reused for a minute.
+const cache = new Map<string, { at: number; p: Promise<SlashCommand[]> }>()
+export function commandsFor(a: Account, cwd: string): Promise<SlashCommand[]> {
+  if (a.provider === 'codex') return Promise.resolve([...APP, CODEX_STATUS, ...codexPrompts(a).map(({ body, ...c }) => c)])
+  const key = `${a.id}:${cwd}`
+  const hit = cache.get(key)
+  if (hit && Date.now() - hit.at < 60_000) return hit.p
+  const p = claudeCommands(a, cwd)
+    .then((cs) => [...APP, ...cs])
+    .catch(() => APP)
+  cache.set(key, { at: Date.now(), p })
+  return p
+}
+
+/** `/prompts:name args` → the prompt text with $ARGUMENTS and $1..$9 filled in; null when no such prompt. */
+export function expandCodexPrompt(a: Account, text: string): string | null {
+  const [, name, rest = ''] = text.trim().match(/^\/(\S+)\s*([\s\S]*)$/) ?? []
+  const p = codexPrompts(a).find((c) => c.name === name)
+  if (!p) return null
+  const args = rest.split(/\s+/).filter(Boolean)
+  return p.body.replace(/\$ARGUMENTS/g, rest).replace(/\$([1-9])/g, (_, n) => args[+n - 1] ?? '')
+}

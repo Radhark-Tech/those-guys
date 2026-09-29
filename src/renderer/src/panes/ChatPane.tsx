@@ -1,0 +1,406 @@
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useApp, get, acct, acctColor, acctIcon, acctName, modelLabel, rememberModel } from '../state/store'
+import { enqueue, send, setChatModel, unqueue } from '../state/actions'
+import { call } from '../api'
+import { popAt, menuAt } from '../ui'
+import { ModelPicker } from './ModelPicker'
+import { AgentPet } from './AgentMark'
+import type { LogEntry, PlanReply, Question, SlashCommand } from '../../../shared/types'
+
+const FALLBACK = ['Review my uncommitted changes before I push', 'Explain how this repo is organized', 'Find and fix the failing tests']
+
+type Stage = 'build' | 'plan' | 'review'
+const STAGES: [Stage, string, string][] = [
+  ['build', 'Build', 'Make the changes (⇧Tab)'],
+  ['plan', 'Plan', 'Plan only, no edits (⇧Tab)'],
+  ['review', 'Review', 'Review the code, no edits (⇧Tab)'],
+]
+const PROMPT: Record<Stage, string> = { build: 'Build amazing things', plan: 'What should we plan?', review: 'What should we review?' }
+
+/** Build, Plan or Review; how Build edits (ask or auto-approve) lives in the model picker. */
+function ModeSwitch({ stage, onPick }: { stage: Stage; onPick: (s: Stage) => void }) {
+  return (
+    <div className="modes" role="radiogroup" aria-label="Mode" data-stage={stage}>
+      <span className="pill" />
+      {STAGES.map(([s, label, title]) => <button key={s} role="radio" aria-checked={stage === s} title={title} onClick={() => onPick(s)}>{label}</button>)}
+    </div>
+  )
+}
+
+/** `code` spans inside agent text, nothing fancier: the transcript is a terminal. */
+const inline = (text: string): ReactNode[] =>
+  text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g).map((p, i) =>
+    p.startsWith('`') && p.endsWith('`') ? <code key={i}>{p.slice(1, -1)}</code> : p.startsWith('**') && p.endsWith('**') ? <b key={i}>{p.slice(2, -2)}</b> : p)
+
+/** A plan's markdown, terminal-style: headings bold, bullets and `code`/**bold** inline. */
+const md = (text: string): ReactNode[] =>
+  text.split('\n').map((l, i) => {
+    const h = /^(#{1,6})\s+(.*)$/.exec(l)
+    return <div key={i} className={h ? `h h${h[1].length}` : undefined}>{h ? inline(h[2]) : l.trim() ? inline(l) : '\u00a0'}</div>
+  })
+
+function Transcript({ chatId, projectId, entries, busy, accountId, onSuggest }: { chatId: string; projectId: string; entries: LogEntry[]; busy: boolean; accountId: string; onSuggest: (s: string) => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const first = entries.findIndex((e) => e.t !== 'switch') // model switches alone don't count as a conversation
+  // follow-ups to the project's latest reply; null while the agent is still thinking of them
+  const [sugs, setSugs] = useState<string[] | null>(null)
+  useEffect(() => {
+    if (first >= 0) return
+    let live = true
+    call('chats:suggest', projectId).then((q) => live && setSugs(q.length ? q : FALLBACK), () => live && setSugs(FALLBACK))
+    return () => { live = false }
+  }, [projectId, first < 0])
+  const stick = useRef(true)
+  useLayoutEffect(() => {
+    if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight
+  }, [entries.length, busy])
+
+  const results = new Map<string, Extract<LogEntry, { t: 'tool_result' }>>()
+  const answered = new Map<string, string>()
+  const replies = new Map<string, Record<string, string> | null>()
+  const plans = new Map<string, PlanReply>()
+  for (const e of entries) {
+    if (e.t === 'tool_result') results.set(e.id, e)
+    if (e.t === 'permission_done') answered.set(e.reqId, e.decision)
+    if (e.t === 'question_done') replies.set(e.reqId, e.answers)
+    if (e.t === 'plan_done') plans.set(e.reqId, e.reply)
+  }
+
+  const out: ReactNode[] = []
+  let ac = '' // lines take the color of the model whose turn they belong to
+  entries.forEach((e, i) => {
+    const k = i
+    if (e.t === 'turn_start') ac = `var(${acctColor(e.accountId)})`
+    const at = ac ? { ['--ac' as any]: ac } : undefined
+    switch (e.t) {
+      case 'user':
+        out.push(<div key={k} className="u">{e.images && <Thumbs names={e.images} />}{e.text}</div>)
+        break
+      case 'turn_start':
+        out.push(<div key={k} className="hd" style={{ ['--ac' as any]: `var(${acctColor(e.accountId)})` }}>● {modelLabel({ accountId: e.accountId, model: e.model, effort: '' })} <span>{acctName(e.accountId)}</span></div>)
+        break
+      case 'text':
+        out.push(<div key={k} style={at}><span className="bl">●</span> {inline(e.text)}</div>)
+        break
+      case 'tool_start': {
+        if (e.name === 'AskUserQuestion' || e.name === 'ExitPlanMode') break // shown as the question / plan itself
+        const r = results.get(e.id)
+        out.push(
+          <div key={k} style={at}>
+            <span className="bl">●</span> {e.name}({e.summary})
+            {r && <>{'\n  '}<span className="res">⎿  <span className={r.ok ? '' : 'er'}>{r.summary || (r.ok ? 'done' : 'failed')}</span></span></>}
+          </div>
+        )
+        break
+      }
+      case 'permission':
+        // an allowed call already shows as its tool line; only a refusal needs its own line
+        if (answered.get(e.reqId) === 'deny') out.push(<div key={k} className="res">  ⎿  <span className="er">Denied</span> {e.tool}({e.summary})</div>)
+        else if (!answered.has(e.reqId))
+          out.push(<Permission key={k} reqId={e.reqId} tool={e.tool} summary={e.summary} />)
+        break
+      case 'question': {
+        if (!replies.has(e.reqId)) { out.push(<Questions key={k} reqId={e.reqId} questions={e.questions} />); break }
+        const a = replies.get(e.reqId)
+        out.push(
+          <div key={k} style={at}>
+            {e.questions.map((q, j) => (
+              <Fragment key={j}>{j > 0 && '\n'}<span className="bl">●</span> {q.question}{'\n  '}<span className="res">⎿  {a ? <b>{a[q.question] || '—'}</b> : <span className="er">Dismissed</span>}</span></Fragment>
+            ))}
+          </div>
+        )
+        break
+      }
+      case 'plan': {
+        const r = plans.get(e.reqId)
+        out.push(
+          <div key={k} className="plan">
+            <div className="pt">◈ Plan</div>
+            <div className="pb">{md(e.plan)}</div>
+            {r ? <div className="res">⎿  {'mode' in r ? <>Approved · <b>{r.mode === 'acceptEdits' ? 'auto-approve edits' : 'ask before edits'}</b>{r.model && <> · implemented by <b>{modelLabel(r.model)}</b> · {acctName(r.model.accountId)}</>}</> : <>Kept planning{r.feedback && <>: <b>{r.feedback}</b></>}</>}</div>
+               : <PlanChoice reqId={e.reqId} chatId={chatId} />}
+          </div>
+        )
+        break
+      }
+      case 'notice':
+        out.push(<div key={k} className="res">{e.text}</div>)
+        break
+      case 'error':
+        out.push(<div key={k} className="er">✗ {e.text}</div>)
+        break
+      case 'turn_end':
+        out.push(<Fragment key={k} />)
+        break
+    }
+  })
+
+  return (
+    <div className="tui" ref={ref} onScroll={(ev) => { const t = ev.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40 }}>
+      {first < 0 && (
+        <div className="empty">
+          <span className="pet" style={{ color: `var(${acctColor(accountId)})` }}><AgentPet provider={acct(accountId)?.account.provider} /></span>
+          {sugs?.map((s) => <button key={s} className="sug" onClick={() => onSuggest(s)}>{s}</button>)}
+        </div>
+      )}
+      {out}
+      {busy && <div className="spin"><i>✻</i> Working… (esc to interrupt · tab to queue)</div>}
+    </div>
+  )
+}
+
+/** ↑/↓ walk the options; Enter/Space press the focused one (native button behavior). */
+function arrows(e: KeyboardEvent<HTMLElement>) {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+  e.preventDefault()
+  const opts = [...e.currentTarget.querySelectorAll<HTMLElement>('.opt')]
+  const i = opts.indexOf(document.activeElement as HTMLElement)
+  opts[(i + (e.key === 'ArrowDown' ? 1 : opts.length - 1)) % opts.length]?.focus()
+}
+
+/** Claude's AskUserQuestion, one question at a time; typing your own answer is always an option. */
+function Questions({ reqId, questions }: { reqId: string; questions: Question[] }) {
+  const [step, setStep] = useState(0)
+  const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [picked, setPicked] = useState<string[]>([])
+  const [other, setOther] = useState('')
+  const box = useRef<HTMLDivElement>(null)
+  const q = questions[step]
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>('.opt')?.focus()
+  }, [step])
+
+  const go = (i: number) => {
+    setStep((i + questions.length) % questions.length)
+    setPicked([])
+    setOther('')
+  }
+  // Answering moves to the next open question; the last one answered sends them all.
+  const answer = (a: string) => {
+    if (!a.trim()) return
+    const next = { ...answers, [q.question]: a.trim() }
+    const todo = questions.findIndex((x, i) => i > step && !next[x.question])
+    const open = todo >= 0 ? todo : questions.findIndex((x) => !next[x.question])
+    setAnswers(next)
+    if (open < 0) call('chats:answer', reqId, next)
+    else go(open)
+  }
+  const toggle = (l: string) => setPicked((p) => (p.includes(l) ? p.filter((x) => x !== l) : [...p, l]))
+
+  return (
+    <div className="box ask" ref={box} onKeyDown={(e) => {
+      arrows(e)
+      if (e.key === 'Escape') call('chats:answer', reqId)
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && questions.length > 1 && (e.target as HTMLElement).tagName === 'BUTTON') go(step + (e.key === 'ArrowRight' ? 1 : -1))
+      const n = Number(e.key)
+      if (e.target === e.currentTarget || (e.target as HTMLElement).tagName === 'BUTTON') {
+        if (n >= 1 && n <= q.options.length) q.multiSelect ? toggle(q.options[n - 1].label) : answer(q.options[n - 1].label)
+      }
+    }}>
+      {questions.length > 1 && (
+        <div className="qtabs" role="tablist">
+          {questions.map((x, i) => (
+            <button key={x.question} role="tab" aria-selected={i === step} className={answers[x.question] ? 'ok' : ''} title={answers[x.question] ?? x.question} onClick={() => go(i)}>
+              {answers[x.question] ? '✓' : '○'} {x.header}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="q">{questions.length === 1 && <><span className="chip">{q.header}</span>{'\n'}</>}{q.question}</div>
+      {q.options.map((o, i) => (
+        <button key={o.label} className="opt" aria-pressed={q.multiSelect ? picked.includes(o.label) : undefined}
+          onClick={() => (q.multiSelect ? toggle(o.label) : answer(o.label))}>
+          {i + 1}. {q.multiSelect && (picked.includes(o.label) ? '[x] ' : '[ ] ')}{o.label}
+          {o.description && <small>{o.description}</small>}
+        </button>
+      ))}
+      <label className="orow">
+        <input className="opt other" placeholder={`${q.options.length + 1}. Something else…`} value={other} aria-label="Your own answer"
+          onChange={(e) => setOther(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && answer(other)} />
+      </label>
+      {q.multiSelect && <button className="opt" onClick={() => answer(picked.join(', '))} disabled={!picked.length}>Submit</button>}
+      <div className="hint">↑↓ to move{questions.length > 1 && ' · ←→ questions'} · enter to {q.multiSelect ? 'toggle' : 'choose'} · esc to dismiss</div>
+    </div>
+  )
+}
+
+/** Implement (auto-approve or ask) or keep planning with feedback; the choice moves the chat to Build. */
+function PlanChoice({ reqId, chatId }: { reqId: string; chatId: string }) {
+  const [feedback, setFeedback] = useState('')
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>('.opt')?.focus()
+  }, [])
+  const reply = (r: PlanReply) => call('chats:plan', reqId, r)
+  const cur = useApp((s) => s.chats[chatId]?.meta.model)
+  // every model but this one, grouped by account; the effort carries over where the model has it
+  const handOff = (el: Element) => menuAt(el, get().accounts.flatMap(({ account: a, models }) => [
+    { heading: acctName(a.id) },
+    ...models.filter((m) => !(a.id === cur?.accountId && m.id === cur?.model)).map((m) => ({
+      icon: acctIcon(a.id),
+      label: m.label,
+      onClick: () => reply({ mode: 'acceptEdits', model: { accountId: a.id, model: m.id, effort: cur && m.efforts.includes(cur.effort) ? cur.effort : m.efforts.includes('high') ? 'high' : m.efforts.at(-1) ?? 'medium' } }),
+    })),
+  ]))
+  return (
+    <div className="box ask" ref={box} onKeyDown={(e) => {
+      arrows(e)
+      if ((e.target as HTMLElement).tagName !== 'BUTTON') return
+      if (e.key === '1') reply({ mode: 'acceptEdits' })
+      if (e.key === '2') reply({ mode: 'default' })
+      if (e.key === '3') handOff(e.target as Element)
+      if (e.key === '4') box.current?.querySelector<HTMLElement>('.other')?.focus()
+    }}>
+      <div className="q">Ready to implement?</div>
+      <button className="opt" onClick={() => reply({ mode: 'acceptEdits' })}>1. Yes, and auto-approve edits</button>
+      <button className="opt" onClick={() => reply({ mode: 'default' })}>2. Yes, and ask before edits</button>
+      <button className="opt" onClick={(e) => handOff(e.currentTarget)}>3. Yes, implement with… <span style={{ color: 'var(--faint)' }}>(pick a model on any account)</span></button>
+      <label className="orow">
+        <input className="opt other" placeholder="4. No, keep planning. Tell Claude what to change…" value={feedback} aria-label="What to change in the plan"
+          onChange={(e) => setFeedback(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && reply({ feedback: feedback.trim() })} />
+      </label>
+      <div className="hint">↑↓ to move · enter to choose</div>
+    </div>
+  )
+}
+
+function Permission({ reqId, tool, summary }: { reqId: string; tool: string; summary: string }) {
+  const first = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    first.current?.focus()
+  }, [])
+  const answer = (d: 'allow' | 'always' | 'deny') => call('chats:permission', reqId, d)
+  return (
+    <div className="box" onKeyDown={(e) => { arrows(e); if (e.key === '1') answer('allow'); if (e.key === '2') answer('always'); if (e.key === '3' || e.key === 'Escape') answer('deny') }}>
+      <div className="q">{tool}  <code>{summary}</code>{'\n'}Do you want to proceed?</div>
+      <button className="opt" ref={first} onClick={() => answer('allow')}>1. Yes</button>
+      <button className="opt" onClick={() => answer('always')}>2. Yes, and don’t ask again for {tool} in this chat</button>
+      <button className="opt" onClick={() => answer('deny')}>3. No, tell it what to do instead  (esc)</button>
+    </div>
+  )
+}
+
+/** Pasted images; clicking one opens it in Preview. */
+export function Thumbs({ names, onRemove }: { names: string[]; onRemove?: (name: string) => void }) {
+  return (
+    <div className="thumbs">
+      {names.map((n) => (
+        <span key={n}>
+          <img src={`tg-asset://img/${n}`} alt="Pasted image" title="Open in Preview" onClick={() => call('chats:openImage', n)} />
+          {onRemove && <button onClick={() => onRemove(n)} aria-label="Remove image">×</button>}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string; focused: boolean }) {
+  const chat = useApp((s) => s.chats[chatId])
+  const [text, setText] = useState('')
+  const [imgs, setImgs] = useState<string[]>([])
+  const ta = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (focused) ta.current?.focus()
+  }, [focused])
+  // Each agent has its own commands; refetch when the chat moves to another account.
+  const [cmds, setCmds] = useState<SlashCommand[]>([])
+  const [pick, setPick] = useState(0)
+  // Stop takes a moment to land; the button says so until the chat goes idle.
+  const [stopping, setStopping] = useState(false)
+  const busyNow = !!useApp((s) => s.chats[chatId]?.busy)
+  useEffect(() => {
+    if (!busyNow) setStopping(false)
+  }, [busyNow])
+  const stop = () => {
+    setStopping(true)
+    call('chats:interrupt', chatId)
+  }
+  const accountId = chat?.meta.model.accountId
+  useEffect(() => {
+    setCmds([])
+    if (accountId) call('chats:commands', chatId).then(setCmds)
+  }, [chatId, accountId])
+
+  if (!chat) return <div className="tui"><span className="res">Loading…</span></div>
+  const { meta, entries, busy } = chat
+  const color = acctColor(meta.model.accountId)
+  const submit = (t = text) => {
+    if (busy || !t.trim()) return
+    send(chatId, t, imgs)
+    setText('')
+    setImgs([])
+  }
+  const queue = () => {
+    enqueue(chatId, text, imgs)
+    setText('')
+    setImgs([])
+  }
+  // The menu is open while the first word is still being typed after a `/`.
+  const q = /^\/(\S*)$/.exec(text)?.[1]
+  const lq = q?.toLowerCase() ?? ''
+  const menu = q == null ? [] : cmds.filter((c) => c.name.toLowerCase().includes(lq)).sort((x, y) => Number(y.name.toLowerCase().startsWith(lq)) - Number(x.name.toLowerCase().startsWith(lq)))
+  const stage: Stage = meta.mode === 'plan' || meta.mode === 'review' ? meta.mode : 'build'
+  const setStage = (s: Stage) => s !== stage && call('chats:mode', chatId, s === 'build' ? meta.work ?? 'default' : s)
+  const sel = Math.min(pick, menu.length - 1)
+  const choose = (c: SlashCommand, run: boolean) => {
+    if (run && !c.argumentHint) submit(`/${c.name}`)
+    else setText(`/${c.name} `)
+    ta.current?.focus()
+  }
+
+  return (
+    <>
+      <Transcript chatId={chatId} projectId={meta.projectId} entries={entries} busy={busy} accountId={meta.model.accountId} onSuggest={(s) => submit(s)} />
+      <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})` }}>
+        {menu.length > 0 && (
+          <div className="slash" role="listbox">
+            {menu.map((c, i) => (
+              <button key={c.name} ref={i === sel ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined} role="option" aria-selected={i === sel} className={i === sel ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); choose(c, true) }}>
+                <b>/{c.name}</b>{c.argumentHint && <i> {c.argumentHint}</i>}<span>{c.description}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {chat.queue?.length ? (
+          <ol className="queue" aria-label="Queued messages">
+            {chat.queue.map((m, i) => <li key={i}><span>{m.text}</span>{m.imgs.length > 0 && <small>+{m.imgs.length} img</small>}<button title="Remove from queue" onClick={() => unqueue(chatId, i)}>×</button></li>)}
+          </ol>
+        ) : null}
+        {imgs.length > 0 && <Thumbs names={imgs} onRemove={(n) => setImgs((x) => x.filter((y) => y !== n))} />}
+        {!text && (
+          // a placeholder can't carry a gradient, so an overlay stands in for it
+          <div className="cph" aria-hidden>{PROMPT[stage]}</div>
+        )}
+        <textarea ref={ta} rows={2} value={text} aria-label={PROMPT[stage]}
+          onChange={(e) => { setText(e.target.value); setPick(0) }}
+          onPaste={(e) => {
+            const files = [...e.clipboardData.files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type))
+            if (!files.length) return
+            e.preventDefault()
+            for (const f of files) f.arrayBuffer().then((b) => call('chats:image', meta.projectId, new Uint8Array(b), f.type.slice(6))).then((n) => setImgs((x) => [...x, n]))
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); setStage(STAGES[(STAGES.findIndex(([s]) => s === stage) + 1) % STAGES.length][0]); return }
+            if (menu.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setPick((sel + (e.key === 'ArrowDown' ? 1 : menu.length - 1)) % menu.length); return }
+            if (menu.length && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey))) { e.preventDefault(); choose(menu[sel], e.key === 'Enter'); return }
+            if (e.key === 'Escape' && menu.length) { setText(''); return }
+            if (e.key === 'Tab' && text.trim()) { e.preventDefault(); queue(); return }
+            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() }
+            if (e.key === 'Escape' && busy) stop()
+          }} />
+        <div className="crow">
+          <button className="agent" onClick={(e) => popAt(e.currentTarget, <ModelPicker value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'default')} onWork={(m) => call('chats:work', chatId, m)} />)}>
+            <span className="ag" style={{ ['--c' as any]: `var(${color})` }}>{acctIcon(meta.model.accountId)}</span>
+            <span className="agt"><b>{acctName(meta.model.accountId)}</b><small>{modelLabel(meta.model)} · {meta.model.effort}</small></span>
+            <span style={{ color: 'var(--faint)' }}>⌄</span>
+          </button>
+          <ModeSwitch stage={stage} onPick={setStage} />
+          <span className="grow" />
+          {busy
+            ? <button className={`sendb stop${stopping ? ' stopping' : ''}`} onClick={stop} disabled={stopping} aria-label={stopping ? 'Stopping' : 'Stop'} title={stopping ? 'Stopping…' : 'Stop (esc)'} />
+            : <button className="sendb" onClick={() => submit()} aria-label="Send">↑</button>}
+        </div>
+      </div>
+    </>
+  )
+}

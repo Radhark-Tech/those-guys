@@ -1,0 +1,372 @@
+import { call } from '../api'
+import { useApp, get, set, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, type AppState, type Pane, type Session } from './store'
+import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
+import type { ChatMeta, LogEntry, ModelChoice, Project } from '../../../shared/types'
+import { disposeTerm } from '../panes/terms'
+import { loadLook } from '../look'
+import { answerMcp } from './mcp'
+
+const SHELL_COLORS = ['--new', '--dev', '--tunnel', '--db', '--shell']
+const uid = () => Math.random().toString(36).slice(2, 10)
+
+/* ---------- boot ---------- */
+
+/** Light, dark, or follow the system (no attribute). Saved so it survives a restart. */
+export function applyTheme(theme: 'system' | 'light' | 'dark' | undefined, save = false) {
+  if (!theme || theme === 'system') delete document.documentElement.dataset.theme
+  else document.documentElement.dataset.theme = theme
+  if (save) window.tg.call('prefs:set', { theme: theme ?? 'system' })
+}
+
+export async function boot() {
+  const [projects, accounts, limits, , prefs] = await Promise.all([call('projects:list'), call('accounts:list'), call('limits:get'), loadLook(), window.tg.call('prefs:get')])
+  if (prefs.theme) applyTheme(prefs.theme)
+  let active: string | null = null
+  try {
+    active = localStorage.getItem('tg.active')
+  } catch {}
+  if (!projects.find((p) => p.id === active)) active = projects[0]?.id ?? null
+  set({ projects, accounts, limits, active, ready: true })
+  if (active) await openProject(active)
+  window.tg.on(onEvent)
+  setInterval(refreshGit, 3000)
+  document.addEventListener('visibilitychange', refreshGit)
+}
+
+export async function openProject(pid: string) {
+  set({ active: pid })
+  try {
+    localStorage.setItem('tg.active', pid)
+  } catch {}
+  await loadWs(pid)
+  refreshGit()
+}
+
+/** Bring a project's saved workspace into memory (a fresh session if it has none) without showing it. */
+export async function loadWs(pid: string) {
+  if (!get().ws[pid]) {
+    const saved = parseWs(await call('ws:get', pid))
+    const ws = saved?.sessions.length ? saved : { sessions: [], cur: '', nextSid: 1, panes: {} }
+    set({ ws: { ...get().ws, [pid]: ws } })
+    if (!curSession(ws)) await newSession(pid)
+    // chats referenced by panes need their logs in memory
+    await Promise.all(Object.values(get().ws[pid].panes).filter((p) => p.chatId).map((p) => loadChat(p.chatId!)))
+  }
+}
+
+/** Sessions imported from the CLIs' history: each chat becomes a done session in its project's sidebar. */
+export async function importHistory(results: { project: Project; chats: { meta: ChatMeta; updatedAt: number }[] }[]) {
+  for (const { project, chats } of results) {
+    if (!get().projects.find((x) => x.id === project.id)) set({ projects: [...get().projects, project] })
+    await loadWs(project.id)
+    const loaded = await Promise.all(chats.map((c) => call('chats:get', c.meta.id)))
+    set({ chats: { ...get().chats, ...Object.fromEntries(loaded.map((c) => [c.meta.id, c])) } })
+    for (const c of chats)
+      updWs(project.id, (w) => {
+        const sid = w.nextSid
+        const pane: Pane = { sid, kind: 'chat', name: c.meta.title, color: acctColor(c.meta.model.accountId), chatId: c.meta.id }
+        const s: Session = { id: uid(), name: c.meta.title, panes: [sid], tree: L(sid), focus: sid, done: true, seen: c.updatedAt }
+        return { ...w, nextSid: sid + 1, panes: { ...w.panes, [sid]: pane }, sessions: [...w.sessions, s] }
+      })
+  }
+  if (results[0]) await openProject(results[0].project.id)
+}
+
+export async function addProject() {
+  const p = await call('projects:open')
+  if (p) await showProject(p)
+}
+
+export async function showProject(p: Project) {
+  if (!get().projects.find((x) => x.id === p.id)) set({ projects: [...get().projects, p] })
+  await openProject(p.id)
+}
+
+/** Main stops the project's shells and agents; its layout and chats stay on disk for when it's reopened. */
+export async function closeProject(pid: string) {
+  const w = get().ws[pid]
+  await call('projects:close', pid)
+  if (w) Object.values(w.panes).forEach((p) => p.ptyId && disposeTerm(p.ptyId))
+  const projects = get().projects.filter((p) => p.id !== pid)
+  const ws = { ...get().ws }
+  delete ws[pid]
+  set({ projects, ws, active: get().active === pid ? projects[0]?.id ?? null : get().active })
+  const next = get().active
+  if (next) await openProject(next)
+}
+
+export async function refreshAccounts() {
+  set({ accounts: await call('accounts:list') })
+}
+
+/* ---------- persistence: save a project's workspace shortly after it changes ---------- */
+
+const timers: Record<string, ReturnType<typeof setTimeout>> = {}
+let lastWs: AppState['ws'] = {}
+useApp.subscribe((s) => {
+  for (const [pid, w] of Object.entries(s.ws)) {
+    if (lastWs[pid] === w) continue
+    clearTimeout(timers[pid])
+    timers[pid] = setTimeout(() => (delete timers[pid], call('ws:set', pid, w)), 400)
+  }
+  lastWs = s.ws
+})
+/** Write every pending workspace save now (before quitting). */
+export async function flushWs() {
+  const pids = Object.keys(timers)
+  pids.forEach((pid) => clearTimeout(timers[pid]))
+  await Promise.all(pids.map((pid) => (delete timers[pid], call('ws:set', pid, get().ws[pid]))))
+}
+
+/* ---------- panes ---------- */
+
+async function makeShell(pid: string, cmd?: string, name?: string): Promise<Pane> {
+  const ptyId = await call('pty:create', pid, cmd)
+  const w = get().ws[pid]
+  const sid = w.nextSid
+  const pane: Pane = { sid, kind: 'shell', name: name ?? (cmd ? cmd.split(' ').slice(0, 2).join(' ') : 'zsh'), color: SHELL_COLORS[sid % SHELL_COLORS.length], ptyId, cmd }
+  updWs(pid, (w) => ({ ...w, nextSid: w.nextSid + 1, panes: { ...w.panes, [sid]: pane } }))
+  return pane
+}
+
+async function makeChat(pid: string, model = defaultModel()): Promise<Pane | null> {
+  if (!model) {
+    toast('Add a Claude or Codex account first: open the model picker in any chat.')
+    return null
+  }
+  const meta = await call('chats:create', pid, model)
+  set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
+  const w = get().ws[pid]
+  const sid = w.nextSid
+  const pane: Pane = { sid, kind: 'chat', name: 'New chat', color: acctColor(model.accountId), chatId: meta.id }
+  updWs(pid, (w) => ({ ...w, nextSid: w.nextSid + 1, panes: { ...w.panes, [sid]: pane } }))
+  return pane
+}
+
+export async function loadChat(chatId: string) {
+  if (get().chats[chatId]) return
+  const c = await call('chats:get', chatId)
+  if (c?.meta) set({ chats: { ...get().chats, [chatId]: c } })
+}
+
+/** Place a new pane: next to another one, or as the right half of the screen. */
+function place(pid: string, sid: number, nextTo?: number, dir: 'row' | 'col' = 'row') {
+  updSession(pid, (s) => ({
+    ...s,
+    panes: [...s.panes, sid],
+    tree: nextTo != null && leaves(s.tree).includes(nextTo) ? splitAt(s.tree!, nextTo, dir, sid) : addRight(s.tree, sid),
+    focus: sid,
+    zoom: undefined,
+  }))
+}
+
+export async function addPane(pid: string, kind: 'shell' | 'chat', o: { nextTo?: number; dir?: 'row' | 'col'; cmd?: string; name?: string; model?: ModelChoice } = {}) {
+  const pane = kind === 'shell' ? await makeShell(pid, o.cmd, o.name) : await makeChat(pid, o.model)
+  if (pane) place(pid, pane.sid, o.nextTo, o.dir)
+  return pane
+}
+
+export function closePane(pid: string, sid: number) {
+  const pane = get().ws[pid].panes[sid]
+  updSession(pid, (s) => {
+    const tree = without(s.tree, sid)
+    return { ...s, tree, panes: s.panes.filter((x) => x !== sid), focus: s.focus === sid ? leaves(tree)[0] ?? null : s.focus }
+  })
+  if (pane.ptyId) {
+    call('pty:kill', pane.ptyId)
+    disposeTerm(pane.ptyId)
+  }
+  if (pane.kind === 'shell') return
+  if (pane.chatId && get().chats[pane.chatId]?.busy) {
+    call('chats:interrupt', pane.chatId)
+    toast('Chat stopped and saved.')
+  } else toast('Chat saved.')
+}
+
+export const focusPane = (pid: string, sid: number) => updSession(pid, (s) => (s.focus === sid ? s : { ...s, focus: sid }))
+export const setTree = (pid: string, tree: Node) => updSession(pid, (s) => ({ ...s, tree }))
+export const swapPanes = (pid: string, a: number, b: number) => updSession(pid, (s) => ({ ...s, tree: s.tree && swap(s.tree, a, b) }))
+export const movePane = (pid: string, a: number, b: number, side: Side) => updSession(pid, (s) => ({ ...s, tree: s.tree && moveTo(s.tree, a, b, side), zoom: undefined }))
+export const toggleZoom = (pid: string, sid: number) => updSession(pid, (s) => ({ ...s, zoom: s.zoom === sid ? undefined : sid, focus: sid }))
+export const renamePane = (pid: string, sid: number, name: string) => {
+  updWs(pid, (w) => ({ ...w, panes: { ...w.panes, [sid]: { ...w.panes[sid], name } } }))
+  const chatId = get().ws[pid].panes[sid].chatId
+  if (chatId) call('chats:title', chatId, name)
+}
+export const recolorPane = (pid: string, sid: number) =>
+  updWs(pid, (w) => {
+    const p = w.panes[sid]
+    return { ...w, panes: { ...w.panes, [sid]: { ...p, color: SHELL_COLORS[(SHELL_COLORS.indexOf(p.color) + 1) % SHELL_COLORS.length] } } }
+  })
+/** A shell whose process exited after an app restart gets a fresh one in the same pane. */
+export const replacePty = (pid: string, sid: number, ptyId: string) =>
+  updWs(pid, (w) => ({ ...w, panes: { ...w.panes, [sid]: { ...w.panes[sid], ptyId } } }))
+
+/* ---------- sessions ---------- */
+
+/** The default experience: a fresh chat; a shell only when there's no account to chat with. */
+async function freshTree(pid: string): Promise<{ panes: number[]; tree: Node | null; focus: number | null }> {
+  const p = (await makeChat(pid)) ?? (await makeShell(pid))
+  return { panes: [p.sid], tree: L(p.sid), focus: p.sid }
+}
+
+export async function newSession(pid: string) {
+  const w = get().ws[pid]
+  const cur = curSession(w)
+  if (cur && isDraft(w, cur)) return // already on a blank chat
+  const id = uid()
+  const fresh = await freshTree(pid)
+  const s: Session = { id, name: 'New session', ...fresh }
+  updWs(pid, (w) => ({ ...w, sessions: [...w.sessions, s], cur: id }))
+}
+
+/** Both the session left and the one opened count as seen now, so neither shows as unread. A left draft is dropped. */
+export function switchSession(pid: string, id: string) {
+  const w = get().ws[pid]
+  const left = curSession(w)
+  if (left?.id === id) return
+  updWs(pid, (w) => ({ ...w, cur: id, sessions: w.sessions.map((s) => (s.id === id || s.id === w.cur ? { ...s, seen: Date.now() } : s)) }))
+  if (left && isDraft(w, left)) closeSession(pid, left.id)
+}
+
+/** Close: kill the session's shells, stop its chats (kept on disk) and drop it from the sidebar. */
+export async function closeSession(pid: string, id: string) {
+  const w = get().ws[pid]
+  const s = w.sessions.find((x) => x.id === id)!
+  const owned = s.panes.map((sid) => w.panes[sid]).filter(Boolean)
+  await endPanes(owned)
+  updWs(pid, (w) => {
+    const panes = { ...w.panes }
+    s.panes.forEach((sid) => delete panes[sid])
+    const sessions = w.sessions.filter((x) => x.id !== id)
+    return { ...w, panes, sessions, cur: w.cur === id ? '' : w.cur }
+  })
+  if (!curSession(get().ws[pid])) await newSession(pid) // a blank chat is the empty state
+}
+
+async function endPanes(owned: Pane[]) {
+  const ptyIds = owned.flatMap((p) => (p.ptyId ? [p.ptyId] : []))
+  await call('session:end', ptyIds, owned.flatMap((p) => (p.chatId ? [p.chatId] : [])))
+  ptyIds.forEach(disposeTerm)
+}
+
+/** Done: kill the shells, stop the chats and keep the session in the sidebar with a ✓; a blank chat opens after. */
+export async function finishSession(pid: string) {
+  const w = get().ws[pid]
+  const s = curSession(w)
+  if (!s) return
+  const shells = s.panes.filter((sid) => w.panes[sid]?.kind === 'shell')
+  const talked = s.panes.some((sid) => get().chats[w.panes[sid]?.chatId ?? '']?.entries.some((e) => e.t === 'user'))
+  if (!talked) return closeSession(pid, s.id) // nothing to come back to
+  await endPanes(s.panes.map((sid) => w.panes[sid]).filter(Boolean))
+  updWs(pid, (w) => {
+    const panes = { ...w.panes }
+    shells.forEach((sid) => delete panes[sid])
+    const tree = shells.reduce<Node | null>(without, s.tree)
+    const left = s.panes.filter((sid) => !shells.includes(sid))
+    return { ...w, panes, cur: '', sessions: w.sessions.map((x) => (x.id === s.id ? { ...x, done: true, seen: Date.now(), panes: left, tree, focus: leaves(tree)[0] ?? null } : x)) }
+  })
+  await newSession(pid)
+}
+
+/* ---------- chats ---------- */
+
+export function send(chatId: string, text: string, images?: string[]) {
+  if (!text.trim()) return
+  call('chats:send', chatId, text, images)
+  const pid = get().chats[chatId]?.meta.projectId
+  const sid = pid ? Object.values(get().ws[pid]?.panes ?? {}).find((p) => p.chatId === chatId)?.sid : undefined
+  if (pid && sid != null) updWs(pid, (w) => ({ ...w, sessions: w.sessions.map((s) => (s.done && s.panes.includes(sid) ? { ...s, done: false } : s)) }))
+}
+
+/** Tab in the composer: send now if the chat is idle, else line it up for when the turn ends. */
+export function enqueue(chatId: string, text: string, imgs: string[]) {
+  const c = get().chats[chatId]
+  if (!c || !text.trim()) return
+  if (!c.busy && !c.queue?.length) return send(chatId, text, imgs)
+  set({ chats: { ...get().chats, [chatId]: { ...c, queue: [...(c.queue ?? []), { text, imgs }] } } })
+}
+
+export function unqueue(chatId: string, i: number) {
+  const c = get().chats[chatId]
+  if (c) set({ chats: { ...get().chats, [chatId]: { ...c, queue: c.queue?.filter((_, j) => j !== i) } } })
+}
+
+export function setChatModel(pid: string, chatId: string, m: ModelChoice) {
+  call('chats:model', chatId, m)
+  const w = get().ws[pid]
+  const sid = Object.values(w.panes).find((p) => p.chatId === chatId)?.sid
+  if (sid != null) updWs(pid, (w) => ({ ...w, panes: { ...w.panes, [sid]: { ...w.panes[sid], color: acctColor(m.accountId) } } }))
+}
+
+/** The chat the toolbar and status bar act on: the focused pane if it is a chat, else the first chat in view. */
+export function activeChat(pid: string): string | null {
+  const w = get().ws[pid]
+  if (!w) return null
+  const s = curSession(w)
+  if (!s) return null
+  const focus = s.focus != null ? w.panes[s.focus] : null
+  if (focus?.chatId) return focus.chatId
+  return leaves(s.tree).map((sid) => w.panes[sid]?.chatId).find(Boolean) ?? null
+}
+
+/* ---------- git ---------- */
+
+export async function refreshGit() {
+  const pid = get().active
+  if (!pid || document.hidden) return
+  const st = await call('git:status', pid)
+  const prev = get().git[pid]
+  if (JSON.stringify(prev) !== JSON.stringify(st)) set({ git: { ...get().git, [pid]: st } })
+}
+
+/** Bring a chat's pane on screen: its project, the Sessions view, its session, focused (and un-hide it if another pane is full size). */
+export async function revealChat(pid: string, chatId: string) {
+  if (!pid) return
+  if (get().active !== pid) await openProject(pid)
+  set({ view: 'sessions' })
+  const w = get().ws[pid]
+  const pane = w && Object.values(w.panes).find((p) => p.chatId === chatId)
+  const s = pane && w.sessions.find((x) => x.panes.includes(pane.sid))
+  if (!pane || !s) return
+  switchSession(pid, s.id)
+  updSession(pid, (x) => ({ ...x, focus: pane.sid, zoom: x.zoom === pane.sid ? x.zoom : undefined }))
+}
+
+/* ---------- events from main ---------- */
+
+function onEvent(channel: string, payload: any) {
+  const chats = get().chats
+  if (channel === 'chat:entry') {
+    const c = chats[payload.chatId]
+    if (c) set({ chats: { ...chats, [payload.chatId]: { ...c, entries: [...c.entries, payload.entry as LogEntry] } } })
+  } else if (channel === 'chat:meta') {
+    const c = chats[payload.id]
+    if (c) {
+      set({ chats: { ...chats, [payload.id]: { ...c, meta: payload } } })
+      // the first message names the chat pane and the session
+      const pid = payload.projectId
+      const w = get().ws[pid]
+      const pane = w && Object.values(w.panes).find((p) => p.chatId === payload.id)
+      if (pane && pane.name === 'New chat' && payload.title !== 'New chat') {
+        updWs(pid, (w) => ({
+          ...w,
+          panes: { ...w.panes, [pane.sid]: { ...pane, name: payload.title } },
+          sessions: w.sessions.map((s) => (s.panes.includes(pane.sid) && s.name === 'New session' ? { ...s, name: payload.title } : s)),
+        }))
+      }
+    }
+  } else if (channel === 'chat:busy') {
+    const c = chats[payload.chatId]
+    if (c) set({ chats: { ...chats, [payload.chatId]: { ...c, busy: payload.busy } } })
+    const next = !payload.busy && c?.queue?.[0]
+    if (next) {
+      unqueue(payload.chatId, 0)
+      send(payload.chatId, next.text, next.imgs)
+    }
+  } else if (channel === 'chat:error') toast(payload.text)
+  else if (channel === 'limits') set({ limits: payload })
+  else if (channel === 'mcp:call') answerMcp(payload)
+  else if (channel === 'chat:reveal') revealChat(payload.projectId, payload.chatId)
+}
+

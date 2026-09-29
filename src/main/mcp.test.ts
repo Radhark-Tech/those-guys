@@ -1,0 +1,62 @@
+import { describe, it, expect, vi } from 'vitest'
+import { connect, type Socket } from 'node:net'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const dir = mkdtempSync(join(tmpdir(), 'tg-mcp-'))
+vi.mock('electron', () => ({}))
+vi.mock('./store', () => ({ dataDir: () => dir }))
+vi.mock('./pty', () => ({}))
+vi.mock('./chats', () => ({}))
+vi.mock('./accounts', () => ({}))
+import { startMcp, stopMcp, socketPath } from './mcp'
+
+const deps = { projects: () => [{ id: 'p1', name: 'p', path: '/p', color: '' }], openPath: () => { throw new Error('no') }, window: () => undefined }
+
+/** A bare JSON-RPC client over the socket: send one request, get its response (or null if the socket closes). */
+async function client() {
+  const sock: Socket = connect(socketPath())
+  await new Promise((r) => sock.once('connect', r))
+  let buf = ''
+  const pending = new Map<number, (v: any) => void>()
+  sock.on('data', (d) => {
+    buf += d
+    let i
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const msg = JSON.parse(buf.slice(0, i))
+      buf = buf.slice(i + 1)
+      pending.get(msg.id)?.(msg)
+    }
+  })
+  sock.on('close', () => pending.forEach((f) => f(null)))
+  let id = 0
+  const req = (method: string, params: object = {}) =>
+    new Promise<any>((r) => {
+      pending.set(++id, r)
+      if (sock.destroyed) return r(null)
+      sock.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+    })
+  await req('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } })
+  sock.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
+  return { sock, call: (name: string) => req('tools/call', { name, arguments: {} }) }
+}
+
+describe('agent control off', () => {
+  it('drops connected clients and accepts fresh ones after re-enabling', async () => {
+    startMcp(deps)
+    await new Promise((r) => setTimeout(r, 50))
+    const a = await client()
+    expect((await a.call('projects_list')).result.content[0].text).toContain('p1')
+
+    stopMcp()
+    await new Promise((r) => a.sock.destroyed ? r(null) : a.sock.once('close', r))
+    expect(await a.call('projects_list')).toBeNull()
+
+    startMcp(deps)
+    await new Promise((r) => setTimeout(r, 50))
+    const b = await client()
+    expect((await b.call('projects_list')).result.content[0].text).toContain('p1')
+    stopMcp()
+  })
+})

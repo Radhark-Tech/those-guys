@@ -1,0 +1,365 @@
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, Notification, powerSaveBlocker } from 'electron'
+import { pathToFileURL } from 'node:url'
+import { join, basename, dirname } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import type { Project } from '../shared/types'
+import { ARGS, badArgs, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, type Calls, type CallName } from '../shared/ipc'
+import { load, save } from './store'
+import * as pty from './pty'
+import { gitStatus, gitBranches, gitSwitch, gitPush } from './git'
+import { listDir, createPath, renamePath, trashPath, allFiles, search, headText, watchProject, unwatchProject, viaProvider, pStat, pReaddir, pRead, pWrite, pMkdir, pDelete, pRename } from './files'
+import * as lsp from './lsp'
+import * as look from './look'
+import * as accounts from './accounts'
+import * as skills from './skills'
+import * as chats from './chats'
+import * as mcp from './mcp'
+import * as history from './history'
+import { modelsFor } from './agents/models'
+
+const COLORS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db']
+let projects: Project[] = []
+const projectPath = (id: string) => {
+  const p = projects.find((x) => x.id === id)
+  if (!p) throw new Error('Unknown project')
+  return p.path
+}
+
+/** Open a folder as a project: a known folder keeps its id (and reopens if closed), a new one gets an id. */
+function openPath(path: string): Project {
+  const existing = projects.find((p) => p.path === path)
+  if (existing?.closed) {
+    projects = projects.map((p) => (p === existing ? { ...p, closed: false } : p))
+    save('projects.json', projects)
+  }
+  if (existing) return { ...existing, closed: false }
+  const p: Project = { id: randomUUID().slice(0, 8), path, name: basename(path), color: COLORS[projects.length % COLORS.length] }
+  projects = [...projects, p]
+  save('projects.json', projects)
+  return p
+}
+
+let mainWin: BrowserWindow | null = null
+/** The app's own page: the dev server's origin, or exactly the built index.html (any query/hash). */
+const APP_PAGE = pathToFileURL(join(import.meta.dirname, '../renderer/index.html')).href
+const isAppUrl = (u: string) =>
+  process.env.ELECTRON_RENDERER_URL ? u.startsWith(new URL(process.env.ELECTRON_RENDERER_URL).origin + '/') : u.split(/[?#]/)[0] === APP_PAGE
+
+function createWindow() {
+  const win = (mainWin = new BrowserWindow({
+    width: 1480,
+    height: 920,
+    minWidth: 900,
+    minHeight: 560,
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 16, y: 14 },
+    backgroundColor: '#151626',
+    // Shells and agents stream while the window is in the background; throttled frames left panes half-painted.
+    webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false },
+  }))
+  chats.attach(win.webContents)
+  // The red close button quits too; ask first, like ⌘Q.
+  win.on('close', (e) => {
+    if (quitting) return
+    e.preventDefault()
+    app.quit()
+  })
+  // Links the agents print open in the real browser, never inside the app window.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  // The window only ever shows the app; a link that would navigate it goes nowhere.
+  win.webContents.on('will-navigate', (e) => e.preventDefault())
+  // Reload with unsaved files (the renderer's beforeunload stopped it): let the user choose. Quitting already asked.
+  win.webContents.on('will-prevent-unload', (e) => {
+    if (quitting) return e.preventDefault()
+    const o = { type: 'warning' as const, buttons: ['Discard and reload', 'Cancel'], defaultId: 1, cancelId: 1, message: 'Reload with unsaved files?', detail: 'Your edits are not saved.' }
+    if (dialog.showMessageBoxSync(win, o) === 0) e.preventDefault()
+  })
+  if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+  return win
+}
+
+/** Every renderer call is `tg:<name>`, typed by `Calls` and checked against `ARGS` before the handler runs. */
+type Result<K extends CallName> = ReturnType<Calls[K]> | Promise<ReturnType<Calls[K]>>
+const handle = <K extends CallName>(name: K, fn: (e: Electron.IpcMainInvokeEvent, ...args: Parameters<Calls[K]>) => Result<K>) =>
+  ipcMain.handle(`tg:${name}`, (e, ...args) => {
+    // Only the app's own top frame may call in: the bridge can run shells and write files.
+    const f = e.senderFrame
+    if (e.sender !== mainWin?.webContents || !f || f.parent || !isAppUrl(f.url)) throw new Error(`tg:${name}: refused from ${f?.url ?? 'unknown frame'}`)
+    const bad = badArgs(ARGS[name], args)
+    if (bad) throw new Error(`tg:${name}: ${bad}`)
+    return fn(e, ...(args as Parameters<Calls[K]>))
+  })
+
+function registerIpc() {
+  // projects
+  // A project keeps its id for good: closing only marks it closed, so its saved layout and chats come back on reopen.
+  handle('projects:list', () => projects.filter((p) => !p.closed))
+  handle('projects:open', async (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender)!
+    // Start in the folder the last project was picked from.
+    const defaultPath = load<string | undefined>('last-open-dir.json', undefined)
+    const r = await dialog.showOpenDialog(win, { defaultPath, properties: ['openDirectory', 'createDirectory'], message: 'Open a project folder' })
+    if (r.canceled || !r.filePaths[0]) return null
+    save('last-open-dir.json', dirname(r.filePaths[0]))
+    return openPath(r.filePaths[0])
+  })
+  handle('projects:close', (_e, id) => {
+    chats.stopProject(id)
+    pty.killOwnedBy(id)
+    unwatchProject(id)
+    lsp.stopProject(id)
+    projects = projects.map((p) => (p.id === id ? { ...p, closed: true } : p))
+    save('projects.json', projects)
+  })
+  handle('session:end', (_e, ptyIds, chatIds) => {
+    ptyIds.forEach(pty.killShell)
+    chatIds.forEach(chats.markDone)
+  })
+
+  // per-project workspace (sessions, pane tree) is owned by the renderer; main just stores it
+  handle('ws:get', (_e, projectId: string) => load(`ws/${projectId.replace(/\W/g, '')}.json`, null))
+  handle('ws:set', (_e, projectId, data) => save(`ws/${projectId.replace(/\W/g, '')}.json`, data))
+
+  // shells
+  handle('pty:create', (e, projectId: string, cmd?: string) => pty.createShell(e.sender, projectId, projectPath(projectId), cmd))
+  handle('pty:write', (_e, id: string, data: string) => pty.writeShell(id, data))
+  handle('pty:resize', (_e, id: string, cols: number, rows: number) => pty.resizeShell(id, cols, rows))
+  handle('pty:kill', (_e, id: string) => pty.killShell(id))
+  handle('pty:buffer', (_e, id: string) => pty.bufferOf(id))
+  handle('pty:alive', (_e, id: string) => pty.alive(id))
+  handle('pty:tail', (_e, id: string, lines?: number) => pty.tailOf(id, lines))
+
+  // git + files, scoped to a project
+  handle('git:status', (_e, projectId: string) => gitStatus(projectPath(projectId)))
+  handle('git:branches', (_e, projectId) => gitBranches(projectPath(projectId)))
+  handle('git:switch', (_e, projectId, name, create) => gitSwitch(projectPath(projectId), name, create))
+  handle('git:push', (_e, projectId) => gitPush(projectPath(projectId)))
+  handle('fs:list', (_e, projectId: string, dir?: string) => listDir(projectPath(projectId), dir ?? projectPath(projectId)))
+  handle('fs:create', (_e, projectId: string, path: string, dir: boolean) => createPath(projectPath(projectId), path, dir))
+  handle('fs:rename', (_e, projectId: string, from: string, to: string) => renamePath(projectPath(projectId), from, to))
+  handle('fs:trash', (_e, projectId: string, path: string) => trashPath(projectPath(projectId), path))
+  handle('fs:all', (_e, projectId: string) => allFiles(projectPath(projectId)))
+  handle('fs:search', (_e, projectId: string, q: string, o) => search(projectPath(projectId), q, o ?? {}))
+  handle('fs:reveal', (_e, projectId, path) => {
+    if (path.startsWith(projectPath(projectId))) shell.showItemInFolder(path)
+  })
+  handle('fs:watch', (e, projectId: string) => watchProject(e.sender, projectId, projectPath(projectId)))
+  handle('git:head', (_e, projectId: string, path: string) => headText(projectPath(projectId), path))
+
+  // the editor's file:// provider (VS Code services read and save through this)
+  const roots = () => projects.filter((p) => !p.closed).map((p) => p.path)
+  handle('fsp:stat', (_e, p: string) => viaProvider(() => pStat(roots(), p)))
+  handle('fsp:readdir', (_e, p: string) => viaProvider(() => pReaddir(roots(), p)))
+  handle('fsp:read', (_e, p: string) => viaProvider(() => pRead(roots(), p)))
+  handle('fsp:write', (_e, p: string, data: Uint8Array) => viaProvider(() => pWrite(roots(), p, data)))
+  handle('fsp:mkdir', (_e, p: string) => viaProvider(() => pMkdir(roots(), p)))
+  handle('fsp:delete', (_e, p: string) => viaProvider(() => pDelete(roots(), p)))
+  handle('fsp:rename', (_e, from: string, to: string) => viaProvider(() => pRename(roots(), from, to)))
+
+  // language servers
+  handle('lsp:server', (_e, language: string) => lsp.serverFor(language)?.id ?? null)
+  handle('lsp:start', (e, projectId: string, serverId: string) => lsp.startServer(e.sender, projectId, projectPath(projectId), serverId))
+  handle('lsp:send', (_e, key, msg) => lsp.sendToServer(key, msg as Parameters<typeof lsp.sendToServer>[1]))
+  handle('lsp:stop', (_e, key: string) => lsp.stopServer(key))
+
+  // accounts
+  handle('accounts:list', () => accounts.accountsWithModels())
+  handle('accounts:add', (_e, provider, label) => accounts.addAccount(provider, label))
+  handle('accounts:rename', (_e, id, label) => accounts.renameAccount(id, label))
+  handle('accounts:remove', (_e, id) => accounts.removeAccount(id))
+  handle('skills:list', (_e, accountId) => skills.listSkills(accountId))
+  handle('skills:read', (_e, accountId, name) => skills.readSkill(accountId, name))
+  handle('skills:write', (_e, accountId, name, text) => skills.writeSkill(accountId, name, text))
+  handle('skills:trash', (_e, accountId, name) => skills.trashSkill(accountId, name))
+
+  // chats
+  handle('chats:create', (_e, projectId, model, mode) => chats.createChat(projectId, ModelChoiceSchema.parse(model), mode))
+  handle('chats:get', (_e, id) => chats.getChat(id))
+  handle('chats:send', (_e, id, text, images) => chats.sendSafe(id, text, images))
+  handle('chats:image', (_e, projectId, data, ext) => chats.saveImage(projectId, data, ext))
+  handle('chats:pastes', (_e, projectId) => chats.pastes(projectId))
+  handle('chats:openImage', (_e, name) => {
+    const p = chats.imagePath(name)
+    if (p) void shell.openPath(p)
+  })
+  handle('chats:model', (_e, id, model) => chats.setModel(id, ModelChoiceSchema.parse(model)))
+  handle('chats:mode', (_e, id, mode) => chats.setMode(id, mode))
+  handle('chats:work', (_e, id, mode) => chats.setWork(id, mode))
+  handle('chats:title', (_e, id, title) => chats.setTitle(id, title))
+  handle('chats:interrupt', (_e, id) => chats.interrupt(id))
+  handle('chats:compact', (_e, id) => chats.compactSafe(id))
+  handle('chats:commands', (_e, id) => chats.commands(id))
+  handle('chats:suggest', (_e, projectId) => chats.suggestions(projectId))
+  handle('chats:permission', (_e, reqId, decision) => chats.answerPermission(reqId, decision))
+  handle('chats:answer', (_e, reqId, answers) => chats.answerAsk(reqId, answers ?? null))
+  handle('chats:plan', (_e, reqId, reply) => chats.answerAsk(reqId, PlanReplySchema.parse(reply)))
+  handle('limits:get', () => chats.getLimits())
+
+  // your VS Code look (fonts, theme, icons)
+  handle('look:detect', () => look.detect())
+  handle('look:import', (_e, product: string) => look.importLook(product))
+  handle('look:get', () => look.getLook())
+  handle('look:remove', () => look.removeLook())
+  handle('prefs:get', () => look.getPrefs())
+  handle('prefs:set', (_e, patch) => {
+    const p = PrefsPatchSchema.parse(patch)
+    look.setPrefs(p)
+    if (p.awake !== undefined) setAwake(p.awake)
+  })
+  handle('notify:test', (_e, title) => {
+    if (Notification.isSupported()) new Notification({ title, body: 'This is how those guys tells you an agent needs you.' }).show()
+    chats.chime('Ding')
+  })
+  handle('sound:play', (_e, sound) => void chats.chime(sound))
+  // Straight to this app's row in Notifications (bundle id set by scripts/brand-electron.mjs).
+  handle('notify:settings', () => void shell.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.thoseguys.app'))
+
+  // past sessions from the CLIs' own history
+  let found: history.FoundProject[] = []
+  handle('history:scan', async () => (found = await history.scan(chats.knownSessions(), new Set(projects.filter((p) => !p.closed).map((p) => p.path)), app.getPath('userData'))))
+  handle('history:import', async (_e, paths) => {
+    const known = chats.knownSessions()
+    const out = []
+    for (const f of found.filter((x) => paths.includes(x.path))) {
+      const project = openPath(f.path)
+      const imported = []
+      for (const s of f.sessions) {
+        if (known.has(s.sessionId)) continue // imported by an earlier run of this step
+        const parsed = await history.readSession(s).catch(() => null)
+        const account = accounts.getAccount(s.accountId)
+        if (!parsed || !account) continue
+        // The session's own model when the app knows it, else the account's first; a dated id like claude-x-20250101 matches its base.
+        const list = modelsFor(account)
+        const m = list.find((x) => parsed.model?.startsWith(x.id)) ?? list[0]
+        const effort = m?.efforts.includes('high') ? 'high' : m?.efforts[0] ?? 'medium'
+        imported.push({ meta: chats.importChat(project.id, s.title, { accountId: s.accountId, model: m?.id ?? '', effort }, s.sessionId, parsed.entries), updatedAt: s.updatedAt })
+      }
+      out.push({ project, chats: imported })
+    }
+    return out
+  })
+
+  // the renderer's answer to an MCP tool that needed the pane layout
+  handle('mcp:reply', (_e, reqId, r) => mcp.reply(reqId, r))
+  handle('code:dirty', (_e, paths) => void (dirtyPaths = paths))
+}
+
+const mcpDeps = { projects: () => projects, openPath, window: () => BrowserWindow.getAllWindows()[0]?.webContents }
+function setAgentControl(on: boolean) {
+  look.setPrefs({ mcp: on })
+  if (on) mcp.startMcp(mcpDeps)
+  else mcp.stopMcp()
+}
+
+// Same assertion as herdr's `caffeinate -d`: no idle sleep, no App Nap. Released when the process exits.
+let awakeId: number | null = null
+function setAwake(on: boolean) {
+  if (on && awakeId === null) awakeId = powerSaveBlocker.start('prevent-display-sleep')
+  if (!on && awakeId !== null) {
+    powerSaveBlocker.stop(awakeId)
+    awakeId = null
+  }
+}
+
+// tg-asset://look/<file> serves the imported theme and icon files, tg-asset://img/<name> pasted images (read-only, those folders only).
+protocol.registerSchemesAsPrivileged([{ scheme: 'tg-asset', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }])
+
+// Dev and tests can point the app at a throwaway data folder.
+if (process.env.TG_USER_DATA) app.setPath('userData', process.env.TG_USER_DATA)
+
+/**
+ * Our own menu: the default one binds ⌘W to close the window, which the app uses for tabs and panes.
+ * No undo/redo items either, so ⌘Z reaches the editor and inputs instead of the native menu.
+ */
+function setMenu() {
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      { role: 'appMenu' },
+      { label: 'Edit', submenu: [{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+      { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+      {
+        label: 'Agents',
+        submenu: [
+          { label: 'Let Agents Control This App', type: 'checkbox', checked: !!look.getPrefs().mcp, click: (i) => setAgentControl(i.checked) },
+          { label: 'Copy Claude Code Setup Command', click: () => clipboard.writeText(mcp.setupCommand()) },
+        ],
+      },
+      { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'close', accelerator: 'Cmd+Shift+W' }] },
+    ])
+  )
+}
+
+app.whenReady().then(() => {
+  setMenu()
+  // ponytail: unpackaged runs only; a packaged build takes resources/icon.icns from its packager config
+  app.dock?.setIcon(join(import.meta.dirname, '../../resources/icon.png'))
+  protocol.handle('tg-asset', (req) => {
+    const u = new URL(req.url)
+    const rel = decodeURIComponent(u.pathname.slice(1))
+    const file = u.host === 'look' ? look.lookAssetPath(rel) : u.host === 'img' ? chats.imagePath(rel) : null
+    return file ? net.fetch(pathToFileURL(file).toString()) : new Response('not found', { status: 404 })
+  })
+  projects = load<Project[]>('projects.json', [])
+  chats.setProjectResolver(projectPath)
+  registerIpc()
+  if (look.getPrefs().mcp) mcp.startMcp(mcpDeps)
+  if (look.getPrefs().awake) setAwake(true)
+  createWindow()
+  app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())
+})
+
+// One window: closing it quits, so no dev server keeps running behind a closed window.
+app.on('window-all-closed', () => app.quit())
+
+let dirtyPaths: string[] = [] // editor files with unsaved edits, kept current by the renderer
+
+/** Before quitting with servers, working agents or unsaved files, say what happens and let the user back out. */
+function askToQuit(): 'quit' | 'save' | 'cancel' {
+  const servers = pty.busyShells()
+  const working = chats.workingCount()
+  const unsaved = dirtyPaths.length
+  if (!servers.length && !working && !unsaved) return 'quit'
+  const stops = [
+    ...servers.map((s) => `• ${s}`),
+    working ? `• ${working} agent${working > 1 ? 's' : ''} still working (their chats are saved)` : '',
+  ].filter(Boolean)
+  const detail = [
+    stops.length ? `This stops:\n${stops.join('\n')}` : '',
+    unsaved ? `Not saved yet:\n${dirtyPaths.slice(0, 10).map((p) => `• ${basename(p)}`).join('\n')}${unsaved > 10 ? `\n• and ${unsaved - 10} more` : ''}` : '',
+  ].filter(Boolean).join('\n\n')
+  const buttons = unsaved ? ['Save and quit', 'Discard and quit', 'Cancel'] : ['Stop everything and quit', 'Cancel']
+  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  const o = { type: 'warning' as const, buttons, defaultId: 0, cancelId: buttons.length - 1, message: 'Quit those guys?', detail }
+  const i = win ? dialog.showMessageBoxSync(win, o) : dialog.showMessageBoxSync(o)
+  return i === buttons.length - 1 ? 'cancel' : unsaved && i === 0 ? 'save' : 'quit'
+}
+
+let quitting = false
+let asking = false // a second ⌘Q while saving must not open another dialog
+app.on('before-quit', async (e) => {
+  if (quitting) return
+  e.preventDefault()
+  if (asking) return
+  asking = true
+  try {
+    const choice = askToQuit()
+    if (choice === 'cancel') return
+    const wc = mainWin && !mainWin.isDestroyed() ? mainWin.webContents : undefined
+    if (choice === 'save' && !(await mcp.askRenderer(wc, 'app_save_all', {}).catch(() => false))) {
+      dialog.showMessageBoxSync({ type: 'error', message: 'Some files could not be saved', detail: 'Nothing was closed. Save or discard them, then quit again.' })
+      return
+    }
+    await mcp.askRenderer(wc, 'app_flush', {}).catch(() => {}) // pending layout saves; best effort
+    quitting = true
+    chats.stopAll()
+    lsp.stopAllServers()
+    mcp.stopMcp()
+    pty.killAll().finally(() => app.quit())
+  } finally {
+    asking = false
+  }
+})

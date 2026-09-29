@@ -1,0 +1,29 @@
+import { describe, it, expect } from 'vitest'
+import { ARGS, badArgs, PlanReplySchema, PrefsPatchSchema } from './ipc'
+
+describe('ipc argument check', () => {
+  it('accepts calls that fit and rejects ones that do not', () => {
+    expect(badArgs(ARGS['pty:create'], ['p1'])).toBeNull()
+    expect(badArgs(ARGS['pty:create'], ['p1', 'make dev'])).toBeNull()
+    expect(badArgs(ARGS['pty:create'], [42])).toMatch(/argument 1/)
+    expect(badArgs(ARGS['pty:resize'], ['pty1', 80, NaN])).toMatch(/argument 3/)
+    expect(badArgs(ARGS['chats:mode'], ['c1', 'plan'])).toBeNull()
+    expect(badArgs(ARGS['chats:mode'], ['c1', 'yolo'])).toMatch(/argument 2/)
+    expect(badArgs(ARGS['session:end'], [['pty1'], ['c1']])).toBeNull()
+    expect(badArgs(ARGS['session:end'], [['pty1'], [1]])).toMatch(/argument 2/)
+    expect(badArgs(ARGS['projects:list'], ['extra'])).toMatch(/at most 0/)
+  })
+})
+
+describe('nested payloads', () => {
+  it('keeps the handoff model on a plan approval and rejects malformed ones', () => {
+    const model = { accountId: 'a2', model: 'm', effort: 'high' }
+    expect(PlanReplySchema.parse({ mode: 'acceptEdits', model })).toEqual({ mode: 'acceptEdits', model })
+    expect(PlanReplySchema.parse({ feedback: 'more tests' })).toEqual({ feedback: 'more tests' })
+    expect(PlanReplySchema.safeParse({ mode: 'acceptEdits', model: { accountId: 1 } }).success).toBe(false)
+    expect(PlanReplySchema.safeParse({ mode: 'yolo' }).success).toBe(false)
+    expect(PrefsPatchSchema.safeParse({ theme: 'dark' }).success).toBe(true)
+    expect(PrefsPatchSchema.safeParse({ theme: 'neon' }).success).toBe(false)
+    expect(PrefsPatchSchema.safeParse({ extra: 1 }).success).toBe(false)
+  })
+})

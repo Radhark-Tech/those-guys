@@ -1,0 +1,248 @@
+import { create } from 'zustand'
+import { toast, get as appGet } from '../state/store'
+import { confirmDlg } from '../ui'
+import { initVscode, createModelReference, monaco, fsProvider } from './vscode'
+import { ensureLanguageClient } from './lsp'
+
+export interface Tab {
+  key: string // `${kind}:${path}`
+  kind: 'file' | 'diff'
+  path: string
+  preview: boolean // italic tab that the next single-click replaces
+}
+export interface ProjectCode {
+  tabs: Tab[]
+  active: string | null
+  side: 'files' | 'search' | null
+  sideW: number
+  termH: number
+  termOpen: boolean
+  expanded: Record<string, boolean>
+  changesOpen: boolean // the Changes list under the tree; folded by default
+  closed: Tab[] // for ⌘⇧T
+}
+interface CodeState {
+  byProject: Record<string, ProjectCode>
+  dirty: Record<string, boolean> // by absolute path
+  stale: Record<string, boolean> // changed on disk while you had edits
+  treeRev: number // bumps when files change on disk; open folders re-list
+  modelsRev: number // bumps when a file's model finishes loading; the editor shows it then
+  reveal: { path: string; line: number; col: number } | null
+  quickOpen: boolean
+}
+
+export const useCode = create<CodeState>(() => ({ byProject: {}, dirty: {}, stale: {}, treeRev: 0, modelsRev: 0, reveal: null, quickOpen: false }))
+const get = useCode.getState
+const set = useCode.setState
+
+/* ---------- VS Code text models: one reference per open file, so undo, dirty state and saving are VS Code's ---------- */
+
+export type ModelRef = Awaited<ReturnType<typeof createModelReference>>
+export const refs = new Map<string, ModelRef>()
+
+/** Take ownership of a model reference for a path (or drop a duplicate). Wires dirty state and language servers. */
+export function adoptRef(pid: string, path: string, ref: ModelRef) {
+  if (refs.has(path)) {
+    ref.dispose()
+    return refs.get(path)!
+  }
+  refs.set(path, ref)
+  set({ modelsRev: get().modelsRev + 1 })
+  const m = ref.object
+  m.onDidChangeDirty(() => set({ dirty: { ...get().dirty, [path]: m.isDirty() } }))
+  // typing into a preview tab keeps it, like VS Code
+  m.textEditorModel?.onDidChangeContent(() => {
+    const t = pc(pid).tabs.find((x) => x.path === path && x.preview)
+    if (t) pinTab(pid, t.key)
+  })
+  const lang = m.textEditorModel?.getLanguageId()
+  if (lang) ensureLanguageClient(pid, lang).catch(() => {})
+  return ref
+}
+
+async function ensureModel(pid: string, path: string): Promise<boolean> {
+  if (refs.has(path)) return true
+  await initVscode()
+  try {
+    adoptRef(pid, path, await createModelReference(monaco.Uri.file(path)))
+    return true
+  } catch (e: any) {
+    toast(e?.message ?? 'Could not open that file')
+    return false
+  }
+}
+
+/* ---------- per-project layout, remembered across restarts ---------- */
+
+const blank = (): ProjectCode => ({ tabs: [], active: null, side: 'files', sideW: 260, termH: 200, termOpen: true, expanded: {}, changesOpen: false, closed: [] })
+const LS = (pid: string) => `tg.code.${pid}`
+
+export function pc(pid: string): ProjectCode {
+  let p = get().byProject[pid]
+  if (!p) {
+    try {
+      p = { ...blank(), ...JSON.parse(localStorage.getItem(LS(pid)) ?? '{}'), closed: [] }
+    } catch {
+      p = blank()
+    }
+    set({ byProject: { ...get().byProject, [pid]: p } })
+    // tabs restored from last time need their models
+    const restored = p
+    Promise.all(restored.tabs.map((t) => ensureModel(pid, t.path))).then((oks) => {
+      const bad = restored.tabs.filter((_, i) => !oks[i]).map((t) => t.key)
+      if (bad.length) upd(pid, (c) => ({ ...c, tabs: c.tabs.filter((t) => !bad.includes(t.key)), active: bad.includes(c.active ?? '') ? c.tabs[0]?.key ?? null : c.active }))
+    })
+  }
+  return p
+}
+
+export function upd(pid: string, f: (p: ProjectCode) => ProjectCode) {
+  const next = f(pc(pid))
+  set({ byProject: { ...get().byProject, [pid]: next } })
+  try {
+    const { closed: _c, ...keep } = next
+    localStorage.setItem(LS(pid), JSON.stringify(keep))
+  } catch {}
+}
+
+const tabKey = (kind: Tab['kind'], path: string) => `${kind}:${path}`
+export const rel = (pid: string, path: string) => {
+  const root = appGet().projects.find((p) => p.id === pid)?.path ?? ''
+  return path.startsWith(root + '/') ? path.slice(root.length + 1) : path
+}
+export const abs = (pid: string, relPath: string) => `${appGet().projects.find((p) => p.id === pid)?.path}/${relPath}`
+
+/* ---------- tabs ---------- */
+
+/** Open a file. Single-click opens a preview tab that the next preview replaces; editing or double-click keeps it. */
+export async function openFile(pid: string, path: string, o: { preview?: boolean; line?: number; col?: number; kind?: Tab['kind'] } = {}) {
+  const kind = o.kind ?? 'file'
+  if (!(await ensureModel(pid, path))) return
+  const key = tabKey(kind, path)
+  upd(pid, (p) => {
+    const existing = p.tabs.find((t) => t.key === key)
+    let tabs = p.tabs
+    if (existing) {
+      if (!o.preview && existing.preview) tabs = tabs.map((t) => (t.key === key ? { ...t, preview: false } : t))
+    } else {
+      const tab: Tab = { key, kind, path, preview: !!o.preview }
+      const pi = tabs.findIndex((t) => t.preview)
+      if (o.preview && pi >= 0) {
+        const replaced = tabs[pi]
+        tabs = tabs.map((t, i) => (i === pi ? tab : t))
+        if (!tabs.some((t) => t.path === replaced.path)) queueMicrotask(() => dropModel(replaced.path))
+      } else {
+        const ai = tabs.findIndex((t) => t.key === p.active)
+        tabs = [...tabs.slice(0, ai + 1), tab, ...tabs.slice(ai + 1)]
+      }
+    }
+    return { ...p, tabs, active: key }
+  })
+  if (o.line) set({ reveal: { path, line: o.line, col: o.col ?? 1 } })
+}
+
+export const pinTab = (pid: string, key: string) => upd(pid, (p) => ({ ...p, tabs: p.tabs.map((t) => (t.key === key ? { ...t, preview: false } : t)) }))
+
+export const isDirty = (path: string) => !!refs.get(path)?.object.isDirty()
+
+export async function save(path: string): Promise<boolean> {
+  const ref = refs.get(path)
+  if (!ref) return false
+  try {
+    const ok = await ref.object.save()
+    if (ok !== false) set({ stale: { ...get().stale, [path]: false } })
+    return ok !== false
+  } catch (e: any) {
+    toast(`Could not save ${path.split('/').pop()}: ${e?.message ?? e}`)
+    return false
+  }
+}
+
+/** Save these paths; the toast counts only what actually saved. True when all of them did. */
+async function saveMany(paths: string[]): Promise<boolean> {
+  const ok = (await Promise.all(paths.map(save))).filter(Boolean).length
+  const files = (n: number) => `${n} file${n === 1 ? '' : 's'}`
+  if (paths.length) toast(ok === paths.length ? `Saved ${files(ok)}` : `Saved ${ok} of ${files(paths.length)}; ${paths.length - ok} failed`)
+  return ok === paths.length
+}
+
+export const saveAll = (pid: string) => saveMany([...new Set(pc(pid).tabs.map((t) => t.path))].filter(isDirty))
+/** Every unsaved file in every project, for quitting. */
+export const saveDirty = () => saveMany([...refs.keys()].filter(isDirty))
+
+function dropModel(path: string, discard = false) {
+  const ref = refs.get(path)
+  if (!ref) return
+  if (discard && ref.object.isDirty()) void ref.object.revert()
+  ref.dispose()
+  refs.delete(path)
+  const dirty = { ...get().dirty }
+  delete dirty[path]
+  set({ dirty })
+}
+
+export function closeTab(pid: string, key: string, force = false) {
+  const p = pc(pid)
+  const t = p.tabs.find((x) => x.key === key)
+  if (!t) return
+  const stillOpen = p.tabs.some((x) => x.key !== key && x.path === t.path)
+  if (!force && !stillOpen && isDirty(t.path)) {
+    confirmDlg({ title: `Discard changes to ${t.path.split('/').pop()}?`, body: 'Your edits are not saved.', yes: 'Discard', onYes: () => closeTab(pid, key, true) })
+    return
+  }
+  upd(pid, (p) => {
+    const i = p.tabs.findIndex((x) => x.key === key)
+    const tabs = p.tabs.filter((x) => x.key !== key)
+    const active = p.active === key ? (tabs[i] ?? tabs[i - 1])?.key ?? null : p.active
+    return { ...p, tabs, active, closed: [...p.closed.slice(-19), t] }
+  })
+  if (!stillOpen) dropModel(t.path, force)
+}
+
+export function closeOthers(pid: string, key: string, onlyRight = false) {
+  const p = pc(pid)
+  const i = p.tabs.findIndex((t) => t.key === key)
+  p.tabs.filter((t, j) => t.key !== key && (!onlyRight || j > i) && !isDirty(t.path)).forEach((t) => closeTab(pid, t.key))
+}
+
+export async function reopenClosed(pid: string) {
+  const t = pc(pid).closed.at(-1)
+  if (!t) return
+  upd(pid, (p) => ({ ...p, closed: p.closed.slice(0, -1) }))
+  await openFile(pid, t.path, { kind: t.kind })
+}
+
+/* ---------- disk changes: agents and shells edit files too ---------- */
+
+export async function onDiskChange(paths: string[]) {
+  set({ treeRev: get().treeRev + 1 })
+  fsProvider.fireChanges(paths)
+  for (const path of paths) {
+    const ref = refs.get(path)
+    if (!ref) continue
+    if (!ref.object.isDirty()) await ref.object.revert().catch(() => {}) // reload the clean copy
+    else set({ stale: { ...get().stale, [path]: true } })
+  }
+}
+
+export async function reloadFromDisk(path: string) {
+  await refs.get(path)?.object.revert()
+  set({ stale: { ...get().stale, [path]: false } })
+}
+export const keepMine = (path: string) => set({ stale: { ...get().stale, [path]: false } })
+
+window.tg.on((ch, p) => {
+  if (ch === 'fs:changed') onDiskChange(p.paths)
+})
+
+// Main asks about these on quit; a reload with unsaved files asks first (main shows the dialog).
+useCode.subscribe((s, prev) => {
+  if (s.dirty !== prev.dirty) window.tg.call('code:dirty', Object.keys(s.dirty).filter((k) => s.dirty[k]))
+})
+addEventListener('beforeunload', (e) => {
+  if ([...refs.keys()].some(isDirty)) e.preventDefault()
+})
+
+export const toggleQuickOpen = (v?: boolean) => set({ quickOpen: v ?? !get().quickOpen })
+export const clearReveal = () => set({ reveal: null })
+export const bumpTree = () => set({ treeRev: get().treeRev + 1 })

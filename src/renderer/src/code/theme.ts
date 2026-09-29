@@ -1,0 +1,128 @@
+// The editor's colors, as real VS Code themes, from the same palette as styles/app.css.
+
+const DARK = {
+  bg: '#151626', pane: '#1C1E31', raised: '#272A44', sunk: '#11121F', line: '#2C2F48', line2: '#3E4263',
+  text: '#F1EFFA', muted: '#AEADC8', faint: '#72739A', term: '#D8D6EA',
+  claude: '#FF9466', codex: '#8FA2FF', gemini: '#4FE3CF', dev: '#FFD166', tunnel: '#5CC8FF', db: '#FF8AD8',
+  brand: '#FF7EB3', ok: '#86E39A', warn: '#F5C451', err: '#FF6F8A',
+}
+const LIGHT = {
+  bg: '#E9E8E6', pane: '#F4F3F1', raised: '#E3E2DF', sunk: '#FFFFFF', line: '#DDDBD7', line2: '#C9C7C2',
+  text: '#1D1C1A', muted: '#66645F', faint: '#9A9892', term: '#2D2C29',
+  claude: '#D65F38', codex: '#4B61DE', gemini: '#0C9A8A', dev: '#B98300', tunnel: '#1B82C8', db: '#C43C8E',
+  brand: '#E0537F', ok: '#1C9A4E', warn: '#B87700', err: '#D63A5A',
+}
+
+function theme(name: string, dark: boolean) {
+  const c = dark ? DARK : LIGHT
+  return {
+    name,
+    type: dark ? 'dark' : 'light',
+    colors: {
+      'editor.background': c.pane,
+      'editor.foreground': c.term,
+      'editorLineNumber.foreground': c.faint,
+      'editorLineNumber.activeForeground': c.text,
+      'editor.lineHighlightBackground': c.raised + '80',
+      'editor.lineHighlightBorder': '#00000000',
+      'editor.selectionBackground': c.line2,
+      'editor.inactiveSelectionBackground': c.line,
+      'editor.findMatchBackground': c.brand + '55',
+      'editor.findMatchHighlightBackground': c.dev + '33',
+      'editor.wordHighlightBackground': c.line2 + '88',
+      'editorCursor.foreground': c.brand,
+      'editorIndentGuide.background1': c.line,
+      'editorIndentGuide.activeBackground1': c.line2,
+      'editorWhitespace.foreground': c.line2,
+      'editorWidget.background': c.pane,
+      'editorWidget.border': c.line2,
+      'editorHoverWidget.background': c.pane,
+      'editorHoverWidget.border': c.line2,
+      'editorSuggestWidget.background': c.pane,
+      'editorSuggestWidget.border': c.line2,
+      'editorSuggestWidget.selectedBackground': c.raised,
+      'editorSuggestWidget.highlightForeground': c.brand,
+      'peekView.border': c.codex,
+      'peekViewEditor.background': c.sunk,
+      'peekViewResult.background': c.pane,
+      'peekViewTitle.background': c.raised,
+      'editorError.foreground': c.err,
+      'editorWarning.foreground': c.warn,
+      'editorGutter.addedBackground': c.ok,
+      'editorGutter.modifiedBackground': c.tunnel,
+      'editorGutter.deletedBackground': c.err,
+      'diffEditor.insertedTextBackground': c.ok + '22',
+      'diffEditor.removedTextBackground': c.err + '22',
+      'diffEditor.insertedLineBackground': c.ok + '14',
+      'diffEditor.removedLineBackground': c.err + '14',
+      'scrollbarSlider.background': c.line2 + '66',
+      'scrollbarSlider.hoverBackground': c.line2 + 'aa',
+      'minimap.background': c.pane,
+      'editorStickyScroll.background': c.pane,
+      'editorStickyScrollHover.background': c.raised,
+      'focusBorder': c.brand,
+      'input.background': c.sunk,
+      'input.border': c.line2,
+      'list.activeSelectionBackground': c.raised,
+      'list.hoverBackground': c.raised,
+      'list.highlightForeground': c.brand,
+      'quickInput.background': c.pane,
+      'widget.shadow': '#00000055',
+    },
+    semanticHighlighting: true,
+    tokenColors: [
+      { scope: ['comment', 'punctuation.definition.comment'], settings: { foreground: c.faint, fontStyle: 'italic' } },
+      { scope: ['keyword', 'storage', 'storage.type', 'keyword.operator.new', 'keyword.control'], settings: { foreground: c.codex } },
+      { scope: ['string', 'string.template', 'punctuation.definition.string'], settings: { foreground: c.ok } },
+      { scope: ['constant.numeric', 'constant.language', 'constant.character'], settings: { foreground: c.dev } },
+      { scope: ['entity.name.function', 'support.function', 'meta.function-call entity.name.function'], settings: { foreground: c.tunnel } },
+      { scope: ['entity.name.type', 'entity.name.class', 'support.type', 'support.class', 'entity.other.inherited-class'], settings: { foreground: c.db } },
+      { scope: ['variable', 'meta.definition.variable', 'variable.other.readwrite'], settings: { foreground: c.term } },
+      { scope: ['variable.parameter'], settings: { foreground: c.text } },
+      { scope: ['variable.other.property', 'meta.object-literal.key', 'support.variable.property'], settings: { foreground: c.muted } },
+      { scope: ['punctuation', 'meta.brace', 'keyword.operator'], settings: { foreground: c.muted } },
+      { scope: ['entity.name.tag', 'support.class.component'], settings: { foreground: c.claude } },
+      { scope: ['entity.other.attribute-name'], settings: { foreground: c.dev } },
+      { scope: ['markup.heading', 'entity.name.section'], settings: { foreground: c.claude, fontStyle: 'bold' } },
+      { scope: ['markup.bold'], settings: { fontStyle: 'bold' } },
+      { scope: ['markup.italic'], settings: { fontStyle: 'italic' } },
+      { scope: ['markup.inline.raw', 'markup.fenced_code'], settings: { foreground: c.tunnel } },
+      { scope: ['markup.inserted'], settings: { foreground: c.ok } },
+      { scope: ['markup.deleted'], settings: { foreground: c.err } },
+      { scope: ['invalid'], settings: { foreground: c.err } },
+    ],
+    semanticTokenColors: {
+      'function': c.tunnel,
+      'method': c.tunnel,
+      'class': c.db,
+      'interface': c.db,
+      'type': c.db,
+      'typeParameter': c.db,
+      'enumMember': c.dev,
+      'property': c.muted,
+      'parameter': c.text,
+      'variable.readonly': c.term,
+    },
+  }
+}
+
+export const themeName = (dark: boolean) => (dark ? 'those guys dark' : 'those guys light')
+
+export const THEME_EXTENSION = {
+  config: {
+    name: 'those-guys-themes',
+    publisher: 'those-guys',
+    version: '1.0.0',
+    engines: { vscode: '*' },
+    contributes: {
+      themes: [
+        { id: 'those guys dark', label: 'those guys dark', uiTheme: 'vs-dark' as const, path: './dark.json' },
+        { id: 'those guys light', label: 'those guys light', uiTheme: 'vs' as const, path: './light.json' },
+      ],
+    },
+  },
+  filesOrContents: new Map<string, string | URL>([
+    ['/dark.json', JSON.stringify(theme('those guys dark', true))],
+    ['/light.json', JSON.stringify(theme('those guys light', false))],
+  ]),
+}

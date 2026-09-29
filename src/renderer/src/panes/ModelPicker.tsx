@@ -1,0 +1,161 @@
+import { useState } from 'react'
+import { useApp, acct, acctName, acctIcon, acctColor, toast, get } from '../state/store'
+import { closePop, openMenu, confirmDlg } from '../ui'
+import { call } from '../api'
+import { addPane, refreshAccounts } from '../state/actions'
+import type { ModelChoice, PermissionMode, Provider } from '../../../shared/types'
+
+const WORK: [PermissionMode, string, string][] = [
+  ['default', 'Ask before edits', 'Build asks before each edit or command.'],
+  ['acceptEdits', 'Auto-approve edits', 'Build edits files without asking; commands still ask.'],
+]
+const CLOSE_KEY = 'tg.pickClose'
+
+/** One column per choice (agent, model, effort, permissions); each click applies at once. Build/Plan/Review stays in the composer. */
+export function ModelPicker({ value, onPick, work, onWork }: { value: ModelChoice | null; onPick: (m: ModelChoice) => void; work?: PermissionMode; onWork?: (m: PermissionMode) => void }) {
+  const accounts = useApp((s) => s.accounts)
+  const limits = useApp((s) => s.limits)
+  // the popover's props are a snapshot, so the picker tracks what's been chosen itself
+  const [sel, setSel] = useState(value)
+  const [hi, setHi] = useState(value?.accountId ?? accounts[0]?.account.id)
+  const [wk, setWk] = useState(work)
+  const [autoClose, setAutoClose] = useState(() => {
+    try {
+      return localStorage.getItem(CLOSE_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  const [adding, setAdding] = useState(accounts.length === 0)
+  const [prov, setProv] = useState<Provider>('claude')
+  const [label, setLabel] = useState('')
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const remove = (id: string) => confirmDlg({
+    title: `Remove ${acctName(id)}?`,
+    body: 'It leaves the app. Its login and config folder stay on disk; chats on it need another account picked.',
+    yes: 'Remove account',
+    onYes: async () => {
+      await call('accounts:remove', id)
+      await refreshAccounts()
+    },
+  })
+  const rename = async (id: string, to: string) => {
+    setRenaming(null)
+    if (!to.trim() || to.trim() === acct(id)?.account.label) return
+    await call('accounts:rename', id, to.trim())
+    await refreshAccounts()
+  }
+
+  const cur = accounts.find((a) => a.account.id === hi)
+  const info = (m: ModelChoice | null) => get().accounts.find((a) => a.account.id === m?.accountId)?.models.find((x) => x.id === m?.model)
+  const selInfo = info(sel)
+  const done = () => autoClose && closePop()
+  const pick = (accountId: string, model: string, effort = sel?.effort ?? 'high') => {
+    const efforts = info({ accountId, model, effort })?.efforts ?? []
+    const m = { accountId, model, effort: efforts.includes(effort) ? effort : efforts.includes('high') ? 'high' : efforts.at(-1) ?? effort }
+    setSel(m)
+    onPick(m)
+    done()
+  }
+  const add = async () => {
+    const { account, loginCmd } = await call('accounts:add', prov, label || (prov === 'claude' ? 'work' : 'personal'))
+    await refreshAccounts()
+    closePop()
+    const pid = get().active
+    if (pid) await addPane(pid, 'shell', { cmd: loginCmd, name: `log in · ${account.label}` })
+    toast(`Log in to ${acctName(account.id)} in the new pane. Its models show up here after that.`)
+  }
+  const bars = (id: string) =>
+    (['five_hour', 'seven_day'] as const).map((k) => {
+      const u = limits[`${id}:${k}`]?.utilization
+      if (u == null) return null
+      const left = Math.max(0, Math.round((1 - u) * 100))
+      return (
+        <span key={k} className={`ubar${left < 30 ? ' hot' : ''}`} style={{ ['--v' as any]: `${left}%` }}>
+          <small>{k === 'five_hour' ? '5 hours' : 'Weekly'}</small><small>{left}% left</small><em />
+        </span>
+      )
+    })
+
+  return (
+    <div className="mpick">
+      <div className="mcols">
+        <div className="mcol">
+          <span className="lab">Agent</span>
+          {accounts.map(({ account: a, models }) => {
+            const on = sel?.accountId === a.id
+            return (
+              <div key={a.id}>
+                <button className={`arow${a.id === hi ? ' hi' : ''}${on ? ' on' : ''}`} style={{ ['--c' as any]: `var(${acctColor(a.id)})` }}
+                  onMouseEnter={() => setHi(a.id)} onClick={() => renaming !== a.id && (on ? setHi(a.id) : models[0] && pick(a.id, models[0].id))}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    openMenu(e.clientX, e.clientY, [
+                      { icon: '✎', label: 'Rename', onClick: () => setRenaming(a.id) },
+                      { sep: true },
+                      { icon: '×', label: 'Remove account', danger: true, onClick: () => remove(a.id) },
+                    ])
+                  }}>
+                  <span className="ag">{acctIcon(a.id)}</span>
+                  {renaming === a.id ? (
+                    <input className="agt ren" defaultValue={a.label} autoFocus aria-label="Account name" onFocus={(e) => e.target.select()}
+                      onClick={(e) => e.stopPropagation()} onBlur={(e) => rename(a.id, e.target.value)}
+                      onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRenaming(null) }} />
+                  ) : <b className="agt">{acctName(a.id)}</b>}
+                  <span className="ck">{on ? '✓' : ''}</span>
+                </button>
+                {on && bars(a.id)}
+              </div>
+            )
+          })}
+          {adding ? (
+            <div className="addacct">
+              <select value={prov} onChange={(e) => setProv(e.target.value as Provider)} aria-label="Provider">
+                <option value="claude">Claude Code</option>
+                <option value="codex">Codex</option>
+              </select>
+              <input placeholder="label, e.g. work" value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} aria-label="Account label" autoFocus />
+              <button className="btn go" onClick={add}>Add</button>
+            </div>
+          ) : (
+            <button className="mlink" onClick={() => setAdding(true)}>+ Add an account</button>
+          )}
+        </div>
+        <div className="mcol">
+          <span className="lab">Model</span>
+          {cur?.models.map((m) => (
+            <button key={m.id} className={`mrow${sel?.accountId === cur.account.id && sel.model === m.id ? ' on' : ''}`} title={m.description} onClick={() => pick(cur.account.id, m.id)}>
+              {m.label}
+            </button>
+          ))}
+          {cur && !cur.models.length && <span className="mnone">No models yet. Log in first.</span>}
+        </div>
+        <div className="mcol">
+          <span className="lab">Effort</span>
+          {sel && selInfo?.efforts.map((e) => (
+            <button key={e} className={`mrow${sel.effort === e ? ' on' : ''}`} onClick={() => pick(sel.accountId, sel.model, e)}>
+              {e[0].toUpperCase() + e.slice(1)}
+            </button>
+          ))}
+        </div>
+        {onWork && (
+          <div className="mcol">
+            <span className="lab">Permissions</span>
+            {WORK.map(([m, label, tip]) => (
+              <button key={m} className={`mrow${m === wk ? ' on' : ''}`} title={tip} onClick={() => { setWk(m); onWork(m); done() }}>{label}</button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="mfoot">
+        <span className="grow">{[selInfo?.description, WORK.find(([m]) => m === wk)?.[2]].filter(Boolean).join(' ')}</span>
+        <label><input type="checkbox" checked={autoClose} onChange={(e) => {
+          setAutoClose(e.target.checked)
+          try {
+            localStorage.setItem(CLOSE_KEY, e.target.checked ? '1' : '0')
+          } catch {}
+        }} /> Close after selection</label>
+      </div>
+    </div>
+  )
+}

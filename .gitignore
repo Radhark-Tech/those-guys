@@ -1,0 +1,38 @@
+# deps & build output
+node_modules/
+out/
+dist/
+release/
+*.tsbuildinfo
+coverage/
+
+# secrets / local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.cer
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+electron-builder.env
+
+# internal review notes (contain local paths + open security findings)
+REVIEW*.md
+
+# logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# tooling
+.claude/

@@ -1,0 +1,238 @@
+// The one contract between renderer and main: every `tg:` call, its arguments and its result.
+import { z } from 'zod'
+import type { Account, ChatMeta, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand } from './types'
+import { SOUNDS, type Sound } from './types'
+import type { Detected, Look, Prefs } from '../main/look'
+import type { FoundProject } from '../main/history'
+import type { ProviderStat, SearchHit } from '../main/files'
+
+/** The editor's file provider gets errors as values, so VS Code can map them to its own codes. */
+export type Provided<T> = { ok: true; value: T } | { ok: false; code: string; message: string }
+
+export interface Calls {
+  'projects:list': () => Project[]
+  'projects:open': () => Project | null
+  'projects:close': (id: string) => void
+  'ws:get': (projectId: string) => unknown
+  'ws:set': (projectId: string, data: object) => void
+  /** Stop everything a finished session owned: kill its shells, stop and close its chats. */
+  'session:end': (ptyIds: string[], chatIds: string[]) => void
+
+  'pty:create': (projectId: string, cmd?: string) => string
+  'pty:write': (id: string, data: string) => void
+  'pty:resize': (id: string, cols: number, rows: number) => void
+  'pty:kill': (id: string) => void
+  'pty:buffer': (id: string) => string
+  'pty:alive': (id: string) => boolean
+  'pty:tail': (id: string, lines?: number) => string
+
+  'git:status': (projectId: string) => GitStatus | null
+  'git:head': (projectId: string, path: string) => string
+  'git:branches': (projectId: string) => string[]
+  /** null when it worked, else git's message */
+  'git:switch': (projectId: string, name: string, create: boolean) => string | null
+  'git:push': (projectId: string) => string | null
+  'fs:list': (projectId: string, dir?: string) => DirEntry[]
+  'fs:create': (projectId: string, path: string, dir: boolean) => void
+  'fs:rename': (projectId: string, from: string, to: string) => void
+  'fs:trash': (projectId: string, path: string) => void
+  'fs:all': (projectId: string) => string[]
+  'fs:search': (projectId: string, q: string, o?: { regex?: boolean; caseSensitive?: boolean }) => SearchHit[]
+  'fs:reveal': (projectId: string, path: string) => void
+  'fs:watch': (projectId: string) => void
+
+  'fsp:stat': (p: string) => Provided<ProviderStat>
+  'fsp:readdir': (p: string) => Provided<[string, number][]>
+  'fsp:read': (p: string) => Provided<Uint8Array>
+  'fsp:write': (p: string, data: Uint8Array) => Provided<void>
+  'fsp:mkdir': (p: string) => Provided<void>
+  'fsp:delete': (p: string) => Provided<void>
+  'fsp:rename': (from: string, to: string) => Provided<void>
+
+  'lsp:server': (language: string) => string | null
+  'lsp:start': (projectId: string, serverId: string) => boolean
+  'lsp:send': (key: string, msg: object) => void
+  'lsp:stop': (key: string) => void
+
+  'accounts:list': () => { account: Account; models: ModelInfo[] }[]
+  'accounts:add': (provider: Provider, label: string) => { account: Account; loginCmd: string }
+  'accounts:rename': (id: string, label: string) => void
+  'accounts:remove': (id: string) => void
+  'skills:list': (accountId: string) => Skill[]
+  'skills:read': (accountId: string, name: string) => string
+  'skills:write': (accountId: string, name: string, text: string) => void
+  'skills:trash': (accountId: string, name: string) => void
+
+  'chats:create': (projectId: string, model: ModelChoice, mode?: PermissionMode) => ChatMeta
+  'chats:get': (id: string) => { meta: ChatMeta; entries: LogEntry[]; busy: boolean }
+  /** `images` are names from chats:image. */
+  'chats:send': (id: string, text: string, images?: string[]) => void
+  /** Save a pasted image in <repo>/.those-guys/pastes; returns its name, served at tg-asset://img/<name>. */
+  'chats:image': (projectId: string, data: Uint8Array, ext: string) => string
+  /** The project's pasted images, newest first, with the message each was sent in (if it was). */
+  'chats:pastes': (projectId: string) => Paste[]
+  /** Open a saved image in the default app (Preview). */
+  'chats:openImage': (name: string) => void
+  'chats:model': (id: string, model: ModelChoice) => void
+  'chats:mode': (id: string, mode: PermissionMode) => void
+  'chats:work': (id: string, mode: PermissionMode) => void
+  'chats:title': (id: string, title: string) => void
+  'chats:interrupt': (id: string) => void
+  'chats:compact': (id: string) => void
+  'chats:commands': (id: string) => SlashCommand[]
+  /** Three follow-up prompts from the agent behind the project's latest reply; [] when there's none yet. */
+  'chats:suggest': (projectId: string) => string[]
+  'chats:permission': (reqId: string, decision: PermissionDecision) => void
+  'chats:answer': (reqId: string, answers?: Record<string, string>) => void
+  'chats:plan': (reqId: string, reply: PlanReply) => void
+  'limits:get': () => Record<string, RateLimit>
+
+  'look:detect': () => Detected[]
+  'look:import': (product: string) => Look
+  'look:get': () => Look | null
+  'look:remove': () => void
+  'prefs:get': () => Prefs
+  'prefs:set': (patch: Partial<Prefs>) => void
+  /** Show a test notification; the first one makes macOS ask for permission. */
+  'notify:test': (title: string) => void
+  'notify:settings': () => void
+  /** Preview an alert sound. */
+  'sound:play': (sound: Sound) => void
+
+  /** Past sessions found in the CLIs' own history, grouped by project folder. */
+  'history:scan': () => FoundProject[]
+  /** Open these folders as projects with their found sessions as done chats. */
+  'history:import': (paths: string[]) => { project: Project; chats: { meta: ChatMeta; updatedAt: number }[] }[]
+
+  /** Files with unsaved edits, so quitting can offer to save them. */
+  'code:dirty': (paths: string[]) => void
+  /** The renderer's answer to an MCP tool call that main forwarded as an `mcp:call` event. */
+  'mcp:reply': (reqId: string, r: { value?: unknown; error?: string }) => void
+}
+
+export type CallName = keyof Calls
+
+/**
+ * What main accepts for each call's arguments, checked before the handler runs.
+ * s string · n number · b boolean · o object · s[] strings · u8 bytes · a|b|c one of those words · trailing ? optional
+ */
+export const ARGS: { [K in CallName]: string } = {
+  'projects:list': '',
+  'projects:open': '',
+  'projects:close': 's',
+  'ws:get': 's',
+  'ws:set': 's o',
+  'session:end': 's[] s[]',
+  'pty:create': 's s?',
+  'pty:write': 's s',
+  'pty:resize': 's n n',
+  'pty:kill': 's',
+  'pty:buffer': 's',
+  'pty:alive': 's',
+  'pty:tail': 's n?',
+  'git:status': 's',
+  'git:head': 's s',
+  'git:branches': 's',
+  'git:switch': 's s b',
+  'git:push': 's',
+  'fs:list': 's s?',
+  'fs:create': 's s b',
+  'fs:rename': 's s s',
+  'fs:trash': 's s',
+  'fs:all': 's',
+  'fs:search': 's s o?',
+  'fs:reveal': 's s',
+  'fs:watch': 's',
+  'fsp:stat': 's',
+  'fsp:readdir': 's',
+  'fsp:read': 's',
+  'fsp:write': 's u8',
+  'fsp:mkdir': 's',
+  'fsp:delete': 's',
+  'fsp:rename': 's s',
+  'lsp:server': 's',
+  'lsp:start': 's s',
+  'lsp:send': 's o',
+  'lsp:stop': 's',
+  'accounts:list': '',
+  'accounts:add': 'claude|codex s',
+  'accounts:rename': 's s',
+  'accounts:remove': 's',
+  'skills:list': 's',
+  'skills:read': 's s',
+  'skills:write': 's s s',
+  'skills:trash': 's s',
+  'chats:create': 's o agent|default|acceptEdits|plan|review?',
+  'chats:get': 's',
+  'chats:send': 's s s[]?',
+  'chats:image': 's u8 png|jpeg|gif|webp',
+  'chats:pastes': 's',
+  'chats:openImage': 's',
+  'chats:model': 's o',
+  'chats:mode': 's agent|default|acceptEdits|plan|review',
+  'chats:work': 's default|acceptEdits',
+  'chats:title': 's s',
+  'chats:interrupt': 's',
+  'chats:compact': 's',
+  'chats:commands': 's',
+  'chats:suggest': 's',
+  'chats:permission': 's allow|always|deny',
+  'chats:answer': 's o?',
+  'chats:plan': 's o',
+  'limits:get': '',
+  'look:detect': '',
+  'look:import': 's',
+  'look:get': '',
+  'look:remove': '',
+  'prefs:get': '',
+  'prefs:set': 'o',
+  'notify:test': 's',
+  'notify:settings': '',
+  'sound:play': 's',
+  'history:scan': '',
+  'history:import': 's[]',
+  'code:dirty': 's[]',
+  'mcp:reply': 's o',
+}
+
+const is: Record<string, (v: unknown) => boolean> = {
+  s: (v) => typeof v === 'string',
+  n: (v) => typeof v === 'number' && Number.isFinite(v),
+  b: (v) => typeof v === 'boolean',
+  o: (v) => typeof v === 'object' && v !== null && !Array.isArray(v),
+  's[]': (v) => Array.isArray(v) && v.every((x) => typeof x === 'string'),
+  u8: (v) => v instanceof Uint8Array,
+}
+
+/** Why these arguments don't fit the spec, or null when they do. */
+export function badArgs(spec: string, args: unknown[]): string | null {
+  const want = spec ? spec.split(' ') : []
+  if (args.length > want.length) return `expected at most ${want.length} arguments, got ${args.length}`
+  for (let i = 0; i < want.length; i++) {
+    const opt = want[i].endsWith('?')
+    const kind = opt ? want[i].slice(0, -1) : want[i]
+    const v = args[i]
+    if (v === undefined && opt) continue
+    const fits = is[kind] ? is[kind](v) : kind.split('|').includes(v as string)
+    if (!fits) return `argument ${i + 1} should be ${kind}`
+  }
+  return null
+}
+
+/* ---------- nested payloads: ARGS only checks "is an object", these check what's inside ---------- */
+
+export const ModelChoiceSchema = z.object({ accountId: z.string(), model: z.string(), effort: z.string() })
+export const PlanReplySchema = z.union([
+  z.object({ mode: z.enum(['acceptEdits', 'default']), model: ModelChoiceSchema.optional() }),
+  z.object({ feedback: z.string() }),
+])
+export const PrefsPatchSchema = z.object({
+  mcp: z.boolean(),
+  awake: z.boolean(),
+  name: z.string(),
+  onboard: z.enum(['name', 'notify', 'look', 'import', 'done']),
+  theme: z.enum(['system', 'light', 'dark']),
+  notify: z.boolean(),
+  soundDecision: z.boolean(),
+  sound: z.enum(Object.keys(SOUNDS) as [Sound, ...Sound[]]),
+}).partial().strict()

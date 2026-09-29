@@ -1,0 +1,122 @@
+import { useEffect, useRef, useState } from 'react'
+import { call } from '../api'
+import { initVscode, monaco, setOpenEditor } from './vscode'
+import { Loader } from '../panes/AgentMark'
+import { useCode, refs, adoptRef, openFile, clearReveal, type Tab } from './codeStore'
+
+type Status = { line: number; col: number; sel: number; lang: string }
+
+/**
+ * One VS Code editor for the whole Code tab; switching tabs swaps its model and restores that file's
+ * scroll and cursor. Diff tabs use a second, lazily created diff editor.
+ */
+export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | null; onStatus: (s: Status) => void }) {
+  const host = useRef<HTMLDivElement>(null)
+  const diffHost = useRef<HTMLDivElement>(null)
+  const ed = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
+  const diff = useRef<monaco.editor.IStandaloneDiffEditor | null>(null)
+  const views = useRef(new Map<string, monaco.editor.ICodeEditorViewState | null>())
+  const shown = useRef<string | null>(null)
+  const [ready, setReady] = useState(false)
+  const models = useCode((s) => s.modelsRev) // re-run when a file's model finishes loading
+  const reveal = useCode((s) => s.reveal)
+
+  useEffect(() => {
+    let disposed = false
+    initVscode().then(() => {
+      if (disposed || !host.current) return
+      const e = monaco.editor.create(host.current, { model: null, automaticLayout: true })
+      ed.current = e
+      const report = () => {
+        const s = e.getSelection()
+        const m = e.getModel()
+        if (s && m) onStatus({ line: s.positionLineNumber, col: s.positionColumn, sel: m.getValueInRange(s).length, lang: m.getLanguageId() })
+      }
+      e.onDidChangeCursorSelection(report)
+      e.onDidChangeModel(report)
+      // Go to definition, references and links into other files land in our tabs.
+      setOpenEditor(async (modelRef, options) => {
+        const path = modelRef.object.textEditorModel.uri.fsPath
+        const ref = adoptRef(pid, path, modelRef as any)
+        e.setModel(ref.object.textEditorModel)
+        shown.current = path
+        const sel = (options as any)?.selection
+        await openFile(pid, path, { preview: true, line: sel?.startLineNumber, col: sel?.startColumn })
+        return e
+      })
+      setReady(true)
+    })
+    return () => {
+      disposed = true
+      ed.current?.dispose()
+      diff.current?.dispose()
+      ed.current = null
+      diff.current = null
+    }
+  }, [pid])
+
+  // show the active tab
+  useEffect(() => {
+    const e = ed.current
+    if (!ready || !e || !tab) return
+    const ref = refs.get(tab.path)
+    if (!ref) return
+    if (tab.kind === 'file') {
+      const model = ref.object.textEditorModel
+      if (e.getModel() !== model) {
+        if (shown.current) views.current.set(shown.current, e.saveViewState())
+        e.setModel(model)
+        const v = views.current.get(tab.path)
+        if (v) e.restoreViewState(v)
+      }
+      shown.current = tab.path
+      e.focus()
+    } else {
+      let cancelled = false
+      call('git:head', pid, tab.path).then((head) => {
+        if (cancelled || !diffHost.current) return
+        diff.current ??= monaco.editor.createDiffEditor(diffHost.current, { automaticLayout: true, renderSideBySide: true, originalEditable: false, minimap: { enabled: false } })
+        const modified = ref.object.textEditorModel
+        if (!modified) return
+        const old = diff.current.getModel()?.original
+        const original = monaco.editor.createModel(head, modified.getLanguageId(), monaco.Uri.parse(`head:${tab.path}?${Date.now()}`))
+        diff.current.setModel({ original, modified })
+        old?.dispose()
+      })
+      return () => {
+        cancelled = true
+      }
+    }
+  }, [ready, tab?.key, models])
+
+  // jump to a line (search results, quick open :42, definitions)
+  useEffect(() => {
+    const e = ed.current
+    if (!ready || !e || !reveal || !tab || reveal.path !== tab.path || tab.kind !== 'file') return
+    if (e.getModel() !== refs.get(tab.path)?.object.textEditorModel) return
+    e.setPosition({ lineNumber: reveal.line, column: reveal.col })
+    e.revealLineInCenterIfOutsideViewport(reveal.line)
+    e.focus()
+    clearReveal()
+  }, [ready, reveal, tab?.key, models])
+
+  const isDiff = tab?.kind === 'diff'
+  return (
+    <div className="monaco-host">
+      <div ref={host} className="mh" style={{ display: tab && !isDiff ? 'block' : 'none' }} />
+      <div ref={diffHost} className="mh" style={{ display: isDiff ? 'block' : 'none' }} />
+      {!tab && (
+        <div className="empty">
+          <div className="hints">
+            <span><kbd>⌘P</kbd> go to file</span>
+            <span><kbd>⌘⇧F</kbd> search in files</span>
+            <span><kbd>F12</kbd> go to definition · <kbd>⇧F12</kbd> references · <kbd>F2</kbd> rename</span>
+            <span><kbd>⌘B</kbd> sidebar · <kbd>⌘J</kbd> terminal · <kbd>F1</kbd> all editor commands</span>
+            <span><kbd>⌘S</kbd> save · <kbd>⌘⌥S</kbd> save all · <kbd>⌘W</kbd> close tab · <kbd>⌘⇧T</kbd> reopen</span>
+          </div>
+        </div>
+      )}
+      {tab && !ready && <div className="empty"><Loader label="those guys are setting up your editor" /></div>}
+    </div>
+  )
+}

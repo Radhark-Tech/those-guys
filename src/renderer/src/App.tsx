@@ -1,0 +1,118 @@
+import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react'
+import { useApp, set, get, curSession } from './state/store'
+import { addPane, addProject, closePane, newSession, toggleZoom } from './state/actions'
+import { ProjectTabs, Rail, SessionList, Toolbar, StatusBar, addPaneMenu, openEnv } from './chrome/Chrome'
+import { PaneTree } from './panes/PaneTree'
+import { Overlays, menuAt } from './ui'
+import { LookPrompt } from './chrome/LookPrompt'
+import { Loader } from './panes/AgentMark'
+import { SkillsView } from './chrome/Skills'
+import { ArtifactsView } from './chrome/Artifacts'
+import { Onboarding, Profile, loadProfile } from './chrome/Onboarding'
+
+// Preload the editor when idle; the loading animation shows only while it's actually loading.
+const loadCode = () => import('./code/CodeView')
+const CodeView = lazy(() => loadCode().then((m) => ({ default: m.CodeView })))
+const preloadCode = () => requestIdleCallback(() => loadCode().then(() => import('./code/vscode')).then((m) => m.initVscode()).catch(() => {}))
+
+/** Keeps a failing view (e.g. the editor chunk not loading) from blanking the whole window. */
+class ViewBoundary extends Component<{ children: ReactNode }, { err: Error | null }> {
+  state = { err: null as Error | null }
+  static getDerivedStateFromError(err: Error) {
+    return { err }
+  }
+  render() {
+    if (!this.state.err) return this.props.children
+    return (
+      <div className="welcome">
+        <div>
+          <p>This view crashed: {this.state.err.message}</p>
+          <button className="btn go" onClick={() => location.reload()}>Reload</button>
+        </div>
+      </div>
+    )
+  }
+}
+
+function Welcome() {
+  return (
+    <div className="welcome">
+      <div>
+        <h1><span>t</span><span>h</span><span>o</span><span>s</span><span>e</span>&nbsp;guys</h1>
+        <p>Open a project folder to start. Your shells and chats live per project.</p>
+        <button className="btn go" onClick={addProject}>Open a folder…</button>
+      </div>
+    </div>
+  )
+}
+
+/** App-wide shortcuts. Pane shortcuts act on the focused pane of the current session. */
+function useShortcuts() {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!e.metaKey) return
+      const pid = get().active
+      if (!pid) return
+      const w = get().ws[pid]
+      const focus = curSession(w)?.focus ?? null
+      const k = e.key.toLowerCase()
+      const views = { '1': 'sessions', '2': 'code', '3': 'skills', '4': 'artifacts' } as const
+      if (k in views) { e.preventDefault(); set({ view: views[k as keyof typeof views] }) }
+      else if (k === 'e' && !e.shiftKey) { e.preventDefault(); openEnv(pid, document.querySelector('.bar .envb')) }
+      else if (get().view !== 'sessions') return
+      else if (k === 't') { e.preventDefault(); const b = document.querySelector('.ib.addp'); if (b) menuAt(b, addPaneMenu(pid)) }
+      else if (k === 'n') { e.preventDefault(); newSession(pid) }
+      else if (k === 'd' && focus != null) { e.preventDefault(); addPane(pid, w.panes[focus].kind, { nextTo: focus, dir: e.shiftKey ? 'col' : 'row' }) }
+      else if (k === 'enter' && e.shiftKey && focus != null) { e.preventDefault(); toggleZoom(pid, focus) }
+      else if (k === 'w' && focus != null) { e.preventDefault(); closePane(pid, focus) }
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [])
+}
+
+export function App() {
+  const ready = useApp((s) => s.ready)
+  const active = useApp((s) => s.active)
+  const view = useApp((s) => s.view)
+  const hasWs = useApp((s) => !!(active && s.ws[active]))
+  useShortcuts()
+  useEffect(() => {
+    if (!ready) return
+    preloadCode()
+    loadProfile()
+  }, [ready])
+  if (!ready) return null
+  return (
+    <div className="app">
+      <ProjectTabs />
+      <Rail />
+      {active && hasWs ? (
+        view === 'sessions' ? (
+          <div className="view sessions">
+            <SessionList pid={active} />
+            <Toolbar pid={active} />
+            <PaneTree pid={active} />
+          </div>
+        ) : view === 'skills' ? (
+          <SkillsView />
+        ) : view === 'artifacts' ? (
+          <ArtifactsView pid={active} />
+        ) : (
+          <ViewBoundary>
+            <Suspense fallback={<Loader label="those guys are setting up your editor" />}>
+              <CodeView pid={active} />
+            </Suspense>
+          </ViewBoundary>
+        )
+      ) : (
+        <Welcome />
+      )}
+      <StatusBar />
+      <Overlays />
+      <LookPrompt />
+      <Profile />
+      <Onboarding />
+    </div>
+  )
+}

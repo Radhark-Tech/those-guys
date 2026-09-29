@@ -1,0 +1,60 @@
+import { useEffect, useRef, useState } from 'react'
+import { call } from '../api'
+import { getTerm, peekTerm, disposeTerm } from './terms'
+import { replacePty } from '../state/actions'
+import type { Pane } from '../state/store'
+
+/** A real shell. The xterm lives in terms.ts; this only attaches it and keeps it fitted. */
+export function ShellPane({ pid, pane, focused }: { pid: string; pane: Pane; focused: boolean }) {
+  const host = useRef<HTMLDivElement>(null)
+  // A terminal attaches only once its shell is known to be alive; a cached one for a dead shell shows stale output.
+  const known = () => (peekTerm(pane.ptyId!)?.exited === false ? 'live' : 'check')
+  const [status, setStatus] = useState<'check' | 'live' | 'dead'>(known)
+  const dead = status === 'dead'
+
+  useEffect(() => {
+    let cancelled = false
+    setStatus(known())
+    call('pty:alive', pane.ptyId!).then(async (alive) => {
+      if (cancelled) return
+      if (alive) return setStatus('live')
+      disposeTerm(pane.ptyId!)
+      // Shells don't survive an app restart or a project close. A plain shell just comes back; a command waits for you.
+      if (!pane.cmd) replacePty(pid, pane.sid, await call('pty:create', pid))
+      else setStatus('dead')
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [pane.ptyId])
+
+  useEffect(() => {
+    if (status !== 'live' || !host.current) return
+    const e = getTerm(pane.ptyId!)
+    host.current.appendChild(e.el)
+    const fit = () => {
+      try {
+        e.fit.fit()
+      } catch {}
+    }
+    const ro = new ResizeObserver(fit)
+    ro.observe(host.current)
+    fit()
+    return () => ro.disconnect()
+  }, [pane.ptyId, status])
+
+  useEffect(() => {
+    if (focused && status === 'live') getTerm(pane.ptyId!).term.focus()
+  }, [focused, status, pane.ptyId])
+
+  if (dead)
+    return (
+      <div className="deadpane">
+        <span>This shell isn’t running anymore.</span>
+        <button className="btn go" onClick={async () => replacePty(pid, pane.sid, await call('pty:create', pid, pane.cmd))}>
+          ▶ Run <code>{pane.cmd}</code> again
+        </button>
+      </div>
+    )
+  return <div className="termhost" ref={host} />
+}

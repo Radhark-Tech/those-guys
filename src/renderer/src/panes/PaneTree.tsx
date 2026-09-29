@@ -1,0 +1,199 @@
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useApp, curSession, acctColor, modelLabel } from '../state/store'
+import { addPane, closePane, focusPane, movePane, recolorPane, renamePane, setTree, swapPanes, toggleZoom } from '../state/actions'
+import { isLeaf, leaves, setSizes, type Node, type Side, type Split } from './tree'
+import { openMenu, type MenuItem } from '../ui'
+import { call } from '../api'
+import { ShellPane } from './ShellPane'
+import { ChatPane } from './ChatPane'
+
+export function paneMenu(pid: string, sid: number | null): MenuItem[] {
+  const pane = sid != null ? useApp.getState().ws[pid].panes[sid] : null
+  const add: MenuItem[] = [
+    { heading: pane ? 'Add next to this pane' : 'Add to the right' },
+    { icon: '◎', label: 'Chat', onClick: () => addPane(pid, 'chat', { nextTo: sid ?? undefined }) },
+    { icon: '❯', label: 'Shell', onClick: () => addPane(pid, 'shell', { nextTo: sid ?? undefined }) },
+  ]
+  if (!pane || sid == null) return add
+  const s = curSession(useApp.getState().ws[pid])
+  const zoomed = s?.zoom === sid
+  const focus = s?.focus
+  return [
+    { heading: pane.name },
+    ...(s?.panes.length === 1 && pane.kind === 'chat' ? [] : [{ icon: '✎', label: 'Rename pane', onClick: () => document.querySelector<HTMLElement>(`[data-sid="${sid}"] .ph b`)?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) }]),
+    ...(focus != null && focus !== sid && !zoomed ? [{ icon: '⇄', label: 'Swap with focused pane', onClick: () => swapPanes(pid, sid, focus) }] : []),
+    { icon: '◫', label: 'Split right', kbd: '⌘D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },
+    { icon: '⊟', label: 'Split down', kbd: '⌘⇧D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' }) },
+    { icon: zoomed ? '⤡' : '⤢', label: zoomed ? 'Exit full size' : 'Full size', kbd: '⌘⇧↩', onClick: () => toggleZoom(pid, sid) },
+    ...(pane.kind === 'shell' ? [{ icon: '●', label: 'Change color', onClick: () => recolorPane(pid, sid) }] : []),
+    { sep: true },
+    ...add,
+    { sep: true },
+    { icon: '×', label: 'Close pane', kbd: '⌘W', danger: true, onClick: () => closePane(pid, sid) },
+  ]
+}
+
+let dragSid: number | null = null
+
+/** Where a drop lands: the outer quarter of each edge splits that side; the middle swaps. */
+function dropZone(e: React.DragEvent): Side | 'swap' {
+  const r = e.currentTarget.getBoundingClientRect()
+  const x = (e.clientX - r.left) / r.width
+  const y = (e.clientY - r.top) / r.height
+  const d = Math.min(x, 1 - x, y, 1 - y)
+  if (d > 0.25) return 'swap'
+  return d === x ? 'left' : d === 1 - x ? 'right' : d === y ? 'top' : 'bottom'
+}
+
+function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSProperties }) {
+  const pane = useApp((s) => s.ws[pid].panes[sid])
+  const focused = useApp((s) => curSession(s.ws[pid])?.focus === sid)
+  const chat = useApp((s) => (pane?.chatId ? s.chats[pane.chatId] : null))
+  const solo = useApp((s) => curSession(s.ws[pid])?.panes.length === 1)
+  const zoomed = useApp((s) => curSession(s.ws[pid])?.zoom === sid)
+  const [drop, setDrop] = useState<Side | 'swap' | null>(null)
+  const [editing, setEditing] = useState(false)
+  if (!pane) return null
+  const color = pane.kind === 'chat' && chat ? acctColor(chat.meta.model.accountId) : pane.color
+
+  return (
+    <section
+      className={`pane${focused ? ' focus' : ''}${drop === 'swap' ? ' droptarget' : ''}`}
+      data-sid={sid}
+      data-drop={drop ?? undefined}
+      style={{ ...style, ['--sc' as any]: `var(${color})`, ['--ac' as any]: `var(${color})` }}
+      onMouseDown={(e) => e.button === 0 && !focused && focusPane(pid, sid)} // a right-click keeps focus, so the menu can swap with it
+      onContextMenu={(e) => {
+        if ((e.target as Element).closest('textarea, input, .xterm')) return
+        e.preventDefault()
+        e.stopPropagation()
+        const sel = getSelection()?.toString() ?? ''
+        const copy: MenuItem[] = sel ? [{ icon: '⧉', label: 'Copy', kbd: '⌘C', onClick: () => navigator.clipboard.writeText(sel) }, { sep: true }] : []
+        openMenu(e.clientX, e.clientY, [...copy, ...paneMenu(pid, sid)])
+      }}
+      onDragOver={(e) => { if (dragSid != null && dragSid !== sid) { e.preventDefault(); setDrop(dropZone(e)) } }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node)) setDrop(null) }}
+      onDrop={(e) => {
+        e.preventDefault()
+        setDrop(null)
+        if (dragSid == null || dragSid === sid) return
+        const z = dropZone(e)
+        if (z === 'swap') swapPanes(pid, dragSid, sid)
+        else movePane(pid, dragSid, sid, z)
+      }}
+    >
+      <header className="ph" draggable={!editing} title="Drag to move · double-click the title to rename"
+        onDragStart={(e) => { dragSid = sid; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(sid)) }}
+        onDragEnd={() => (dragSid = null)}>
+        {pane.kind === 'shell' && <span className="ix" title="Change color" onClick={() => recolorPane(pid, sid)}>❯</span>}
+        {pane.kind === 'shell' && <span className="led on" />}
+        {chat?.busy && <span className="led busy" />}
+        {!(solo && pane.kind === 'chat') && <b
+          contentEditable={editing}
+          suppressContentEditableWarning
+          onDoubleClick={(e) => { setEditing(true); requestAnimationFrame(() => { const el = e.target as HTMLElement; el.focus(); getSelection()?.selectAllChildren(el) }) }}
+          onBlur={(e) => { setEditing(false); const v = e.currentTarget.textContent?.trim(); if (v && v !== pane.name) renamePane(pid, sid, v); else e.currentTarget.textContent = pane.name }}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLElement).blur() } }}
+        >{pane.name}</b>}
+        <span className="pmeta">{chat ? modelLabel(chat.meta.model) : pane.cmd ?? 'zsh'}</span>
+        <span className="grow" />
+        {chat && (
+          <button className={`pa ctx${chat.meta.ctx > 60 ? ' hot' : ''}`} disabled={chat.busy} title={`Context ${chat.meta.ctx}% used · click to /compact`}
+            onClick={() => call('chats:compact', pane.chatId!)}>compact ({chat.meta.ctx}%)</button>
+        )}
+        <button className="pa" title="Split right ⌘D" onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' })}>◫</button>
+        <button className="pa" title="Split down ⌘⇧D" onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' })}>⊟</button>
+        <button className="pa" title={zoomed ? 'Back to the layout ⌘⇧↩' : 'Full size ⌘⇧↩'} aria-pressed={zoomed} onClick={() => toggleZoom(pid, sid)}>{zoomed ? '⤡' : '⤢'}</button>
+        <button className="pa" title="Close pane ⌘W" onClick={() => closePane(pid, sid)}>×</button>
+      </header>
+      {pane.kind === 'shell' ? <ShellPane pid={pid} pane={pane} focused={focused} /> : <ChatPane pid={pid} chatId={pane.chatId!} focused={focused} />}
+    </section>
+  )
+}
+
+function SplitView({ pid, node, path, style }: { pid: string; node: Split; path: number[]; style?: CSSProperties }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const row = node.dir === 'row'
+
+  const startDrag = (i: number, ev: React.PointerEvent) => {
+    ev.preventDefault()
+    const kids = [...ref.current!.children].filter((c) => !c.classList.contains('gut'))
+    const A = kids[i - 1].getBoundingClientRect()
+    const B = kids[i].getBoundingClientRect()
+    const start = row ? A.left : A.top
+    const end = row ? B.right : B.bottom
+    const total = node.sizes[i - 1] + node.sizes[i]
+    const gut = ev.currentTarget as HTMLElement
+    gut.classList.add('drag')
+    const move = (e: PointerEvent) => {
+      const f = Math.min(0.9, Math.max(0.1, ((row ? e.clientX : e.clientY) - start) / (end - start)))
+      const sizes = [...node.sizes]
+      sizes[i - 1] = total * f
+      sizes[i] = total * (1 - f)
+      const tree = curSession(useApp.getState().ws[pid])?.tree
+      if (tree) setTree(pid, setSizes(tree, path, sizes))
+    }
+    const up = () => {
+      gut.classList.remove('drag')
+      removeEventListener('pointermove', move)
+      removeEventListener('pointerup', up)
+    }
+    addEventListener('pointermove', move)
+    addEventListener('pointerup', up)
+  }
+
+  return (
+    <div className={`split ${node.dir}`} ref={ref} style={style}>
+      {node.kids.map((k, i) => (
+        <SplitKid key={isLeaf(k) ? `p${k.sid}` : `s${i}`} pid={pid} node={k} path={[...path, i]} grow={node.sizes[i]}
+          gutter={i > 0 ? <div className="gut" role="separator" title="Drag to resize · double-click to even out" onPointerDown={(e) => startDrag(i, e)}
+            onDoubleClick={() => { const tree = curSession(useApp.getState().ws[pid])?.tree; if (tree) setTree(pid, setSizes(tree, path, node.sizes.map(() => 1))) }} /> : null} />
+      ))}
+    </div>
+  )
+}
+
+function SplitKid({ pid, node, path, grow, gutter }: { pid: string; node: Node; path: number[]; grow: number; gutter: React.ReactNode }) {
+  const style = { flex: `${grow} 1 0` }
+  return (
+    <>
+      {gutter}
+      {isLeaf(node) ? <PaneBox pid={pid} sid={node.sid} style={style} /> : <SplitView pid={pid} node={node} path={path} style={style} />}
+    </>
+  )
+}
+
+/** Full size: every pane at full width in a snapped strip, so a sideways swipe reaches the others. */
+function ZoomStrip({ pid, sids, zoom }: { pid: string; sids: number[]; zoom: number }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const kids = () => [...ref.current!.children] as HTMLElement[]
+  // Jump only when zoom changed from elsewhere (a click, a shortcut); a swipe is already there.
+  useLayoutEffect(() => {
+    const c = ref.current!, el = kids()[sids.indexOf(zoom)]
+    if (el && Math.abs(el.offsetLeft - 10 - c.scrollLeft) > c.clientWidth / 2) c.scrollLeft = el.offsetLeft - 10
+  }, [zoom, sids.join()])
+  useEffect(() => {
+    const c = ref.current!
+    const settle = () => {
+      // A nudge past 10% toward a neighbour goes there, so single wheel ticks aren't snapped back.
+      const cur = sids.indexOf(zoom), off = c.scrollLeft - (kids()[cur].offsetLeft - 10), step = c.clientWidth / 10
+      const i = Math.min(sids.length - 1, Math.max(0, cur + (off > step ? 1 : off < -step ? -1 : 0)))
+      c.scrollTo({ left: kids()[i].offsetLeft - 10, behavior: 'smooth' })
+      if (sids[i] !== zoom) toggleZoom(pid, sids[i])
+    }
+    c.addEventListener('scrollend', settle)
+    return () => c.removeEventListener('scrollend', settle)
+  }, [pid, zoom, sids.join()])
+  return <div className="tiles zoomstrip" ref={ref}>{sids.map((sid) => <PaneBox key={sid} pid={pid} sid={sid} />)}</div>
+}
+
+export function PaneTree({ pid }: { pid: string }) {
+  const tree = useApp((s) => curSession(s.ws[pid])?.tree)
+  const zoom = useApp((s) => curSession(s.ws[pid])?.zoom)
+  if (tree && zoom != null && leaves(tree).includes(zoom)) return <ZoomStrip pid={pid} sids={leaves(tree)} zoom={zoom} />
+  return (
+    <div className="tiles" onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, paneMenu(pid, null)) }}>
+      {tree && (isLeaf(tree) ? <PaneBox pid={pid} sid={tree.sid} /> : <SplitView pid={pid} node={tree} path={[]} />)}
+    </div>
+  )
+}

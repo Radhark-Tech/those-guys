@@ -1,0 +1,140 @@
+import { createElement } from 'react'
+import { AgentMark } from '../panes/AgentMark'
+import { create } from 'zustand'
+import type { Account, ChatMeta, GitStatus, LogEntry, ModelChoice, ModelInfo, Project, RateLimit } from '../../../shared/types'
+import { isNode, leaves, without, type Node } from '../panes/tree'
+
+export interface Pane {
+  sid: number
+  kind: 'shell' | 'chat'
+  name: string
+  color: string // a CSS var name like --dev; chats take their account's color
+  ptyId?: string
+  cmd?: string
+  chatId?: string
+}
+
+export interface Session {
+  id: string
+  name: string
+  panes: number[]
+  tree: Node | null
+  focus: number | null
+  seen?: number // when it was last on screen, for Unread
+  zoom?: number // pane shown full size, the others hidden
+  done?: boolean // finished: shells gone, chats kept in the sidebar to pick up again
+}
+
+export interface Workspace {
+  sessions: Session[]
+  cur: string
+  nextSid: number
+  panes: Record<number, Pane>
+}
+
+/**
+ * A workspace read back from disk, if it still is one. Panes that aren't valid are dropped, along with
+ * any layout, focus or session entry pointing at them, so a damaged file loses the broken parts only.
+ */
+export function parseWs(x: any): Workspace | null {
+  if (!x || typeof x !== 'object' || !Array.isArray(x.sessions) || !x.panes || typeof x.panes !== 'object') return null
+  const panes: Record<number, Pane> = {}
+  for (const p of Object.values<any>(x.panes))
+    if (p && typeof p.sid === 'number' && (p.kind === 'shell' || p.kind === 'chat') && typeof p.name === 'string' && typeof p.color === 'string') panes[p.sid] = p
+  const sessions: Session[] = x.sessions
+    .filter((s: any) => s && typeof s.id === 'string' && typeof s.name === 'string' && Array.isArray(s.panes))
+    .map((s: any) => {
+      const tree = isNode(s.tree) ? leaves(s.tree).filter((sid) => !panes[sid]).reduce<Node | null>(without, s.tree) : null
+      const shown = leaves(tree)
+      return { id: s.id, name: s.name, panes: s.panes.filter((sid: unknown) => typeof sid === 'number' && panes[sid]), tree, focus: shown.includes(s.focus) ? s.focus : shown[0] ?? null, done: s.done === true, seen: typeof s.seen === 'number' ? s.seen : undefined }
+    })
+  const top = Math.max(0, ...Object.keys(panes).map(Number))
+  return {
+    sessions,
+    panes,
+    cur: sessions.some((s) => s.id === x.cur) ? x.cur : sessions.find((s) => !s.done)?.id ?? '',
+    nextSid: Math.max(typeof x.nextSid === 'number' ? x.nextSid : 1, top + 1),
+  }
+}
+
+export interface ChatState {
+  meta: ChatMeta
+  entries: LogEntry[]
+  busy: boolean
+  queue?: { text: string; imgs: string[] }[] // sent one by one as the chat goes idle
+}
+
+export interface AppState {
+  ready: boolean
+  projects: Project[]
+  active: string | null
+  view: 'sessions' | 'code' | 'skills' | 'artifacts'
+  accounts: { account: Account; models: ModelInfo[] }[]
+  ws: Record<string, Workspace>
+  chats: Record<string, ChatState>
+  limits: Record<string, RateLimit>
+  git: Record<string, GitStatus | null>
+  toast: string | null
+}
+
+export const useApp = create<AppState>(() => ({
+  ready: false,
+  projects: [],
+  active: null,
+  view: 'sessions',
+  accounts: [],
+  ws: {},
+  chats: {},
+  limits: {},
+  git: {},
+  toast: null,
+}))
+
+export const get = useApp.getState
+export const set = useApp.setState
+
+export const acct = (id: string) => get().accounts.find((a) => a.account.id === id)
+export const acctColor = (id: string) => (acct(id)?.account.provider === 'codex' ? '--codex' : '--claude')
+export const acctIcon = (id: string) => createElement(AgentMark, { provider: acct(id)?.account.provider })
+export const acctName = (id: string) => {
+  const a = acct(id)?.account
+  return a ? `${a.provider === 'claude' ? 'Claude Code' : 'Codex'} · ${a.label}` : 'missing account'
+}
+export const modelLabel = (m: ModelChoice) => acct(m.accountId)?.models.find((x) => x.id === m.model)?.label ?? m.model
+
+export function updWs(pid: string, f: (w: Workspace) => Workspace) {
+  const w = get().ws[pid]
+  if (w) set({ ws: { ...get().ws, [pid]: f(w) } })
+}
+/** Undefined when no session is open: the sidebar's empty state. */
+export const curSession = (w: Workspace | undefined): Session | undefined => w?.sessions.find((s) => s.id === w.cur)
+/** A session nobody has typed in yet: kept out of the sidebar and dropped when left, like an unsent draft. */
+export const isDraft = (w: Workspace, s: Session) =>
+  s.panes.every((sid) => w.panes[sid]?.kind === 'chat' && !get().chats[w.panes[sid].chatId ?? '']?.entries.some((e) => e.t === 'user'))
+export function updSession(pid: string, f: (s: Session) => Session) {
+  updWs(pid, (w) => ({ ...w, sessions: w.sessions.map((s) => (s.id === w.cur ? f(s) : s)) }))
+}
+
+let tt: ReturnType<typeof setTimeout>
+export function toast(msg: string) {
+  set({ toast: msg })
+  clearTimeout(tt)
+  tt = setTimeout(() => set({ toast: null }), 3200)
+}
+
+const MODEL_KEY = 'tg.model'
+export function defaultModel(): ModelChoice | null {
+  try {
+    const m = JSON.parse(localStorage.getItem(MODEL_KEY) ?? 'null') as ModelChoice | null
+    if (m && acct(m.accountId)) return m
+  } catch {}
+  const first = get().accounts[0]
+  if (!first) return null
+  const model = first.models[0]
+  return { accountId: first.account.id, model: model.id, effort: model.efforts.includes('high') ? 'high' : model.efforts[0] ?? 'medium' }
+}
+export const rememberModel = (m: ModelChoice) => {
+  try {
+    localStorage.setItem(MODEL_KEY, JSON.stringify(m))
+  } catch {}
+}
