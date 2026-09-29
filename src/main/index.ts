@@ -113,6 +113,32 @@ const QUIET = new Set<CallName>(['pty:write', 'pty:resize', 'pty:buffer', 'pty:a
 // What the user typed stays out of the log.
 const PRIVATE = new Set<CallName>(['chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search'])
 
+// Imports run one at a time, so two at once can't bring in the same session twice.
+let queue: Promise<unknown> = Promise.resolve()
+const serial = <T,>(f: () => Promise<T>): Promise<T> => {
+  const r = queue.then(f)
+  queue = r.catch(() => {})
+  return r
+}
+
+async function importFound(f: history.FoundProject) {
+  const known = chats.knownSessions()
+  const project = openPath(f.path)
+  const imported = []
+  for (const s of f.sessions) {
+    if (known.has(s.sessionId)) continue // imported already
+    const parsed = await history.readSession(s).catch(() => null)
+    const account = accounts.getAccount(s.accountId)
+    if (!parsed || !account) continue
+    // The session's own model when the app knows it, else the account's first; a dated id like claude-x-20250101 matches its base.
+    const list = modelsFor(account)
+    const m = list.find((x) => parsed.model?.startsWith(x.id)) ?? list[0]
+    const effort = m?.efforts.includes('high') ? 'high' : m?.efforts[0] ?? 'medium'
+    imported.push({ meta: chats.importChat(project.id, s.title, { accountId: s.accountId, model: m?.id ?? '', effort }, s.sessionId, parsed.entries), updatedAt: s.updatedAt })
+  }
+  return { project, chats: imported }
+}
+
 function registerIpc() {
   // projects
   // A project keeps its id for good: closing only marks it closed, so its saved layout and chats come back on reopen.
@@ -132,6 +158,11 @@ function registerIpc() {
     unwatchProject(id)
     lsp.stopProject(id)
     projects = projects.map((p) => (p.id === id ? { ...p, closed: true } : p))
+    save('projects.json', projects)
+  })
+  handle('projects:order', (_e, ids) => {
+    const at = (p: Project) => { const i = ids.indexOf(p.id); return i < 0 ? Infinity : i }
+    projects = [...projects].sort((a, b) => at(a) - at(b)) // stable: closed ones keep their relative order at the end
     save('projects.json', projects)
   })
   handle('session:end', (_e, ptyIds, chatIds) => {
@@ -242,27 +273,18 @@ function registerIpc() {
   let found: history.FoundProject[] = []
   handle('history:scan', async () => (found = await history.scan(chats.knownSessions(), new Set(projects.filter((p) => !p.closed).map((p) => p.path)), app.getPath('userData'))))
   handle('history:prompts', () => history.prompts())
-  handle('history:import', async (_e, paths) => {
-    const known = chats.knownSessions()
+  handle('history:import', (_e, paths) => serial(async () => {
     const out = []
-    for (const f of found.filter((x) => paths.includes(x.path))) {
-      const project = openPath(f.path)
-      const imported = []
-      for (const s of f.sessions) {
-        if (known.has(s.sessionId)) continue // imported by an earlier run of this step
-        const parsed = await history.readSession(s).catch(() => null)
-        const account = accounts.getAccount(s.accountId)
-        if (!parsed || !account) continue
-        // The session's own model when the app knows it, else the account's first; a dated id like claude-x-20250101 matches its base.
-        const list = modelsFor(account)
-        const m = list.find((x) => parsed.model?.startsWith(x.id)) ?? list[0]
-        const effort = m?.efforts.includes('high') ? 'high' : m?.efforts[0] ?? 'medium'
-        imported.push({ meta: chats.importChat(project.id, s.title, { accountId: s.accountId, model: m?.id ?? '', effort }, s.sessionId, parsed.entries), updatedAt: s.updatedAt })
-      }
-      out.push({ project, chats: imported })
-    }
+    for (const f of found.filter((x) => paths.includes(x.path))) out.push(await importFound(f))
     return out
-  })
+  }))
+  // Sessions run in this project's folder outside the app since the last look, brought in as done chats.
+  handle('history:sync', (_e, projectId) => serial(async () => {
+    const p = projects.find((x) => x.id === projectId)
+    if (!p) return []
+    const [f] = await history.scan(chats.knownSessions(), new Set(), app.getPath('userData'), p.path)
+    return f ? (await importFound(f)).chats : []
+  }))
 
   // the renderer's answer to an MCP tool that needed the pane layout
   handle('mcp:reply', (_e, reqId, r) => mcp.reply(reqId, r))

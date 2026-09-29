@@ -63,6 +63,14 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
       data-drop={drop ?? undefined}
       style={{ ...style, ['--sc' as any]: `var(${color})`, ['--ac' as any]: `var(${color})` }}
       onMouseDown={(e) => e.button === 0 && !focused && focusPane(pid, sid)} // a right-click keeps focus, so the menu can swap with it
+      onMouseUp={() => {
+        // Copy-on-select for the transcript and the prompt box (xterm handles its own in terms.ts).
+        const a = document.activeElement
+        const sel = a instanceof HTMLTextAreaElement || a instanceof HTMLInputElement
+          ? a.value.slice(a.selectionStart ?? 0, a.selectionEnd ?? 0)
+          : getSelection()?.toString()
+        if (sel) navigator.clipboard.writeText(sel)
+      }}
       onContextMenu={(e) => {
         if ((e.target as Element).closest('textarea, input, .xterm')) return
         e.preventDefault()

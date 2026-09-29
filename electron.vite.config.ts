@@ -31,7 +31,7 @@ export default defineConfig({
     optimizeDeps: {
       exclude: vscodePackages,
       // CommonJS pieces those packages use still need converting to ESM
-      include: ['vscode-languageclient/browser', 'vscode-jsonrpc/browser', 'vscode-languageserver-protocol/browser'],
+      include: ['vscode-languageclient/browser', 'vscode-jsonrpc/browser', 'vscode-languageclient > vscode-languageserver-protocol/browser'],
     },
   },
 })

@@ -13,6 +13,8 @@ export interface Calls {
   'projects:list': () => Project[]
   'projects:open': () => Project | null
   'projects:close': (id: string) => void
+  /** Save the tab order; ids are the open projects left to right. */
+  'projects:order': (ids: string[]) => void
   'ws:get': (projectId: string) => unknown
   'ws:set': (projectId: string, data: object) => void
   /** Stop everything a finished session owned: kill its shells, stop and close its chats. */
@@ -105,6 +107,8 @@ export interface Calls {
   'history:scan': () => FoundProject[]
   /** Open these folders as projects with their found sessions as done chats. */
   'history:import': (paths: string[]) => { project: Project; chats: { meta: ChatMeta; updatedAt: number }[] }[]
+  /** Import the project's CLI sessions the app doesn't have yet (run outside it) as done chats. */
+  'history:sync': (projectId: string) => { meta: ChatMeta; updatedAt: number }[]
   /** Prompts typed into the CLIs themselves, newest first. */
   'history:prompts': () => PastPrompt[]
 
@@ -124,6 +128,7 @@ export const ARGS: { [K in CallName]: string } = {
   'projects:list': '',
   'projects:open': '',
   'projects:close': 's',
+  'projects:order': 's[]',
   'ws:get': 's',
   'ws:set': 's o',
   'session:end': 's[] s[]',
@@ -196,6 +201,7 @@ export const ARGS: { [K in CallName]: string } = {
   'sound:play': 's',
   'history:scan': '',
   'history:import': 's[]',
+  'history:sync': 's',
   'history:prompts': '',
   'code:dirty': 's[]',
   'mcp:reply': 's o',

@@ -7,6 +7,9 @@ import type { LogEntry } from '../../../shared/types'
 import { call } from '../api'
 import { Avatar, setPref } from './Onboarding'
 
+// The project tab being dragged; tabs reorder live as it passes their midpoint.
+let dragPid: string | null = null
+
 export function ProjectTabs() {
   const projects = useApp((s) => s.projects)
   const active = useApp((s) => s.active)
@@ -39,7 +42,21 @@ export function ProjectTabs() {
       <div className="lights" />
       <div className="ptabs" role="tablist" aria-label="Projects" ref={strip}>
         {projects.map((p) => (
-          <button key={p.id} className="ptab" role="tab" aria-selected={p.id === active} style={{ ['--c' as any]: `var(${p.color})` }} onClick={() => openProject(p.id)} title={`${p.name} · ${p.path}`}>
+          <button key={p.id} className="ptab" role="tab" aria-selected={p.id === active} style={{ ['--c' as any]: `var(${p.color})` }} onClick={() => openProject(p.id)} title={`${p.name} · ${p.path}`}
+            draggable onDragStart={(e) => { dragPid = p.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id) }}
+            onDragOver={(e) => {
+              if (!dragPid || dragPid === p.id) return
+              e.preventDefault()
+              const from = projects.findIndex((x) => x.id === dragPid), to = projects.findIndex((x) => x.id === p.id)
+              const r = e.currentTarget.getBoundingClientRect(), mid = r.left + r.width / 2
+              // Only past the midpoint, so tabs of different widths don't flip back and forth.
+              if (from < 0 || (from < to ? e.clientX < mid : e.clientX > mid)) return
+              const next = [...projects]
+              next.splice(to, 0, next.splice(from, 1)[0])
+              set({ projects: next })
+            }}
+            onDrop={(e) => e.preventDefault()}
+            onDragEnd={() => { if (dragPid) call('projects:order', useApp.getState().projects.map((x) => x.id)); dragPid = null }}>
             <i />
             <b>{p.name}</b>
             {git[p.id]?.branch && <small>⎇ {git[p.id]!.branch}</small>}
@@ -353,7 +370,7 @@ export function StatusBar() {
       {st ? (
         <>
           <button className="bseg" title={st.files.map((f) => `${f.code} ${f.path}`).join('\n') || 'Clean'} onClick={(e) => popAt(e.currentTarget, <BranchPop pid={pid!} />)}>
-            ⎇ {st.branch} <span style={{ color: 'var(--faint)' }}>⌄</span>{st.ahead > 0 && <span className="ah">↑{st.ahead}</span>}{st.behind > 0 && <span className="ah">↓{st.behind}</span>}
+            ⎇ <span className="mono">{st.branch}</span> <span style={{ color: 'var(--faint)' }}>⌄</span>{st.ahead > 0 && <span className="ah">↑{st.ahead}</span>}{st.behind > 0 && <span className="ah">↓{st.behind}</span>}
             {st.dirty ? <span className="dy">●{st.dirty}</span> : <span className="cl">✓</span>}
           </button>
           <button className="bact" style={{ ['--c' as any]: `var(${c})` }} disabled={!st.dirty || chat?.busy} onClick={() => git('commit')} title={chat ? `${modelLabel(chat.meta.model)} writes the message and commits` : ''}><i>{ic}</i> Commit</button>

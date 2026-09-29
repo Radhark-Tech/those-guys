@@ -43,7 +43,7 @@ const theme = () => {
 const font = () => {
   const s = useLook.getState().look?.settings ?? {}
   return {
-    fontFamily: [s['terminal.integrated.fontFamily'] ?? s['editor.fontFamily'], "'Martian Mono Variable'", 'ui-monospace', 'Menlo', 'monospace'].filter(Boolean).join(', '),
+    fontFamily: [s['terminal.integrated.fontFamily'] ?? s['editor.fontFamily'], 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'].filter(Boolean).join(', '),
     fontSize: Number(s['terminal.integrated.fontSize'] ?? s['editor.fontSize'] ?? 12) || 12,
   }
 }
@@ -93,6 +93,7 @@ export function getTerm(ptyId: string): Entry {
   el.style.height = '100%'
   term.open(el)
   term.onData((d) => call('pty:write', ptyId, d))
+  term.onSelectionChange(() => term.hasSelection() && navigator.clipboard.writeText(term.getSelection()))
   term.onResize(({ cols, rows }) => call('pty:resize', ptyId, cols, rows))
   e = { term, fit, el, exited: false, replaying: true }
   terms.set(ptyId, e)

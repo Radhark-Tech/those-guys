@@ -38,6 +38,8 @@ export async function boot() {
   window.tg.on(onEvent)
   setInterval(refreshGit, 3000)
   document.addEventListener('visibilitychange', refreshGit)
+  // back from a terminal: pick up what was run in the CLIs meanwhile
+  window.addEventListener('focus', () => get().active && syncHistory(get().active!))
 }
 
 export async function openProject(pid: string) {
@@ -58,25 +60,34 @@ export async function loadWs(pid: string) {
     if (!curSession(ws)) await newSession(pid)
     // chats referenced by panes need their logs in memory
     await Promise.all(Object.values(get().ws[pid].panes).filter((p) => p.chatId).map((p) => loadChat(p.chatId!)))
+    void syncHistory(pid)
   }
 }
 
+/** Sessions run in the project's folder outside the app (the CLIs themselves) show up as done sessions. */
+export async function syncHistory(pid: string) {
+  const chats = await call('history:sync', pid).catch(() => [])
+  const project = get().projects.find((p) => p.id === pid)
+  if (chats.length && project) await importHistory([{ project, chats }], false)
+}
+
 /** Sessions imported from the CLIs' history: each chat becomes a done session in its project's sidebar. */
-export async function importHistory(results: { project: Project; chats: { meta: ChatMeta; updatedAt: number }[] }[]) {
+export async function importHistory(results: { project: Project; chats: { meta: ChatMeta; updatedAt: number }[] }[], show = true) {
   for (const { project, chats } of results) {
     if (!get().projects.find((x) => x.id === project.id)) set({ projects: [...get().projects, project] })
     await loadWs(project.id)
     const loaded = await Promise.all(chats.map((c) => call('chats:get', c.meta.id)))
     set({ chats: { ...get().chats, ...Object.fromEntries(loaded.map((c) => [c.meta.id, c])) } })
-    for (const c of chats)
+    // newest ends up on top of the Done list
+    for (const c of [...chats].sort((a, b) => a.updatedAt - b.updatedAt))
       updWs(project.id, (w) => {
         const sid = w.nextSid
         const pane: Pane = { sid, kind: 'chat', name: c.meta.title, color: acctColor(c.meta.model.accountId), chatId: c.meta.id }
         const s: Session = { id: uid(), name: c.meta.title, panes: [sid], tree: L(sid), focus: sid, done: true, seen: c.updatedAt }
-        return { ...w, nextSid: sid + 1, panes: { ...w.panes, [sid]: pane }, sessions: [...w.sessions, s] }
+        return { ...w, nextSid: sid + 1, panes: { ...w.panes, [sid]: pane }, sessions: [s, ...w.sessions] }
       })
   }
-  if (results[0]) await openProject(results[0].project.id)
+  if (show && results[0]) await openProject(results[0].project.id)
 }
 
 export async function addProject() {
@@ -173,8 +184,13 @@ export async function addPane(pid: string, kind: 'shell' | 'chat', o: { nextTo?:
   return pane
 }
 
+/** A chat someone talked in is a session: closing its pane keeps it under Done in the sidebar instead of losing it. */
 export function closePane(pid: string, sid: number) {
-  const pane = get().ws[pid].panes[sid]
+  const w = get().ws[pid]
+  const pane = w.panes[sid]
+  const talked = !!get().chats[pane.chatId ?? '']?.entries.some((e) => e.t === 'user')
+  const cur = curSession(w)
+  if (talked && cur?.panes.length === 1) return void finishSession(pid) // the whole session is this chat
   updSession(pid, (s) => {
     const tree = without(s.tree, sid)
     return { ...s, tree, panes: s.panes.filter((x) => x !== sid), focus: s.focus === sid ? leaves(tree)[0] ?? null : s.focus }
@@ -183,11 +199,15 @@ export function closePane(pid: string, sid: number) {
     call('pty:kill', pane.ptyId)
     disposeTerm(pane.ptyId)
   }
-  if (pane.kind === 'shell') return
-  if (pane.chatId && get().chats[pane.chatId]?.busy) {
-    call('chats:interrupt', pane.chatId)
-    toast('Chat stopped and saved.')
-  } else toast('Chat saved.')
+  if (pane.kind === 'shell' || !pane.chatId) return
+  if (!talked) {
+    if (get().chats[pane.chatId]?.busy) call('chats:interrupt', pane.chatId)
+    return
+  }
+  call('session:end', [], [pane.chatId]) // stops it if working, marks it done
+  const s: Session = { id: uid(), name: pane.name, panes: [sid], tree: L(sid), focus: sid, done: true, seen: Date.now() }
+  updWs(pid, (w) => ({ ...w, sessions: [s, ...w.sessions] }))
+  toast('Chat moved to Done in Sessions.')
 }
 
 export const focusPane = (pid: string, sid: number) => updSession(pid, (s) => (s.focus === sid ? s : { ...s, focus: sid }))
@@ -294,6 +314,15 @@ async function freshChatIn(pid: string, sid: number, oldId: string) {
   const meta = await call('chats:create', pid, old.meta.model, old.meta.work ?? old.meta.mode)
   set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
   updWs(pid, (w) => ({ ...w, panes: { ...w.panes, [sid]: { ...w.panes[sid], chatId: meta.id, name: 'New chat' } } }))
+  if (!old.entries.some((e) => e.t === 'user')) return
+  // the old chat gets its own Done session, like closing its pane, so it stays findable in the sidebar
+  call('session:end', [], [oldId])
+  updWs(pid, (w) => {
+    const nsid = w.nextSid
+    const pane: Pane = { sid: nsid, kind: 'chat', name: old.meta.title, color: acctColor(old.meta.model.accountId), chatId: oldId }
+    const s: Session = { id: uid(), name: old.meta.title, panes: [nsid], tree: L(nsid), focus: nsid, done: true, seen: Date.now() }
+    return { ...w, nextSid: nsid + 1, panes: { ...w.panes, [nsid]: pane }, sessions: [s, ...w.sessions] }
+  })
 }
 
 /** Tab in the composer: send now if the chat is idle, else line it up for when the turn ends. */

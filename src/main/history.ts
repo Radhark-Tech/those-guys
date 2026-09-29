@@ -132,12 +132,15 @@ async function head(file: string): Promise<string[]> {
 
 const home = (a: Account) => a.configDir ?? join(homedir(), a.provider === 'claude' ? '.claude' : '.codex')
 
-async function files(a: Account): Promise<string[]> {
+/** Claude Code names a project's folder after its path with every non-alphanumeric turned into '-'. */
+export const claudeDir = (path: string) => path.replace(/[^a-zA-Z0-9]/g, '-')
+
+async function files(a: Account, only?: string): Promise<string[]> {
   if (a.provider === 'claude') {
     const root = join(home(a), 'projects')
     if (!existsSync(root)) return []
     const dirs = await readdir(root, { withFileTypes: true })
-    const all = await Promise.all(dirs.filter((d) => d.isDirectory()).map(async (d) => (await readdir(join(root, d.name))).filter((f) => f.endsWith('.jsonl')).map((f) => join(root, d.name, f))))
+    const all = await Promise.all(dirs.filter((d) => d.isDirectory() && (!only || d.name === claudeDir(only))).map(async (d) => (await readdir(join(root, d.name))).filter((f) => f.endsWith('.jsonl')).map((f) => join(root, d.name, f))))
     return all.flat()
   }
   const root = join(home(a), 'sessions')
@@ -157,22 +160,31 @@ async function codexNames(a: Account): Promise<Map<string, string>> {
   return names
 }
 
+/** Files, by mtime, that offered nothing to import: unchanged since, they still don't (the seen set only grows). */
+const skipped = new Map<string, number>()
+
+// The app's own one-off runs (follow-up suggestions) leave CLI sessions behind; they aren't the user's.
+const ours = (title: string) => title.startsWith('You just had this exchange with the user')
 const scratch = (p: string) => [tmpdir(), '/tmp', '/private/tmp', '/private/var/folders'].some((t) => p === t || p.startsWith(t.replace(/\/$/, '') + '/'))
 
 /**
  * Projects with CLI sessions from the last 30 days. `seen` holds session ids the app already has
- * (its own runs, or earlier imports), so those are left out.
+ * (its own runs, or earlier imports), so those are left out. `only` limits it to one project folder.
  */
-export async function scan(seen: Set<string>, knownPaths: Set<string>, userData: string): Promise<FoundProject[]> {
+export async function scan(seen: Set<string>, knownPaths: Set<string>, userData: string, only?: string): Promise<FoundProject[]> {
   const since = Date.now() - DAYS * 864e5
   const byPath = new Map<string, Found[]>()
   for (const a of listAccounts()) {
     const names = a.provider === 'codex' ? await codexNames(a) : new Map<string, string>()
-    for (const file of await files(a)) {
+    for (const file of await files(a, only)) {
       const mtime = (await stat(file).catch(() => null))?.mtimeMs ?? 0
-      if (mtime < since) continue
+      if (mtime < since || skipped.get(file) === mtime) continue
       const p = (a.provider === 'claude' ? parseClaude : parseCodex)(await head(file).catch(() => []), a.id)
-      if (!p || seen.has(p.sessionId) || scratch(p.cwd) || p.cwd.startsWith(userData) || !existsSync(p.cwd)) continue
+      if (!p || seen.has(p.sessionId) || ours(p.title) || scratch(p.cwd) || p.cwd.startsWith(userData) || !existsSync(p.cwd)) {
+        skipped.set(file, mtime)
+        continue
+      }
+      if (only && p.cwd !== only) continue
       const title = names.has(p.sessionId) ? titleOf(names.get(p.sessionId)!) : p.title
       byPath.set(p.cwd, [...(byPath.get(p.cwd) ?? []), { provider: a.provider, accountId: a.id, sessionId: p.sessionId, title, model: p.model, updatedAt: mtime, file }])
     }

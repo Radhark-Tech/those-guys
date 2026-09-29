@@ -130,7 +130,7 @@ const update = (id: string, patch: Partial<ChatMeta>) => {
   send('chat:meta', all()[id])
 }
 
-export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'default'): ChatMeta {
+export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto'): ChatMeta {
   const meta: ChatMeta = { id: randomUUID(), projectId, title: 'New chat', model, mode, ctx: 0, sessions: {} }
   all()[meta.id] = meta
   persist()
@@ -139,7 +139,7 @@ export function createChat(projectId: string, model: ModelChoice, mode: Permissi
 
 /** A finished CLI session brought in by the history import: its prompts and replies, resumable with the CLI's own session. */
 export function importChat(projectId: string, title: string, model: ModelChoice, sessionId: string, entries: LogEntry[]): ChatMeta {
-  const meta: ChatMeta = { id: randomUUID(), projectId, title, model, mode: 'default', ctx: 0, done: true, sessions: { [model.accountId]: { id: sessionId, seenUpTo: entries.length } } }
+  const meta: ChatMeta = { id: randomUUID(), projectId, title, model, mode: 'auto', ctx: 0, done: true, sessions: { [model.accountId]: { id: sessionId, seenUpTo: entries.length } } }
   all()[meta.id] = meta
   persist()
   entries.forEach((e) => appendLine(`chats/${meta.id}.jsonl`, e))
@@ -242,7 +242,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const slash = !opts.raw && text.trimStart().startsWith('/')
   if (slash && /^\/compact\b/.test(text.trim())) return compact(id)
   if (slash && /^\/plan\b/.test(text.trim())) {
-    setMode(id, meta.mode === 'plan' ? meta.work ?? 'default' : 'plan')
+    setMode(id, meta.mode === 'plan' ? meta.work ?? 'auto' : 'plan')
     return append(id, { t: 'notice', text: meta.mode === 'plan' ? 'Left plan mode.' : 'Plan mode: the agent plans and makes no edits. /plan again to leave.', ts: Date.now() })
   }
   let body = text
