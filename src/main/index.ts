@@ -17,6 +17,7 @@ import * as chats from './chats'
 import * as mcp from './mcp'
 import * as history from './history'
 import { modelsFor } from './agents/models'
+import { checkForUpdate } from './update'
 
 const COLORS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db']
 let projects: Project[] = []
@@ -318,6 +319,7 @@ app.whenReady().then(() => {
   if (look.getPrefs().mcp) mcp.startMcp(mcpDeps)
   if (look.getPrefs().awake) setAwake(true)
   createWindow()
+  void checkForUpdate()
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())
 })
 

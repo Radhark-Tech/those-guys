@@ -1,6 +1,7 @@
 import { query, type SDKMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk'
 import type { Account, AgentEvent, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit } from '../../shared/types'
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { contextWindowOf } from './models'
 
 export interface RunOptions {
@@ -41,6 +42,11 @@ async function* withImages(text: string, paths: string[]) {
   yield { type: 'user' as const, message: { role: 'user' as const, content: [{ type: 'text' as const, text }, ...paths.map(image)] }, parent_tool_use_id: null, session_id: '' }
 }
 
+// Packaged, the SDK resolves its native binary inside app.asar, which can't be spawned (ENOTDIR); point it at the unpacked copy.
+const claudeBin = (() => {
+  try { return createRequire(import.meta.url).resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`).replace(`app.asar/`, `app.asar.unpacked/`) } catch { return undefined }
+})()
+
 export async function runClaude(o: RunOptions): Promise<void> {
   const abortController = new AbortController()
   o.signal.addEventListener('abort', () => abortController.abort())
@@ -48,6 +54,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
     prompt: o.images?.length ? withImages(o.prompt, o.images) : o.prompt,
     options: {
       cwd: o.cwd,
+      pathToClaudeCodeExecutable: claudeBin,
       model: o.model,
       effort: o.effort as any,
       permissionMode: o.mode === 'agent' ? undefined : o.mode === 'review' ? 'default' : o.mode,
