@@ -3,6 +3,7 @@ import { BrowserWindow, Notification, type WebContents } from 'electron'
 import { SOUNDS, isStage, type Sound } from '../shared/types'
 import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, RateLimit } from '../shared/types'
 import { load, save, appendLine, readLines, dataDir } from './store'
+import { log } from './log'
 import { getAccount } from './accounts'
 import { buildPack } from './agents/handoff'
 import { runClaude, type Live, type RunOptions } from './agents/claude'
@@ -39,7 +40,10 @@ export const attach = (w: WebContents) => {
   wc = w
   limits = load('limits.json', {})
 }
-const send = (ch: string, payload: unknown) => wc && !wc.isDestroyed() && wc.send('tg:event', ch, payload)
+const send = (ch: string, payload: unknown) => {
+  if (ch === 'chat:error') log('chat:error', JSON.stringify(payload))
+  return wc && !wc.isDestroyed() && wc.send('tg:event', ch, payload)
+}
 const all = () => (metas ??= load<Record<string, ChatMeta>>('chats.json', {}))
 const persist = () => save('chats.json', all())
 
@@ -332,6 +336,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     append(id, { t: 'turn_start', accountId: account.id, model: meta.model.model, ts: Date.now() })
     await (account.provider === 'claude' ? runClaude(o) : runCodex(o))
   } catch (err: any) {
+    log('agent:error', `${id} ${account.provider}: ${err?.stack ?? err}`)
     if (!ctrl.signal.aborted) emit({ t: 'error', text: err?.message ?? String(err) })
   } finally {
     running.delete(id)

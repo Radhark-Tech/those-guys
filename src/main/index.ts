@@ -18,6 +18,7 @@ import * as mcp from './mcp'
 import * as history from './history'
 import { modelsFor } from './agents/models'
 import { checkForUpdate } from './update'
+import { startLog, log, brief, logFile } from './log'
 
 const COLORS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db']
 let projects: Project[] = []
@@ -60,6 +61,12 @@ function createWindow() {
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false },
   }))
   chats.attach(win.webContents)
+  // The renderer's own warnings, errors and crashes land in the debug log too.
+  win.webContents.on('console-message', (e) => {
+    if (e.level === 'warning' || e.level === 'error') log(`renderer:${e.level}`, `${e.message} (${e.sourceId}:${e.lineNumber})`)
+  })
+  win.webContents.on('render-process-gone', (_e, d) => log('crash', `renderer gone: ${d.reason} (exit ${d.exitCode})`))
+  win.webContents.on('unresponsive', () => log('crash', 'renderer unresponsive'))
   // The red close button quits too; ask first, like ⌘Q.
   win.on('close', (e) => {
     if (quitting) return
@@ -87,14 +94,24 @@ function createWindow() {
 /** Every renderer call is `tg:<name>`, typed by `Calls` and checked against `ARGS` before the handler runs. */
 type Result<K extends CallName> = ReturnType<Calls[K]> | Promise<ReturnType<Calls[K]>>
 const handle = <K extends CallName>(name: K, fn: (e: Electron.IpcMainInvokeEvent, ...args: Parameters<Calls[K]>) => Result<K>) =>
-  ipcMain.handle(`tg:${name}`, (e, ...args) => {
-    // Only the app's own top frame may call in: the bridge can run shells and write files.
-    const f = e.senderFrame
-    if (e.sender !== mainWin?.webContents || !f || f.parent || !isAppUrl(f.url)) throw new Error(`tg:${name}: refused from ${f?.url ?? 'unknown frame'}`)
-    const bad = badArgs(ARGS[name], args)
-    if (bad) throw new Error(`tg:${name}: ${bad}`)
-    return fn(e, ...(args as Parameters<Calls[K]>))
+  ipcMain.handle(`tg:${name}`, async (e, ...args) => {
+    if (!QUIET.has(name)) log('call', `${name}(${PRIVATE.has(name) ? '…' : args.map(brief).join(', ')})`)
+    try {
+      // Only the app's own top frame may call in: the bridge can run shells and write files.
+      const f = e.senderFrame
+      if (e.sender !== mainWin?.webContents || !f || f.parent || !isAppUrl(f.url)) throw new Error(`tg:${name}: refused from ${f?.url ?? 'unknown frame'}`)
+      const bad = badArgs(ARGS[name], args)
+      if (bad) throw new Error(`tg:${name}: ${bad}`)
+      return await fn(e, ...(args as Parameters<Calls[K]>))
+    } catch (err) {
+      log('error', `${name}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`)
+      throw err
+    }
   })
+// Per-keystroke, per-frame and polling calls: logged only when they fail.
+const QUIET = new Set<CallName>(['pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'fs:list', 'lsp:send', 'limits:get', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+// What the user typed stays out of the log.
+const PRIVATE = new Set<CallName>(['chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search'])
 
 function registerIpc() {
   // projects
@@ -293,6 +310,7 @@ function setMenu() {
         ],
       },
       { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'close', accelerator: 'Cmd+Shift+W' }] },
+      { role: 'help', submenu: [{ label: 'Reveal Debug Log', click: () => shell.showItemInFolder(logFile()) }] },
     ])
   )
 }
@@ -306,6 +324,7 @@ if (app.isPackaged) {
 }
 
 app.whenReady().then(() => {
+  startLog()
   setMenu()
   // ponytail: unpackaged runs only; a packaged build takes resources/icon.icns from its packager config
   if (!app.isPackaged) app.dock?.setIcon(join(import.meta.dirname, '../../resources/icon.png'))
