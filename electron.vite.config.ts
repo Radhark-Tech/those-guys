@@ -16,6 +16,7 @@ export default defineConfig({
   preload: { build: { rollupOptions: { external: ['electron'], output: { format: 'cjs', entryFileNames: '[name].cjs' } } } },
   renderer: {
     plugins: [react()],
+    define: { __APP_VERSION__: JSON.stringify(pkg.version) },
     // VS Code's workers (editor, TextMate) are ES modules
     worker: { format: 'es' },
     build: {

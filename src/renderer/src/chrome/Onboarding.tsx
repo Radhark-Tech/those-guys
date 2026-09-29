@@ -274,6 +274,7 @@ export function Profile() {
         <section className="card">
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></svg></span>App</h4>
           <AppSettings />
+          <p className="mono">Version {__APP_VERSION__}</p>
         </section>
         <section className="card">
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M7 10l5 5 5-5M12 15V3" /></svg></span>Your CLI history</h4>
