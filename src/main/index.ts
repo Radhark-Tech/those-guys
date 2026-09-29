@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipbo
 import { pathToFileURL } from 'node:url'
 import { join, basename, dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import type { Project } from '../shared/types'
 import { ARGS, badArgs, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, type Calls, type CallName } from '../shared/ipc'
 import { load, save } from './store'
@@ -293,10 +294,18 @@ function setMenu() {
   )
 }
 
+// Launched from Finder/Dock, the app gets launchd's bare PATH, so codex, git, rg and language servers aren't found:
+// take the PATH the user's login shell would have.
+if (app.isPackaged) {
+  try {
+    process.env.PATH = execFileSync(process.env.SHELL || '/bin/zsh', ['-ilc', 'printf %s "$PATH"'], { encoding: 'utf8', timeout: 5000 }) || process.env.PATH
+  } catch {}
+}
+
 app.whenReady().then(() => {
   setMenu()
   // ponytail: unpackaged runs only; a packaged build takes resources/icon.icns from its packager config
-  app.dock?.setIcon(join(import.meta.dirname, '../../resources/icon.png'))
+  if (!app.isPackaged) app.dock?.setIcon(join(import.meta.dirname, '../../resources/icon.png'))
   protocol.handle('tg-asset', (req) => {
     const u = new URL(req.url)
     const rel = decodeURIComponent(u.pathname.slice(1))

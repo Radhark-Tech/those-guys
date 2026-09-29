@@ -27,3 +27,9 @@ Needs `claude` and/or `codex` on your PATH, logged in. On first run the app offe
 - Usage meters come from Claude's rate-limit events, so they appear after the first reply. Codex doesn't report limits to the CLI.
 - Compact on Codex drops the thread, and the next turn starts from a condensed handoff pack.
 - Workflows and Meetings are not built yet.
+
+## Install (macOS, Apple Silicon)
+
+Download the `.dmg` from [Releases](https://github.com/Radhark-Tech/those-guys/releases), drag the app to Applications. The build isn't notarized, so the first launch is blocked: open **System Settings → Privacy & Security → Open Anyway**, or run `xattr -dr com.apple.quarantine "/Applications/Those guys.app"`.
+
+Build it yourself: `pnpm dist` → `dist/*.dmg`.
