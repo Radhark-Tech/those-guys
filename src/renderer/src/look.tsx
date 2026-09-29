@@ -1,5 +1,8 @@
 import { create } from 'zustand'
 import { memo } from 'react'
+// VS Code's default file icons (Seti), used until you import an icon theme of your own.
+import SETI from '@codingame/monaco-vscode-theme-seti-default-extension/resources/vs-seti-icon-theme.json'
+import setiFont from '@codingame/monaco-vscode-theme-seti-default-extension/resources/seti.woff?url'
 
 /* The imported VS Code look (see src/main/look.ts): file icons, theme colors for terminals, fonts. */
 
@@ -56,14 +59,14 @@ export async function loadLook() {
   if (look?.iconTheme) {
     try {
       icons = await (await fetch(`${ASSET}icons/icons.json?${look.importedAt}`)).json()
-      for (const f of icons!.fonts ?? []) {
-        const src = f.src.map((s) => `url("${ASSET}icons/${s.path}") format("${s.format}")`).join(', ')
-        const face = new FontFace(`tg-icons-${f.id}`, src, { weight: f.weight ?? 'normal', style: f.style ?? 'normal' })
-        document.fonts.add(await face.load().catch(() => face))
-      }
+      await addFonts(icons!, (path) => `${ASSET}icons/${path}`)
     } catch {
       icons = null
     }
+  }
+  if (!icons) {
+    icons = SETI as IconTheme
+    await addFonts(icons, () => setiFont)
   }
   if (look?.colorTheme) {
     try {
@@ -71,6 +74,14 @@ export async function loadLook() {
     } catch {}
   }
   useLook.setState((s) => ({ look, icons, themeColors, rev: s.rev + 1 }))
+}
+
+async function addFonts(t: IconTheme, url: (path: string) => string) {
+  for (const f of t.fonts ?? []) {
+    const src = f.src.map((s) => `url("${url(s.path)}") format("${s.format}")`).join(', ')
+    const face = new FontFace(`tg-icons-${f.id}`, src, { weight: f.weight ?? 'normal', style: f.style ?? 'normal' })
+    document.fonts.add(await face.load().catch(() => face))
+  }
 }
 
 /** VS Code's language registry (from the Code tab's services) lets icon themes match by language id. */
@@ -111,7 +122,7 @@ function resolveIcon(t: IconTheme, name: string, dir: boolean, open: boolean, la
   }
 }
 
-/** A file or folder icon from the imported icon theme. Renders nothing when no theme is imported. */
+/** A file or folder icon from the imported icon theme, or VS Code's Seti icons by default. */
 export const FileIcon = memo(function FileIcon({ name, dir = false, open = false }: { name: string; dir?: boolean; open?: boolean }) {
   const t = useLook((s) => s.icons)
   const langs = useLook((s) => s.langs)

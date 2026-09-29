@@ -5,6 +5,7 @@ import * as monaco from 'monaco-editor'
 import { MonacoVscodeApiWrapper } from 'monaco-languageclient/vscodeApiWrapper'
 import { useWorkerFactory, Worker } from 'monaco-languageclient/workerFactory'
 import { createModelReference } from '@codingame/monaco-vscode-api/monaco'
+import { getService, ILanguageService } from '@codingame/monaco-vscode-api/services'
 import { updateUserConfiguration } from '@codingame/monaco-vscode-configuration-service-override'
 import getKeybindingsServiceOverride from '@codingame/monaco-vscode-keybindings-service-override'
 import {
@@ -187,8 +188,12 @@ export function initVscode(): Promise<void> {
     await wrapper.start()
     if (startLook?.colorTheme) appliedLook = startLook.importedAt
     registerFileSystemOverlay(1, fsProvider)
-    // file icon themes match some files by language; hand them VS Code's language registry
-    setLanguages(monaco.languages.getLanguages())
+    // File icon themes match some files by language: hand them VS Code's language registry (the extensions'
+    // languages live there, not in monaco.languages), again whenever it changes.
+    const ls = await getService(ILanguageService)
+    const langsNow = () => setLanguages(ls.getRegisteredLanguageIds().map((id) => ({ id, extensions: [...ls.getExtensions(id)], filenames: [...ls.getFilenames(id)] })))
+    langsNow()
+    ls.onDidChange(langsNow)
     // follow the app's light/dark switch
     const sync = () => !useLook.getState().look?.colorTheme && updateUserConfiguration(JSON.stringify({ 'workbench.colorTheme': themeName(isDark()) }))
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', sync)

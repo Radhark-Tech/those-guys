@@ -1,6 +1,6 @@
 {
   "name": "those-guys",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "description": "A developer super app: terminal-native chats across your Claude and Codex accounts, your own shells, and the code, in one window.",
   "main": "out/main/index.js",
@@ -48,6 +48,7 @@
     "@codingame/monaco-vscode-textmate-service-override": "37.1.0",
     "@codingame/monaco-vscode-theme-defaults-default-extension": "37.1.0",
     "@codingame/monaco-vscode-theme-service-override": "37.1.0",
+    "@codingame/monaco-vscode-theme-seti-default-extension": "37.1.0",
     "@codingame/monaco-vscode-typescript-basics-default-extension": "37.1.0",
     "@codingame/monaco-vscode-xml-default-extension": "37.1.0",
     "@codingame/monaco-vscode-yaml-default-extension": "37.1.0",

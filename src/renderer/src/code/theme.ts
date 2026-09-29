@@ -95,6 +95,15 @@ function theme(name: string, c: typeof DARK) {
       { scope: ['markup.inserted'], settings: { foreground: c.ok } },
       { scope: ['markup.deleted'], settings: { foreground: c.err } },
       { scope: ['invalid'], settings: { foreground: c.err } },
+      // The distinctions VS Code makes: JSON keys apart from types, true/false/null apart from numbers,
+      // and Python's self, decorators, word operators, dunders and f-string braces.
+      { scope: ['support.type.property-name', 'punctuation.support.type.property-name'], settings: { foreground: c.tunnel } },
+      { scope: ['constant.language'], settings: { foreground: c.claude } },
+      { scope: ['variable.language', 'variable.parameter.function.language.special.self'], settings: { foreground: c.codex, fontStyle: 'italic' } },
+      { scope: ['meta.function.decorator', 'entity.name.function.decorator', 'punctuation.definition.decorator'], settings: { foreground: c.gemini } },
+      { scope: ['keyword.operator.logical.python'], settings: { foreground: c.codex } },
+      { scope: ['support.function.magic', 'support.variable.magic'], settings: { foreground: c.tunnel } },
+      { scope: ['constant.character.format.placeholder', 'storage.type.format'], settings: { foreground: c.brand } },
     ],
     semanticTokenColors: {
       'function': c.tunnel,

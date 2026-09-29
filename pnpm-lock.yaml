@@ -101,6 +101,9 @@ importers:
       '@codingame/monaco-vscode-theme-service-override':
         specifier: 37.1.0
         version: 37.1.0
+      '@codingame/monaco-vscode-theme-seti-default-extension':
+        specifier: 37.1.0
+        version: 37.1.0
       '@codingame/monaco-vscode-typescript-basics-default-extension':
         specifier: 37.1.0
         version: 37.1.0
@@ -500,6 +503,9 @@ packages:
 
   '@codingame/monaco-vscode-theme-service-override@37.1.0':
     resolution: {integrity: sha512-GgewvhrWUoQ2hQg9fTej8Abfk9TiVDZRe/PTizxvTl7hY9bijxJDjD5DBKjl+pTenmNh+joiO+NyvrX+dIudTA==}
+
+  '@codingame/monaco-vscode-theme-seti-default-extension@37.1.0':
+    resolution: {integrity: sha512-9Kr7aLJ4J/mpGvRuEHzQu+e/K8pOVYYQdWtgqWFoN8v52MC1x0apqThZCje0O/h8gWraAczbtdW7bS/8SpbGHg==}
 
   '@codingame/monaco-vscode-typescript-basics-default-extension@37.1.0':
     resolution: {integrity: sha512-swd5RLGjcJfgaTqdu2xUujz+bMEAlYrmkmCl9bfC/9A1uV1Se6d5A2D5UsPXz8NcqVupE+hwq3Y3TVEHIW8GQw==}
@@ -3062,6 +3068,10 @@ snapshots:
     dependencies:
       '@codingame/monaco-vscode-api': 37.1.0
       '@codingame/monaco-vscode-files-service-override': 37.1.0
+
+  '@codingame/monaco-vscode-theme-seti-default-extension@37.1.0':
+    dependencies:
+      '@codingame/monaco-vscode-api': 37.1.0
 
   '@codingame/monaco-vscode-typescript-basics-default-extension@37.1.0':
     dependencies:
