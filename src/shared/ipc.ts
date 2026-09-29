@@ -13,6 +13,8 @@ export interface Calls {
   'projects:list': () => Project[]
   'projects:open': () => Project | null
   'projects:close': (id: string) => void
+  /** Display name only; the folder is untouched. Empty resets to the folder name. */
+  'projects:rename': (id: string, name: string) => Project[]
   /** Save the tab order; ids are the open projects left to right. */
   'projects:order': (ids: string[]) => void
   'ws:get': (projectId: string) => unknown
@@ -128,6 +130,7 @@ export const ARGS: { [K in CallName]: string } = {
   'projects:list': '',
   'projects:open': '',
   'projects:close': 's',
+  'projects:rename': 's s',
   'projects:order': 's[]',
   'ws:get': 's',
   'ws:set': 's o',
@@ -245,6 +248,7 @@ export const PrefsPatchSchema = z.object({
   onboard: z.enum(['name', 'notify', 'look', 'import', 'done']),
   theme: z.enum(['system', 'light', 'dark']),
   darkTheme: z.enum(['indigo', 'graphite']),
+  lightTheme: z.enum(['cream', 'stone']),
   notify: z.boolean(),
   soundDecision: z.boolean(),
   sound: z.enum(Object.keys(SOUNDS) as [Sound, ...Sound[]]),

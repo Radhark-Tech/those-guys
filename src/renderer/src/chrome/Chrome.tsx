@@ -17,6 +17,11 @@ export function ProjectTabs() {
   const [dark, setDark] = useState(() => document.documentElement.dataset.theme)
   const strip = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState(false)
+  const [editing, setEditing] = useState<string | null>(null)
+  const rename = async (id: string, name: string) => {
+    setEditing(null)
+    set({ projects: await call('projects:rename', id, name) })
+  }
   useEffect(() => {
     const el = strip.current!
     const check = () => setOverflow(el.scrollWidth > el.clientWidth + 1)
@@ -43,7 +48,9 @@ export function ProjectTabs() {
       <div className="ptabs" role="tablist" aria-label="Projects" ref={strip}>
         {projects.map((p) => (
           <button key={p.id} className="ptab" role="tab" aria-selected={p.id === active} style={{ ['--c' as any]: `var(${p.color})` }} onClick={() => openProject(p.id)} title={`${p.name} · ${p.path}`}
-            draggable onDragStart={(e) => { dragPid = p.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id) }}
+            onDoubleClick={() => setEditing(p.id)}
+            onContextMenu={(e) => { e.preventDefault(); menuAt(e.currentTarget, [{ label: 'Rename', onClick: () => setEditing(p.id) }, { label: 'Reset name', onClick: () => rename(p.id, '') }]) }}
+            draggable={editing !== p.id} onDragStart={(e) => { dragPid = p.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id) }}
             onDragOver={(e) => {
               if (!dragPid || dragPid === p.id) return
               e.preventDefault()
@@ -57,8 +64,12 @@ export function ProjectTabs() {
             }}
             onDrop={(e) => e.preventDefault()}
             onDragEnd={() => { if (dragPid) call('projects:order', useApp.getState().projects.map((x) => x.id)); dragPid = null }}>
-            <i />
-            <b>{p.name}</b>
+            <i>{(p.name.match(/[a-z0-9]/i)?.[0] ?? '?').toUpperCase()}</i>
+            {editing === p.id ? (
+              <input autoFocus defaultValue={p.name} aria-label="Project name" onFocus={(e) => e.currentTarget.select()} onClick={(e) => e.stopPropagation()}
+                onBlur={(e) => rename(p.id, e.currentTarget.value)}
+                onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setEditing(null) }} />
+            ) : <b>{p.name}</b>}
             {git[p.id]?.branch && <small>⎇ {git[p.id]!.branch}</small>}
             <span className="x" role="button" aria-label={`Close ${p.name}`} onClick={(e) => { e.stopPropagation(); confirmDlg({ title: `Close ${p.name}?`, body: 'Its shells are killed. Chats and layout are kept for when you open it again.', yes: 'Close project', onYes: () => closeProject(p.id) }) }}>×</span>
           </button>

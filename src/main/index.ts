@@ -160,6 +160,11 @@ function registerIpc() {
     projects = projects.map((p) => (p.id === id ? { ...p, closed: true } : p))
     save('projects.json', projects)
   })
+  handle('projects:rename', (_e, id, name) => {
+    projects = projects.map((p) => (p.id === id ? { ...p, name: name.trim() || basename(p.path) } : p))
+    save('projects.json', projects)
+    return projects.filter((p) => !p.closed)
+  })
   handle('projects:order', (_e, ids) => {
     const at = (p: Project) => { const i = ids.indexOf(p.id); return i < 0 ? Infinity : i }
     projects = [...projects].sort((a, b) => at(a) - at(b)) // stable: closed ones keep their relative order at the end

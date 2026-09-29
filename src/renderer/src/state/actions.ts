@@ -24,10 +24,17 @@ export function applyDark(d: 'indigo' | 'graphite' | undefined) {
   else delete document.documentElement.dataset.dark
 }
 
+/** Which palette light uses; stone rides on a data-light attribute. */
+export function applyLight(l: 'cream' | 'stone' | undefined) {
+  if (l === 'stone') document.documentElement.dataset.light = l
+  else delete document.documentElement.dataset.light
+}
+
 export async function boot() {
   const [projects, accounts, limits, , prefs] = await Promise.all([call('projects:list'), call('accounts:list'), call('limits:get'), loadLook(), window.tg.call('prefs:get')])
   if (prefs.theme) applyTheme(prefs.theme)
   applyDark(prefs.darkTheme)
+  applyLight(prefs.lightTheme)
   let active: string | null = null
   try {
     active = localStorage.getItem('tg.active')

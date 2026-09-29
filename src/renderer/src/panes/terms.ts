@@ -73,7 +73,7 @@ const retheme = () =>
   })
 useLook.subscribe((s, prev) => s.rev !== prev.rev && retheme())
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', retheme)
-new MutationObserver(retheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-dark'] })
+new MutationObserver(retheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-dark', 'data-light'] })
 
 export function getTerm(ptyId: string): Entry {
   let e = terms.get(ptyId)

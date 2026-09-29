@@ -5,7 +5,7 @@ import type { FoundProject } from '../../../main/history'
 import type { Detected } from '../look'
 import { SOUNDS, type Sound } from '../../../shared/types'
 import { AgentMark } from '../panes/AgentMark'
-import { applyDark, applyTheme, importHistory } from '../state/actions'
+import { applyDark, applyLight, applyTheme, importHistory } from '../state/actions'
 import { toast } from '../state/store'
 import { importEditorLook } from './LookPrompt'
 
@@ -81,6 +81,24 @@ function DarkPick() {
         <button key={d} role="radio" aria-checked={dark === d} className={`themeopt ${d}`} onClick={() => pick(d)}>
           <i><b /><b /><b /></i>
           {d[0].toUpperCase() + d.slice(1)}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function LightPick() {
+  const light = useProfile((s) => s.prefs?.lightTheme) ?? 'cream'
+  const pick = (l: NonNullable<Prefs['lightTheme']>) => {
+    applyLight(l)
+    setPref({ lightTheme: l })
+  }
+  return (
+    <div className="themes" role="radiogroup" aria-label="Light theme">
+      {(['cream', 'stone'] as const).map((l) => (
+        <button key={l} role="radio" aria-checked={light === l} className={`themeopt ${l}`} onClick={() => pick(l)}>
+          <i><b /><b /><b /></i>
+          {l[0].toUpperCase() + l.slice(1)}
         </button>
       ))}
     </div>
@@ -270,6 +288,11 @@ export function Profile() {
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg></span>Dark theme</h4>
           <p>Used by Dark, and by Match macOS at night.</p>
           <DarkPick />
+        </section>
+        <section className="card">
+          <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></svg></span>Light theme</h4>
+          <p>Used by Light, and by Match macOS by day.</p>
+          <LightPick />
         </section>
         <section className="card">
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></svg></span>App</h4>

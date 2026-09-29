@@ -245,6 +245,7 @@ export interface Prefs {
   onboard?: 'name' | 'notify' | 'look' | 'import' | 'done'
   theme?: 'system' | 'light' | 'dark'
   darkTheme?: 'indigo' | 'graphite' // which palette dark uses; unset = indigo
+  lightTheme?: 'cream' | 'stone' // which palette light uses; unset = cream
   notify?: boolean // unset = on
   soundDecision?: boolean
   sound?: Sound // unset = Ping
