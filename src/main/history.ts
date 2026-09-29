@@ -187,3 +187,26 @@ export async function readSession(s: Found): Promise<Parsed | null> {
   const lines = (await readFile(s.file, 'utf8')).split('\n')
   return (s.provider === 'claude' ? parseClaude : parseCodex)(lines, s.accountId)
 }
+
+export interface PastPrompt {
+  text: string
+  ts: number
+  project?: string // Claude Code logs the folder; Codex doesn't
+}
+
+/** Every prompt typed into the CLIs (history.jsonl), newest first, for ↑ and ctrl+r in the composer. */
+export async function prompts(): Promise<PastPrompt[]> {
+  const dirs = new Map<string, Provider>([[join(homedir(), '.claude'), 'claude'], [join(homedir(), '.codex'), 'codex']])
+  for (const a of listAccounts()) dirs.set(home(a), a.provider)
+  const out: PastPrompt[] = []
+  for (const [dir, provider] of dirs) {
+    const lines = await readFile(join(dir, 'history.jsonl'), 'utf8').then((s) => s.split('\n'), () => [])
+    for (const l of lines) {
+      const o = json(l)
+      const text = provider === 'claude' ? o?.display : o?.text
+      if (typeof text !== 'string' || noise(text)) continue
+      out.push(provider === 'claude' ? { text, ts: o.timestamp ?? 0, project: o.project } : { text, ts: (o.ts ?? 0) * 1000 })
+    }
+  }
+  return out.sort((x, y) => y.ts - x.ts)
+}

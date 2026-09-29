@@ -40,7 +40,11 @@ export function ShellPane({ pid, pane, focused }: { pid: string; pane: Pane; foc
     const ro = new ResizeObserver(fit)
     ro.observe(host.current)
     fit()
-    return () => ro.disconnect()
+    // Detach on switch: this pane may be reused for another project's shell, and a leftover element would cover it.
+    return () => {
+      ro.disconnect()
+      e.el.remove()
+    }
   }, [pane.ptyId, status])
 
   useEffect(() => {

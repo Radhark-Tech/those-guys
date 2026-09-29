@@ -16,6 +16,7 @@ describe('codex prompts', () => {
     expect(await commandsFor(a, '/')).toEqual([
       expect.objectContaining({ name: 'compact' }),
       expect.objectContaining({ name: 'plan' }),
+      expect.objectContaining({ name: 'new' }),
       expect.objectContaining({ name: 'status' }),
       { name: 'prompts:fix', description: 'Fix an issue', argumentHint: '<id> <why>' },
     ])

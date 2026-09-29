@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { Account, ChatMeta, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand } from './types'
 import { SOUNDS, type Sound } from './types'
 import type { Detected, Look, Prefs } from '../main/look'
-import type { FoundProject } from '../main/history'
+import type { FoundProject, PastPrompt } from '../main/history'
 import type { ProviderStat, SearchHit } from '../main/files'
 
 /** The editor's file provider gets errors as values, so VS Code can map them to its own codes. */
@@ -78,6 +78,8 @@ export interface Calls {
   'chats:work': (id: string, mode: PermissionMode) => void
   'chats:title': (id: string, title: string) => void
   'chats:interrupt': (id: string) => void
+  /** Add a message to the running turn without stopping it; false when no turn can take it. */
+  'chats:steer': (id: string, text: string, images?: string[]) => boolean
   'chats:compact': (id: string) => void
   'chats:commands': (id: string) => SlashCommand[]
   /** Three follow-up prompts from the agent behind the project's latest reply; [] when there's none yet. */
@@ -103,6 +105,8 @@ export interface Calls {
   'history:scan': () => FoundProject[]
   /** Open these folders as projects with their found sessions as done chats. */
   'history:import': (paths: string[]) => { project: Project; chats: { meta: ChatMeta; updatedAt: number }[] }[]
+  /** Prompts typed into the CLIs themselves, newest first. */
+  'history:prompts': () => PastPrompt[]
 
   /** Files with unsaved edits, so quitting can offer to save them. */
   'code:dirty': (paths: string[]) => void
@@ -162,17 +166,18 @@ export const ARGS: { [K in CallName]: string } = {
   'skills:read': 's s',
   'skills:write': 's s s',
   'skills:trash': 's s',
-  'chats:create': 's o agent|default|acceptEdits|plan|review?',
+  'chats:create': 's o agent|default|acceptEdits|auto|plan|review?',
   'chats:get': 's',
   'chats:send': 's s s[]?',
   'chats:image': 's u8 png|jpeg|gif|webp',
   'chats:pastes': 's',
   'chats:openImage': 's',
   'chats:model': 's o',
-  'chats:mode': 's agent|default|acceptEdits|plan|review',
-  'chats:work': 's default|acceptEdits',
+  'chats:mode': 's agent|default|acceptEdits|auto|plan|review',
+  'chats:work': 's default|acceptEdits|auto',
   'chats:title': 's s',
   'chats:interrupt': 's',
+  'chats:steer': 's s s[]?',
   'chats:compact': 's',
   'chats:commands': 's',
   'chats:suggest': 's',
@@ -191,6 +196,7 @@ export const ARGS: { [K in CallName]: string } = {
   'sound:play': 's',
   'history:scan': '',
   'history:import': 's[]',
+  'history:prompts': '',
   'code:dirty': 's[]',
   'mcp:reply': 's o',
 }
@@ -232,6 +238,7 @@ export const PrefsPatchSchema = z.object({
   name: z.string(),
   onboard: z.enum(['name', 'notify', 'look', 'import', 'done']),
   theme: z.enum(['system', 'light', 'dark']),
+  darkTheme: z.enum(['indigo', 'graphite']),
   notify: z.boolean(),
   soundDecision: z.boolean(),
   sound: z.enum(Object.keys(SOUNDS) as [Sound, ...Sound[]]),

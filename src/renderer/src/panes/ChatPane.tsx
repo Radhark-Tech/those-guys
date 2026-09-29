@@ -1,11 +1,13 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useApp, get, acct, acctColor, acctIcon, acctName, modelLabel, rememberModel } from '../state/store'
-import { enqueue, send, setChatModel, unqueue } from '../state/actions'
+import { enqueue, send, setChatModel, steer, unqueue } from '../state/actions'
 import { call } from '../api'
 import { popAt, menuAt } from '../ui'
 import { ModelPicker } from './ModelPicker'
 import { AgentPet } from './AgentMark'
+import { EDITS, toolDigest } from './digest'
 import type { LogEntry, PlanReply, Question, SlashCommand } from '../../../shared/types'
+import type { PastPrompt } from '../../../main/history'
 
 const FALLBACK = ['Review my uncommitted changes before I push', 'Explain how this repo is organized', 'Find and fix the failing tests']
 
@@ -16,6 +18,25 @@ const STAGES: [Stage, string, string][] = [
   ['review', 'Review', 'Review the code, no edits (⇧Tab)'],
 ]
 const PROMPT: Record<Stage, string> = { build: 'Build amazing things', plan: 'What should we plan?', review: 'What should we review?' }
+
+/* Prompt history: what you sent here (kept locally) plus what you typed into the CLIs. */
+const SENT = 'tg.prompts'
+const sent = (): PastPrompt[] => {
+  try {
+    return JSON.parse(localStorage.getItem(SENT) ?? '[]')
+  } catch {
+    return []
+  }
+}
+function remember(text: string, project?: string) {
+  const t = text.trim()
+  if (t) localStorage.setItem(SENT, JSON.stringify([{ text: t, ts: Date.now(), project }, ...sent().filter((p) => p.text !== t)].slice(0, 500)))
+}
+/** Newest first, each text once; `project` narrows to prompts from that folder (Codex doesn't log one, so ↑ skips it). */
+async function pastPrompts(project?: string): Promise<string[]> {
+  const cli = await call('history:prompts').catch(() => [] as PastPrompt[])
+  return [...new Set([...sent(), ...cli].filter((p) => !project || p.project === project).sort((x, y) => y.ts - x.ts).map((p) => p.text))]
+}
 
 /** Build, Plan or Review; how Build edits (ask or auto-approve) lives in the model picker. */
 function ModeSwitch({ stage, onPick }: { stage: Stage; onPick: (s: Stage) => void }) {
@@ -68,6 +89,7 @@ function Transcript({ chatId, projectId, entries, busy, accountId, onSuggest }: 
 
   const out: ReactNode[] = []
   let ac = '' // lines take the color of the model whose turn they belong to
+  let run: { at: number; calls: ToolCall[] } | null = null // the tool run being folded; its calls array is filled in place before render
   entries.forEach((e, i) => {
     const k = i
     if (e.t === 'turn_start') ac = `var(${acctColor(e.accountId)})`
@@ -84,13 +106,14 @@ function Transcript({ chatId, projectId, entries, busy, accountId, onSuggest }: 
         break
       case 'tool_start': {
         if (e.name === 'AskUserQuestion' || e.name === 'ExitPlanMode') break // shown as the question / plan itself
-        const r = results.get(e.id)
-        out.push(
-          <div key={k} style={at}>
-            <span className="bl">●</span> {e.name}({e.summary})
-            {r && <>{'\n  '}<span className="res">⎿  <span className={r.ok ? '' : 'er'}>{r.summary || (r.ok ? 'done' : 'failed')}</span></span></>}
-          </div>
-        )
+        const tc = { name: e.name, summary: e.summary, r: results.get(e.id) }
+        if (EDITS.has(e.name)) out.push(<div key={k} style={at}><ToolLine {...tc} /></div>)
+        // nothing rendered since this run's last call: it joins the run
+        else if (run && run.at === out.length) run.calls.push(tc)
+        else {
+          run = { at: out.length + 1, calls: [tc] }
+          out.push(<ToolRun key={k} style={at} calls={run.calls} />)
+        }
         break
       }
       case 'permission':
@@ -144,7 +167,34 @@ function Transcript({ chatId, projectId, entries, busy, accountId, onSuggest }: 
         </div>
       )}
       {out}
-      {busy && <div className="spin"><i>✻</i> Working… (esc to interrupt · tab to queue)</div>}
+      {busy && <div className="spin"><i>✻</i> Working… (enter to steer · tab to queue · esc to interrupt)</div>}
+    </div>
+  )
+}
+
+type ToolCall = { name: string; summary: string; r?: Extract<LogEntry, { t: 'tool_result' }> }
+
+function ToolLine({ name, summary, r }: ToolCall) {
+  return (
+    <>
+      <span className="bl">●</span> {name}({summary})
+      {r && <>{'\n  '}<span className="res">⎿  <span className={r.ok ? '' : 'er'}>{r.summary || (r.ok ? 'done' : 'failed')}</span></span></>}
+    </>
+  )
+}
+
+/** A run of lookups as one line, like the CLI; click for every call. The one still running shows under it. */
+function ToolRun({ calls, style }: { calls: ToolCall[]; style?: object }) {
+  const [open, setOpen] = useState(false)
+  const failed = calls.filter((c) => c.r && !c.r.ok).length
+  const live = calls.at(-1)!.r ? null : calls.at(-1)!
+  return (
+    <div style={style}>
+      <button className="run" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="bl">●</span> {toolDigest(calls.map((c) => c.name))}{failed > 0 && <span className="er"> · {failed} failed</span>} <svg className="chev" viewBox="0 0 24 24" aria-hidden><path d="M9 6l6 6-6 6" /></svg>
+      </button>
+      {open ? calls.map((c, i) => <div key={i} className="runi"><ToolLine {...c} /></div>)
+        : live && <div className="runi res">⎿  {live.name}({live.summary})</div>}
     </div>
   )
 }
@@ -302,6 +352,10 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   useEffect(() => {
     if (focused) ta.current?.focus()
   }, [focused])
+  const path = useApp((s) => s.projects.find((p) => p.id === s.chats[chatId]?.meta.projectId)?.path)
+  // ↑/↓ walk this folder's past prompts; typing ends the walk. ctrl+r searches every prompt.
+  const walk = useRef<Promise<{ list: string[]; i: number; draft: string }> | null>(null)
+  const [search, setSearch] = useState<{ q: string; i: number; list: string[] } | null>(null)
   // Each agent has its own commands; refetch when the chat moves to another account.
   const [cmds, setCmds] = useState<SlashCommand[]>([])
   const [pick, setPick] = useState(0)
@@ -325,12 +379,17 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const { meta, entries, busy } = chat
   const color = acctColor(meta.model.accountId)
   const submit = (t = text) => {
-    if (busy || !t.trim()) return
-    send(chatId, t, imgs)
+    if (!t.trim()) return
+    remember(t, path)
+    walk.current = null
+    if (busy && !/^\/new\s*$/.test(t.trim())) steer(chatId, t, imgs)
+    else send(chatId, t, imgs)
     setText('')
     setImgs([])
   }
   const queue = () => {
+    remember(text, path)
+    walk.current = null
     enqueue(chatId, text, imgs)
     setText('')
     setImgs([])
@@ -347,12 +406,50 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
     else setText(`/${c.name} `)
     ta.current?.focus()
   }
+  const recall = async (dir: 1 | -1) => {
+    const draft = text
+    const h = await (walk.current ??= pastPrompts(path).then((list) => ({ list, i: -1, draft })))
+    const i = h.i + dir
+    if (i < -1 || i >= h.list.length) return
+    h.i = i
+    const t = i === -1 ? h.draft : h.list[i]
+    setText(t)
+    const at = dir > 0 ? 0 : t.length
+    requestAnimationFrame(() => ta.current?.setSelectionRange(at, at))
+  }
+  const hits = search ? search.list.filter((t) => t.toLowerCase().includes(search.q.toLowerCase())).slice(0, 50) : []
+  const hit = Math.max(0, Math.min(search?.i ?? 0, hits.length - 1))
+  const endSearch = (t?: string) => {
+    if (t != null) setText(t)
+    setSearch(null)
+    walk.current = null
+    ta.current?.focus()
+  }
 
   return (
     <>
       <Transcript chatId={chatId} projectId={meta.projectId} entries={entries} busy={busy} accountId={meta.model.accountId} onSuggest={(s) => submit(s)} />
       <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})` }}>
-        {menu.length > 0 && (
+        {search && (
+          <div className="slash hist" role="listbox" aria-label="Past prompts">
+            <input autoFocus value={search.q} placeholder="Search past prompts…" aria-label="Search past prompts"
+              onChange={(e) => setSearch({ ...search, q: e.target.value, i: 0 })}
+              onBlur={() => setSearch(null)}
+              onKeyDown={(e) => {
+                const older = e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'r')
+                if (older || e.key === 'ArrowDown') { e.preventDefault(); setSearch({ ...search, i: Math.max(0, Math.min(hits.length - 1, hit + (older ? 1 : -1))) }) }
+                if (e.key === 'Enter') { e.preventDefault(); endSearch(hits[hit]) }
+                if (e.key === 'Escape' || (e.ctrlKey && (e.key === 'c' || e.key === 'g'))) { e.preventDefault(); endSearch() }
+              }} />
+            {hits.map((t, i) => (
+              <button key={t} ref={i === hit ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined} role="option" aria-selected={i === hit} className={i === hit ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); endSearch(t) }}>
+                <span>{t}</span>
+              </button>
+            ))}
+            {!hits.length && <small>{search.list.length ? 'No match' : 'Loading…'}</small>}
+          </div>
+        )}
+        {!search && menu.length > 0 && (
           <div className="slash" role="listbox">
             {menu.map((c, i) => (
               <button key={c.name} ref={i === sel ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined} role="option" aria-selected={i === sel} className={i === sel ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); choose(c, true) }}>
@@ -380,6 +477,8 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
             for (const f of files) f.arrayBuffer().then((b) => call('chats:image', meta.projectId, new Uint8Array(b), f.type.slice(6))).then((n) => setImgs((x) => [...x, n]))
           }}
           onKeyDown={(e) => {
+            if (e.ctrlKey && e.key === 'c' && busy) { e.preventDefault(); stop(); return }
+            if (e.ctrlKey && e.key === 'r') { e.preventDefault(); setSearch({ q: '', i: 0, list: [] }); pastPrompts().then((list) => setSearch((s) => s && { ...s, list })); return }
             if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); setStage(STAGES[(STAGES.findIndex(([s]) => s === stage) + 1) % STAGES.length][0]); return }
             if (menu.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setPick((sel + (e.key === 'ArrowDown' ? 1 : menu.length - 1)) % menu.length); return }
             if (menu.length && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey))) { e.preventDefault(); choose(menu[sel], e.key === 'Enter'); return }
@@ -387,6 +486,12 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
             if (e.key === 'Tab' && text.trim()) { e.preventDefault(); queue(); return }
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() }
             if (e.key === 'Escape' && busy) stop()
+            const caret = e.currentTarget.selectionStart
+            if (!menu.length && !e.shiftKey && !e.altKey && !e.metaKey && e.currentTarget.selectionEnd === caret) {
+              // only from the first / last line, so arrows still move through a multi-line draft
+              if (e.key === 'ArrowUp' && !text.slice(0, caret).includes('\n')) { e.preventDefault(); recall(1) }
+              if (e.key === 'ArrowDown' && walk.current && !text.slice(caret).includes('\n')) { e.preventDefault(); recall(-1) }
+            }
           }} />
         <div className="crow">
           <button className="agent" onClick={(e) => popAt(e.currentTarget, <ModelPicker value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'default')} onWork={(m) => call('chats:work', chatId, m)} />)}>
@@ -397,7 +502,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
           <ModeSwitch stage={stage} onPick={setStage} />
           <span className="grow" />
           {busy
-            ? <button className={`sendb stop${stopping ? ' stopping' : ''}`} onClick={stop} disabled={stopping} aria-label={stopping ? 'Stopping' : 'Stop'} title={stopping ? 'Stopping…' : 'Stop (esc)'} />
+            ? <button className={`sendb stop${stopping ? ' stopping' : ''}`} onClick={stop} disabled={stopping} aria-label={stopping ? 'Stopping' : 'Stop'} title={stopping ? 'Stopping…' : 'Stop (esc or ⌃C)'} />
             : <button className="sendb" onClick={() => submit()} aria-label="Send">↑</button>}
         </div>
       </div>

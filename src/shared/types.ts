@@ -48,7 +48,7 @@ export interface Project {
 
 /** 'agent' sets nothing, so the CLI's own configured default applies (e.g. Claude's auto mode). */
 /** 'review' is read-only and asks the agent to review, not change, the code. */
-export type PermissionMode = 'agent' | 'default' | 'acceptEdits' | 'plan' | 'review'
+export type PermissionMode = 'agent' | 'default' | 'acceptEdits' | 'auto' | 'plan' | 'review'
 /** Plan and Review are stages, not ways of building: leaving them returns to the chat's `work` mode. */
 export const isStage = (m: PermissionMode) => m === 'plan' || m === 'review'
 

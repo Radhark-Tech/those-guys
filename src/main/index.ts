@@ -193,6 +193,7 @@ function registerIpc() {
   handle('chats:work', (_e, id, mode) => chats.setWork(id, mode))
   handle('chats:title', (_e, id, title) => chats.setTitle(id, title))
   handle('chats:interrupt', (_e, id) => chats.interrupt(id))
+  handle('chats:steer', (_e, id, text, images) => chats.steer(id, text, images))
   handle('chats:compact', (_e, id) => chats.compactSafe(id))
   handle('chats:commands', (_e, id) => chats.commands(id))
   handle('chats:suggest', (_e, projectId) => chats.suggestions(projectId))
@@ -223,6 +224,7 @@ function registerIpc() {
   // past sessions from the CLIs' own history
   let found: history.FoundProject[] = []
   handle('history:scan', async () => (found = await history.scan(chats.knownSessions(), new Set(projects.filter((p) => !p.closed).map((p) => p.path)), app.getPath('userData'))))
+  handle('history:prompts', () => history.prompts())
   handle('history:import', async (_e, paths) => {
     const known = chats.knownSessions()
     const out = []

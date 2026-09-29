@@ -1,4 +1,5 @@
-import { query, type SDKMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk'
+import { query, type SDKMessage, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk'
+import { randomUUID } from 'node:crypto'
 import type { Account, AgentEvent, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit } from '../../shared/types'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -21,7 +22,17 @@ export interface RunOptions {
   askPermission: (tool: string, summary: string) => Promise<PermissionDecision>
   askQuestions: (questions: Question[]) => Promise<Record<string, string> | null>
   askPlan: (plan: string) => Promise<PlanReply>
+  /** hands back controls for the running turn: its permission mode (Claude only), and steering */
+  onLive?: (live: Live) => void
 }
+
+export interface Live {
+  setMode?: (m: PermissionMode) => void
+  /** Adds a message to the running turn; false when the turn is already over (send it as the next turn instead). */
+  steer: (text: string, images: string[]) => Promise<boolean>
+}
+
+const sdkMode = (m: PermissionMode) => (m === 'agent' ? undefined : m === 'review' ? 'default' : m)
 
 export function summarizeTool(name: string, input: any): string {
   if (!input || typeof input !== 'object') return ''
@@ -36,28 +47,59 @@ const resultSummary = (content: unknown): string => {
   return lines > 1 ? `${cut} (${lines} lines)` : cut
 }
 
-/** A string prompt can't carry images, so it goes as one streamed user message with image blocks. */
-async function* withImages(text: string, paths: string[]) {
-  const image = (p: string) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: `image/${p.split('.').pop()}` as 'image/png', data: readFileSync(p).toString('base64') } })
-  yield { type: 'user' as const, message: { role: 'user' as const, content: [{ type: 'text' as const, text }, ...paths.map(image)] }, parent_tool_use_id: null, session_id: '' }
+const image = (p: string) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: `image/${p.split('.').pop()}` as 'image/png', data: readFileSync(p).toString('base64') } })
+const userMsg = (text: string, paths: string[]): SDKUserMessage => ({
+  type: 'user',
+  message: { role: 'user', content: paths.length ? [{ type: 'text', text }, ...paths.map(image)] : text },
+  parent_tool_use_id: null,
+  session_id: '',
+  uuid: randomUUID(),
+})
+
+/** The turn's input, held open so a message sent mid-turn reaches the running turn (Claude folds it in between tool rounds). */
+export function inbox() {
+  const items: SDKUserMessage[] = []
+  let wake: (() => void) | null = null
+  let closed = false
+  return {
+    get closed() { return closed },
+    push(m: SDKUserMessage) { items.push(m); wake?.() },
+    close() { closed = true; wake?.() },
+    async *[Symbol.asyncIterator]() {
+      for (;;) {
+        while (items.length) yield items.shift()!
+        if (closed) return
+        await new Promise<void>((r) => (wake = r))
+        wake = null
+      }
+    },
+  }
 }
 
 // Packaged, the SDK resolves its native binary inside app.asar, which can't be spawned (ENOTDIR); point it at the unpacked copy.
-const claudeBin = (() => {
+export const claudeBin = (() => {
   try { return createRequire(import.meta.url).resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`).replace(`app.asar/`, `app.asar.unpacked/`) } catch { return undefined }
 })()
 
 export async function runClaude(o: RunOptions): Promise<void> {
   const abortController = new AbortController()
-  o.signal.addEventListener('abort', () => abortController.abort())
+  const input = inbox()
+  const first = userMsg(o.prompt, o.images ?? [])
+  /** messages sent that no turn has answered yet */
+  const pending = new Set<string>([first.uuid!])
+  input.push(first)
+  o.signal.addEventListener('abort', () => {
+    abortController.abort()
+    input.close()
+  })
   const q = query({
-    prompt: o.images?.length ? withImages(o.prompt, o.images) : o.prompt,
+    prompt: input,
     options: {
       cwd: o.cwd,
       pathToClaudeCodeExecutable: claudeBin,
       model: o.model,
       effort: o.effort as any,
-      permissionMode: o.mode === 'agent' ? undefined : o.mode === 'review' ? 'default' : o.mode,
+      permissionMode: sdkMode(o.mode),
       resume: o.resume,
       abortController,
       settingSources: ['user', 'project', 'local'],
@@ -89,6 +131,21 @@ export async function runClaude(o: RunOptions): Promise<void> {
     },
   })
 
+  // 'agent' defers to the user's settings, which can't be re-applied mid-turn; it takes effect next turn.
+  o.onLive?.({
+    setMode: (m) => {
+      const s = sdkMode(m)
+      if (s) q.setPermissionMode(s).catch(() => {})
+    },
+    steer: async (text, images) => {
+      if (input.closed) return false
+      const m = userMsg(text, images)
+      pending.add(m.uuid!)
+      input.push(m)
+      return true
+    },
+  })
+
   let lastInput = 0
   for await (const m of q as AsyncIterable<SDKMessage>) {
     if (o.signal.aborted) break // whatever the CLI says while it shuts down (abort errors, retries) is not part of the chat
@@ -108,26 +165,19 @@ export async function runClaude(o: RunOptions): Promise<void> {
           if (b.type === 'tool_result') o.emit({ t: 'tool_result', id: b.tool_use_id, ok: !b.is_error, summary: resultSummary(b.content) })
     } else if (m.type === 'rate_limit_event') {
       const r = m.rate_limit_info
-      o.onRateLimit({ accountId: o.account.id, kind: r.rateLimitType ?? 'five_hour', utilization: r.utilization, resetsAt: r.resetsAt, status: r.status })
+      // ponytail: unifiedWindows is untyped in the SDK; if it disappears, only the status shows.
+      const windows: Record<string, { utilization?: number; resetsAt?: number }> = (r as any).unifiedWindows ?? {}
+      if (!Object.keys(windows).length) o.onRateLimit({ accountId: o.account.id, kind: r.rateLimitType ?? 'five_hour', utilization: r.utilization, resetsAt: r.resetsAt, status: r.status })
+      for (const [kind, w] of Object.entries(windows)) o.onRateLimit({ accountId: o.account.id, kind, utilization: w.utilization, resetsAt: w.resetsAt, status: r.status })
     } else if (m.type === 'result') {
-      const ctx = lastInput ? Math.round((lastInput / contextWindowOf(o.account, o.model)) * 100) : undefined
+      // A steer that came too late to fold in runs as its own follow-up turn; the chat's turn ends with the last one.
+      // ponytail: a CLI too old to list user_message_uuids counts everything as answered, so a late steer is dropped.
+      for (const u of m.user_message_uuids ?? [...pending]) pending.delete(u)
       if (m.subtype !== 'success') o.emit({ t: 'error', text: `Claude stopped: ${m.subtype.replace(/_/g, ' ')}` })
-      await planUsage(q, o)
+      if (pending.size) continue
+      input.close()
+      const ctx = lastInput ? Math.round((lastInput / contextWindowOf(o.account, o.model)) * 100) : undefined
       o.emit({ t: 'turn_end', ctx, costUsd: m.total_cost_usd })
     }
   }
-}
-
-/**
- * Rate-limit events carry only a status, so the % comes from the CLI's own /usage data.
- * ponytail: experimental SDK call; if it changes or fails, the bar just stays empty.
- */
-async function planUsage(q: any, o: RunOptions) {
-  try {
-    const r = (await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })).rate_limits
-    for (const kind of ['five_hour', 'seven_day'] as const) {
-      const w = r?.[kind]
-      if (w?.utilization != null) o.onRateLimit({ accountId: o.account.id, kind, utilization: w.utilization / 100, resetsAt: w.resets_at ? Date.parse(w.resets_at) / 1000 : undefined, status: 'allowed' })
-    }
-  } catch {}
 }

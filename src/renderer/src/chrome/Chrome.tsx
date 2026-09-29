@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useApp, set, curSession, isDraft, acctColor, acctIcon, acctName, modelLabel, toast } from '../state/store'
 import { addProject, closeProject, openProject, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme } from '../state/actions'
@@ -12,20 +12,55 @@ export function ProjectTabs() {
   const active = useApp((s) => s.active)
   const git = useApp((s) => s.git)
   const [dark, setDark] = useState(() => document.documentElement.dataset.theme)
+  const strip = useRef<HTMLDivElement>(null)
+  const [overflow, setOverflow] = useState(false)
+  useEffect(() => {
+    const el = strip.current!
+    const check = () => setOverflow(el.scrollWidth > el.clientWidth + 1)
+    const ro = new ResizeObserver(check)
+    ro.observe(el)
+    check()
+    // Vertical wheel scrolls the strip sideways; must be non-passive to preventDefault.
+    const wheel = (e: WheelEvent) => {
+      if (!e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
+      el.scrollLeft += e.deltaY
+      e.preventDefault()
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => { ro.disconnect(); el.removeEventListener('wheel', wheel) }
+  }, [])
+  useEffect(() => {
+    strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+    const el = strip.current
+    if (el) setOverflow(el.scrollWidth > el.clientWidth + 1)
+  }, [active, projects.length])
   return (
     <div className="top">
       <div className="lights" />
-      <div className="ptabs" role="tablist" aria-label="Projects">
+      <div className="ptabs" role="tablist" aria-label="Projects" ref={strip}>
         {projects.map((p) => (
-          <button key={p.id} className="ptab" role="tab" aria-selected={p.id === active} style={{ ['--c' as any]: `var(${p.color})` }} onClick={() => openProject(p.id)} title={p.path}>
+          <button key={p.id} className="ptab" role="tab" aria-selected={p.id === active} style={{ ['--c' as any]: `var(${p.color})` }} onClick={() => openProject(p.id)} title={`${p.name} · ${p.path}`}>
             <i />
             <b>{p.name}</b>
             {git[p.id]?.branch && <small>⎇ {git[p.id]!.branch}</small>}
             <span className="x" role="button" aria-label={`Close ${p.name}`} onClick={(e) => { e.stopPropagation(); confirmDlg({ title: `Close ${p.name}?`, body: 'Its shells are killed. Chats and layout are kept for when you open it again.', yes: 'Close project', onYes: () => closeProject(p.id) }) }}>×</span>
           </button>
         ))}
-        <button className="ptab add" onClick={addProject}>+ open</button>
       </div>
+      {overflow && (
+        <button className="plist" title="All projects" aria-label="All projects" onClick={(e) => menuAt(e.currentTarget, [
+          { heading: `${projects.length} projects` },
+          ...projects.map((p) => ({
+            icon: <i className="pdot" style={{ ['--c' as any]: `var(${p.color})` }} />,
+            label: p.id === active ? <b>{p.name}</b> : p.name,
+            onClick: () => openProject(p.id),
+          })),
+        ])}>
+          <svg viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
+          <small>{projects.length}</small>
+        </button>
+      )}
+      <button className="ptab add" onClick={addProject}>+ open</button>
       <button className="themebtn" onClick={() => {
         const isDark = dark ? dark === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches
         const next = isDark ? 'light' : 'dark'

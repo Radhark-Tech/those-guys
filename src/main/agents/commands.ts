@@ -3,11 +3,13 @@ import { join } from 'node:path'
 import { query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { Account, SlashCommand } from '../../shared/types'
 import { codexHome } from './models'
+import { claudeBin } from './claude'
 
 // The app's own commands work on every agent.
 const APP: SlashCommand[] = [
   { name: 'compact', description: 'Condense the conversation to free up context', argumentHint: '' },
   { name: 'plan', description: 'Toggle plan mode: the agent plans and makes no edits', argumentHint: '' },
+  { name: 'new', description: 'Start a new conversation in this pane; the current one stays saved', argumentHint: '' },
 ]
 // Codex exec has no /status; the app reads Codex's usage log instead (chats.ts).
 const CODEX_STATUS: SlashCommand = { name: 'status', description: 'Your 5h and weekly Codex usage', argumentHint: '' }
@@ -20,6 +22,7 @@ async function claudeCommands(a: Account, cwd: string): Promise<SlashCommand[]> 
     prompt: (async function* (): AsyncGenerator<SDKUserMessage> {})(), // no turn, just the session's metadata
     options: {
       cwd,
+      pathToClaudeCodeExecutable: claudeBin,
       settingSources: ['user', 'project', 'local'],
       env: { ...(process.env as Record<string, string>), ...(a.configDir ? { CLAUDE_CONFIG_DIR: a.configDir } : {}) },
     },

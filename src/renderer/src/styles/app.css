@@ -24,6 +24,17 @@
     --shadow:0 30px 80px -24px #000;
   }
 }
+/* Graphite: a neutral near-black for whichever dark is showing (Dark, or Match macOS at night). Accents stay. */
+@media (prefers-color-scheme: dark) {
+  :root[data-dark="graphite"]:not([data-theme="light"]) {
+    --chrome:#161616; --bg:#111111; --pane:#1A1A1A; --raised:#262626; --sunk:#0B0B0B; --line:#2A2A2A; --line2:#3D3D3D;
+    --text:#EDEDED; --muted:#A8A8A8; --faint:#6E6E6E; --term:#D6D6D6;
+  }
+}
+:root[data-dark="graphite"][data-theme="dark"] {
+  --chrome:#161616; --bg:#111111; --pane:#1A1A1A; --raised:#262626; --sunk:#0B0B0B; --line:#2A2A2A; --line2:#3D3D3D;
+  --text:#EDEDED; --muted:#A8A8A8; --faint:#6E6E6E; --term:#D6D6D6;
+}
 :root[data-theme="dark"] {
   color-scheme:dark;
   --chrome:#181A2C; --lift:none;
@@ -55,15 +66,21 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .top > * { -webkit-app-region:no-drag }
 .top .lights { width:76px; flex:none; -webkit-app-region:drag }
 .ptabs { display:flex; align-items:stretch; min-width:0; overflow-x:auto; scrollbar-width:none }
-.ptab { display:flex; align-items:center; gap:8px; padding:0 16px; color:var(--muted); border-right:1px solid var(--line); white-space:nowrap; position:relative }
-.ptab i { width:9px; height:9px; border-radius:2px; background:var(--c) }
-.ptab b { font-weight:600; font-size:12.5px }
-.ptab small { color:var(--faint); font-size:10.5px; font-family:var(--mono); font-variation-settings:"wdth" 80 }
+/* Tabs shrink like browser tabs (branch goes first, then the name ellipsizes) and only scroll once they hit min-width. */
+.ptab { flex:0 1 auto; min-width:96px; max-width:240px; display:flex; align-items:center; gap:8px; padding:0 14px; color:var(--muted); border-right:1px solid var(--line); white-space:nowrap; position:relative }
+.ptab i { width:9px; height:9px; border-radius:2px; background:var(--c); flex:none }
+.ptab b { font-weight:600; font-size:12.5px; min-width:0; overflow:hidden; text-overflow:ellipsis }
+.ptab small { color:var(--faint); font-size:10.5px; font-family:var(--mono); font-variation-settings:"wdth" 80; min-width:0; overflow:hidden; text-overflow:ellipsis; flex:0 100 auto }
+.ptab .x { flex:none }
+.plist { flex:none; align-self:center; display:flex; align-items:center; gap:2px; margin-left:4px; padding:3px 6px; border-radius:6px; color:var(--muted); font-size:11px }
+.plist:hover { background:var(--raised); color:var(--text) }
+.plist svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+.pdot { display:inline-block; width:9px; height:9px; border-radius:2px; background:var(--c) }
 .ptab:hover { color:var(--text) }
 .ptab[aria-selected="true"] { color:var(--text); background:var(--sunk); box-shadow:inset 0 -2px 0 var(--c) }
 .ptab .x { opacity:0; color:var(--faint); padding:0 2px }
 .ptab:hover .x { opacity:1 }
-.ptab.add { color:var(--faint); border-right:0 }
+.ptab.add { color:var(--faint); border-right:0; min-width:auto; flex:none }
 .themebtn { align-self:center; margin:0 10px 0 auto; padding:4px 9px; border-radius:7px; border:1px solid var(--line); color:var(--muted); font-size:12px }
 
 .rail { grid-row:2/4; background:var(--chrome); border-right:1px solid var(--line); display:flex; flex-direction:column; align-items:center; gap:4px; padding:8px 0 }
@@ -191,6 +208,11 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tui .bl { color:var(--ac) }
 .tui .res { color:var(--faint); white-space:pre-line }
 .tui .er { color:var(--err) }
+.tui .run { all:unset; cursor:pointer; color:var(--text) }
+.tui .run:focus-visible { outline:1px solid var(--ac); outline-offset:2px }
+.tui .runi { padding-left:16px }
+.tui .run .chev { width:11px; height:11px; vertical-align:-1px; fill:none; stroke:var(--faint); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; transition:transform .12s }
+.tui .run[aria-expanded="true"] .chev { transform:rotate(90deg) }
 .tui .ok { color:var(--ok) }
 .tui code { background:none; padding:0; font-size:1em; color:var(--tunnel) }
 .tui .spin { color:var(--ac) }
@@ -246,6 +268,8 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .slash button.on { background:color-mix(in srgb, var(--ac) 16%, transparent) }
 .slash b { font-weight:600 } .slash i { color:var(--faint); font-style:normal }
 .slash span { color:var(--faint); overflow:hidden; text-overflow:ellipsis }
+.slash.hist input { flex:none; border:0; border-bottom:1px solid var(--line); background:none; padding:6px 8px 8px; margin-bottom:4px; outline:none }
+.slash.hist span { color:var(--text) } .slash.hist small { color:var(--faint); padding:6px 8px }
 .thumbs { display:flex; flex-wrap:wrap; gap:8px }
 .queue { list-style:none; margin:0; padding:8px 8px 0; display:flex; flex-direction:column; gap:4px }
 .queue li { display:flex; align-items:center; gap:8px; padding:4px 6px 4px 10px; border-radius:8px; background:color-mix(in srgb, var(--ac) 10%, var(--raised)); color:var(--muted); font-size:12px }
@@ -558,6 +582,8 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .themeopt i { display:flex; gap:4px; height:46px; padding:6px; border-radius:6px; background:#F6F5F1 }
 .themeopt i b { flex:1; border-radius:3px; background:#E4E1DA } .themeopt i b:first-child { flex:.5; background:#ECEAE5 }
 .themeopt.dark i { background:#151626 } .themeopt.dark i b { background:#272A44 } .themeopt.dark i b:first-child { background:#181A2C }
+.themeopt.indigo i { background:#151626 } .themeopt.indigo i b { background:#272A44 } .themeopt.indigo i b:first-child { background:#181A2C }
+.themeopt.graphite i { background:#111111 } .themeopt.graphite i b { background:#262626 } .themeopt.graphite i b:first-child { background:#161616 }
 .themeopt.system i { background:linear-gradient(90deg,#F6F5F1 50%,#151626 50%) } .themeopt.system i b { background:color-mix(in srgb,#888 40%,transparent) }
 .imscan { padding:18px 0 }
 .imlist { display:flex; flex-direction:column; gap:6px; overflow:auto; min-height:0; max-height:46vh }

@@ -18,9 +18,16 @@ export function applyTheme(theme: 'system' | 'light' | 'dark' | undefined, save 
   if (save) window.tg.call('prefs:set', { theme: theme ?? 'system' })
 }
 
+/** Which palette dark uses; graphite rides on a data-dark attribute next to data-theme. */
+export function applyDark(d: 'indigo' | 'graphite' | undefined) {
+  if (d === 'graphite') document.documentElement.dataset.dark = d
+  else delete document.documentElement.dataset.dark
+}
+
 export async function boot() {
   const [projects, accounts, limits, , prefs] = await Promise.all([call('projects:list'), call('accounts:list'), call('limits:get'), loadLook(), window.tg.call('prefs:get')])
   if (prefs.theme) applyTheme(prefs.theme)
+  applyDark(prefs.darkTheme)
   let active: string | null = null
   try {
     active = localStorage.getItem('tg.active')
@@ -217,7 +224,7 @@ export async function newSession(pid: string) {
   const id = uid()
   const fresh = await freshTree(pid)
   const s: Session = { id, name: 'New session', ...fresh }
-  updWs(pid, (w) => ({ ...w, sessions: [...w.sessions, s], cur: id }))
+  updWs(pid, (w) => ({ ...w, sessions: [s, ...w.sessions], cur: id }))
 }
 
 /** Both the session left and the one opened count as seen now, so neither shows as unread. A left draft is dropped. */
@@ -273,10 +280,20 @@ export async function finishSession(pid: string) {
 
 export function send(chatId: string, text: string, images?: string[]) {
   if (!text.trim()) return
-  call('chats:send', chatId, text, images)
   const pid = get().chats[chatId]?.meta.projectId
   const sid = pid ? Object.values(get().ws[pid]?.panes ?? {}).find((p) => p.chatId === chatId)?.sid : undefined
+  if (/^\/new\s*$/.test(text.trim())) return pid && sid != null ? void freshChatIn(pid, sid, chatId) : undefined
+  call('chats:send', chatId, text, images)
   if (pid && sid != null) updWs(pid, (w) => ({ ...w, sessions: w.sessions.map((s) => (s.done && s.panes.includes(sid) ? { ...s, done: false } : s)) }))
+}
+
+/** /new: like the CLI's, the pane starts a blank conversation on the same model and mode; the old chat stays saved. */
+async function freshChatIn(pid: string, sid: number, oldId: string) {
+  const old = get().chats[oldId]
+  if (old.busy) call('chats:interrupt', oldId)
+  const meta = await call('chats:create', pid, old.meta.model, old.meta.work ?? old.meta.mode)
+  set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
+  updWs(pid, (w) => ({ ...w, panes: { ...w.panes, [sid]: { ...w.panes[sid], chatId: meta.id, name: 'New chat' } } }))
 }
 
 /** Tab in the composer: send now if the chat is idle, else line it up for when the turn ends. */
@@ -285,6 +302,12 @@ export function enqueue(chatId: string, text: string, imgs: string[]) {
   if (!c || !text.trim()) return
   if (!c.busy && !c.queue?.length) return send(chatId, text, imgs)
   set({ chats: { ...get().chats, [chatId]: { ...c, queue: [...(c.queue ?? []), { text, imgs }] } } })
+}
+
+/** Enter while the agent works: hand the message to the running turn. Commands, or a turn that just ended, fall back to the queue. */
+export async function steer(chatId: string, text: string, imgs: string[]) {
+  if (!text.trim()) return
+  if (text.trimStart().startsWith('/') || !(await call('chats:steer', chatId, text, imgs))) enqueue(chatId, text, imgs)
 }
 
 export function unqueue(chatId: string, i: number) {

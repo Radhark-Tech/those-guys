@@ -6,6 +6,11 @@ const DARK = {
   claude: '#FF9466', codex: '#8FA2FF', gemini: '#4FE3CF', dev: '#FFD166', tunnel: '#5CC8FF', db: '#FF8AD8',
   brand: '#FF7EB3', ok: '#86E39A', warn: '#F5C451', err: '#FF6F8A',
 }
+const GRAPHITE = {
+  ...DARK,
+  bg: '#111111', pane: '#1A1A1A', raised: '#262626', sunk: '#0B0B0B', line: '#2A2A2A', line2: '#3D3D3D',
+  text: '#EDEDED', muted: '#A8A8A8', faint: '#6E6E6E', term: '#D6D6D6',
+}
 const LIGHT = {
   bg: '#E9E8E6', pane: '#F4F3F1', raised: '#E3E2DF', sunk: '#FFFFFF', line: '#DDDBD7', line2: '#C9C7C2',
   text: '#1D1C1A', muted: '#66645F', faint: '#9A9892', term: '#2D2C29',
@@ -13,8 +18,8 @@ const LIGHT = {
   brand: '#E0537F', ok: '#1C9A4E', warn: '#B87700', err: '#D63A5A',
 }
 
-function theme(name: string, dark: boolean) {
-  const c = dark ? DARK : LIGHT
+function theme(name: string, c: typeof DARK) {
+  const dark = c !== LIGHT
   return {
     name,
     type: dark ? 'dark' : 'light',
@@ -106,7 +111,7 @@ function theme(name: string, dark: boolean) {
   }
 }
 
-export const themeName = (dark: boolean) => (dark ? 'those guys dark' : 'those guys light')
+export const themeName = (dark: boolean) => (!dark ? 'those guys light' : document.documentElement.dataset.dark === 'graphite' ? 'those guys graphite' : 'those guys dark')
 
 export const THEME_EXTENSION = {
   config: {
@@ -117,12 +122,14 @@ export const THEME_EXTENSION = {
     contributes: {
       themes: [
         { id: 'those guys dark', label: 'those guys dark', uiTheme: 'vs-dark' as const, path: './dark.json' },
+        { id: 'those guys graphite', label: 'those guys graphite', uiTheme: 'vs-dark' as const, path: './graphite.json' },
         { id: 'those guys light', label: 'those guys light', uiTheme: 'vs' as const, path: './light.json' },
       ],
     },
   },
   filesOrContents: new Map<string, string | URL>([
-    ['/dark.json', JSON.stringify(theme('those guys dark', true))],
-    ['/light.json', JSON.stringify(theme('those guys light', false))],
+    ['/dark.json', JSON.stringify(theme('those guys dark', DARK))],
+    ['/graphite.json', JSON.stringify(theme('those guys graphite', GRAPHITE))],
+    ['/light.json', JSON.stringify(theme('those guys light', LIGHT))],
   ]),
 }

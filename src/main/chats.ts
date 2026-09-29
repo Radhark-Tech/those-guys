@@ -5,7 +5,7 @@ import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, Permi
 import { load, save, appendLine, readLines, dataDir } from './store'
 import { getAccount } from './accounts'
 import { buildPack } from './agents/handoff'
-import { runClaude, type RunOptions } from './agents/claude'
+import { runClaude, type Live, type RunOptions } from './agents/claude'
 import { runCodex } from './agents/codex'
 import { modelsFor } from './agents/models'
 import { tmpdir } from 'node:os'
@@ -17,8 +17,8 @@ import { commandsFor, expandCodexPrompt } from './agents/commands'
 
 let metas: Record<string, ChatMeta> | null = null
 
-/** First line of the first message, cut at a word boundary. */
-export function titleOf(text: string, max = 44): string {
+/** First line of the first message, cut at a word boundary. Kept long; the UI ellipsizes to fit. */
+export function titleOf(text: string, max = 140): string {
   const line = text.trim().split('\n')[0]
   if (line.length <= max) return line
   const cut = line.slice(0, max)
@@ -26,6 +26,10 @@ export function titleOf(text: string, max = 44): string {
 }
 const logs = new Map<string, LogEntry[]>()
 const running = new Map<string, AbortController>()
+/** switches the permission mode of a chat's running Claude turn */
+const liveMode = new Map<string, (m: PermissionMode) => void>()
+/** adds a message to a chat's running turn */
+const steers = new Map<string, Live['steer']>()
 const pendingPerms = new Map<string, (d: PermissionDecision) => void>()
 const asks = new Map<string, (reply: any) => void>() // questions and plans waiting on the user
 let limits: Record<string, RateLimit> = {}
@@ -184,7 +188,10 @@ export function setModel(id: string, model: ModelChoice) {
   if (prev.accountId !== model.accountId || prev.model !== model.model)
     append(id, { t: 'switch', accountId: model.accountId, model: model.model, ts: Date.now() })
 }
-export const setMode = (id: string, mode: PermissionMode) => update(id, isStage(mode) ? { mode } : { mode, work: mode })
+export function setMode(id: string, mode: PermissionMode) {
+  update(id, isStage(mode) ? { mode } : { mode, work: mode })
+  liveMode.get(id)?.(mode)
+}
 /** How Build edits; in plan/review it only takes effect once that stage is left. */
 export const setWork = (id: string, work: PermissionMode) => (isStage(all()[id].mode) ? update(id, { work }) : setMode(id, work))
 export const setTitle = (id: string, title: string) => update(id, { title })
@@ -203,6 +210,15 @@ export function answerAsk(reqId: string, reply: unknown) {
 
 export function interrupt(id: string) {
   running.get(id)?.abort()
+}
+
+/** A message for the turn that's running: the agent takes it in without stopping. False: no turn to take it, send it next. */
+export async function steer(id: string, text: string, images: string[] = []): Promise<boolean> {
+  const s = steers.get(id)
+  const names = images.filter((n) => imagePath(n))
+  if (!s || !(await s(text, names.map((n) => imagePath(n)!)))) return false
+  append(id, { t: 'user', text, ...(names.length ? { images: names } : {}), ts: Date.now() })
+  return true
 }
 
 /** One user turn: route it to the chat's current account, resuming or seeding as needed. */
@@ -283,6 +299,10 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     emit,
     onSession: (sid) => update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0 } } }),
     onRateLimit: saveLimit,
+    onLive: (live) => {
+      if (live.setMode) liveMode.set(id, live.setMode)
+      steers.set(id, live.steer)
+    },
     askPermission: (tool, summary) =>
       new Promise<PermissionDecision>((resolve) => {
         const reqId = randomUUID()
@@ -315,6 +335,8 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     if (!ctrl.signal.aborted) emit({ t: 'error', text: err?.message ?? String(err) })
   } finally {
     running.delete(id)
+    liveMode.delete(id)
+    steers.delete(id)
     // A failed log or save below must not leave the renderer showing the chat as busy.
     try {
       if (ctrl.signal.aborted) emit({ t: 'notice', text: 'Interrupted.' })
