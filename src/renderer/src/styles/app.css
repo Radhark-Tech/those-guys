@@ -1,3 +1,4 @@
+@font-face { font-family:'JetBrains Mono'; src:url(../assets/JetBrainsMono.woff2) format('woff2'); font-weight:100 800; font-display:block }
 /* Tokens straight from design/prototype.html. Light on bare :root, dark via system or data-theme. */
 :root {
   --chrome:#ECEAE5; --bg:#F6F5F1; --pane:#FBFAF7; --raised:#F1EFEA; --sunk:#F9F8F4; --line:#E4E1DA; --line2:#D2CEC5;
@@ -7,7 +8,7 @@
   --dev:#C28A00; --tunnel:#0A84D6; --db:#C026D3; --shell:#6A5ACD; --new:#12A150;
   --plan:#0F9488; /* Claude Code's plan-mode teal */
   --brand:#E0217A; --ok:#16A34A; --warn:#C27A00; --err:#E11D48; --rec:#E5484D;
-  --mono:ui-monospace, SFMono-Regular, Menlo, monospace;
+  --mono:'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --sans:system-ui, -apple-system, ui-sans-serif, sans-serif;
   --shadow:0 24px 60px -24px rgba(40,30,80,.28);
 }

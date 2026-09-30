@@ -43,7 +43,7 @@ const theme = () => {
 const font = () => {
   const s = useLook.getState().look?.settings ?? {}
   return {
-    fontFamily: [s['terminal.integrated.fontFamily'] ?? s['editor.fontFamily'], 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'].filter(Boolean).join(', '),
+    fontFamily: [s['terminal.integrated.fontFamily'] ?? s['editor.fontFamily'], "'JetBrains Mono'", 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'].filter(Boolean).join(', '),
     fontSize: Number(s['terminal.integrated.fontSize'] ?? s['editor.fontSize'] ?? 12) || 12,
   }
 }
