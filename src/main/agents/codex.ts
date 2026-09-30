@@ -148,7 +148,7 @@ export function runCodex(o: RunOptions): Promise<void> {
   })
 
   // 'agent' leaves the sandbox to the user's config.toml
-  const settings = { model: o.model, cwd: o.cwd, approvalPolicy: 'never', ...(o.mode === 'agent' ? {} : { sandbox: isStage(o.mode) ? 'read-only' : 'workspace-write' }) }
+  const settings = { model: o.model, cwd: o.cwd, approvalPolicy: 'never', developerInstructions: o.instructions ?? null, ...(o.mode === 'agent' ? {} : { sandbox: isStage(o.mode) ? 'read-only' : 'workspace-write' }) }
   const start = async () => {
     await call('initialize', { clientInfo: { name: 'those-guys', title: null, version: '1' }, capabilities: null })
     write({ method: 'initialized' })

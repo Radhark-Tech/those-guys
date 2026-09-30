@@ -236,18 +236,19 @@ function arrows(e: KeyboardEvent<HTMLElement>) {
 function Questions({ reqId, questions }: { reqId: string; questions: Question[] }) {
   const [step, setStep] = useState(0)
   const [answers, setAnswers] = useState<Record<string, string>>({})
-  const [picked, setPicked] = useState<string[]>([])
-  const [other, setOther] = useState('')
+  // Drafts are kept per question so hopping between steps doesn't wipe them.
+  const [picks, setPicks] = useState<Record<string, string[]>>({})
+  const [others, setOthers] = useState<Record<string, string>>({})
   const box = useRef<HTMLDivElement>(null)
   const q = questions[step]
+  const picked = picks[q.question] ?? []
+  const other = others[q.question] ?? ''
   useEffect(() => {
     box.current?.querySelector<HTMLElement>('.opt')?.focus()
   }, [step])
 
   const go = (i: number) => {
     setStep((i + questions.length) % questions.length)
-    setPicked([])
-    setOther('')
   }
   // Answering moves to the next open question; the last one answered sends them all.
   const answer = (a: string) => {
@@ -259,7 +260,7 @@ function Questions({ reqId, questions }: { reqId: string; questions: Question[] 
     if (open < 0) call('chats:answer', reqId, next)
     else go(open)
   }
-  const toggle = (l: string) => setPicked((p) => (p.includes(l) ? p.filter((x) => x !== l) : [...p, l]))
+  const toggle = (l: string) => setPicks((p) => ({ ...p, [q.question]: picked.includes(l) ? picked.filter((x) => x !== l) : [...picked, l] }))
 
   return (
     <div className="box ask" ref={box} onKeyDown={(e) => {
@@ -282,7 +283,7 @@ function Questions({ reqId, questions }: { reqId: string; questions: Question[] 
       )}
       <div className="q">{questions.length === 1 && <><span className="chip">{q.header}</span>{'\n'}</>}{q.question}</div>
       {q.options.map((o, i) => (
-        <button key={o.label} className="opt" aria-pressed={q.multiSelect ? picked.includes(o.label) : undefined}
+        <button key={o.label} className="opt" aria-pressed={q.multiSelect ? picked.includes(o.label) : answers[q.question] === o.label}
           onClick={() => (q.multiSelect ? toggle(o.label) : answer(o.label))}>
           {i + 1}. {q.multiSelect && (picked.includes(o.label) ? '[x] ' : '[ ] ')}{o.label}
           {o.description && <small>{o.description}</small>}
@@ -290,7 +291,7 @@ function Questions({ reqId, questions }: { reqId: string; questions: Question[] 
       ))}
       <label className="orow">
         <input className="opt other" placeholder={`${q.options.length + 1}. Something else…`} value={other} aria-label="Your own answer"
-          onChange={(e) => setOther(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && answer(other)} />
+          onChange={(e) => setOthers((o) => ({ ...o, [q.question]: e.target.value }))} onKeyDown={(e) => e.key === 'Enter' && answer(other)} />
       </label>
       {q.multiSelect && <button className="opt" onClick={() => answer(picked.join(', '))} disabled={!picked.length}>Submit</button>}
       <div className="hint">↑↓ to move{questions.length > 1 && ' · ←→ questions'} · enter to {q.multiSelect ? 'toggle' : 'choose'} · esc to dismiss</div>

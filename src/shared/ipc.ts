@@ -36,6 +36,7 @@ export interface Calls {
   /** null when it worked, else git's message */
   'git:switch': (projectId: string, name: string, create: boolean) => string | null
   'git:push': (projectId: string) => string | null
+  'git:pull': (projectId: string) => string | null
   'fs:list': (projectId: string, dir?: string) => DirEntry[]
   'fs:create': (projectId: string, path: string, dir: boolean) => void
   'fs:rename': (projectId: string, from: string, to: string) => void
@@ -78,6 +79,10 @@ export interface Calls {
   'chats:pastes': (projectId: string) => Paste[]
   /** Open a saved image in the default app (Preview). */
   'chats:openImage': (name: string) => void
+  /** Files agents saved in <repo>/.those-guys/out, newest first; served at tg-asset://out/<projectId>/<name>. */
+  'chats:out': (projectId: string) => { name: string; ts: number }[]
+  /** Open an out file in its default app. */
+  'chats:openOut': (projectId: string, name: string) => void
   'chats:model': (id: string, model: ModelChoice) => void
   'chats:mode': (id: string, mode: PermissionMode) => void
   'chats:work': (id: string, mode: PermissionMode) => void
@@ -161,6 +166,7 @@ export const ARGS: { [K in CallName]: string } = {
   'git:branches': 's',
   'git:switch': 's s b',
   'git:push': 's',
+  'git:pull': 's',
   'fs:list': 's s?',
   'fs:create': 's s b',
   'fs:rename': 's s s',
@@ -194,6 +200,8 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:image': 's u8 png|jpeg|gif|webp',
   'chats:pastes': 's',
   'chats:openImage': 's',
+  'chats:out': 's',
+  'chats:openOut': 's s',
   'chats:model': 's o',
   'chats:mode': 's agent|default|acceptEdits|auto|plan|review',
   'chats:work': 's default|acceptEdits|auto',

@@ -13,6 +13,8 @@ export interface RunOptions {
   mode: PermissionMode
   cwd: string
   prompt: string
+  /** extra system instructions for this chat */
+  instructions?: string
   /** absolute paths of images attached to the prompt */
   images?: string[]
   resume?: string
@@ -20,6 +22,8 @@ export interface RunOptions {
   emit: (e: AgentEvent) => void
   onSession: (id: string) => void
   onRateLimit: (r: RateLimit) => void
+  /** Reports activity independently of background shells. Return true to keep their connection alive while idle. */
+  onBusy?: (busy: boolean) => boolean
   askPermission: (tool: string, summary: string) => Promise<PermissionDecision>
   askQuestions: (questions: Question[]) => Promise<Record<string, string> | null>
   /** on approval, the mode the chat builds in afterwards */
@@ -134,9 +138,10 @@ export async function runClaude(o: RunOptions): Promise<void> {
       resume: o.resume,
       abortController,
       settingSources: ['user', 'project', 'local'],
+      ...(o.instructions ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: o.instructions } } : {}),
       // The user's own settings may register this app's MCP server; an agent inside the app must not drive the app.
       disallowedTools: ['mcp__those-guys', ...(o.mode === 'review' ? ['Edit', 'Write', 'NotebookEdit'] : [])],
-      // session state events: 'idle' tells us the CLI has nothing left to run, so the input can close
+      // Session state events distinguish active turns from idle connections with background shells.
       env: { ...envOf(o.account), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
       canUseTool: async (tool, input, { suggestions }): Promise<PermissionResult> => {
         // Claude asking the user something: the answers ride back in the tool's input.
@@ -181,14 +186,23 @@ export async function runClaude(o: RunOptions): Promise<void> {
   let lastInput = 0
   /** background agents and commands still running; when one finishes, Claude takes another turn */
   let bgTasks = 0
+  let bgWork = 0
   for await (const m of q as AsyncIterable<SDKMessage>) {
     if (o.signal.aborted) break // whatever the CLI says while it shuts down (abort errors, retries) is not part of the chat
     if (m.type === 'system' && (m as any).subtype === 'init') o.onSession(m.session_id)
-    else if (m.type === 'system' && m.subtype === 'background_tasks_changed') bgTasks = m.tasks.filter((t) => !t.ambient).length
+    else if (m.type === 'system' && m.subtype === 'background_tasks_changed') {
+      bgTasks = m.tasks.length
+      bgWork = m.tasks.filter((t) => !t.ambient && t.task_type !== 'local_bash').length
+    }
     // Close only once nothing is left: permission prompts, questions and plans answer over this input, so the
     // turn that follows a background task needs it open (and closing it makes the CLI kill running tasks).
-    else if (m.type === 'system' && m.subtype === 'session_state_changed' && m.state === 'idle' && !pending.size && !bgTasks) input.close()
-    else if (m.type === 'assistant') {
+    else if (m.type === 'system' && m.subtype === 'session_state_changed') {
+      if (m.state === 'idle' && !pending.size && !bgWork) {
+        // A preview server may run indefinitely. Keep its input alive without keeping the chat busy.
+        const keepAlive = o.onBusy?.(false)
+        if (!bgTasks || !keepAlive) input.close()
+      } else o.onBusy?.(true)
+    } else if (m.type === 'assistant') {
       if (m.parent_tool_use_id) continue // subagent chatter stays inside its Task line
       const u = (m.message as any).usage
       if (u) lastInput = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
@@ -209,8 +223,8 @@ export async function runClaude(o: RunOptions): Promise<void> {
       for (const [kind, w] of Object.entries(windows)) o.onRateLimit({ accountId: o.account.id, kind, utilization: w.utilization, resetsAt: w.resetsAt, status: r.status })
     } else if (m.type === 'result') {
       // A steer that came too late to fold in runs as its own follow-up turn; the chat's turn ends with the last one.
-      // ponytail: a CLI too old to list user_message_uuids counts everything as answered, so a late steer is dropped.
-      for (const u of m.user_message_uuids ?? [...pending]) pending.delete(u)
+      // ponytail: a CLI without either UUID echo counts everything as answered, so a late steer is dropped.
+      for (const u of m.user_message_uuids ?? (m.user_message_uuid ? [m.user_message_uuid] : [...pending])) pending.delete(u)
       if (m.subtype !== 'success') o.emit({ t: 'error', text: `Claude stopped: ${m.subtype.replace(/_/g, ' ')}` })
       if (pending.size) continue
       const ctx = lastInput ? Math.round((lastInput / contextWindowOf(o.account, o.model)) * 100) : undefined

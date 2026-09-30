@@ -1,9 +1,14 @@
 import { expect, test, vi } from 'vitest'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: vi.fn() }))
-import { inbox, runClaude } from './claude'
+import { inbox, runClaude, type Live, type RunOptions } from './claude'
 
 const msg = (content: string) => ({ type: 'user' as const, message: { role: 'user' as const, content }, parent_tool_use_id: null, session_id: '' })
+const options = (): RunOptions => ({
+  account: { id: 'a', provider: 'claude' } as any, model: 'm', effort: 'low', mode: 'default', cwd: '/', prompt: 'hi',
+  signal: new AbortController().signal, emit() {}, onSession() {}, onRateLimit() {},
+  askPermission: async () => 'deny', askQuestions: async () => null, askPlan: async () => ({ feedback: '' }),
+})
 
 test('inbox yields what was pushed, waits for more, and ends on close', async () => {
   const box = inbox()
@@ -42,11 +47,56 @@ test('input stays open while a background task runs, so the follow-up turn can s
     })()
   }) as any)
   const ends: unknown[] = []
+  const onBusy = vi.fn((_busy: boolean) => true)
   await runClaude({
-    account: { id: 'a', provider: 'claude' } as any, model: 'm', effort: 'low', mode: 'default', cwd: '/', prompt: 'hi',
-    signal: new AbortController().signal, emit: (e) => e.t === 'turn_end' && ends.push(e),
-    onSession() {}, onRateLimit() {}, askPermission: async () => 'deny', askQuestions: async () => null, askPlan: async () => ({ feedback: '' }),
+    ...options(), onBusy, emit: (e) => e.t === 'turn_end' && ends.push(e),
   })
   expect(closedAt).toEqual(['second idle'])
   expect(ends).toHaveLength(2)
+  expect(onBusy.mock.calls.map(([value]) => value)).toEqual([true, false])
+})
+
+test('a background server leaves the chat idle and accepts another turn without closing its connection', async () => {
+  let live!: Live
+  const onBusy = vi.fn((_busy: boolean) => true)
+  vi.mocked(query).mockImplementation(((args: any) => (async function* () {
+    const input = args.prompt[Symbol.asyncIterator]()
+    const first = (await input.next()).value
+    yield { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'server', task_type: 'local_bash', description: 'HTTP preview' }] }
+    yield { type: 'result', subtype: 'success', total_cost_usd: 0, user_message_uuids: [first.uuid] }
+    yield { type: 'system', subtype: 'session_state_changed', state: 'idle' }
+    expect(args.prompt.closed).toBe(false)
+    expect(onBusy).toHaveBeenLastCalledWith(false)
+    expect(await live.steer('follow up', [])).toBe(true)
+    const second = (await input.next()).value
+    yield { type: 'system', subtype: 'session_state_changed', state: 'running' }
+    expect(onBusy).toHaveBeenLastCalledWith(true)
+    yield { type: 'result', subtype: 'success', total_cost_usd: 0, user_message_uuids: [second.uuid] }
+    yield { type: 'system', subtype: 'session_state_changed', state: 'idle' }
+    expect(args.prompt.closed).toBe(false)
+    expect(onBusy).toHaveBeenLastCalledWith(false)
+    yield { type: 'system', subtype: 'background_tasks_changed', tasks: [] }
+    yield { type: 'system', subtype: 'session_state_changed', state: 'idle' }
+    expect(args.prompt.closed).toBe(true)
+    expect((await input.next()).done).toBe(true)
+    expect(await live.steer('too late', [])).toBe(false)
+  })()) as any)
+  await runClaude({ ...options(), onBusy, onLive: (value) => (live = value) })
+})
+
+test('a result with a single UUID does not drop a late steer', async () => {
+  let live!: Live
+  vi.mocked(query).mockImplementation(((args: any) => (async function* () {
+    const input = args.prompt[Symbol.asyncIterator]()
+    const first = (await input.next()).value
+    await live.steer('late message', [])
+    const second = (await input.next()).value
+    yield { type: 'result', subtype: 'success', total_cost_usd: 0, user_message_uuid: first.uuid }
+    yield { type: 'system', subtype: 'session_state_changed', state: 'idle' }
+    expect(args.prompt.closed).toBe(false)
+    yield { type: 'result', subtype: 'success', total_cost_usd: 0, user_message_uuid: second.uuid }
+    yield { type: 'system', subtype: 'session_state_changed', state: 'idle' }
+    expect(args.prompt.closed).toBe(true)
+  })()) as any)
+  await runClaude({ ...options(), onLive: (value) => (live = value) })
 })

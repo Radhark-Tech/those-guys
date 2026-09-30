@@ -7,7 +7,7 @@ import type { Project } from '../shared/types'
 import { ARGS, badArgs, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
 import { load, save } from './store'
 import * as pty from './pty'
-import { gitStatus, gitBranches, gitSwitch, gitPush } from './git'
+import { gitStatus, gitBranches, gitSwitch, gitPush, gitPull } from './git'
 import { listDir, createPath, renamePath, trashPath, allFiles, search, headText, watchProject, unwatchProject, viaProvider, pStat, pReaddir, pRead, pWrite, pMkdir, pDelete, pRename } from './files'
 import * as lsp from './lsp'
 import * as look from './look'
@@ -194,6 +194,7 @@ function registerIpc() {
   handle('git:branches', (_e, projectId) => gitBranches(projectPath(projectId)))
   handle('git:switch', (_e, projectId, name, create) => gitSwitch(projectPath(projectId), name, create))
   handle('git:push', (_e, projectId) => gitPush(projectPath(projectId)))
+  handle('git:pull', (_e, projectId) => gitPull(projectPath(projectId)))
   handle('fs:list', (_e, projectId: string, dir?: string) => listDir(projectPath(projectId), dir ?? projectPath(projectId)))
   handle('fs:create', (_e, projectId: string, path: string, dir: boolean) => createPath(projectPath(projectId), path, dir))
   handle('fs:rename', (_e, projectId: string, from: string, to: string) => renamePath(projectPath(projectId), from, to))
@@ -240,6 +241,11 @@ function registerIpc() {
   handle('chats:pastes', (_e, projectId) => chats.pastes(projectId))
   handle('chats:openImage', (_e, name) => {
     const p = chats.imagePath(name)
+    if (p) void shell.openPath(p)
+  })
+  handle('chats:out', (_e, projectId) => chats.outFiles(projectId))
+  handle('chats:openOut', (_e, projectId, name) => {
+    const p = chats.outPath(projectId, name)
     if (p) void shell.openPath(p)
   })
   handle('chats:model', (_e, id, model) => chats.setModel(id, ModelChoiceSchema.parse(model)))
@@ -329,7 +335,7 @@ function setAwake(on: boolean) {
   }
 }
 
-// tg-asset://look/<file> serves the imported theme and icon files, tg-asset://img/<name> pasted images (read-only, those folders only).
+// tg-asset://look/<file> serves the imported theme and icon files, tg-asset://img/<name> pasted images, tg-asset://out/<pid>/<name> agent output (read-only, those folders only).
 protocol.registerSchemesAsPrivileged([{ scheme: 'tg-asset', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }])
 
 // Dev and tests can point the app at a throwaway data folder.
@@ -374,7 +380,8 @@ app.whenReady().then(() => {
   protocol.handle('tg-asset', (req) => {
     const u = new URL(req.url)
     const rel = decodeURIComponent(u.pathname.slice(1))
-    const file = u.host === 'look' ? look.lookAssetPath(rel) : u.host === 'img' ? chats.imagePath(rel) : null
+    const [pid, ...name] = rel.split('/')
+    const file = u.host === 'look' ? look.lookAssetPath(rel) : u.host === 'img' ? chats.imagePath(rel) : u.host === 'out' && name.length === 1 ? chats.outPath(pid, name[0]) : null
     return file ? net.fetch(pathToFileURL(file).toString()) : new Response('not found', { status: 404 })
   })
   projects = load<Project[]>('projects.json', [])

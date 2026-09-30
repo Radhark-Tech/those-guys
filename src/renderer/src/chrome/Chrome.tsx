@@ -341,7 +341,7 @@ function UsagePop() {
   )
 }
 
-/** Switch, create or push branches; runs git directly in the project folder. */
+/** Switch, create, pull or push branches; runs git directly in the project folder. */
 function BranchPop({ pid }: { pid: string }) {
   const cur = useApp((s) => s.git[pid]?.branch)
   const [branches, setBranches] = useState<string[]>([])
@@ -381,6 +381,7 @@ function BranchPop({ pid }: { pid: string }) {
               <button disabled={busy} onClick={() => b !== cur && run(call('git:switch', pid, b, false), `Switched to ${b}.`)}>
                 <span>⎇</span> <b>{b}</b>{b === cur && <i>✓</i>}
               </button>
+              {b === cur && <button className="brpush" disabled={busy} onClick={() => run(call('git:pull', pid), `Pulled ${b}.`)}>↓ Pull</button>}
               {b === cur && <button className="brpush" disabled={busy} onClick={() => run(call('git:push', pid), `Pushed ${b}.`)}>↑ Push</button>}
             </div>
           ))}

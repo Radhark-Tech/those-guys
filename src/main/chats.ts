@@ -26,7 +26,15 @@ export function titleOf(text: string, max = 140): string {
   return cut.slice(0, cut.lastIndexOf(' ') > 20 ? cut.lastIndexOf(' ') : max).replace(/[,.;:\s]+$/, '') + '…'
 }
 const logs = new Map<string, LogEntry[]>()
-const running = new Map<string, AbortController>()
+type Running = { ctrl: AbortController; busy: boolean; done: Promise<void>; finish: () => void; next?: (text: string, images: string[]) => Promise<boolean> }
+const running = new Map<string, Running>()
+function startRunning(id: string, ctrl: AbortController): Running {
+  let finish!: () => void
+  const run = { ctrl, busy: true, done: new Promise<void>((r) => (finish = r)), finish: () => finish() }
+  running.set(id, run)
+  send('chat:busy', { chatId: id, busy: true })
+  return run
+}
 /** switches the permission mode of a chat's running Claude turn */
 const liveMode = new Map<string, (m: PermissionMode) => void>()
 /** adds a message to a chat's running turn */
@@ -66,6 +74,8 @@ function append(id: string, entry: LogEntry) {
  * Bare `<uuid>.<ext>` names are from before, kept in userData/images.
  */
 const pastesDir = (projectId: string) => join(projectPathOf(projectId), '.those-guys', 'pastes')
+/** Where agents save files meant for the user; listed in the Artifacts view. */
+const outDir = (projectId: string) => join(projectPathOf(projectId), '.those-guys', 'out')
 export function imagePath(name: string): string | null {
   const m = /^(?:([\w-]+)\/)?([\w-]+\.(?:png|jpeg|gif|webp))$/.exec(name)
   if (!m) return null
@@ -95,6 +105,27 @@ export function pastes(projectId: string): Paste[] {
     .filter((n) => imagePath(n))
     .map((name) => ({ name, ts: statSync(imagePath(name)!).mtimeMs, sent: sent.get(name) }))
     .sort((a, b) => b.ts - a.ts)
+}
+export function outFiles(projectId: string): { name: string; ts: number }[] {
+  let files: string[] = []
+  try {
+    files = readdirSync(outDir(projectId))
+  } catch {}
+  return files
+    .filter((f) => !f.startsWith('.'))
+    .map((f) => ({ f, st: statSync(join(outDir(projectId), f)) }))
+    .filter(({ st }) => st.isFile())
+    .map(({ f, st }) => ({ name: f, ts: st.mtimeMs }))
+    .sort((a, b) => b.ts - a.ts)
+}
+/** A file in a project's out folder; plain names only, so nothing outside it resolves. */
+export function outPath(projectId: string, name: string): string | null {
+  if (!name || name.includes('/') || name.includes('\\') || name.startsWith('.')) return null
+  try {
+    return join(outDir(projectId), name)
+  } catch {
+    return null
+  }
 }
 
 const REVIEW = 'Review mode: review the code for this request (bugs, risks, simplifications) and report findings with file:line. Do not edit any files.'
@@ -149,7 +180,7 @@ export function importChat(projectId: string, title: string, model: ModelChoice,
 /** Every provider session id some chat already owns. */
 export const knownSessions = () => new Set(Object.values(all()).flatMap((m) => Object.values(m.sessions).map((s) => s.id)))
 
-export const getChat = (id: string) => ({ meta: all()[id], entries: logOf(id), busy: running.has(id) })
+export const getChat = (id: string) => ({ meta: all()[id], entries: logOf(id), busy: running.get(id)?.busy ?? false })
 
 /** A workflow's runs, newest first: how each one ended, read from its log. */
 export function runsOf(workflowId: string, max = 20): WorkflowRun[] {
@@ -160,7 +191,7 @@ export function runsOf(workflowId: string, max = 20): WorkflowRun[] {
       const answered = new Set(log.flatMap((e) => (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done' ? [e.reqId] : [])))
       const needs = log.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId))
       const end = log.findLast((e) => e.t === 'turn_end' || e.t === 'error' || (e.t === 'notice' && e.text === 'Interrupted.'))
-      const status: WorkflowRun['status'] = running.has(m.id) ? (needs ? 'needs' : 'running') : end?.t === 'turn_end' ? 'ok' : end?.t === 'error' ? 'error' : 'stopped'
+      const status: WorkflowRun['status'] = running.get(m.id)?.busy ? (needs ? 'needs' : 'running') : end?.t === 'turn_end' ? 'ok' : end?.t === 'error' ? 'error' : 'stopped'
       return { chatId: m.id, cwd: cwdOf(m), projectId: m.projectId, at: log[0]?.ts ?? 0, status }
     })
     .sort((a, b) => b.at - a.at)
@@ -187,14 +218,13 @@ async function codexStatus(id: string, account: Account) {
     const luna = modelsFor(account).find((m) => /luna/.test(m.id))?.id ?? all()[id].model.model
     append(id, { t: 'notice', text: `No Codex usage from the last 5h. Asking ${luna} (low) for a fresh reading…`, ts: Date.now() })
     const ctrl = new AbortController()
-    running.set(id, ctrl)
-    send('chat:busy', { chatId: id, busy: true })
+    const run = startRunning(id, ctrl)
     const no = () => Promise.reject(new Error('not interactive'))
     try {
       await runCodex({ account, model: luna, effort: 'low', mode: 'plan', cwd: tmpdir(), prompt: 'Reply with just: ok', signal: ctrl.signal, emit: () => {}, onSession: () => {}, onRateLimit: saveLimit, askPermission: no, askQuestions: no, askPlan: no })
     } finally {
       running.delete(id)
-      send('chat:busy', { chatId: id, busy: false })
+      try { send('chat:busy', { chatId: id, busy: false }) } finally { run.finish() }
     }
   }
   const at = (t?: number) => (t ? new Date(t * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '?')
@@ -229,7 +259,7 @@ export function answerAsk(reqId: string, reply: unknown) {
 }
 
 export function interrupt(id: string) {
-  running.get(id)?.abort()
+  running.get(id)?.ctrl.abort()
 }
 
 /** A message for the turn that's running: the agent takes it in without stopping. False: no turn to take it, send it next. */
@@ -246,7 +276,13 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
   if (!meta || !account) return send('chat:error', { chatId: id, text: 'That account no longer exists. Pick another model.' })
-  if (running.has(id)) return send('chat:error', { chatId: id, text: 'Still working on the last message. Press esc to interrupt.' })
+  const active = running.get(id)
+  if (active) {
+    if (active.busy) return send('chat:error', { chatId: id, text: 'Still working on the last message. Press esc to interrupt.' })
+    if (await active.next?.(text, opts.images ?? [])) return
+    await active.done
+    return sendMessage(id, text, opts)
+  }
   let cwd: string
   try {
     cwd = cwdOf(meta)
@@ -287,6 +323,17 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   let ended = false
   let failed = false
   let handoff: ModelChoice | undefined
+  let run: Running | undefined
+  const delivered = () => {
+    const s = all()[id].sessions[account.id]
+    if (s && ended && !failed && !direct && !ctrl.signal.aborted) update(id, { sessions: { ...all()[id].sessions, [account.id]: { ...s, seenUpTo: logOf(id).length } } })
+  }
+  const busy = (value: boolean) => {
+    if (!run || run.busy === value) return
+    run.busy = value
+    send('chat:busy', { chatId: id, busy: value })
+    if (meta.workflowId) send('workflows:changed', null)
+  }
   const emit = (e: AgentEvent) => {
     if (e.t === 'turn_end') ended = true
     if (e.t === 'error') failed = true
@@ -313,15 +360,33 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     mode: meta.mode,
     cwd,
     prompt,
+    instructions: `Save files you download or produce for the user (images, docs, exports) in ${outDir(meta.projectId)} — they show in the app's Artifacts view.`,
     images: images.map((n) => imagePath(n)!),
     resume: sess?.id,
     signal: ctrl.signal,
     emit,
     onSession: (sid) => update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0 } } }),
     onRateLimit: saveLimit,
+    onBusy: (value) => {
+      if (!value && handoff) return false // close this agent's connection before handing the plan off
+      try { if (!value) delivered() } finally { busy(value) }
+      return true
+    },
     onLive: (live) => {
       if (live.setMode) liveMode.set(id, live.setMode)
       steers.set(id, live.steer)
+      if (run) run.next = async (text, images) => {
+        const current = all()[id]
+        if (direct || text.trimStart().startsWith('/') || current.mode !== o.mode || current.model.accountId !== account.id || current.model.model !== o.model || current.model.effort !== o.effort) {
+          ctrl.abort() // settings/commands need a fresh query, not a steer into the old one
+          return false
+        }
+        ended = failed = false
+        busy(true) // reserve the turn before another queued message can arrive
+        if (!(await steer(id, text, images))) return false
+        append(id, { t: 'turn_start', accountId: account.id, model: o.model, ts: Date.now() })
+        return true
+      }
     },
     askPermission: (tool, summary) =>
       new Promise<PermissionDecision>((resolve) => {
@@ -348,8 +413,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       }),
   }
   try {
-    running.set(id, ctrl)
-    send('chat:busy', { chatId: id, busy: true })
+    run = startRunning(id, ctrl)
     append(id, { t: 'turn_start', accountId: account.id, model: meta.model.model, ts: Date.now() })
     await (account.provider === 'claude' ? runClaude(o) : runCodex(o))
   } catch (err: any) {
@@ -361,13 +425,12 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     steers.delete(id)
     // A failed log or save below must not leave the renderer showing the chat as busy.
     try {
-      if (ctrl.signal.aborted) emit({ t: 'notice', text: 'Interrupted.' })
+      if (ctrl.signal.aborted && run?.busy) emit({ t: 'notice', text: 'Interrupted.' })
       // Only a clean turn counts as delivered. After an error or interrupt the account keeps its old mark,
       // so the next turn hands it the missed context again (a repeat beats a silent gap). A command turn carried no pack either.
-      const s = all()[id].sessions[account.id]
-      if (s && ended && !failed && !direct && !ctrl.signal.aborted) update(id, { sessions: { ...all()[id].sessions, [account.id]: { ...s, seenUpTo: logOf(id).length } } })
+      delivered()
     } finally {
-      send('chat:busy', { chatId: id, busy: false })
+      try { send('chat:busy', { chatId: id, busy: false }) } finally { run?.finish() }
     }
   }
   if (handoff && !ctrl.signal.aborted) {
@@ -413,6 +476,6 @@ export const setProjectResolver = (f: (projectId: string) => string) => (project
 /** Workflow runs carry their own folder (a project that isn't open, or the workflow's workspace). */
 const cwdOf = (m: ChatMeta) => m.cwd ?? projectPathOf(m.projectId)
 
-export const stopAll = () => running.forEach((c) => c.abort())
-export const workingCount = () => running.size
-export const stopProject = (projectId: string) => running.forEach((c, id) => all()[id]?.projectId === projectId && c.abort())
+export const stopAll = () => running.forEach((r) => r.ctrl.abort())
+export const workingCount = () => [...running.values()].filter((r) => r.busy).length
+export const stopProject = (projectId: string) => running.forEach((r, id) => all()[id]?.projectId === projectId && r.ctrl.abort())

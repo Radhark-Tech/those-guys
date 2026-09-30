@@ -8,7 +8,7 @@ vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 const runClaude = vi.hoisted(() => vi.fn(async (o: any) => o.emit({ t: 'turn_end' })))
 vi.mock('./agents/claude', () => ({ runClaude }))
 vi.mock('./agents/codex', () => ({ runCodex: vi.fn() }))
-import { answerPermission, attach, createChat, interrupt, sendMessage, setProjectResolver, workingCount } from './chats'
+import { answerPermission, attach, createChat, getChat, interrupt, runsOf, sendMessage, setModel, setProjectResolver, workingCount } from './chats'
 
 describe('chat setup failure', () => {
   it('reports the error, never stays busy, and accepts a retry', async () => {
@@ -73,4 +73,51 @@ describe('chat finalization failures', () => {
     expect(got).toBe('allow')
     expect(lastBusy(wc)).toBe(false)
   })
+})
+
+it('an idle Claude connection is not busy, reuses the next prompt, and restarts when the model changes', async () => {
+  store.save.mockReset()
+  store.appendLine.mockReset()
+  const wc = { isDestroyed: () => false, send: vi.fn() }
+  attach(wc as any)
+  setProjectResolver(() => '/p')
+  const chat = createChat('p', { accountId: 'a1', model: 'm', effort: 'high' }, 'auto', { title: 'Workflow', workflowId: 'wf' })
+  let live!: any
+  const steer = vi.fn(async () => true)
+  runClaude.mockImplementationOnce((o: any) => {
+    live = o
+    o.onSession('sid')
+    o.onLive({ steer })
+    o.emit({ t: 'turn_end' })
+    o.onBusy(false)
+    return new Promise<void>((resolve) => o.signal.addEventListener('abort', () => resolve()))
+  })
+  const connected = sendMessage(chat.id, 'hi')
+  try {
+    await vi.waitFor(() => expect(live).toBeDefined())
+    expect(getChat(chat.id).busy).toBe(false)
+    expect(workingCount()).toBe(0)
+    expect(runsOf('wf')[0].status).toBe('ok')
+    expect(getChat(chat.id).meta.sessions.a1.seenUpTo).toBe(getChat(chat.id).entries.length)
+    expect(wc.send).toHaveBeenCalledWith('tg:event', 'workflows:changed', null)
+    const calls = runClaude.mock.calls.length
+    await sendMessage(chat.id, 'follow up')
+    expect(steer).toHaveBeenCalledWith('follow up', [])
+    expect(runClaude.mock.calls).toHaveLength(calls)
+    expect(getChat(chat.id).busy).toBe(true)
+    expect(workingCount()).toBe(1)
+    live.emit({ t: 'turn_end' })
+    live.onBusy(false)
+    expect(getChat(chat.id).busy).toBe(false)
+    expect(getChat(chat.id).meta.sessions.a1.seenUpTo).toBe(getChat(chat.id).entries.length)
+    setModel(chat.id, { accountId: 'a1', model: 'other', effort: 'low' })
+    await sendMessage(chat.id, 'new model')
+    expect(live.signal.aborted).toBe(true)
+    expect(runClaude.mock.calls).toHaveLength(calls + 1)
+    expect(runClaude.mock.calls.at(-1)![0].model).toBe('other')
+    expect(getChat(chat.id).busy).toBe(false)
+  } finally {
+    interrupt(chat.id)
+    await connected
+  }
 })

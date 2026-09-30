@@ -50,3 +50,4 @@ export function gitSwitch(cwd: string, name: string, create: boolean): Promise<s
 }
 
 export const gitPush = (cwd: string) => tryGit(cwd, ['push', '-u', 'origin', 'HEAD'])
+export const gitPull = (cwd: string) => tryGit(cwd, ['pull', '--ff-only'])
