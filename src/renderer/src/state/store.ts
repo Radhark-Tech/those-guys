@@ -1,5 +1,5 @@
 import { createElement } from 'react'
-import { AgentMark } from '../panes/AgentMark'
+import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
 import type { Account, ChatMeta, GitStatus, LogEntry, ModelChoice, ModelInfo, Project, RateLimit } from '../../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
@@ -96,6 +96,7 @@ export const set = useApp.setState
 export const acct = (id: string) => get().accounts.find((a) => a.account.id === id)
 export const acctColor = (id: string) => (acct(id)?.account.provider === 'codex' ? '--codex' : '--claude')
 export const acctIcon = (id: string) => createElement(AgentMark, { provider: acct(id)?.account.provider })
+export const acctLogo = (id: string) => createElement(AgentLogo, { provider: acct(id)?.account.provider })
 export const acctName = (id: string) => {
   const a = acct(id)?.account
   return a ? `${a.provider === 'claude' ? 'Claude Code' : 'Codex'} · ${a.label}` : 'missing account'

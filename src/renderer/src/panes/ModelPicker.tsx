@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useApp, acct, acctName, acctIcon, acctColor, toast, get } from '../state/store'
+import { useApp, acct, acctName, acctLogo, acctColor, toast, get } from '../state/store'
 import { closePop, openMenu, confirmDlg } from '../ui'
 import { call } from '../api'
 import { addPane, refreshAccounts } from '../state/actions'
@@ -97,7 +97,7 @@ export function ModelPicker({ value, onPick, work, onWork }: { value: ModelChoic
                       { icon: '×', label: 'Remove account', danger: true, onClick: () => remove(a.id) },
                     ])
                   }}>
-                  <span className="ag">{acctIcon(a.id)}</span>
+                  <span className="ag">{acctLogo(a.id)}</span>
                   {renaming === a.id ? (
                     <input className="agt ren" defaultValue={a.label} autoFocus aria-label="Account name" onFocus={(e) => e.target.select()}
                       onClick={(e) => e.stopPropagation()} onBlur={(e) => rename(a.id, e.target.value)}

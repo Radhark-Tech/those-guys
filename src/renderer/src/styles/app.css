@@ -266,7 +266,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 
 .comp { margin:10px; border:1px solid var(--line2); border-radius:10px; background:var(--sunk); display:flex; flex-direction:column; transition:border-color .28s; flex:none }
 .comp:focus-within { border-color:color-mix(in srgb, var(--ac) 60%, var(--line2)) }
-.comp { position:relative }
+.comp { position:relative; isolation:isolate } /* stars sit behind the text, above the fill */
 .slash { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:5; display:flex; flex-direction:column; padding:4px; border:1px solid var(--line2); border-radius:7px; background:var(--pane); box-shadow:0 8px 24px rgba(0,0,0,.25); max-height:260px; overflow:auto }
 .slash button { display:flex; gap:8px; align-items:baseline; text-align:left; padding:6px 8px; border:0; border-radius:4px; background:none; color:var(--text); font-size:13px; white-space:nowrap }
 .slash button.on { background:color-mix(in srgb, var(--ac) 16%, transparent) }
@@ -296,28 +296,33 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
   background:linear-gradient(100deg, var(--faint) 0 38%, var(--g1) 45%, var(--g2) 51%, var(--g3) 57%, var(--faint) 64% 100%) 100% 0 / 280% 100% no-repeat;
   -webkit-background-clip:text; background-clip:text; animation:ph-sweep 4s ease-in-out infinite }
 .comp[data-stage=plan] .cph { --g1:var(--plan); --g2:var(--new); --g3:var(--tunnel) }
-.comp[data-stage=review] .cph { --g1:var(--dev); --g2:var(--db); --g3:var(--tunnel) }
 @keyframes ph-sweep { 0% { background-position:100% 0 } 60%, 100% { background-position:0 0 } }
 @media (prefers-reduced-motion: reduce) { .comp .cph { animation:none } }
-.crow { display:flex; align-items:center; gap:6px; padding:4px 8px 8px }
+.crow { display:flex; align-items:center; gap:6px; margin-top:4px; padding:8px 8px 8px; border-top:1px solid var(--line) }
 .agent { display:flex; align-items:center; gap:9px; padding:4px 10px 4px 6px; border-radius:6px; text-align:left; min-width:0 }
 .agent:hover, .agent[aria-expanded="true"] { background:var(--raised) }
-.ag { width:26px; height:26px; border-radius:5px; display:grid; place-items:center; font-size:15px; font-weight:700; color:var(--c, var(--ac)); background:color-mix(in srgb, var(--c, var(--ac)) 14%, transparent); flex:none }
+.ag { width:26px; height:26px; display:grid; place-items:center; font-size:22px; flex:none }
 .agt { display:flex; flex-direction:column; line-height:1.2; min-width:0 }
 .agt b { font-weight:650; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .agt small { color:var(--muted); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .crow .vr { width:1px; height:22px; margin:0 6px; background:var(--line2); flex:none }
-/* Build / Plan / Review: one pill slides under the active one; Plan takes --plan, Review --dev, Build the agent's color. */
-.modes { --m:var(--ac); position:relative; display:grid; grid-template-columns:1fr 1fr 1fr; padding:2px; border-radius:6px; background:var(--raised); flex:none }
-.modes[data-stage=plan] { --m:var(--plan) } .modes[data-stage=review] { --m:var(--dev) }
-.modes .pill { position:absolute; top:2px; bottom:2px; left:2px; width:calc((100% - 4px) / 3); border-radius:5px; background:color-mix(in srgb, var(--m) 20%, var(--pane)); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--m) 55%, transparent); transition:transform .28s cubic-bezier(.3,1.4,.5,1), background-color .28s, box-shadow .28s }
-.modes[data-stage=plan] .pill { transform:translateX(100%) } .modes[data-stage=review] .pill { transform:translateX(200%) }
+/* Build / Plan: one pill slides under the active one; Plan takes --plan, Build the agent's color. */
+.modes { --m:var(--ac); position:relative; display:grid; grid-template-columns:1fr 1fr; padding:2px; border-radius:6px; background:var(--raised); flex:none }
+.modes[data-stage=plan] { --m:var(--plan) }
+.modes .pill { position:absolute; top:2px; bottom:2px; left:2px; width:calc((100% - 4px) / 2); border-radius:5px; background:color-mix(in srgb, var(--m) 20%, var(--pane)); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--m) 55%, transparent); transition:transform .28s cubic-bezier(.3,1.4,.5,1), background-color .28s, box-shadow .28s }
+.modes[data-stage=plan] .pill { transform:translateX(100%) }
 .modes button { position:relative; padding:4px 12px; border-radius:5px; color:var(--muted); font-size:12px; transition:color .2s }
 .modes button:hover { color:var(--text) }
 .modes button[aria-checked="true"] { color:var(--m); font-weight:600 }
 /* In plan mode the composer speaks plan: a teal border, a tinted fill. */
 .comp[data-stage=plan] { border-color:color-mix(in srgb, var(--plan) 60%, var(--line2)); background:color-mix(in srgb, var(--plan) 6%, var(--sunk)) }
-.comp[data-stage=review] { border-color:color-mix(in srgb, var(--dev) 60%, var(--line2)); background:color-mix(in srgb, var(--dev) 6%, var(--sunk)) }
+/* ...and a field of stars twinkles behind it: two offset layers of dots fading in and out of step. */
+.comp .stars, .comp .stars::after { position:absolute; inset:0; border-radius:inherit; pointer-events:none; overflow:hidden;
+  background-image:radial-gradient(1.5px 1.5px at 8% 22%, var(--plan), transparent), radial-gradient(1px 1px at 23% 68%, var(--text), transparent), radial-gradient(1.5px 1.5px at 41% 14%, var(--plan), transparent), radial-gradient(1px 1px at 57% 80%, var(--text), transparent), radial-gradient(1.5px 1.5px at 72% 30%, var(--plan), transparent), radial-gradient(1px 1px at 88% 62%, var(--text), transparent), radial-gradient(1px 1px at 95% 18%, var(--plan), transparent);
+  animation:twinkle 3.2s ease-in-out infinite; opacity:.2; z-index:-1 }
+.comp .stars::after { content:''; background-position:13px 17px; transform:scaleX(-1); animation-delay:-1.6s }
+@keyframes twinkle { 50% { opacity:.75 } }
+@media (prefers-reduced-motion: reduce) { .comp .stars, .comp .stars::after { animation:none } }
 .pane { transition:border-color .28s, box-shadow .28s }
 /* No pane ring when a pane is alone on screen (solo or full size), nor around a chat: its composer ring already shows focus. */
 .tiles > .pane.focus, .pane.focus:not(.droptarget):has(.comp) { border-color:var(--line) }

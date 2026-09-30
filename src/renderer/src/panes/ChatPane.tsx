@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { useApp, get, acct, acctColor, acctIcon, acctName, modelLabel, rememberModel } from '../state/store'
+import { useApp, get, acct, acctColor, acctIcon, acctLogo, acctName, modelLabel, rememberModel } from '../state/store'
 import { addPane, enqueue, send, setChatModel, steer, unqueue } from '../state/actions'
 import { call } from '../api'
 import { popAt, menuAt } from '../ui'
@@ -11,13 +11,12 @@ import type { PastPrompt } from '../../../main/history'
 
 const hello = (h = new Date().getHours()) => (h < 5 ? 'Up late?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening')
 
-type Stage = 'build' | 'plan' | 'review'
+type Stage = 'build' | 'plan'
 const STAGES: [Stage, string, string][] = [
   ['build', 'Build', 'Make the changes (⇧Tab)'],
   ['plan', 'Plan', 'Plan only, no edits (⇧Tab)'],
-  ['review', 'Review', 'Review the code, no edits (⇧Tab)'],
 ]
-const PROMPT: Record<Stage, string> = { build: 'Build amazing things', plan: 'What should we plan?', review: 'What should we review?' }
+const PROMPT: Record<Stage, string> = { build: 'Build amazing things', plan: 'What should we plan?' }
 
 /* Prompt history: what you sent here (kept locally) plus what you typed into the CLIs. */
 const SENT = 'tg.prompts'
@@ -38,7 +37,7 @@ async function pastPrompts(project?: string): Promise<string[]> {
   return [...new Set([...sent(), ...cli].filter((p) => !project || p.project === project).sort((x, y) => y.ts - x.ts).map((p) => p.text))]
 }
 
-/** Build, Plan or Review; how Build edits (ask or auto-approve) lives in the model picker. */
+/** Build or Plan; how Build edits (ask or auto-approve) lives in the model picker. */
 function ModeSwitch({ stage, onPick }: { stage: Stage; onPick: (s: Stage) => void }) {
   return (
     <div className="modes" role="radiogroup" aria-label="Mode" data-stage={stage}>
@@ -188,7 +187,7 @@ function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId
           <span className="pet" style={{ color: `var(${acctColor(model.accountId)})` }}><AgentPet provider={acct(model.accountId)?.account.provider} /></span>
           <b>{hello()}</b>
           <span>{modelLabel(model)} is here and ready when you are.</span>
-          <span className="keys"><span><kbd>/</kbd> commands</span><span><kbd>↑</kbd> past prompts</span><span><kbd>⇧Tab</kbd> plan or review</span></span>
+          <span className="keys"><span><kbd>/</kbd> commands</span><span><kbd>↑</kbd> past prompts</span><span><kbd>⇧Tab</kbd> plan</span></span>
         </div>
       )}
       {out}
@@ -443,7 +442,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const q = /^\/(\S*)$/.exec(text)?.[1]
   const lq = q?.toLowerCase() ?? ''
   const menu = q == null ? [] : cmds.filter((c) => c.name.toLowerCase().includes(lq)).sort((x, y) => Number(y.name.toLowerCase().startsWith(lq)) - Number(x.name.toLowerCase().startsWith(lq)))
-  const stage: Stage = meta.mode === 'plan' || meta.mode === 'review' ? meta.mode : 'build'
+  const stage: Stage = meta.mode === 'plan' ? 'plan' : 'build'
   const setStage = (s: Stage) => s !== stage && call('chats:mode', chatId, s === 'build' ? meta.work ?? 'auto' : s)
   const sel = Math.min(pick, menu.length - 1)
   const choose = (c: SlashCommand, run: boolean) => {
@@ -509,6 +508,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
           </ol>
         ) : null}
         {imgs.length > 0 && <Thumbs names={imgs} onRemove={(n) => setImgs((x) => x.filter((y) => y !== n))} />}
+        {stage === 'plan' && <div className="stars" aria-hidden />}
         {!text && (
           // a placeholder can't carry a gradient, so an overlay stands in for it
           <div className="cph" aria-hidden>{PROMPT[stage]}</div>
@@ -546,7 +546,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
           }} />
         <div className="crow">
           <button className="agent" onClick={(e) => popAt(e.currentTarget, <ModelPicker value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'auto')} onWork={(m) => call('chats:work', chatId, m)} />)}>
-            <span className="ag" style={{ ['--c' as any]: `var(${color})` }}>{acctIcon(meta.model.accountId)}</span>
+            <span className="ag">{acctLogo(meta.model.accountId)}</span>
             <span className="agt"><b>{acctName(meta.model.accountId)}</b><small>{modelLabel(meta.model)} · {meta.model.effort}</small></span>
             <span style={{ color: 'var(--faint)' }}>⌄</span>
           </button>
