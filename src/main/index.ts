@@ -4,7 +4,7 @@ import { join, basename, dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import type { Project } from '../shared/types'
-import { ARGS, badArgs, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, type Calls, type CallName } from '../shared/ipc'
+import { ARGS, badArgs, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
 import { load, save } from './store'
 import * as pty from './pty'
 import { gitStatus, gitBranches, gitSwitch, gitPush } from './git'
@@ -16,6 +16,7 @@ import * as skills from './skills'
 import * as chats from './chats'
 import * as mcp from './mcp'
 import * as history from './history'
+import * as workflows from './workflows'
 import { modelsFor } from './agents/models'
 import { checkForUpdate } from './update'
 import { startLog, log, brief, logFile } from './log'
@@ -109,9 +110,9 @@ const handle = <K extends CallName>(name: K, fn: (e: Electron.IpcMainInvokeEvent
     }
   })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'fs:list', 'lsp:send', 'limits:get', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['workflows:list', 'workflows:next', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'fs:list', 'lsp:send', 'limits:get', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
-const PRIVATE = new Set<CallName>(['chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search'])
+const PRIVATE = new Set<CallName>(['chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'workflows:build'])
 
 // Imports run one at a time, so two at once can't bring in the same session twice.
 let queue: Promise<unknown> = Promise.resolve()
@@ -132,7 +133,7 @@ async function importFound(f: history.FoundProject) {
     if (!parsed || !account) continue
     // The session's own model when the app knows it, else the account's first; a dated id like claude-x-20250101 matches its base.
     const list = modelsFor(account)
-    const m = list.find((x) => parsed.model?.startsWith(x.id)) ?? list[0]
+    const m = list.filter((x) => parsed.model?.startsWith(x.id)).sort((a, b) => b.id.length - a.id.length)[0] ?? list[0] // claude-opus-5-5, not claude-opus-5
     const effort = m?.efforts.includes('high') ? 'high' : m?.efforts[0] ?? 'medium'
     imported.push({ meta: chats.importChat(project.id, s.title, { accountId: s.accountId, model: m?.id ?? '', effort }, s.sessionId, parsed.entries), updatedAt: s.updatedAt })
   }
@@ -290,6 +291,22 @@ function registerIpc() {
     return f ? (await importFound(f)).chats : []
   }))
 
+  // workflows: recipes in ~/those-guys/recipes, run as chats
+  handle('workflows:list', () => workflows.listWorkflows())
+  handle('workflows:save', (_e, w) => workflows.saveWorkflow(WorkflowSchema.parse(w)))
+  handle('workflows:delete', (_e, id) => workflows.deleteWorkflow(id))
+  handle('workflows:run', (_e, id, cwd) => workflows.runWorkflow(id, cwd))
+  handle('workflows:build', (_e, text, model, projectPath, draft) =>
+    workflows.buildWorkflow(text, ModelChoiceSchema.parse(model), projectPath, draft && WorkflowDraftSchema.parse(draft)))
+  handle('workflows:reveal', (_e, id) => void workflows.revealWorkflow(id))
+  handle('workflows:next', (_e, schedule) => {
+    try {
+      return { at: workflows.nextRun(schedule)?.getTime() ?? null }
+    } catch (err) {
+      return { at: null, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+
   // the renderer's answer to an MCP tool that needed the pane layout
   handle('mcp:reply', (_e, reqId, r) => mcp.reply(reqId, r))
   handle('code:dirty', (_e, paths) => void (dirtyPaths = paths))
@@ -362,11 +379,18 @@ app.whenReady().then(() => {
   })
   projects = load<Project[]>('projects.json', [])
   chats.setProjectResolver(projectPath)
+  workflows.setProjectLookup((path) => projects.find((p) => p.path === path && !p.closed)?.id)
   registerIpc()
   if (look.getPrefs().mcp) mcp.startMcp(mcpDeps)
   if (look.getPrefs().awake) setAwake(true)
   createWindow()
   void checkForUpdate()
+  workflows.watchRecipes()
+  workflows.startScheduler()
+  // Fresh model lists from the CLIs, then say which workflows lost their model; again daily.
+  const models = () => accounts.refreshModels().then(workflows.checkModels).catch((err) => log('models', String(err)))
+  void models()
+  setInterval(models, 24 * 3600_000).unref()
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())
 })
 
@@ -413,6 +437,7 @@ app.on('before-quit', async (e) => {
     }
     await mcp.askRenderer(wc, 'app_flush', {}).catch(() => {}) // pending layout saves; best effort
     quitting = true
+    workflows.stopWorkflows()
     chats.stopAll()
     lsp.stopAllServers()
     mcp.stopMcp()

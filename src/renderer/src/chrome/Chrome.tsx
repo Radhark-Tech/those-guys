@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useApp, set, curSession, isDraft, acctColor, acctIcon, acctName, modelLabel, toast } from '../state/store'
-import { addProject, closeProject, openProject, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme, isDark } from '../state/actions'
+import { addProject, closeProject, openProject, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow } from '../state/actions'
 import { menuAt, openMenu, confirmDlg, popAt, closePop, type MenuItem } from '../ui'
-import type { LogEntry } from '../../../shared/types'
+import type { LogEntry, Workflow } from '../../../shared/types'
 import { call } from '../api'
 import { Avatar, setPref, pickPalette } from './Onboarding'
 import { DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
@@ -98,6 +98,7 @@ const RAIL_ICONS = {
   code: <><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1" /><path d="M16 21h1a2 2 0 0 0 2-2v-5a2 2 0 0 1 2-2 2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1" /></>,
   skills: <><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M19 15v4M17 17h4" /></>,
   artifacts: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M7 13h6M7 16h4" /></>,
+  workflows: <><rect x="3" y="3" width="8" height="8" rx="2" /><path d="M7 11v4a2 2 0 0 0 2 2h4" /><rect x="13" y="13" width="8" height="8" rx="2" /></>,
 }
 
 export function Rail() {
@@ -114,6 +115,7 @@ export function Rail() {
       {nv('code', 'Code', '--codex', '⌘2')}
       {nv('skills', 'Skills', '--gemini', '⌘3')}
       {nv('artifacts', 'Artifacts', '--brand', '⌘4')}
+      {nv('workflows', 'Workflows', '--tunnel', '⌘5')}
       <button className="nv theme" style={{ ['--c' as any]: 'var(--dev)' }} title="Theme · ⌥⌘T flips light/dark" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right + 6, r.top, themeMenu()) }}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><circle cx="13.5" cy="6.5" r=".5" /><circle cx="17.5" cy="10.5" r=".5" /><circle cx="8.5" cy="7.5" r=".5" /><circle cx="6.5" cy="12.5" r=".5" /><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z" /></svg>
         <small>Theme</small>
@@ -393,6 +395,34 @@ function BranchPop({ pid }: { pid: string }) {
   )
 }
 
+/** The project's workflows, one click each (the first few; the rest in a menu). A run in this folder shows as a spinner. */
+function WorkflowButtons({ pid }: { pid: string }) {
+  const path = useApp((s) => s.projects.find((p) => p.id === pid)?.path)
+  const wfs = useApp(useShallow((s) => s.workflows.filter((w) => !w.error && !!path && w.projects.includes(path))))
+  if (!path || !wfs.length) return null
+  const last = (w: Workflow) => w.runs?.find((r) => r.cwd === path)
+  const busy = (w: Workflow) => ['running', 'needs'].includes(last(w)?.status ?? '')
+  const tip = (w: Workflow) => `${busy(w) ? 'Running' : `Run ${w.name} in this project`}${last(w)?.status === 'error' ? ' · the last run failed (dot opens it)' : ''}`
+  const btn = (w: Workflow) => (
+    <button key={w.id} className="bact wfb" disabled={busy(w)} title={tip(w)} onClick={() => runWorkflow(w.id, path)}>
+      {busy(w) ? <span className="led busy" style={{ ['--sc' as any]: 'var(--tunnel)' }} />
+        : last(w)?.status === 'error' && <span className="led on" role="button" aria-label="Open the failed run" style={{ ['--sc' as any]: 'var(--err)' }} onClick={(e) => { e.stopPropagation(); openWorkflow(w.id, last(w)!.chatId) }} />}
+      {w.name}
+    </button>
+  )
+  return (
+    <>
+      {wfs.slice(0, 4).map(btn)}
+      {wfs.length > 4 && (
+        <button className="bact" onClick={(e) => menuAt(e.currentTarget, [
+          { heading: 'Workflows' },
+          ...wfs.slice(4).map((w) => ({ label: w.name, disabled: busy(w), onClick: () => runWorkflow(w.id, path) })),
+        ])}>{wfs.length - 4} more <svg className="ico" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg></button>
+      )}
+    </>
+  )
+}
+
 export function StatusBar() {
   const pid = useApp((s) => s.active)
   const st = useApp((s) => (pid ? s.git[pid] : null))
@@ -416,6 +446,7 @@ export function StatusBar() {
           <button className="bact" disabled={!st.ahead || chat?.busy} onClick={() => git('push')} title={chat ? `${modelLabel(chat.meta.model)} pushes and reports back` : ''}>Push{st.ahead ? ` ↑${st.ahead}` : ''}</button>
         </>
       ) : <span className="bseg" style={{ color: 'var(--faint)' }}>{pid && st === null ? 'not a git repo' : ''}</span>}
+      {pid && <WorkflowButtons pid={pid} />}
       {pid && <button className="bseg envb" title="Open .env in Code ⌘E" onClick={(e) => openEnv(pid, e.currentTarget)}>⚙ .env</button>}
       <div className="right">
         <button onClick={(e) => popAt(e.currentTarget, <UsagePop />)} title="Usage limits">

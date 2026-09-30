@@ -123,6 +123,44 @@ export interface ChatMeta {
   /** Provider session per account, so returning to an account resumes its own session. */
   sessions: Record<string, { id: string; seenUpTo: number }>
   done?: boolean
+  /** A workflow run: the workflow it belongs to, and the folder it ran in (kept out of the Sessions sidebar). */
+  workflowId?: string
+  cwd?: string
+}
+
+/**
+ * A workflow is a recipe file, ~/those-guys/recipes/<id>.md: a prompt an agent runs on demand or on a schedule,
+ * in each attached project folder, or in its own workspace when none is attached.
+ */
+export interface Workflow {
+  id: string // the recipe's file name without .md
+  name: string
+  prompt: string
+  schedule: string | null // 5-field cron, local time; null = on demand only
+  model: ModelChoice // model 'default' follows the agent's own default model
+  mode: PermissionMode
+  enabled: boolean
+  projects: string[] // folder paths; [] = global
+  /** derived, never written to the recipe */
+  error?: string // the recipe couldn't be read; it never runs
+  modelGone?: string // the pinned model the agent no longer offers; runs use its default
+  runs?: WorkflowRun[] // newest first
+}
+
+export interface WorkflowRun {
+  chatId: string
+  cwd: string
+  projectId: string
+  at: number
+  status: 'running' | 'needs' | 'ok' | 'error' | 'stopped'
+}
+
+/** What the builder agent hands back for a sentence like "every Friday at 5pm, draft release notes". */
+export interface WorkflowDraft {
+  name: string
+  prompt: string
+  schedule: string | null
+  note?: string
 }
 
 export interface RateLimit {

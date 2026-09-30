@@ -1,0 +1,114 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const fake = vi.hoisted(() => ({ home: '', runs: [] as any[], created: [] as any[] }))
+vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), homedir: () => fake.home }))
+vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] }, Notification: { isSupported: () => false }, shell: {} }))
+vi.mock('./accounts', () => ({ getAccount: (id: string) => (id === 'gone' ? undefined : { id, provider: 'claude', label: 'a' }) }))
+vi.mock('./look', () => ({ getPrefs: () => ({}) }))
+vi.mock('./log', () => ({ log: () => {} }))
+vi.mock('./agents/models', () => ({
+  resolveModel: (_a: unknown, id: string) => (id === 'default' ? { model: 'm-new' } : id === 'm-old' ? { model: 'm-new', gone: true } : { model: id }),
+}))
+vi.mock('./agents/claude', () => ({ runClaude: vi.fn() }))
+vi.mock('./agents/codex', () => ({ runCodex: vi.fn() }))
+vi.mock('./chats', () => ({
+  send: () => {},
+  getChat: () => ({ entries: [] }),
+  runsOf: () => fake.runs,
+  sendMessage: async () => {},
+  createChat: (projectId: string, model: unknown, mode: string, extra: any) => {
+    const meta = { id: `c${fake.created.length}`, projectId, model, mode, ...extra }
+    fake.created.push(meta)
+    return meta
+  },
+}))
+import { parseRecipe, serializeRecipe, parseCron, nextRun, parseDraft, saveWorkflow, runWorkflow, listWorkflows } from './workflows'
+import type { Workflow } from '../shared/types'
+
+const wf: Workflow = {
+  id: 'notes', name: 'Release notes: weekly', prompt: 'Draft the notes.\n\nUse gh.', schedule: '0 17 * * 5',
+  model: { accountId: 'claude-default', model: 'default', effort: 'high' }, mode: 'auto', enabled: true, projects: ['/a/one', '/b/two'],
+}
+
+describe('recipes', () => {
+  it('round-trips through the file format', () => {
+    expect(parseRecipe('notes', serializeRecipe(wf))).toEqual(wf)
+    const manual = { ...wf, schedule: null, projects: [], enabled: false }
+    expect(parseRecipe('notes', serializeRecipe(manual))).toEqual(manual)
+  })
+  it('reads a hand-written one with defaults, comments and quotes', () => {
+    const w = parseRecipe('x', '---\n# mine\nname: "Hi: there"\nagent: a1\nprojects: /p\n---\nDo it')
+    expect(w).toMatchObject({ name: 'Hi: there', model: { accountId: 'a1', model: 'default', effort: 'high' }, mode: 'auto', enabled: false, projects: ['/p'], schedule: null, prompt: 'Do it' })
+  })
+  it('rejects broken ones with a reason', () => {
+    expect(() => parseRecipe('x', 'no header')).toThrow(/header/)
+    expect(() => parseRecipe('x', '---\nname: a\nagent: a\nschedule: 99 * * * *\n---\nhi')).toThrow(/minute/)
+    expect(() => parseRecipe('x', '---\nname: a\nagent: a\n---\n')).toThrow() // no prompt
+  })
+})
+
+describe('cron', () => {
+  const at = (s: string) => new Date(s)
+  it('matches steps, ranges, lists and Sunday as 7', () => {
+    expect(parseCron('*/15 9-17 * * 1-5')(at('2026-10-02T09:45:00'))).toBe(true) // a Friday
+    expect(parseCron('*/15 9-17 * * 1-5')(at('2026-10-03T09:45:00'))).toBe(false) // Saturday
+    expect(parseCron('0 8 * * 7')(at('2026-10-04T08:00:00'))).toBe(true) // Sunday
+    expect(parseCron('5,10 * * * *')(at('2026-10-04T08:10:00'))).toBe(true)
+    // both day fields set: either one is enough
+    expect(parseCron('0 0 1 * 1')(at('2026-10-05T00:00:00'))).toBe(true) // a Monday, not the 1st
+  })
+  it('finds the next run across a month boundary', () => {
+    expect(nextRun('0 9 1 * *', at('2026-09-30T12:00:00'))).toEqual(at('2026-10-01T09:00:00'))
+    expect(nextRun('0 0 30 2 *', at('2026-01-01T00:00:00'))).toBeNull() // never
+  })
+  it('says what is wrong', () => {
+    expect(() => parseCron('* * *')).toThrow(/5 fields/)
+    expect(() => parseCron('* 24 * * *')).toThrow(/hour/)
+  })
+})
+
+describe('the builder reply', () => {
+  it('takes the last JSON block', () => {
+    const d = parseDraft('Sure.\n```json\n{"name":"a","prompt":"b","schedule":null}\n```\nor\n```json\n{"name":"Notes","prompt":"Do","schedule":"0 9 * * 1-5","note":"n"}\n```')
+    expect(d).toEqual({ name: 'Notes', prompt: 'Do', schedule: '0 9 * * 1-5', note: 'n' })
+  })
+  it('fails with the reply attached', () => {
+    expect(() => parseDraft('I cannot do that')).toThrow(/I cannot do that/)
+    expect(() => parseDraft('```json\n{"name":"a","prompt":"b","schedule":"soon"}\n```')).toThrow(/wasn't a workflow/)
+  })
+})
+
+describe('runs', () => {
+  beforeEach(() => {
+    fake.home = mkdtempSync(join(tmpdir(), 'tg-wf-'))
+    fake.runs = []
+    fake.created = []
+  })
+  it('gives a new workflow a free id and runs it once per attached folder', () => {
+    const one = join(fake.home, 'one'), two = join(fake.home, 'two')
+    mkdirSync(one)
+    mkdirSync(two)
+    const a = saveWorkflow({ ...wf, id: '', projects: [one, two] })
+    const b = saveWorkflow({ ...wf, id: '' })
+    expect([a.id, b.id]).toEqual(['release-notes-weekly', 'release-notes-weekly-2'])
+    expect(runWorkflow(a.id)).toHaveLength(2)
+    expect(fake.created.map((c) => [c.cwd, c.model.model, c.workflowId])).toEqual([[one, 'm-new', a.id], [two, 'm-new', a.id]])
+  })
+  it('runs a global one in its workspace, skips a folder still running, and falls back from a gone model', () => {
+    const g = saveWorkflow({ ...wf, id: '', name: 'global', projects: [], model: { ...wf.model, model: 'm-old' } })
+    expect(listWorkflows().find((x) => x.id === g.id)?.modelGone).toBe('m-old')
+    runWorkflow(g.id)
+    expect(fake.created[0]).toMatchObject({ cwd: join(fake.home, 'those-guys', 'workspaces', 'global'), model: { model: 'm-new' } })
+    fake.runs = [{ chatId: 'c0', cwd: fake.created[0].cwd, status: 'running' }]
+    expect(runWorkflow(g.id)).toEqual([])
+  })
+  it('lists a broken recipe with its error and never runs it', () => {
+    mkdirSync(join(fake.home, 'those-guys', 'recipes'), { recursive: true })
+    writeFileSync(join(fake.home, 'those-guys', 'recipes', 'bad.md'), 'oops')
+    expect(listWorkflows()[0]).toMatchObject({ id: 'bad', error: expect.stringMatching(/header/) })
+    expect(() => runWorkflow('bad')).toThrow(/can't run/)
+  })
+})

@@ -513,7 +513,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
           // a placeholder can't carry a gradient, so an overlay stands in for it
           <div className="cph" aria-hidden>{PROMPT[stage]}</div>
         )}
-        <textarea ref={ta} rows={2} value={text} aria-label={PROMPT[stage]}
+        <textarea ref={ta} rows={1} value={text} aria-label={PROMPT[stage]}
           onChange={(e) => {
             const v = e.target.value
             if (v.length >= text.length) peak.current = v

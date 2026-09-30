@@ -1,4 +1,4 @@
-import { call } from '../api'
+import { call, errText } from '../api'
 import { useApp, get, set, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, type AppState, type Pane, type Session } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
 import { LIGHT_THEMES, DARK_THEMES, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
@@ -37,7 +37,7 @@ const paletteCss = (mode: 'light' | 'dark', list: Record<string, Surfaces>) =>
 document.head.append(Object.assign(document.createElement('style'), { textContent: [...paletteCss('light', LIGHT_THEMES), ...paletteCss('dark', DARK_THEMES)].join('\n') }))
 
 export async function boot() {
-  const [projects, accounts, limits, , prefs] = await Promise.all([call('projects:list'), call('accounts:list'), call('limits:get'), loadLook(), window.tg.call('prefs:get')])
+  const [projects, accounts, limits, , prefs, workflows] = await Promise.all([call('projects:list'), call('accounts:list'), call('limits:get'), loadLook(), window.tg.call('prefs:get'), call('workflows:list')])
   if (prefs.theme) applyTheme(prefs.theme)
   applyDark(prefs.darkTheme)
   applyLight(prefs.lightTheme)
@@ -46,7 +46,7 @@ export async function boot() {
     active = localStorage.getItem('tg.active')
   } catch {}
   if (!projects.find((p) => p.id === active)) active = projects[0]?.id ?? null
-  set({ projects, accounts, limits, active, ready: true })
+  set({ projects, accounts, limits, active, workflows, ready: true })
   if (active) await openProject(active)
   window.tg.on(onEvent)
   setInterval(refreshGit, 3000)
@@ -128,6 +128,28 @@ export async function closeProject(pid: string) {
 
 export async function refreshAccounts() {
   set({ accounts: await call('accounts:list') })
+}
+
+export async function refreshWorkflows() {
+  set({ workflows: await call('workflows:list') })
+}
+
+/** Open a workflow in its view, with one of its runs beside it. */
+export function openWorkflow(id: string, chatId?: string) {
+  if (chatId) void loadChat(chatId)
+  set({ view: 'workflows', wfSel: { id, chatId } })
+}
+
+/** Run now; a workflow that can't run says why. */
+export async function runWorkflow(id: string, cwd?: string) {
+  try {
+    const started = await call('workflows:run', id, cwd)
+    if (!started.length) toast('Already running there. It runs again once that run ends.')
+    return started
+  } catch (err) {
+    toast(errText(err))
+    return []
+  }
 }
 
 /* ---------- persistence: save a project's workspace shortly after it changes ---------- */
@@ -360,7 +382,7 @@ export function unqueue(chatId: string, i: number) {
 export function setChatModel(pid: string, chatId: string, m: ModelChoice) {
   call('chats:model', chatId, m)
   const w = get().ws[pid]
-  const sid = Object.values(w.panes).find((p) => p.chatId === chatId)?.sid
+  const sid = w && Object.values(w.panes).find((p) => p.chatId === chatId)?.sid // workflow runs have no pane
   if (sid != null) updWs(pid, (w) => ({ ...w, panes: { ...w.panes, [sid]: { ...w.panes[sid], color: acctColor(m.accountId) } } }))
 }
 
@@ -387,6 +409,8 @@ export async function refreshGit() {
 
 /** Bring a chat's pane on screen: its project, the Sessions view, its session, focused (and un-hide it if another pane is full size). */
 export async function revealChat(pid: string, chatId: string) {
+  const wf = (get().chats[chatId] ?? (await call('chats:get', chatId)))?.meta?.workflowId
+  if (wf) return openWorkflow(wf, chatId)
   if (!pid) return
   if (get().active !== pid) await openProject(pid)
   set({ view: 'sessions' })
@@ -433,5 +457,7 @@ function onEvent(channel: string, payload: any) {
   else if (channel === 'limits') set({ limits: payload })
   else if (channel === 'mcp:call') answerMcp(payload)
   else if (channel === 'chat:reveal') revealChat(payload.projectId, payload.chatId)
+  else if (channel === 'workflows:changed') refreshWorkflows()
+  else if (channel === 'workflows:reveal') openWorkflow(payload.workflowId, payload.chatId)
 }
 

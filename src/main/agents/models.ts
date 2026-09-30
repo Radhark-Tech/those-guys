@@ -2,10 +2,10 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import type { Account, ModelInfo } from '../../shared/types'
+import { load, save } from '../store'
 
-// ponytail: static list; the SDK can report supported models per account, switch when it matters.
-// Order matters: session import matches ids by prefix, so claude-opus-5-5 must stay before claude-opus-5.
-const CLAUDE: ModelInfo[] = [
+/** Until the SDK has reported an account's models (first launch, offline): these, and their context windows after. */
+export const CLAUDE: ModelInfo[] = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', description: 'Most capable. Big refactors, hard bugs', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
   { id: 'claude-opus-5', label: 'Opus 5', description: 'Previous Opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
   { id: 'claude-opus-4-8', label: 'Opus 4.8', description: 'Older Opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
@@ -24,6 +24,7 @@ function codexModels(a: Account): ModelInfo[] {
     const cache = JSON.parse(readFileSync(join(codexHome(a), 'models_cache.json'), 'utf8'))
     return (cache.models as any[])
       .filter((m) => m.visibility !== 'hide')
+      .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99)) // Codex's own default comes first
       .map((m) => ({
         id: m.slug,
         label: m.display_name ?? m.slug,
@@ -36,7 +37,28 @@ function codexModels(a: Account): ModelInfo[] {
   }
 }
 
-export const modelsFor = (a: Account): ModelInfo[] => (a.provider === 'claude' ? CLAUDE : codexModels(a))
+/** What the Claude SDK reported per account: its models, its default, and every id and alias it accepts. */
+type Live = Record<string, { at: number; models: ModelInfo[]; default: string; known: string[] }>
+let live: Live | null = null
+const liveAll = () => (live ??= load<Live>('models-live.json', {}))
+export function setLiveModels(accountId: string, v: { models: ModelInfo[]; default: string; known: string[] }) {
+  liveAll()[accountId] = { at: Date.now(), ...v }
+  save('models-live.json', liveAll())
+}
+
+export const modelsFor = (a: Account): ModelInfo[] => (a.provider === 'claude' ? liveAll()[a.id]?.models ?? CLAUDE : codexModels(a))
+
+/** The model the agent picks by itself: the Claude SDK's "Default (recommended)", Codex's top-priority model. */
+export const defaultModelOf = (a: Account): string =>
+  a.provider === 'claude' ? liveAll()[a.id]?.default ?? CLAUDE[0].id : codexModels(a)[0]?.id ?? 'gpt-5.5'
+
+/** The model to run for `id`: 'default' follows the agent; a pinned model the agent stopped offering falls back to it. */
+export function resolveModel(a: Account, id: string): { model: string; gone?: true } {
+  if (id === 'default') return { model: defaultModelOf(a) }
+  const known = a.provider === 'claude' ? liveAll()[a.id]?.known : undefined
+  const ok = known ? known.includes(id) : modelsFor(a).some((m) => m.id === id)
+  return ok ? { model: id } : { model: defaultModelOf(a), gone: true }
+}
 
 export const contextWindowOf = (a: Account, model: string) =>
   modelsFor(a).find((m) => m.id === model)?.contextWindow ?? 200_000

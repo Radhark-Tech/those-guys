@@ -264,7 +264,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tui .empty .keys { display:flex; flex-wrap:wrap; justify-content:center; gap:6px 16px; margin-top:14px; font-size:12px }
 .tui .empty .keys kbd { margin-right:4px }
 
-.comp { margin:10px; border:1px solid var(--line2); border-radius:10px; background:var(--sunk); display:flex; flex-direction:column; transition:border-color .28s; flex:none }
+.comp { margin:10px; border:1px solid var(--line2); border-radius:12px; background:var(--sunk); display:flex; flex-direction:column; transition:border-color .28s; flex:none }
 .comp:focus-within { border-color:color-mix(in srgb, var(--ac) 60%, var(--line2)) }
 .comp { position:relative; isolation:isolate } /* stars sit behind the text, above the fill */
 .slash { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:5; display:flex; flex-direction:column; padding:4px; border:1px solid var(--line2); border-radius:7px; background:var(--pane); box-shadow:0 8px 24px rgba(0,0,0,.25); max-height:260px; overflow:auto }
@@ -283,22 +283,22 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .queue button { color:var(--faint); padding:0 4px } .queue button:hover { color:var(--err) }
 .comp:has(.queue) .cph { display:none }
 .comp .thumbs { padding:10px 12px 0 }
-.comp:has(.thumbs) .cph { top:86px }
+.comp:has(.thumbs) .cph { top:88px }
 .tui .u .thumbs { padding:4px 0 }
 .thumbs span { position:relative; display:block }
 .thumbs img { display:block; width:96px; height:64px; object-fit:cover; object-position:top left; border-radius:7px; border:1px solid var(--line2); cursor:pointer }
 .thumbs button { position:absolute; top:4px; right:4px; width:18px; height:18px; border-radius:50%; border:0; background:rgb(0 0 0 / .6); color:#fff; font-size:13px; line-height:1; cursor:pointer }
-.comp textarea { border:0; background:transparent; resize:none; padding:12px 14px 4px; font-size:14px; outline:none; min-height:48px; max-height:60cqh; field-sizing:content }
+.comp textarea { border:0; background:transparent; resize:none; padding:14px 16px; font-size:14px; line-height:1.45; outline:none; max-height:60cqh; field-sizing:content }
 .comp textarea::placeholder { color:var(--faint) }
 /* Animated placeholder: a band of color sweeps through the faint text now and then; the letters themselves stay put. */
-.comp .cph { position:absolute; top:12px; left:15px; font-size:14px; pointer-events:none; white-space:nowrap; color:transparent;
+.comp .cph { position:absolute; top:14px; left:17px; line-height:1.45; font-size:14px; pointer-events:none; white-space:nowrap; color:transparent;
   --g1:var(--brand); --g2:var(--claude); --g3:var(--codex);
   background:linear-gradient(100deg, var(--faint) 0 38%, var(--g1) 45%, var(--g2) 51%, var(--g3) 57%, var(--faint) 64% 100%) 100% 0 / 280% 100% no-repeat;
   -webkit-background-clip:text; background-clip:text; animation:ph-sweep 4s ease-in-out infinite }
 .comp[data-stage=plan] .cph { --g1:var(--plan); --g2:var(--new); --g3:var(--tunnel) }
 @keyframes ph-sweep { 0% { background-position:100% 0 } 60%, 100% { background-position:0 0 } }
 @media (prefers-reduced-motion: reduce) { .comp .cph { animation:none } }
-.crow { display:flex; align-items:center; gap:6px; margin-top:4px; padding:8px 8px 8px; border-top:1px solid var(--line) }
+.crow { display:flex; align-items:center; gap:6px; padding:6px 8px; border-top:1px solid var(--line) }
 .agent { display:flex; align-items:center; gap:9px; padding:4px 10px 4px 6px; border-radius:6px; text-align:left; min-width:0 }
 .agent:hover, .agent[aria-expanded="true"] { background:var(--raised) }
 .ag { width:26px; height:26px; display:grid; place-items:center; font-size:22px; flex:none }
@@ -611,3 +611,49 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .profdlg .ico svg { width:16px; height:16px; fill:none; stroke:var(--warn); stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
 .brand { font-family:var(--mono); font-weight:800; letter-spacing:-.04em; color:var(--text) }
 .brand span:nth-child(1) { color:var(--claude) } .brand span:nth-child(2) { color:var(--dev) } .brand span:nth-child(3) { color:var(--gemini) } .brand span:nth-child(4) { color:var(--codex) } .brand span:nth-child(5) { color:var(--db) }
+
+/* ---------- workflows ---------- */
+.wf .sgroup .sh .pdot { width:7px; height:7px }
+.wmain { display:grid; grid-template-rows:auto auto minmax(0,1fr); min-height:0; min-width:0 }
+.wmain .tbar { padding:10px 12px }
+.wmain .tbar b { font-size:15px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.wmain .tbar small { color:var(--faint); font-size:11.5px; white-space:nowrap }
+.wmain .tbar .btn { padding:4px 10px; font-size:12px }
+.wsw { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); cursor:pointer; margin-right:4px }
+.wsw input { accent-color:var(--ok) }
+.wban { margin:0 12px 10px; padding:8px 12px; border-radius:7px; font-size:12.5px; display:flex; align-items:center; gap:10px }
+.wban .btn { margin-left:auto; padding:3px 10px; font-size:12px }
+.wban.warn { background:color-mix(in srgb, var(--warn) 14%, transparent); border:1px solid color-mix(in srgb, var(--warn) 40%, transparent) }
+.wban.err { background:color-mix(in srgb, var(--err) 12%, transparent); border:1px solid color-mix(in srgb, var(--err) 40%, transparent) }
+.wbody { display:grid; grid-template-columns:minmax(340px, 480px) minmax(0,1fr); gap:12px; padding:0 12px 12px; min-height:0 }
+.wform { display:flex; flex-direction:column; gap:14px; overflow-y:auto; min-height:0; padding-right:4px }
+.wl { display:flex; flex-direction:column; gap:6px; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--faint) }
+.wl > * { letter-spacing:normal; text-transform:none; color:var(--text) }
+.wl input:not([type]), .wl .wcron input, .wl textarea, .wl select, .wbuild textarea { border:1px solid var(--line); border-radius:7px; background:var(--pane); padding:7px 10px; font-size:13px; color:var(--text); outline:none }
+.wl input:focus, .wl textarea:focus, .wbuild textarea:focus { border-color:var(--line2) }
+.wl small { font-size:11.5px; color:var(--muted) }
+.wl small.bad { color:var(--err) }
+.wcron { display:flex; gap:6px }
+.wcron input { flex:1; min-width:0; font-family:var(--mono) }
+.seg { display:inline-flex; align-self:flex-start; border:1px solid var(--line2); border-radius:7px; overflow:hidden; font-size:12.5px }
+.seg button { padding:4px 12px; color:var(--muted) }
+.seg button[aria-checked="true"] { background:var(--text); color:var(--pane); font-weight:600 }
+.wchk { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text); cursor:pointer }
+.wchk input { accent-color:var(--brand) }
+.wchk .mono { font-size:12px; color:var(--muted) }
+.wagent { align-self:flex-start; border:1px solid var(--line); background:var(--pane) }
+.wprompt { flex:1 }
+.wprompt textarea { min-height:220px; flex:1; resize:vertical; font:12px/1.6 var(--mono) }
+.wbuild { display:flex; flex-direction:column; gap:6px; padding:10px; border:1px solid color-mix(in srgb, var(--brand) 35%, var(--line)); border-radius:9px; background:color-mix(in srgb, var(--brand) 5%, var(--sunk)) }
+.wbuild textarea { resize:none; field-sizing:content; min-height:52px; background:var(--pane) }
+.wbrow { display:flex; align-items:center; gap:8px }
+.wbrow .ag { width:20px; height:20px; font-size:16px }
+.wbrow .btn .led { width:10px; height:10px }
+.wnote { margin:0; font-size:12.5px; color:var(--muted) }
+.werr { margin:0; max-height:200px; overflow:auto; white-space:pre-wrap; font:11.5px/1.5 var(--mono); color:var(--err); background:var(--pane); border-radius:6px; padding:8px 10px }
+.ico { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex:none; color:var(--faint) }
+.wruns { display:flex; flex-direction:column; gap:2px; min-height:0; overflow-y:auto; border:1px solid var(--line); border-radius:9px; padding:6px; background:var(--chrome) }
+.wruns .sh { font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); padding:6px 10px 4px }
+.wrun .ph { cursor:default }
+.wfb { max-width:180px; overflow:hidden; text-overflow:ellipsis }
+.wfb .led { width:7px; height:7px }

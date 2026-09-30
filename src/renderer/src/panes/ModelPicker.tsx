@@ -3,7 +3,7 @@ import { useApp, acct, acctName, acctLogo, acctColor, toast, get } from '../stat
 import { closePop, openMenu, confirmDlg } from '../ui'
 import { call } from '../api'
 import { addPane, refreshAccounts } from '../state/actions'
-import type { ModelChoice, PermissionMode, Provider } from '../../../shared/types'
+import type { ModelChoice, ModelInfo, PermissionMode, Provider } from '../../../shared/types'
 
 const WORK: [PermissionMode, string, string][] = [
   ['default', 'Ask before edits', 'Build asks before each edit or command.'],
@@ -12,8 +12,16 @@ const WORK: [PermissionMode, string, string][] = [
 ]
 const CLOSE_KEY = 'tg.pickClose'
 
+type Entry = ReturnType<typeof get>['accounts'][number]
+/** With `latest`, each agent's list starts with Default: whatever model the agent itself picks, so it never expires. */
+const modelsOf = (a: Entry | undefined, latest?: boolean): ModelInfo[] => {
+  if (!a) return []
+  const def = a.models.find((m) => m.id === a.default) ?? a.models[0]
+  return latest && def ? [{ ...def, id: 'default', label: `Default · ${def.label}`, description: `Follows ${a.account.provider === 'claude' ? 'Claude Code' : 'Codex'}'s default model, so it keeps working when models are retired.` }, ...a.models] : a.models
+}
+
 /** One column per choice (agent, model, effort, permissions); each click applies at once. Build/Plan/Review stays in the composer. */
-export function ModelPicker({ value, onPick, work, onWork }: { value: ModelChoice | null; onPick: (m: ModelChoice) => void; work?: PermissionMode; onWork?: (m: PermissionMode) => void }) {
+export function ModelPicker({ value, onPick, work, onWork, latest }: { value: ModelChoice | null; onPick: (m: ModelChoice) => void; work?: PermissionMode; onWork?: (m: PermissionMode) => void; latest?: boolean }) {
   const accounts = useApp((s) => s.accounts)
   const limits = useApp((s) => s.limits)
   // the popover's props are a snapshot, so the picker tracks what's been chosen itself
@@ -48,7 +56,7 @@ export function ModelPicker({ value, onPick, work, onWork }: { value: ModelChoic
   }
 
   const cur = accounts.find((a) => a.account.id === hi)
-  const info = (m: ModelChoice | null) => get().accounts.find((a) => a.account.id === m?.accountId)?.models.find((x) => x.id === m?.model)
+  const info = (m: ModelChoice | null) => modelsOf(get().accounts.find((a) => a.account.id === m?.accountId), latest).find((x) => x.id === m?.model)
   const selInfo = info(sel)
   const done = () => autoClose && closePop()
   const pick = (accountId: string, model: string, effort = sel?.effort ?? 'high') => {
@@ -83,7 +91,9 @@ export function ModelPicker({ value, onPick, work, onWork }: { value: ModelChoic
       <div className="mcols">
         <div className="mcol">
           <span className="lab">Agent</span>
-          {accounts.map(({ account: a, models }) => {
+          {accounts.map((entry) => {
+            const { account: a } = entry
+            const models = modelsOf(entry, latest)
             const on = sel?.accountId === a.id
             return (
               <div key={a.id}>
@@ -124,7 +134,7 @@ export function ModelPicker({ value, onPick, work, onWork }: { value: ModelChoic
         </div>
         <div className="mcol">
           <span className="lab">Model</span>
-          {cur?.models.map((m) => (
+          {cur && modelsOf(cur, latest).map((m) => (
             <button key={m.id} className={`mrow${sel?.accountId === cur.account.id && sel.model === m.id ? ' on' : ''}`} title={m.description} onClick={() => pick(cur.account.id, m.id)}>
               {m.label}
             </button>

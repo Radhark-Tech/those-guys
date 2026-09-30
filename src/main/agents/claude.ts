@@ -1,9 +1,10 @@
 import { query, type SDKMessage, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk'
 import { randomUUID } from 'node:crypto'
-import type { Account, AgentEvent, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit } from '../../shared/types'
+import type { Account, AgentEvent, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit } from '../../shared/types'
 import { readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
-import { contextWindowOf } from './models'
+import { CLAUDE, contextWindowOf } from './models'
 
 export interface RunOptions {
   account: Account
@@ -82,6 +83,35 @@ export const claudeBin = (() => {
   try { return createRequire(import.meta.url).resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`).replace(`app.asar/`, `app.asar.unpacked/`) } catch { return undefined }
 })()
 
+const envOf = (a: Account) => ({ ...(process.env as Record<string, string>), ...(a.configDir ? { CLAUDE_CONFIG_DIR: a.configDir } : {}) })
+
+/**
+ * The models this account can use, straight from the CLI (no prompt is sent): aliases like `opus` become the model
+ * they resolve to, and the "Default (recommended)" row names the default. `known` is every id or alias it accepts.
+ */
+export async function claudeModels(account: Account): Promise<{ models: ModelInfo[]; default: string; known: string[] }> {
+  const abortController = new AbortController()
+  const input = inbox() // held open and never written: only the control channel is used
+  const q = query({ prompt: input, options: { cwd: tmpdir(), pathToClaudeCodeExecutable: claudeBin, abortController, env: envOf(account) } })
+  try {
+    const rows = await q.supportedModels()
+    const plain = (id: string) => id.replace(/-\d{8}$/, '') // claude-haiku-4-5-20251001 → claude-haiku-4-5
+    const models: ModelInfo[] = []
+    for (const r of rows) {
+      const id = plain(r.resolvedModel ?? r.value)
+      if (r.value === 'default' || models.some((m) => m.id === id)) continue
+      const known = CLAUDE.find((m) => m.id === id)
+      models.push({ id, label: r.displayName, description: r.description, efforts: r.supportedEffortLevels ?? known?.efforts ?? [], contextWindow: known?.contextWindow ?? 200_000 })
+    }
+    const def = rows.find((r) => r.value === 'default')
+    const known = rows.flatMap((r) => [r.value, ...(r.resolvedModel ? [r.resolvedModel, plain(r.resolvedModel)] : [])]).filter((v) => v !== 'default')
+    return { models, default: def ? plain(def.resolvedModel ?? models[0].id) : models[0].id, known: [...new Set(known)] }
+  } finally {
+    input.close()
+    abortController.abort()
+  }
+}
+
 export async function runClaude(o: RunOptions): Promise<void> {
   const abortController = new AbortController()
   const input = inbox()
@@ -107,7 +137,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
       // The user's own settings may register this app's MCP server; an agent inside the app must not drive the app.
       disallowedTools: ['mcp__those-guys', ...(o.mode === 'review' ? ['Edit', 'Write', 'NotebookEdit'] : [])],
       // session state events: 'idle' tells us the CLI has nothing left to run, so the input can close
-      env: { ...(process.env as Record<string, string>), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(o.account.configDir ? { CLAUDE_CONFIG_DIR: o.account.configDir } : {}) },
+      env: { ...envOf(o.account), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
       canUseTool: async (tool, input, { suggestions }): Promise<PermissionResult> => {
         // Claude asking the user something: the answers ride back in the tool's input.
         if (tool === 'AskUserQuestion') {

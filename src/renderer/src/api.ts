@@ -10,3 +10,6 @@ declare global {
 }
 
 export const call = window.tg.call
+
+/** An IPC rejection's own message, without Electron's "Error invoking remote method" prefix. */
+export const errText = (x: unknown) => String((x as Error)?.message ?? x).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')

@@ -4,7 +4,9 @@ import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import type { Account, Provider } from '../shared/types'
 import { load, save, dataDir } from './store'
-import { modelsFor } from './agents/models'
+import { defaultModelOf, modelsFor, setLiveModels } from './agents/models'
+import { claudeModels } from './agents/claude'
+import { log } from './log'
 
 let accounts: Account[] | null = null
 
@@ -46,4 +48,15 @@ export function removeAccount(id: string): void {
   save('accounts.json', accounts)
 }
 
-export const accountsWithModels = () => listAccounts().map((a) => ({ account: a, models: modelsFor(a) }))
+export const accountsWithModels = () => listAccounts().map((a) => ({ account: a, models: modelsFor(a), default: defaultModelOf(a) }))
+
+/** Ask each Claude account's CLI which models it offers now (Codex keeps its own models_cache.json fresh). */
+export async function refreshModels() {
+  for (const a of listAccounts().filter((x) => x.provider === 'claude')) {
+    try {
+      setLiveModels(a.id, await claudeModels(a))
+    } catch (err) {
+      log('models', `${a.id}: ${err instanceof Error ? err.message : String(err)}`) // not logged in, offline: the last list stays
+    }
+  }
+}

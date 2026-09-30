@@ -1,6 +1,6 @@
 // The one contract between renderer and main: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, ChatMeta, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand } from './types'
+import type { Account, ChatMeta, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import type { Detected, Look, Prefs } from '../main/look'
 import type { FoundProject, PastPrompt } from '../main/history'
@@ -58,7 +58,8 @@ export interface Calls {
   'lsp:send': (key: string, msg: object) => void
   'lsp:stop': (key: string) => void
 
-  'accounts:list': () => { account: Account; models: ModelInfo[] }[]
+  /** `default` is the model the agent itself picks when none is named (what a workflow on "Default" runs). */
+  'accounts:list': () => { account: Account; models: ModelInfo[]; default: string }[]
   'accounts:add': (provider: Provider, label: string) => { account: Account; loginCmd: string }
   'accounts:rename': (id: string, label: string) => void
   'accounts:remove': (id: string) => void
@@ -112,6 +113,20 @@ export interface Calls {
   'history:sync': (projectId: string) => { meta: ChatMeta; updatedAt: number }[]
   /** Prompts typed into the CLIs themselves, newest first. */
   'history:prompts': () => PastPrompt[]
+
+  /** Every recipe in ~/those-guys/recipes, with its recent runs. */
+  'workflows:list': () => Workflow[]
+  /** Write the recipe (a new one gets an id from its name); returns it as saved. */
+  'workflows:save': (w: Workflow) => Workflow
+  'workflows:delete': (id: string) => void
+  /** Run now: in one folder, else in every attached project (or the workspace); returns the new run chat ids. */
+  'workflows:run': (id: string, cwd?: string) => string[]
+  /** The picked agent turns a request into a draft; pass the last draft to refine it. */
+  'workflows:build': (text: string, model: ModelChoice, projectPath?: string, draft?: WorkflowDraft) => WorkflowDraft
+  /** Show the recipe file in Finder. */
+  'workflows:reveal': (id: string) => void
+  /** When a schedule fires next (epoch ms), or why it can't be read. */
+  'workflows:next': (schedule: string) => { at: number | null; error?: string }
 
   /** Files with unsaved edits, so quitting can offer to save them. */
   'code:dirty': (paths: string[]) => void
@@ -204,6 +219,13 @@ export const ARGS: { [K in CallName]: string } = {
   'history:import': 's[]',
   'history:sync': 's',
   'history:prompts': '',
+  'workflows:list': '',
+  'workflows:save': 'o',
+  'workflows:delete': 's',
+  'workflows:run': 's s?',
+  'workflows:build': 's o s? o?',
+  'workflows:reveal': 's',
+  'workflows:next': 's',
   'code:dirty': 's[]',
   'mcp:reply': 's o',
 }
@@ -251,3 +273,21 @@ export const PrefsPatchSchema = z.object({
   soundDecision: z.boolean(),
   sound: z.enum(Object.keys(SOUNDS) as [Sound, ...Sound[]]),
 }).partial().strict()
+
+const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'plan', 'review'] as const
+export const WorkflowSchema = z.object({
+  id: z.string().regex(/^\w[\w.-]*$/, 'use letters, digits, - and _ in the file name').or(z.literal('')), // the file name; '' = new
+  name: z.string().trim().min(1).max(120),
+  prompt: z.string().trim().min(1),
+  schedule: z.string().trim().min(1).nullable(),
+  model: ModelChoiceSchema,
+  mode: z.enum(MODES),
+  enabled: z.boolean(),
+  projects: z.array(z.string().startsWith('/')),
+})
+export const WorkflowDraftSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  prompt: z.string().trim().min(1),
+  schedule: z.string().trim().min(1).nullable(),
+  note: z.string().optional(),
+})

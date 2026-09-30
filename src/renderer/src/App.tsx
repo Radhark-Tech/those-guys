@@ -9,6 +9,7 @@ import { Loader } from './panes/AgentMark'
 import { SkillsView } from './chrome/Skills'
 import { ArtifactsView } from './chrome/Artifacts'
 import { Onboarding, Profile, loadProfile } from './chrome/Onboarding'
+import { WorkflowsView } from './workflows/Workflows'
 
 // Preload the editor when idle; the loading animation shows only while it's actually loading.
 const loadCode = () => import('./code/CodeView')
@@ -52,14 +53,14 @@ function useShortcuts() {
     const key = (e: KeyboardEvent) => {
       if (!e.metaKey) return
       if (e.altKey && e.code === 'KeyT') { e.preventDefault(); toggleDark(); return } // e.code: ⌥ turns e.key into †
+      const k = e.key.toLowerCase()
+      const views = { '1': 'sessions', '2': 'code', '3': 'skills', '4': 'artifacts', '5': 'workflows' } as const
+      if (k in views) { e.preventDefault(); set({ view: views[k as keyof typeof views] }); return }
       const pid = get().active
       if (!pid) return
       const w = get().ws[pid]
       const focus = curSession(w)?.focus ?? null
-      const k = e.key.toLowerCase()
-      const views = { '1': 'sessions', '2': 'code', '3': 'skills', '4': 'artifacts' } as const
-      if (k in views) { e.preventDefault(); set({ view: views[k as keyof typeof views] }) }
-      else if (k === 'e' && !e.shiftKey) { e.preventDefault(); openEnv(pid, document.querySelector('.bar .envb')) }
+      if (k === 'e' && !e.shiftKey) { e.preventDefault(); openEnv(pid, document.querySelector('.bar .envb')) }
       else if (get().view !== 'sessions') return
       else if (k === 't') { e.preventDefault(); const b = document.querySelector('.ib.addp'); if (b) menuAt(b, addPaneMenu(pid)) }
       else if (k === 'n') { e.preventDefault(); newSession(pid) }
@@ -99,7 +100,9 @@ export function App() {
     <div className="app">
       <ProjectTabs />
       <Rail />
-      {active && hasWs ? (
+      {view === 'workflows' ? (
+        <WorkflowsView />
+      ) : active && hasWs ? (
         view === 'sessions' ? (
           <div className="view sessions">
             <SessionList pid={active} />

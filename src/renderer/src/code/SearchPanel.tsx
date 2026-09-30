@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { call } from '../api'
+import { call, errText } from '../api'
 import { openFile, abs } from './codeStore'
 import { FileIcon } from '../look'
 
@@ -27,7 +27,7 @@ export function SearchPanel({ pid }: { pid: string }) {
     const n = ++seq.current
     const t = setTimeout(async () => {
       let e = ''
-      const r = await call('fs:search', pid, q, { regex, caseSensitive: cs }).catch((x) => ((e = String(x?.message ?? x).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')), []))
+      const r = await call('fs:search', pid, q, { regex, caseSensitive: cs }).catch((x) => ((e = errText(x)), []))
       if (n === seq.current) (setHits(r), setErr(e))
     }, 220)
     return () => clearTimeout(t)

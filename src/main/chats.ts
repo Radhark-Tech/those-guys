@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, Notification, type WebContents } from 'electron'
 import { SOUNDS, isStage, type Sound } from '../shared/types'
-import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, RateLimit } from '../shared/types'
+import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, RateLimit, WorkflowRun } from '../shared/types'
 import { load, save, appendLine, readLines, dataDir } from './store'
 import { log } from './log'
 import { getAccount } from './accounts'
@@ -40,7 +40,7 @@ export const attach = (w: WebContents) => {
   wc = w
   limits = load('limits.json', {})
 }
-const send = (ch: string, payload: unknown) => {
+export const send = (ch: string, payload: unknown) => {
   if (ch === 'chat:error') log('chat:error', JSON.stringify(payload))
   return wc && !wc.isDestroyed() && wc.send('tg:event', ch, payload)
 }
@@ -130,8 +130,8 @@ const update = (id: string, patch: Partial<ChatMeta>) => {
   send('chat:meta', all()[id])
 }
 
-export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto'): ChatMeta {
-  const meta: ChatMeta = { id: randomUUID(), projectId, title: 'New chat', model, mode, ctx: 0, sessions: {} }
+export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd'> = { title: 'New chat' }): ChatMeta {
+  const meta: ChatMeta = { id: randomUUID(), projectId, model, mode, ctx: 0, sessions: {}, ...extra }
   all()[meta.id] = meta
   persist()
   return meta
@@ -150,6 +150,22 @@ export function importChat(projectId: string, title: string, model: ModelChoice,
 export const knownSessions = () => new Set(Object.values(all()).flatMap((m) => Object.values(m.sessions).map((s) => s.id)))
 
 export const getChat = (id: string) => ({ meta: all()[id], entries: logOf(id), busy: running.has(id) })
+
+/** A workflow's runs, newest first: how each one ended, read from its log. */
+export function runsOf(workflowId: string, max = 20): WorkflowRun[] {
+  return Object.values(all())
+    .filter((m) => m.workflowId === workflowId)
+    .map((m) => {
+      const log = logOf(m.id)
+      const answered = new Set(log.flatMap((e) => (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done' ? [e.reqId] : [])))
+      const needs = log.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId))
+      const end = log.findLast((e) => e.t === 'turn_end' || e.t === 'error' || (e.t === 'notice' && e.text === 'Interrupted.'))
+      const status: WorkflowRun['status'] = running.has(m.id) ? (needs ? 'needs' : 'running') : end?.t === 'turn_end' ? 'ok' : end?.t === 'error' ? 'error' : 'stopped'
+      return { chatId: m.id, cwd: cwdOf(m), projectId: m.projectId, at: log[0]?.ts ?? 0, status }
+    })
+    .sort((a, b) => b.at - a.at)
+    .slice(0, max)
+}
 export const getLimits = () => limits
 
 function saveLimit(r: RateLimit) {
@@ -233,7 +249,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   if (running.has(id)) return send('chat:error', { chatId: id, text: 'Still working on the last message. Press esc to interrupt.' })
   let cwd: string
   try {
-    cwd = projectPathOf(meta.projectId)
+    cwd = cwdOf(meta)
   } catch (err: any) {
     return send('chat:error', { chatId: id, text: err?.message ?? String(err) })
   }
@@ -388,12 +404,14 @@ export async function compact(id: string) {
 export function commands(id: string) {
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
-  return account ? commandsFor(account, projectPathOf(meta.projectId)) : []
+  return account ? commandsFor(account, cwdOf(meta)) : []
 }
 
 // Set by index.ts so chats can resolve a project's folder without importing the project store.
 let projectPathOf: (projectId: string) => string = () => process.cwd()
 export const setProjectResolver = (f: (projectId: string) => string) => (projectPathOf = f)
+/** Workflow runs carry their own folder (a project that isn't open, or the workflow's workspace). */
+const cwdOf = (m: ChatMeta) => m.cwd ?? projectPathOf(m.projectId)
 
 export const stopAll = () => running.forEach((c) => c.abort())
 export const workingCount = () => running.size

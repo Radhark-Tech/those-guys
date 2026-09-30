@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
-import type { Account, ChatMeta, GitStatus, LogEntry, ModelChoice, ModelInfo, Project, RateLimit } from '../../../shared/types'
+import type { Account, ChatMeta, GitStatus, LogEntry, ModelChoice, ModelInfo, Project, RateLimit, Workflow } from '../../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
 
 export interface Pane {
@@ -68,8 +68,11 @@ export interface AppState {
   ready: boolean
   projects: Project[]
   active: string | null
-  view: 'sessions' | 'code' | 'skills' | 'artifacts'
-  accounts: { account: Account; models: ModelInfo[] }[]
+  view: 'sessions' | 'code' | 'skills' | 'artifacts' | 'workflows'
+  accounts: { account: Account; models: ModelInfo[]; default: string }[]
+  workflows: Workflow[]
+  /** The workflow open in its view ('new' = the empty form), and the run shown next to it. */
+  wfSel: { id: string | 'new' | null; chatId?: string }
   ws: Record<string, Workspace>
   chats: Record<string, ChatState>
   limits: Record<string, RateLimit>
@@ -83,6 +86,8 @@ export const useApp = create<AppState>(() => ({
   active: null,
   view: 'sessions',
   accounts: [],
+  workflows: [],
+  wfSel: { id: null },
   ws: {},
   chats: {},
   limits: {},
@@ -101,7 +106,11 @@ export const acctName = (id: string) => {
   const a = acct(id)?.account
   return a ? `${a.provider === 'claude' ? 'Claude Code' : 'Codex'} · ${a.label}` : 'missing account'
 }
-export const modelLabel = (m: ModelChoice) => acct(m.accountId)?.models.find((x) => x.id === m.model)?.label ?? m.model
+export const modelLabel = (m: ModelChoice): string => {
+  const a = acct(m.accountId)
+  if (m.model === 'default') return `Default · ${a ? modelLabel({ ...m, model: a.default }) : '?'}`
+  return a?.models.find((x) => x.id === m.model)?.label ?? m.model
+}
 
 export function updWs(pid: string, f: (w: Workspace) => Workspace) {
   const w = get().ws[pid]
