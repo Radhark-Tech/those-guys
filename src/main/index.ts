@@ -55,7 +55,7 @@ function createWindow() {
     minWidth: 900,
     minHeight: 560,
     titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 16, y: 14 },
+    trafficLightPosition: { x: 16, y: 19 }, // centered on the tab row (top bar's bottom 34px)
     backgroundColor: '#151626',
     // Shells and agents stream while the window is in the background; throttled frames left panes half-painted.
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false },

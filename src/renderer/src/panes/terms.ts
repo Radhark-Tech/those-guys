@@ -21,7 +21,7 @@ const css = (v: string) => getComputedStyle(document.documentElement).getPropert
 const theme = () => {
   const c = useLook.getState().themeColors
   const t = (k: string, fallback: string) => c[`terminal.${k}`] ?? fallback
-  const bg = t('background', c['editor.background'] ?? css('--sunk'))
+  const bg = t('background', c['editor.background'] ?? css('--pane'))
   document.documentElement.style.setProperty('--term-bg', bg)
   return {
     background: bg,

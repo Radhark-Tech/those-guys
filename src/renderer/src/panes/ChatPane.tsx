@@ -402,9 +402,15 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   useEffect(() => {
     if (!busyNow) setStopping(false)
   }, [busyNow])
+  // Like Claude Code: cancelling hands the prompt back so it can be fixed and resent (unless you've started typing).
   const stop = () => {
     setStopping(true)
     call('chats:interrupt', chatId)
+    const last = useApp.getState().chats[chatId]?.entries.findLast((e) => e.t === 'user')
+    if (last?.t === 'user' && !draft.current.text.trim()) {
+      setText(last.text)
+      setImgs(last.images ?? [])
+    }
   }
   const accountId = chat?.meta.model.accountId
   useEffect(() => {
@@ -544,6 +550,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
             <span className="agt"><b>{acctName(meta.model.accountId)}</b><small>{modelLabel(meta.model)} · {meta.model.effort}</small></span>
             <span style={{ color: 'var(--faint)' }}>⌄</span>
           </button>
+          <span className="vr" />
           <ModeSwitch stage={stage} onPick={setStage} />
           <span className="grow" />
           {busy

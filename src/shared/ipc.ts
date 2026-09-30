@@ -1,7 +1,7 @@
 // The one contract between renderer and main: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
 import type { Account, ChatMeta, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand } from './types'
-import { SOUNDS, type Sound } from './types'
+import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import type { Detected, Look, Prefs } from '../main/look'
 import type { FoundProject, PastPrompt } from '../main/history'
 import type { ProviderStat, SearchHit } from '../main/files'
@@ -245,8 +245,8 @@ export const PrefsPatchSchema = z.object({
   name: z.string(),
   onboard: z.enum(['name', 'notify', 'look', 'import', 'done']),
   theme: z.enum(['system', 'light', 'dark']),
-  darkTheme: z.enum(['indigo', 'graphite']),
-  lightTheme: z.enum(['cream', 'stone']),
+  darkTheme: z.enum(Object.keys(DARK_THEMES) as [DarkTheme, ...DarkTheme[]]),
+  lightTheme: z.enum(Object.keys(LIGHT_THEMES) as [LightTheme, ...LightTheme[]]),
   notify: z.boolean(),
   soundDecision: z.boolean(),
   sound: z.enum(Object.keys(SOUNDS) as [Sound, ...Sound[]]),

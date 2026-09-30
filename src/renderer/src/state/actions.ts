@@ -1,7 +1,7 @@
 import { call } from '../api'
 import { useApp, get, set, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, type AppState, type Pane, type Session } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
-import type { ChatMeta, LogEntry, ModelChoice, Project } from '../../../shared/types'
+import { LIGHT_THEMES, DARK_THEMES, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
 import { disposeTerm } from '../panes/terms'
 import { loadLook } from '../look'
 import { answerMcp } from './mcp'
@@ -18,17 +18,23 @@ export function applyTheme(theme: 'system' | 'light' | 'dark' | undefined, save 
   if (save) window.tg.call('prefs:set', { theme: theme ?? 'system' })
 }
 
-/** Which palette dark uses; graphite rides on a data-dark attribute next to data-theme. */
-export function applyDark(d: 'indigo' | 'graphite' | undefined) {
-  if (d === 'graphite') document.documentElement.dataset.dark = d
+/** Which palette dark / light uses; anything but the default rides on a data-dark / data-light attribute. */
+export function applyDark(d: DarkTheme | undefined) {
+  if (d && d !== 'indigo') document.documentElement.dataset.dark = d
   else delete document.documentElement.dataset.dark
 }
-
-/** Which palette light uses; stone rides on a data-light attribute. */
-export function applyLight(l: 'cream' | 'stone' | undefined) {
-  if (l === 'stone') document.documentElement.dataset.light = l
+export function applyLight(l: LightTheme | undefined) {
+  if (l && l !== 'cream') document.documentElement.dataset.light = l
   else delete document.documentElement.dataset.light
 }
+export const isDark = () => (document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark'
+
+// The non-default palettes as CSS, from the shared table: each takes over the surfaces while its mode is showing.
+const vars = (p: Surfaces) => Object.entries(p).map(([k, v]) => `--${k}:${v}`).join(';')
+const paletteCss = (mode: 'light' | 'dark', list: Record<string, Surfaces>) =>
+  Object.entries(list).slice(1).map(([n, p]) =>
+    `@media (prefers-color-scheme: ${mode}) { :root[data-${mode}="${n}"]:not([data-theme="${mode === 'dark' ? 'light' : 'dark'}"]) { ${vars(p)} } }\n:root[data-${mode}="${n}"][data-theme="${mode}"] { ${vars(p)} }`)
+document.head.append(Object.assign(document.createElement('style'), { textContent: [...paletteCss('light', LIGHT_THEMES), ...paletteCss('dark', DARK_THEMES)].join('\n') }))
 
 export async function boot() {
   const [projects, accounts, limits, , prefs] = await Promise.all([call('projects:list'), call('accounts:list'), call('limits:get'), loadLook(), window.tg.call('prefs:get')])

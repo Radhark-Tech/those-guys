@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useApp, set, curSession, isDraft, acctColor, acctIcon, acctName, modelLabel, toast } from '../state/store'
-import { addProject, closeProject, openProject, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme } from '../state/actions'
+import { addProject, closeProject, openProject, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme, isDark } from '../state/actions'
 import { menuAt, openMenu, confirmDlg, popAt, closePop, type MenuItem } from '../ui'
 import type { LogEntry } from '../../../shared/types'
 import { call } from '../api'
-import { Avatar, setPref } from './Onboarding'
+import { Avatar, setPref, pickPalette } from './Onboarding'
+import { DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
 
 // The project tab being dragged; tabs reorder live as it passes their midpoint.
 let dragPid: string | null = null
@@ -13,7 +14,6 @@ let dragPid: string | null = null
 export function ProjectTabs() {
   const projects = useApp((s) => s.projects)
   const active = useApp((s) => s.active)
-  const [dark, setDark] = useState(() => document.documentElement.dataset.theme)
   const strip = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
@@ -87,13 +87,6 @@ export function ProjectTabs() {
         </button>
       )}
       <button className="ptab add" onClick={addProject}>+ open</button>
-      <button className="themebtn" onClick={() => {
-        const isDark = dark ? dark === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches
-        const next = isDark ? 'light' : 'dark'
-        applyTheme(next)
-        setPref({ theme: next })
-        setDark(next)
-      }}>{(dark ? dark === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches) ? '☀ light' : '☾ dark'}</button>
       <Avatar />
     </div>
   )
@@ -121,8 +114,42 @@ export function Rail() {
       {nv('code', 'Code', '--codex', '⌘2')}
       {nv('skills', 'Skills', '--gemini', '⌘3')}
       {nv('artifacts', 'Artifacts', '--brand', '⌘4')}
+      <button className="nv theme" style={{ ['--c' as any]: 'var(--dev)' }} title="Theme · ⌥⌘T flips light/dark" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right + 6, r.top, themeMenu()) }}>
+        <svg className="g" viewBox="0 0 24 24" aria-hidden><circle cx="13.5" cy="6.5" r=".5" /><circle cx="17.5" cy="10.5" r=".5" /><circle cx="8.5" cy="7.5" r=".5" /><circle cx="6.5" cy="12.5" r=".5" /><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z" /></svg>
+        <small>Theme</small>
+      </button>
     </nav>
   )
+}
+
+export function toggleDark() {
+  const next = isDark() ? 'light' : 'dark'
+  applyTheme(next)
+  setPref({ theme: next })
+}
+
+/** Palettes for whichever mode is showing (dark ones at night), then the mode itself. Current state is read off <html>. */
+function themeMenu(): MenuItem[] {
+  const root = document.documentElement.dataset
+  const dark = isDark()
+  const list: Record<string, Surfaces> = dark ? DARK_THEMES : LIGHT_THEMES
+  const cur = (dark ? root.dark : root.light) ?? Object.keys(list)[0]
+  const mode = root.theme ?? 'system'
+  const bold = (on: boolean, s: string) => (on ? <b>{s}</b> : s)
+  return [
+    { heading: dark ? 'Dark themes' : 'Light themes' },
+    ...Object.entries(list).map(([n, p]) => ({
+      icon: <span className="sw" style={{ background: `linear-gradient(135deg, ${p.bg} 50%, ${p.raised} 50%)` }} />,
+      label: bold(n === cur, n[0].toUpperCase() + n.slice(1)),
+      onClick: () => pickPalette(dark ? 'dark' : 'light', n),
+    })),
+    { sep: true },
+    ...(['light', 'dark', 'system'] as const).map((t) => ({
+      label: bold(t === mode, t === 'system' ? 'Match macOS' : t === 'light' ? 'Light' : 'Dark'),
+      kbd: t === (dark ? 'light' : 'dark') ? '⌥⌘T' : undefined,
+      onClick: () => { applyTheme(t); setPref({ theme: t }) },
+    })),
+  ]
 }
 
 export function addPaneMenu(pid: string, nextTo?: number): MenuItem[] {

@@ -197,7 +197,7 @@ export function initVscode(): Promise<void> {
     // follow the app's light/dark switch
     const sync = () => !useLook.getState().look?.colorTheme && updateUserConfiguration(JSON.stringify({ 'workbench.colorTheme': themeName(isDark()) }))
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', sync)
-    new MutationObserver(sync).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-dark'] })
+    new MutationObserver(sync).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-dark', 'data-light'] })
   })()
   return ready
 }

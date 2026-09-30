@@ -1,7 +1,7 @@
 import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react'
 import { useApp, set, get, curSession } from './state/store'
-import { addPane, addProject, closePane, newSession, toggleZoom } from './state/actions'
-import { ProjectTabs, Rail, SessionList, Toolbar, StatusBar, addPaneMenu, openEnv } from './chrome/Chrome'
+import { addPane, addProject, closePane, newSession, openProject, toggleZoom } from './state/actions'
+import { ProjectTabs, Rail, SessionList, Toolbar, StatusBar, addPaneMenu, openEnv, toggleDark } from './chrome/Chrome'
 import { PaneTree } from './panes/PaneTree'
 import { Overlays, menuAt } from './ui'
 import { LookPrompt } from './chrome/LookPrompt'
@@ -51,6 +51,7 @@ function useShortcuts() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!e.metaKey) return
+      if (e.altKey && e.code === 'KeyT') { e.preventDefault(); toggleDark(); return } // e.code: ⌥ turns e.key into †
       const pid = get().active
       if (!pid) return
       const w = get().ws[pid]
@@ -66,8 +67,19 @@ function useShortcuts() {
       else if (k === 'enter' && e.shiftKey && focus != null) { e.preventDefault(); toggleZoom(pid, focus) }
       else if (k === 'w' && focus != null) { e.preventDefault(); closePane(pid, focus) }
     }
+    // Ctrl+Tab / Ctrl+Shift+Tab cycle project tabs, like Chrome. Capture phase so terminals and the editor don't eat it.
+    const cycle = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.key !== 'Tab') return
+      e.preventDefault()
+      e.stopPropagation()
+      const { projects, active } = get()
+      if (projects.length < 2) return
+      const i = projects.findIndex((p) => p.id === active)
+      openProject(projects[(i + (e.shiftKey ? -1 : 1) + projects.length) % projects.length].id)
+    }
     addEventListener('keydown', key)
-    return () => removeEventListener('keydown', key)
+    addEventListener('keydown', cycle, true)
+    return () => { removeEventListener('keydown', key); removeEventListener('keydown', cycle, true) }
   }, [])
 }
 

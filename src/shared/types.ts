@@ -6,6 +6,25 @@ export type Provider = 'claude' | 'codex'
 export const SOUNDS = { Ping: 'Ping', Beep: 'Morse', Ding: 'Glass', 'Low bass': 'Basso' } as const
 export type Sound = keyof typeof SOUNDS
 
+/** Surface palettes: light ones show by day, dark ones by night; accents stay per mode. The first of each is the default. */
+export type Surfaces = Record<'chrome' | 'bg' | 'pane' | 'raised' | 'sunk' | 'line' | 'line2' | 'text' | 'muted' | 'faint' | 'term', string>
+export const LIGHT_THEMES = {
+  cream: { chrome: '#ECEAE5', bg: '#F6F5F1', pane: '#FBFAF7', raised: '#F1EFEA', sunk: '#F9F8F4', line: '#E4E1DA', line2: '#D2CEC5', text: '#1D1C1A', muted: '#625F59', faint: '#98948C', term: '#2D2C29' },
+  stone: { chrome: '#E2E1DE', bg: '#E9E8E6', pane: '#F1F0EE', raised: '#E3E2DF', sunk: '#EEEDEB', line: '#DDDBD7', line2: '#C9C7C2', text: '#1D1C1A', muted: '#66645F', faint: '#9A9892', term: '#2D2C29' },
+  paper: { chrome: '#ECEEF1', bg: '#F6F7F9', pane: '#FFFFFF', raised: '#EEF0F3', sunk: '#FAFBFC', line: '#E2E5EA', line2: '#CBD0D8', text: '#1A1D23', muted: '#5C6370', faint: '#949AA5', term: '#2A2E35' },
+  sage: { chrome: '#E4E9E1', bg: '#EFF3EC', pane: '#F7FAF5', raised: '#E7ECE3', sunk: '#F4F7F1', line: '#DBE1D5', line2: '#C3CBBC', text: '#1B1F1A', muted: '#5B6458', faint: '#939B8E', term: '#2A2F28' },
+  rose: { chrome: '#EFE5E4', bg: '#F8F1F0', pane: '#FCF8F7', raised: '#F2E8E7', sunk: '#FAF5F4', line: '#E8DCDA', line2: '#D7C5C3', text: '#221A1A', muted: '#6A5B5A', faint: '#A08F8D', term: '#2F2626' },
+} satisfies Record<string, Surfaces>
+export const DARK_THEMES = {
+  indigo: { chrome: '#181A2C', bg: '#151626', pane: '#1C1E31', raised: '#272A44', sunk: '#11121F', line: '#2C2F48', line2: '#3E4263', text: '#F1EFFA', muted: '#AEADC8', faint: '#72739A', term: '#D8D6EA' },
+  graphite: { chrome: '#161616', bg: '#111111', pane: '#1A1A1A', raised: '#262626', sunk: '#0B0B0B', line: '#2A2A2A', line2: '#3D3D3D', text: '#EDEDED', muted: '#A8A8A8', faint: '#6E6E6E', term: '#D6D6D6' },
+  nord: { chrome: '#2A2F3A', bg: '#252A33', pane: '#2E3440', raised: '#3B4252', sunk: '#20242C', line: '#373D49', line2: '#4C566A', text: '#ECEFF4', muted: '#C0C8D6', faint: '#7B8598', term: '#D8DEE9' },
+  forest: { chrome: '#161D19', bg: '#121815', pane: '#19211C', raised: '#243029', sunk: '#0D120F', line: '#26312A', line2: '#37473D', text: '#E8F0EA', muted: '#A6B8AC', faint: '#6B7F72', term: '#D3E0D7' },
+  mocha: { chrome: '#181825', bg: '#11111B', pane: '#1E1E2E', raised: '#313244', sunk: '#0B0B12', line: '#2A2B3C', line2: '#45475A', text: '#CDD6F4', muted: '#A6ADC8', faint: '#6C7086', term: '#BAC2DE' },
+} satisfies Record<string, Surfaces>
+export type LightTheme = keyof typeof LIGHT_THEMES
+export type DarkTheme = keyof typeof DARK_THEMES
+
 export interface Account {
   id: string
   provider: Provider

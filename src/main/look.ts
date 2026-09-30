@@ -1,4 +1,4 @@
-import type { Sound } from '../shared/types'
+import type { DarkTheme, LightTheme, Sound } from '../shared/types'
 import { readFile, readdir, mkdir, copyFile, writeFile, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join, dirname, resolve, relative, isAbsolute, basename } from 'node:path'
@@ -244,8 +244,8 @@ export interface Prefs {
   name?: string
   onboard?: 'name' | 'notify' | 'look' | 'import' | 'done'
   theme?: 'system' | 'light' | 'dark'
-  darkTheme?: 'indigo' | 'graphite' // which palette dark uses; unset = indigo
-  lightTheme?: 'cream' | 'stone' // which palette light uses; unset = cream
+  darkTheme?: DarkTheme // which palette dark uses; unset = indigo
+  lightTheme?: LightTheme // which palette light uses; unset = cream
   notify?: boolean // unset = on
   soundDecision?: boolean
   sound?: Sound // unset = Ping

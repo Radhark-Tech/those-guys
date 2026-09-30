@@ -1,25 +1,21 @@
-// The editor's colors, as real VS Code themes, from the same palette as styles/app.css.
+// The editor's colors, as real VS Code themes, from the same palettes as the rest of the app.
+import { DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
 
+// Accents per mode; the surfaces come from the palette table every other part of the app uses.
 const DARK = {
-  bg: '#151626', pane: '#1C1E31', raised: '#272A44', sunk: '#11121F', line: '#2C2F48', line2: '#3E4263',
-  text: '#F1EFFA', muted: '#AEADC8', faint: '#72739A', term: '#D8D6EA',
   claude: '#FF7A45', codex: '#4F86FF', gemini: '#2EE6C8', dev: '#FFC53D', tunnel: '#3DB8FF', db: '#E879F9',
   brand: '#FF3D8B', ok: '#4ADE80', warn: '#FFC53D', err: '#FF5C7A',
 }
-const GRAPHITE = {
-  ...DARK,
-  bg: '#111111', pane: '#1A1A1A', raised: '#262626', sunk: '#0B0B0B', line: '#2A2A2A', line2: '#3D3D3D',
-  text: '#EDEDED', muted: '#A8A8A8', faint: '#6E6E6E', term: '#D6D6D6',
-}
-const LIGHT = {
-  bg: '#E9E8E6', pane: '#F4F3F1', raised: '#E3E2DF', sunk: '#FFFFFF', line: '#DDDBD7', line2: '#C9C7C2',
-  text: '#1D1C1A', muted: '#66645F', faint: '#9A9892', term: '#2D2C29',
+const LIGHT: typeof DARK = {
   claude: '#E4572E', codex: '#3A4FE0', gemini: '#00A08A', dev: '#C28A00', tunnel: '#0A84D6', db: '#C026D3',
   brand: '#E0217A', ok: '#16A34A', warn: '#C27A00', err: '#E11D48',
 }
+const ALL = [
+  ...Object.entries(DARK_THEMES).map(([n, p]) => ({ n, dark: true, c: { ...DARK, ...p } })),
+  ...Object.entries(LIGHT_THEMES).map(([n, p]) => ({ n, dark: false, c: { ...LIGHT, ...p } })),
+]
 
-function theme(name: string, c: typeof DARK) {
-  const dark = c !== LIGHT
+function theme(name: string, c: Surfaces & typeof DARK, dark: boolean) {
   return {
     name,
     type: dark ? 'dark' : 'light',
@@ -120,7 +116,8 @@ function theme(name: string, c: typeof DARK) {
   }
 }
 
-export const themeName = (dark: boolean) => (!dark ? 'those guys light' : document.documentElement.dataset.dark === 'graphite' ? 'those guys graphite' : 'those guys dark')
+const root = document.documentElement.dataset
+export const themeName = (dark: boolean) => `those guys ${dark ? (root.dark ?? 'indigo') : (root.light ?? 'cream')}`
 
 export const THEME_EXTENSION = {
   config: {
@@ -129,16 +126,8 @@ export const THEME_EXTENSION = {
     version: '1.0.0',
     engines: { vscode: '*' },
     contributes: {
-      themes: [
-        { id: 'those guys dark', label: 'those guys dark', uiTheme: 'vs-dark' as const, path: './dark.json' },
-        { id: 'those guys graphite', label: 'those guys graphite', uiTheme: 'vs-dark' as const, path: './graphite.json' },
-        { id: 'those guys light', label: 'those guys light', uiTheme: 'vs' as const, path: './light.json' },
-      ],
+      themes: ALL.map(({ n, dark }) => ({ id: `those guys ${n}`, label: `those guys ${n}`, uiTheme: dark ? ('vs-dark' as const) : ('vs' as const), path: `./${n}.json` })),
     },
   },
-  filesOrContents: new Map<string, string | URL>([
-    ['/dark.json', JSON.stringify(theme('those guys dark', DARK))],
-    ['/graphite.json', JSON.stringify(theme('those guys graphite', GRAPHITE))],
-    ['/light.json', JSON.stringify(theme('those guys light', LIGHT))],
-  ]),
+  filesOrContents: new Map<string, string | URL>(ALL.map(({ n, dark, c }) => [`/${n}.json`, JSON.stringify(theme(`those guys ${n}`, c, dark))])),
 }

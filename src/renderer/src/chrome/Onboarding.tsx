@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import type { Prefs } from '../../../main/look'
 import type { FoundProject } from '../../../main/history'
 import type { Detected } from '../look'
-import { SOUNDS, type Sound } from '../../../shared/types'
+import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type Surfaces, type LightTheme, type DarkTheme } from '../../../shared/types'
 import { AgentMark } from '../panes/AgentMark'
 import { applyDark, applyLight, applyTheme, importHistory } from '../state/actions'
 import { toast } from '../state/store'
@@ -69,40 +69,24 @@ function ThemePick() {
   )
 }
 
-function DarkPick() {
-  const dark = useProfile((s) => s.prefs?.darkTheme) ?? 'indigo'
-  const pick = (d: NonNullable<Prefs['darkTheme']>) => {
-    applyDark(d)
-    setPref({ darkTheme: d })
-  }
+/** Which palette light or dark uses; the swatch is drawn from the palette itself. */
+export function PalettePick({ mode }: { mode: 'light' | 'dark' }) {
+  const list: Record<string, Surfaces> = mode === 'dark' ? DARK_THEMES : LIGHT_THEMES
+  const cur = useProfile((s) => (mode === 'dark' ? s.prefs?.darkTheme : s.prefs?.lightTheme)) ?? Object.keys(list)[0]
   return (
-    <div className="themes" role="radiogroup" aria-label="Dark theme">
-      {(['indigo', 'graphite'] as const).map((d) => (
-        <button key={d} role="radio" aria-checked={dark === d} className={`themeopt ${d}`} onClick={() => pick(d)}>
-          <i><b /><b /><b /></i>
-          {d[0].toUpperCase() + d.slice(1)}
+    <div className="themes" role="radiogroup" aria-label={`${mode === 'dark' ? 'Dark' : 'Light'} theme`}>
+      {Object.entries(list).map(([n, p]) => (
+        <button key={n} role="radio" aria-checked={cur === n} className="themeopt" onClick={() => pickPalette(mode, n)}>
+          <i style={{ background: p.bg }}><b style={{ background: p.chrome }} /><b style={{ background: p.raised }} /><b style={{ background: p.raised }} /></i>
+          {n[0].toUpperCase() + n.slice(1)}
         </button>
       ))}
     </div>
   )
 }
-
-function LightPick() {
-  const light = useProfile((s) => s.prefs?.lightTheme) ?? 'cream'
-  const pick = (l: NonNullable<Prefs['lightTheme']>) => {
-    applyLight(l)
-    setPref({ lightTheme: l })
-  }
-  return (
-    <div className="themes" role="radiogroup" aria-label="Light theme">
-      {(['cream', 'stone'] as const).map((l) => (
-        <button key={l} role="radio" aria-checked={light === l} className={`themeopt ${l}`} onClick={() => pick(l)}>
-          <i><b /><b /><b /></i>
-          {l[0].toUpperCase() + l.slice(1)}
-        </button>
-      ))}
-    </div>
-  )
+export function pickPalette(mode: 'light' | 'dark', name: string) {
+  if (mode === 'dark') { applyDark(name as DarkTheme); setPref({ darkTheme: name as DarkTheme }) }
+  else { applyLight(name as LightTheme); setPref({ lightTheme: name as LightTheme }) }
 }
 
 /** "those guys" with the wordmark's colored letters, for use inside text. */
@@ -287,12 +271,12 @@ export function Profile() {
         <section className="card">
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg></span>Dark theme</h4>
           <p>Used by Dark, and by Match macOS at night.</p>
-          <DarkPick />
+          <PalettePick mode="dark" />
         </section>
         <section className="card">
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></svg></span>Light theme</h4>
           <p>Used by Light, and by Match macOS by day.</p>
-          <LightPick />
+          <PalettePick mode="light" />
         </section>
         <section className="card">
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></svg></span>App</h4>
