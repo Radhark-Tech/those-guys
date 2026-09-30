@@ -3,8 +3,8 @@
 const DARK = {
   bg: '#151626', pane: '#1C1E31', raised: '#272A44', sunk: '#11121F', line: '#2C2F48', line2: '#3E4263',
   text: '#F1EFFA', muted: '#AEADC8', faint: '#72739A', term: '#D8D6EA',
-  claude: '#FF9466', codex: '#8FA2FF', gemini: '#4FE3CF', dev: '#FFD166', tunnel: '#5CC8FF', db: '#FF8AD8',
-  brand: '#FF7EB3', ok: '#86E39A', warn: '#F5C451', err: '#FF6F8A',
+  claude: '#FF7A45', codex: '#7C8CFF', gemini: '#2EE6C8', dev: '#FFC53D', tunnel: '#3DB8FF', db: '#E879F9',
+  brand: '#FF3D8B', ok: '#4ADE80', warn: '#FFC53D', err: '#FF5C7A',
 }
 const GRAPHITE = {
   ...DARK,
@@ -14,8 +14,8 @@ const GRAPHITE = {
 const LIGHT = {
   bg: '#E9E8E6', pane: '#F4F3F1', raised: '#E3E2DF', sunk: '#FFFFFF', line: '#DDDBD7', line2: '#C9C7C2',
   text: '#1D1C1A', muted: '#66645F', faint: '#9A9892', term: '#2D2C29',
-  claude: '#D65F38', codex: '#4B61DE', gemini: '#0C9A8A', dev: '#B98300', tunnel: '#1B82C8', db: '#C43C8E',
-  brand: '#E0537F', ok: '#1C9A4E', warn: '#B87700', err: '#D63A5A',
+  claude: '#E4572E', codex: '#3A4FE0', gemini: '#00A08A', dev: '#C28A00', tunnel: '#0A84D6', db: '#C026D3',
+  brand: '#E0217A', ok: '#16A34A', warn: '#C27A00', err: '#E11D48',
 }
 
 function theme(name: string, c: typeof DARK) {

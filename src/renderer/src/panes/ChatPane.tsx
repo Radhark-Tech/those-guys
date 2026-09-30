@@ -48,10 +48,33 @@ function ModeSwitch({ stage, onPick }: { stage: Stage; onPick: (s: Stage) => voi
   )
 }
 
-/** `code` spans inside agent text, nothing fancier: the transcript is a terminal. */
+// Chat links act like a terminal's: plain clicks select text, ⌘-click opens in the browser (via main's
+// window-open handler). Holding ⌘ turns on the pointer cursor over them.
+const cmdHeld = (on: boolean) => document.documentElement.classList.toggle('cmd-held', on)
+addEventListener('keydown', (e) => cmdHeld(e.metaKey))
+addEventListener('keyup', (e) => cmdHeld(e.metaKey))
+addEventListener('blur', () => cmdHeld(false))
+addEventListener('click', (e) => {
+  const a = (e.target as Element).closest?.('.tui a') as HTMLAnchorElement | null
+  if (!a) return
+  e.preventDefault()
+  if (e.metaKey) window.open(a.href)
+}, true)
+
+/** Bare http(s) URLs become links (trailing punctuation stays text); main opens them in the browser. */
+const URL_RE = /(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]])/g
+const links = (text: string, key = ''): ReactNode[] =>
+  text.split(URL_RE).map((p, i) => (i % 2 ? <a key={key + i} href={p} title="⌘-click to open">{p}</a> : p))
+
+/** `code`, **bold** and [links](url) inside agent text, nothing fancier: the transcript is a terminal. */
 const inline = (text: string): ReactNode[] =>
-  text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g).map((p, i) =>
-    p.startsWith('`') && p.endsWith('`') ? <code key={i}>{p.slice(1, -1)}</code> : p.startsWith('**') && p.endsWith('**') ? <b key={i}>{p.slice(2, -2)}</b> : p)
+  text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g).flatMap((p, i) => {
+    if (p.startsWith('`') && p.endsWith('`')) return <code key={i}>{links(p.slice(1, -1), `${i}-`)}</code>
+    if (p.startsWith('**') && p.endsWith('**')) return <b key={i}>{links(p.slice(2, -2), `${i}-`)}</b>
+    const m = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(p)
+    if (m) return <a key={i} href={m[2]} title={`${m[2]}\n⌘-click to open`}>{m[1]}</a>
+    return links(p, `${i}-`)
+  })
 
 /** A plan's markdown, terminal-style: headings bold, bullets and `code`/**bold** inline. */
 const md = (text: string): ReactNode[] =>
@@ -96,7 +119,7 @@ function Transcript({ chatId, projectId, entries, busy, accountId, onSuggest }: 
     const at = ac ? { ['--ac' as any]: ac } : undefined
     switch (e.t) {
       case 'user':
-        out.push(<div key={k} className="u">{e.images && <Thumbs names={e.images} />}{e.text}</div>)
+        out.push(<div key={k} className="u">{e.images && <Thumbs names={e.images} />}{links(e.text)}</div>)
         break
       case 'turn_start':
         out.push(<div key={k} className="hd" style={{ ['--ac' as any]: `var(${acctColor(e.accountId)})` }}>● {modelLabel({ accountId: e.accountId, model: e.model, effort: '' })} <span>{acctName(e.accountId)}</span></div>)
@@ -147,10 +170,10 @@ function Transcript({ chatId, projectId, entries, busy, accountId, onSuggest }: 
         break
       }
       case 'notice':
-        out.push(<div key={k} className="res">{e.text}</div>)
+        out.push(<div key={k} className="res">{links(e.text)}</div>)
         break
       case 'error':
-        out.push(<div key={k} className="er">✗ {e.text}</div>)
+        out.push(<div key={k} className="er">✗ {links(e.text)}</div>)
         break
       case 'turn_end':
         out.push(<Fragment key={k} />)

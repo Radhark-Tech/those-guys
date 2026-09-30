@@ -52,6 +52,10 @@ function readLimits(home: string, thread: string) {
  * ponytail: approvals are 'never' like `codex exec`, so the sandbox is still the permission boundary;
  * inline approvals = answer item/commandExecution|fileChange/requestApproval with askPermission.
  */
+/** The model list comes from Codex's server-side cache, which can name models newer than the installed CLI. */
+const withHint = (text: string) =>
+  /not supported when using Codex/.test(text) ? `${text}\n\nThis model is newer than your codex CLI. Update it with: npm i -g @openai/codex@latest` : text
+
 export function runCodex(o: RunOptions): Promise<void> {
   const child = spawn('codex', ['app-server'], {
     cwd: o.cwd,
@@ -120,7 +124,7 @@ export function runCodex(o: RunOptions): Promise<void> {
     } else if (method === 'warning' && p?.message && !NOISE.test(p.message)) o.emit({ t: 'notice', text: p.message })
     else if (method === 'turn/completed') {
       const t = p.turn
-      if (t.status === 'failed') o.emit({ t: 'error', text: t.error?.message ?? 'Codex failed' })
+      if (t.status === 'failed') o.emit({ t: 'error', text: withHint(t.error?.message ?? 'Codex failed') })
       else if (t.status === 'completed') o.emit({ t: 'turn_end', ctx: Math.round((lastInput / (window || contextWindowOf(o.account, o.model))) * 100) })
       finish()
     }
@@ -156,7 +160,7 @@ export function runCodex(o: RunOptions): Promise<void> {
 
   return new Promise((resolve) => {
     start().catch((err) => {
-      if (!o.signal.aborted && !over) o.emit({ t: 'error', text: `Codex: ${err.message}` })
+      if (!o.signal.aborted && !over) o.emit({ t: 'error', text: withHint(`Codex: ${err.message}`) })
       finish()
     })
     child.on('error', (err) => {
