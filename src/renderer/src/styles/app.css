@@ -228,6 +228,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tui .bl { color:var(--ac) }
 .tui .res { color:var(--faint); white-space:pre-line }
 .tui .er { color:var(--err) }
+.tui .er .fix { margin:8px 0 2px; font-family:var(--sans); font-size:12.5px }
 .tui .run { all:unset; cursor:pointer; color:var(--text) }
 .tui .run:focus-visible { outline:1px solid var(--ac); outline-offset:2px }
 .tui .runi { padding-left:16px }
@@ -283,8 +284,8 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tui .empty .keys { display:flex; flex-wrap:wrap; justify-content:center; gap:6px 16px; margin-top:14px; font-size:12px }
 .tui .empty .keys kbd { margin-right:4px }
 
-.comp { margin:10px; border:1px solid var(--line2); border-radius:10px; background:var(--sunk); display:flex; flex-direction:column; transition:border-color .28s, box-shadow .15s; flex:none }
-.comp:focus-within { border-color:color-mix(in srgb, var(--ac) 60%, var(--line2)); box-shadow:0 0 0 4px color-mix(in srgb, var(--ac) 14%, transparent) }
+.comp { margin:10px; border:1px solid var(--line2); border-radius:10px; background:var(--sunk); display:flex; flex-direction:column; transition:border-color .28s; flex:none }
+.comp:focus-within { border-color:color-mix(in srgb, var(--ac) 60%, var(--line2)) }
 .comp { position:relative }
 .slash { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:5; display:flex; flex-direction:column; padding:4px; border:1px solid var(--line2); border-radius:7px; background:var(--pane); box-shadow:0 8px 24px rgba(0,0,0,.25); max-height:260px; overflow:auto }
 .slash button { display:flex; gap:8px; align-items:baseline; text-align:left; padding:6px 8px; border:0; border-radius:4px; background:none; color:var(--text); font-size:13px; white-space:nowrap }
@@ -335,9 +336,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .modes button[aria-checked="true"] { color:var(--m); font-weight:600 }
 /* In plan mode the composer speaks plan: a teal border, a tinted fill. */
 .comp[data-stage=plan] { border-color:color-mix(in srgb, var(--plan) 60%, var(--line2)); background:color-mix(in srgb, var(--plan) 6%, var(--sunk)) }
-.comp[data-stage=plan]:focus-within { box-shadow:0 0 0 4px color-mix(in srgb, var(--plan) 16%, transparent) }
 .comp[data-stage=review] { border-color:color-mix(in srgb, var(--dev) 60%, var(--line2)); background:color-mix(in srgb, var(--dev) 6%, var(--sunk)) }
-.comp[data-stage=review]:focus-within { box-shadow:0 0 0 4px color-mix(in srgb, var(--dev) 16%, transparent) }
 .pane { transition:border-color .28s, box-shadow .28s }
 /* No pane ring when a pane is alone on screen (solo or full size), nor around a chat: its composer ring already shows focus. */
 .tiles > .pane.focus, .pane.focus:not(.droptarget):has(.comp) { border-color:var(--line); box-shadow:var(--lift) }
@@ -418,7 +417,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .bseg { color:var(--text) }
 .bseg:hover, .bact:hover:not(:disabled) { background:var(--raised); color:var(--text) }
 .bseg .ah { color:var(--tunnel) } .bseg .dy { color:var(--warn) } .bseg .cl { color:var(--ok) }
-.bact i { font-style:normal; color:var(--c) }
 .bar .right { margin-left:auto; display:flex }
 .bar .right > * { display:flex; align-items:center; gap:8px; padding:0 10px; border-left:1px solid var(--line) }
 .u { display:flex; align-items:center; gap:5px }

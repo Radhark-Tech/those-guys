@@ -155,7 +155,7 @@ function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId
           <div key={k} className="plan">
             <div className="pt">◈ Plan</div>
             <div className="pb">{md(e.plan)}</div>
-            {r ? <div className="res">⎿  {'mode' in r ? <>Approved · <b>{r.mode === 'acceptEdits' ? 'auto-approve edits' : 'ask before edits'}</b>{r.model && <> · implemented by <b>{modelLabel(r.model)}</b> · {acctName(r.model.accountId)}</>}</> : <>Kept planning{r.feedback && <>: <b>{r.feedback}</b></>}</>}</div>
+            {r ? <div className="res">⎿  {'feedback' in r ? <>Kept planning{r.feedback && <>: <b>{r.feedback}</b></>}</> : <>Approved{r.model && <> · implemented by <b>{modelLabel(r.model)}</b> · {acctName(r.model.accountId)}</>}</>}</div>
                : <PlanChoice reqId={e.reqId} chatId={chatId} />}
           </div>
         )
@@ -299,7 +299,7 @@ function Questions({ reqId, questions }: { reqId: string; questions: Question[] 
   )
 }
 
-/** Implement (auto-approve or ask) or keep planning with feedback; the choice moves the chat to Build. */
+/** Implement (in the chat's Build mode) or keep planning with feedback. */
 function PlanChoice({ reqId, chatId }: { reqId: string; chatId: string }) {
   const [feedback, setFeedback] = useState('')
   const box = useRef<HTMLDivElement>(null)
@@ -314,24 +314,22 @@ function PlanChoice({ reqId, chatId }: { reqId: string; chatId: string }) {
     ...models.filter((m) => !(a.id === cur?.accountId && m.id === cur?.model)).map((m) => ({
       icon: acctIcon(a.id),
       label: m.label,
-      onClick: () => reply({ mode: 'acceptEdits', model: { accountId: a.id, model: m.id, effort: cur && m.efforts.includes(cur.effort) ? cur.effort : m.efforts.includes('high') ? 'high' : m.efforts.at(-1) ?? 'medium' } }),
+      onClick: () => reply({ implement: true, model: { accountId: a.id, model: m.id, effort: cur && m.efforts.includes(cur.effort) ? cur.effort : m.efforts.includes('high') ? 'high' : m.efforts.at(-1) ?? 'medium' } }),
     })),
   ]))
   return (
     <div className="box ask" ref={box} onKeyDown={(e) => {
       arrows(e)
       if ((e.target as HTMLElement).tagName !== 'BUTTON') return
-      if (e.key === '1') reply({ mode: 'acceptEdits' })
-      if (e.key === '2') reply({ mode: 'default' })
-      if (e.key === '3') handOff(e.target as Element)
-      if (e.key === '4') box.current?.querySelector<HTMLElement>('.other')?.focus()
+      if (e.key === '1') reply({ implement: true })
+      if (e.key === '2') handOff(e.target as Element)
+      if (e.key === '3') box.current?.querySelector<HTMLElement>('.other')?.focus()
     }}>
       <div className="q">Ready to implement?</div>
-      <button className="opt" onClick={() => reply({ mode: 'acceptEdits' })}>1. Yes, and auto-approve edits</button>
-      <button className="opt" onClick={() => reply({ mode: 'default' })}>2. Yes, and ask before edits</button>
-      <button className="opt" onClick={(e) => handOff(e.currentTarget)}>3. Yes, implement with… <span style={{ color: 'var(--faint)' }}>(pick a model on any account)</span></button>
+      <button className="opt" onClick={() => reply({ implement: true })}>1. Yes, implement</button>
+      <button className="opt" onClick={(e) => handOff(e.currentTarget)}>2. Yes, implement with… <span style={{ color: 'var(--faint)' }}>(pick a model on any account)</span></button>
       <label className="orow">
-        <input className="opt other" placeholder="4. No, keep planning. Tell Claude what to change…" value={feedback} aria-label="What to change in the plan"
+        <input className="opt other" placeholder="3. No, keep planning. Tell Claude what to change…" value={feedback} aria-label="What to change in the plan"
           onChange={(e) => setFeedback(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && reply({ feedback: feedback.trim() })} />
       </label>
       <div className="hint">↑↓ to move · enter to choose</div>
@@ -440,7 +438,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const lq = q?.toLowerCase() ?? ''
   const menu = q == null ? [] : cmds.filter((c) => c.name.toLowerCase().includes(lq)).sort((x, y) => Number(y.name.toLowerCase().startsWith(lq)) - Number(x.name.toLowerCase().startsWith(lq)))
   const stage: Stage = meta.mode === 'plan' || meta.mode === 'review' ? meta.mode : 'build'
-  const setStage = (s: Stage) => s !== stage && call('chats:mode', chatId, s === 'build' ? meta.work ?? 'default' : s)
+  const setStage = (s: Stage) => s !== stage && call('chats:mode', chatId, s === 'build' ? meta.work ?? 'auto' : s)
   const sel = Math.min(pick, menu.length - 1)
   const choose = (c: SlashCommand, run: boolean) => {
     if (run && !c.argumentHint) submit(`/${c.name}`)
@@ -541,7 +539,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
             }
           }} />
         <div className="crow">
-          <button className="agent" onClick={(e) => popAt(e.currentTarget, <ModelPicker value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'default')} onWork={(m) => call('chats:work', chatId, m)} />)}>
+          <button className="agent" onClick={(e) => popAt(e.currentTarget, <ModelPicker value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'auto')} onWork={(m) => call('chats:work', chatId, m)} />)}>
             <span className="ag" style={{ ['--c' as any]: `var(${color})` }}>{acctIcon(meta.model.accountId)}</span>
             <span className="agt"><b>{acctName(meta.model.accountId)}</b><small>{modelLabel(meta.model)} · {meta.model.effort}</small></span>
             <span style={{ color: 'var(--faint)' }}>⌄</span>

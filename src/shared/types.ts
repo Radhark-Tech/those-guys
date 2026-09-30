@@ -71,7 +71,7 @@ export type AgentEvent =
 export type PermissionDecision = 'allow' | 'always' | 'deny'
 
 /** The answer to Claude's ExitPlanMode: implement in one of the Work modes (optionally on another model/account), or keep planning with feedback. */
-export type PlanReply = { mode: 'acceptEdits' | 'default'; model?: ModelChoice } | { feedback: string }
+export type PlanReply = { implement: true; model?: ModelChoice } | { feedback: string }
 
 /** Claude's AskUserQuestion; answers go back keyed by question text, multi-select joined with ", ". */
 export interface Question {

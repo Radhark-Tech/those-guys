@@ -377,8 +377,6 @@ export function StatusBar() {
     if (!chatId) return toast('Open a chat first. The agent in the focused chat does the commit.')
     send(chatId, kind === 'commit' ? 'Commit my changes. Write a clear commit message from the diff. Do not push.' : 'Push this branch to origin. Set the upstream if needed. Never force-push.')
   }
-  const c = chat ? acctColor(chat.meta.model.accountId) : '--faint'
-  const ic = chat ? acctIcon(chat.meta.model.accountId) : '·'
   return (
     <div className="bar">
       {st ? (
@@ -387,8 +385,8 @@ export function StatusBar() {
             ⎇ <span className="mono">{st.branch}</span> <span style={{ color: 'var(--faint)' }}>⌄</span>{st.ahead > 0 && <span className="ah">↑{st.ahead}</span>}{st.behind > 0 && <span className="ah">↓{st.behind}</span>}
             {st.dirty ? <span className="dy">●{st.dirty}</span> : <span className="cl">✓</span>}
           </button>
-          <button className="bact" style={{ ['--c' as any]: `var(${c})` }} disabled={!st.dirty || chat?.busy} onClick={() => git('commit')} title={chat ? `${modelLabel(chat.meta.model)} writes the message and commits` : ''}><i>{ic}</i> Commit</button>
-          <button className="bact" style={{ ['--c' as any]: `var(${c})` }} disabled={!st.ahead || chat?.busy} onClick={() => git('push')} title={chat ? `${modelLabel(chat.meta.model)} pushes and reports back` : ''}><i>{ic}</i> Push{st.ahead ? ` ↑${st.ahead}` : ''}</button>
+          <button className="bact" disabled={!st.dirty || chat?.busy} onClick={() => git('commit')} title={chat ? `${modelLabel(chat.meta.model)} writes the message and commits` : ''}>Commit</button>
+          <button className="bact" disabled={!st.ahead || chat?.busy} onClick={() => git('push')} title={chat ? `${modelLabel(chat.meta.model)} pushes and reports back` : ''}>Push{st.ahead ? ` ↑${st.ahead}` : ''}</button>
         </>
       ) : <span className="bseg" style={{ color: 'var(--faint)' }}>{pid && st === null ? 'not a git repo' : ''}</span>}
       {pid && <button className="bseg envb" title="Open .env in Code ⌘E" onClick={(e) => openEnv(pid, e.currentTarget)}>⚙ .env</button>}

@@ -1,6 +1,6 @@
 import { query, type SDKMessage, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk'
 import { randomUUID } from 'node:crypto'
-import type { Account, AgentEvent, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit } from '../../shared/types'
+import type { Account, AgentEvent, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit } from '../../shared/types'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { contextWindowOf } from './models'
@@ -21,7 +21,8 @@ export interface RunOptions {
   onRateLimit: (r: RateLimit) => void
   askPermission: (tool: string, summary: string) => Promise<PermissionDecision>
   askQuestions: (questions: Question[]) => Promise<Record<string, string> | null>
-  askPlan: (plan: string) => Promise<PlanReply>
+  /** on approval, the mode the chat builds in afterwards */
+  askPlan: (plan: string) => Promise<{ mode: PermissionMode; model?: ModelChoice } | { feedback: string }>
   /** hands back controls for the running turn: its permission mode (Claude only), and steering */
   onLive?: (live: Live) => void
 }
@@ -121,7 +122,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
           if (o.signal.aborted) return { behavior: 'deny', message: 'The user stopped this turn.', interrupt: true }
           if ('model' in r && r.model) return { behavior: 'deny', message: 'The user approved this plan and handed it to another agent to implement. Do not implement it. Reply with one short line and stop.' }
           if ('feedback' in r) return { behavior: 'deny', message: r.feedback ? `The user wants to keep planning. Their feedback: ${r.feedback}` : 'The user wants to keep planning. Ask what to change.' }
-          return { behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'setMode', mode: r.mode, destination: 'session' }] }
+          return { behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'setMode', mode: sdkMode(r.mode) ?? 'default', destination: 'session' }] }
         }
         const d = await o.askPermission(tool, summarizeTool(tool, input))
         // Stopped with the prompt open: a plain deny lets the model retry, so end the turn instead.

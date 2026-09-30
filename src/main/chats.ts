@@ -324,10 +324,11 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     askPlan: (plan) =>
       ask<PlanReply>((reqId) => ({ t: 'plan', reqId, plan }), (reqId, reply) => ({ t: 'plan_done', reqId, reply }), { feedback: '' }).then((r) => {
         // a handoff to an account that's gone falls back to this agent implementing
-        if ('mode' in r && r.model && !getAccount(r.model.accountId)) r = { mode: r.mode }
-        if ('mode' in r) setMode(id, r.mode) // the chat leaves plan mode with Claude
-        if ('mode' in r && r.model) handoff = r.model // another model implements once this turn ends
-        return r
+        if ('feedback' in r) return r
+        if (r.model && getAccount(r.model.accountId)) handoff = r.model // another model implements once this turn ends
+        const mode = all()[id].work ?? 'auto' // back to the chat's own Build mode
+        setMode(id, mode) // the chat leaves plan mode with Claude
+        return { mode, model: handoff }
       }),
   }
   try {

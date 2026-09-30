@@ -21,7 +21,7 @@ export function toTurns(entries: LogEntry[]): Turn[] {
     } else if (cur && e.t === 'text') cur.lines.push({ text: e.text })
     else if (cur && e.t === 'tool_start') cur.lines.push({ text: `[ran ${e.name}: ${e.summary}]`, tool: true })
     else if (cur && e.t === 'plan') cur.lines.push({ text: `Plan:\n${e.plan}` })
-    else if (cur && e.t === 'plan_done') cur.lines.push({ text: 'mode' in e.reply ? '[the user approved the plan]' : `[the user asked to keep planning${e.reply.feedback ? ': ' + e.reply.feedback : ''}]` })
+    else if (cur && e.t === 'plan_done') cur.lines.push({ text: 'feedback' in e.reply ? `[the user asked to keep planning${e.reply.feedback ? ': ' + e.reply.feedback : ''}]` : '[the user approved the plan]' })
     else if (cur && e.t === 'question_done' && e.answers)
       cur.lines.push(...Object.entries(e.answers).map(([q, a]) => ({ text: `[asked the user "${q}"; they answered: ${a}]` })))
     else if (cur && e.t === 'tool_result' && !e.ok) cur.lines.push({ text: `[failed: ${e.summary}]`, tool: true })

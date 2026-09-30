@@ -18,10 +18,10 @@ describe('ipc argument check', () => {
 describe('nested payloads', () => {
   it('keeps the handoff model on a plan approval and rejects malformed ones', () => {
     const model = { accountId: 'a2', model: 'm', effort: 'high' }
-    expect(PlanReplySchema.parse({ mode: 'acceptEdits', model })).toEqual({ mode: 'acceptEdits', model })
+    expect(PlanReplySchema.parse({ implement: true, model })).toEqual({ implement: true, model })
     expect(PlanReplySchema.parse({ feedback: 'more tests' })).toEqual({ feedback: 'more tests' })
-    expect(PlanReplySchema.safeParse({ mode: 'acceptEdits', model: { accountId: 1 } }).success).toBe(false)
-    expect(PlanReplySchema.safeParse({ mode: 'yolo' }).success).toBe(false)
+    expect(PlanReplySchema.safeParse({ implement: true, model: { accountId: 1 } }).success).toBe(false)
+    expect(PlanReplySchema.safeParse({ mode: 'acceptEdits' }).success).toBe(false)
     expect(PrefsPatchSchema.safeParse({ theme: 'dark' }).success).toBe(true)
     expect(PrefsPatchSchema.safeParse({ theme: 'neon' }).success).toBe(false)
     expect(PrefsPatchSchema.safeParse({ extra: 1 }).success).toBe(false)

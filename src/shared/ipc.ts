@@ -236,7 +236,7 @@ export function badArgs(spec: string, args: unknown[]): string | null {
 
 export const ModelChoiceSchema = z.object({ accountId: z.string(), model: z.string(), effort: z.string() })
 export const PlanReplySchema = z.union([
-  z.object({ mode: z.enum(['acceptEdits', 'default']), model: ModelChoiceSchema.optional() }),
+  z.object({ implement: z.literal(true), model: ModelChoiceSchema.optional() }),
   z.object({ feedback: z.string() }),
 ])
 export const PrefsPatchSchema = z.object({

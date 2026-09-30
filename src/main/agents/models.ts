@@ -4,10 +4,15 @@ import { homedir } from 'node:os'
 import type { Account, ModelInfo } from '../../shared/types'
 
 // ponytail: static list; the SDK can report supported models per account, switch when it matters.
+// Order matters: session import matches ids by prefix, so claude-opus-5-5 must stay before claude-opus-5.
 const CLAUDE: ModelInfo[] = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', description: 'Most capable. Big refactors, hard bugs', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
+  { id: 'claude-opus-5', label: 'Opus 5', description: 'Previous Opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
+  { id: 'claude-opus-4-8', label: 'Opus 4.8', description: 'Older Opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
+  { id: 'claude-opus-4-7', label: 'Opus 4.7', description: 'Older Opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
+  { id: 'claude-opus-4-6', label: 'Opus 4.6', description: 'Older Opus', efforts: ['low', 'medium', 'high', 'max'], contextWindow: 1_000_000 },
   { id: 'claude-fable-5-1', label: 'Fable 5.1', description: 'Strong and fast', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
-  { id: 'claude-sonnet-5', label: 'Sonnet 5', description: 'Everyday edits', efforts: ['low', 'medium', 'high', 'max'], contextWindow: 1_000_000 },
+  { id: 'claude-sonnet-5', label: 'Sonnet 5', description: 'Everyday edits', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
   { id: 'claude-haiku-4-5', label: 'Haiku 4.5', description: 'Quick answers, cheap', efforts: ['low', 'medium', 'high'], contextWindow: 200_000 },
 ]
 
