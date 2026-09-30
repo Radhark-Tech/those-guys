@@ -10,7 +10,7 @@ import { runClaude, type Live, type RunOptions } from './agents/claude'
 import { runCodex } from './agents/codex'
 import { modelsFor } from './agents/models'
 import { tmpdir } from 'node:os'
-import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { getPrefs } from './look'
@@ -388,68 +388,6 @@ export function commands(id: string) {
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
   return account ? commandsFor(account, projectPathOf(meta.projectId)) : []
-}
-
-/** The project's latest agent reply, with the prompt it answered. */
-export function lastExchange(entries: LogEntry[]): { i: number; ask: string; reply: string } | null {
-  const i = entries.findLastIndex((e) => e.t === 'text')
-  if (i < 0) return null
-  const start = entries.findLastIndex((e, j) => j < i && e.t === 'turn_start')
-  const reply = entries.slice(start + 1, i + 1).flatMap((e) => (e.t === 'text' ? [e.text] : [])).join('\n')
-  const ask = entries.findLast((e, j) => j < start && e.t === 'user')
-  return { i, ask: ask?.t === 'user' ? ask.text : '', reply }
-}
-
-/** Pulls a JSON array of up to 3 strings out of an agent's reply. */
-export function parseSuggestions(text: string): string[] {
-  try {
-    const a = JSON.parse(/\[[\s\S]*\]/.exec(text)?.[0] ?? '[]')
-    return Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim()).slice(0, 3) : []
-  } catch {
-    return []
-  }
-}
-
-const suggesting = new Map<string, Promise<string[]>>()
-/**
- * Follow-ups for a new chat: the agent behind the project's latest reply suggests three next prompts.
- * Cached in <repo>/.those-guys/suggestions.json against that reply, so opening tabs doesn't re-ask.
- */
-export function suggestions(projectId: string): Promise<string[]> {
-  if (!suggesting.has(projectId)) suggesting.set(projectId, suggest(projectId).catch(() => []).finally(() => suggesting.delete(projectId)))
-  return suggesting.get(projectId)!
-}
-
-async function suggest(projectId: string): Promise<string[]> {
-  let last: { meta: ChatMeta; ts: number; ask: string; reply: string } | null = null
-  for (const meta of Object.values(all())) {
-    if (meta.projectId !== projectId) continue
-    const log = logOf(meta.id)
-    const x = lastExchange(log)
-    if (x && log[x.i].ts > (last?.ts ?? -1)) last = { meta, ts: log[x.i].ts, ask: x.ask, reply: x.reply }
-  }
-  if (!last) return []
-  const dir = join(projectPathOf(projectId), '.those-guys')
-  const file = join(dir, 'suggestions.json')
-  const key = `${last.meta.id}:${last.ts}`
-  try {
-    const c = JSON.parse(readFileSync(file, 'utf8'))
-    if (c.key === key && Array.isArray(c.questions)) return c.questions
-  } catch {}
-
-  const account = getAccount(last.meta.model.accountId)
-  if (!account) return []
-  let out = ''
-  const no = () => Promise.reject(new Error('not interactive'))
-  const prompt = `You just had this exchange with the user in this repo.\n\nUser: ${last.ask.slice(0, 2000)}\n\nYou: ${last.reply.slice(-4000)}\n\nSuggest exactly 3 short follow-up prompts (under 60 characters each) the user is likely to send you next. Do not use any tools. Reply with only a JSON array of 3 strings.`
-  const o: RunOptions = { account, model: last.meta.model.model, effort: 'low', mode: 'review', cwd: projectPathOf(projectId), prompt, signal: new AbortController().signal, emit: (e) => { if (e.t === 'text') out += e.text }, onSession: () => {}, onRateLimit: saveLimit, askPermission: async () => 'deny', askQuestions: no, askPlan: no }
-  await (account.provider === 'claude' ? runClaude(o) : runCodex(o))
-  const questions = parseSuggestions(out)
-  if (!questions.length) return []
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, '.gitignore'), '*\n') // app state, never committed
-  writeFileSync(file, JSON.stringify({ key, questions }, null, 2))
-  return questions
 }
 
 // Set by index.ts so chats can resolve a project's folder without importing the project store.

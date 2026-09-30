@@ -249,7 +249,6 @@ function registerIpc() {
   handle('chats:steer', (_e, id, text, images) => chats.steer(id, text, images))
   handle('chats:compact', (_e, id) => chats.compactSafe(id))
   handle('chats:commands', (_e, id) => chats.commands(id))
-  handle('chats:suggest', (_e, projectId) => chats.suggestions(projectId))
   handle('chats:permission', (_e, reqId, decision) => chats.answerPermission(reqId, decision))
   handle('chats:answer', (_e, reqId, answers) => chats.answerAsk(reqId, answers ?? null))
   handle('chats:plan', (_e, reqId, reply) => chats.answerAsk(reqId, PlanReplySchema.parse(reply)))

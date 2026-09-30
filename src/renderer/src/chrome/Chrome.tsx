@@ -13,7 +13,6 @@ let dragPid: string | null = null
 export function ProjectTabs() {
   const projects = useApp((s) => s.projects)
   const active = useApp((s) => s.active)
-  const git = useApp((s) => s.git)
   const [dark, setDark] = useState(() => document.documentElement.dataset.theme)
   const strip = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState(false)
@@ -70,7 +69,6 @@ export function ProjectTabs() {
                 onBlur={(e) => rename(p.id, e.currentTarget.value)}
                 onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setEditing(null) }} />
             ) : <b>{p.name}</b>}
-            {git[p.id]?.branch && <small>⎇ {git[p.id]!.branch}</small>}
             <span className="x" role="button" aria-label={`Close ${p.name}`} onClick={(e) => { e.stopPropagation(); confirmDlg({ title: `Close ${p.name}?`, body: 'Its shells are killed. Chats and layout are kept for when you open it again.', yes: 'Close project', onYes: () => closeProject(p.id) }) }}>×</span>
           </button>
         ))}
@@ -182,7 +180,8 @@ export function SessionList({ pid }: { pid: string }) {
       return true
     }
   })
-  const rows = w.sessions.filter((x) => x.id === w.cur || !isDraft(w, x)).map((x) => {
+  // a new session stays out of the list until its first message
+  const rows = w.sessions.filter((x) => !isDraft(w, x)).map((x) => {
     const cs = x.panes.map((sid) => chats[w.panes[sid]?.chatId ?? ''])
       .filter(Boolean)
     const all = cs.flatMap((c) => c.entries)
@@ -192,7 +191,7 @@ export function SessionList({ pid }: { pid: string }) {
       x,
       color: cs[0] ? acctColor(cs[0].meta.model.accountId) : '--new',
       shells: x.panes.filter((sid) => w.panes[sid]?.kind === 'shell').length,
-      preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : isDraft(w, x) ? 'Empty · closes if you leave it unused' : '',
+      preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '',
       needs: all.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId)),
       working: cs.some((c) => c.busy),
       unread: x.id !== w.cur && (all.at(-1)?.ts ?? 0) > (x.seen ?? 0),
@@ -270,8 +269,12 @@ export function Toolbar({ pid }: { pid: string }) {
         </small>
       </div>
       <span className="grow" />
-      <button className="ib addp" title="New pane ⌘T" aria-label="New pane" onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>+</button>
-      <button className="ib donebtn" title="Done: finish this session and stop its shells" aria-label="Done" onClick={() => askDone(pid)} disabled={!s || s.done}>✓</button>
+      <button className="ib addp" style={{ ['--c' as any]: 'var(--tunnel)' }} title="Split: add a chat or shell pane ⌘T" aria-label="New pane" onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
+        <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M11 4v16M16 9.5v5M13.5 12h5" /></svg>
+      </button>
+      <button className="ib" style={{ ['--c' as any]: 'var(--ok)' }} title="Done: finish this session and stop its shells" aria-label="Done" onClick={() => askDone(pid)} disabled={!s || s.done}>
+        <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+      </button>
     </div>
   )
 }

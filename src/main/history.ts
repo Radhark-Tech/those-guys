@@ -163,7 +163,8 @@ async function codexNames(a: Account): Promise<Map<string, string>> {
 /** Files, by mtime, that offered nothing to import: unchanged since, they still don't (the seen set only grows). */
 const skipped = new Map<string, number>()
 
-// The app's own one-off runs (follow-up suggestions) leave CLI sessions behind; they aren't the user's.
+// Sessions left behind by the app's old follow-up-suggestion runs; they aren't the user's.
+// ponytail: that feature is gone, drop this once those sessions age out of the 30-day window.
 const ours = (title: string) => title.startsWith('You just had this exchange with the user')
 const scratch = (p: string) => [tmpdir(), '/tmp', '/private/tmp', '/private/var/folders'].some((t) => p === t || p.startsWith(t.replace(/\/$/, '') + '/'))
 

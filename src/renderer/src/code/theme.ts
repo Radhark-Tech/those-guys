@@ -3,7 +3,7 @@
 const DARK = {
   bg: '#151626', pane: '#1C1E31', raised: '#272A44', sunk: '#11121F', line: '#2C2F48', line2: '#3E4263',
   text: '#F1EFFA', muted: '#AEADC8', faint: '#72739A', term: '#D8D6EA',
-  claude: '#FF7A45', codex: '#7C8CFF', gemini: '#2EE6C8', dev: '#FFC53D', tunnel: '#3DB8FF', db: '#E879F9',
+  claude: '#FF7A45', codex: '#4F86FF', gemini: '#2EE6C8', dev: '#FFC53D', tunnel: '#3DB8FF', db: '#E879F9',
   brand: '#FF3D8B', ok: '#4ADE80', warn: '#FFC53D', err: '#FF5C7A',
 }
 const GRAPHITE = {

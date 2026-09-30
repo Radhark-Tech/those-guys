@@ -87,7 +87,6 @@ export interface Calls {
   'chats:compact': (id: string) => void
   'chats:commands': (id: string) => SlashCommand[]
   /** Three follow-up prompts from the agent behind the project's latest reply; [] when there's none yet. */
-  'chats:suggest': (projectId: string) => string[]
   'chats:permission': (reqId: string, decision: PermissionDecision) => void
   'chats:answer': (reqId: string, answers?: Record<string, string>) => void
   'chats:plan': (reqId: string, reply: PlanReply) => void
@@ -188,7 +187,6 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:steer': 's s s[]?',
   'chats:compact': 's',
   'chats:commands': 's',
-  'chats:suggest': 's',
   'chats:permission': 's allow|always|deny',
   'chats:answer': 's o?',
   'chats:plan': 's o',

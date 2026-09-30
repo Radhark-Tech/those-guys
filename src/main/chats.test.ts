@@ -8,7 +8,7 @@ vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 const runClaude = vi.hoisted(() => vi.fn(async (o: any) => o.emit({ t: 'turn_end' })))
 vi.mock('./agents/claude', () => ({ runClaude }))
 vi.mock('./agents/codex', () => ({ runCodex: vi.fn() }))
-import { answerPermission, attach, createChat, interrupt, lastExchange, parseSuggestions, sendMessage, setProjectResolver, workingCount } from './chats'
+import { answerPermission, attach, createChat, interrupt, sendMessage, setProjectResolver, workingCount } from './chats'
 
 describe('chat setup failure', () => {
   it('reports the error, never stays busy, and accepts a retry', async () => {
@@ -72,21 +72,5 @@ describe('chat finalization failures', () => {
     await p
     expect(got).toBe('allow')
     expect(lastBusy(wc)).toBe(false)
-  })
-})
-
-describe('follow-up suggestions', () => {
-  it('takes the whole last reply and the prompt it answered', () => {
-    const x = lastExchange([
-      { t: 'user', text: 'old', ts: 1 }, { t: 'turn_start', accountId: 'a', model: 'm', ts: 2 }, { t: 'text', text: 'old reply', ts: 3 },
-      { t: 'user', text: 'fix it', ts: 4 }, { t: 'turn_start', accountId: 'a', model: 'm', ts: 5 },
-      { t: 'text', text: 'looking', ts: 6 }, { t: 'text', text: 'fixed', ts: 7 }, { t: 'turn_end', ts: 8 },
-    ] as any)
-    expect(x).toEqual({ i: 6, ask: 'fix it', reply: 'looking\nfixed' })
-    expect(lastExchange([{ t: 'user', text: 'hi', ts: 1 }] as any)).toBeNull()
-  })
-  it('pulls at most 3 strings out of a chatty reply', () => {
-    expect(parseSuggestions('Sure:\n```json\n["a", " b ", 3, "", "c", "d"]\n```')).toEqual(['a', 'b', 'c'])
-    expect(parseSuggestions('no json here')).toEqual([])
   })
 })

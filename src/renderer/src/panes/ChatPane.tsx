@@ -6,10 +6,10 @@ import { popAt, menuAt } from '../ui'
 import { ModelPicker } from './ModelPicker'
 import { AgentPet } from './AgentMark'
 import { EDITS, toolDigest } from './digest'
-import type { LogEntry, PlanReply, Question, SlashCommand } from '../../../shared/types'
+import type { LogEntry, ModelChoice, PlanReply, Question, SlashCommand } from '../../../shared/types'
 import type { PastPrompt } from '../../../main/history'
 
-const FALLBACK = ['Review my uncommitted changes before I push', 'Explain how this repo is organized', 'Find and fix the failing tests']
+const hello = (h = new Date().getHours()) => (h < 5 ? 'Up late?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening')
 
 type Stage = 'build' | 'plan' | 'review'
 const STAGES: [Stage, string, string][] = [
@@ -83,17 +83,9 @@ const md = (text: string): ReactNode[] =>
     return <div key={i} className={h ? `h h${h[1].length}` : undefined}>{h ? inline(h[2]) : l.trim() ? inline(l) : '\u00a0'}</div>
   })
 
-function Transcript({ chatId, projectId, entries, busy, accountId, onSuggest }: { chatId: string; projectId: string; entries: LogEntry[]; busy: boolean; accountId: string; onSuggest: (s: string) => void }) {
+function Transcript({ chatId, entries, busy, model }: { chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice }) {
   const ref = useRef<HTMLDivElement>(null)
   const first = entries.findIndex((e) => e.t !== 'switch') // model switches alone don't count as a conversation
-  // follow-ups to the project's latest reply; null while the agent is still thinking of them
-  const [sugs, setSugs] = useState<string[] | null>(null)
-  useEffect(() => {
-    if (first >= 0) return
-    let live = true
-    call('chats:suggest', projectId).then((q) => live && setSugs(q.length ? q : FALLBACK), () => live && setSugs(FALLBACK))
-    return () => { live = false }
-  }, [projectId, first < 0])
   const stick = useRef(true)
   useLayoutEffect(() => {
     if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight
@@ -185,8 +177,10 @@ function Transcript({ chatId, projectId, entries, busy, accountId, onSuggest }: 
     <div className="tui" ref={ref} onScroll={(ev) => { const t = ev.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40 }}>
       {first < 0 && (
         <div className="empty">
-          <span className="pet" style={{ color: `var(${acctColor(accountId)})` }}><AgentPet provider={acct(accountId)?.account.provider} /></span>
-          {sugs?.map((s) => <button key={s} className="sug" onClick={() => onSuggest(s)}>{s}</button>)}
+          <span className="pet" style={{ color: `var(${acctColor(model.accountId)})` }}><AgentPet provider={acct(model.accountId)?.account.provider} /></span>
+          <b>{hello()}</b>
+          <span>{modelLabel(model)} is here and ready when you are.</span>
+          <span className="keys"><span><kbd>/</kbd> commands</span><span><kbd>↑</kbd> past prompts</span><span><kbd>⇧Tab</kbd> plan or review</span></span>
         </div>
       )}
       {out}
@@ -378,6 +372,9 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const path = useApp((s) => s.projects.find((p) => p.id === s.chats[chatId]?.meta.projectId)?.path)
   // ↑/↓ walk this folder's past prompts; typing ends the walk. ctrl+r searches every prompt.
   const walk = useRef<Promise<{ list: string[]; i: number; draft: string }> | null>(null)
+  // The draft as it was before the latest run of deletes; once it's erased it becomes ↑'s first stop.
+  const peak = useRef('')
+  const lost = useRef('')
   const [search, setSearch] = useState<{ q: string; i: number; list: string[] } | null>(null)
   // Each agent has its own commands; refetch when the chat moves to another account.
   const [cmds, setCmds] = useState<SlashCommand[]>([])
@@ -405,6 +402,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
     if (!t.trim()) return
     remember(t, path)
     walk.current = null
+    peak.current = lost.current = ''
     if (busy && !/^\/new\s*$/.test(t.trim())) steer(chatId, t, imgs)
     else send(chatId, t, imgs)
     setText('')
@@ -413,6 +411,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const queue = () => {
     remember(text, path)
     walk.current = null
+    peak.current = lost.current = ''
     enqueue(chatId, text, imgs)
     setText('')
     setImgs([])
@@ -431,7 +430,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   }
   const recall = async (dir: 1 | -1) => {
     const draft = text
-    const h = await (walk.current ??= pastPrompts(path).then((list) => ({ list, i: -1, draft })))
+    const h = await (walk.current ??= pastPrompts(path).then((list) => ({ list: [...new Set([lost.current, ...list].filter(Boolean))], i: -1, draft })))
     const i = h.i + dir
     if (i < -1 || i >= h.list.length) return
     h.i = i
@@ -451,7 +450,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
 
   return (
     <>
-      <Transcript chatId={chatId} projectId={meta.projectId} entries={entries} busy={busy} accountId={meta.model.accountId} onSuggest={(s) => submit(s)} />
+      <Transcript chatId={chatId} entries={entries} busy={busy} model={meta.model} />
       <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})` }}>
         {search && (
           <div className="slash hist" role="listbox" aria-label="Past prompts">
@@ -492,7 +491,13 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
           <div className="cph" aria-hidden>{PROMPT[stage]}</div>
         )}
         <textarea ref={ta} rows={2} value={text} aria-label={PROMPT[stage]}
-          onChange={(e) => { setText(e.target.value); setPick(0) }}
+          onChange={(e) => {
+            const v = e.target.value
+            if (v.length >= text.length) peak.current = v
+            if (!v.trim() && peak.current.trim()) { lost.current = peak.current; peak.current = ''; walk.current = null }
+            setText(v)
+            setPick(0)
+          }}
           onPaste={(e) => {
             const files = [...e.clipboardData.files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type))
             if (!files.length) return
