@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useApp, get, acct, acctColor, acctIcon, acctName, modelLabel, rememberModel } from '../state/store'
-import { enqueue, send, setChatModel, steer, unqueue } from '../state/actions'
+import { addPane, enqueue, send, setChatModel, steer, unqueue } from '../state/actions'
 import { call } from '../api'
 import { popAt, menuAt } from '../ui'
 import { ModelPicker } from './ModelPicker'
@@ -83,7 +83,7 @@ const md = (text: string): ReactNode[] =>
     return <div key={i} className={h ? `h h${h[1].length}` : undefined}>{h ? inline(h[2]) : l.trim() ? inline(l) : '\u00a0'}</div>
   })
 
-function Transcript({ chatId, entries, busy, model }: { chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice }) {
+function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice }) {
   const ref = useRef<HTMLDivElement>(null)
   const first = entries.findIndex((e) => e.t !== 'switch') // model switches alone don't count as a conversation
   const stick = useRef(true)
@@ -164,9 +164,17 @@ function Transcript({ chatId, entries, busy, model }: { chatId: string; entries:
       case 'notice':
         out.push(<div key={k} className="res">{links(e.text)}</div>)
         break
-      case 'error':
-        out.push(<div key={k} className="er">✗ {links(e.text)}</div>)
+      case 'error': {
+        // main appends "Update it with: <cmd>" when the CLI is too old; one click runs it in a shell pane
+        const fix = /Update it with: (.+)$/m.exec(e.text)?.[1]
+        out.push(
+          <div key={k} className="er">
+            ✗ {links(e.text)}
+            {fix && <div><button className="btn go fix" onClick={() => addPane(pid, 'shell', { cmd: fix, name: 'Update CLI' })}>Update now</button> <span className="res">runs it in a shell pane, then send again</span></div>}
+          </div>
+        )
         break
+      }
       case 'turn_end':
         out.push(<Fragment key={k} />)
         break
@@ -361,10 +369,21 @@ export function Thumbs({ names, onRemove }: { names: string[]; onRemove?: (name:
   )
 }
 
+// Unsent drafts outlive the pane, so hopping to Code (which unmounts sessions) and back keeps them.
+const drafts = new Map<string, { text: string; imgs: string[] }>()
+
 export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string; focused: boolean }) {
   const chat = useApp((s) => s.chats[chatId])
-  const [text, setText] = useState('')
-  const [imgs, setImgs] = useState<string[]>([])
+  const [text, setText] = useState(() => drafts.get(chatId)?.text ?? '')
+  const [imgs, setImgs] = useState<string[]>(() => drafts.get(chatId)?.imgs ?? [])
+  const draft = useRef({ text, imgs })
+  draft.current = { text, imgs }
+  useEffect(() => {
+    const d = drafts.get(chatId)
+    setText(d?.text ?? '')
+    setImgs(d?.imgs ?? [])
+    return () => { drafts.set(chatId, draft.current) }
+  }, [chatId])
   const ta = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     if (focused) ta.current?.focus()
@@ -450,7 +469,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
 
   return (
     <>
-      <Transcript chatId={chatId} entries={entries} busy={busy} model={meta.model} />
+      <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} />
       <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})` }}>
         {search && (
           <div className="slash hist" role="listbox" aria-label="Past prompts">

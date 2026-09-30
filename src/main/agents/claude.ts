@@ -105,7 +105,8 @@ export async function runClaude(o: RunOptions): Promise<void> {
       settingSources: ['user', 'project', 'local'],
       // The user's own settings may register this app's MCP server; an agent inside the app must not drive the app.
       disallowedTools: ['mcp__those-guys', ...(o.mode === 'review' ? ['Edit', 'Write', 'NotebookEdit'] : [])],
-      env: { ...(process.env as Record<string, string>), ...(o.account.configDir ? { CLAUDE_CONFIG_DIR: o.account.configDir } : {}) },
+      // session state events: 'idle' tells us the CLI has nothing left to run, so the input can close
+      env: { ...(process.env as Record<string, string>), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', ...(o.account.configDir ? { CLAUDE_CONFIG_DIR: o.account.configDir } : {}) },
       canUseTool: async (tool, input, { suggestions }): Promise<PermissionResult> => {
         // Claude asking the user something: the answers ride back in the tool's input.
         if (tool === 'AskUserQuestion') {
@@ -147,9 +148,15 @@ export async function runClaude(o: RunOptions): Promise<void> {
   })
 
   let lastInput = 0
+  /** background agents and commands still running; when one finishes, Claude takes another turn */
+  let bgTasks = 0
   for await (const m of q as AsyncIterable<SDKMessage>) {
     if (o.signal.aborted) break // whatever the CLI says while it shuts down (abort errors, retries) is not part of the chat
     if (m.type === 'system' && (m as any).subtype === 'init') o.onSession(m.session_id)
+    else if (m.type === 'system' && m.subtype === 'background_tasks_changed') bgTasks = m.tasks.filter((t) => !t.ambient).length
+    // Close only once nothing is left: permission prompts, questions and plans answer over this input, so the
+    // turn that follows a background task needs it open (and closing it makes the CLI kill running tasks).
+    else if (m.type === 'system' && m.subtype === 'session_state_changed' && m.state === 'idle' && !pending.size && !bgTasks) input.close()
     else if (m.type === 'assistant') {
       if (m.parent_tool_use_id) continue // subagent chatter stays inside its Task line
       const u = (m.message as any).usage
@@ -175,7 +182,6 @@ export async function runClaude(o: RunOptions): Promise<void> {
       for (const u of m.user_message_uuids ?? [...pending]) pending.delete(u)
       if (m.subtype !== 'success') o.emit({ t: 'error', text: `Claude stopped: ${m.subtype.replace(/_/g, ' ')}` })
       if (pending.size) continue
-      input.close()
       const ctx = lastInput ? Math.round((lastInput / contextWindowOf(o.account, o.model)) * 100) : undefined
       o.emit({ t: 'turn_end', ctx, costUsd: m.total_cost_usd })
     }
