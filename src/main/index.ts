@@ -18,6 +18,7 @@ import * as mcp from './mcp'
 import * as history from './history'
 import * as workflows from './workflows'
 import * as meetings from './meetings'
+import * as slack from './slack'
 import { modelsFor } from './agents/models'
 import { checkForUpdate } from './update'
 import { startLog, log, brief, logFile } from './log'
@@ -111,9 +112,9 @@ const handle = <K extends CallName>(name: K, fn: (e: Electron.IpcMainInvokeEvent
     }
   })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['workflows:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'fs:list', 'lsp:send', 'limits:get', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['workflows:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'meetings:mics', 'slack:status', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'fs:list', 'lsp:send', 'limits:get', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
-const PRIVATE = new Set<CallName>(['chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'workflows:build'])
+const PRIVATE = new Set<CallName>(['slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'workflows:build'])
 
 // Imports run one at a time, so two at once can't bring in the same session twice.
 let queue: Promise<unknown> = Promise.resolve()
@@ -318,7 +319,15 @@ function registerIpc() {
   handle('meetings:list', () => meetings.listMeetings())
   handle('meetings:get', (_e, id) => meetings.getMeeting(id))
   handle('meetings:current', () => meetings.current())
-  handle('meetings:start', (_e, title, lang) => meetings.startMeeting(title, lang))
+  handle('meetings:start', (_e, title, lang, mic, label) => meetings.startMeeting(title, lang, mic, label))
+  handle('meetings:label', (_e, id, label) => meetings.setLabel(id, label))
+  handle('meetings:slack', (_e, id, channel, name) => meetings.toSlack(id, channel, name))
+  handle('slack:status', () => slack.slackStatus())
+  handle('slack:connect', (_e, token) => slack.connectSlack(token))
+  handle('slack:disconnect', () => slack.disconnectSlack())
+  handle('slack:channels', () => slack.slackChannels())
+  handle('slack:manifest', () => JSON.stringify(slack.MANIFEST, null, 2))
+  handle('meetings:mics', () => meetings.listMics())
   handle('meetings:stop', () => meetings.stopMeeting())
   handle('meetings:chat', (_e, id, model, kind) => meetings.meetingChat(id, ModelChoiceSchema.parse(model), kind))
   handle('meetings:summarize', (_e, id, model) => meetings.summarize(id, ModelChoiceSchema.parse(model)))
@@ -330,7 +339,7 @@ function registerIpc() {
   handle('code:dirty', (_e, paths) => void (dirtyPaths = paths))
 }
 
-const mcpDeps = { projects: () => projects, openPath, window: () => BrowserWindow.getAllWindows()[0]?.webContents }
+const mcpDeps = { projects: () => projects, openPath, window: () => chats.appWindow()?.webContents }
 function setAgentControl(on: boolean) {
   look.setPrefs({ mcp: on })
   if (on) mcp.startMcp(mcpDeps)
@@ -411,7 +420,7 @@ app.whenReady().then(() => {
   const models = () => accounts.refreshModels().then(workflows.checkModels).catch((err) => log('models', String(err)))
   void models()
   setInterval(models, 24 * 3600_000).unref()
-  app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())
+  app.on('activate', () => !chats.appWindow() && createWindow())
 })
 
 // One window: closing it quits, so no dev server keeps running behind a closed window.
@@ -436,7 +445,7 @@ function askToQuit(): 'quit' | 'save' | 'cancel' {
     unsaved ? `Not saved yet:\n${dirtyPaths.slice(0, 10).map((p) => `• ${basename(p)}`).join('\n')}${unsaved > 10 ? `\n• and ${unsaved - 10} more` : ''}` : '',
   ].filter(Boolean).join('\n\n')
   const buttons = unsaved ? ['Save and quit', 'Discard and quit', 'Cancel'] : ['Stop everything and quit', 'Cancel']
-  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  const win = chats.appWindow()
   const o = { type: 'warning' as const, buttons, defaultId: 0, cancelId: buttons.length - 1, message: 'Quit those guys?', detail }
   const i = win ? dialog.showMessageBoxSync(win, o) : dialog.showMessageBoxSync(o)
   return i === buttons.length - 1 ? 'cancel' : unsaved && i === 0 ? 'save' : 'quit'

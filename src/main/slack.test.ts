@@ -1,0 +1,69 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+vi.mock('electron', () => ({
+  BrowserWindow: class {},
+  safeStorage: { isEncryptionAvailable: () => true, encryptString: (s: string) => Buffer.from('enc:' + s), decryptString: (b: Buffer) => b.toString().replace(/^enc:/, '') },
+}))
+const saved = vi.hoisted(() => ({ v: null as any }))
+vi.mock('./store', () => ({ load: (_n: string, f: unknown) => saved.v ?? f, save: (_n: string, v: unknown) => void (saved.v = v) }))
+import { connectSlack, mrkdwn, postCard, slackStatus } from './slack'
+
+type Call = { method: string; auth?: string; body: any }
+let calls: Call[] = []
+/** A fake Slack: answers per method, from a queue when given one. */
+function fakeSlack(answers: Record<string, any | any[]>) {
+  calls = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: any) => {
+    const method = url.replace(/^.*\/api\//, '').replace(/^https:\/\/upload\.test\/.*/, 'UPLOAD')
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body instanceof URLSearchParams ? Object.fromEntries(init.body) : init.body
+    calls.push({ method, auth: init.headers?.Authorization, body })
+    const a = answers[method]
+    const r = Array.isArray(a) ? a.shift() : a
+    return { ok: true, status: 200, json: async () => r ?? { ok: true } }
+  }))
+}
+
+beforeEach(() => {
+  saved.v = null
+})
+
+describe('slack', () => {
+  it('keeps a checked bot token encrypted and refuses anything else', async () => {
+    await expect(connectSlack('xoxp-user')).rejects.toThrow(/xoxb-/)
+    fakeSlack({ 'auth.test': { ok: true, team: 'Radhark' } })
+    expect(await connectSlack(' xoxb-123 ')).toEqual({ team: 'Radhark' })
+    expect(saved.v.token).not.toContain('xoxb-123')
+    expect(slackStatus()).toEqual({ team: 'Radhark' })
+  })
+
+  it('posts the card, waits out an image Slack hasn’t processed, and threads the summary', async () => {
+    saved.v = { token: Buffer.from('enc:xoxb-1').toString('base64'), team: 'T' }
+    fakeSlack({
+      'files.getUploadURLExternal': { ok: true, upload_url: 'https://upload.test/x', file_id: 'F1' },
+      'chat.postMessage': [{ ok: false, error: 'invalid_blocks' }, { ok: true, channel: 'C1', ts: '1.2', message: { blocks: [{ type: 'image' }] } }, { ok: true }],
+      'chat.getPermalink': { ok: true, permalink: 'https://slack/p1' },
+    })
+    const r = await postCard('C1', Buffer.from('png'), 'Kickoff', 'Thu · 30 min · Acme', '## Decisions\n- **Ship** Friday', 1)
+    expect(r).toEqual({ channel: 'C1', ts: '1.2', link: 'https://slack/p1', image: true })
+    expect(calls.map((c) => c.method)).toEqual(['files.getUploadURLExternal', 'UPLOAD', 'files.completeUploadExternal', 'chat.postMessage', 'chat.postMessage', 'chat.postMessage', 'chat.getPermalink'])
+    expect(calls[0].auth).toBe('Bearer xoxb-1')
+    expect(JSON.parse(calls[2].body.files)).toEqual([{ id: 'F1', title: 'Kickoff' }])
+    expect(calls[4].body.blocks[0]).toEqual({ type: 'image', slack_file: { id: 'F1' }, alt_text: 'Kickoff' })
+    expect(calls[5].body).toMatchObject({ channel: 'C1', thread_ts: '1.2', blocks: [{ type: 'markdown', text: '## Decisions\n- **Ship** Friday' }] })
+  })
+
+  it('still posts without the image, says why Slack refused, and speaks mrkdwn where markdown blocks are missing', async () => {
+    saved.v = { token: Buffer.from('enc:xoxb-1').toString('base64'), team: 'T' }
+    const bad = { ok: false, error: 'invalid_blocks' }
+    fakeSlack({
+      'files.getUploadURLExternal': { ok: true, upload_url: 'https://upload.test/x', file_id: 'F1' },
+      'chat.postMessage': [bad, bad, bad, bad, bad, { ok: true, channel: 'C1', ts: '9', message: { blocks: [] } }, bad, { ok: true }],
+    })
+    const r = await postCard('C1', Buffer.from('png'), 'Kickoff', 'Thu', '## Decisions\n- **Ship**', 1)
+    expect(r.image).toBe(false)
+    expect(calls.at(-2)?.body).toEqual({ channel: 'C1', thread_ts: '9', text: '*Decisions*\n• *Ship*' })
+    fakeSlack({ 'files.getUploadURLExternal': { ok: true, upload_url: 'https://upload.test/x', file_id: 'F1' }, 'chat.postMessage': { ok: false, error: 'not_in_channel' } })
+    await expect(postCard('G1', Buffer.from('png'), 'K', 'Thu', 'x', 1)).rejects.toThrow(/invite @Those guys/)
+    expect(mrkdwn('# A\n  * b')).toBe('*A*\n  • b')
+  })
+})

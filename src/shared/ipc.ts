@@ -1,6 +1,6 @@
 // The one contract between renderer and main: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, ChatMeta, Meeting, MeetingLang, MeetingState, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand, Workflow, WorkflowDraft } from './types'
+import type { Account, ChatMeta, Meeting, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import type { Detected, Look, Prefs } from '../main/look'
 import type { FoundProject, PastPrompt } from '../main/history'
@@ -139,7 +139,21 @@ export interface Calls {
   /** The meeting being recorded right now, if any. */
   'meetings:current': () => MeetingState | null
   /** Start recording system audio and the mic; the transcript streams as `meeting:segment` events. */
-  'meetings:start': (title: string, lang: MeetingLang) => Meeting
+  'meetings:start': (title: string, lang: MeetingLang, mic?: string, label?: string) => Meeting
+  /** Post the meeting's card (its name) to a Slack channel, with its summary in the thread. */
+  'meetings:slack': (id: string, channel: string, name: string) => { link?: string; image: boolean }
+  /** The connected Slack workspace, or null. */
+  'slack:status': () => { team: string } | null
+  /** Check a bot token with Slack and keep it (encrypted). */
+  'slack:connect': (token: string) => { team: string }
+  'slack:disconnect': () => void
+  'slack:channels': () => SlackChannel[]
+  /** The Slack app manifest to create the app from. */
+  'slack:manifest': () => string
+  /** Set or clear ('') who the meeting is for. */
+  'meetings:label': (id: string, label: string) => void
+  /** The microphones a meeting can record from. */
+  'meetings:mics': () => MicList
   'meetings:stop': () => void
   /** The meeting's live or summary chat (created on first use), working in its folder; returns its id. */
   'meetings:chat': (id: string, model: ModelChoice, kind: 'live' | 'summary') => string
@@ -253,7 +267,15 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:list': '',
   'meetings:get': 's',
   'meetings:current': '',
-  'meetings:start': 's pt-BR|en-US',
+  'meetings:start': 's pt-BR|en-US s? s?',
+  'meetings:label': 's s',
+  'meetings:slack': 's s s',
+  'slack:status': '',
+  'slack:connect': 's',
+  'slack:disconnect': '',
+  'slack:channels': '',
+  'slack:manifest': '',
+  'meetings:mics': '',
   'meetings:stop': '',
   'meetings:chat': 's o live|summary',
   'meetings:summarize': 's o',

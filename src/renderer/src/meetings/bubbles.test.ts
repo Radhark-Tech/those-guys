@@ -1,0 +1,18 @@
+import { describe, it, expect } from 'vitest'
+import { bubbles } from './bubbles'
+
+const file = '# Sync\n\n_10/1/2026 · English_\n\n**Them** [00:00:05]: Good morning.\n\n**Them** [00:00:08]: Shall we start?\n\n'
+
+describe('transcript bubbles', () => {
+  it('groups a speaker, orders by time, counts a streamed line once, and trails live words', () => {
+    const streamed = ['**Them** [00:00:08]: Shall we start?\n\n', '**Me** [00:00:12]: Yes.\n\n', '**Them** [00:00:10]: Ana first.\n\n']
+    expect(bubbles(file, streamed, { me: 'the roll', them: '' })).toEqual([
+      { who: 'them', at: '00:00:05', text: 'Good morning. Shall we start? Ana first.' },
+      { who: 'me', at: '00:00:12', text: 'Yes.', vol: 'the roll' },
+    ])
+  })
+  it('starts a bubble for whoever is talking now', () => {
+    expect(bubbles(file, [], { me: '', them: 'and then' }).at(-1)).toEqual({ who: 'them', at: '00:00:05', text: 'Good morning. Shall we start?', vol: 'and then' })
+    expect(bubbles('', [], { me: 'hi', them: '' })).toEqual([{ who: 'me', at: '', text: '', vol: 'hi' }])
+  })
+})

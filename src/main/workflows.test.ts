@@ -115,7 +115,7 @@ describe('runs', () => {
     saveWorkflow({ ...wf, id: '', name: 'other', projects: [], schedule: null, on: 'meeting-transcript' })
     fireMeeting('meeting-summary', '/m/2026-09-30-1000-sync')
     expect(fake.created.map((c) => c.workflowId)).toEqual([on.id])
-    expect(fake.sent[0]).toMatch(/^Draft the notes[\s\S]*in \/m\/2026-09-30-1000-sync\. Read summary\.md and transcript\.md there first\.[\s\S]*unattended/)
+    expect(fake.sent[0]).toMatch(/^Draft the notes[\s\S]*in \/m\/2026-09-30-1000-sync\. Read meeting\.json [\s\S]*then summary\.md and transcript\.md there first\.[\s\S]*unattended/)
   })
   it('lists a broken recipe with its error and never runs it', () => {
     mkdirSync(join(fake.home, 'those-guys', 'recipes'), { recursive: true })

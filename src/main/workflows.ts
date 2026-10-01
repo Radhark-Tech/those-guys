@@ -1,4 +1,4 @@
-import { BrowserWindow, Notification, shell } from 'electron'
+import { Notification, shell } from 'electron'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -8,7 +8,7 @@ import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
 import { runClaude, type RunOptions } from './agents/claude'
 import { runCodex } from './agents/codex'
-import { createChat, getChat, runsOf, send, sendMessage } from './chats'
+import { createChat, getChat, runsOf, send, sendMessage, showApp } from './chats'
 import { getPrefs } from './look'
 import { log } from './log'
 
@@ -236,7 +236,7 @@ export function fireMeeting(event: MeetingEvent, folder: string) {
     if (!w.enabled || w.on !== event || w.error) continue
     const files = event === 'meeting-summary' ? 'summary.md and transcript.md' : 'transcript.md'
     try {
-      runWorkflow(w.id, undefined, `\n\nThe meeting this run is about is in ${folder}. Read ${files} there first.`)
+      runWorkflow(w.id, undefined, `\n\nThe meeting this run is about is in ${folder}. Read meeting.json (its title, and its label: the company it's for, or Personal), then ${files} there first.`)
     } catch (err) {
       log('workflow', `${w.id}: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -257,12 +257,7 @@ function notify(title: string, body: string, workflowId: string, chatId?: string
   shown.add(n)
   n.on('click', () => {
     shown.delete(n)
-    const win = BrowserWindow.getAllWindows()[0]
-    if (!win || win.isDestroyed()) return
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
-    send('workflows:reveal', { workflowId, chatId })
+    if (showApp()) send('workflows:reveal', { workflowId, chatId })
   })
   n.on('close', () => shown.delete(n))
   n.show()

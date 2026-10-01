@@ -138,11 +138,20 @@ export interface Meeting {
   startedAt: number
   endedAt?: number
   chatIds: { live?: string; summary?: string }
+  /** Started without a name: the summary names it. */
+  untitled?: boolean
+  /** Who it's for: a company, "Personal", … picked from the ones used before or typed new. */
+  label?: string
+  /** Where it was posted on Slack. */
+  slack?: { channel: string; name: string; link?: string; at: number }[]
 }
+export type SlackChannel = { id: string; name: string; private: boolean }
 export type MeetingLang = 'pt-BR' | 'en-US'
 export const MEETING_LANGS: Record<MeetingLang, string> = { 'pt-BR': 'Português', 'en-US': 'English' }
 /** What a workflow can run on besides a schedule: a meeting's transcript being complete, or its summary written. */
 export type MeetingEvent = 'meeting-transcript' | 'meeting-summary'
+/** Input devices by Core Audio uid; `default` is the system default input's uid. */
+export type MicList = { default: string | null; list: { uid: string; name: string }[] }
 export type MeetingState = { id: string; status: 'installing' | 'recording' | 'stopping' | 'stopped' | 'error'; error?: string }
 
 /** One transcript line as written to transcript.md; `ms` is the time since the meeting started. */

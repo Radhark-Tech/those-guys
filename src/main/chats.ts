@@ -52,6 +52,17 @@ export const send = (ch: string, payload: unknown) => {
   if (ch === 'chat:error') log('chat:error', JSON.stringify(payload))
   return wc && !wc.isDestroyed() && wc.send('tg:event', ch, payload)
 }
+/** The app's window (not the meeting pill floating beside it). */
+export const appWindow = () => (wc && !wc.isDestroyed() ? BrowserWindow.fromWebContents(wc) : null)
+/** Bring the app's window to the front; false when there's none. */
+export function showApp(): boolean {
+  const win = appWindow()
+  if (!win || win.isDestroyed()) return false
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+  return true
+}
 const all = () => (metas ??= load<Record<string, ChatMeta>>('chats.json', {}))
 const persist = () => save('chats.json', all())
 
@@ -137,7 +148,7 @@ export const chime = (sound?: string) => execFile('afplay', [`/System/Library/So
 const shown = new Set<Notification>()
 /** The agent is waiting on the user and the app isn't in front: a macOS notification that opens the pane. */
 function notifyNeeded(id: string, e: Extract<LogEntry, { t: 'permission' | 'question' | 'plan' }>) {
-  const win = wc && !wc.isDestroyed() ? BrowserWindow.fromWebContents(wc) : null
+  const win = appWindow()
   if (!win || (win.isFocused() && win.isVisible()) || !Notification.isSupported() || getPrefs().notify === false) return
   const meta = all()[id]
   const body = e.t === 'permission' ? `Wants to run ${e.tool}${e.summary ? `: ${e.summary}` : ''}` : e.t === 'question' ? e.questions[0]?.question ?? 'Has a question for you' : 'The plan is ready for your review'
@@ -145,11 +156,7 @@ function notifyNeeded(id: string, e: Extract<LogEntry, { t: 'permission' | 'ques
   shown.add(n)
   n.on('click', () => {
     shown.delete(n)
-    if (win.isDestroyed()) return
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
-    send('chat:reveal', { chatId: id, projectId: meta?.projectId })
+    if (showApp()) send('chat:reveal', { chatId: id, projectId: meta?.projectId })
   })
   n.on('close', () => shown.delete(n))
   n.show()
@@ -478,8 +485,8 @@ export function commands(id: string) {
 // Set by index.ts so chats can resolve a project's folder without importing the project store.
 /** Lets any chat find the user's meetings when they mention one ("the meeting earlier about this project"). */
 const MEETINGS_NOTE =
-  "The user's recorded meetings are in ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/, each with meeting.json (title, language, start and end time), " +
-  'transcript.md (**Me** is the user, **Them** the other participants) and summary.md when summarized. When the user refers to a meeting, find it there (newest first) and read it.'
+  "The user's recorded meetings are in ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/, each with meeting.json (title, label: the company it's for or Personal, language, start and end time), " +
+  'transcript.md (**Me** is the user, **Them** the other participants) and summary.md when summarized. When the user refers to a meeting (by topic, date or company), find it there (newest first) and read it.'
 
 let projectPathOf: (projectId: string) => string = () => process.cwd()
 export const setProjectResolver = (f: (projectId: string) => string) => (projectPathOf = f)

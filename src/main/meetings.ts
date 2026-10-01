@@ -1,10 +1,12 @@
-import { app, BrowserWindow, Notification, shell } from 'electron'
+import { app, Notification, shell } from 'electron'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { MEETING_LANGS, transcriptLine, type Meeting, type MeetingLang, type MeetingState, type ModelChoice } from '../shared/types'
-import { createChat, getChat, markDone, send, sendMessage } from './chats'
+import { MEETING_LANGS, transcriptLine, type Meeting, type MeetingLang, type MeetingState, type MicList, type ModelChoice } from '../shared/types'
+import { createChat, getChat, markDone, send, sendMessage, setTitle, showApp } from './chats'
+import { pillLevel, pillOff, pillOn } from './pill'
+import { postCard, renderCard } from './slack'
 import { fireMeeting, home, slug } from './workflows'
 import { getPrefs } from './look'
 import { log } from './log'
@@ -63,24 +65,47 @@ export const current = (): MeetingState | null => cur && { id: cur.id, status: c
 function state(s: MeetingState) {
   if (cur?.id === s.id) cur.status = s.status
   send('meeting:state', s)
+  if (s.status === 'stopped' || s.status === 'error') pillOff()
+  else pillOn(() => showApp() && send('meetings:open', { id: s.id }))
 }
 
-export function startMeeting(title: string, lang: MeetingLang): Meeting {
+/** The microphones, and the system default's uid; empty when the recorder isn't built. */
+export function listMics(): Promise<MicList> {
+  if (process.platform !== 'darwin' || !existsSync(helper())) return Promise.resolve({ default: null, list: [] })
+  return new Promise((resolve) =>
+    execFile(helper(), ['mics'], { timeout: 5000 }, (err, out) => {
+      try {
+        const r = JSON.parse(out)
+        resolve({ default: r.default ?? null, list: r.list ?? [] })
+      } catch {
+        log('meetingd', `mics: ${err?.message ?? out}`)
+        resolve({ default: null, list: [] })
+      }
+    }),
+  )
+}
+
+/** `mic` is a device uid from listMics; none records the system default (with echo cancellation). */
+const cleanLabel = (s = '') => s.replace(/\s+/g, ' ').trim().slice(0, 40) || undefined
+
+export function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string): Meeting {
   if (cur) throw new Error('A meeting is already being recorded.')
   if (process.platform !== 'darwin' || !existsSync(helper())) throw new Error("The recorder isn't built: run pnpm meetingd (needs macOS 26 and Xcode).")
-  title = title.replace(/\s+/g, ' ').trim().slice(0, 120) || 'Meeting'
+  title = title.replace(/\s+/g, ' ').trim().slice(0, 120)
+  const untitled = !title
   const now = new Date()
   const p = (n: number) => String(n).padStart(2, '0')
   const base = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}-${slug(title, 'meeting')}`
+  if (untitled) title = 'Untitled meeting'
   let id = base
   for (let n = 2; existsSync(dirOf(id)); n++) id = `${base}-${n}`
   mkdirSync(dirOf(id), { recursive: true })
-  const meta: Meeting = { id, title, lang, startedAt: now.getTime(), chatIds: {} }
+  const meta: Meeting = { id, title, lang, startedAt: now.getTime(), chatIds: {}, ...(untitled ? { untitled } : {}), label: cleanLabel(label) }
   writeMeta(meta)
   const transcript = join(dirOf(id), 'transcript.md')
   writeFileSync(transcript, `# ${title}\n\n_${now.toLocaleString()} · ${MEETING_LANGS[lang]}_\n\n`)
 
-  const proc = spawn(helper(), ['record', lang], { stdio: ['pipe', 'pipe', 'pipe'] })
+  const proc = spawn(helper(), ['record', lang, ...(mic ? [mic] : [])], { stdio: ['pipe', 'pipe', 'pipe'] })
   cur = { id, proc, status: 'installing' }
   let lines = 0
   const began: { me?: number; them?: number } = {} // when each side's current utterance was first heard
@@ -104,7 +129,15 @@ export function startMeeting(title: string, lang: MeetingLang): Meeting {
       }
       send('meeting:segment', { id, who, text: line, final: true })
     } else if (ev.t === 'status' && (ev.s === 'installing' || ev.s === 'recording')) state({ id, status: ev.s })
-    else if (ev.t === 'warn') send('chat:error', { text: String(ev.text) })
+    else if (ev.t === 'level') {
+      const level = { me: Number(ev.me) || 0, them: Number(ev.them) || 0 }
+      send('meeting:level', { id, ...level })
+      pillLevel(level.me, level.them)
+    }
+    else if (ev.t === 'warn') {
+      log('meetingd', String(ev.text))
+      send('meeting:warn', { id, text: String(ev.text) })
+    }
     else if (ev.t === 'error' && cur?.id === id) cur.error = String(ev.text)
   })
   proc.stderr!.on('data', (d) => log('meetingd', String(d).trim()))
@@ -142,8 +175,9 @@ export function meetingChat(id: string, model: ModelChoice, kind: 'live' | 'summ
   return chat.id
 }
 
-const SUMMARY = (lang: MeetingLang) =>
-  `Read transcript.md in this folder: a meeting transcribed on-device, so expect some misheard words (fix them from context). ` +
+const SUMMARY = (lang: MeetingLang, untitled?: boolean) =>
+  (untitled ? `This meeting has no name yet: make the first line of summary.md "# " and a short name for it (3 to 6 words, in ${MEETING_LANGS[lang]}), nothing else on that line. ` : '') +
+  `Read meeting.json and transcript.md in this folder: a meeting transcribed on-device (meeting.json says who it's for when labeled), so expect some misheard words (fix them from context). ` +
   `**Me** is the user, **Them** the other participants. Write summary.md in this folder, in ${MEETING_LANGS[lang]}, with: ` +
   `a short overview, key points, decisions, action items (owner and due date when said) and open questions. ` +
   `Leave out what wasn't discussed. Then reply with just the action items.`
@@ -157,18 +191,65 @@ const mtime = (f: string) => {
 }
 
 /** The summary chat writes summary.md; when it did, workflows waiting on summaries run. */
+/** The name an untitled meeting's summary gave it: its first heading, or null. */
+export function nameFrom(summary: string): string | null {
+  const h = /^\s*#\s+(.+)$/m.exec(summary)?.[1]
+  const name = h?.replace(/[*_`]/g, '').replace(/\s*[—–-]\s*(summary|resumo)$/i, '').trim().slice(0, 80)
+  return name || null
+}
+
+/** An untitled meeting takes the name its summary gave it: meeting.json, the transcript's heading and its chats. */
+function rename(id: string) {
+  const m = readMeta(id)
+  const name = m.untitled && nameFrom(read(id, 'summary.md'))
+  if (!name) return
+  writeMeta({ ...m, title: name, untitled: undefined })
+  const t = join(dirOf(id), 'transcript.md')
+  writeFileSync(t, read(id, 'transcript.md').replace(/^# .*$/m, `# ${name}`))
+  if (m.chatIds.live) setTitle(m.chatIds.live, `Ask · ${name}`)
+  if (m.chatIds.summary) setTitle(m.chatIds.summary, `Summary · ${name}`)
+}
+
 export function summarize(id: string, model: ModelChoice): string {
   const chatId = meetingChat(id, model, 'summary')
   const file = join(dirOf(id), 'summary.md')
   const before = mtime(file)
-  void sendMessage(chatId, SUMMARY(readMeta(id).lang))
+  const m = readMeta(id)
+  void sendMessage(chatId, SUMMARY(m.lang, m.untitled))
     .catch((err) => log('meetings', `summarize ${id}: ${err?.stack ?? err}`))
     .finally(() => {
       if (mtime(file) <= before) return
+      rename(id) // before the workflows run, so they see the name
       changed()
       fireMeeting('meeting-summary', dirOf(id))
     })
   return chatId
+}
+
+export function setLabel(id: string, label: string) {
+  update(known(id), { label: cleanLabel(label) })
+  changed()
+}
+
+/** The card's second line: when, how long, who for. */
+export const cardLine = (m: Meeting) =>
+  [
+    new Date(m.startedAt).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }),
+    m.endedAt ? `${Math.max(1, Math.round((m.endedAt - m.startedAt) / 60_000))} min` : '',
+    m.label ?? '',
+  ].filter(Boolean).join(' · ')
+
+/** The meeting on Slack: its card (kept as card.png) as the message, the summary in the thread. Only when asked. */
+export async function toSlack(id: string, channel: string, name: string) {
+  const { meta, summary } = getMeeting(id)
+  if (!summary.trim()) throw new Error('Summarize it first: the summary is what goes in the Slack thread.')
+  const line = cardLine(meta)
+  const card = await renderCard(meta.title, line)
+  writeFileSync(join(dirOf(id), 'card.png'), card)
+  const r = await postCard(channel, card, meta.title, line, summary.replace(/^\s*#\s+.*\n+/, '')) // the name is on the card
+  update(id, { slack: [...(readMeta(id).slack ?? []), { channel: r.channel, name, link: r.link, at: Date.now() }] })
+  changed()
+  return { link: r.link, image: r.image }
 }
 
 export async function deleteMeeting(id: string) {
@@ -237,12 +318,7 @@ async function micOn() {
   shown.add(n)
   n.on('click', () => {
     shown.delete(n)
-    const win = BrowserWindow.getAllWindows()[0]
-    if (!win || win.isDestroyed()) return
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
-    send('meetings:prompt', { title })
+    if (showApp()) send('meetings:prompt', { title })
   })
   n.on('close', () => shown.delete(n))
   n.show()
@@ -250,6 +326,7 @@ async function micOn() {
 
 /** On quit: the recording ends where it is (its transcript so far is kept), and the mic watcher goes. */
 export function stopAll() {
+  pillOff(true)
   if (cur) {
     update(cur.id, { endedAt: Date.now() })
     cur.proc.kill('SIGTERM')

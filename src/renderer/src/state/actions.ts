@@ -38,7 +38,7 @@ document.head.append(Object.assign(document.createElement('style'), { textConten
 
 export async function boot() {
   const [projects, accounts, limits, , prefs, workflows, live] = await Promise.all([call('projects:list'), call('accounts:list'), call('limits:get'), loadLook(), window.tg.call('prefs:get'), call('workflows:list'), call('meetings:current')])
-  if (live) set({ meetLive: { ...live, vol: { me: '', them: '' }, n: 0 } }) // a reloaded window picks the recording back up
+  if (live) set({ meetLive: { ...live, vol: { me: '', them: '' }, lines: [], level: { me: 0, them: 0 } } }) // a reloaded window picks the recording back up
   if (prefs.theme) applyTheme(prefs.theme)
   applyDark(prefs.darkTheme)
   applyLight(prefs.lightTheme)
@@ -153,10 +153,10 @@ export function openMeeting(id: string, chatId?: string) {
   set({ view: 'meetings', meetSel: { id, chatId } })
 }
 
-export async function startMeeting(title: string, lang: MeetingLang) {
+export async function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string) {
   try {
-    const m = await call('meetings:start', title, lang)
-    set({ meetLive: { id: m.id, status: 'installing', vol: { me: '', them: '' }, n: 0 }, meetSel: { id: m.id } })
+    const m = await call('meetings:start', title, lang, mic, label)
+    set({ meetLive: { id: m.id, status: 'installing', vol: { me: '', them: '' }, lines: [], level: { me: 0, them: 0 } }, meetSel: { id: m.id } })
   } catch (err) {
     toast(errText(err))
   }
@@ -505,6 +505,7 @@ function onEvent(channel: string, payload: any) {
   else if (channel === 'workflows:changed') refreshWorkflows()
   else if (channel === 'workflows:reveal') openWorkflow(payload.workflowId, payload.chatId)
   else if (channel === 'meetings:changed') refreshMeetings()
+  else if (channel === 'meetings:open') openMeeting(payload.id)
   else if (channel === 'meetings:prompt') set({ view: 'meetings', meetSel: { id: 'new', title: payload.title || undefined } })
   else if (channel === 'meeting:state') {
     const s = payload as MeetingState
@@ -513,13 +514,17 @@ function onEvent(channel: string, payload: any) {
       if (s.error) toast(s.error)
     } else {
       const cur = get().meetLive
-      set({ meetLive: { vol: { me: '', them: '' }, n: 0, ...(cur?.id === s.id ? cur : {}), ...s } })
+      set({ meetLive: { vol: { me: '', them: '' }, lines: [], level: { me: 0, them: 0 }, ...(cur?.id === s.id ? cur : {}), ...s } })
     }
+  } else if (channel === 'meeting:level' || channel === 'meeting:warn') {
+    const cur = get().meetLive
+    if (!cur || cur.id !== payload.id) return
+    set({ meetLive: channel === 'meeting:warn' ? { ...cur, warn: payload.text } : { ...cur, level: { me: payload.me, them: payload.them } } })
   } else if (channel === 'meeting:segment') {
     const cur = get().meetLive
     if (!cur || cur.id !== payload.id) return
     const who = payload.who as 'me' | 'them'
-    set({ meetLive: { ...cur, vol: { ...cur.vol, [who]: payload.final ? '' : payload.text }, n: cur.n + (payload.final && payload.text ? 1 : 0) } })
+    set({ meetLive: { ...cur, vol: { ...cur.vol, [who]: payload.final ? '' : payload.text }, lines: payload.final && payload.text ? [...cur.lines, payload.text] : cur.lines } })
   }
 }
 
