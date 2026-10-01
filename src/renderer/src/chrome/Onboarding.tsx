@@ -8,6 +8,7 @@ import { AgentMark } from '../panes/AgentMark'
 import { applyDark, applyLight, applyTheme, importHistory } from '../state/actions'
 import { toast } from '../state/store'
 import { importEditorLook } from './LookPrompt'
+import { RailIcon, type RailIconSet } from './RailIcons'
 
 /* First run: who you are, notifications, the app's look, then your CLI projects. Each step is saved, so a restart resumes it. */
 
@@ -19,6 +20,8 @@ const useProfile = create<{ prefs: Prefs | null; profile: boolean; importing: bo
 export async function loadProfile() {
   useProfile.setState({ prefs: await window.tg.call('prefs:get') })
 }
+export const useRailIcons = () => useProfile((s) => s.prefs?.railIcons) ?? 'pixel'
+
 export function setPref(patch: Partial<Prefs>) {
   useProfile.setState((s) => ({ prefs: { ...s.prefs, ...patch } }))
   window.tg.call('prefs:set', patch)
@@ -63,6 +66,26 @@ function ThemePick() {
         <button key={t} role="radio" aria-checked={theme === t} className={`themeopt ${t}`} onClick={() => pick(t)}>
           <i><b /><b /><b /></i>
           {t === 'system' ? 'Match macOS' : t[0].toUpperCase() + t.slice(1)}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** The rail's icon set; each option previews its own icons in their view colours. */
+function RailIconPick() {
+  const cur = useRailIcons()
+  const sets: [RailIconSet, string][] = [['pixel', 'Pixel'], ['alive', 'Alive']]
+  return (
+    <div className="themes" role="radiogroup" aria-label="Rail icons">
+      {sets.map(([set, label]) => (
+        <button key={set} role="radio" aria-checked={cur === set} className="themeopt" onClick={() => setPref({ railIcons: set })}>
+          <i className="icons">
+            {(['sessions', 'code', 'skills', 'workflows'] as const).map((n, k) => (
+              <span key={n} style={{ ['--c' as any]: `var(${['--claude', '--codex', '--gemini', '--tunnel'][k]})` }}><RailIcon name={n} set={set} /></span>
+            ))}
+          </i>
+          {label}
         </button>
       ))}
     </div>
@@ -267,6 +290,8 @@ export function Profile() {
         <section className="card">
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></svg></span>Appearance</h4>
           <ThemePick />
+          <p>Rail icons</p>
+          <RailIconPick />
         </section>
         <section className="card">
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg></span>Dark theme</h4>

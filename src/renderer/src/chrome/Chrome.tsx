@@ -5,7 +5,8 @@ import { addProject, closeProject, openProject, newSession, switchSession, close
 import { menuAt, openMenu, confirmDlg, popAt, closePop, type MenuItem } from '../ui'
 import type { LogEntry, Workflow } from '../../../shared/types'
 import { call } from '../api'
-import { Avatar, setPref, pickPalette } from './Onboarding'
+import { Avatar, setPref, pickPalette, useRailIcons } from './Onboarding'
+import { RailIcon, type RailIconName } from './RailIcons'
 import { DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
 
 // The project tab being dragged; tabs reorder live as it passes their midpoint.
@@ -98,29 +99,22 @@ export function ProjectTabs() {
           <small>{projects.length}</small>
         </button>
       )}
-      <button className="ptab add" onClick={addProject}>+ open</button>
+      <button className="padd" title="Open a project folder" aria-label="Open a project folder" onClick={addProject}>
+        <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
+      </button>
       <Avatar />
     </div>
   )
-}
-
-// Lucide-style strokes (24 grid, 1.75 stroke) so the rail reads as one set instead of mixed unicode glyphs.
-const RAIL_ICONS = {
-  sessions: <><path d="M4 17l6-6-6-6" /><path d="M12 19h8" /></>,
-  code: <><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1" /><path d="M16 21h1a2 2 0 0 0 2-2v-5a2 2 0 0 1 2-2 2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1" /></>,
-  skills: <><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M19 15v4M17 17h4" /></>,
-  artifacts: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M7 13h6M7 16h4" /></>,
-  workflows: <><rect x="3" y="3" width="8" height="8" rx="2" /><path d="M7 11v4a2 2 0 0 0 2 2h4" /><rect x="13" y="13" width="8" height="8" rx="2" /></>,
-  meetings: <><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8" /></>,
 }
 
 export function Rail() {
   const view = useApp((s) => s.view)
   const rec = useApp((s) => s.meetLive?.status)
   const liveId = useApp((s) => s.meetLive?.id)
-  const nv = (v: keyof typeof RAIL_ICONS, label: string, c: string, kbd: string) => (
+  const icons = useRailIcons()
+  const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, kbd: string) => (
     <button className="nv" aria-current={view === v} style={{ ['--c' as any]: `var(${c})` }} onClick={() => set({ view: v })} title={`${label} ${kbd}`}>
-      <svg className="g" viewBox="0 0 24 24" aria-hidden>{RAIL_ICONS[v]}</svg>
+      <RailIcon name={v} set={icons} />
       <small>{label}</small>
     </button>
   )
@@ -133,12 +127,12 @@ export function Rail() {
       {nv('workflows', 'Workflows', '--tunnel', '⌘5')}
       <hr className="rsep" />
       <button className="nv" aria-current={view === 'meetings'} style={{ ['--c' as any]: 'var(--db)' }} onClick={() => (liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={rec ? `Meetings · ${rec === 'recording' ? 'recording now' : rec} ⌘6` : 'Meetings ⌘6'}>
-        <svg className="g" viewBox="0 0 24 24" aria-hidden>{RAIL_ICONS.meetings}</svg>
+        <RailIcon name="meetings" set={icons} />
         {rec && <span className={rec === 'recording' ? 'led rec' : 'led busy rec'} style={{ ['--sc' as any]: 'var(--rec)' }} />}
         <small>{rec === 'recording' ? 'Recording' : 'Meetings'}</small>
       </button>
       <button className="nv theme" style={{ ['--c' as any]: 'var(--dev)' }} title="Theme · ⌥⌘T flips light/dark" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right + 6, r.top, themeMenu()) }}>
-        <svg className="g" viewBox="0 0 24 24" aria-hidden><circle cx="13.5" cy="6.5" r=".5" /><circle cx="17.5" cy="10.5" r=".5" /><circle cx="8.5" cy="7.5" r=".5" /><circle cx="6.5" cy="12.5" r=".5" /><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z" /></svg>
+        <RailIcon name="theme" set={icons} />
         <small>Theme</small>
       </button>
     </nav>

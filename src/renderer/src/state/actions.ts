@@ -452,11 +452,11 @@ export async function refreshGit() {
 }
 
 /** Bring a chat's pane on screen: its project, the Sessions view, its session, focused (and un-hide it if another pane is full size). */
-/** /memory: the file in the project's Code view. */
-async function openInCode(pid: string, path: string) {
+/** /memory, Artifacts: the file in the project's Code view. */
+export async function openInCode(pid: string, path: string, line?: number) {
   if (get().active !== pid) await openProject(pid)
   set({ view: 'code' })
-  await (await import('../code/codeStore')).openFile(pid, path)
+  await (await import('../code/codeStore')).openFile(pid, path, { line })
 }
 
 export async function revealChat(pid: string, chatId: string) {

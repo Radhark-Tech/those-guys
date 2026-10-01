@@ -1,0 +1,213 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>those guys rail buttons</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600;700&family=Martian+Mono:wght@500;700&display=swap">
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#151626; --chrome:#181A2C; --pane:#1C1E31; --raised:#272A44; --line:#2C2F48;
+  --text:#F1EFFA; --muted:#AEADC8; --faint:#72739A;
+  --claude:#FF7A45; --codex:#4F86FF; --gemini:#2EE6C8; --brand:#FF3D8B; --tunnel:#3DB8FF; --db:#E879F9;
+  --mono:'Martian Mono', ui-monospace, Menlo, monospace;
+  --sans:'Hanken Grotesk', system-ui, -apple-system, sans-serif;
+}
+:root.light{
+  color-scheme:light;
+  --bg:#F6F5F1; --chrome:#ECEAE5; --pane:#FBFAF7; --raised:#F1EFEA; --line:#E4E1DA;
+  --text:#1D1C1A; --muted:#625F59; --faint:#98948C;
+  --claude:#E4572E; --codex:#3A4FE0; --gemini:#00A08A; --brand:#E0217A; --tunnel:#0A84D6; --db:#C026D3;
+}
+body{background:var(--bg); color:var(--text); font:15px/1.5 var(--sans); padding:40px 16px 64px; margin:0}
+.wrap{max-width:1080px; margin:0 auto; display:grid; gap:24px}
+header{display:flex; justify-content:space-between; align-items:end; gap:16px}
+header h1{font:700 22px/1.2 var(--mono); margin:0}
+header h1 i{font-style:normal; color:var(--brand)}
+header p{margin:6px 0 0; color:var(--muted); max-width:66ch}
+header label{color:var(--muted); font-size:13px; display:flex; gap:6px; align-items:center; white-space:nowrap}
+.grid{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px}
+.card{background:var(--pane); border:1px solid var(--line); border-radius:14px; padding:20px; display:grid; grid-template-columns:auto 1fr; gap:18px}
+.card h2{margin:0 0 6px; font:700 13px/1.3 var(--mono)}
+.card h2 small{color:var(--faint); font-weight:500; margin-right:8px}
+.card p{margin:0 0 8px; color:var(--muted); font-size:13.5px}
+
+/* rail mock, same metrics as the app */
+.rail{background:var(--chrome); border:1px solid var(--line); border-radius:10px; display:flex; flex-direction:column; align-items:center; gap:4px; padding:8px 6px; width:76px}
+.rail hr{width:32px; border:0; border-top:1px solid var(--line); margin:4px 0}
+.nv{position:relative; width:64px; padding:8px 0 6px; border-radius:6px; display:flex; flex-direction:column; align-items:center; gap:3px; color:var(--muted); background:none; border:0; font:inherit; cursor:pointer}
+.nv small{font-size:9.5px}
+.nv:hover{color:var(--text)}
+.nv[aria-current="true"]{color:var(--text)}
+.nv[aria-current="true"]::before{content:""; position:absolute; left:-6px; top:10px; bottom:10px; width:3px; border-radius:0 3px 3px 0; background:var(--c)}
+
+/* A · Pixel: same 1px-grid as Clawd, crisp, hops in steps like the pets */
+.A .nv{gap:4px}
+.A .nv:hover, .A .nv[aria-current="true"]{background:color-mix(in srgb, var(--c) 14%, var(--raised))}
+.A .g{width:24px; height:24px; fill:var(--c); shape-rendering:crispEdges; opacity:.8}
+.A .nv:hover .g, .A .nv[aria-current="true"] .g{opacity:1}
+.A .nv:hover .g{animation:hop .5s steps(1) }
+@keyframes hop{0%{transform:translateY(0)}25%{transform:translateY(-2px)}50%{transform:translateY(-3px)}75%{transform:translateY(-1px)}}
+.A .cur{animation:blink 1s steps(1) infinite}
+.A .tw{animation:blink 1.2s steps(1) infinite}
+.A .nv:hover .l{transform:translateX(-1px)} .A .nv:hover .r{transform:translateX(1px)}
+.A .pkt{animation:pkt 1.2s steps(1) infinite}
+@keyframes pkt{0%{transform:translate(0,0)}20%{transform:translate(0,1px)}40%{transform:translate(0,2px)}60%{transform:translate(1px,2px)}80%{transform:translate(2px,2px)}}
+.A .sun{animation:none} .A .nv:hover .sun{animation:hop .6s steps(1) infinite}
+.A .wv{opacity:0} .A .nv:hover .wv, .A .nv[aria-current="true"] .wv{opacity:1; animation:blink .8s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+
+/* B · Tiles: little app icons, colour does the talking */
+.B .t{width:32px; height:32px; border-radius:9px; display:grid; place-items:center; background:color-mix(in srgb, var(--c) 16%, transparent); transition:transform .25s cubic-bezier(.3,1.6,.5,1), box-shadow .2s}
+.B .g{width:18px; height:18px; fill:none; stroke:var(--c); stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round}
+.B .nv:hover .t{transform:translateY(-2px) rotate(-6deg)}
+.B .nv[aria-current="true"] .t{background:linear-gradient(150deg, color-mix(in srgb, var(--c) 65%, #fff), var(--c)); box-shadow:0 4px 14px -4px var(--c), inset 0 1px 0 rgb(255 255 255 / .35)}
+.B .nv[aria-current="true"] .g{stroke:#fff}
+.B .nv[aria-current="true"]::before{display:none}
+
+/* C · Alive: current stroke set, duotone + one personality move each */
+.C .nv:hover{background:var(--raised)}
+.C .nv[aria-current="true"]{background:color-mix(in srgb, var(--c) 16%, var(--raised))}
+.C .g{width:20px; height:20px; fill:none; stroke:var(--c); stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; overflow:visible}
+.C .f{fill:var(--c); fill-opacity:.2}
+.C .g *{transition:transform .3s cubic-bezier(.3,1.6,.5,1); transform-box:fill-box; transform-origin:center}
+.C .nv:hover .cur, .C .nv[aria-current="true"] .cur{animation:blink 1s steps(1) infinite}
+.C .nv:hover .l{transform:translateX(-2px)} .C .nv:hover .r{transform:translateX(2px)}
+.C .nv:hover .star{transform:rotate(90deg) scale(1.1)} .C .nv:hover .tw{animation:blink .6s steps(1) infinite}
+.C .ln{stroke-dasharray:6; stroke-dashoffset:0} .C .nv:hover .ln{animation:draw .6s ease-out}
+@keyframes draw{from{stroke-dashoffset:6}}
+.C .wire{stroke-dasharray:2 3} .C .nv:hover .wire, .C .nv[aria-current="true"] .wire{animation:flow .6s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-5}}
+.C .nv:hover .mic{transform:translateY(-1.5px)}
+.C .arc{opacity:.45} .C .nv:hover .arc{opacity:1; animation:blink .7s steps(1) infinite}
+
+
+/* take two: Code + Skills alternates */
+h3{font:700 13px/1.3 var(--mono); margin:12px 0 0; color:var(--muted)}
+.alts{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px}
+.alt{background:var(--pane); border:1px solid var(--line); border-radius:14px; padding:20px; display:grid; grid-template-columns:auto 1fr; gap:18px; align-items:start}
+.alt h2{margin:0 0 6px; font:700 13px/1.3 var(--mono)} .alt h2 small{color:var(--faint); font-weight:500; margin-right:8px}
+.alt p{margin:0 0 12px; color:var(--muted); font-size:13.5px}
+.alt .hero{width:96px; height:96px; border-radius:12px; background:var(--chrome); display:grid; place-items:center}
+.alt .hero .g{width:72px; height:72px; opacity:1}
+.mini{grid-column:1/-1; display:flex; gap:4px; background:var(--chrome); border-radius:8px; padding:6px; width:max-content}
+.mini .nv[aria-current="true"]::before{display:none}
+.A .dim{fill-opacity:.45}
+/* type-in lines (file, editor, scroll) */
+.A .a,.A .b,.A .c,.A .d,.A .e{transition:none}
+.A:is(.code-file,.code-ed,.sk-scroll) .nv:hover :is(.a,.b,.c,.d,.e), .A:is(.code-file,.code-ed,.sk-scroll) .hero:hover :is(.a,.b,.c,.d,.e){animation:typein .9s steps(1) both}
+.A .b{animation-delay:.15s!important} .A .c{animation-delay:.3s!important} .A .d{animation-delay:.45s!important} .A .e{animation-delay:.6s!important}
+@keyframes typein{0%{opacity:0}100%{opacity:1}}
+/* computer cursor */
+.A.code-mac .c{animation:blink 1s steps(1) infinite}
+/* potion bubbles */
+.A.sk-potion :is(.a,.b,.c){fill-opacity:.6}
+.A.sk-potion :is(.nv:hover,.nv[aria-current="true"],.hero:hover) :is(.a,.b,.c){animation:bub 1.2s steps(1) infinite}
+.A.sk-potion .b{animation-delay:.4s!important} .A.sk-potion .c{animation-delay:.8s!important}
+@keyframes bub{0%{transform:translateY(0)}33%{transform:translateY(-1px)}66%{transform:translateY(-2px); opacity:.5}100%{opacity:0}}
+/* spellbook star */
+.A.sk-book .a{fill:var(--chrome)}
+.A.sk-book :is(.nv:hover,.nv[aria-current="true"],.hero:hover) .a{animation:blink .9s steps(1) infinite}
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>rail <i>buttons</i></h1>
+      <p>Three ways to make the left rail fun without faces. Hover each item; Sessions is the active view. Colours are the existing view tokens.</p>
+    </div>
+    <label><input type="checkbox" onchange="document.documentElement.classList.toggle('light', this.checked)"> light</label>
+  </header>
+
+  <div class="grid">
+    <section class="card A">
+      <nav class="rail">
+        <button class="nv" aria-current="true" style="--c:var(--claude)"><svg class="g" viewBox="0 0 12 12"><path d="M0 1h12v2H0zM0 3h1v8H0zM11 3h1v8h-1zM0 10h12v1H0zM2 4h1v1H2zM3 5h1v1H3zM2 6h1v1H2z"/><path class="cur" d="M5 7h3v1H5z"/></svg><small>Sessions</small></button>
+        <button class="nv" style="--c:var(--codex)"><svg class="g" viewBox="0 0 12 12"><g class="l"><path d="M3 1h2v1H3zM2 2h1v3H2zM1 5h1v1H1zM2 6h1v3H2zM3 9h2v1H3z"/></g><g class="r"><path d="M7 1h2v1H7zM9 2h1v3H9zM10 5h1v1h-1zM9 6h1v3H9zM7 9h2v1H7z"/></g></svg><small>Code</small></button>
+        <button class="nv" style="--c:var(--gemini)"><svg class="g" viewBox="0 0 12 12"><path d="M4 2h2v8H4zM1 5h8v2H1zM3 4h4v4H3z"/><path class="tw" d="M10 0h1v3h-1zM9 1h3v1H9z"/></svg><small>Skills</small></button>
+        <button class="nv" style="--c:var(--brand)"><svg class="g" viewBox="0 0 12 12"><path d="M1 2h10v1H1zM1 10h10v1H1zM1 3h1v7H1zM10 3h1v7h-1zM4 6h1v1H4zM3 7h3v1H3zM2 8h5v1H2zM7 8h2v1H7zM2 9h8v1H2z"/><path class="sun" d="M7 4h2v2H7z"/></svg><small>Artifacts</small></button>
+        <button class="nv" style="--c:var(--tunnel)"><svg class="g" viewBox="0 0 12 12"><path d="M1 1h4v4H1zM7 7h4v4H7zM3 5h1v3H3zM4 8h2v1H4z"/><path class="pkt" d="M3 5h1v1H3z" fill="var(--text)"/></svg><small>Workflows</small></button>
+        <hr>
+        <button class="nv" style="--c:var(--db)"><svg class="g" viewBox="0 0 12 12"><path d="M5 0h2v1H5zM4 1h4v6H4zM5 7h2v1H5zM2 4h1v2H2zM9 4h1v2H9zM3 6h1v1H3zM8 6h1v1H8zM4 7h1v1H4zM7 7h1v1H7zM5 8h2v2H5zM3 10h6v1H3z"/><path class="wv" d="M0 2h1v4H0zM11 2h1v4h-1z"/></svg><small>Meetings</small></button>
+      </nav>
+      <div>
+        <h2><small>A</small>Pixel</h2>
+        <p>Icons drawn on the same pixel grid as Clawd and the Codex pet, so the rail and the agents read as one family.</p>
+        <p>They hop in steps like the pets on hover. The active one keeps its tic going: a blinking cursor, a twinkling sparkle, a packet moving along the wire.</p>
+        <p>Most on-concept, but the most distinctive. Each icon has to be hand-drawn at 12×12.</p>
+      </div>
+    </section>
+
+    <section class="card B">
+      <nav class="rail">
+        <button class="nv" aria-current="true" style="--c:var(--claude)"><span class="t"><svg class="g" viewBox="0 0 24 24"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg></span><small>Sessions</small></button>
+        <button class="nv" style="--c:var(--codex)"><span class="t"><svg class="g" viewBox="0 0 24 24"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5a2 2 0 0 1 2-2 2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></svg></span><small>Code</small></button>
+        <button class="nv" style="--c:var(--gemini)"><span class="t"><svg class="g" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M17 17h4"/></svg></span><small>Skills</small></button>
+        <button class="nv" style="--c:var(--brand)"><span class="t"><svg class="g" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 13h6M7 16h4"/></svg></span><small>Artifacts</small></button>
+        <button class="nv" style="--c:var(--tunnel)"><span class="t"><svg class="g" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg></span><small>Workflows</small></button>
+        <hr>
+        <button class="nv" style="--c:var(--db)"><span class="t"><svg class="g" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></span><small>Meetings</small></button>
+      </nav>
+      <div>
+        <h2><small>B</small>Tiles</h2>
+        <p>Each view gets a little app-icon tile tinted in its colour. The active one fills with a glossy gradient and glows, a bit like a dock.</p>
+        <p>On hover a tile springs up with a slight tilt.</p>
+        <p>Calm and polished, and it keeps the current icon set. Fun comes from colour and motion rather than the drawings.</p>
+      </div>
+    </section>
+
+    <section class="card C">
+      <nav class="rail">
+        <button class="nv" aria-current="true" style="--c:var(--claude)"><svg class="g" viewBox="0 0 24 24"><rect class="f" x="2" y="4" width="20" height="16" rx="3"/><path d="M7 10l3 2-3 2"/><path class="cur" d="M13 15h4"/></svg><small>Sessions</small></button>
+        <button class="nv" style="--c:var(--codex)"><svg class="g" viewBox="0 0 24 24"><circle class="f" cx="12" cy="12" r="3" stroke="none"/><path class="l" d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1"/><path class="r" d="M16 21h1a2 2 0 0 0 2-2v-5a2 2 0 0 1 2-2 2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></svg><small>Code</small></button>
+        <button class="nv" style="--c:var(--gemini)"><svg class="g" viewBox="0 0 24 24"><path class="star f" d="M11 4l1.9 5.1L18 11l-5.1 1.9L11 18l-1.9-5.1L4 11l5.1-1.9z"/><path class="tw" d="M19 2v4M17 4h4"/></svg><small>Skills</small></button>
+        <button class="nv" style="--c:var(--brand)"><svg class="g" viewBox="0 0 24 24"><rect class="f" x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path class="ln" d="M7 13h6M7 16h4"/></svg><small>Artifacts</small></button>
+        <button class="nv" style="--c:var(--tunnel)"><svg class="g" viewBox="0 0 24 24"><rect class="f" x="3" y="3" width="8" height="8" rx="2"/><path class="wire" d="M7 11v4a2 2 0 0 0 2 2h4"/><rect class="f" x="13" y="13" width="8" height="8" rx="2"/></svg><small>Workflows</small></button>
+        <hr>
+        <button class="nv" style="--c:var(--db)"><svg class="g" viewBox="0 0 24 24"><rect class="mic f" x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/><path class="arc" d="M2 7v4M22 7v4"/></svg><small>Meetings</small></button>
+      </nav>
+      <div>
+        <h2><small>C</small>Alive</h2>
+        <p>The same stroke icons, given a soft colour fill and one personality move each.</p>
+        <p>On hover the cursor blinks, the braces spread, the sparkle spins, the sheet lines draw in, the wire flows and the mic pops up. The active view keeps its move looping.</p>
+        <p>Smallest change from today. Can be stacked on A or B.</p>
+      </div>
+    </section>
+  </div>
+
+  <h3>Code, take two</h3>
+  <div class="alts">
+    <section class="alt A code-file" style="--c:var(--codex)">
+      <div class="hero"><svg class="g" viewBox="0 0 12 12"><path d="M1 0h7v1H1zM1 1h1v1H1zM7 1h2v1H7zM1 2h1v1H1zM7 2h1v1H7zM9 2h1v1H9zM1 3h1v1H1zM7 3h4v1H7zM1 4h1v1H1zM10 4h1v1H10zM1 5h1v1H1zM10 5h1v1H10zM1 6h1v1H1zM10 6h1v1H10zM1 7h1v1H1zM10 7h1v1H10zM1 8h1v1H1zM10 8h1v1H10zM1 9h1v1H1zM10 9h1v1H10zM1 10h10v1H1z"/><path class="dim" d="M8 2h1v1H8z"/><path class="a" d="M3 5h4v1H3z"/><path class="b" d="M5 7h4v1H5z"/><path class="c" d="M3 9h3v1H3z"/></svg></div>
+      <div><h2><small>C1</small>Source file</h2><p>A page with a folded corner and indented code. Lines type in on hover.</p>
+      <nav class="mini"><button class="nv" style="--c:var(--claude)"><svg class="g" viewBox="0 0 12 12"><path d="M0 1h12v2H0zM0 3h1v8H0zM11 3h1v8h-1zM0 10h12v1H0zM2 4h1v1H2zM3 5h1v1H3zM2 6h1v1H2z"/><path class="cur" d="M5 7h3v1H5z"/></svg><small>Sessions</small></button><button class="nv" aria-current="true"><svg class="g" viewBox="0 0 12 12"><path d="M1 0h7v1H1zM1 1h1v1H1zM7 1h2v1H7zM1 2h1v1H1zM7 2h1v1H7zM9 2h1v1H9zM1 3h1v1H1zM7 3h4v1H7zM1 4h1v1H1zM10 4h1v1H10zM1 5h1v1H1zM10 5h1v1H10zM1 6h1v1H1zM10 6h1v1H10zM1 7h1v1H1zM10 7h1v1H10zM1 8h1v1H1zM10 8h1v1H10zM1 9h1v1H1zM10 9h1v1H10zM1 10h10v1H1z"/><path class="dim" d="M8 2h1v1H8z"/><path class="a" d="M3 5h4v1H3z"/><path class="b" d="M5 7h4v1H5z"/><path class="c" d="M3 9h3v1H3z"/></svg><small>Code</small></button><button class="nv"><svg class="g" viewBox="0 0 12 12"><path d="M1 0h7v1H1zM1 1h1v1H1zM7 1h2v1H7zM1 2h1v1H1zM7 2h1v1H7zM9 2h1v1H9zM1 3h1v1H1zM7 3h4v1H7zM1 4h1v1H1zM10 4h1v1H10zM1 5h1v1H1zM10 5h1v1H10zM1 6h1v1H1zM10 6h1v1H10zM1 7h1v1H1zM10 7h1v1H10zM1 8h1v1H1zM10 8h1v1H10zM1 9h1v1H1zM10 9h1v1H10zM1 10h10v1H1z"/><path class="dim" d="M8 2h1v1H8z"/><path class="a" d="M3 5h4v1H3z"/><path class="b" d="M5 7h4v1H5z"/><path class="c" d="M3 9h3v1H3z"/></svg><small>Code</small></button></nav></div>
+    </section>
+    <section class="alt A code-mac" style="--c:var(--codex)">
+      <div class="hero"><svg class="g" viewBox="0 0 12 12"><path d="M1 0h10v1H1zM1 1h1v1H1zM10 1h1v1H10zM1 2h1v1H1zM3 2h4v1H3zM10 2h1v1H10zM1 3h1v1H1zM10 3h1v1H10zM1 4h1v1H1zM5 4h3v1H5zM10 4h1v1H10zM1 5h1v1H1zM10 5h1v1H10zM1 6h1v1H1zM3 6h2v1H3zM10 6h1v1H10zM1 7h10v1H1zM1 8h4v1H1zM7 8h4v1H7zM1 9h10v1H1zM2 10h1v1H2zM9 10h1v1H9zM1 11h10v1H1z"/><path class="c" d="M6 6h1v1H6z"/><path class="dim" d="M5 8h2v1H5z"/></svg></div>
+      <div><h2><small>C2</small>Retro computer</h2><p>A little beige-box computer with code on its screen and a blinking cursor. Sits next to the Sessions terminal without looking like it.</p>
+      <nav class="mini"><button class="nv" style="--c:var(--claude)"><svg class="g" viewBox="0 0 12 12"><path d="M0 1h12v2H0zM0 3h1v8H0zM11 3h1v8h-1zM0 10h12v1H0zM2 4h1v1H2zM3 5h1v1H3zM2 6h1v1H2z"/><path class="cur" d="M5 7h3v1H5z"/></svg><small>Sessions</small></button><button class="nv" aria-current="true"><svg class="g" viewBox="0 0 12 12"><path d="M1 0h10v1H1zM1 1h1v1H1zM10 1h1v1H10zM1 2h1v1H1zM3 2h4v1H3zM10 2h1v1H10zM1 3h1v1H1zM10 3h1v1H10zM1 4h1v1H1zM5 4h3v1H5zM10 4h1v1H10zM1 5h1v1H1zM10 5h1v1H10zM1 6h1v1H1zM3 6h2v1H3zM10 6h1v1H10zM1 7h10v1H1zM1 8h4v1H1zM7 8h4v1H7zM1 9h10v1H1zM2 10h1v1H2zM9 10h1v1H9zM1 11h10v1H1z"/><path class="c" d="M6 6h1v1H6z"/><path class="dim" d="M5 8h2v1H5z"/></svg><small>Code</small></button><button class="nv"><svg class="g" viewBox="0 0 12 12"><path d="M1 0h10v1H1zM1 1h1v1H1zM10 1h1v1H10zM1 2h1v1H1zM3 2h4v1H3zM10 2h1v1H10zM1 3h1v1H1zM10 3h1v1H10zM1 4h1v1H1zM5 4h3v1H5zM10 4h1v1H10zM1 5h1v1H1zM10 5h1v1H10zM1 6h1v1H1zM3 6h2v1H3zM10 6h1v1H10zM1 7h10v1H1zM1 8h4v1H1zM7 8h4v1H7zM1 9h10v1H1zM2 10h1v1H2zM9 10h1v1H9zM1 11h10v1H1z"/><path class="c" d="M6 6h1v1H6z"/><path class="dim" d="M5 8h2v1H5z"/></svg><small>Code</small></button></nav></div>
+    </section>
+    <section class="alt A code-ed" style="--c:var(--codex)">
+      <div class="hero"><svg class="g" viewBox="0 0 12 12"><path d="M0 0h12v1H0zM0 1h1v1H0zM2 1h1v1H2zM4 1h1v1H4zM6 1h6v1H6zM0 2h12v1H0zM0 3h1v1H0zM11 3h1v1H11zM0 4h1v1H0zM11 4h1v1H11zM0 5h1v1H0zM11 5h1v1H11zM0 6h1v1H0zM11 6h1v1H11zM0 7h1v1H0zM11 7h1v1H11zM0 8h1v1H0zM11 8h1v1H11zM0 9h1v1H0zM11 9h1v1H11zM0 10h12v1H0z"/><path class="dim" d="M1 4h1v1H1zM1 6h1v1H1zM1 8h1v1H1z"/><path class="a" d="M3 4h4v1H3z"/><path class="b" d="M5 6h5v1H5z"/><path class="c" d="M3 8h2v1H3z"/></svg></div>
+      <div><h2><small>C3</small>Editor</h2><p>An editor window: title-bar dots, a line-number gutter and coloured lines. Lines type in on hover.</p>
+      <nav class="mini"><button class="nv" style="--c:var(--claude)"><svg class="g" viewBox="0 0 12 12"><path d="M0 1h12v2H0zM0 3h1v8H0zM11 3h1v8h-1zM0 10h12v1H0zM2 4h1v1H2zM3 5h1v1H3zM2 6h1v1H2z"/><path class="cur" d="M5 7h3v1H5z"/></svg><small>Sessions</small></button><button class="nv" aria-current="true"><svg class="g" viewBox="0 0 12 12"><path d="M0 0h12v1H0zM0 1h1v1H0zM2 1h1v1H2zM4 1h1v1H4zM6 1h6v1H6zM0 2h12v1H0zM0 3h1v1H0zM11 3h1v1H11zM0 4h1v1H0zM11 4h1v1H11zM0 5h1v1H0zM11 5h1v1H11zM0 6h1v1H0zM11 6h1v1H11zM0 7h1v1H0zM11 7h1v1H11zM0 8h1v1H0zM11 8h1v1H11zM0 9h1v1H0zM11 9h1v1H11zM0 10h12v1H0z"/><path class="dim" d="M1 4h1v1H1zM1 6h1v1H1zM1 8h1v1H1z"/><path class="a" d="M3 4h4v1H3z"/><path class="b" d="M5 6h5v1H5z"/><path class="c" d="M3 8h2v1H3z"/></svg><small>Code</small></button><button class="nv"><svg class="g" viewBox="0 0 12 12"><path d="M0 0h12v1H0zM0 1h1v1H0zM2 1h1v1H2zM4 1h1v1H4zM6 1h6v1H6zM0 2h12v1H0zM0 3h1v1H0zM11 3h1v1H11zM0 4h1v1H0zM11 4h1v1H11zM0 5h1v1H0zM11 5h1v1H11zM0 6h1v1H0zM11 6h1v1H11zM0 7h1v1H0zM11 7h1v1H11zM0 8h1v1H0zM11 8h1v1H11zM0 9h1v1H0zM11 9h1v1H11zM0 10h12v1H0z"/><path class="dim" d="M1 4h1v1H1zM1 6h1v1H1zM1 8h1v1H1z"/><path class="a" d="M3 4h4v1H3z"/><path class="b" d="M5 6h5v1H5z"/><path class="c" d="M3 8h2v1H3z"/></svg><small>Code</small></button></nav></div>
+    </section>
+  </div>
+  <h3>Skills, take two</h3>
+  <div class="alts">
+    <section class="alt A sk-potion" style="--c:var(--gemini)">
+      <div class="hero"><svg class="g" viewBox="0 0 12 12"><path d="M4 0h4v1H4zM5 1h2v1H5zM4 2h1v1H4zM7 2h1v1H7zM4 3h1v1H4zM7 3h1v1H7zM3 4h1v1H3zM8 4h1v1H8zM2 5h1v1H2zM9 5h1v1H9zM1 6h1v1H1zM10 6h1v1H10zM1 7h10v1H1zM1 8h3v1H1zM5 8h6v1H5zM1 9h10v1H1zM2 10h8v1H2z"/><path class="b" d="M6 3h1v1H6z"/><path class="a" d="M6 4h1v1H6z"/><path class="c" d="M4 6h1v1H4z"/></svg></div>
+      <div><h2><small>S1</small>Potion</h2><p>An RPG potion, because a skill is a power-up you hand an agent. Bubbles rise on hover.</p>
+      <nav class="mini"><button class="nv" style="--c:var(--claude)"><svg class="g" viewBox="0 0 12 12"><path d="M0 1h12v2H0zM0 3h1v8H0zM11 3h1v8h-1zM0 10h12v1H0zM2 4h1v1H2zM3 5h1v1H3zM2 6h1v1H2z"/><path class="cur" d="M5 7h3v1H5z"/></svg><small>Sessions</small></button><button class="nv" aria-current="true"><svg class="g" viewBox="0 0 12 12"><path d="M4 0h4v1H4zM5 1h2v1H5zM4 2h1v1H4zM7 2h1v1H7zM4 3h1v1H4zM7 3h1v1H7zM3 4h1v1H3zM8 4h1v1H8zM2 5h1v1H2zM9 5h1v1H9zM1 6h1v1H1zM10 6h1v1H10zM1 7h10v1H1zM1 8h3v1H1zM5 8h6v1H5zM1 9h10v1H1zM2 10h8v1H2z"/><path class="b" d="M6 3h1v1H6z"/><path class="a" d="M6 4h1v1H6z"/><path class="c" d="M4 6h1v1H4z"/></svg><small>Skills</small></button><button class="nv"><svg class="g" viewBox="0 0 12 12"><path d="M4 0h4v1H4zM5 1h2v1H5zM4 2h1v1H4zM7 2h1v1H7zM4 3h1v1H4zM7 3h1v1H7zM3 4h1v1H3zM8 4h1v1H8zM2 5h1v1H2zM9 5h1v1H9zM1 6h1v1H1zM10 6h1v1H10zM1 7h10v1H1zM1 8h3v1H1zM5 8h6v1H5zM1 9h10v1H1zM2 10h8v1H2z"/><path class="b" d="M6 3h1v1H6z"/><path class="a" d="M6 4h1v1H6z"/><path class="c" d="M4 6h1v1H4z"/></svg><small>Skills</small></button></nav></div>
+    </section>
+    <section class="alt A sk-book" style="--c:var(--gemini)">
+      <div class="hero"><svg class="g" viewBox="0 0 12 12"><path d="M1 0h9v1H1zM1 1h10v1H1zM1 2h5v1H1zM7 2h4v1H7zM1 3h4v1H1zM8 3h3v1H8zM1 4h3v1H1zM9 4h2v1H9zM1 5h4v1H1zM8 5h3v1H8zM1 6h5v1H1zM7 6h4v1H7zM1 7h10v1H1zM1 8h10v1H1zM1 9h1v1H1zM1 10h10v1H1zM7 11h2v1H7z"/><path class="a" d="M6 2h1v1H6zM5 3h3v1H5zM4 4h5v1H4zM5 5h3v1H5zM6 6h1v1H6z"/><path class="dim" d="M2 9h9v1H2z"/></svg></div>
+      <div><h2><small>S2</small>Spellbook</h2><p>A spellbook with a star on the cover and a ribbon bookmark. The star twinkles on hover.</p>
+      <nav class="mini"><button class="nv" style="--c:var(--claude)"><svg class="g" viewBox="0 0 12 12"><path d="M0 1h12v2H0zM0 3h1v8H0zM11 3h1v8h-1zM0 10h12v1H0zM2 4h1v1H2zM3 5h1v1H3zM2 6h1v1H2z"/><path class="cur" d="M5 7h3v1H5z"/></svg><small>Sessions</small></button><button class="nv" aria-current="true"><svg class="g" viewBox="0 0 12 12"><path d="M1 0h9v1H1zM1 1h10v1H1zM1 2h5v1H1zM7 2h4v1H7zM1 3h4v1H1zM8 3h3v1H8zM1 4h3v1H1zM9 4h2v1H9zM1 5h4v1H1zM8 5h3v1H8zM1 6h5v1H1zM7 6h4v1H7zM1 7h10v1H1zM1 8h10v1H1zM1 9h1v1H1zM1 10h10v1H1zM7 11h2v1H7z"/><path class="a" d="M6 2h1v1H6zM5 3h3v1H5zM4 4h5v1H4zM5 5h3v1H5zM6 6h1v1H6z"/><path class="dim" d="M2 9h9v1H2z"/></svg><small>Skills</small></button><button class="nv"><svg class="g" viewBox="0 0 12 12"><path d="M1 0h9v1H1zM1 1h10v1H1zM1 2h5v1H1zM7 2h4v1H7zM1 3h4v1H1zM8 3h3v1H8zM1 4h3v1H1zM9 4h2v1H9zM1 5h4v1H1zM8 5h3v1H8zM1 6h5v1H1zM7 6h4v1H7zM1 7h10v1H1zM1 8h10v1H1zM1 9h1v1H1zM1 10h10v1H1zM7 11h2v1H7z"/><path class="a" d="M6 2h1v1H6zM5 3h3v1H5zM4 4h5v1H4zM5 5h3v1H5zM6 6h1v1H6z"/><path class="dim" d="M2 9h9v1H2z"/></svg><small>Skills</small></button></nav></div>
+    </section>
+    <section class="alt A sk-scroll" style="--c:var(--gemini)">
+      <div class="hero"><svg class="g" viewBox="0 0 12 12"><path d="M1 0h10v1H1zM0 1h1v1H0zM11 1h1v1H11zM1 2h10v1H1zM2 3h1v1H2zM9 3h1v1H9zM2 4h1v1H2zM9 4h1v1H9zM2 5h1v1H2zM9 5h1v1H9zM2 6h1v1H2zM9 6h1v1H9zM2 7h1v1H2zM9 7h1v1H9zM2 8h1v1H2zM9 8h1v1H9zM1 9h10v1H1zM0 10h1v1H0zM11 10h1v1H11zM1 11h10v1H1z"/><path class="dim" d="M1 1h10v1H1zM1 10h10v1H1z"/><path class="a" d="M4 4h4v1H4z"/><path class="b" d="M4 6h3v1H4z"/><path class="c" d="M4 8h4v1H4z"/></svg></div>
+      <div><h2><small>S3</small>Scroll</h2><p>A rolled scroll of instructions, which is what a skill literally is. Lines write in on hover.</p>
+      <nav class="mini"><button class="nv" style="--c:var(--claude)"><svg class="g" viewBox="0 0 12 12"><path d="M0 1h12v2H0zM0 3h1v8H0zM11 3h1v8h-1zM0 10h12v1H0zM2 4h1v1H2zM3 5h1v1H3zM2 6h1v1H2z"/><path class="cur" d="M5 7h3v1H5z"/></svg><small>Sessions</small></button><button class="nv" aria-current="true"><svg class="g" viewBox="0 0 12 12"><path d="M1 0h10v1H1zM0 1h1v1H0zM11 1h1v1H11zM1 2h10v1H1zM2 3h1v1H2zM9 3h1v1H9zM2 4h1v1H2zM9 4h1v1H9zM2 5h1v1H2zM9 5h1v1H9zM2 6h1v1H2zM9 6h1v1H9zM2 7h1v1H2zM9 7h1v1H9zM2 8h1v1H2zM9 8h1v1H9zM1 9h10v1H1zM0 10h1v1H0zM11 10h1v1H11zM1 11h10v1H1z"/><path class="dim" d="M1 1h10v1H1zM1 10h10v1H1z"/><path class="a" d="M4 4h4v1H4z"/><path class="b" d="M4 6h3v1H4z"/><path class="c" d="M4 8h4v1H4z"/></svg><small>Skills</small></button><button class="nv"><svg class="g" viewBox="0 0 12 12"><path d="M1 0h10v1H1zM0 1h1v1H0zM11 1h1v1H11zM1 2h10v1H1zM2 3h1v1H2zM9 3h1v1H9zM2 4h1v1H2zM9 4h1v1H9zM2 5h1v1H2zM9 5h1v1H9zM2 6h1v1H2zM9 6h1v1H9zM2 7h1v1H2zM9 7h1v1H9zM2 8h1v1H2zM9 8h1v1H9zM1 9h10v1H1zM0 10h1v1H0zM11 10h1v1H11zM1 11h10v1H1z"/><path class="dim" d="M1 1h10v1H1zM1 10h10v1H1z"/><path class="a" d="M4 4h4v1H4z"/><path class="b" d="M4 6h3v1H4z"/><path class="c" d="M4 8h4v1H4z"/></svg><small>Skills</small></button></nav></div>
+    </section>
+  </div>
+
+</div>

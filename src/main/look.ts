@@ -249,6 +249,7 @@ export interface Prefs {
   notify?: boolean // unset = on
   soundDecision?: boolean
   sound?: Sound // unset = Ping
+  railIcons?: 'pixel' | 'alive' // unset = pixel
 }
 export const getPrefs = () => load<Prefs>('prefs.json', {})
 export const setPrefs = (patch: Record<string, unknown>) => save('prefs.json', { ...getPrefs(), ...patch })

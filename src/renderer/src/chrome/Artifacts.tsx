@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { call } from '../api'
-import { revealChat } from '../state/actions'
+import { openInCode, revealChat } from '../state/actions'
 import { get, toast } from '../state/store'
 import type { Paste } from '../../../shared/types'
 
 type Out = { name: string; ts: number }
 const IMG = /\.(png|jpe?g|gif|webp|svg)$/i
+const TEXT = /\.(txt|md|markdown|mdx|json|jsonl|csv|tsv|ya?ml|toml|xml|html?|css|[cm]?[jt]sx?|py|rb|go|rs|sh|sql|log|ini|env|diff|patch)$/i
 
 /** Images pasted into this project's chats (.those-guys/pastes) and files agents saved (.those-guys/out), newest first. */
 export function ArtifactsView({ pid }: { pid: string }) {
@@ -33,7 +34,9 @@ export function ArtifactsView({ pid }: { pid: string }) {
           <figure key={`out/${p.name}`}>
             {IMG.test(p.name)
               ? <img src={`tg-asset://out/${pid}/${encodeURIComponent(p.name)}`} alt={p.name} title="Open" onClick={() => call('chats:openOut', pid, p.name)} />
-              : <div className="afile" title="Open" onClick={() => call('chats:openOut', pid, p.name)}>{p.name.split('.').pop()}</div>}
+              : TEXT.test(p.name)
+                ? <div className="afile" title="Open in Code" onClick={() => openInCode(pid, `${dir}/${p.name}`)}>{p.name.split('.').pop()}</div>
+                : <div className="afile" title="Open" onClick={() => call('chats:openOut', pid, p.name)}>{p.name.split('.').pop()}</div>}
             <figcaption>
               <em>{p.name}</em>
               <small>{new Date(p.ts).toLocaleString()}</small>

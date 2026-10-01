@@ -358,6 +358,7 @@ export const PrefsPatchSchema = z.object({
   notify: z.boolean(),
   soundDecision: z.boolean(),
   sound: z.enum(Object.keys(SOUNDS) as [Sound, ...Sound[]]),
+  railIcons: z.enum(['pixel', 'alive']),
 }).partial().strict()
 
 const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'plan', 'review'] as const

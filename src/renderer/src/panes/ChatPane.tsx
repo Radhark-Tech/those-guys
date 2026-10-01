@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useApp, get, drafts, acct, acctColor, acctIcon, acctLogo, acctName, modelLabel, rememberModel } from '../state/store'
-import { addPane, enqueue, send, setChatModel, steer, unqueue } from '../state/actions'
+import { addPane, enqueue, openInCode, send, setChatModel, steer, unqueue } from '../state/actions'
 import { call } from '../api'
 import { popAt, menuAt } from '../ui'
 import { ModelPicker } from './ModelPicker'
@@ -66,7 +66,11 @@ addEventListener('click', (e) => {
   const a = (e.target as Element).closest?.('.tui a') as HTMLAnchorElement | null
   if (!a) return
   e.preventDefault()
-  if (e.metaKey) window.open(a.href)
+  // file paths open in Code on a plain click (in-app, nothing to misfire), resolved against the chat's project
+  const f = a.dataset.file && /^(.*?)(?::(\d+)(?::\d+)?|#L(\d+)\S*)?$/.exec(a.dataset.file)
+  const pid = (a.closest('[data-pid]') as HTMLElement | null)?.dataset.pid
+  if (f && pid) openInCode(pid, f[1].startsWith('/') ? f[1] : `${get().projects.find((p) => p.id === pid)?.path}/${f[1].replace(/^\.\//, '')}`, Number(f[2] ?? f[3]) || undefined)
+  else if (e.metaKey && !a.dataset.file) window.open(a.href)
 }, true)
 
 /** Bare http(s) URLs become links (trailing punctuation stays text); main opens them in the browser. */
@@ -74,14 +78,22 @@ const URL_RE = /(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]])/g
 const links = (text: string, key = ''): ReactNode[] =>
   text.split(URL_RE).map((p, i) => (i % 2 ? <a key={key + i} href={p} title="⌘-click to open">{p}</a> : p))
 
+/** Paths with a known source/text extension (optionally :line[:col]) become links to the file in Code. */
+const FILE_RE = /(?<![\w/.@-])((?:\.{0,2}\/)?(?:[\w@.-]+\/)*[\w@-][\w@.-]*\.(?:tsx?|jsx?|mjs|cjs|json|jsonl|mdx?|css|scss|html?|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|ya?ml|toml|sql|txt|csv|env|xml|svg|lock)(?::\d+(?::\d+)?)?)(?![\w/])/g
+const files = (text: string, key = ''): ReactNode[] =>
+  text.split(FILE_RE).map((p, i) => (i % 2 ? <a key={key + i} data-file={p} title="Open in Code">{p}</a> : p))
+/** URLs, then file paths in what's left. */
+const rich = (text: string, key = ''): ReactNode[] => links(text, key).flatMap((n, i) => (typeof n === 'string' ? files(n, `${key}${i}f`) : n))
+
 /** `code`, **bold** and [links](url) inside agent text, nothing fancier: the transcript is a terminal. */
 const inline = (text: string): ReactNode[] =>
-  text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g).flatMap((p, i) => {
-    if (p.startsWith('`') && p.endsWith('`')) return <code key={i}>{links(p.slice(1, -1), `${i}-`)}</code>
-    if (p.startsWith('**') && p.endsWith('**')) return <b key={i}>{links(p.slice(2, -2), `${i}-`)}</b>
-    const m = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(p)
-    if (m) return <a key={i} href={m[2]} title={`${m[2]}\n⌘-click to open`}>{m[1]}</a>
-    return links(p, `${i}-`)
+  text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^\s)]+\))/g).flatMap((p, i) => {
+    if (p.startsWith('`') && p.endsWith('`')) return <code key={i}>{rich(p.slice(1, -1), `${i}-`)}</code>
+    if (p.startsWith('**') && p.endsWith('**')) return <b key={i}>{rich(p.slice(2, -2), `${i}-`)}</b>
+    const m = /^\[([^\]]+)\]\(([^\s)]+)\)$/.exec(p)
+    // Codex cites files as [name](/abs/path:12)
+    if (m) return /^https?:/.test(m[2]) ? <a key={i} href={m[2]} title={`${m[2]}\n⌘-click to open`}>{m[1]}</a> : <a key={i} data-file={m[2]} title={`${m[2]}\nOpen in Code`}>{m[1]}</a>
+    return rich(p, `${i}-`)
   })
 
 /** A plan's markdown, terminal-style: headings bold, bullets and `code`/**bold** inline. */
@@ -201,7 +213,7 @@ function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId
   })
 
   return (
-    <div className="tui" ref={ref} onScroll={(ev) => { const t = ev.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40 }}>
+    <div className="tui" data-pid={pid} ref={ref} onScroll={(ev) => { const t = ev.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40 }}>
       {first < 0 && (
         <div className="empty">
           <span className="pet" style={{ color: `var(${acctColor(model.accountId)})` }}><AgentPet provider={acct(model.accountId)?.account.provider} /></span>
@@ -227,7 +239,7 @@ type ToolCall = { name: string; summary: string; r?: Extract<LogEntry, { t: 'too
 function ToolLine({ name, summary, r }: ToolCall) {
   return (
     <>
-      <span className="bl">●</span> {name}({summary})
+      <span className="bl">●</span> {name}({files(summary)})
       {r && <>{'\n  '}<span className="res">⎿  <span className={r.ok ? '' : 'er'}>{r.summary || (r.ok ? 'done' : 'failed')}</span></span></>}
     </>
   )
