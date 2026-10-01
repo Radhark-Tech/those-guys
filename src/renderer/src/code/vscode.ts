@@ -166,6 +166,12 @@ export async function applyLook() {
   updateUserConfiguration(userConfig())
 }
 
+// the bits of VS Code's language service we use (its type isn't exported)
+let languages: { isRegisteredLanguageId(id: string): boolean; getLanguageIdByLanguageName(name: string): string | null; guessLanguageIdByFilepathOrFirstLine(uri: monaco.Uri): string | null } | null = null
+/** A language id for a Markdown fence name: an id, an alias (TypeScript) or an extension (ts). */
+export const fenceLanguage = (tag: string) =>
+  languages && (languages.isRegisteredLanguageId(tag) ? tag : languages.getLanguageIdByLanguageName(tag) ?? languages.guessLanguageIdByFilepathOrFirstLine(monaco.Uri.file(`x.${tag}`)))
+
 let ready: Promise<void> | null = null
 export function initVscode(): Promise<void> {
   ready ??= (async () => {
@@ -191,6 +197,7 @@ export function initVscode(): Promise<void> {
     // File icon themes match some files by language: hand them VS Code's language registry (the extensions'
     // languages live there, not in monaco.languages), again whenever it changes.
     const ls = await getService(ILanguageService)
+    languages = ls
     const langsNow = () => setLanguages(ls.getRegisteredLanguageIds().map((id) => ({ id, extensions: [...ls.getExtensions(id)], filenames: [...ls.getFilenames(id)] })))
     langsNow()
     ls.onDidChange(langsNow)

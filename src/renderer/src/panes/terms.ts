@@ -1,5 +1,6 @@
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { WebglAddon } from '@xterm/addon-webgl'
 import '@xterm/xterm/css/xterm.css'
 import { call } from '../api'
 import { useLook } from '../look'
@@ -92,6 +93,12 @@ export function getTerm(ptyId: string): Entry {
   const el = document.createElement('div')
   el.style.height = '100%'
   term.open(el)
+  // WebGL draws box/block glyphs itself, filling the cell: the DOM renderer leaves gaps at lineHeight > 1.
+  try {
+    const gl = new WebglAddon()
+    gl.onContextLoss(() => gl.dispose())
+    term.loadAddon(gl)
+  } catch {}
   term.onData((d) => call('pty:write', ptyId, d))
   term.onSelectionChange(() => term.hasSelection() && navigator.clipboard.writeText(term.getSelection()))
   term.onResize(({ cols, rows }) => call('pty:resize', ptyId, cols, rows))

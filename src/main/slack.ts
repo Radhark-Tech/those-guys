@@ -8,8 +8,8 @@ import { load, save } from './store'
  */
 export const MANIFEST = {
   display_information: { name: 'Those guys', description: 'Meeting summaries from Those guys', background_color: '#1d1e2b' },
-  features: { bot_user: { display_name: 'Those guys', always_online: false } },
-  oauth_config: { scopes: { bot: ['chat:write', 'chat:write.public', 'files:write', 'channels:read', 'groups:read'] } },
+  features: { bot_user: { display_name: 'Those guys', always_online: false }, app_home: { messages_tab_enabled: true, messages_tab_read_only_enabled: true } },
+  oauth_config: { scopes: { bot: ['chat:write', 'chat:write.public', 'files:write', 'channels:read', 'groups:read', 'users:read'] } },
   settings: { org_deploy_enabled: false, socket_mode_enabled: false, token_rotation_enabled: false },
 }
 
@@ -78,6 +78,19 @@ export async function slackChannels() {
   do {
     const r = await api('conversations.list', { types: 'public_channel,private_channel', exclude_archived: 'true', limit: '1000', ...(cursor ? { cursor } : {}) })
     for (const c of r.channels ?? []) out.push({ id: c.id, name: c.name, private: !!c.is_private })
+    cursor = r.response_metadata?.next_cursor ?? ''
+  } while (cursor && out.length < 5000)
+  return out.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** The workspace's people, to send to as a DM from the app (posting to a user id lands in its Messages tab). */
+export async function slackPeople() {
+  const out: { id: string; name: string; private: boolean; person: true }[] = []
+  let cursor = ''
+  do {
+    const r = await api('users.list', { limit: '1000', ...(cursor ? { cursor } : {}) }, { form: true })
+    for (const u of r.members ?? [])
+      if (!u.deleted && !u.is_bot && u.id !== 'USLACKBOT') out.push({ id: u.id, name: u.profile?.display_name || u.real_name || u.name, private: true, person: true })
     cursor = r.response_metadata?.next_cursor ?? ''
   } while (cursor && out.length < 5000)
   return out.sort((a, b) => a.name.localeCompare(b.name))

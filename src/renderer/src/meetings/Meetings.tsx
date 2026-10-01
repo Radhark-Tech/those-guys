@@ -77,6 +77,8 @@ function LabelEdit({ m }: { m: Meeting }) {
 /* ---------- Slack: the meeting's card and its summary in the thread, only when asked ---------- */
 
 const CHANNEL_KEY = 'tg.slackChannel' // the channel last used per label ('' = any)
+/** #channel, or @person: their DM channel ids start with D. */
+const slackTag = (s: { name: string; person?: boolean; channel?: string }) => (s.person || s.channel?.startsWith('D') ? '@' : '#') + s.name
 
 function SlackSend({ m }: { m: Meeting }) {
   const [status, setStatus] = useState<{ team: string } | null | undefined>(undefined)
@@ -85,10 +87,12 @@ function SlackSend({ m }: { m: Meeting }) {
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string>()
+  const [peopleErr, setPeopleErr] = useState<string>()
   const last = stored<Record<string, string>>(CHANNEL_KEY) ?? {}
   const loadChannels = () =>
-    call('slack:channels')
-      .then((list) => {
+    Promise.all([call('slack:channels'), call('slack:people').catch((e) => (setPeopleErr(errText(e)), [] as SlackChannel[]))])
+      .then(([chans, people]) => {
+        const list = [...chans, ...people]
         setChannels(list)
         const want = last[m.label ?? ''] ?? last['']
         setCh(list.some((c) => c.id === want) ? want : '')
@@ -122,7 +126,7 @@ function SlackSend({ m }: { m: Meeting }) {
     const r = await call('meetings:slack', m.id, c.id, c.name)
     keep(CHANNEL_KEY, { ...last, [m.label ?? '']: c.id, '': c.id })
     closePop()
-    toast(r.image ? `Sent to #${c.name}.` : `Sent to #${c.name}, without the card: Slack didn’t take the image in time.`)
+    toast(r.image ? `Sent to ${slackTag(c)}.` : `Sent to ${slackTag(c)}, without the card: Slack didn’t take the image in time.`)
   })
   const createApp = async () => window.open(`https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(await call('slack:manifest'))}`)
   const copyManifest = async () => {
@@ -152,12 +156,20 @@ function SlackSend({ m }: { m: Meeting }) {
   return (
     <div className="mslack">
       <div className="mrow"><b>Send to Slack</b><span className="grow" /><small>{status.team}</small></div>
-      {!!m.slack?.length && <small>Already sent to {m.slack.map((s) => `#${s.name}`).join(', ')}.</small>}
-      <select value={ch} disabled={!channels} onChange={(e) => setCh(e.target.value)} aria-label="Slack channel">
-        <option value="">{channels ? 'Pick a channel' : 'Loading channels…'}</option>
-        {channels?.map((c) => <option key={c.id} value={c.id}>#{c.name}{c.private ? ' (private)' : ''}</option>)}
+      {!!m.slack?.length && <small>Already sent to {m.slack.map(slackTag).join(', ')}.</small>}
+      <select value={ch} disabled={!channels} onChange={(e) => setCh(e.target.value)} aria-label="Slack channel or person">
+        <option value="">{channels ? 'Pick a channel or person' : 'Loading channels…'}</option>
+        <optgroup label="Channels">
+          {channels?.filter((c) => !c.person).map((c) => <option key={c.id} value={c.id}>#{c.name}{c.private ? ' (private)' : ''}</option>)}
+        </optgroup>
+        {channels?.some((c) => c.person) && (
+          <optgroup label="People">
+            {channels.filter((c) => c.person).map((c) => <option key={c.id} value={c.id}>@{c.name}</option>)}
+          </optgroup>
+        )}
       </select>
-      <small>Posts a card with the meeting’s name, and its summary in the thread. Private channels need /invite @Those guys first.</small>
+      <small>Posts a card with the meeting’s name, and its summary in the thread. Private channels need /invite @Those guys first; people get it as a DM from the app.</small>
+      {peopleErr && <small>No people to pick: {peopleErr}</small>}
       <div className="mrow">
         <button className="btn go" disabled={busy || !ch} onClick={send}>{busy ? 'Sending…' : 'Send'}</button>
         <span className="grow" />

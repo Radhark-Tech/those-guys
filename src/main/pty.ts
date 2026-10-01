@@ -24,7 +24,7 @@ export function createShell(wc: WebContents, owner: string, cwd: string, cmd?: s
     cols: 100,
     rows: 30,
     cwd,
-    env: { ...process.env, TERM_PROGRAM: 'those-guys' } as Record<string, string>,
+    env: { ...process.env, TERM_PROGRAM: 'those-guys', COLORTERM: 'truecolor' } as Record<string, string>,
   })
   const s: Shell = { proc, owner, cmd, buf: '' }
   shells.set(id, s)

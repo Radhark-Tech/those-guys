@@ -147,7 +147,8 @@ export interface Meeting {
   /** Where it was posted on Slack. */
   slack?: { channel: string; name: string; link?: string; at: number }[]
 }
-export type SlackChannel = { id: string; name: string; private: boolean }
+/** A channel, or a person (`person`) to DM. */
+export type SlackChannel = { id: string; name: string; private: boolean; person?: boolean }
 export type MeetingLang = 'pt-BR' | 'en-US'
 export const MEETING_LANGS: Record<MeetingLang, string> = { 'pt-BR': 'Português', 'en-US': 'English' }
 /** What a workflow can run on besides a schedule: a meeting's transcript being complete, or its summary written. */

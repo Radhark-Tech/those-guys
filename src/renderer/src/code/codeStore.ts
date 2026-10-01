@@ -5,15 +5,16 @@ import { initVscode, createModelReference, monaco, fsProvider } from './vscode'
 import { ensureLanguageClient } from './lsp'
 
 export interface Tab {
-  key: string // `${kind}:${path}`
-  kind: 'file' | 'diff'
+  key: string // `${kind}:${path}`, commits `commit:${ref}:${path}`
+  kind: 'file' | 'diff' | 'image' | 'md' | 'commit' // md is the rendered preview; commit a file's change in one commit
   path: string
+  ref?: string // the commit, for kind 'commit'
   preview: boolean // italic tab that the next single-click replaces
 }
 export interface ProjectCode {
   tabs: Tab[]
   active: string | null
-  side: 'files' | 'search' | null
+  side: 'files' | 'search' | 'git' | null
   sideW: number
   termH: number
   termOpen: boolean
@@ -60,6 +61,13 @@ export function adoptRef(pid: string, path: string, ref: ModelRef) {
   return ref
 }
 
+const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i
+const MD = /\.(md|markdown|mdx)$/i
+export const isImage = (path: string) => IMAGE.test(path)
+export const isMd = (path: string) => MD.test(path)
+/** Tabs that show a text model (images read the file themselves, commits read git). */
+const needsModel = (kind: Tab['kind']) => kind !== 'image' && kind !== 'commit'
+
 async function ensureModel(pid: string, path: string): Promise<boolean> {
   if (refs.has(path)) return true
   await initVscode()
@@ -88,7 +96,7 @@ export function pc(pid: string): ProjectCode {
     set({ byProject: { ...get().byProject, [pid]: p } })
     // tabs restored from last time need their models
     const restored = p
-    Promise.all(restored.tabs.map((t) => ensureModel(pid, t.path))).then((oks) => {
+    Promise.all(restored.tabs.map((t) => !needsModel(t.kind) || ensureModel(pid, t.path))).then((oks) => {
       const bad = restored.tabs.filter((_, i) => !oks[i]).map((t) => t.key)
       if (bad.length) upd(pid, (c) => ({ ...c, tabs: c.tabs.filter((t) => !bad.includes(t.key)), active: bad.includes(c.active ?? '') ? c.tabs[0]?.key ?? null : c.active }))
     })
@@ -105,7 +113,7 @@ export function upd(pid: string, f: (p: ProjectCode) => ProjectCode) {
   } catch {}
 }
 
-const tabKey = (kind: Tab['kind'], path: string) => `${kind}:${path}`
+const tabKey = (kind: Tab['kind'], path: string, ref?: string) => (ref ? `${kind}:${ref}:${path}` : `${kind}:${path}`)
 export const rel = (pid: string, path: string) => {
   const root = appGet().projects.find((p) => p.id === pid)?.path ?? ''
   return path.startsWith(root + '/') ? path.slice(root.length + 1) : path
@@ -114,18 +122,21 @@ export const abs = (pid: string, relPath: string) => `${appGet().projects.find((
 
 /* ---------- tabs ---------- */
 
-/** Open a file. Single-click opens a preview tab that the next preview replaces; editing or double-click keeps it. */
-export async function openFile(pid: string, path: string, o: { preview?: boolean; line?: number; col?: number; kind?: Tab['kind'] } = {}) {
-  const kind = o.kind ?? 'file'
-  if (!(await ensureModel(pid, path))) return
-  const key = tabKey(kind, path)
+/**
+ * Open a file: images in the image viewer, Markdown rendered, the rest in the editor (`kind` overrides).
+ * A preview tab is replaced by the next preview; editing or double-click keeps it.
+ */
+export async function openFile(pid: string, path: string, o: { preview?: boolean; line?: number; col?: number; kind?: Tab['kind']; ref?: string } = {}) {
+  const kind = o.kind ?? (isImage(path) ? 'image' : isMd(path) && !o.line ? 'md' : 'file')
+  if (needsModel(kind) && !(await ensureModel(pid, path))) return
+  const key = tabKey(kind, path, o.ref)
   upd(pid, (p) => {
     const existing = p.tabs.find((t) => t.key === key)
     let tabs = p.tabs
     if (existing) {
       if (!o.preview && existing.preview) tabs = tabs.map((t) => (t.key === key ? { ...t, preview: false } : t))
     } else {
-      const tab: Tab = { key, kind, path, preview: !!o.preview }
+      const tab: Tab = { key, kind, path, preview: !!o.preview, ...(o.ref ? { ref: o.ref } : {}) }
       const pi = tabs.findIndex((t) => t.preview)
       if (o.preview && pi >= 0) {
         const replaced = tabs[pi]
@@ -140,6 +151,9 @@ export async function openFile(pid: string, path: string, o: { preview?: boolean
   })
   if (o.line) set({ reveal: { path, line: o.line, col: o.col ?? 1 } })
 }
+
+/** The file an open tab shows. */
+export const tabPath = (pid: string, key: string | null | undefined) => pc(pid).tabs.find((t) => t.key === key)?.path
 
 export const pinTab = (pid: string, key: string) => upd(pid, (p) => ({ ...p, tabs: p.tabs.map((t) => (t.key === key ? { ...t, preview: false } : t)) }))
 
@@ -209,7 +223,7 @@ export async function reopenClosed(pid: string) {
   const t = pc(pid).closed.at(-1)
   if (!t) return
   upd(pid, (p) => ({ ...p, closed: p.closed.slice(0, -1) }))
-  await openFile(pid, t.path, { kind: t.kind })
+  await openFile(pid, t.path, { kind: t.kind, ref: t.ref })
 }
 
 /* ---------- disk changes: agents and shells edit files too ---------- */

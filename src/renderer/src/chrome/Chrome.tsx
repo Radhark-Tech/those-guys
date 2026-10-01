@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useApp, set, curSession, isDraft, acctColor, acctIcon, acctName, modelLabel, toast } from '../state/store'
-import { addProject, closeProject, openProject, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow } from '../state/actions'
+import { addProject, closeProject, openProject, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting } from '../state/actions'
 import { menuAt, openMenu, confirmDlg, popAt, closePop, type MenuItem } from '../ui'
 import type { LogEntry, Workflow } from '../../../shared/types'
 import { call } from '../api'
@@ -116,6 +116,8 @@ const RAIL_ICONS = {
 
 export function Rail() {
   const view = useApp((s) => s.view)
+  const rec = useApp((s) => s.meetLive?.status)
+  const liveId = useApp((s) => s.meetLive?.id)
   const nv = (v: keyof typeof RAIL_ICONS, label: string, c: string, kbd: string) => (
     <button className="nv" aria-current={view === v} style={{ ['--c' as any]: `var(${c})` }} onClick={() => set({ view: v })} title={`${label} ${kbd}`}>
       <svg className="g" viewBox="0 0 24 24" aria-hidden>{RAIL_ICONS[v]}</svg>
@@ -129,7 +131,12 @@ export function Rail() {
       {nv('skills', 'Skills', '--gemini', '⌘3')}
       {nv('artifacts', 'Artifacts', '--brand', '⌘4')}
       {nv('workflows', 'Workflows', '--tunnel', '⌘5')}
-      {nv('meetings', 'Meetings', '--db', '⌘6')}
+      <hr className="rsep" />
+      <button className="nv" aria-current={view === 'meetings'} style={{ ['--c' as any]: 'var(--db)' }} onClick={() => (liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={rec ? `Meetings · ${rec === 'recording' ? 'recording now' : rec} ⌘6` : 'Meetings ⌘6'}>
+        <svg className="g" viewBox="0 0 24 24" aria-hidden>{RAIL_ICONS.meetings}</svg>
+        {rec && <span className={rec === 'recording' ? 'led rec' : 'led busy rec'} style={{ ['--sc' as any]: 'var(--rec)' }} />}
+        <small>{rec === 'recording' ? 'Recording' : 'Meetings'}</small>
+      </button>
       <button className="nv theme" style={{ ['--c' as any]: 'var(--dev)' }} title="Theme · ⌥⌘T flips light/dark" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right + 6, r.top, themeMenu()) }}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><circle cx="13.5" cy="6.5" r=".5" /><circle cx="17.5" cy="10.5" r=".5" /><circle cx="8.5" cy="7.5" r=".5" /><circle cx="6.5" cy="12.5" r=".5" /><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z" /></svg>
         <small>Theme</small>
@@ -343,7 +350,7 @@ function UsagePop() {
           <div key={a.id} style={{ display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px solid var(--line)', paddingTop: 8 }}>
             <span><span style={{ color: `var(${acctColor(a.id)})` }}>{acctIcon(a.id)}</span> {acctName(a.id)}</span>
             {rows.length ? rows.map((l) => (
-              <span key={l.kind} className="u mono" style={{ ['--c' as any]: `var(${acctColor(a.id)})`, ['--v' as any]: `${Math.round((l.utilization ?? 0) * 100)}%`, fontSize: 11 }}>
+              <span key={l.kind} className="um mono" style={{ ['--c' as any]: `var(${acctColor(a.id)})`, ['--v' as any]: `${Math.round((l.utilization ?? 0) * 100)}%`, fontSize: 11 }}>
                 {l.kind.replace('five_hour', '5h').replace('seven_day', 'week')}<em style={{ width: 120 }} /><b>{l.utilization != null ? Math.round(l.utilization * 100) + '%' : l.status}</b>
                 {l.resetsAt && <span style={{ color: 'var(--faint)' }}>resets {new Date(l.resetsAt * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span>}
               </span>
@@ -469,7 +476,7 @@ export function StatusBar() {
             const l = limits[`${id}:five_hour`] ?? limits[`${id}:seven_day`]
             const v = l?.utilization != null ? Math.round(l.utilization * 100) : null
             return (
-              <span key={id} className={`u${v != null && v > 70 ? ' hot' : ''}`} style={{ ['--c' as any]: `var(${acctColor(id)})`, ['--v' as any]: `${v ?? 0}%` }}>
+              <span key={id} className={`um${v != null && v > 70 ? ' hot' : ''}`} style={{ ['--c' as any]: `var(${acctColor(id)})`, ['--v' as any]: `${v ?? 0}%` }}>
                 <i>{acctIcon(id)}</i>{acctName(id).split(' · ')[1]}{v != null && <><em /><b>{v}%</b></>}
               </span>
             )

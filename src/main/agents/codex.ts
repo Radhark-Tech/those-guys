@@ -4,21 +4,33 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { RunOptions } from './claude'
 import { codexHome, contextWindowOf } from './models'
-import { isStage } from '../../shared/types'
+import type { PermissionMode } from '../../shared/types'
 
 // Warnings Codex prints on every run that say nothing about this chat.
 const NOISE = /unrecognized configuration setting|Under-development features|suppress_unstable_features_warning/
 
+const shell = (cmd: unknown) => String(cmd ?? '').replace(/^\/bin\/\w+ -lc /, '').replace(/^'(.*)'$/s, '$1')
 const itemTool = (it: any): { name: string; summary: string } => {
   switch (it.type) {
-    case 'commandExecution': return { name: 'Bash', summary: String(it.command ?? '').replace(/^\/bin\/\w+ -lc /, '').replace(/^'(.*)'$/s, '$1') }
+    case 'commandExecution': return { name: 'Bash', summary: shell(it.command) }
     case 'fileChange': return { name: 'Edit', summary: (it.changes ?? []).map((c: any) => c.path).join(', ') }
     case 'mcpToolCall': return { name: `${it.server ?? 'mcp'}:${it.tool ?? ''}`, summary: '' }
     case 'webSearch': return { name: 'WebSearch', summary: it.query ?? '' }
     default: return { name: it.type, summary: '' }
   }
 }
-const SILENT = new Set(['agentMessage', 'reasoning', 'userMessage'])
+const SILENT = new Set(['agentMessage', 'reasoning', 'userMessage', 'plan'])
+
+/** The chat's mode as Codex's own presets: Read Only asks before any write, Auto asks only to leave the sandbox. */
+const POLICY: Record<PermissionMode, object> = {
+  agent: {}, // the user's config.toml decides
+  // these ask you, not the auto-reviewer a config.toml may name
+  default: { sandbox: 'read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user' },
+  acceptEdits: { sandbox: 'workspace-write', approvalPolicy: 'untrusted', approvalsReviewer: 'user' }, // edits run, commands outside Codex's trusted set ask
+  auto: { sandbox: 'workspace-write', approvalPolicy: 'on-request' },
+  plan: { sandbox: 'read-only', approvalPolicy: 'never' },
+  review: { sandbox: 'read-only', approvalPolicy: 'never' },
+}
 
 const inputOf = (text: string, images: string[] = []) => [{ type: 'text', text, text_elements: [] }, ...images.map((path) => ({ type: 'localImage', path }))]
 
@@ -46,16 +58,15 @@ function readLimits(home: string, thread: string) {
   return null
 }
 
-/**
- * One turn over `codex app-server` (JSON-RPC, one JSON object per line on stdio): start or resume the thread,
- * start the turn, and `turn/steer` whatever the user sends while it runs. One process per turn.
- * ponytail: approvals are 'never' like `codex exec`, so the sandbox is still the permission boundary;
- * inline approvals = answer item/commandExecution|fileChange/requestApproval with askPermission.
- */
 /** The model list comes from Codex's server-side cache, which can name models newer than the installed CLI. */
 const withHint = (text: string) =>
   /not supported when using Codex/.test(text) ? `${text}\n\nThis model is newer than your codex CLI. Update it with: npm i -g @openai/codex@latest` : text
 
+/**
+ * One turn over `codex app-server` (JSON-RPC, one JSON object per line on stdio): start or resume the thread,
+ * start the turn, and `turn/steer` whatever the user sends while it runs. One process per turn.
+ * Approvals and plan-mode questions ask in the chat like Claude's; a plan is offered once its turn completes.
+ */
 export function runCodex(o: RunOptions): Promise<void> {
   const child = spawn('codex', ['app-server'], {
     cwd: o.cwd,
@@ -81,6 +92,8 @@ export function runCodex(o: RunOptions): Promise<void> {
   let over = false
   let lastInput = 0
   let window = 0
+  let plan = ''
+  const summaries = new Map<string, string>() // item id → what it does, for its approval prompt
   /** the turn is over: let the server exit (EOF), and make sure it does */
   const finish = () => {
     if (over) return
@@ -106,12 +119,49 @@ export function runCodex(o: RunOptions): Promise<void> {
     },
   })
 
+  const turn = async (text: string, images?: string[]) => {
+    const collaborationMode = { mode: o.mode === 'plan' ? 'plan' : 'default', settings: { model: o.model, reasoning_effort: o.effort || null, developer_instructions: null } }
+    turnId = (await call('turn/start', { threadId: thread, input: inputOf(text, images), effort: o.effort, collaborationMode })).turn.id
+  }
+  const fail = (err: Error) => {
+    if (!o.signal.aborted && !over) o.emit({ t: 'error', text: withHint(`Codex: ${err.message}`) })
+    finish()
+  }
+  const end = () => o.emit({ t: 'turn_end', ctx: Math.round((lastInput / (window || contextWindowOf(o.account, o.model))) * 100) })
+  /** Plan mode's proposed plan: approving ends the turn and the chat implements it next turn; feedback keeps planning. */
+  const offer = async (text: string) => {
+    const r = await o.askPlan(text)
+    if (o.signal.aborted) return finish()
+    if ('feedback' in r && r.feedback) return turn(r.feedback).catch(fail)
+    end()
+    finish()
+  }
+
+  /** Requests from the server: approvals and plan-mode questions, answered in the chat. */
+  const answer = async (method: string, p: any) => {
+    if (method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval') {
+      const cmd = method === 'item/commandExecution/requestApproval'
+      const d = await o.askPermission(cmd ? 'Bash' : 'Edit', (cmd ? shell(p.command) : '') || summaries.get(p.itemId) || p.reason || '')
+      return { decision: o.signal.aborted ? 'cancel' : d === 'allow' ? 'accept' : d === 'always' ? 'acceptForSession' : 'decline' }
+    }
+    if (method === 'item/tool/requestUserInput') {
+      const qs: any[] = p.questions ?? []
+      const a = await o.askQuestions(qs.map((q) => ({ question: q.question, header: q.header, options: q.options ?? [], multiSelect: false })))
+      return { answers: Object.fromEntries(qs.map((q) => [q.id, { answers: a?.[q.question] ? [a[q.question]] : [] }])) }
+    }
+    throw new Error('not supported by this client')
+  }
+
   const notify = (method: string, p: any) => {
     const it = p?.item
     if (method === 'turn/started') turnId = p.turn.id
-    else if (method === 'item/started' && it && !SILENT.has(it.type)) o.emit({ t: 'tool_start', id: it.id, ...itemTool(it) })
-    else if (method === 'item/completed' && it) {
+    else if (method === 'item/started' && it && !SILENT.has(it.type)) {
+      const tool = itemTool(it)
+      summaries.set(it.id, tool.summary)
+      o.emit({ t: 'tool_start', id: it.id, ...tool })
+    } else if (method === 'item/completed' && it) {
       if (it.type === 'agentMessage') { if (it.text?.trim()) o.emit({ t: 'text', text: it.text }) }
+      else if (it.type === 'plan') plan = it.text ?? ''
       else if (!SILENT.has(it.type)) {
         const out = String(it.aggregatedOutput ?? '').trim()
         const ok = it.status !== 'failed' && it.status !== 'declined' && (it.exitCode == null || it.exitCode === 0)
@@ -124,8 +174,11 @@ export function runCodex(o: RunOptions): Promise<void> {
     } else if (method === 'warning' && p?.message && !NOISE.test(p.message)) o.emit({ t: 'notice', text: p.message })
     else if (method === 'turn/completed') {
       const t = p.turn
+      const proposed = plan
+      plan = ''
+      if (t.status === 'completed' && proposed.trim()) return void offer(proposed)
       if (t.status === 'failed') o.emit({ t: 'error', text: withHint(t.error?.message ?? 'Codex failed') })
-      else if (t.status === 'completed') o.emit({ t: 'turn_end', ctx: Math.round((lastInput / (window || contextWindowOf(o.account, o.model))) * 100) })
+      else if (t.status === 'completed') end()
       finish()
     }
   }
@@ -138,7 +191,11 @@ export function runCodex(o: RunOptions): Promise<void> {
     } catch {
       return
     }
-    if (msg.id != null && msg.method) write({ id: msg.id, error: { code: -32601, message: 'not supported by this client' } }) // a request from the server
+    if (msg.id != null && msg.method)
+      answer(msg.method, msg.params).then(
+        (result) => write({ id: msg.id, result }),
+        (err) => write({ id: msg.id, error: { code: -32601, message: err.message } })
+      )
     else if (msg.id != null) {
       const w = waiting.get(msg.id)
       waiting.delete(msg.id)
@@ -147,22 +204,18 @@ export function runCodex(o: RunOptions): Promise<void> {
     } else if (msg.method) notify(msg.method, msg.params)
   })
 
-  // 'agent' leaves the sandbox to the user's config.toml
-  const settings = { model: o.model, cwd: o.cwd, approvalPolicy: 'never', developerInstructions: o.instructions ?? null, ...(o.mode === 'agent' ? {} : { sandbox: isStage(o.mode) ? 'read-only' : 'workspace-write' }) }
+  const settings = { model: o.model, cwd: o.cwd, developerInstructions: o.instructions ?? null, ...POLICY[o.mode] }
   const start = async () => {
-    await call('initialize', { clientInfo: { name: 'those-guys', title: null, version: '1' }, capabilities: null })
+    // plan mode (collaborationMode) is experimental API
+    await call('initialize', { clientInfo: { name: 'those-guys', title: null, version: '1' }, capabilities: { experimentalApi: true, requestAttestation: false } })
     write({ method: 'initialized' })
     const r = await call(o.resume ? 'thread/resume' : 'thread/start', o.resume ? { threadId: o.resume, ...settings, excludeTurns: true } : settings)
     o.onSession((thread = r.thread.id as string))
-    const t = await call('turn/start', { threadId: thread, input: inputOf(o.prompt, o.images), effort: o.effort })
-    turnId ??= t.turn.id
+    await turn(o.prompt, o.images)
   }
 
   return new Promise((resolve) => {
-    start().catch((err) => {
-      if (!o.signal.aborted && !over) o.emit({ t: 'error', text: withHint(`Codex: ${err.message}`) })
-      finish()
-    })
+    start().catch(fail)
     child.on('error', (err) => {
       over = true
       o.emit({ t: 'error', text: `Could not start codex: ${err.message}. Is it installed and on PATH?` })

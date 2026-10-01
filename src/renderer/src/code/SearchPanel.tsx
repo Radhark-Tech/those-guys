@@ -1,63 +1,130 @@
 import { useEffect, useRef, useState } from 'react'
 import { call, errText } from '../api'
+import { toast } from '../state/store'
 import { openFile, abs } from './codeStore'
 import { FileIcon } from '../look'
+import type { SearchOpts } from '../../../main/files'
 
-type Hit = { path: string; line: number; col: number; text: string }
+type Hit = { path: string; line: number; col: number; len: number; text: string }
+type Query = SearchOpts & { q: string; repl: string; showRepl: boolean; showGlobs: boolean }
 
-/** Find in files (ripgrep). Results grouped by file; click a line to jump to it. */
+// the query survives switching panels, like VS Code's
+const last = new Map<string, Query>()
+const blank: Query = { q: '', repl: '', showRepl: false, showGlobs: false, regex: false, caseSensitive: false, wholeWord: false, include: '', exclude: '' }
+
+/** The line around the match, with the match marked (and its replacement, while replacing). */
+function Line({ h, repl }: { h: Hit; repl: string | null }) {
+  const start = h.col - 1
+  const from = Math.max(0, start - 40)
+  const pre = (from ? '…' : '') + h.text.slice(from, start).trimStart()
+  const m = h.text.slice(start, start + h.len)
+  return (
+    <span className="nm">
+      {pre}
+      {repl === null ? <mark>{m}</mark> : <><del>{m}</del><ins>{repl}</ins></>}
+      {h.text.slice(start + h.len, start + h.len + 160)}
+    </span>
+  )
+}
+
+/** Find (and replace) in files, ripgrep underneath. Results grouped by file; click a line to jump to it. */
 export function SearchPanel({ pid }: { pid: string }) {
-  const [q, setQ] = useState('')
-  const [regex, setRegex] = useState(false)
-  const [cs, setCs] = useState(false)
+  const [s, setS] = useState<Query>(last.get(pid) ?? blank)
   const [hits, setHits] = useState<Hit[] | null>(null)
   const [err, setErr] = useState('')
   const [folded, setFolded] = useState<Record<string, boolean>>({})
+  const [run, setRun] = useState(0) // bump to search again (after replacing)
   const input = useRef<HTMLInputElement>(null)
   const seq = useRef(0)
+  const set = (p: Partial<Query>) => setS((x) => ({ ...x, ...p }))
+  const opts = (): SearchOpts => ({ regex: s.regex, caseSensitive: s.caseSensitive, wholeWord: s.wholeWord, include: s.include, exclude: s.exclude })
 
   useEffect(() => {
     input.current?.focus()
+    input.current?.select()
   }, [])
+  useEffect(() => void last.set(pid, s), [pid, s])
   useEffect(() => {
-    if (!q.trim()) {
+    if (!s.q) {
       setHits(null)
       return
     }
     const n = ++seq.current
     const t = setTimeout(async () => {
       let e = ''
-      const r = await call('fs:search', pid, q, { regex, caseSensitive: cs }).catch((x) => ((e = errText(x)), []))
+      const r = await call('fs:search', pid, s.q, opts()).catch((x) => ((e = errText(x)), []))
       if (n === seq.current) (setHits(r), setErr(e))
     }, 220)
     return () => clearTimeout(t)
-  }, [q, regex, cs, pid])
+  }, [s.q, s.regex, s.caseSensitive, s.wholeWord, s.include, s.exclude, pid, run])
 
   const groups = new Map<string, Hit[]>()
   for (const h of hits ?? []) groups.set(h.path, [...(groups.get(h.path) ?? []), h])
 
+  // literal replacement preview; regex replacements ($1…) show as typed
+  const repl = s.showRepl ? s.repl : null
+  const replace = async (files: string[]) => {
+    try {
+      const n = await call('fs:replace', pid, files, s.q, s.repl, opts())
+      toast(`Replaced ${n} occurrence${n === 1 ? '' : 's'} in ${files.length} file${files.length === 1 ? '' : 's'}`)
+    } catch (e) {
+      toast(errText(e))
+    }
+    setRun((r) => r + 1)
+  }
+  const toggle = (k: 'regex' | 'caseSensitive' | 'wholeWord', label: string, title: string) => (
+    <button className={s[k] ? 'on' : ''} title={title} aria-pressed={!!s[k]} onClick={() => set({ [k]: !s[k] })}>{label}</button>
+  )
+
   return (
     <div className="search">
-      <div className="sidehead"><span>Search</span></div>
-      <div className="sbox">
-        <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search in files" aria-label="Search in files" />
-        <button className={cs ? 'on' : ''} title="Match case" onClick={() => setCs(!cs)}>Aa</button>
-        <button className={regex ? 'on' : ''} title="Regular expression" onClick={() => setRegex(!regex)}>.*</button>
+      <div className="sidehead">
+        <span>Search</span>
+        <span className="grow" />
+        {s.q && <button className="pa" title="Clear" onClick={() => set({ q: '', repl: '' })}>Clear</button>}
       </div>
+      <div className="srow">
+        <button className="pa stw" title="Toggle replace" aria-expanded={s.showRepl} onClick={() => set({ showRepl: !s.showRepl })}>
+          <svg className="ic" viewBox="0 0 24 24" aria-hidden style={{ transform: s.showRepl ? 'rotate(90deg)' : undefined }}><path d="M9 6l6 6-6 6" /></svg>
+        </button>
+        <div className="scol">
+          <div className="sbox">
+            <input ref={input} value={s.q} onChange={(e) => set({ q: e.target.value })} placeholder="Search" aria-label="Search in files" />
+            {toggle('caseSensitive', 'Aa', 'Match case')}
+            {toggle('wholeWord', 'ab', 'Match whole word')}
+            {toggle('regex', '.*', 'Regular expression')}
+          </div>
+          {s.showRepl && (
+            <div className="sbox">
+              <input value={s.repl} onChange={(e) => set({ repl: e.target.value })} placeholder="Replace" aria-label="Replace"
+                onKeyDown={(e) => e.key === 'Enter' && e.metaKey && groups.size && replace([...groups.keys()])} />
+              <button title="Replace all ⌘↵" disabled={!groups.size} onClick={() => replace([...groups.keys()])}>All</button>
+            </div>
+          )}
+        </div>
+      </div>
+      <button className="sglobs" onClick={() => set({ showGlobs: !s.showGlobs })} aria-expanded={s.showGlobs}>{s.showGlobs ? 'hide' : 'files to include / exclude'}{!s.showGlobs && (s.include || s.exclude) ? ' (on)' : ''}</button>
+      {s.showGlobs && (
+        <div className="sglob">
+          <label>files to include<input value={s.include} onChange={(e) => set({ include: e.target.value })} placeholder="e.g. src, *.ts" /></label>
+          <label>files to exclude<input value={s.exclude} onChange={(e) => set({ exclude: e.target.value })} placeholder="e.g. **/*.test.ts, docs" /></label>
+        </div>
+      )}
       {hits && <div className="shint">{err || (hits.length ? `${hits.length}${hits.length >= 2000 ? '+' : ''} results in ${groups.size} files` : 'No results')}</div>}
       {[...groups].map(([path, hs]) => (
         <div key={path}>
-          <button className="fl sfile" onClick={() => setFolded((f) => ({ ...f, [path]: !f[path] }))} title={path}>
+          <div className="fl sfile" role="button" tabIndex={0} onClick={() => setFolded((f) => ({ ...f, [path]: !f[path] }))} title={path}>
             <span className="tw">{folded[path] ? '▸' : '▾'}</span>
             <FileIcon name={path.split('/').pop()!} />
             <span className="nm">{path.split('/').pop()}</span>
             <small>{path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''}</small>
+            {s.showRepl && <button className="srepl" title="Replace in this file" onClick={(e) => { e.stopPropagation(); replace([path]) }}>Replace</button>}
             <span className="cnt">{hs.length}</span>
-          </button>
+          </div>
           {!folded[path] && hs.map((h) => (
             <button key={`${h.line}:${h.col}`} className="fl sline" onClick={() => openFile(pid, abs(pid, h.path), { preview: true, line: h.line, col: h.col })} onDoubleClick={() => openFile(pid, abs(pid, h.path), { line: h.line, col: h.col })}>
               <span className="ln">{h.line}</span>
-              <span className="nm">{h.text.trim().slice(0, 200)}</span>
+              <Line h={h} repl={repl} />
             </button>
           ))}
         </div>

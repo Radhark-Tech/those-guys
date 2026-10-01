@@ -4,7 +4,8 @@ import type { Account, ChatMeta, Meeting, MeetingLang, MeetingState, MicList, Sl
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import type { Detected, Look, Prefs } from '../main/look'
 import type { FoundProject, PastPrompt } from '../main/history'
-import type { ProviderStat, SearchHit } from '../main/files'
+import type { ProviderStat, SearchHit, SearchOpts } from '../main/files'
+import type { Changes, Change, Commit } from '../main/git'
 
 /** The editor's file provider gets errors as values, so VS Code can map them to its own codes. */
 export type Provided<T> = { ok: true; value: T } | { ok: false; code: string; message: string }
@@ -37,12 +38,26 @@ export interface Calls {
   'git:switch': (projectId: string, name: string, create: boolean) => string | null
   'git:push': (projectId: string) => string | null
   'git:pull': (projectId: string) => string | null
+  'git:changes': (projectId: string) => Changes | null
+  'git:init': (projectId: string) => string | null
+  'git:stage': (projectId: string, paths: string[]) => string | null
+  'git:unstage': (projectId: string, paths: string[]) => string | null
+  /** Tracked files go back to their staged version; untracked ones go to the Trash. */
+  'git:discard': (projectId: string, tracked: string[], untracked: string[]) => string | null
+  /** `all` stages everything first (nothing was staged). */
+  'git:commit': (projectId: string, message: string, all: boolean) => string | null
+  'git:log': (projectId: string, skip: number) => Commit[]
+  'git:commitFiles': (projectId: string, sha: string) => Change[]
+  /** A file at a commit; `<sha>^` for the commit's parent. */
+  'git:show': (projectId: string, path: string, ref: string) => string
   'fs:list': (projectId: string, dir?: string) => DirEntry[]
   'fs:create': (projectId: string, path: string, dir: boolean) => void
   'fs:rename': (projectId: string, from: string, to: string) => void
   'fs:trash': (projectId: string, path: string) => void
   'fs:all': (projectId: string) => string[]
-  'fs:search': (projectId: string, q: string, o?: { regex?: boolean; caseSensitive?: boolean }) => SearchHit[]
+  'fs:search': (projectId: string, q: string, o?: SearchOpts) => SearchHit[]
+  /** Replace every match in these files; returns how many. */
+  'fs:replace': (projectId: string, files: string[], q: string, replacement: string, o: SearchOpts) => number
   'fs:reveal': (projectId: string, path: string) => void
   'fs:watch': (projectId: string) => void
 
@@ -142,7 +157,7 @@ export interface Calls {
   'meetings:current': () => MeetingState | null
   /** Start recording system audio and the mic; the transcript streams as `meeting:segment` events. */
   'meetings:start': (title: string, lang: MeetingLang, mic?: string, label?: string) => Meeting
-  /** Post the meeting's card (its name) to a Slack channel, with its summary in the thread. */
+  /** Post the meeting's card (its name) to a Slack channel or a person's DM, with its summary in the thread. */
   'meetings:slack': (id: string, channel: string, name: string) => { link?: string; image: boolean }
   /** The connected Slack workspace, or null. */
   'slack:status': () => { team: string } | null
@@ -150,6 +165,8 @@ export interface Calls {
   'slack:connect': (token: string) => { team: string }
   'slack:disconnect': () => void
   'slack:channels': () => SlackChannel[]
+  /** People to DM the meeting to. */
+  'slack:people': () => SlackChannel[]
   /** The Slack app manifest to create the app from. */
   'slack:manifest': () => string
   /** Set or clear ('') who the meeting is for. */
@@ -199,12 +216,22 @@ export const ARGS: { [K in CallName]: string } = {
   'git:switch': 's s b',
   'git:push': 's',
   'git:pull': 's',
+  'git:changes': 's',
+  'git:init': 's',
+  'git:stage': 's s[]',
+  'git:unstage': 's s[]',
+  'git:discard': 's s[] s[]',
+  'git:commit': 's s b',
+  'git:log': 's n',
+  'git:commitFiles': 's s',
+  'git:show': 's s s',
   'fs:list': 's s?',
   'fs:create': 's s b',
   'fs:rename': 's s s',
   'fs:trash': 's s',
   'fs:all': 's',
   'fs:search': 's s o?',
+  'fs:replace': 's s[] s s o',
   'fs:reveal': 's s',
   'fs:watch': 's',
   'fsp:stat': 's',
@@ -277,6 +304,7 @@ export const ARGS: { [K in CallName]: string } = {
   'slack:connect': 's',
   'slack:disconnect': '',
   'slack:channels': '',
+  'slack:people': '',
   'slack:manifest': '',
   'meetings:mics': '',
   'meetings:stop': '',

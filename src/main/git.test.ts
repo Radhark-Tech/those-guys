@@ -1,0 +1,67 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { mkdtempSync, writeFileSync, readFileSync, realpathSync, mkdirSync, renameSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles } from './git'
+
+const git = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } })
+
+describe('source control', () => {
+  let r: string
+  beforeEach(() => {
+    r = realpathSync(mkdtempSync(join(tmpdir(), 'tg-git-')))
+    git(r, 'init', '-q', '-b', 'main')
+    git(r, 'config', 'user.name', 't')
+    git(r, 'config', 'user.email', 't@t')
+  })
+
+  it('stages, unstages before and after the first commit, commits, and lists history', async () => {
+    writeFileSync(join(r, 'a b.txt'), 'one\n')
+    expect((await gitChanges(r))!.unstaged).toEqual([{ path: 'a b.txt', code: 'U' }])
+    expect(await gitStage(r, ['a b.txt'])).toBeNull()
+    expect((await gitChanges(r))!.staged).toEqual([{ path: 'a b.txt', code: 'A' }])
+    expect(await gitUnstage(r, ['a b.txt'])).toBeNull() // no HEAD yet
+    expect((await gitChanges(r))!.staged).toEqual([])
+    expect(await gitCommit(r, 'first', true)).toBeNull() // nothing staged: commits everything
+
+    mkdirSync(join(r, 'd'))
+    renameSync(join(r, 'a b.txt'), join(r, 'd/c.txt'))
+    writeFileSync(join(r, 'new.md'), 'x')
+    await gitStage(r, ['a b.txt', 'd/c.txt'])
+    const c = (await gitChanges(r))!
+    expect(c.branch).toBe('main')
+    expect(c.staged).toEqual([{ path: 'd/c.txt', code: 'R' }])
+    expect(c.unstaged).toEqual([{ path: 'new.md', code: 'U' }])
+    expect(await gitUnstage(r, ['d/c.txt', 'a b.txt'])).toBeNull()
+    expect(await gitCommit(r, '  ', false)).toMatch(/message/)
+
+    expect(await gitCommit(r, 'second', true)).toBeNull()
+    const log = await gitLog(r, 0)
+    expect(log.map((x) => x.subject)).toEqual(['second', 'first'])
+    expect(log[0].refs).toContain('HEAD -> main')
+    expect(await gitCommitFiles(r, log[0].sha)).toEqual([{ code: 'R', path: 'd/c.txt' }, { code: 'A', path: 'new.md' }])
+    expect(await gitCommitFiles(r, log[1].sha)).toEqual([{ code: 'A', path: 'a b.txt' }]) // root commit
+    await expect(gitCommitFiles(r, '--all')).rejects.toThrow()
+  })
+
+  it('discards worktree edits back to the staged version', async () => {
+    writeFileSync(join(r, 'f'), 'v1')
+    await gitCommit(r, 'init', true)
+    writeFileSync(join(r, 'f'), 'v2')
+    await gitStage(r, ['f'])
+    writeFileSync(join(r, 'f'), 'v3')
+    const c = (await gitChanges(r))!
+    expect(c.staged).toEqual([{ path: 'f', code: 'M' }])
+    expect(c.unstaged).toEqual([{ path: 'f', code: 'M' }])
+    expect(await gitDiscard(r, ['f'])).toBeNull()
+    expect(readFileSync(join(r, 'f'), 'utf8')).toBe('v2')
+  })
+
+  it('is null outside a repo, until initialized', async () => {
+    const d = realpathSync(mkdtempSync(join(tmpdir(), 'tg-nogit-')))
+    expect(await gitChanges(d)).toBeNull()
+    expect(await gitInit(d)).toBeNull()
+    expect((await gitChanges(d))!.staged).toEqual([])
+  })
+})

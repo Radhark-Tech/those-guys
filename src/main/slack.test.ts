@@ -6,7 +6,7 @@ vi.mock('electron', () => ({
 }))
 const saved = vi.hoisted(() => ({ v: null as any }))
 vi.mock('./store', () => ({ load: (_n: string, f: unknown) => saved.v ?? f, save: (_n: string, v: unknown) => void (saved.v = v) }))
-import { connectSlack, mrkdwn, postCard, slackStatus } from './slack'
+import { connectSlack, mrkdwn, postCard, slackPeople, slackStatus } from './slack'
 
 type Call = { method: string; auth?: string; body: any }
 let calls: Call[] = []
@@ -65,5 +65,17 @@ describe('slack', () => {
     fakeSlack({ 'files.getUploadURLExternal': { ok: true, upload_url: 'https://upload.test/x', file_id: 'F1' }, 'chat.postMessage': { ok: false, error: 'not_in_channel' } })
     await expect(postCard('G1', Buffer.from('png'), 'K', 'Thu', 'x', 1)).rejects.toThrow(/invite @Those guys/)
     expect(mrkdwn('# A\n  * b')).toBe('*A*\n  • b')
+  })
+
+  it('lists people to DM, without bots, Slackbot or deactivated accounts', async () => {
+    saved.v = { token: Buffer.from('enc:xoxb-1').toString('base64'), team: 'T' }
+    fakeSlack({
+      'users.list': [
+        { ok: true, members: [{ id: 'U2', name: 'zed', real_name: 'Zed', profile: { display_name: '' } }, { id: 'USLACKBOT', name: 'slackbot' }], response_metadata: { next_cursor: 'c' } },
+        { ok: true, members: [{ id: 'U1', name: 'ana', profile: { display_name: 'Ana' } }, { id: 'B1', name: 'bot', is_bot: true }, { id: 'U3', name: 'old', deleted: true }] },
+      ],
+    })
+    expect((await slackPeople()).map((p) => [p.id, p.name])).toEqual([['U1', 'Ana'], ['U2', 'Zed']])
+    expect(calls[1].body.cursor).toBe('c')
   })
 })

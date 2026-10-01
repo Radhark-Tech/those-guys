@@ -51,3 +51,112 @@ export function gitSwitch(cwd: string, name: string, create: boolean): Promise<s
 
 export const gitPush = (cwd: string) => tryGit(cwd, ['push', '-u', 'origin', 'HEAD'])
 export const gitPull = (cwd: string) => tryGit(cwd, ['pull', '--ff-only'])
+
+/* ---------- Source Control panel ---------- */
+
+export interface Change {
+  path: string // relative to the repo
+  code: string // M A D R C(onflict) U(ntracked), VS Code's letters
+}
+export interface Changes {
+  branch: string
+  upstream: boolean
+  ahead: number
+  behind: number
+  staged: Change[]
+  unstaged: Change[]
+}
+
+/** Staged and unstaged changes, the way VS Code's Source Control lists them. Null when not a repo. */
+export async function gitChanges(cwd: string): Promise<Changes | null> {
+  let stdout: string
+  try {
+    ;({ stdout } = await run('git', ['status', '--porcelain=v2', '--branch', '--untracked-files=all', '-z'], { cwd, maxBuffer: 64 * 1024 * 1024 }))
+  } catch {
+    return null
+  }
+  const c: Changes = { branch: '', upstream: false, ahead: 0, behind: 0, staged: [], unstaged: [] }
+  const letter = (ch: string) => (ch === 'R' || ch === 'C' ? 'R' : ch === 'T' ? 'M' : ch)
+  const recs = stdout.split('\0')
+  for (let i = 0; i < recs.length; i++) {
+    const r = recs[i]
+    if (r.startsWith('# branch.head ')) c.branch = r.slice(14)
+    else if (r.startsWith('# branch.upstream ')) c.upstream = true
+    else if (r.startsWith('# branch.ab ')) {
+      const [a, b] = r.slice(12).split(' ')
+      c.ahead = +a.replace('+', '')
+      c.behind = Math.abs(+b)
+    } else if (r.startsWith('1 ') || r.startsWith('2 ')) {
+      const parts = r.split(' ')
+      const [x, y] = parts[1]
+      const path = parts.slice(r.startsWith('2 ') ? 9 : 8).join(' ')
+      if (r.startsWith('2 ')) i++ // -z puts a rename's old path in its own record
+      if (x !== '.') c.staged.push({ path, code: letter(x) })
+      if (y !== '.') c.unstaged.push({ path, code: letter(y) })
+    } else if (r.startsWith('u ')) c.unstaged.push({ path: r.split(' ').slice(10).join(' '), code: 'C' })
+    else if (r.startsWith('? ')) c.unstaged.push({ path: r.slice(2), code: 'U' })
+  }
+  return c
+}
+
+const paths = (ps: string[]) => ['--', ...ps.map((p) => `:(literal)${p}`)]
+
+export const gitInit = (cwd: string) => tryGit(cwd, ['init', '-q'])
+
+export const gitStage = (cwd: string, ps: string[]) => tryGit(cwd, ['add', '-A', ...paths(ps)])
+
+export async function gitUnstage(cwd: string, ps: string[]) {
+  const born = (await tryGit(cwd, ['rev-parse', '--verify', '-q', 'HEAD'])) === null
+  return tryGit(cwd, born ? ['restore', '--staged', ...paths(ps)] : ['rm', '--cached', '-r', '-q', ...paths(ps)])
+}
+
+/** Back to the staged (or committed) version. Untracked files go to the Trash, in files.ts. */
+export const gitDiscard = (cwd: string, ps: string[]) => tryGit(cwd, ['restore', '--worktree', ...paths(ps)])
+
+/** Commit what's staged; with nothing staged, everything (VS Code's "smart commit"). */
+export async function gitCommit(cwd: string, message: string, all: boolean) {
+  if (!message.trim()) return 'Write a commit message first.'
+  if (all) {
+    const err = await tryGit(cwd, ['add', '-A'])
+    if (err) return err
+  }
+  return tryGit(cwd, ['commit', '-q', '-m', message])
+}
+
+export interface Commit {
+  sha: string
+  subject: string
+  author: string
+  date: number // ms
+  refs: string[]
+}
+
+export async function gitLog(cwd: string, skip: number): Promise<Commit[]> {
+  try {
+    const { stdout } = await run('git', ['log', '-n', '100', `--skip=${Math.max(0, skip | 0)}`, '--format=%H%x1f%s%x1f%an%x1f%ct%x1f%D%x1e', 'HEAD'], { cwd, maxBuffer: 64 * 1024 * 1024 })
+    return stdout.split('\x1e').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const [sha, subject, author, ct, refs] = l.split('\x1f')
+      return { sha, subject, author, date: +ct * 1000, refs: refs ? refs.split(', ').filter((r) => r !== 'HEAD') : [] }
+    })
+  } catch {
+    return [] // no commits yet
+  }
+}
+
+export const isSha = (s: string) => /^[0-9a-f]{7,40}$/.test(s)
+
+/** Files a commit touched, against its first parent. */
+export async function gitCommitFiles(cwd: string, sha: string): Promise<Change[]> {
+  if (!isSha(sha)) throw new Error('Not a commit')
+  const { stdout } = await run('git', ['show', '--diff-merges=first-parent', '--name-status', '-z', '--format=', sha], { cwd, maxBuffer: 64 * 1024 * 1024 })
+  const f = stdout.replace(/^\0+/, '').split('\0')
+  const out: Change[] = []
+  for (let i = 0; i < f.length - 1; ) {
+    const st = f[i++]
+    if (!st) continue
+    const code = st[0] === 'C' ? 'A' : st[0]
+    if (st[0] === 'R' || st[0] === 'C') i++ // old path, then new path
+    out.push({ code, path: f[i++] })
+  }
+  return out
+}

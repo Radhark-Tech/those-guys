@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { call } from '../api'
 import { useApp, toast } from '../state/store'
 import { openMenu, confirmDlg } from '../ui'
-import { useCode, upd, openFile, bumpTree, rel, closeTab, pc } from './codeStore'
+import { useCode, upd, openFile, bumpTree, rel, closeTab, pc, tabPath } from './codeStore'
 import type { DirEntry } from '../../../shared/types'
 import { FileIcon } from '../look'
 
@@ -29,7 +29,7 @@ function Dir({ pid, dir, depth, edit, setEdit, badges }: { pid: string; dir: str
   const [items, setItems] = useState<DirEntry[] | null>(null)
   const rev = useCode((s) => s.treeRev)
   const expanded = useCode((s) => s.byProject[pid]?.expanded ?? NONE)
-  const active = useCode((s) => s.byProject[pid]?.active)
+  const activePath = useCode((s) => s.byProject[pid]?.tabs.find((t) => t.key === s.byProject[pid].active)?.path)
   useEffect(() => {
     call('fs:list', pid, dir).then(setItems).catch(() => setItems([]))
   }, [pid, dir, rev])
@@ -82,12 +82,11 @@ function Dir({ pid, dir, depth, edit, setEdit, badges }: { pid: string; dir: str
       {items.map((it) => {
         const badge = it.dir ? ([...badges.keys()].some((k) => k.startsWith(it.path + '/')) ? '●' : '') : badges.get(it.path)
         if (edit?.kind === 'rename' && edit.path === it.path) return <NameInput key={it.path} initial={it.name} depth={depth} onDone={commit} />
-        const isActive = active === `file:${it.path}` || active === `diff:${it.path}`
+        const isActive = activePath === it.path
         return (
           <div key={it.path}>
             <button className={`fl${isActive ? ' on' : ''}`} style={{ paddingLeft: 6 + depth * 12 }} title={rel(pid, it.path)} data-path={it.path}
-              onClick={() => (it.dir ? toggle(it.path) : openFile(pid, it.path, { preview: true }))}
-              onDoubleClick={() => !it.dir && openFile(pid, it.path)}
+              onClick={() => (it.dir ? toggle(it.path) : openFile(pid, it.path))}
               onContextMenu={(e) => menu(e, it)}>
               <span className="tw">{it.dir ? (expanded[it.path] ? '▾' : '▸') : ''}</span>
               <FileIcon name={it.name} dir={it.dir} open={!!expanded[it.path]} />
@@ -112,7 +111,7 @@ export function Explorer({ pid }: { pid: string }) {
 
   // Follow the active file: open its folders and scroll it into view.
   useEffect(() => {
-    const path = active?.slice(active.indexOf(':') + 1)
+    const path = tabPath(pid, active)
     if (!path?.startsWith(project.path + '/')) return
     const parts = path.slice(project.path.length + 1).split('/').slice(0, -1)
     const dirs = parts.map((_, i) => `${project.path}/${parts.slice(0, i + 1).join('/')}`)
@@ -139,7 +138,7 @@ export function Explorer({ pid }: { pid: string }) {
             <span className="tw">{changesOpen ? '▾' : '▸'}</span><span>Changes · {git.files.length}</span>
           </button>
           {changesOpen && git.files.map((x) => (
-            <button key={x.path} className="fl" title="Open the diff against HEAD" onClick={() => openFile(pid, `${project.path}/${x.path}`, { kind: 'diff', preview: true })} onDoubleClick={() => openFile(pid, `${project.path}/${x.path}`, { kind: 'diff' })}>
+            <button key={x.path} className="fl" title="Open the diff against HEAD" onClick={() => openFile(pid, `${project.path}/${x.path}`, { kind: 'diff' })}>
               <span className={`gs ${x.code}`} style={{ marginLeft: 0, width: 12 }}>{x.code}</span>
               <FileIcon name={x.path.split('/').pop()!} />
               <span className="nm">{x.path}</span>

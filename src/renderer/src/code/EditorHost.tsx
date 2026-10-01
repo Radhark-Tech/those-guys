@@ -3,6 +3,7 @@ import { call } from '../api'
 import { initVscode, monaco, setOpenEditor } from './vscode'
 import { Loader } from '../panes/AgentMark'
 import { useCode, refs, adoptRef, openFile, clearReveal, type Tab } from './codeStore'
+import { ImageView, MdView } from './Viewers'
 
 type Status = { line: number; col: number; sel: number; lang: string }
 
@@ -17,6 +18,7 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
   const diff = useRef<monaco.editor.IStandaloneDiffEditor | null>(null)
   const views = useRef(new Map<string, monaco.editor.ICodeEditorViewState | null>())
   const shown = useRef<string | null>(null)
+  const temps = useRef<monaco.editor.ITextModel[]>([]) // the diff's read-only sides; the editable side is the file's own model
   const [ready, setReady] = useState(false)
   const models = useCode((s) => s.modelsRev) // re-run when a file's model finishes loading
   const reveal = useCode((s) => s.reveal)
@@ -50,6 +52,8 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
       disposed = true
       ed.current?.dispose()
       diff.current?.dispose()
+      temps.current.forEach((m) => m.dispose())
+      temps.current = []
       ed.current = null
       diff.current = null
     }
@@ -59,9 +63,11 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
   useEffect(() => {
     const e = ed.current
     if (!ready || !e || !tab) return
+    if (tab.kind === 'image') return
     const ref = refs.get(tab.path)
-    if (!ref) return
-    if (tab.kind === 'file') {
+    if (!ref && tab.kind !== 'commit') return
+    if (tab.kind === 'md') return
+    if (tab.kind === 'file' && ref) {
       const model = ref.object.textEditorModel
       if (e.getModel() !== model) {
         if (shown.current) views.current.set(shown.current, e.saveViewState())
@@ -73,15 +79,20 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
       e.focus()
     } else {
       let cancelled = false
-      call('git:head', pid, tab.path).then((head) => {
+      // working copy: HEAD against your file · commit: its parent against it, both read-only
+      const sides = tab.kind === 'commit' ? [call('git:show', pid, tab.path, `${tab.ref}^`), call('git:show', pid, tab.path, tab.ref!)] : [call('git:head', pid, tab.path)]
+      Promise.all(sides).then(([before, after]) => {
         if (cancelled || !diffHost.current) return
         diff.current ??= monaco.editor.createDiffEditor(diffHost.current, { automaticLayout: true, renderSideBySide: true, originalEditable: false, minimap: { enabled: false } })
-        const modified = ref.object.textEditorModel
+        diff.current.updateOptions({ readOnly: tab.kind === 'commit' })
+        const uri = (side: string) => monaco.Uri.file(tab.path).with({ scheme: 'git-view', query: `${side}-${Date.now()}` }) // keeps the extension, so the language
+        const original = monaco.editor.createModel(before, undefined, uri('before'))
+        const modified = tab.kind === 'commit' ? monaco.editor.createModel(after, undefined, uri('after')) : ref!.object.textEditorModel
         if (!modified) return
-        const old = diff.current.getModel()?.original
-        const original = monaco.editor.createModel(head, modified.getLanguageId(), monaco.Uri.parse(`head:${tab.path}?${Date.now()}`))
+        const old = temps.current
+        temps.current = tab.kind === 'commit' ? [original, modified] : [original]
         diff.current.setModel({ original, modified })
-        old?.dispose()
+        old.forEach((m) => m.dispose())
       })
       return () => {
         cancelled = true
@@ -100,11 +111,13 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
     clearReveal()
   }, [ready, reveal, tab?.key, models])
 
-  const isDiff = tab?.kind === 'diff'
+  const isDiff = tab?.kind === 'diff' || tab?.kind === 'commit'
   return (
     <div className="monaco-host">
-      <div ref={host} className="mh" style={{ display: tab && !isDiff ? 'block' : 'none' }} />
+      <div ref={host} className="mh" style={{ display: tab?.kind === 'file' ? 'block' : 'none' }} />
       <div ref={diffHost} className="mh" style={{ display: isDiff ? 'block' : 'none' }} />
+      {tab?.kind === 'image' && <ImageView key={tab.path} path={tab.path} />}
+      {tab?.kind === 'md' && ready && refs.has(tab.path) && <MdView key={tab.path} pid={pid} path={tab.path} />}
       {!tab && (
         <div className="empty">
           <div className="hints">

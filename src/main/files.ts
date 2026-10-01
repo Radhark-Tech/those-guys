@@ -87,15 +87,36 @@ export interface SearchHit {
   path: string // relative
   line: number
   col: number
+  len: number // of the match, in characters
   text: string
 }
+export interface SearchOpts {
+  regex?: boolean
+  caseSensitive?: boolean
+  wholeWord?: boolean
+  include?: string // comma-separated globs, like VS Code's "files to include"
+  exclude?: string
+}
 
-/** Find in files with ripgrep; falls back to git grep when rg is missing. */
-export async function search(root: string, query: string, o: { regex?: boolean; caseSensitive?: boolean }): Promise<SearchHit[]> {
+/** VS Code-style globs to ripgrep's: "./src" or "src" means the folder, "*.ts" any file. */
+const globs = (list: string | undefined, neg: boolean) =>
+  (list ?? '').split(',').map((g) => g.trim().replace(/^\.\//, '')).filter(Boolean)
+    .flatMap((g) => (/[*?[{]/.test(g) ? [g] : [g, `${g.replace(/\/$/, '')}/**`]))
+    .flatMap((g) => ['-g', neg ? `!${g}` : g])
+
+/** The same match rules as the search, as a JS regex, for replacing. */
+export function matcher(query: string, o: SearchOpts): RegExp {
+  let src = o.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  if (o.wholeWord) src = `\\b(?:${src})\\b`
+  const insensitive = !o.caseSensitive && !/[A-Z]/.test(query) // ripgrep's smart case
+  return new RegExp(src, insensitive ? 'gim' : 'gm')
+}
+
+export async function search(root: string, query: string, o: SearchOpts): Promise<SearchHit[]> {
   if (!query) return []
   const hits: SearchHit[] = []
   try {
-    const args = ['--json', '--max-count', '50', '--max-columns', '300', o.caseSensitive ? '--case-sensitive' : '--smart-case', ...(o.regex ? [] : ['--fixed-strings']), '--', query, '.']
+    const args = ['--json', '--max-count', '50', '--max-columns', '300', o.caseSensitive ? '--case-sensitive' : '--smart-case', ...(o.regex ? [] : ['--fixed-strings']), ...(o.wholeWord ? ['-w'] : []), ...globs(o.include, false), ...globs(o.exclude, true), '--', query, '.']
     const { stdout } = await run('rg', args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }).catch((e) => {
       if (e.code === 'ENOENT') throw e // no rg: fall back to git grep below
       if (e.code === 2 && !e.stdout) throw Object.assign(new Error(String(e.stderr).trim().split('\n').pop() || 'Search failed'), { shown: true })
@@ -104,29 +125,52 @@ export async function search(root: string, query: string, o: { regex?: boolean; 
     for (const line of String(stdout).split('\n')) {
       if (!line.startsWith('{"type":"match"')) continue
       const m = JSON.parse(line).data
-      hits.push({ path: m.path.text.replace(/^\.\//, ''), line: m.line_number, col: (m.submatches[0]?.start ?? 0) + 1, text: m.lines.text?.replace(/\n$/, '') ?? '' })
+      const text: string = m.lines.text?.replace(/\n$/, '') ?? ''
+      // ripgrep counts bytes; the editor counts characters
+      const bytes = Buffer.from(text)
+      for (const sm of m.submatches.length ? m.submatches : [{ start: 0, end: 0 }]) {
+        const col = bytes.subarray(0, sm.start).toString().length + 1
+        hits.push({ path: m.path.text.replace(/^\.\//, ''), line: m.line_number, col, len: bytes.subarray(sm.start, sm.end).toString().length, text })
+      }
       if (hits.length >= 2000) break
     }
     return hits
   } catch (err: any) {
     if (err?.shown) throw err
-    const { stdout } = await run('git', ['grep', '-n', '--column', ...(o.caseSensitive ? [] : ['-i']), ...(o.regex ? ['-E'] : ['-F']), '--', query], { cwd: root, maxBuffer: 64 * 1024 * 1024 }).catch((e) => {
+    const { stdout } = await run('git', ['grep', '-n', '--column', ...(o.caseSensitive ? [] : ['-i']), ...(o.wholeWord ? ['-w'] : []), ...(o.regex ? ['-E'] : ['-F']), '--', query], { cwd: root, maxBuffer: 64 * 1024 * 1024 }).catch((e) => {
       if (e.code !== 1) throw new Error(String(e.stderr).trim().split('\n').pop() || 'Search is unavailable: install ripgrep, or open a git repo')
       return { stdout: e.stdout ?? '' } // exit 1 is just "no matches"
     })
     for (const line of String(stdout).split('\n').slice(0, 2000)) {
       const m = line.match(/^(.*?):(\d+):(\d+):(.*)$/)
-      if (m) hits.push({ path: m[1], line: +m[2], col: +m[3], text: m[4] })
+      if (m) hits.push({ path: m[1], line: +m[2], col: +m[3], len: o.regex ? 0 : query.length, text: m[4] })
     }
     return hits
   }
 }
 
-/** The file as committed at HEAD, for the diff view. Empty for new files. */
-export async function headText(root: string, p: string): Promise<string> {
+/** Replace every match in these files (relative paths, as the search returned them). Returns how many were replaced. */
+export async function replaceIn(root: string, files: string[], query: string, replacement: string, o: SearchOpts): Promise<number> {
+  if (!query) return 0
+  const re = matcher(query, o)
+  let n = 0
+  for (const f of files) {
+    const full = await inside(root, join(root, f))
+    const text = await readFile(full, 'utf8')
+    const count = text.match(re)?.length ?? 0
+    if (!count) continue
+    // regex mode understands $1 like VS Code; plain mode replaces literally
+    await writeFile(full, o.regex ? text.replace(re, replacement) : text.replace(re, () => replacement))
+    n += count
+  }
+  return n
+}
+
+/** The file as committed at HEAD (or another commit, `<sha>^` for its parent), for diff views. Empty where it didn't exist. */
+export async function headText(root: string, p: string, ref = 'HEAD'): Promise<string> {
   const rel = relative(await realpath(root), await inside(root, p))
   try {
-    const { stdout } = await run('git', ['show', `HEAD:${rel}`], { cwd: root, maxBuffer: 64 * 1024 * 1024 })
+    const { stdout } = await run('git', ['show', `${ref}:${rel}`], { cwd: root, maxBuffer: 64 * 1024 * 1024 })
     return stdout
   } catch {
     return ''

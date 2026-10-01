@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { call } from '../api'
-import { openFile, abs, toggleQuickOpen, pc, rel } from './codeStore'
+import { openFile, abs, toggleQuickOpen, pc, rel, tabPath } from './codeStore'
 import { FileIcon } from '../look'
 
 /** Subsequence match, scored so filename hits, consecutive runs and word starts win. */
@@ -55,8 +55,8 @@ export function QuickOpen({ pid }: { pid: string }) {
   const go = (f: string | undefined) => {
     toggleQuickOpen(false)
     if (!f && line) {
-      const active = pc(pid).active
-      if (active) openFile(pid, active.slice(active.indexOf(':') + 1), { line })
+      const path = tabPath(pid, pc(pid).active)
+      if (path) openFile(pid, path, { line })
       return
     }
     if (f) openFile(pid, abs(pid, f), { line })

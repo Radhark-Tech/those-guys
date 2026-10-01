@@ -8,7 +8,7 @@ import type { ModelChoice, ModelInfo, PermissionMode, Provider } from '../../../
 const WORK: [PermissionMode, string, string][] = [
   ['default', 'Ask before edits', 'Build asks before each edit or command.'],
   ['acceptEdits', 'Auto-approve edits', 'Build edits files without asking; commands still ask.'],
-  ['auto', 'Auto', 'Claude approves safe actions itself and asks only for risky ones. Codex: same as auto-approve edits.'],
+  ['auto', 'Auto', 'Claude approves safe actions itself and asks only for risky ones. Codex asks only to leave its sandbox.'],
 ]
 const CLOSE_KEY = 'tg.pickClose'
 

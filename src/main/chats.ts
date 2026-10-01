@@ -229,7 +229,7 @@ async function codexStatus(id: string, account: Account) {
     const run = startRunning(id, ctrl)
     const no = () => Promise.reject(new Error('not interactive'))
     try {
-      await runCodex({ account, model: luna, effort: 'low', mode: 'plan', cwd: tmpdir(), prompt: 'Reply with just: ok', signal: ctrl.signal, emit: () => {}, onSession: () => {}, onRateLimit: saveLimit, askPermission: no, askQuestions: no, askPlan: no })
+      await runCodex({ account, model: luna, effort: 'low', mode: 'review', cwd: tmpdir(), prompt: 'Reply with just: ok', signal: ctrl.signal, emit: () => {}, onSession: () => {}, onRateLimit: saveLimit, askPermission: no, askQuestions: no, askPlan: no })
     } finally {
       running.delete(id)
       try { send('chat:busy', { chatId: id, busy: false }) } finally { run.finish() }
@@ -388,6 +388,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   let ended = false
   let failed = false
   let handoff: ModelChoice | undefined
+  let implement = false // Codex ends its plan turn on approval; the chat sends the implement turn
   let run: Running | undefined
   const delivered = () => {
     const s = all()[id].sessions[account.id]
@@ -478,6 +479,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
         // a handoff to an account that's gone falls back to this agent implementing
         if ('feedback' in r) return r
         if (r.model && getAccount(r.model.accountId)) handoff = r.model // another model implements once this turn ends
+        else implement = account.provider === 'codex'
         const mode = all()[id].work ?? 'auto' // back to the chat's own Build mode
         setMode(id, mode) // the chat leaves plan mode with Claude
         return { mode, model: handoff }
@@ -504,8 +506,8 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       try { send('chat:busy', { chatId: id, busy: false }) } finally { run?.finish() }
     }
   }
-  if (handoff && !ctrl.signal.aborted) {
-    setModel(id, handoff)
+  if ((handoff || implement) && !ctrl.signal.aborted) {
+    if (handoff) setModel(id, handoff)
     await sendMessage(id, 'Implement the approved plan above.')
   }
 }

@@ -7,8 +7,8 @@ import type { Project } from '../shared/types'
 import { ARGS, badArgs, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
 import { load, save } from './store'
 import * as pty from './pty'
-import { gitStatus, gitBranches, gitSwitch, gitPush, gitPull } from './git'
-import { listDir, createPath, renamePath, trashPath, allFiles, search, headText, watchProject, unwatchProject, viaProvider, pStat, pReaddir, pRead, pWrite, pMkdir, pDelete, pRename } from './files'
+import { gitStatus, gitBranches, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, isSha } from './git'
+import { listDir, createPath, renamePath, trashPath, allFiles, search, replaceIn, headText, watchProject, unwatchProject, viaProvider, pStat, pReaddir, pRead, pWrite, pMkdir, pDelete, pRename } from './files'
 import * as lsp from './lsp'
 import * as look from './look'
 import * as accounts from './accounts'
@@ -112,9 +112,9 @@ const handle = <K extends CallName>(name: K, fn: (e: Electron.IpcMainInvokeEvent
     }
   })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['workflows:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'meetings:mics', 'slack:status', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'fs:list', 'lsp:send', 'limits:get', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['workflows:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'meetings:mics', 'slack:status', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
-const PRIVATE = new Set<CallName>(['slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'workflows:build'])
+const PRIVATE = new Set<CallName>(['slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'fs:replace', 'git:commit', 'workflows:build'])
 
 // Imports run one at a time, so two at once can't bring in the same session twice.
 let queue: Promise<unknown> = Promise.resolve()
@@ -208,6 +208,23 @@ function registerIpc() {
   })
   handle('fs:watch', (e, projectId: string) => watchProject(e.sender, projectId, projectPath(projectId)))
   handle('git:head', (_e, projectId: string, path: string) => headText(projectPath(projectId), path))
+  handle('git:show', (_e, projectId, path, ref) => {
+    if (!isSha(ref.replace(/\^$/, ''))) throw new Error('Not a commit')
+    return headText(projectPath(projectId), path, ref)
+  })
+  handle('git:changes', (_e, projectId) => gitChanges(projectPath(projectId)))
+  handle('git:init', (_e, projectId) => gitInit(projectPath(projectId)))
+  handle('git:stage', (_e, projectId, paths) => gitStage(projectPath(projectId), paths))
+  handle('git:unstage', (_e, projectId, paths) => gitUnstage(projectPath(projectId), paths))
+  handle('git:discard', async (_e, projectId, tracked, untracked) => {
+    const root = projectPath(projectId)
+    for (const p of untracked) await trashPath(root, join(root, p))
+    return tracked.length ? gitDiscard(root, tracked) : null
+  })
+  handle('git:commit', (_e, projectId, message, all) => gitCommit(projectPath(projectId), message, all))
+  handle('git:log', (_e, projectId, skip) => gitLog(projectPath(projectId), skip))
+  handle('git:commitFiles', (_e, projectId, sha) => gitCommitFiles(projectPath(projectId), sha))
+  handle('fs:replace', (_e, projectId, files, q, replacement, o) => replaceIn(projectPath(projectId), files, q, replacement, o))
 
   // the editor's file:// provider (VS Code services read and save through this)
   const roots = () => projects.filter((p) => !p.closed).map((p) => p.path)
@@ -327,6 +344,7 @@ function registerIpc() {
   handle('slack:connect', (_e, token) => slack.connectSlack(token))
   handle('slack:disconnect', () => slack.disconnectSlack())
   handle('slack:channels', () => slack.slackChannels())
+  handle('slack:people', () => slack.slackPeople())
   handle('slack:manifest', () => JSON.stringify(slack.MANIFEST, null, 2))
   handle('meetings:mics', () => meetings.listMics())
   handle('meetings:stop', () => meetings.stopMeeting())
