@@ -11,6 +11,7 @@ vi.mock('node:child_process', () => ({
     return p
   },
 }))
+vi.mock('electron', () => ({ app: { isPackaged: false } }))
 vi.mock('node:module', () => ({ createRequire: () => ({ resolve: () => '/x/package.json' }) }))
 import { startServer, sendToServer } from './lsp'
 

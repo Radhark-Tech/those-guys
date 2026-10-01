@@ -45,11 +45,11 @@ export function SearchPanel({ pid }: { pid: string }) {
   }, [])
   useEffect(() => void last.set(pid, s), [pid, s])
   useEffect(() => {
+    const n = ++seq.current // clearing the query outdates a search still running too
     if (!s.q) {
       setHits(null)
       return
     }
-    const n = ++seq.current
     const t = setTimeout(async () => {
       let e = ''
       const r = await call('fs:search', pid, s.q, opts()).catch((x) => ((e = errText(x)), []))

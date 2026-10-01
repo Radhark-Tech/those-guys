@@ -124,20 +124,36 @@ it('an idle Claude connection is not busy, reuses the next prompt, and restarts 
 })
 
 describe('titles', () => {
-  it('follow what the user is asking now, until the user renames the chat', async () => {
-    attach({ isDestroyed: () => false, send: vi.fn() } as any)
-    setProjectResolver(() => '/p')
-    const chat = createChat('p', { accountId: 'a1', model: 'm', effort: 'high' })
-    claudeOnce.mockResolvedValueOnce('"Fix the Slack keychain prompt."')
-    await sendMessage(chat.id, 'Why is this necessary everytime I click slack')
-    await vi.waitFor(() => expect(getChat(chat.id).meta.title).toBe('Fix the Slack keychain prompt'))
-    expect((claudeOnce.mock.calls.at(-1) as any)[2]).toContain('- Why is this necessary everytime I click slack')
+  it('follow what the user is asking now, one request per burst and at most one a minute, until the user renames the chat', async () => {
+    vi.useFakeTimers()
+    try {
+      attach({ isDestroyed: () => false, send: vi.fn() } as any)
+      setProjectResolver(() => '/p')
+      const chat = createChat('p', { accountId: 'a1', model: 'm', effort: 'high' })
+      const calls = claudeOnce.mock.calls.length
+      claudeOnce.mockResolvedValueOnce('"Fix the Slack keychain prompt."')
+      await sendMessage(chat.id, 'Why is this necessary everytime I click slack')
+      await sendMessage(chat.id, 'the button in the sidebar')
+      expect(claudeOnce.mock.calls.length).toBe(calls)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(claudeOnce.mock.calls.length).toBe(calls + 1)
+      expect(getChat(chat.id).meta.title).toBe('Fix the Slack keychain prompt')
+      expect((claudeOnce.mock.calls.at(-1) as any)[2]).toContain('- Why is this necessary everytime I click slack\n- the button in the sidebar')
 
-    setTitle(chat.id, 'Mine', true)
-    const calls = claudeOnce.mock.calls.length
-    await sendMessage(chat.id, 'b3')
-    expect(claudeOnce.mock.calls.length).toBe(calls)
-    expect(getChat(chat.id).meta.title).toBe('Mine')
+      await sendMessage(chat.id, 'b2')
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(claudeOnce.mock.calls.length).toBe(calls + 1) // renamed under a minute ago
+      await vi.advanceTimersByTimeAsync(55_000) // a minute after the last rename
+      expect(claudeOnce.mock.calls.length).toBe(calls + 2)
+
+      setTitle(chat.id, 'Mine', true)
+      await sendMessage(chat.id, 'b3')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(claudeOnce.mock.calls.length).toBe(calls + 2)
+      expect(getChat(chat.id).meta.title).toBe('Mine')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

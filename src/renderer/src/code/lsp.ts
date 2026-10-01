@@ -59,6 +59,7 @@ const clients = new Map<string, Promise<TgLanguageClient | null>>()
 window.tg.on((ch, p) => {
   if (ch === 'lsp:msg') readers.get(p.key)?.push(p.msg)
   if (ch === 'lsp:exit') {
+    if (p.error) toast(`The ${p.key.split(':').pop()} language server didn't start (${p.error}), so those files get highlighting only.`)
     readers.get(p.key)?.close()
     readers.delete(p.key)
     clients.delete(p.key) // the next file open starts it again
@@ -83,7 +84,7 @@ async function start(projectId: string, serverId: string, key: string): Promise<
   const ok: boolean = await window.tg.call('lsp:start', projectId, serverId)
   if (!ok) {
     readers.delete(key)
-    if (serverId !== 'typescript') toast(`No ${serverId} language server found on your PATH, so ${serverId} files get highlighting only.`)
+    toast(serverId === 'typescript' ? 'The bundled TypeScript language server is missing, so TS and JS files get highlighting only.' : `No ${serverId} language server found on your PATH, so ${serverId} files get highlighting only.`)
     return null
   }
   const languages: Record<string, string[]> = {

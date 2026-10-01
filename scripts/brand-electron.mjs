@@ -15,6 +15,9 @@ for (const k of ['CFBundleName', 'CFBundleDisplayName']) execFileSync('plutil', 
 // Notifications show the bundle's icon, cached per bundle id: our icon, under our own id so macOS doesn't reuse Electron's.
 copyFileSync(resolve(import.meta.dirname, '../resources/icon.icns'), `${app}/Contents/Resources/electron.icns`)
 execFileSync('plutil', ['-replace', 'CFBundleIdentifier', '-string', 'com.thoseguys.app', `${app}/Contents/Info.plist`])
-// Editing Info.plist breaks Electron's signature, and macOS silently drops notifications from a badly signed app: re-sign ad hoc.
-execFileSync('codesign', ['--force', '--deep', '--sign', '-', app])
+// Editing Info.plist breaks Electron's signature, and macOS silently drops notifications from a badly signed app: re-sign.
+// With the release cert, Keychain's "Always Allow" (safeStorage, e.g. the Slack token) survives reinstalls; an ad hoc
+// signature pins it to this exact build, so every pnpm install re-prompts for the login password. No cert: ad hoc.
+const certs = execFileSync('security', ['find-identity', '-v', '-p', 'codesigning']).toString()
+execFileSync('codesign', ['--force', '--deep', '--sign', certs.includes('"Those guys Dev"') ? 'Those guys Dev' : '-', app])
 execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-f', app])

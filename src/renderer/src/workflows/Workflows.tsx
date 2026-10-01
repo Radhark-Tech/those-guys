@@ -110,13 +110,14 @@ function Editor({ initial }: { initial: Workflow }) {
   const dirty = core(f) !== core(initial)
   const next = useNext(f.schedule)
 
-  const save = async (w: Workflow = f): Promise<Workflow | null> => {
+  /** `onlyThis`: save `w` without replacing the form, which may hold other edits. */
+  const save = async (w: Workflow = f, onlyThis = false): Promise<Workflow | null> => {
     const schedule = w.schedule?.trim() || null
-    const why = !w.name.trim() ? 'Give it a name.' : !w.prompt.trim() ? 'Write what the agent should do.' : !w.model.accountId ? 'Pick an agent to run it.' : schedule && next?.error
+    const why = !w.name.trim() ? 'Give it a name.' : !w.prompt.trim() ? 'Write what the agent should do.' : !w.model.accountId ? 'Pick an agent to run it.' : !onlyThis && schedule && next?.error // `next` is the form's schedule
     if (why) return toast(why), null
     try {
       const saved = await call('workflows:save', { ...w, schedule, runs: undefined, modelGone: undefined, error: undefined })
-      setF(saved)
+      if (!onlyThis) setF(saved)
       set({ wfSel: { id: saved.id } })
       await refreshWorkflows()
       if (isNew) toast(saved.schedule || saved.on ? 'Saved, and paused. Switch it on to run on its own.' : 'Saved. Run it from here or from the project’s bottom bar.')
@@ -132,7 +133,7 @@ function Editor({ initial }: { initial: Workflow }) {
   }
   const toggle = (enabled: boolean) => {
     upd({ enabled })
-    if (!isNew) save({ ...initial, enabled }) // only the switch; other edits stay in the form
+    if (!isNew) save({ ...initial, enabled }, true) // only the switch; other edits stay in the form
   }
   const del = () => confirmDlg({
     title: `Delete “${initial.name}”?`,

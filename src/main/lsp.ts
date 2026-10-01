@@ -1,6 +1,7 @@
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
 import { createRequire } from 'node:module'
-import type { WebContents } from 'electron'
+import { join } from 'node:path'
+import { app, type WebContents } from 'electron'
 import { StreamMessageReader, StreamMessageWriter, type Message } from 'vscode-jsonrpc/node'
 
 /**
@@ -24,6 +25,8 @@ const which = (bin: string) => {
 
 // TypeScript 7 is native and ships its own LSP server: `tsc --lsp --stdio`. We bundle it, so every project gets it.
 const tsExe = () => {
+  // packaged, scripts/bundle-tsc.mjs put it (and the lib.*.d.ts it reads beside itself) in Resources/tsc
+  if (app.isPackaged) return join(process.resourcesPath, 'tsc', 'tsc')
   try {
     // the native binary lives in a per-platform package that typescript depends on
     const fromTs = createRequire(createRequire(import.meta.url).resolve('typescript/package.json'))
@@ -78,7 +81,12 @@ export function startServer(wc: WebContents, projectId: string, root: string, se
     running.delete(key)
     if (!wc.isDestroyed()) wc.send('tg:event', 'lsp:exit', { key, code })
   })
-  proc.on('error', () => mine() && running.delete(key))
+  // e.g. the binary can't be spawned: the client must stop waiting for it
+  proc.on('error', (err) => {
+    if (!mine()) return
+    running.delete(key)
+    if (!wc.isDestroyed()) wc.send('tg:event', 'lsp:exit', { key, code: null, error: err.message })
+  })
   running.set(key, { proc, writer })
   return true
 }

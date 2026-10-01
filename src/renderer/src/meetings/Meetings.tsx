@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useApp, set, acct, acctLogo, modelLabel, defaultModel, toast } from '../state/store'
 import { openMeeting, refreshMeetings, startMeeting, meetingChat, discussMeeting, loadChat } from '../state/actions'
 import { popAt, closePop, confirmDlg } from '../ui'
@@ -33,6 +33,10 @@ const Meter = ({ label, v }: { label: string; v: number }) => (
     <i><b style={{ width: `${Math.min(100, Math.sqrt(v) * 100)}%` }} /></i>
   </span>
 )
+const Meters = () => {
+  const l = useApp((s) => s.meetLevel)
+  return <span className="meters"><Meter label="Me" v={l.me} /><Meter label="Them" v={l.them} /></span>
+}
 /* ---------- labels: who a meeting is for ---------- */
 
 const TINTS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db', '--new', '--shell']
@@ -186,7 +190,7 @@ const Icon = ({ d }: { d: string }) => <svg className="ico" viewBox="0 0 24 24" 
 export function MeetingsView() {
   const list = useApp((s) => s.meetings)
   const sel = useApp((s) => s.meetSel)
-  const live = useApp((s) => s.meetLive)
+  const liveId = useApp((s) => s.meetLive?.id)
   useEffect(() => void refreshMeetings(), [])
   const cur = list.find((m) => m.id === sel.id)
   return (
@@ -199,8 +203,8 @@ export function MeetingsView() {
         <div className="sscroll">
           {list.map((m) => (
             <button key={m.id} className="sess" aria-current={sel.id === m.id} onClick={() => openMeeting(m.id)}>
-              <span className={`led ${live?.id === m.id ? 'busy' : m.chatIds.summary ? 'on' : 'off'}`} style={{ ['--sc' as any]: `var(${live?.id === m.id ? '--err' : '--db'})` }} />
-              <span className="nm">{m.title}<em>{live?.id === m.id ? 'Recording' : `${when(m.startedAt)}${length(m)}`}</em></span>
+              <span className={`led ${liveId === m.id ? 'busy' : m.chatIds.summary ? 'on' : 'off'}`} style={{ ['--sc' as any]: `var(${liveId === m.id ? '--err' : '--db'})` }} />
+              <span className="nm">{m.title}<em>{liveId === m.id ? 'Recording' : `${when(m.startedAt)}${length(m)}`}</em></span>
               {m.label && <span className="chip" style={tint(m.label)}>{m.label}</span>}
             </button>
           ))}
@@ -216,7 +220,7 @@ export function MeetingsView() {
         <div className="welcome">
           <div>
             <p>Record a meeting: what this Mac plays and what you say, transcribed on this Mac.<br />Nothing joins the call, and the audio isn’t kept.</p>
-            <button className="btn go" onClick={() => (live ? openMeeting(live.id) : set({ meetSel: { id: 'new' } }))}>{live ? 'Open the recording' : 'Record a meeting'}</button>
+            <button className="btn go" onClick={() => (liveId ? openMeeting(liveId) : set({ meetSel: { id: 'new' } }))}>{liveId ? 'Open the recording' : 'Record a meeting'}</button>
           </div>
         </div>
       )}
@@ -225,7 +229,7 @@ export function MeetingsView() {
 }
 
 function Start({ title: initial }: { title?: string }) {
-  const live = useApp((s) => s.meetLive)
+  const liveId = useApp((s) => s.meetLive?.id)
   const [title, setTitle] = useState(initial ?? '')
   const [lang, setLang] = useState<MeetingLang>(() => stored<MeetingLang>(LANG_KEY) ?? 'pt-BR')
   const [busy, setBusy] = useState(false)
@@ -239,7 +243,7 @@ function Start({ title: initial }: { title?: string }) {
   const picked = mics?.list.some((m) => m.uid === mic) ? mic : '' // a mic that's gone falls back to the default
   const fallback = mics?.list.find((m) => m.uid === mics.default)?.name
   const go = async () => {
-    if (busy || live) return
+    if (busy || liveId) return
     setBusy(true)
     keep(LANG_KEY, lang)
     keep(MIC_KEY, picked)
@@ -249,10 +253,10 @@ function Start({ title: initial }: { title?: string }) {
   return (
     <div className="wmain">
       <div className="tbar"><b>New meeting</b><span className="grow" /></div>
-      {live && (
+      {liveId && (
         <div className="wban warn">
           A meeting is being recorded. Stop it to start another.
-          <button className="btn" onClick={() => openMeeting(live.id)}>Open it</button>
+          <button className="btn" onClick={() => openMeeting(liveId)}>Open it</button>
         </div>
       )}
       <div className="wbody mbody solo">
@@ -279,7 +283,7 @@ function Start({ title: initial }: { title?: string }) {
             </select>
             <small>{picked ? 'Read straight from this mic, without echo cancellation: wear headphones if the others come out of the speakers.' : 'Follows the Mac’s input setting, with echo cancellation.'}</small>
           </label>
-          <div><button className="btn go" disabled={busy || !!live} onClick={go}>Start recording</button></div>
+          <div><button className="btn go" disabled={busy || !!liveId} onClick={go}>Start recording</button></div>
           <p className="mnote">Records what this Mac plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.</p>
         </div>
       </div>
@@ -314,7 +318,8 @@ function Detail({ m }: { m: Meeting }) {
   const hasSummary = !!doc?.summary
   useEffect(() => setTab(hasSummary ? 'summary' : 'transcript'), [hasSummary])
 
-  const said = bubbles(doc?.transcript ?? '', streamed, live?.vol ?? { me: '', them: '' })
+  const vol = live?.vol
+  const said = useMemo(() => bubbles(doc?.transcript ?? '', streamed, vol ?? { me: '', them: '' }), [doc?.transcript, streamed, vol])
   // follows the conversation while you're at the bottom; scrolling up to reread stops that until you're back
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(!!live)
@@ -346,7 +351,7 @@ function Detail({ m }: { m: Meeting }) {
         <b>{m.title}</b>
         <button className="mchip" style={tint(m.label)} title="Who this meeting is for" onClick={(e) => popAt(e.currentTarget, <LabelEdit m={m} />)}>{m.label ?? 'Add label'}</button>
         <small className={live ? 'mrec' : ''}>{live && <span className="led busy" style={{ ['--sc' as any]: 'var(--err)' }} />}{status}</small>
-        {live?.status === 'recording' && <span className="meters"><Meter label="Me" v={live.level.me} /><Meter label="Them" v={live.level.them} /></span>}
+        {live?.status === 'recording' && <Meters />}
         <span className="grow" />
         {live && <button className="btn go" disabled={live.status === 'stopping'} onClick={() => call('meetings:stop')}>Stop</button>}
         <button className="agent" title="The agent for this meeting’s chats" onClick={(e) => pick(e.currentTarget)}>

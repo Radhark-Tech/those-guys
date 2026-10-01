@@ -43,7 +43,7 @@ document.head.append(Object.assign(document.createElement('style'), { textConten
 
 export async function boot() {
   const [projects, accounts, limits, , prefs, workflows, live] = await Promise.all([call('projects:list'), call('accounts:list'), call('limits:get'), loadLook(), window.tg.call('prefs:get'), call('workflows:list'), call('meetings:current')])
-  if (live) set({ meetLive: { ...live, vol: { me: '', them: '' }, lines: [], level: { me: 0, them: 0 } } }) // a reloaded window picks the recording back up
+  if (live) set({ meetLive: { ...live, vol: { me: '', them: '' }, lines: [] } }) // a reloaded window picks the recording back up
   if (prefs.theme) applyTheme(prefs.theme)
   applyDark(prefs.darkTheme)
   applyLight(prefs.lightTheme)
@@ -55,10 +55,9 @@ export async function boot() {
   set({ projects, accounts, limits, active, workflows, ready: true })
   if (active) await openProject(active)
   window.tg.on(onEvent)
-  setInterval(refreshGit, 3000)
-  document.addEventListener('visibilitychange', refreshGit)
+  setInterval(pollGit, 3000)
   // back from a terminal: pick up what was run in the CLIs meanwhile
-  window.addEventListener('focus', () => get().active && syncHistory(get().active!))
+  window.addEventListener('focus', () => (refreshGit(), get().active && syncHistory(get().active!)))
 }
 
 export async function openProject(pid: string) {
@@ -161,7 +160,7 @@ export function openMeeting(id: string, chatId?: string) {
 export async function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string) {
   try {
     const m = await call('meetings:start', title, lang, mic, label)
-    set({ meetLive: { id: m.id, status: 'installing', vol: { me: '', them: '' }, lines: [], level: { me: 0, them: 0 } }, meetSel: { id: m.id } })
+    set({ meetLive: { id: m.id, status: 'installing', vol: { me: '', them: '' }, lines: [] }, meetLevel: { me: 0, them: 0 }, meetSel: { id: m.id } })
   } catch (err) {
     toast(errText(err))
   }
@@ -450,10 +449,19 @@ export function activeChat(pid: string): string | null {
 
 export async function refreshGit() {
   const pid = get().active
-  if (!pid || document.hidden) return
+  if (!pid) return
   const st = await call('git:status', pid)
   const prev = get().git[pid]
   if (JSON.stringify(prev) !== JSON.stringify(st)) set({ git: { ...get().git, [pid]: st } })
+}
+
+let polling = false
+/** The 3s poll runs only while the window has focus (background throttling is off, so the page never reads as hidden), one at a time for slow repos. */
+async function pollGit() {
+  if (polling || !document.hasFocus()) return
+  polling = true
+  await refreshGit().catch(() => {})
+  polling = false
 }
 
 /** Bring a chat's pane on screen: its project, the Sessions view, its session, focused (and un-hide it if another pane is full size). */
@@ -528,12 +536,13 @@ function onEvent(channel: string, payload: any) {
       if (s.error) toast(s.error)
     } else {
       const cur = get().meetLive
-      set({ meetLive: { vol: { me: '', them: '' }, lines: [], level: { me: 0, them: 0 }, ...(cur?.id === s.id ? cur : {}), ...s } })
+      set({ meetLive: { vol: { me: '', them: '' }, lines: [], ...(cur?.id === s.id ? cur : {}), ...s } })
     }
   } else if (channel === 'meeting:level' || channel === 'meeting:warn') {
     const cur = get().meetLive
     if (!cur || cur.id !== payload.id) return
-    set({ meetLive: channel === 'meeting:warn' ? { ...cur, warn: payload.text } : { ...cur, level: { me: payload.me, them: payload.them } } })
+    if (channel === 'meeting:warn') set({ meetLive: { ...cur, warn: payload.text } })
+    else set({ meetLevel: { me: payload.me, them: payload.them } })
   } else if (channel === 'meeting:segment') {
     const cur = get().meetLive
     if (!cur || cur.id !== payload.id) return

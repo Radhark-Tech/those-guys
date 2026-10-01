@@ -2,7 +2,7 @@ import { readdir, readFile, writeFile, realpath, mkdir, rename, stat, lstat } fr
 import { watch, type FSWatcher } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { join, relative, isAbsolute, dirname } from 'node:path'
+import { join, relative, isAbsolute, dirname, basename } from 'node:path'
 import { shell, type WebContents } from 'electron'
 import type { DirEntry } from '../shared/types'
 
@@ -54,7 +54,14 @@ export async function createPath(root: string, p: string, dir: boolean): Promise
 }
 
 export async function renamePath(root: string, from: string, to: string): Promise<void> {
-  await rename(await inside(root, from), await inside(root, to))
+  const [src, dst] = [await inside(root, from), await inside(root, to)]
+  // never clobber what's there; a case-only rename on macOS finds the file itself
+  const there = await lstat(dst).catch(() => null)
+  if (there) {
+    const s = await lstat(src)
+    if (s.ino !== there.ino || s.dev !== there.dev) throw new Error(`${basename(dst)} already exists`)
+  }
+  await rename(src, dst)
 }
 
 /** Delete goes to the macOS Trash, so it can be undone from Finder. */

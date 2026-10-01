@@ -77,7 +77,9 @@ export interface AppState {
   /** The meeting open in its view ('new' = the start form, with a title from the "Meeting started?" prompt), and its chat beside it. */
   meetSel: { id: string | 'new' | null; chatId?: string; title?: string }
   /** The meeting being recorded: its status, what each side is saying right now, and the lines finished while this window watched. */
-  meetLive: (MeetingState & { vol: { me: string; them: string }; lines: string[]; level: { me: number; them: number }; warn?: string }) | null
+  meetLive: (MeetingState & { vol: { me: string; them: string }; lines: string[]; warn?: string }) | null
+  /** Its audio meters, apart: they move four times a second and only the meters need to know. */
+  meetLevel: { me: number; them: number }
   ws: Record<string, Workspace>
   chats: Record<string, ChatState>
   limits: Record<string, RateLimit>
@@ -96,6 +98,7 @@ export const useApp = create<AppState>(() => ({
   meetings: [],
   meetSel: { id: null },
   meetLive: null,
+  meetLevel: { me: 0, them: 0 },
   ws: {},
   chats: {},
   limits: {},

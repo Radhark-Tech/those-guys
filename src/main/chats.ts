@@ -75,7 +75,7 @@ function append(id: string, entry: LogEntry) {
   logOf(id).push(entry)
   appendLine(`chats/${id}.jsonl`, entry)
   send('chat:entry', { chatId: id, entry })
-  if (entry.t === 'user') void retitle(id)
+  if (entry.t === 'user' && !isCmd(entry.text)) retitleSoon(id)
   const needs = entry.t === 'permission' || entry.t === 'question' || entry.t === 'plan'
   if (needs) notifyNeeded(id, entry)
   if (needs && getPrefs().soundDecision) chime(getPrefs().sound)
@@ -313,7 +313,17 @@ export const setTitle = (id: string, title: string, pinned = false) => update(id
 const TITLE = 'You name chats between a developer and a coding agent. Given the current title and the user\'s messages (oldest first), reply with a title for what the user is trying to get done right now: judge mostly by the latest messages, earlier ones are context. ' +
   '3 to 7 words, sentence case, no quotes, no trailing period, in the user\'s language. If the current title still fits, reply with it unchanged. Reply with the title only.'
 const naming = new Set<string>()
-/** After each user message a fast model renames the chat to what they're after now, so a long back-and-forth isn't stuck with its first line. */
+const isCmd = (text: string) => /^\/[\w:-]+(\s|$)/.test(text) // /compact, /mcp…; a message starting with a /path isn't one
+const retitles = new Map<string, { timer: ReturnType<typeof setTimeout>; last: number }>()
+/** Each naming request starts a CLI process: a burst of messages makes one, and a chat is renamed at most once a minute. */
+function retitleSoon(id: string) {
+  const r = retitles.get(id)
+  clearTimeout(r?.timer)
+  const last = r?.last ?? 0
+  const timer = setTimeout(() => (retitles.set(id, { timer, last: Date.now() }), void retitle(id)), Math.max(5_000, last + 60_000 - Date.now()))
+  retitles.set(id, { timer, last })
+}
+/** After the user's messages a fast model renames the chat to what they're after now, so a long back-and-forth isn't stuck with its first line. */
 async function retitle(id: string) {
   const meta = all()[id]
   if (!meta || meta.titlePinned || meta.workflowId || meta.meetingId || naming.has(id)) return
@@ -321,7 +331,7 @@ async function retitle(id: string) {
   // ponytail: naming always uses a Claude account; Codex-only users keep the first-message title
   const account = own?.provider === 'claude' ? own : listAccounts().find((a) => a.provider === 'claude')
   if (!account) return
-  const asks = logOf(id).filter((e) => e.t === 'user').slice(-6).map((e) => `- ${e.text.trim().slice(0, 600)}`)
+  const asks = logOf(id).flatMap((e) => (e.t === 'user' && !isCmd(e.text) ? [`- ${e.text.trim().slice(0, 600)}`] : [])).slice(-6)
   naming.add(id)
   try {
     const t = (await claudeOnce(account, TITLE, `Current title: ${meta.title}\n\nThe user's messages:\n${asks.join('\n')}`)).split('\n')[0].replace(/^["'#*\s]+|["'.*\s]+$/g, '').slice(0, 80)
@@ -582,4 +592,7 @@ const cwdOf = (m: ChatMeta) => m.cwd ?? projectPathOf(m.projectId)
 
 export const stopAll = () => running.forEach((r) => r.ctrl.abort())
 export const workingCount = () => [...running.values()].filter((r) => r.busy).length
-export const stopProject = (projectId: string) => running.forEach((r, id) => all()[id]?.projectId === projectId && r.ctrl.abort())
+export function stopProject(projectId: string) {
+  running.forEach((r, id) => all()[id]?.projectId === projectId && r.ctrl.abort())
+  retitles.forEach((r, id) => all()[id]?.projectId === projectId && clearTimeout(r.timer))
+}

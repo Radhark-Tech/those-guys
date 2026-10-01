@@ -3,6 +3,7 @@ import { toast, get as appGet } from '../state/store'
 import { confirmDlg } from '../ui'
 import { initVscode, createModelReference, monaco, fsProvider } from './vscode'
 import { ensureLanguageClient } from './lsp'
+import { errText } from '../api'
 
 export interface Tab {
   key: string // `${kind}:${path}`, commits `commit:${ref}:${path}`
@@ -224,6 +225,49 @@ export async function reopenClosed(pid: string) {
   if (!t) return
   upd(pid, (p) => ({ ...p, closed: p.closed.slice(0, -1) }))
   await openFile(pid, t.path, { kind: t.kind, ref: t.ref })
+}
+
+/**
+ * Rename a file or folder; its tabs follow it. A model can't change paths, so unsaved edits
+ * under it are saved first (after asking) and the moved tabs reload from the new path.
+ */
+export async function renameFile(pid: string, from: string, to: string) {
+  const moved = (p: string) => (p === from ? to : p.startsWith(from + '/') ? to + p.slice(from.length) : null)
+  const unsaved = [...refs.keys()].filter((p) => moved(p) && isDirty(p))
+  const go = async () => {
+    try {
+      await window.tg.call('fs:rename', pid, from, to)
+    } catch (e) {
+      return toast(errText(e))
+    }
+    const models = new Map<string, { pid: string; path: string }>() // old path → where it went
+    for (const id of Object.keys(get().byProject))
+      upd(id, (p) => {
+        const keys = new Map<string, string>()
+        const tabs = p.tabs.map((t) => {
+          const path = t.kind === 'commit' ? null : moved(t.path) // a commit shows the file under its name back then
+          if (!path) return t
+          if (needsModel(t.kind)) models.set(t.path, { pid: id, path })
+          const key = tabKey(t.kind, path, t.ref)
+          keys.set(t.key, key)
+          return { ...t, path, key }
+        })
+        const expanded = Object.fromEntries(Object.entries(p.expanded).map(([k, v]) => [moved(k) ?? k, v]))
+        return { ...p, tabs: tabs.filter((t, i) => tabs.findIndex((x) => x.key === t.key) === i), active: keys.get(p.active ?? '') ?? p.active, expanded }
+      })
+    // the editor keeps showing the old model until the new one loads
+    await Promise.all([...models].map(async ([old, m]) => (await ensureModel(m.pid, m.path), dropModel(old))))
+    bumpTree()
+  }
+  if (!unsaved.length) return go()
+  confirmDlg({
+    title: `Save changes before renaming ${from.split('/').pop()}?`,
+    body: `${unsaved.length === 1 ? 'An open file has' : `${unsaved.length} open files have`} unsaved edits. They’re saved first, then renamed.`,
+    yes: 'Save and rename',
+    onYes: async () => {
+      if (await saveMany(unsaved)) await go()
+    },
+  })
 }
 
 /* ---------- disk changes: agents and shells edit files too ---------- */

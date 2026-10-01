@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { call } from '../api'
 import { useApp, toast } from '../state/store'
 import { openMenu, confirmDlg } from '../ui'
-import { useCode, upd, openFile, bumpTree, rel, closeTab, pc, tabPath } from './codeStore'
+import { useCode, upd, openFile, bumpTree, rel, closeTab, pc, tabPath, renameFile } from './codeStore'
 import type { DirEntry } from '../../../shared/types'
 import { FileIcon } from '../look'
 
@@ -43,14 +43,12 @@ function Dir({ pid, dir, depth, edit, setEdit, badges }: { pid: string; dir: str
     try {
       if (e.kind === 'rename') {
         const to = e.path.slice(0, e.path.lastIndexOf('/') + 1) + name
-        if (to === e.path) return
-        await call('fs:rename', pid, e.path, to)
-        pc(pid).tabs.filter((t) => t.path === e.path).forEach((t) => closeTab(pid, t.key, true))
-      } else {
-        const path = `${e.parent}/${name}`
-        await call('fs:create', pid, path, e.kind === 'new-dir')
-        if (e.kind === 'new-file') openFile(pid, path)
+        if (to !== e.path) await renameFile(pid, e.path, to)
+        return
       }
+      const path = `${e.parent}/${name}`
+      await call('fs:create', pid, path, e.kind === 'new-dir')
+      if (e.kind === 'new-file') openFile(pid, path)
       bumpTree()
     } catch (err: any) {
       toast(err?.message ?? 'That did not work')

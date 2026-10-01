@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useApp, get, drafts, acct, acctColor, acctIcon, acctLogo, acctName, modelLabel, rememberModel } from '../state/store'
 import { addPane, enqueue, openInCode, send, setChatModel, steer, unqueue } from '../state/actions'
 import { call } from '../api'
@@ -103,7 +103,8 @@ export const md = (text: string): ReactNode[] =>
     return <div key={i} className={h ? `h h${h[1].length}` : undefined}>{h ? inline(h[2]) : l.trim() ? inline(l) : '\u00a0'}</div>
   })
 
-function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice }) {
+// memo: the composer re-renders its pane on every keystroke; the history only changes with its entries
+const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice }) {
   const ref = useRef<HTMLDivElement>(null)
   const first = entries.findIndex((e) => e.t !== 'switch') // model switches alone don't count as a conversation
   const stick = useRef(true)
@@ -226,7 +227,7 @@ function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId
       {busy && <div className="spin"><i>✻</i> Working… <Elapsed since={entries.findLast((e) => e.t === 'turn_start')?.ts} /> (enter to steer · tab to queue · esc to interrupt)</div>}
     </div>
   )
-}
+})
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 const terminalCmd = (accountId: string, text: string) => {
