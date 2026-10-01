@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useApp, set, curSession, isDraft, acctColor, acctIcon, acctName, modelLabel, toast } from '../state/store'
 import { addProject, closeProject, openProject, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow } from '../state/actions'
@@ -17,6 +17,17 @@ export function ProjectTabs() {
   const strip = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
+  const [dragging, setDragging] = useState<string | null>(null)
+  // Tab lefts captured right before a reorder, so the layout effect can slide each tab from where it was (FLIP).
+  const lefts = useRef(new Map<string, number>())
+  useLayoutEffect(() => {
+    if (!lefts.current.size) return
+    strip.current?.querySelectorAll<HTMLElement>('[data-pid]').forEach((el) => {
+      const dx = (lefts.current.get(el.dataset.pid!) ?? 0) - el.getBoundingClientRect().left
+      if (dx) el.animate([{ transform: `translateX(${dx}px)` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2,.8,.2,1)' })
+    })
+    lefts.current.clear()
+  }, [projects])
   const rename = async (id: string, name: string) => {
     setEditing(null)
     set({ projects: await call('projects:rename', id, name) })
@@ -46,10 +57,10 @@ export function ProjectTabs() {
       <div className="lights" />
       <div className="ptabs" role="tablist" aria-label="Projects" ref={strip}>
         {projects.map((p) => (
-          <button key={p.id} className="ptab" role="tab" aria-selected={p.id === active} style={{ ['--c' as any]: `var(${p.color})` }} onClick={() => openProject(p.id)} title={`${p.name} · ${p.path}`}
+          <button key={p.id} data-pid={p.id} className={dragging === p.id ? 'ptab drag' : 'ptab'} role="tab" aria-selected={p.id === active} style={{ ['--c' as any]: `var(${p.color})` }} onClick={() => openProject(p.id)} title={`${p.name} · ${p.path}`}
             onDoubleClick={() => setEditing(p.id)}
             onContextMenu={(e) => { e.preventDefault(); menuAt(e.currentTarget, [{ label: 'Rename', onClick: () => setEditing(p.id) }, { label: 'Reset name', onClick: () => rename(p.id, '') }]) }}
-            draggable={editing !== p.id} onDragStart={(e) => { dragPid = p.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id) }}
+            draggable={editing !== p.id} onDragStart={(e) => { dragPid = p.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); requestAnimationFrame(() => setDragging(p.id)) }}
             onDragOver={(e) => {
               if (!dragPid || dragPid === p.id) return
               e.preventDefault()
@@ -57,12 +68,13 @@ export function ProjectTabs() {
               const r = e.currentTarget.getBoundingClientRect(), mid = r.left + r.width / 2
               // Only past the midpoint, so tabs of different widths don't flip back and forth.
               if (from < 0 || (from < to ? e.clientX < mid : e.clientX > mid)) return
+              strip.current!.querySelectorAll<HTMLElement>('[data-pid]').forEach((el) => lefts.current.set(el.dataset.pid!, el.getBoundingClientRect().left))
               const next = [...projects]
               next.splice(to, 0, next.splice(from, 1)[0])
               set({ projects: next })
             }}
             onDrop={(e) => e.preventDefault()}
-            onDragEnd={() => { if (dragPid) call('projects:order', useApp.getState().projects.map((x) => x.id)); dragPid = null }}>
+            onDragEnd={() => { if (dragPid) call('projects:order', useApp.getState().projects.map((x) => x.id)); dragPid = null; setDragging(null) }}>
             <i>{(p.name.match(/[a-z0-9]/i)?.[0] ?? '?').toUpperCase()}</i>
             {editing === p.id ? (
               <input autoFocus defaultValue={p.name} aria-label="Project name" onFocus={(e) => e.currentTarget.select()} onClick={(e) => e.stopPropagation()}

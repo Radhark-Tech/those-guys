@@ -76,6 +76,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .ptab:focus-visible { outline-offset:-2px }
 .ptab .x { opacity:0; color:var(--faint); padding:0 2px }
 .ptab:hover .x { opacity:1 }
+.ptab.drag { opacity:.35 }
 .ptab.add { color:var(--faint); min-width:auto; flex:none; align-self:center; padding:0 10px }
 
 .rail { grid-row:2/4; background:var(--chrome); border-right:1px solid var(--line); display:flex; flex-direction:column; align-items:center; gap:4px; padding:8px 0 }
