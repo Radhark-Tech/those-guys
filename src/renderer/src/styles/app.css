@@ -91,10 +91,10 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .nv:has(.led.rec:not(.busy)) small { color:var(--rec) }
 .sw { display:inline-block; width:14px; height:14px; border-radius:4px; vertical-align:middle; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent) }
 /* Rail icons (RailIcons.tsx). Pixel: 24px = whole device pixels on retina; hops in steps like the pets. */
-.g.px { width:24px; height:24px; fill:var(--c); shape-rendering:crispEdges; opacity:.8 }
+.g.px { width:19.2px; height:19.2px; fill:var(--c); shape-rendering:crispEdges; opacity:.8 }
 .g.px .dim { fill-opacity:.45 }
-:is(.nv:hover, .nv[aria-current="true"], .themeopt) .g.px { opacity:1 }
-:is(.nv, .themeopt):hover .g.px { animation:nv-hop .5s steps(1) }
+:is(.nv:hover, .nv[aria-current="true"]) .g.px { opacity:1 }
+.nv:hover .g.px { animation:nv-hop .5s steps(1) }
 @keyframes nv-hop { 25% { transform:translateY(-2px) } 50% { transform:translateY(-3px) } 75% { transform:translateY(-1px) } }
 .px .cur { animation:none }
 :is(.nv:hover, .nv[aria-current="true"]) .px .cur { animation:nv-blink 1s steps(1) infinite }
@@ -113,9 +113,9 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .alive .f { fill:var(--c); fill-opacity:.2 }
 .alive * { transition:transform .3s cubic-bezier(.3, 1.6, .5, 1); transform-box:fill-box; transform-origin:center }
 :is(.nv:hover, .nv[aria-current="true"]) .alive .cur { animation:nv-blink 1s steps(1) infinite }
-:is(.nv, .themeopt):hover .alive .l { transform:translateX(-2px) }
-:is(.nv, .themeopt):hover .alive .r { transform:translateX(2px) }
-:is(.nv, .themeopt):hover .alive .star { transform:rotate(90deg) scale(1.1) }
+.nv:hover .alive .l { transform:translateX(-2px) }
+.nv:hover .alive .r { transform:translateX(2px) }
+.nv:hover .alive .star { transform:rotate(90deg) scale(1.1) }
 :is(.nv:hover, .nv[aria-current="true"]) .alive .tw { animation:nv-blink .6s steps(1) infinite }
 .alive .draw { stroke-dasharray:6 }
 .nv:hover .alive .draw { animation:nv-draw .6s ease-out }
@@ -427,6 +427,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .menu button { display:flex; align-items:center; gap:10px; padding:6px 9px; border-radius:5px; text-align:left }
 .menu button:hover { background:var(--raised) }
 .menu button i { width:16px; font-style:normal; text-align:center; color:var(--muted) }
+.menu button i .g { display:block; width:16px; height:16px }
 .menu button kbd { margin-left:auto }
 .menu hr { border:0; border-top:1px solid var(--line); margin:4px 2px }
 .menu .danger { color:var(--err) }
@@ -635,7 +636,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .themeopt i { display:flex; gap:4px; height:46px; padding:6px; border-radius:4px; background:#F6F5F1 }
 .themeopt i b { flex:1; border-radius:3px; background:#E4E1DA } .themeopt i b:first-child { flex:.5; background:#ECEAE5 }
 .themeopt.dark i { background:#151626 } .themeopt.dark i b { background:#272A44 } .themeopt.dark i b:first-child { background:#181A2C }
-.themeopt i.icons { justify-content:center; align-items:center; gap:8px; background:var(--chrome) }
 .themeopt.system i { background:linear-gradient(90deg,#F6F5F1 50%,#151626 50%) } .themeopt.system i b { background:color-mix(in srgb,#888 40%,transparent) }
 .imscan { padding:18px 0 }
 .imlist { display:flex; flex-direction:column; gap:6px; overflow:auto; min-height:0; max-height:46vh }
@@ -664,8 +664,9 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 /* ---------- workflows ---------- */
 .wf .sgroup .sh .pdot { width:7px; height:7px }
 .wmain { display:grid; grid-template-rows:auto auto minmax(0,1fr); min-height:0; min-width:0 }
-.wmain .tbar { padding:10px 12px }
-.wmain .tbar b { font-size:15px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.wmain .tbar { padding:10px 12px; flex-wrap:wrap; row-gap:6px }
+.wmain .tbar > * { flex-shrink:0 }
+.wmain .tbar b { font-size:15px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex-shrink:1; min-width:0 }
 .wmain .tbar small { color:var(--faint); font-size:11.5px; white-space:nowrap }
 .wmain .tbar .btn { padding:4px 10px; font-size:12px }
 .wsw { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); cursor:pointer; margin-right:4px }

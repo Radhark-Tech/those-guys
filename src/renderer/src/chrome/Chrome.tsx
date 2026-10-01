@@ -6,7 +6,7 @@ import { menuAt, openMenu, confirmDlg, popAt, closePop, type MenuItem } from '..
 import type { LogEntry, Workflow } from '../../../shared/types'
 import { call } from '../api'
 import { Avatar, setPref, pickPalette, useRailIcons } from './Onboarding'
-import { RailIcon, type RailIconName } from './RailIcons'
+import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
 import { DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
 
 // The project tab being dragged; tabs reorder live as it passes their midpoint.
@@ -131,7 +131,7 @@ export function Rail() {
         {rec && <span className={rec === 'recording' ? 'led rec' : 'led busy rec'} style={{ ['--sc' as any]: 'var(--rec)' }} />}
         <small>{rec === 'recording' ? 'Recording' : 'Meetings'}</small>
       </button>
-      <button className="nv theme" style={{ ['--c' as any]: 'var(--dev)' }} title="Theme · ⌥⌘T flips light/dark" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right + 6, r.top, themeMenu()) }}>
+      <button className="nv theme" style={{ ['--c' as any]: 'var(--dev)' }} title="Theme · ⌥⌘T flips light/dark" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right + 6, r.top, themeMenu(icons)) }}>
         <RailIcon name="theme" set={icons} />
         <small>Theme</small>
       </button>
@@ -145,8 +145,8 @@ export function toggleDark() {
   setPref({ theme: next })
 }
 
-/** Palettes for whichever mode is showing (dark ones at night), then the mode itself. Current state is read off <html>. */
-function themeMenu(): MenuItem[] {
+/** Palettes for whichever mode is showing (dark ones at night), the mode itself, then the rail's icon set. Current state is read off <html>. */
+function themeMenu(icons: RailIconSet): MenuItem[] {
   const root = document.documentElement.dataset
   const dark = isDark()
   const list: Record<string, Surfaces> = dark ? DARK_THEMES : LIGHT_THEMES
@@ -165,6 +165,13 @@ function themeMenu(): MenuItem[] {
       label: bold(t === mode, t === 'system' ? 'Match macOS' : t === 'light' ? 'Light' : 'Dark'),
       kbd: t === (dark ? 'light' : 'dark') ? '⌥⌘T' : undefined,
       onClick: () => { applyTheme(t); setPref({ theme: t }) },
+    })),
+    { sep: true },
+    { heading: 'Rail icons' },
+    ...([['pixel', 'Pixel'], ['alive', 'Alive']] as const).map(([set, label]) => ({
+      icon: <span style={{ ['--c' as any]: 'var(--claude)' }}><RailIcon name="sessions" set={set} /></span>,
+      label: bold(set === icons, label),
+      onClick: () => setPref({ railIcons: set }),
     })),
   ]
 }
