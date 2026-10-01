@@ -11,6 +11,14 @@ describe('transcript bubbles', () => {
       { who: 'me', at: '00:00:12', text: 'Yes.', vol: 'the roll' },
     ])
   })
+  it('splits a long run of one speaker where a line ends a sentence', () => {
+    const long = 'We have to stay close to Thiago, okay? So that part is fine too, nobody expects trouble.'
+    const t = `**Them** [00:00:12]: ${long}\n\n**Them** [00:00:23]: Jonathan is from our team and took over\n\n**Them** [00:00:30]: from Fran.\n\n`
+    expect(bubbles(t, [], { me: '', them: '' })).toEqual([
+      { who: 'them', at: '00:00:12', text: long },
+      { who: 'them', at: '00:00:23', text: 'Jonathan is from our team and took over from Fran.' },
+    ])
+  })
   it('starts a bubble for whoever is talking now', () => {
     expect(bubbles(file, [], { me: '', them: 'and then' }).at(-1)).toEqual({ who: 'them', at: '00:00:05', text: 'Good morning. Shall we start?', vol: 'and then' })
     expect(bubbles('', [], { me: 'hi', them: '' })).toEqual([{ who: 'me', at: '', text: '', vol: 'hi' }])

@@ -4,7 +4,8 @@ const LINE = /^\*\*(Me|Them)\*\* \[(\d\d:\d\d:\d\d)\]: (.*)$/
 
 /**
  * The transcript as a conversation: transcript.md's lines plus the ones streamed since it was read (each once),
- * in time order, a speaker's consecutive lines in one bubble. What's being said right now trails its speaker's bubble.
+ * in time order, a speaker's consecutive sentences in one bubble until it holds a line or so (lines often end mid-sentence),
+ * then the next sentence starts a new one, stamped with the line it's in. What's being said right now trails its speaker's bubble.
  */
 export function bubbles(transcript: string, streamed: string[], vol: { me: string; them: string }): Bubble[] {
   const seen = new Set<string>()
@@ -17,10 +18,11 @@ export function bubbles(transcript: string, streamed: string[], vol: { me: strin
       return [{ who: m[1] === 'Me' ? ('me' as const) : ('them' as const), at: m[2], text: m[3] }]
     })
     .sort((a, b) => a.at.localeCompare(b.at)) // the two sides finish lines out of order; stable for equal times
+    .flatMap((s) => s.text.split(/(?<=[.?!…])\s+/).map((text) => ({ ...s, text })))
   const out: Bubble[] = []
   for (const s of segs) {
     const last = out.at(-1)
-    if (last?.who === s.who) last.text += ' ' + s.text
+    if (last?.who === s.who && !(last.text.length >= 80 && /[.?!…]$/.test(last.text))) last.text += ' ' + s.text
     else out.push({ ...s })
   }
   for (const who of ['them', 'me'] as const) {
