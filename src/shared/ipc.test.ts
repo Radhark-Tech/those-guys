@@ -12,6 +12,8 @@ describe('ipc argument check', () => {
     expect(badArgs(ARGS['session:end'], [['pty1'], ['c1']])).toBeNull()
     expect(badArgs(ARGS['session:end'], [['pty1'], [1]])).toMatch(/argument 2/)
     expect(badArgs(ARGS['projects:list'], ['extra'])).toMatch(/at most 0/)
+    expect(badArgs(ARGS['meetings:start'], ['Sync', 'pt-BR'])).toBeNull()
+    expect(badArgs(ARGS['meetings:start'], ['Sync', 'fr-FR'])).toMatch(/argument 2/)
   })
 })
 

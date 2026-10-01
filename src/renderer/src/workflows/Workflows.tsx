@@ -5,7 +5,7 @@ import { popAt, confirmDlg } from '../ui'
 import { call, errText } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane } from '../panes/ChatPane'
-import type { ModelChoice, PermissionMode, Workflow, WorkflowDraft, WorkflowRun } from '../../../shared/types'
+import type { MeetingEvent, ModelChoice, PermissionMode, Workflow, WorkflowDraft, WorkflowRun } from '../../../shared/types'
 
 const PRESETS: [string, string][] = [
   ['Every hour', '0 * * * *'],
@@ -25,14 +25,15 @@ const STATUS: Record<WorkflowRun['status'], [string, string]> = {
 const Chevron = ({ d = 'M6 9l6 6 6-6' }: { d?: string }) => <svg className="ico" viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>
 
 const when = (at: number) => new Date(at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-const summary = (w: Workflow) => (w.error ? "Can't read the recipe" : w.modelGone ? 'Its model was retired' : w.schedule ? `${w.enabled ? '' : 'Paused · '}${w.schedule}` : 'On demand')
+const ON: Record<MeetingEvent, string> = { 'meeting-transcript': 'After each meeting', 'meeting-summary': 'After each meeting summary' }
+const summary = (w: Workflow) => (w.error ? "Can't read the recipe" : w.modelGone ? 'Its model was retired' : w.schedule || w.on ? `${w.enabled ? '' : 'Paused · '}${w.on ? ON[w.on] : w.schedule}` : 'On demand')
 /** What the recipe holds, to tell an edited form from the saved one. */
-const core = (w: Workflow) => JSON.stringify([w.name, w.prompt, w.schedule, w.model, w.mode, w.enabled, w.projects])
+const core = (w: Workflow) => JSON.stringify([w.name, w.prompt, w.schedule, w.on, w.model, w.mode, w.enabled, w.projects])
 
 function blank(): Workflow {
   const m = defaultModel()
   const path = get().projects.find((p) => p.id === get().active)?.path
-  return { id: '', name: '', prompt: '', schedule: null, model: m ? { ...m, model: 'default' } : { accountId: '', model: 'default', effort: 'high' }, mode: 'auto', enabled: false, projects: path ? [path] : [] }
+  return { id: '', name: '', prompt: '', schedule: null, on: null, model: m ? { ...m, model: 'default' } : { accountId: '', model: 'default', effort: 'high' }, mode: 'auto', enabled: false, projects: path ? [path] : [] }
 }
 
 /** Every workflow, grouped by the projects it runs in (the active one on top), each opening its recipe and runs. */
@@ -56,7 +57,7 @@ export function WorkflowsView() {
     const color = w.error ? '--err' : w.modelGone ? '--warn' : '--tunnel'
     return (
       <button key={`${g}:${w.id}`} className="sess" aria-current={sel.id === w.id} onClick={() => openWorkflow(w.id)}>
-        <span className={`led ${running ? 'busy' : w.error || w.modelGone || (w.enabled && w.schedule) ? 'on' : 'off'}`} style={{ ['--sc' as any]: `var(${color})` }} />
+        <span className={`led ${running ? 'busy' : w.error || w.modelGone || (w.enabled && (w.schedule || w.on)) ? 'on' : 'off'}`} style={{ ['--sc' as any]: `var(${color})` }} />
         <span className="nm">{w.name}<em>{summary(w)}</em></span>
       </button>
     )
@@ -118,7 +119,7 @@ function Editor({ initial }: { initial: Workflow }) {
       setF(saved)
       set({ wfSel: { id: saved.id } })
       await refreshWorkflows()
-      if (isNew) toast(saved.schedule ? 'Saved, and paused. Switch it on to run on its schedule.' : 'Saved. Run it from here or from the project’s bottom bar.')
+      if (isNew) toast(saved.schedule || saved.on ? 'Saved, and paused. Switch it on to run on its own.' : 'Saved. Run it from here or from the project’s bottom bar.')
       return saved
     } catch (err) {
       toast(errText(err))
@@ -163,8 +164,8 @@ function Editor({ initial }: { initial: Workflow }) {
         <b>{isNew ? 'New workflow' : initial.name}</b>
         <small>{isNew ? 'not saved yet' : `${initial.id}.md${dirty ? ' · edited' : ''}`}</small>
         <span className="grow" />
-        {!isNew && f.schedule && (
-          <label className="wsw" title={f.enabled ? 'Runs on its schedule' : 'Paused: runs only when you start it'}>
+        {!isNew && (f.schedule || f.on) && (
+          <label className="wsw" title={f.enabled ? (f.on ? 'Runs after meetings' : 'Runs on its schedule') : 'Paused: runs only when you start it'}>
             <input type="checkbox" role="switch" checked={f.enabled} onChange={(e) => toggle(e.target.checked)} /> {f.enabled ? 'On' : 'Paused'}
           </label>
         )}
@@ -181,15 +182,25 @@ function Editor({ initial }: { initial: Workflow }) {
       )}
       <div className="wbody">
         <div className="wform">
-          <Builder f={f} isNew={isNew} onDraft={(d, model) => upd({ name: d.name, prompt: d.prompt, schedule: d.schedule, ...(isNew ? { model: { ...model, model: 'default' } } : {}) })} />
+          <Builder f={f} isNew={isNew} onDraft={(d, model) => upd({ name: d.name, prompt: d.prompt, schedule: d.schedule, ...(d.schedule ? { on: null } : {}), ...(isNew ? { model: { ...model, model: 'default' } } : {}) })} />
           <label className="wl">Name
             <input value={f.name} placeholder="Release notes" onChange={(e) => upd({ name: e.target.value })} />
           </label>
           <div className="wl">When
             <div className="seg" role="radiogroup">
-              <button role="radio" aria-checked={f.schedule == null} onClick={() => upd({ schedule: null })}>On demand</button>
-              <button role="radio" aria-checked={f.schedule != null} onClick={() => upd({ schedule: f.schedule ?? '0 9 * * 1-5' })}>On a schedule</button>
+              <button role="radio" aria-checked={f.schedule == null && !f.on} onClick={() => upd({ schedule: null, on: null })}>On demand</button>
+              <button role="radio" aria-checked={f.schedule != null} onClick={() => upd({ schedule: f.schedule ?? '0 9 * * 1-5', on: null })}>On a schedule</button>
+              <button role="radio" aria-checked={!!f.on} onClick={() => upd({ on: f.on ?? 'meeting-summary', schedule: null })}>After a meeting</button>
             </div>
+            {f.on && (
+              <>
+                <select value={f.on} aria-label="Which meeting event" onChange={(e) => upd({ on: e.target.value as MeetingEvent })}>
+                  <option value="meeting-summary">When its summary is written</option>
+                  <option value="meeting-transcript">When its recording stops</option>
+                </select>
+                <small>Runs after every meeting{f.enabled ? '' : ', once switched on'}, with the meeting’s folder in the prompt.</small>
+              </>
+            )}
             {f.schedule != null && (
               <>
                 <div className="wcron">

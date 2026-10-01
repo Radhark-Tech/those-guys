@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>com.thoseguys.meetingd</string>
+  <key>CFBundleName</key><string>meetingd</string>
+  <key>NSMicrophoneUsageDescription</key><string>Those guys transcribes what you say in meetings you record.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Those guys transcribes the other people in meetings you record.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Those guys transcribes meetings on this Mac.</string>
+</dict>
+</plist>

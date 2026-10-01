@@ -19,6 +19,7 @@ Needs `claude` and/or `codex` on your PATH, logged in. On first run the app offe
 
 - **Main process** (`src/main`) owns the processes: shells (`pty.ts`, node-pty), agents (`agents/claude.ts` via the Claude Agent SDK, `agents/codex.ts` via `codex exec --json`), git status and project-scoped file access.
 - **Chats** (`chats.ts`) keep one log per chat in `<userData>/chats/<id>.jsonl`. Each account keeps its own CLI session. When you switch models, the account you switch to resumes its session and gets only the turns it missed (`agents/handoff.ts`). An account with no session gets a handoff pack of the whole chat.
+- **Meetings** (`meetings.ts`) record system audio and the mic through `resources/meetingd/main.swift`, a small Swift helper (Core Audio process tap + macOS 26 on-device `SpeechAnalyzer`, no tokens, audio never written). `pnpm meetingd` builds it into `out/meetingd`; `pnpm dev` and `pnpm dist` run that for you (needs macOS 26 and Xcode). Each meeting is a folder in `~/those-guys/meetings` with `transcript.md` (appended live) and `summary.md`. Ask/summary chats are ordinary chats working in that folder, every chat is told where meetings live, and a workflow with `on: meeting-transcript` or `on: meeting-summary` runs after each one. `meetingd file <pt-BR|en-US> <audio>` checks the speech pipeline on its own.
 - **Renderer** (`src/renderer`): React + zustand. The pane layout is an n-ary split tree (`panes/tree.ts`), saved per project in `<userData>/ws/<project>.json`.
 
 ## Known limits (v0.1)
@@ -26,7 +27,7 @@ Needs `claude` and/or `codex` on your PATH, logged in. On first run the app offe
 - Codex runs through `codex exec`, which has no interactive approvals: the sandbox (`workspace-write`, or `read-only` in plan mode) is the permission boundary. Inline approvals for Codex need its app-server protocol.
 - Usage meters come from Claude's rate-limit events, so they appear after the first reply. Codex doesn't report limits to the CLI.
 - Compact on Codex drops the thread, and the next turn starts from a condensed handoff pack.
-- Workflows and Meetings are not built yet.
+- Meetings transcribe in one language per meeting (Português or English), and "Them" is everything the Mac plays. Speaker labels are only Me and Them.
 
 ## Install (macOS, Apple Silicon)
 

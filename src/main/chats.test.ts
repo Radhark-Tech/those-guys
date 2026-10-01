@@ -121,3 +121,24 @@ it('an idle Claude connection is not busy, reuses the next prompt, and restarts 
     await connected
   }
 })
+
+describe('instructions', () => {
+  it('a chat outside any project runs (no Artifacts line), every chat can find meetings, a meeting chat rereads its live transcript', async () => {
+    attach({ isDestroyed: () => false, send: vi.fn() } as any)
+    setProjectResolver((id) => { if (!id) throw new Error('Unknown project'); return '/p' })
+    store.save.mockReset()
+    store.appendLine.mockReset()
+    runClaude.mockClear()
+    const meeting = createChat('', { accountId: 'a1', model: 'm', effort: 'high' }, 'acceptEdits', { title: 'Ask', cwd: '/m/x', meetingId: 'x' })
+    await sendMessage(meeting.id, 'what was decided?')
+    const plain = createChat('p', { accountId: 'a1', model: 'm', effort: 'high' })
+    await sendMessage(plain.id, 'hi')
+    const [mine, theirs] = runClaude.mock.calls.map((c: any) => c[0].instructions as string)
+    expect(mine).not.toMatch(/Artifacts/)
+    expect(mine).toMatch(/~\/those-guys\/meetings/)
+    expect(mine).toMatch(/recorded in \/m\/x\. Its transcript\.md is appended live/)
+    expect(theirs).toMatch(/Artifacts/)
+    expect(theirs).toMatch(/~\/those-guys\/meetings/)
+    expect(theirs).not.toMatch(/appended live/)
+  })
+})

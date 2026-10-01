@@ -1,6 +1,6 @@
 // The one contract between renderer and main: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, ChatMeta, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand, Workflow, WorkflowDraft } from './types'
+import type { Account, ChatMeta, Meeting, MeetingLang, MeetingState, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import type { Detected, Look, Prefs } from '../main/look'
 import type { FoundProject, PastPrompt } from '../main/history'
@@ -133,6 +133,22 @@ export interface Calls {
   /** When a schedule fires next (epoch ms), or why it can't be read. */
   'workflows:next': (schedule: string) => { at: number | null; error?: string }
 
+  /** Every meeting in ~/those-guys/meetings, newest first. */
+  'meetings:list': () => Meeting[]
+  'meetings:get': (id: string) => { meta: Meeting; transcript: string; summary: string }
+  /** The meeting being recorded right now, if any. */
+  'meetings:current': () => MeetingState | null
+  /** Start recording system audio and the mic; the transcript streams as `meeting:segment` events. */
+  'meetings:start': (title: string, lang: MeetingLang) => Meeting
+  'meetings:stop': () => void
+  /** The meeting's live or summary chat (created on first use), working in its folder; returns its id. */
+  'meetings:chat': (id: string, model: ModelChoice, kind: 'live' | 'summary') => string
+  /** Start (or restart) the summary chat: the agent writes summary.md; returns the chat id. */
+  'meetings:summarize': (id: string, model: ModelChoice) => string
+  /** Move the meeting folder to the Trash. */
+  'meetings:delete': (id: string) => void
+  'meetings:reveal': (id: string) => void
+
   /** Files with unsaved edits, so quitting can offer to save them. */
   'code:dirty': (paths: string[]) => void
   /** The renderer's answer to an MCP tool call that main forwarded as an `mcp:call` event. */
@@ -234,6 +250,15 @@ export const ARGS: { [K in CallName]: string } = {
   'workflows:build': 's o s? o?',
   'workflows:reveal': 's',
   'workflows:next': 's',
+  'meetings:list': '',
+  'meetings:get': 's',
+  'meetings:current': '',
+  'meetings:start': 's pt-BR|en-US',
+  'meetings:stop': '',
+  'meetings:chat': 's o live|summary',
+  'meetings:summarize': 's o',
+  'meetings:delete': 's',
+  'meetings:reveal': 's',
   'code:dirty': 's[]',
   'mcp:reply': 's o',
 }
@@ -288,6 +313,7 @@ export const WorkflowSchema = z.object({
   name: z.string().trim().min(1).max(120),
   prompt: z.string().trim().min(1),
   schedule: z.string().trim().min(1).nullable(),
+  on: z.enum(['meeting-transcript', 'meeting-summary']).nullable(),
   model: ModelChoiceSchema,
   mode: z.enum(MODES),
   enabled: z.boolean(),

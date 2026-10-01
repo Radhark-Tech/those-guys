@@ -186,22 +186,30 @@ export async function runClaude(o: RunOptions): Promise<void> {
   let lastInput = 0
   /** background agents and commands still running; when one finishes, Claude takes another turn */
   let bgTasks = 0
-  let bgWork = 0
+  /** what those still running are, for the notice shown while the turn waits on them */
+  let bgWork: string[] = []
+  let waitingOn = ''
   for await (const m of q as AsyncIterable<SDKMessage>) {
     if (o.signal.aborted) break // whatever the CLI says while it shuts down (abort errors, retries) is not part of the chat
     if (m.type === 'system' && (m as any).subtype === 'init') o.onSession(m.session_id)
     else if (m.type === 'system' && m.subtype === 'background_tasks_changed') {
       bgTasks = m.tasks.length
-      bgWork = m.tasks.filter((t) => !t.ambient && t.task_type !== 'local_bash').length
+      bgWork = m.tasks.filter((t) => !t.ambient && t.task_type !== 'local_bash').map((t) => t.description)
     }
     // Close only once nothing is left: permission prompts, questions and plans answer over this input, so the
     // turn that follows a background task needs it open (and closing it makes the CLI kill running tasks).
     else if (m.type === 'system' && m.subtype === 'session_state_changed') {
-      if (m.state === 'idle' && !pending.size && !bgWork) {
+      if (m.state === 'idle' && !pending.size && !bgWork.length) {
         // A preview server may run indefinitely. Keep its input alive without keeping the chat busy.
         const keepAlive = o.onBusy?.(false)
         if (!bgTasks || !keepAlive) input.close()
-      } else o.onBusy?.(true)
+      } else {
+        o.onBusy?.(true)
+        // Claude idles until a background agent reports, which can take many minutes: say so, or the chat looks hung.
+        const w = m.state === 'idle' && !pending.size ? bgWork.join(', ') : ''
+        if (w && w !== waitingOn) o.emit({ t: 'notice', text: `Waiting on background work: ${w}. Send a message to steer, esc to stop.` })
+        waitingOn = w
+      }
     } else if (m.type === 'assistant') {
       if (m.parent_tool_use_id) continue // subagent chatter stays inside its Task line
       const u = (m.message as any).usage

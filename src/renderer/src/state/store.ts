@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
-import type { Account, ChatMeta, GitStatus, LogEntry, ModelChoice, ModelInfo, Project, RateLimit, Workflow } from '../../../shared/types'
+import type { Account, ChatMeta, GitStatus, LogEntry, Meeting, MeetingState, ModelChoice, ModelInfo, Project, RateLimit, Workflow } from '../../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
 
 export interface Pane {
@@ -68,11 +68,16 @@ export interface AppState {
   ready: boolean
   projects: Project[]
   active: string | null
-  view: 'sessions' | 'code' | 'skills' | 'artifacts' | 'workflows'
+  view: 'sessions' | 'code' | 'skills' | 'artifacts' | 'workflows' | 'meetings'
   accounts: { account: Account; models: ModelInfo[]; default: string }[]
   workflows: Workflow[]
   /** The workflow open in its view ('new' = the empty form), and the run shown next to it. */
   wfSel: { id: string | 'new' | null; chatId?: string }
+  meetings: Meeting[]
+  /** The meeting open in its view ('new' = the start form, with a title from the "Meeting started?" prompt), and its chat beside it. */
+  meetSel: { id: string | 'new' | null; chatId?: string; title?: string }
+  /** The meeting being recorded: its status, what each side is saying right now, and a count of finished lines (the view reloads the transcript on it). */
+  meetLive: (MeetingState & { vol: { me: string; them: string }; n: number }) | null
   ws: Record<string, Workspace>
   chats: Record<string, ChatState>
   limits: Record<string, RateLimit>
@@ -88,12 +93,18 @@ export const useApp = create<AppState>(() => ({
   accounts: [],
   workflows: [],
   wfSel: { id: null },
+  meetings: [],
+  meetSel: { id: null },
+  meetLive: null,
   ws: {},
   chats: {},
   limits: {},
   git: {},
   toast: null,
 }))
+
+/** Unsent composer text per chat; set one before its pane mounts to prefill it. */
+export const drafts = new Map<string, { text: string; imgs: string[] }>()
 
 export const get = useApp.getState
 export const set = useApp.setState

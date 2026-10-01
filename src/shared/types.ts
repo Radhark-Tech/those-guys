@@ -126,6 +126,29 @@ export interface ChatMeta {
   /** A workflow run: the workflow it belongs to, and the folder it ran in (kept out of the Sessions sidebar). */
   workflowId?: string
   cwd?: string
+  /** A chat about a recorded meeting (live Q&A or its summary): it works in the meeting's folder. */
+  meetingId?: string
+}
+
+/** A recorded meeting: ~/those-guys/meetings/<id>/ holds meeting.json, transcript.md and (once summarized) summary.md. */
+export interface Meeting {
+  id: string
+  title: string
+  lang: MeetingLang
+  startedAt: number
+  endedAt?: number
+  chatIds: { live?: string; summary?: string }
+}
+export type MeetingLang = 'pt-BR' | 'en-US'
+export const MEETING_LANGS: Record<MeetingLang, string> = { 'pt-BR': 'Português', 'en-US': 'English' }
+/** What a workflow can run on besides a schedule: a meeting's transcript being complete, or its summary written. */
+export type MeetingEvent = 'meeting-transcript' | 'meeting-summary'
+export type MeetingState = { id: string; status: 'installing' | 'recording' | 'stopping' | 'stopped' | 'error'; error?: string }
+
+/** One transcript line as written to transcript.md; `ms` is the time since the meeting started. */
+export function transcriptLine(who: 'me' | 'them', ms: number, text: string): string {
+  const stamp = new Date(Math.max(0, ms)).toISOString().slice(11, 19)
+  return `**${who === 'me' ? 'Me' : 'Them'}** [${stamp}]: ${text}\n\n`
 }
 
 /**
@@ -137,6 +160,7 @@ export interface Workflow {
   name: string
   prompt: string
   schedule: string | null // 5-field cron, local time; null = on demand only
+  on: MeetingEvent | null // runs after every meeting's transcript/summary instead of on a schedule
   model: ModelChoice // model 'default' follows the agent's own default model
   mode: PermissionMode
   enabled: boolean

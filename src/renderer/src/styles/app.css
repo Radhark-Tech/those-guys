@@ -657,4 +657,17 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .wruns .sh { font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); padding:6px 10px 4px }
 .wrun .ph { cursor:default }
 .wfb { max-width:180px; overflow:hidden; text-overflow:ellipsis }
+
+/* ---------- meetings ---------- */
+.mbody { grid-template-columns:minmax(0,1fr) minmax(380px, 560px); grid-row:-2 } /* last row, banner or not */
+.mbody.solo { grid-template-columns:minmax(0,1fr) }
+.mdoc { display:flex; flex-direction:column; gap:8px; min-height:0; min-width:0 }
+.mtx { flex:1; overflow-y:auto; min-height:0; border:1px solid var(--line); border-radius:9px; background:var(--pane); padding:12px 14px; font-size:13px; line-height:1.55; white-space:pre-wrap; user-select:text }
+.mtx .h { font-weight:700 } .mtx .h1, .mtx .h2 { font-size:14.5px; margin-top:4px }
+.mtx .vol { color:var(--faint); font-style:italic }
+.mtx .sempty { text-align:left; padding:0 }
+.mstart { max-width:520px }
+.mnote { margin:0; font-size:12px; color:var(--muted) }
+.wmain .tbar small.mrec { display:inline-flex; align-items:center; gap:6px; color:var(--err); font-weight:600 }
+.mrec .led { width:7px; height:7px }
 .wfb .led { width:7px; height:7px }

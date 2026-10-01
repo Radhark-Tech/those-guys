@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const fake = vi.hoisted(() => ({ home: '', runs: [] as any[], created: [] as any[] }))
+const fake = vi.hoisted(() => ({ home: '', runs: [] as any[], created: [] as any[], sent: [] as string[] }))
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), homedir: () => fake.home }))
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] }, Notification: { isSupported: () => false }, shell: {} }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => (id === 'gone' ? undefined : { id, provider: 'claude', label: 'a' }) }))
@@ -18,18 +18,18 @@ vi.mock('./chats', () => ({
   send: () => {},
   getChat: () => ({ entries: [] }),
   runsOf: () => fake.runs,
-  sendMessage: async () => {},
+  sendMessage: async (_id: string, text: string) => void fake.sent.push(text),
   createChat: (projectId: string, model: unknown, mode: string, extra: any) => {
     const meta = { id: `c${fake.created.length}`, projectId, model, mode, ...extra }
     fake.created.push(meta)
     return meta
   },
 }))
-import { parseRecipe, serializeRecipe, parseCron, nextRun, parseDraft, saveWorkflow, runWorkflow, listWorkflows } from './workflows'
+import { parseRecipe, serializeRecipe, parseCron, nextRun, parseDraft, saveWorkflow, runWorkflow, listWorkflows, fireMeeting } from './workflows'
 import type { Workflow } from '../shared/types'
 
 const wf: Workflow = {
-  id: 'notes', name: 'Release notes: weekly', prompt: 'Draft the notes.\n\nUse gh.', schedule: '0 17 * * 5',
+  id: 'notes', name: 'Release notes: weekly', prompt: 'Draft the notes.\n\nUse gh.', schedule: '0 17 * * 5', on: null,
   model: { accountId: 'claude-default', model: 'default', effort: 'high' }, mode: 'auto', enabled: true, projects: ['/a/one', '/b/two'],
 }
 
@@ -38,6 +38,9 @@ describe('recipes', () => {
     expect(parseRecipe('notes', serializeRecipe(wf))).toEqual(wf)
     const manual = { ...wf, schedule: null, projects: [], enabled: false }
     expect(parseRecipe('notes', serializeRecipe(manual))).toEqual(manual)
+    const meeting = { ...wf, schedule: null, on: 'meeting-summary' as const }
+    expect(parseRecipe('notes', serializeRecipe(meeting))).toEqual(meeting)
+    expect(() => parseRecipe('x', '---\nagent: a\non: push\n---\nDo it')).toThrow()
   })
   it('reads a hand-written one with defaults, comments and quotes', () => {
     const w = parseRecipe('x', '---\n# mine\nname: "Hi: there"\nagent: a1\nprojects: /p\n---\nDo it')
@@ -86,6 +89,7 @@ describe('runs', () => {
     fake.home = mkdtempSync(join(tmpdir(), 'tg-wf-'))
     fake.runs = []
     fake.created = []
+    fake.sent = []
   })
   it('gives a new workflow a free id and runs it once per attached folder', () => {
     const one = join(fake.home, 'one'), two = join(fake.home, 'two')
@@ -104,6 +108,14 @@ describe('runs', () => {
     expect(fake.created[0]).toMatchObject({ cwd: join(fake.home, 'those-guys', 'workspaces', 'global'), model: { model: 'm-new' } })
     fake.runs = [{ chatId: 'c0', cwd: fake.created[0].cwd, status: 'running' }]
     expect(runWorkflow(g.id)).toEqual([])
+  })
+  it('runs the enabled workflows waiting on a meeting event, with the meeting folder in the prompt', () => {
+    const on = saveWorkflow({ ...wf, id: '', name: 'tickets', projects: [], schedule: null, on: 'meeting-summary' })
+    saveWorkflow({ ...wf, id: '', name: 'paused', projects: [], schedule: null, on: 'meeting-summary', enabled: false })
+    saveWorkflow({ ...wf, id: '', name: 'other', projects: [], schedule: null, on: 'meeting-transcript' })
+    fireMeeting('meeting-summary', '/m/2026-09-30-1000-sync')
+    expect(fake.created.map((c) => c.workflowId)).toEqual([on.id])
+    expect(fake.sent[0]).toMatch(/^Draft the notes[\s\S]*in \/m\/2026-09-30-1000-sync\. Read summary\.md and transcript\.md there first\.[\s\S]*unattended/)
   })
   it('lists a broken recipe with its error and never runs it', () => {
     mkdirSync(join(fake.home, 'those-guys', 'recipes'), { recursive: true })

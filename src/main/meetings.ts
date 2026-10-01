@@ -1,0 +1,261 @@
+import { app, BrowserWindow, Notification, shell } from 'electron'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { MEETING_LANGS, transcriptLine, type Meeting, type MeetingLang, type MeetingState, type ModelChoice } from '../shared/types'
+import { createChat, getChat, markDone, send, sendMessage } from './chats'
+import { fireMeeting, home, slug } from './workflows'
+import { getPrefs } from './look'
+import { log } from './log'
+
+/** ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/: meeting.json, transcript.md, summary.md. */
+export const meetingsDir = () => join(home(), 'meetings')
+const dirOf = (id: string) => join(meetingsDir(), id)
+/** The recorder: resources/meetingd/main.swift, built into out/meetingd (dev) or Contents/Resources (packaged). */
+const helper = () => (app.isPackaged ? join(process.resourcesPath, 'meetingd') : join(import.meta.dirname, '../meetingd/meetingd'))
+
+const readMeta = (id: string): Meeting => JSON.parse(readFileSync(join(dirOf(id), 'meeting.json'), 'utf8'))
+function writeMeta(m: Meeting) {
+  const f = join(dirOf(m.id), 'meeting.json')
+  writeFileSync(f + '.tmp', JSON.stringify(m, null, 2))
+  renameSync(f + '.tmp', f)
+}
+const update = (id: string, patch: Partial<Meeting>) => writeMeta({ ...readMeta(id), ...patch })
+const read = (id: string, file: string) => {
+  try {
+    return readFileSync(join(dirOf(id), file), 'utf8')
+  } catch {
+    return ''
+  }
+}
+/** Ids come from the renderer and become paths: only meetings that are there. */
+function known(id: string) {
+  if (!/^[\w-]+$/.test(id) || !existsSync(join(dirOf(id), 'meeting.json'))) throw new Error('That meeting is gone.')
+  return id
+}
+const changed = () => send('meetings:changed', null)
+
+export function listMeetings(): Meeting[] {
+  let ids: string[] = []
+  try {
+    ids = readdirSync(meetingsDir())
+  } catch {}
+  return ids
+    .flatMap((id) => {
+      try {
+        return [readMeta(id)]
+      } catch {
+        return []
+      }
+    })
+    .sort((a, b) => b.startedAt - a.startedAt)
+}
+
+export const getMeeting = (id: string) => ({ meta: readMeta(known(id)), transcript: read(id, 'transcript.md'), summary: read(id, 'summary.md') })
+
+/* ---------- recording: one meetingd process per meeting ---------- */
+
+let cur: { id: string; proc: ChildProcess; status: MeetingState['status']; error?: string } | null = null
+/** The meeting being recorded, so a reloaded window picks it back up. */
+export const current = (): MeetingState | null => cur && { id: cur.id, status: cur.status }
+
+function state(s: MeetingState) {
+  if (cur?.id === s.id) cur.status = s.status
+  send('meeting:state', s)
+}
+
+export function startMeeting(title: string, lang: MeetingLang): Meeting {
+  if (cur) throw new Error('A meeting is already being recorded.')
+  if (process.platform !== 'darwin' || !existsSync(helper())) throw new Error("The recorder isn't built: run pnpm meetingd (needs macOS 26 and Xcode).")
+  title = title.replace(/\s+/g, ' ').trim().slice(0, 120) || 'Meeting'
+  const now = new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  const base = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}-${slug(title, 'meeting')}`
+  let id = base
+  for (let n = 2; existsSync(dirOf(id)); n++) id = `${base}-${n}`
+  mkdirSync(dirOf(id), { recursive: true })
+  const meta: Meeting = { id, title, lang, startedAt: now.getTime(), chatIds: {} }
+  writeMeta(meta)
+  const transcript = join(dirOf(id), 'transcript.md')
+  writeFileSync(transcript, `# ${title}\n\n_${now.toLocaleString()} · ${MEETING_LANGS[lang]}_\n\n`)
+
+  const proc = spawn(helper(), ['record', lang], { stdio: ['pipe', 'pipe', 'pipe'] })
+  cur = { id, proc, status: 'installing' }
+  let lines = 0
+  const began: { me?: number; them?: number } = {} // when each side's current utterance was first heard
+  createInterface({ input: proc.stdout! }).on('line', (l) => {
+    let ev: any
+    try {
+      ev = JSON.parse(l)
+    } catch {
+      return log('meetingd', l)
+    }
+    if (ev.t === 'seg') {
+      const who: 'me' | 'them' = ev.who === 'me' ? 'me' : 'them'
+      began[who] ??= Date.now()
+      if (!ev.final) return send('meeting:segment', { id, who, text: String(ev.text), final: false })
+      const at = began[who]! - meta.startedAt
+      delete began[who]
+      const line = ev.text ? transcriptLine(who, at, String(ev.text)) : ''
+      if (line) {
+        appendFileSync(transcript, line)
+        lines++
+      }
+      send('meeting:segment', { id, who, text: line, final: true })
+    } else if (ev.t === 'status' && (ev.s === 'installing' || ev.s === 'recording')) state({ id, status: ev.s })
+    else if (ev.t === 'warn') send('chat:error', { text: String(ev.text) })
+    else if (ev.t === 'error' && cur?.id === id) cur.error = String(ev.text)
+  })
+  proc.stderr!.on('data', (d) => log('meetingd', String(d).trim()))
+  proc.on('error', (err) => log('meetingd', `spawn: ${err.message}`))
+  proc.on('close', (code) => {
+    const error = code ? (cur?.id === id && cur.error) || `The recorder stopped unexpectedly (exit ${code}).` : undefined
+    if (cur?.id === id) cur = null
+    if (existsSync(dirOf(id))) update(id, { endedAt: Date.now() })
+    state({ id, status: error ? 'error' : 'stopped', error })
+    changed()
+    if (lines) fireMeeting('meeting-transcript', dirOf(id))
+  })
+  changed()
+  return meta
+}
+
+/** Ask the recorder to finish: it flushes what it was still hearing, then exits. */
+export function stopMeeting() {
+  const c = cur
+  if (!c || c.status === 'stopping') return
+  state({ id: c.id, status: 'stopping' })
+  c.proc.stdin?.write('stop\n')
+  setTimeout(() => c.proc.exitCode === null && c.proc.kill('SIGKILL'), 15_000).unref()
+}
+
+/* ---------- chats about a meeting: ordinary chats that work in its folder, outside any project ---------- */
+
+export function meetingChat(id: string, model: ModelChoice, kind: 'live' | 'summary'): string {
+  const m = readMeta(known(id))
+  const had = m.chatIds[kind]
+  if (had && getChat(had).meta) return had
+  const chat = createChat('', model, 'acceptEdits', { title: `${kind === 'live' ? 'Ask' : 'Summary'} · ${m.title}`, cwd: dirOf(id), meetingId: id })
+  update(id, { chatIds: { ...m.chatIds, [kind]: chat.id } })
+  changed()
+  return chat.id
+}
+
+const SUMMARY = (lang: MeetingLang) =>
+  `Read transcript.md in this folder: a meeting transcribed on-device, so expect some misheard words (fix them from context). ` +
+  `**Me** is the user, **Them** the other participants. Write summary.md in this folder, in ${MEETING_LANGS[lang]}, with: ` +
+  `a short overview, key points, decisions, action items (owner and due date when said) and open questions. ` +
+  `Leave out what wasn't discussed. Then reply with just the action items.`
+
+const mtime = (f: string) => {
+  try {
+    return statSync(f).mtimeMs
+  } catch {
+    return 0
+  }
+}
+
+/** The summary chat writes summary.md; when it did, workflows waiting on summaries run. */
+export function summarize(id: string, model: ModelChoice): string {
+  const chatId = meetingChat(id, model, 'summary')
+  const file = join(dirOf(id), 'summary.md')
+  const before = mtime(file)
+  void sendMessage(chatId, SUMMARY(readMeta(id).lang))
+    .catch((err) => log('meetings', `summarize ${id}: ${err?.stack ?? err}`))
+    .finally(() => {
+      if (mtime(file) <= before) return
+      changed()
+      fireMeeting('meeting-summary', dirOf(id))
+    })
+  return chatId
+}
+
+export async function deleteMeeting(id: string) {
+  known(id)
+  if (cur?.id === id) throw new Error('Stop the recording first.')
+  const m = readMeta(id)
+  for (const c of Object.values(m.chatIds)) if (c) markDone(c)
+  await shell.trashItem(dirOf(id))
+  changed()
+}
+
+export const revealMeeting = (id: string) => shell.showItemInFolder(join(dirOf(known(id)), 'transcript.md'))
+
+/* ---------- "Meeting started?": the mic went live while nothing is being recorded ---------- */
+
+let watcher: ChildProcess | null = null
+let restarts = 0
+let lastPrompt = 0
+const shown = new Set<Notification>() // held so the click handler survives
+
+export function watchMic() {
+  if (process.platform !== 'darwin' || !existsSync(helper())) return
+  const p = (watcher = spawn(helper(), ['watch'], { stdio: ['pipe', 'pipe', 'ignore'] }))
+  createInterface({ input: p.stdout! }).on('line', (l) => {
+    try {
+      const ev = JSON.parse(l)
+      if (ev.t === 'mic' && ev.on) void micOn()
+    } catch {}
+  })
+  p.on('error', (err) => log('meetingd', `watch: ${err.message}`))
+  p.on('close', () => {
+    if (watcher !== p) return
+    watcher = null
+    if (++restarts < 5) setTimeout(watchMic, 5000).unref()
+  })
+}
+
+// Searches every tab without launching Chrome when it isn't running.
+const CHROME_MEETING = `if application "Google Chrome" is running then
+  tell application "Google Chrome"
+    repeat with w in windows
+      repeat with t in tabs of w
+        set u to URL of t
+        if u contains "meet.google.com/" or u contains "teams.microsoft.com" or u contains "teams.live.com" then return title of t
+      end repeat
+    end repeat
+  end tell
+end if
+return ""`
+
+/** The Meet/Teams tab's title in Chrome, best effort: '' when there's none or Automation isn't allowed. */
+const chromeMeeting = () =>
+  new Promise<string>((resolve) =>
+    execFile('osascript', ['-e', CHROME_MEETING], { timeout: 3000 }, (err, out) =>
+      resolve(err ? '' : out.trim().replace(/\s*[|-]\s*Microsoft Teams$/, '').replace(/^Meet\s*[-–]\s*/, '')),
+    ),
+  )
+
+async function micOn() {
+  // ponytail: any app using the mic (dictation, Siri) prompts too; match the Chrome tab only if that gets noisy
+  if (cur || Date.now() - lastPrompt < 5 * 60_000 || !Notification.isSupported() || getPrefs().notify === false) return
+  lastPrompt = Date.now()
+  const title = await chromeMeeting()
+  if (cur) return
+  const n = new Notification({ title: 'Meeting started?', body: title ? `Click to record "${title}" with a live transcript.` : 'Click to record it with a live transcript.' })
+  shown.add(n)
+  n.on('click', () => {
+    shown.delete(n)
+    const win = BrowserWindow.getAllWindows()[0]
+    if (!win || win.isDestroyed()) return
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+    send('meetings:prompt', { title })
+  })
+  n.on('close', () => shown.delete(n))
+  n.show()
+}
+
+/** On quit: the recording ends where it is (its transcript so far is kept), and the mic watcher goes. */
+export function stopAll() {
+  if (cur) {
+    update(cur.id, { endedAt: Date.now() })
+    cur.proc.kill('SIGTERM')
+    cur = null
+  }
+  const w = watcher
+  watcher = null
+  w?.kill()
+}

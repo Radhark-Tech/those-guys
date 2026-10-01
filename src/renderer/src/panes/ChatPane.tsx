@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { useApp, get, acct, acctColor, acctIcon, acctLogo, acctName, modelLabel, rememberModel } from '../state/store'
+import { useApp, get, drafts, acct, acctColor, acctIcon, acctLogo, acctName, modelLabel, rememberModel } from '../state/store'
 import { addPane, enqueue, send, setChatModel, steer, unqueue } from '../state/actions'
 import { call } from '../api'
 import { popAt, menuAt } from '../ui'
@@ -9,6 +9,15 @@ import { EDITS, toolDigest } from './digest'
 import type { LogEntry, ModelChoice, PlanReply, Question, SlashCommand } from '../../../shared/types'
 import type { PastPrompt } from '../../../main/history'
 
+/** How long the running prompt has been going, in minutes; ticks while shown. */
+function Elapsed({ since }: { since?: number }) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const i = setInterval(() => setNow(Date.now()), 15000)
+    return () => clearInterval(i)
+  }, [])
+  return since ? <>{Math.floor((now - since) / 60000)}m</> : null
+}
 const hello = (h = new Date().getHours()) => (h < 5 ? 'Up late?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening')
 
 type Stage = 'build' | 'plan'
@@ -76,7 +85,7 @@ const inline = (text: string): ReactNode[] =>
   })
 
 /** A plan's markdown, terminal-style: headings bold, bullets and `code`/**bold** inline. */
-const md = (text: string): ReactNode[] =>
+export const md = (text: string): ReactNode[] =>
   text.split('\n').map((l, i) => {
     const h = /^(#{1,6})\s+(.*)$/.exec(l)
     return <div key={i} className={h ? `h h${h[1].length}` : undefined}>{h ? inline(h[2]) : l.trim() ? inline(l) : '\u00a0'}</div>
@@ -191,7 +200,7 @@ function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId
         </div>
       )}
       {out}
-      {busy && <div className="spin"><i>✻</i> Working… (enter to steer · tab to queue · esc to interrupt)</div>}
+      {busy && <div className="spin"><i>✻</i> Working… <Elapsed since={entries.findLast((e) => e.t === 'turn_start')?.ts} /> (enter to steer · tab to queue · esc to interrupt)</div>}
     </div>
   )
 }
@@ -368,7 +377,6 @@ export function Thumbs({ names, onRemove }: { names: string[]; onRemove?: (name:
 }
 
 // Unsent drafts outlive the pane, so hopping to Code (which unmounts sessions) and back keeps them.
-const drafts = new Map<string, { text: string; imgs: string[] }>()
 
 export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string; focused: boolean }) {
   const chat = useApp((s) => s.chats[chatId])

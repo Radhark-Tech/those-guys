@@ -6,7 +6,7 @@
   "main": "out/main/index.js",
   "type": "module",
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "pnpm meetingd && electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
@@ -14,7 +14,8 @@
     "rebuild": "electron-rebuild -f -w node-pty",
     "postinstall": "electron-rebuild -f -w node-pty && (test \"$(uname)\" != Darwin || pnpm brand-electron)",
     "brand-electron": "node scripts/brand-electron.mjs",
-    "dist": "electron-vite build && electron-builder --mac --arm64 --publish never"
+    "dist": "electron-vite build && pnpm meetingd && electron-builder --mac --arm64 --publish never",
+    "meetingd": "test \"$(uname)\" != Darwin || [ out/meetingd/meetingd -nt resources/meetingd/main.swift ] || (mkdir -p out/meetingd && swiftc -O -target arm64-apple-macos26.0 -framework Speech -framework AVFoundation -framework CoreAudio -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker resources/meetingd/Info.plist -o out/meetingd/meetingd resources/meetingd/main.swift && codesign -s - -f out/meetingd/meetingd)"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.283",
@@ -96,6 +97,7 @@
     },
     "files": [
       "out/**",
+      "!out/meetingd/**",
       "package.json"
     ],
     "asarUnpack": [
@@ -114,6 +116,12 @@
     },
     "dmg": {
       "title": "Those guys ${version}"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "out/meetingd/meetingd",
+        "to": "meetingd"
+      }
+    ]
   }
 }

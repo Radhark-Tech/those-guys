@@ -1,7 +1,7 @@
 import { call, errText } from '../api'
-import { useApp, get, set, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, type AppState, type Pane, type Session } from './store'
+import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, type AppState, type Pane, type Session } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
-import { LIGHT_THEMES, DARK_THEMES, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
+import { LIGHT_THEMES, DARK_THEMES, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
 import { disposeTerm } from '../panes/terms'
 import { loadLook } from '../look'
 import { answerMcp } from './mcp'
@@ -37,7 +37,8 @@ const paletteCss = (mode: 'light' | 'dark', list: Record<string, Surfaces>) =>
 document.head.append(Object.assign(document.createElement('style'), { textContent: [...paletteCss('light', LIGHT_THEMES), ...paletteCss('dark', DARK_THEMES)].join('\n') }))
 
 export async function boot() {
-  const [projects, accounts, limits, , prefs, workflows] = await Promise.all([call('projects:list'), call('accounts:list'), call('limits:get'), loadLook(), window.tg.call('prefs:get'), call('workflows:list')])
+  const [projects, accounts, limits, , prefs, workflows, live] = await Promise.all([call('projects:list'), call('accounts:list'), call('limits:get'), loadLook(), window.tg.call('prefs:get'), call('workflows:list'), call('meetings:current')])
+  if (live) set({ meetLive: { ...live, vol: { me: '', them: '' }, n: 0 } }) // a reloaded window picks the recording back up
   if (prefs.theme) applyTheme(prefs.theme)
   applyDark(prefs.darkTheme)
   applyLight(prefs.lightTheme)
@@ -138,6 +139,49 @@ export async function refreshWorkflows() {
 export function openWorkflow(id: string, chatId?: string) {
   if (chatId) void loadChat(chatId)
   set({ view: 'workflows', wfSel: { id, chatId } })
+}
+
+/* ---------- meetings ---------- */
+
+export async function refreshMeetings() {
+  set({ meetings: await call('meetings:list') })
+}
+
+/** Open a meeting in its view, with one of its chats beside it. */
+export function openMeeting(id: string, chatId?: string) {
+  if (chatId) void loadChat(chatId)
+  set({ view: 'meetings', meetSel: { id, chatId } })
+}
+
+export async function startMeeting(title: string, lang: MeetingLang) {
+  try {
+    const m = await call('meetings:start', title, lang)
+    set({ meetLive: { id: m.id, status: 'installing', vol: { me: '', them: '' }, n: 0 }, meetSel: { id: m.id } })
+  } catch (err) {
+    toast(errText(err))
+  }
+}
+
+/** The meeting's live or summary chat (made on first use with the model given), opened beside it. */
+export async function meetingChat(id: string, model: ModelChoice, kind: 'live' | 'summary', summarize = false) {
+  try {
+    const chatId = summarize ? await call('meetings:summarize', id, model) : await call('meetings:chat', id, model, kind)
+    openMeeting(id, chatId)
+  } catch (err) {
+    toast(errText(err))
+  }
+}
+
+/** A new chat in the active project with the meeting's folder already in its composer. */
+export async function discussMeeting(m: Meeting) {
+  const pid = get().active
+  if (!pid) return toast('Open a project first.')
+  await newSession(pid)
+  const w = get().ws[pid]
+  const chatId = curSession(w)?.panes.map((sid) => w.panes[sid]?.chatId).find(Boolean)
+  if (!chatId) return toast('Couldn’t open a chat there.')
+  drafts.set(chatId, { text: `About the meeting “${m.title}” (~/those-guys/meetings/${m.id}: transcript.md, summary.md): `, imgs: [] })
+  set({ view: 'sessions' })
 }
 
 /** Run now; a workflow that can't run says why. */
@@ -409,8 +453,9 @@ export async function refreshGit() {
 
 /** Bring a chat's pane on screen: its project, the Sessions view, its session, focused (and un-hide it if another pane is full size). */
 export async function revealChat(pid: string, chatId: string) {
-  const wf = (get().chats[chatId] ?? (await call('chats:get', chatId)))?.meta?.workflowId
-  if (wf) return openWorkflow(wf, chatId)
+  const meta = (get().chats[chatId] ?? (await call('chats:get', chatId)))?.meta
+  if (meta?.workflowId) return openWorkflow(meta.workflowId, chatId)
+  if (meta?.meetingId) return openMeeting(meta.meetingId, chatId)
   if (!pid) return
   if (get().active !== pid) await openProject(pid)
   set({ view: 'sessions' })
@@ -459,5 +504,22 @@ function onEvent(channel: string, payload: any) {
   else if (channel === 'chat:reveal') revealChat(payload.projectId, payload.chatId)
   else if (channel === 'workflows:changed') refreshWorkflows()
   else if (channel === 'workflows:reveal') openWorkflow(payload.workflowId, payload.chatId)
+  else if (channel === 'meetings:changed') refreshMeetings()
+  else if (channel === 'meetings:prompt') set({ view: 'meetings', meetSel: { id: 'new', title: payload.title || undefined } })
+  else if (channel === 'meeting:state') {
+    const s = payload as MeetingState
+    if (s.status === 'stopped' || s.status === 'error') {
+      set({ meetLive: null })
+      if (s.error) toast(s.error)
+    } else {
+      const cur = get().meetLive
+      set({ meetLive: { vol: { me: '', them: '' }, n: 0, ...(cur?.id === s.id ? cur : {}), ...s } })
+    }
+  } else if (channel === 'meeting:segment') {
+    const cur = get().meetLive
+    if (!cur || cur.id !== payload.id) return
+    const who = payload.who as 'me' | 'them'
+    set({ meetLive: { ...cur, vol: { ...cur.vol, [who]: payload.final ? '' : payload.text }, n: cur.n + (payload.final && payload.text ? 1 : 0) } })
+  }
 }
 

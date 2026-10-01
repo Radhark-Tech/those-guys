@@ -161,7 +161,7 @@ const update = (id: string, patch: Partial<ChatMeta>) => {
   send('chat:meta', all()[id])
 }
 
-export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd'> = { title: 'New chat' }): ChatMeta {
+export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId'> = { title: 'New chat' }): ChatMeta {
   const meta: ChatMeta = { id: randomUUID(), projectId, model, mode, ctx: 0, sessions: {}, ...extra }
   all()[meta.id] = meta
   persist()
@@ -360,7 +360,12 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     mode: meta.mode,
     cwd,
     prompt,
-    instructions: `Save files you download or produce for the user (images, docs, exports) in ${outDir(meta.projectId)} — they show in the app's Artifacts view.`,
+    instructions: [
+      // a chat outside any project (global workflow runs, meeting chats) has no Artifacts folder
+      meta.projectId ? `Save files you download or produce for the user (images, docs, exports) in ${outDir(meta.projectId)} — they show in the app's Artifacts view.` : '',
+      MEETINGS_NOTE,
+      meta.meetingId ? `This chat is about the meeting recorded in ${cwd}. Its transcript.md is appended live while the meeting is recorded: re-read it before every answer. summary.md is its summary once written.` : '',
+    ].filter(Boolean).join('\n'),
     images: images.map((n) => imagePath(n)!),
     resume: sess?.id,
     signal: ctrl.signal,
@@ -471,6 +476,11 @@ export function commands(id: string) {
 }
 
 // Set by index.ts so chats can resolve a project's folder without importing the project store.
+/** Lets any chat find the user's meetings when they mention one ("the meeting earlier about this project"). */
+const MEETINGS_NOTE =
+  "The user's recorded meetings are in ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/, each with meeting.json (title, language, start and end time), " +
+  'transcript.md (**Me** is the user, **Them** the other participants) and summary.md when summarized. When the user refers to a meeting, find it there (newest first) and read it.'
+
 let projectPathOf: (projectId: string) => string = () => process.cwd()
 export const setProjectResolver = (f: (projectId: string) => string) => (projectPathOf = f)
 /** Workflow runs carry their own folder (a project that isn't open, or the workflow's workspace). */

@@ -17,6 +17,7 @@ import * as chats from './chats'
 import * as mcp from './mcp'
 import * as history from './history'
 import * as workflows from './workflows'
+import * as meetings from './meetings'
 import { modelsFor } from './agents/models'
 import { checkForUpdate } from './update'
 import { startLog, log, brief, logFile } from './log'
@@ -110,7 +111,7 @@ const handle = <K extends CallName>(name: K, fn: (e: Electron.IpcMainInvokeEvent
     }
   })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['workflows:list', 'workflows:next', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'fs:list', 'lsp:send', 'limits:get', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['workflows:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'fs:list', 'lsp:send', 'limits:get', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
 const PRIVATE = new Set<CallName>(['chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'workflows:build'])
 
@@ -313,6 +314,17 @@ function registerIpc() {
     }
   })
 
+  // meetings: ~/those-guys/meetings, recorded by the meetingd helper, discussed in ordinary chats
+  handle('meetings:list', () => meetings.listMeetings())
+  handle('meetings:get', (_e, id) => meetings.getMeeting(id))
+  handle('meetings:current', () => meetings.current())
+  handle('meetings:start', (_e, title, lang) => meetings.startMeeting(title, lang))
+  handle('meetings:stop', () => meetings.stopMeeting())
+  handle('meetings:chat', (_e, id, model, kind) => meetings.meetingChat(id, ModelChoiceSchema.parse(model), kind))
+  handle('meetings:summarize', (_e, id, model) => meetings.summarize(id, ModelChoiceSchema.parse(model)))
+  handle('meetings:delete', (_e, id) => meetings.deleteMeeting(id))
+  handle('meetings:reveal', (_e, id) => meetings.revealMeeting(id))
+
   // the renderer's answer to an MCP tool that needed the pane layout
   handle('mcp:reply', (_e, reqId, r) => mcp.reply(reqId, r))
   handle('code:dirty', (_e, paths) => void (dirtyPaths = paths))
@@ -394,6 +406,7 @@ app.whenReady().then(() => {
   void checkForUpdate()
   workflows.watchRecipes()
   workflows.startScheduler()
+  meetings.watchMic()
   // Fresh model lists from the CLIs, then say which workflows lost their model; again daily.
   const models = () => accounts.refreshModels().then(workflows.checkModels).catch((err) => log('models', String(err)))
   void models()
@@ -411,10 +424,12 @@ function askToQuit(): 'quit' | 'save' | 'cancel' {
   const servers = pty.busyShells()
   const working = chats.workingCount()
   const unsaved = dirtyPaths.length
-  if (!servers.length && !working && !unsaved) return 'quit'
+  const recording = meetings.current()
+  if (!servers.length && !working && !unsaved && !recording) return 'quit'
   const stops = [
     ...servers.map((s) => `• ${s}`),
     working ? `• ${working} agent${working > 1 ? 's' : ''} still working (their chats are saved)` : '',
+    recording ? '• the meeting being recorded (its transcript so far is kept)' : '',
   ].filter(Boolean)
   const detail = [
     stops.length ? `This stops:\n${stops.join('\n')}` : '',
@@ -445,6 +460,7 @@ app.on('before-quit', async (e) => {
     await mcp.askRenderer(wc, 'app_flush', {}).catch(() => {}) // pending layout saves; best effort
     quitting = true
     workflows.stopWorkflows()
+    meetings.stopAll()
     chats.stopAll()
     lsp.stopAllServers()
     mcp.stopMcp()

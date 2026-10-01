@@ -2,7 +2,7 @@ import { BrowserWindow, Notification, shell } from 'electron'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { ModelChoice, PermissionMode, Workflow, WorkflowDraft } from '../shared/types'
+import type { MeetingEvent, ModelChoice, PermissionMode, Workflow, WorkflowDraft } from '../shared/types'
 import { WorkflowDraftSchema, WorkflowSchema } from '../shared/ipc'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
@@ -13,7 +13,7 @@ import { getPrefs } from './look'
 import { log } from './log'
 
 /** ~/those-guys: recipes/ holds one <id>.md per workflow, workspaces/<id>/ is where a global one works. */
-const home = () => join(homedir(), 'those-guys')
+export const home = () => join(homedir(), 'those-guys')
 export const recipesDir = () => join(home(), 'recipes')
 const recipeFile = (id: string) => join(recipesDir(), `${id}.md`)
 const workspaceOf = (id: string) => join(home(), 'workspaces', id)
@@ -46,6 +46,7 @@ export function parseRecipe(id: string, text: string): Workflow {
     name: str('name') || id,
     prompt: m[2],
     schedule: str('schedule') || null,
+    on: (str('on') || null) as MeetingEvent | null,
     model: { accountId: str('agent'), model: str('model') || 'default', effort: str('effort') || 'high' },
     mode: (str('mode') || 'auto') as PermissionMode,
     enabled: str('enabled') === 'true',
@@ -61,6 +62,7 @@ export function serializeRecipe(w: Workflow): string {
     '---',
     `name: ${one(w.name)}`,
     `schedule: ${w.schedule ? one(w.schedule) : ''}`,
+    `on: ${w.on ?? ''}`,
     `agent: ${w.model.accountId}`,
     `model: ${w.model.model}`,
     `effort: ${w.model.effort}`,
@@ -137,13 +139,13 @@ export function listWorkflows(): Workflow[] {
       return { ...w, runs, ...(gone ? { modelGone: w.model.model } : {}) }
     } catch (err) {
       const error = err instanceof Error ? (err.name === 'ZodError' ? zodText(err) : err.message) : String(err)
-      return { id, name: id, prompt: '', schedule: null, model: { accountId: '', model: 'default', effort: 'high' }, mode: 'auto', enabled: false, projects: [], error, runs }
+      return { id, name: id, prompt: '', schedule: null, on: null, model: { accountId: '', model: 'default', effort: 'high' }, mode: 'auto', enabled: false, projects: [], error, runs }
     }
   }).sort((a, b) => a.name.localeCompare(b.name))
 }
 const zodText = (err: any) => (err.issues ?? []).map((i: any) => `${i.path.join('.') || 'recipe'}: ${i.message}`).join('; ')
 
-const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'workflow'
+export const slug = (name: string, fallback = 'workflow') => name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || fallback
 
 /** Write the recipe through a temp file. A new workflow (id '') gets a free id from its name. */
 export function saveWorkflow(input: Workflow): Workflow {
@@ -197,7 +199,7 @@ function warnGone(w: Workflow, to: string) {
  * Run now: one chat per folder (the one asked for, else every attached project, else the workflow's workspace).
  * A folder whose last run is still going is skipped, so a slow run never piles up behind itself.
  */
-export function runWorkflow(id: string, only?: string): string[] {
+export function runWorkflow(id: string, only?: string, extra = ''): string[] {
   const w = listWorkflows().find((x) => x.id === id)
   if (!w) throw new Error('That workflow is gone.')
   if (w.error) throw new Error(`${w.name} can't run: ${w.error}`)
@@ -217,7 +219,7 @@ export function runWorkflow(id: string, only?: string): string[] {
     const at = new Date().toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })
     const meta = createChat(projectIdOf(cwd) ?? '', { ...w.model, model: r.model }, w.mode, { title: `${w.name} · ${at}`, workflowId: id, cwd })
     started.push(meta.id)
-    void sendMessage(meta.id, w.prompt + UNATTENDED(w.name))
+    void sendMessage(meta.id, w.prompt + extra + UNATTENDED(w.name))
       .catch((err) => log('workflow', `${id}: ${err?.stack ?? err}`))
       .finally(() => {
         changed()
@@ -228,6 +230,19 @@ export function runWorkflow(id: string, only?: string): string[] {
   changed()
   return started
 }
+/** A meeting's transcript is complete or its summary was written: run every enabled workflow waiting on that. */
+export function fireMeeting(event: MeetingEvent, folder: string) {
+  for (const w of listWorkflows()) {
+    if (!w.enabled || w.on !== event || w.error) continue
+    const files = event === 'meeting-summary' ? 'summary.md and transcript.md' : 'transcript.md'
+    try {
+      runWorkflow(w.id, undefined, `\n\nThe meeting this run is about is in ${folder}. Read ${files} there first.`)
+    } catch (err) {
+      log('workflow', `${w.id}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+}
+
 const lastError = (chatId: string) => {
   const e = getChat(chatId).entries.findLast((x) => x.t === 'error')
   return (e && 'text' in e ? e.text : 'See its run for details.').slice(0, 180)

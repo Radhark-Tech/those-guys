@@ -47,12 +47,14 @@ test('input stays open while a background task runs, so the follow-up turn can s
     })()
   }) as any)
   const ends: unknown[] = []
+  const notices: string[] = []
   const onBusy = vi.fn((_busy: boolean) => true)
   await runClaude({
-    ...options(), onBusy, emit: (e) => e.t === 'turn_end' && ends.push(e),
+    ...options(), onBusy, emit: (e) => (e.t === 'turn_end' && ends.push(e), e.t === 'notice' && notices.push(e.text)),
   })
   expect(closedAt).toEqual(['second idle'])
   expect(ends).toHaveLength(2)
+  expect(notices).toEqual([expect.stringContaining('Waiting on background work: scan')])
   expect(onBusy.mock.calls.map(([value]) => value)).toEqual([true, false])
 })
 
