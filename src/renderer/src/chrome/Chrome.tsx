@@ -141,7 +141,7 @@ export function Rail() {
 
 export function toggleDark() {
   const next = isDark() ? 'light' : 'dark'
-  applyTheme(next)
+  applyTheme(next, true)
   setPref({ theme: next })
 }
 
@@ -164,7 +164,7 @@ function themeMenu(icons: RailIconSet): MenuItem[] {
     ...(['light', 'dark', 'system'] as const).map((t) => ({
       label: bold(t === mode, t === 'system' ? 'Match macOS' : t === 'light' ? 'Light' : 'Dark'),
       kbd: t === (dark ? 'light' : 'dark') ? '⌥⌘T' : undefined,
-      onClick: () => { applyTheme(t); setPref({ theme: t }) },
+      onClick: () => { applyTheme(t, true); setPref({ theme: t }) },
     })),
     { sep: true },
     { heading: 'Rail icons' },
@@ -320,11 +320,11 @@ export function Toolbar({ pid }: { pid: string }) {
         </small>
       </div>
       <span className="grow" />
-      <button className="ib addp" style={{ ['--c' as any]: 'var(--tunnel)' }} title="Split: add a chat or shell pane ⌘T" aria-label="New pane" onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
-        <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M11 4v16M16 9.5v5M13.5 12h5" /></svg>
+      <button className="ib" style={{ ['--c' as any]: 'var(--tunnel)' }} title="Add a chat or shell pane ⌘T" onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
+        <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="2" y="4" width="20" height="16" rx="3" /><path d="M7 10l3 2-3 2M13 15h4" /></svg>New terminal
       </button>
-      <button className="ib" style={{ ['--c' as any]: 'var(--ok)' }} title="Done: finish this session and stop its shells" aria-label="Done" onClick={() => askDone(pid)} disabled={!s || s.done}>
-        <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+      <button className="ib go" style={{ ['--c' as any]: 'var(--ok)' }} title="Finish this session and stop its shells" onClick={() => askDone(pid)} disabled={!s || s.done}>
+        <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>Done
       </button>
     </div>
   )

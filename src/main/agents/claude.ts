@@ -118,6 +118,14 @@ export async function claudeModels(account: Account): Promise<{ models: ModelInf
   }
 }
 
+/** One quick answer from a fast model, with no tools, MCP servers, thinking, settings or saved session (a few hundred tokens): for small chores like naming a chat. */
+export async function claudeOnce(account: Account, system: string, prompt: string): Promise<string> {
+  let out = ''
+  const q = query({ prompt, options: { cwd: tmpdir(), pathToClaudeCodeExecutable: claudeBin, model: 'haiku', systemPrompt: system, tools: [], settingSources: [], strictMcpConfig: true, thinking: { type: 'disabled' }, maxTurns: 1, persistSession: false, env: envOf(account) } })
+  for await (const m of q) if (m.type === 'result' && m.subtype === 'success') out = m.result
+  return out.trim()
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 /** account:server pairs the user was already told need sign-in, so every turn doesn't repeat it */
 const toldAuth = new Set<string>()

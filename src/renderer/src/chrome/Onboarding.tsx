@@ -56,7 +56,7 @@ function NotifySettings() {
 function ThemePick() {
   const theme = useProfile((s) => s.prefs?.theme) ?? 'system'
   const pick = (t: Prefs['theme']) => {
-    applyTheme(t)
+    applyTheme(t, true)
     setPref({ theme: t })
   }
   return (

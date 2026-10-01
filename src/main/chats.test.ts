@@ -6,9 +6,10 @@ vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: store.sav
 vi.mock('./accounts', () => ({ getAccount: (id: string) => ({ id, provider: 'claude', label: 'a' }) }))
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 const runClaude = vi.hoisted(() => vi.fn(async (o: any) => o.emit({ t: 'turn_end' })))
-vi.mock('./agents/claude', () => ({ runClaude }))
+const claudeOnce = vi.hoisted(() => vi.fn(async () => ''))
+vi.mock('./agents/claude', () => ({ runClaude, claudeOnce }))
 vi.mock('./agents/codex', () => ({ runCodex: vi.fn() }))
-import { answerPermission, attach, createChat, getChat, interrupt, runsOf, sendMessage, setModel, setProjectResolver, workingCount } from './chats'
+import { answerPermission, attach, createChat, getChat, interrupt, runsOf, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
 
 describe('chat setup failure', () => {
   it('reports the error, never stays busy, and accepts a retry', async () => {
@@ -120,6 +121,24 @@ it('an idle Claude connection is not busy, reuses the next prompt, and restarts 
     interrupt(chat.id)
     await connected
   }
+})
+
+describe('titles', () => {
+  it('follow what the user is asking now, until the user renames the chat', async () => {
+    attach({ isDestroyed: () => false, send: vi.fn() } as any)
+    setProjectResolver(() => '/p')
+    const chat = createChat('p', { accountId: 'a1', model: 'm', effort: 'high' })
+    claudeOnce.mockResolvedValueOnce('"Fix the Slack keychain prompt."')
+    await sendMessage(chat.id, 'Why is this necessary everytime I click slack')
+    await vi.waitFor(() => expect(getChat(chat.id).meta.title).toBe('Fix the Slack keychain prompt'))
+    expect((claudeOnce.mock.calls.at(-1) as any)[2]).toContain('- Why is this necessary everytime I click slack')
+
+    setTitle(chat.id, 'Mine', true)
+    const calls = claudeOnce.mock.calls.length
+    await sendMessage(chat.id, 'b3')
+    expect(claudeOnce.mock.calls.length).toBe(calls)
+    expect(getChat(chat.id).meta.title).toBe('Mine')
+  })
 })
 
 describe('instructions', () => {

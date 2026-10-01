@@ -116,6 +116,8 @@ export interface ChatMeta {
   id: string
   projectId: string
   title: string
+  /** the user renamed it: the title no longer follows the conversation */
+  titlePinned?: true
   model: ModelChoice
   mode: PermissionMode
   work?: PermissionMode // the mode Build returns to when plan/review is left

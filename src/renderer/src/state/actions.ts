@@ -12,10 +12,15 @@ const uid = () => Math.random().toString(36).slice(2, 10)
 /* ---------- boot ---------- */
 
 /** Light, dark, or follow the system (no attribute). Saved so it survives a restart. */
-export function applyTheme(theme: 'system' | 'light' | 'dark' | undefined, save = false) {
-  if (!theme || theme === 'system') delete document.documentElement.dataset.theme
-  else document.documentElement.dataset.theme = theme
-  if (save) window.tg.call('prefs:set', { theme: theme ?? 'system' })
+/** `animate`: when this flips light/dark, the new look wipes in from the bottom (a view transition; see app.css). */
+export function applyTheme(theme: 'system' | 'light' | 'dark' | undefined, animate = false) {
+  const apply = () => {
+    if (!theme || theme === 'system') delete document.documentElement.dataset.theme
+    else document.documentElement.dataset.theme = theme
+  }
+  const dark = !theme || theme === 'system' ? matchMedia('(prefers-color-scheme: dark)').matches : theme === 'dark'
+  if (!animate || dark === isDark() || matchMedia('(prefers-reduced-motion: reduce)').matches) return apply()
+  document.startViewTransition(apply)
 }
 
 /** Which palette dark / light uses; anything but the default rides on a data-dark / data-light attribute. */
@@ -485,15 +490,16 @@ function onEvent(channel: string, payload: any) {
     const c = chats[payload.id]
     if (c) {
       set({ chats: { ...chats, [payload.id]: { ...c, meta: payload } } })
-      // the first message names the chat pane and the session
+      // the chat's title names its pane and session, and they follow it as it changes, unless the user renamed them
       const pid = payload.projectId
       const w = get().ws[pid]
       const pane = w && Object.values(w.panes).find((p) => p.chatId === payload.id)
-      if (pane && pane.name === 'New chat' && payload.title !== 'New chat') {
+      const was = (n: string, fresh: string) => n === fresh || n === c.meta.title
+      if (pane && payload.title !== c.meta.title && was(pane.name, 'New chat')) {
         updWs(pid, (w) => ({
           ...w,
           panes: { ...w.panes, [pane.sid]: { ...pane, name: payload.title } },
-          sessions: w.sessions.map((s) => (s.panes.includes(pane.sid) && s.name === 'New session' ? { ...s, name: payload.title } : s)),
+          sessions: w.sessions.map((s) => (s.panes.includes(pane.sid) && was(s.name, 'New session') ? { ...s, name: payload.title } : s)),
         }))
       }
     }

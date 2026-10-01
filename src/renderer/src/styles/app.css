@@ -12,6 +12,10 @@
   --sans:system-ui, -apple-system, ui-sans-serif, sans-serif;
   --shadow:0 24px 60px -24px rgba(40,30,80,.28);
 }
+/* Flipping light/dark: the new look wipes up from the bottom over a snapshot of the old (applyTheme). */
+::view-transition-old(root), ::view-transition-new(root) { animation:none; mix-blend-mode:normal }
+::view-transition-new(root) { animation:theme-wipe .7s cubic-bezier(.65, 0, .35, 1) }
+@keyframes theme-wipe { from { clip-path:inset(100% 0 0 0) } to { clip-path:inset(0) } }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme:dark;
@@ -164,9 +168,12 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .stitle b { font-size:17px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .stitle small { display:flex; align-items:center; gap:6px; color:var(--faint); font-size:11.5px; white-space:nowrap }
 .stitle b::first-letter, .ph b::first-letter, .sess .nm::first-letter { text-transform:uppercase }
-.ib { --c:var(--muted); width:36px; height:36px; display:grid; place-items:center; border-radius:7px; border:1px solid color-mix(in srgb, var(--c) 35%, var(--line2)); background:color-mix(in srgb, var(--c) 12%, var(--raised)); color:var(--c); font-size:16px; flex:none; transition:background .15s, border-color .15s }
-.ib:hover:not(:disabled) { border-color:var(--c); background:color-mix(in srgb, var(--c) 22%, var(--raised)) }
-.ib .g { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+.ib { --c:var(--muted); display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 11px 0 9px; border-radius:6px; background:var(--raised); font-size:12px; font-weight:550; white-space:nowrap; flex:none; transition:background .15s, filter .15s }
+.ib:hover:not(:disabled) { background:color-mix(in srgb, var(--text) 9%, var(--raised)) }
+.ib .g { width:14px; height:14px; fill:none; stroke:var(--c); stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+.ib.go, .ib.go:hover:not(:disabled) { background:var(--c); color:var(--pane); font-weight:600 }
+.ib.go .g { stroke:currentColor }
+.ib.go:hover:not(:disabled) { filter:brightness(1.08) }
 .ib:disabled { opacity:.4 }
 .slist { grid-row:1/3; display:flex; flex-direction:column; min-height:0; background:var(--chrome); border-right:1px solid var(--line) }
 .shead { display:flex; align-items:center; justify-content:space-between; padding:12px 12px 10px 14px }
@@ -609,7 +616,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .brnew:hover:not(:disabled) { background:var(--raised); color:var(--text) }
 
 /* ---------- onboarding + profile ---------- */
-.avatar { align-self:center; margin:0 12px 0 auto; width:26px; height:26px; border-radius:50%; display:grid; place-items:center; background:var(--brand); color:#fff; font-weight:700; font-size:12px; -webkit-app-region:no-drag }
+.avatar { align-self:center; margin:-8px 12px 0 auto; width:26px; height:26px; border-radius:50%; display:grid; place-items:center; background:var(--brand); color:#fff; font-weight:700; font-size:12px; -webkit-app-region:no-drag }
 .avatar.big { width:40px; height:40px; font-size:17px; border-radius:8px; flex:none; margin:0 }
 .scrim.onb { z-index:55; background:var(--bg); align-items:center }
 .onbdlg { margin:0; width:560px; max-height:calc(100vh - 80px); padding:28px; gap:14px }

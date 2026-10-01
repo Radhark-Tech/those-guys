@@ -4,9 +4,9 @@ import { SOUNDS, isStage, type Sound } from '../shared/types'
 import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, RateLimit, WorkflowRun } from '../shared/types'
 import { load, save, appendLine, readLines, dataDir } from './store'
 import { log } from './log'
-import { getAccount } from './accounts'
+import { getAccount, listAccounts } from './accounts'
 import { buildPack, toTurns } from './agents/handoff'
-import { claudeMcp, runClaude, type Live, type RunOptions } from './agents/claude'
+import { claudeMcp, claudeOnce, runClaude, type Live, type RunOptions } from './agents/claude'
 import { runCodex } from './agents/codex'
 import { codexHome, modelsFor } from './agents/models'
 import { homedir, tmpdir } from 'node:os'
@@ -75,6 +75,7 @@ function append(id: string, entry: LogEntry) {
   logOf(id).push(entry)
   appendLine(`chats/${id}.jsonl`, entry)
   send('chat:entry', { chatId: id, entry })
+  if (entry.t === 'user') void retitle(id)
   const needs = entry.t === 'permission' || entry.t === 'question' || entry.t === 'plan'
   if (needs) notifyNeeded(id, entry)
   if (needs && getPrefs().soundDecision) chime(getPrefs().sound)
@@ -306,7 +307,32 @@ export function setMode(id: string, mode: PermissionMode) {
 }
 /** How Build edits; in plan/review it only takes effect once that stage is left. */
 export const setWork = (id: string, work: PermissionMode) => (isStage(all()[id].mode) ? update(id, { work }) : setMode(id, work))
-export const setTitle = (id: string, title: string) => update(id, { title })
+/** `pinned`: the user named it, so it stops following the conversation. */
+export const setTitle = (id: string, title: string, pinned = false) => update(id, pinned ? { title, titlePinned: true } : { title })
+
+const TITLE = 'You name chats between a developer and a coding agent. Given the current title and the user\'s messages (oldest first), reply with a title for what the user is trying to get done right now: judge mostly by the latest messages, earlier ones are context. ' +
+  '3 to 7 words, sentence case, no quotes, no trailing period, in the user\'s language. If the current title still fits, reply with it unchanged. Reply with the title only.'
+const naming = new Set<string>()
+/** After each user message a fast model renames the chat to what they're after now, so a long back-and-forth isn't stuck with its first line. */
+async function retitle(id: string) {
+  const meta = all()[id]
+  if (!meta || meta.titlePinned || meta.workflowId || meta.meetingId || naming.has(id)) return
+  const own = getAccount(meta.model.accountId)
+  // ponytail: naming always uses a Claude account; Codex-only users keep the first-message title
+  const account = own?.provider === 'claude' ? own : listAccounts().find((a) => a.provider === 'claude')
+  if (!account) return
+  const asks = logOf(id).filter((e) => e.t === 'user').slice(-6).map((e) => `- ${e.text.trim().slice(0, 600)}`)
+  naming.add(id)
+  try {
+    const t = (await claudeOnce(account, TITLE, `Current title: ${meta.title}\n\nThe user's messages:\n${asks.join('\n')}`)).split('\n')[0].replace(/^["'#*\s]+|["'.*\s]+$/g, '').slice(0, 80)
+    const now = all()[id]
+    if (t && now && !now.titlePinned && t !== now.title) update(id, { title: t })
+  } catch (err: any) {
+    log('chats', `retitle ${id}: ${err?.message ?? err}`)
+  } finally {
+    naming.delete(id)
+  }
+}
 /** Done stops the agent too: a chat nobody can see anymore must not keep working or asking for permissions. */
 export function markDone(id: string) {
   interrupt(id)
