@@ -452,6 +452,13 @@ export async function refreshGit() {
 }
 
 /** Bring a chat's pane on screen: its project, the Sessions view, its session, focused (and un-hide it if another pane is full size). */
+/** /memory: the file in the project's Code view. */
+async function openInCode(pid: string, path: string) {
+  if (get().active !== pid) await openProject(pid)
+  set({ view: 'code' })
+  await (await import('../code/codeStore')).openFile(pid, path)
+}
+
 export async function revealChat(pid: string, chatId: string) {
   const meta = (get().chats[chatId] ?? (await call('chats:get', chatId)))?.meta
   if (meta?.workflowId) return openWorkflow(meta.workflowId, chatId)
@@ -502,6 +509,7 @@ function onEvent(channel: string, payload: any) {
   else if (channel === 'limits') set({ limits: payload })
   else if (channel === 'mcp:call') answerMcp(payload)
   else if (channel === 'chat:reveal') revealChat(payload.projectId, payload.chatId)
+  else if (channel === 'code:open') void openInCode(payload.projectId, payload.path)
   else if (channel === 'workflows:changed') refreshWorkflows()
   else if (channel === 'workflows:reveal') openWorkflow(payload.workflowId, payload.chatId)
   else if (channel === 'meetings:changed') refreshMeetings()

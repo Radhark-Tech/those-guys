@@ -83,6 +83,8 @@ export interface Calls {
   'chats:out': (projectId: string) => { name: string; ts: number }[]
   /** Open an out file in its default app. */
   'chats:openOut': (projectId: string, name: string) => void
+  /** Shows the project's .those-guys/out folder in Finder, creating it if needed. */
+  'chats:openOutDir': (projectId: string) => void
   'chats:model': (id: string, model: ModelChoice) => void
   'chats:mode': (id: string, mode: PermissionMode) => void
   'chats:work': (id: string, mode: PermissionMode) => void
@@ -232,6 +234,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:openImage': 's',
   'chats:out': 's',
   'chats:openOut': 's s',
+  'chats:openOutDir': 's',
   'chats:model': 's o',
   'chats:mode': 's agent|default|acceptEdits|auto|plan|review',
   'chats:work': 's default|acceptEdits|auto',

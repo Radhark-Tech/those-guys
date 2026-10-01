@@ -142,3 +142,20 @@ describe('instructions', () => {
     expect(theirs).not.toMatch(/appended live/)
   })
 })
+
+describe('app commands', () => {
+  it('/add-dir hands the folder to Claude, /export writes the chat as Markdown', async () => {
+    const { mkdtempSync, readdirSync, readFileSync } = await import('node:fs')
+    const { tmpdir, homedir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'tg-'))
+    setProjectResolver(() => dir)
+    const chat = createChat('p', { accountId: 'a1', model: 'm', effort: 'high' })
+    await sendMessage(chat.id, '/add-dir ~')
+    await sendMessage(chat.id, 'hi')
+    expect(runClaude).toHaveBeenLastCalledWith(expect.objectContaining({ dirs: [homedir()] }))
+    await sendMessage(chat.id, '/export')
+    const out = join(dir, '.those-guys', 'out')
+    expect(readFileSync(join(out, readdirSync(out)[0]), 'utf8')).toContain('## User\n\nhi')
+  })
+})

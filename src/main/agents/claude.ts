@@ -18,6 +18,8 @@ export interface RunOptions {
   /** absolute paths of images attached to the prompt */
   images?: string[]
   resume?: string
+  /** folders besides cwd it may read and edit */
+  dirs?: string[]
   signal: AbortSignal
   emit: (e: AgentEvent) => void
   onSession: (id: string) => void
@@ -116,6 +118,49 @@ export async function claudeModels(account: Account): Promise<{ models: ModelInf
   }
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** account:server pairs the user was already told need sign-in, so every turn doesn't repeat it */
+const toldAuth = new Set<string>()
+
+/**
+ * /mcp, which the CLI only runs in its terminal UI: lists this folder's MCP servers and signs in to those that need it.
+ * The CLI catches the OAuth redirect on localhost and reconnects; a claude.ai connector is authorized on claude.ai, so it's reconnected here.
+ */
+export async function claudeMcp(account: Account, cwd: string, signal: AbortSignal, say: (text: string) => void, open: (url: string) => void): Promise<void> {
+  const abortController = new AbortController()
+  const input = inbox() // held open and never written: only the control channel is used
+  const stop = () => abortController.abort()
+  signal.addEventListener('abort', stop)
+  const q = query({ prompt: input, options: { cwd, pathToClaudeCodeExecutable: claudeBin, abortController, settingSources: ['user', 'project', 'local'], env: envOf(account) } })
+  try {
+    let all = await q.mcpServerStatus()
+    for (let i = 0; i < 30 && all.some((s) => s.status === 'pending') && !signal.aborted; i++) all = (await sleep(500), await q.mcpServerStatus())
+    if (!all.length) return say('No MCP servers are set up for this folder.')
+    say(all.map((s) => `${s.name}: ${s.status}${s.error ? ` (${s.error})` : ''}`).join('\n'))
+    for (const s of all.filter((x) => x.status === 'needs-auth')) {
+      if (signal.aborted) return
+      // ponytail: mcpAuthenticate is in the SDK but not its types; if it goes away, /mcp still lists servers.
+      const r: { authUrl?: string; callbackExpected?: boolean } = await (q as any).mcpAuthenticate(s.name)
+      if (r.authUrl) {
+        open(r.authUrl)
+        say(`Sign in to ${s.name} in your browser. If it didn't open: ${r.authUrl}`)
+      }
+      let status = s.status
+      for (const until = Date.now() + 5 * 60_000; status === 'needs-auth' && Date.now() < until && !signal.aborted; ) {
+        await sleep(3000)
+        if (r.authUrl && !r.callbackExpected) await q.reconnectMcpServer(s.name).catch(() => {})
+        status = (await q.mcpServerStatus()).find((x) => x.name === s.name)?.status ?? status
+      }
+      if (status === 'connected') toldAuth.delete(`${account.id}:${s.name}`)
+      if (!signal.aborted) say(status === 'connected' ? `${s.name}: connected.` : `${s.name}: still ${status}. Run /mcp to try again.`)
+    }
+  } finally {
+    signal.removeEventListener('abort', stop)
+    input.close()
+    abortController.abort()
+  }
+}
+
 export async function runClaude(o: RunOptions): Promise<void> {
   const abortController = new AbortController()
   const input = inbox()
@@ -136,6 +181,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
       effort: o.effort as any,
       permissionMode: sdkMode(o.mode),
       resume: o.resume,
+      additionalDirectories: o.dirs,
       abortController,
       settingSources: ['user', 'project', 'local'],
       ...(o.instructions ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: o.instructions } } : {}),
@@ -235,6 +281,10 @@ export async function runClaude(o: RunOptions): Promise<void> {
       for (const u of m.user_message_uuids ?? (m.user_message_uuid ? [m.user_message_uuid] : [...pending])) pending.delete(u)
       if (m.subtype !== 'success') o.emit({ t: 'error', text: `Claude stopped: ${m.subtype.replace(/_/g, ' ')}` })
       if (pending.size) continue
+      // The CLI's own "needs auth" hint only shows in its terminal UI, and a skill whose server isn't signed in just fails.
+      const auth = (await Promise.resolve().then(() => q.mcpServerStatus()).catch(() => [])).filter((s) => s.status === 'needs-auth' && !toldAuth.has(`${o.account.id}:${s.name}`))
+      auth.forEach((s) => toldAuth.add(`${o.account.id}:${s.name}`))
+      if (auth.length) o.emit({ t: 'notice', text: `${auth.map((s) => s.name).join(', ')} need${auth.length > 1 ? '' : 's'} sign-in. Run /mcp to sign in.` })
       const ctx = lastInput ? Math.round((lastInput / contextWindowOf(o.account, o.model)) * 100) : undefined
       o.emit({ t: 'turn_end', ctx, costUsd: m.total_cost_usd })
     }

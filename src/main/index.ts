@@ -250,6 +250,7 @@ function registerIpc() {
     const p = chats.outPath(projectId, name)
     if (p) void shell.openPath(p)
   })
+  handle('chats:openOutDir', (_e, projectId) => void shell.openPath(chats.outDirMade(projectId)))
   handle('chats:model', (_e, id, model) => chats.setModel(id, ModelChoiceSchema.parse(model)))
   handle('chats:mode', (_e, id, mode) => chats.setMode(id, mode))
   handle('chats:work', (_e, id, mode) => chats.setWork(id, mode))

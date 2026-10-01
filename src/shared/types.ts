@@ -128,6 +128,8 @@ export interface ChatMeta {
   cwd?: string
   /** A chat about a recorded meeting (live Q&A or its summary): it works in the meeting's folder. */
   meetingId?: string
+  /** Folders outside cwd the agent may use (/add-dir). */
+  dirs?: string[]
 }
 
 /** A recorded meeting: ~/those-guys/meetings/<id>/ holds meeting.json, transcript.md and (once summarized) summary.md. */

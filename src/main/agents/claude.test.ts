@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: vi.fn() }))
-import { inbox, runClaude, type Live, type RunOptions } from './claude'
+import { claudeMcp, inbox, runClaude, type Live, type RunOptions } from './claude'
 
 const msg = (content: string) => ({ type: 'user' as const, message: { role: 'user' as const, content }, parent_tool_use_id: null, session_id: '' })
 const options = (): RunOptions => ({
@@ -101,4 +101,23 @@ test('a result with a single UUID does not drop a late steer', async () => {
     expect(args.prompt.closed).toBe(true)
   })()) as any)
   await runClaude({ ...options(), onLive: (value) => (live = value) })
+})
+
+test('/mcp lists servers, opens sign-in for one that needs it, and reports it connected', async () => {
+  vi.useFakeTimers()
+  let figma = 'needs-auth'
+  const opened: string[] = []
+  const said: string[] = []
+  vi.mocked(query).mockReturnValue({
+    mcpServerStatus: async () => [{ name: 'slack', status: 'connected' }, { name: 'figma', status: figma }],
+    mcpAuthenticate: async (name: string) => (setTimeout(() => (figma = 'connected'), 1000), { authUrl: `https://auth/${name}`, callbackExpected: true }),
+    reconnectMcpServer: async () => {},
+  } as any)
+  const done = claudeMcp({ id: 'a', provider: 'claude' } as any, '/', new AbortController().signal, (t) => said.push(t), (u) => opened.push(u))
+  await vi.advanceTimersByTimeAsync(5000)
+  await done
+  vi.useRealTimers()
+  expect(opened).toEqual(['https://auth/figma'])
+  expect(said[0]).toBe('slack: connected\nfigma: needs-auth')
+  expect(said.at(-1)).toBe('figma: connected.')
 })

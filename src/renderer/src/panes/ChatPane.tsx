@@ -112,10 +112,13 @@ function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId
 
   const out: ReactNode[] = []
   let ac = '' // lines take the color of the model whose turn they belong to
+  let accountId = ''
+  let asked = '' // the last thing the user sent, for a command to rerun in the terminal
   let run: { at: number; calls: ToolCall[] } | null = null // the tool run being folded; its calls array is filled in place before render
   entries.forEach((e, i) => {
     const k = i
-    if (e.t === 'turn_start') ac = `var(${acctColor(e.accountId)})`
+    if (e.t === 'turn_start') (ac = `var(${acctColor(e.accountId)})`), (accountId = e.accountId)
+    if (e.t === 'user') asked = e.text
     const at = ac ? { ['--ac' as any]: ac } : undefined
     switch (e.t) {
       case 'user':
@@ -124,9 +127,17 @@ function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId
       case 'turn_start':
         out.push(<div key={k} className="hd" style={{ ['--ac' as any]: `var(${acctColor(e.accountId)})` }}>● {modelLabel({ accountId: e.accountId, model: e.model, effort: '' })} <span>{acctName(e.accountId)}</span></div>)
         break
-      case 'text':
-        out.push(<div key={k} style={at}><span className="bl">●</span> {inline(e.text)}</div>)
+      case 'text': {
+        // The CLI runs some commands (/permissions, /plugin…) only in its terminal UI: one click runs it there, same account and folder.
+        const cmd = /^\/\S+ isn't available in this environment\.?$/.test(e.text.trim()) && asked.startsWith('/') ? terminalCmd(accountId, asked) : ''
+        out.push(
+          <div key={k} style={at}>
+            <span className="bl">●</span> {inline(e.text)}
+            {cmd && <div><button className="btn go fix" onClick={() => addPane(pid, 'shell', { cmd, name: asked.split(/\s/)[0] })}>Run in terminal</button> <span className="res">opens Claude Code in a shell pane</span></div>}
+          </div>
+        )
         break
+      }
       case 'tool_start': {
         if (e.name === 'AskUserQuestion' || e.name === 'ExitPlanMode') break // shown as the question / plan itself
         const tc = { name: e.name, summary: e.summary, r: results.get(e.id) }
@@ -203,6 +214,12 @@ function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId
       {busy && <div className="spin"><i>✻</i> Working… <Elapsed since={entries.findLast((e) => e.t === 'turn_start')?.ts} /> (enter to steer · tab to queue · esc to interrupt)</div>}
     </div>
   )
+}
+
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
+const terminalCmd = (accountId: string, text: string) => {
+  const dir = acct(accountId)?.account.configDir
+  return `${dir ? `CLAUDE_CONFIG_DIR=${shq(dir)} ` : ''}claude ${shq(text.trim())}`
 }
 
 type ToolCall = { name: string; summary: string; r?: Extract<LogEntry, { t: 'tool_result' }> }

@@ -17,6 +17,9 @@ describe('codex prompts', () => {
       expect.objectContaining({ name: 'compact' }),
       expect.objectContaining({ name: 'plan' }),
       expect.objectContaining({ name: 'new' }),
+      expect.objectContaining({ name: 'help' }),
+      expect.objectContaining({ name: 'memory' }),
+      expect.objectContaining({ name: 'export' }),
       expect.objectContaining({ name: 'status' }),
       { name: 'prompts:fix', description: 'Fix an issue', argumentHint: '<id> <why>' },
     ])

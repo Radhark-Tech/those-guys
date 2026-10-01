@@ -1,17 +1,17 @@
 import { randomUUID } from 'node:crypto'
-import { BrowserWindow, Notification, type WebContents } from 'electron'
+import { BrowserWindow, Notification, shell, type WebContents } from 'electron'
 import { SOUNDS, isStage, type Sound } from '../shared/types'
 import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, RateLimit, WorkflowRun } from '../shared/types'
 import { load, save, appendLine, readLines, dataDir } from './store'
 import { log } from './log'
 import { getAccount } from './accounts'
-import { buildPack } from './agents/handoff'
-import { runClaude, type Live, type RunOptions } from './agents/claude'
+import { buildPack, toTurns } from './agents/handoff'
+import { claudeMcp, runClaude, type Live, type RunOptions } from './agents/claude'
 import { runCodex } from './agents/codex'
-import { modelsFor } from './agents/models'
-import { tmpdir } from 'node:os'
-import { mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { codexHome, modelsFor } from './agents/models'
+import { homedir, tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { getPrefs } from './look'
 import { commandsFor, expandCodexPrompt } from './agents/commands'
@@ -87,6 +87,7 @@ function append(id: string, entry: LogEntry) {
 const pastesDir = (projectId: string) => join(projectPathOf(projectId), '.those-guys', 'pastes')
 /** Where agents save files meant for the user; listed in the Artifacts view. */
 const outDir = (projectId: string) => join(projectPathOf(projectId), '.those-guys', 'out')
+export const outDirMade = (projectId: string) => (mkdirSync(outDir(projectId), { recursive: true }), outDir(projectId))
 export function imagePath(name: string): string | null {
   const m = /^(?:([\w-]+)\/)?([\w-]+\.(?:png|jpeg|gif|webp))$/.exec(name)
   if (!m) return null
@@ -239,6 +240,60 @@ async function codexStatus(id: string, account: Account) {
   append(id, { t: 'notice', text: rows.length ? `Codex usage · ${account.label}\n${rows.join('\n')}` : 'Codex did not report usage. Try again after a prompt.', ts: Date.now() })
 }
 
+/** /help, /memory, /export, /add-dir: the CLI only has these in its terminal UI (Codex exec has none), so the app answers them. */
+async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: string, cmd: string, arg: string) {
+  append(id, { t: 'user', text: `/${cmd}${arg ? ' ' + arg : ''}`, ts: Date.now() })
+  const say = (text: string) => append(id, { t: 'notice', text, ts: Date.now() })
+  const claude = account.provider === 'claude'
+  if (cmd === 'help') {
+    const cs = await commandsFor(account, cwd)
+    return say(`${cs.map((c) => `/${c.name}${c.argumentHint ? ' ' + c.argumentHint : ''}  ${c.description.split('\n')[0].slice(0, 90)}`).join('\n')}\n\nCommands only the terminal runs (/permissions, /hooks, /plugin…) offer to open in a shell pane.`)
+  }
+  if (cmd === 'memory') {
+    const file = claude ? 'CLAUDE.md' : 'AGENTS.md'
+    const user = join(claude ? account.configDir ?? join(homedir(), '.claude') : codexHome(account), file)
+    const path = arg === 'user' ? user : join(cwd, file)
+    if (!existsSync(path)) writeFileSync(path, '')
+    // the Code view only opens project files; the user's own memory opens in the default editor
+    if (arg !== 'user' && meta.projectId) send('code:open', { projectId: meta.projectId, path })
+    else void shell.openPath(path)
+    return say(`Opened ${path}.${arg === 'user' ? '' : ` Your memory for every project: /memory user (${user}).`}`)
+  }
+  if (cmd === 'export') {
+    const dir = meta.projectId ? outDir(meta.projectId) : cwd
+    mkdirSync(dir, { recursive: true })
+    const slug = meta.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'chat'
+    const path = join(dir, `chat-${new Date().toISOString().slice(0, 10)}-${slug}.md`)
+    // what was said and done up to the /export line itself
+    const md = toTurns(logOf(id).slice(0, -1)).map((t) => `## ${t.who}\n\n${t.lines.map((l) => l.text).join('\n\n')}`).join('\n\n')
+    writeFileSync(path, `# ${meta.title}\n\n${md}\n`)
+    return say(`Exported to ${path}${meta.projectId ? ' (in Artifacts)' : ''}.`)
+  }
+  // add-dir
+  if (!claude) return say('Codex works in the project folder only; /add-dir is for Claude chats.')
+  if (!arg) return say(meta.dirs?.length ? `Extra folders:\n${meta.dirs.join('\n')}` : 'Usage: /add-dir <folder>. Lets Claude read and edit a folder outside this project.')
+  const dir = resolve(cwd, arg.replace(/^~(?=\/|$)/, homedir()))
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return say(`No folder at ${dir}.`)
+  if (!meta.dirs?.includes(dir)) update(id, { dirs: [...(meta.dirs ?? []), dir] })
+  say(`Added ${dir}. Claude can use it from the next message.`)
+}
+
+/** Claude /mcp: the CLI only runs it in its terminal UI, so the app lists the servers and runs any sign-in itself. */
+async function mcpCommand(id: string, account: Account, cwd: string) {
+  append(id, { t: 'user', text: '/mcp', ts: Date.now() })
+  const ctrl = new AbortController()
+  const run = startRunning(id, ctrl)
+  const say = (text: string) => append(id, { t: 'notice', text, ts: Date.now() })
+  try {
+    await claudeMcp(account, cwd, ctrl.signal, say, (url) => void shell.openExternal(url))
+  } catch (err: any) {
+    if (!ctrl.signal.aborted) say(`/mcp failed: ${err?.message ?? err}`)
+  } finally {
+    running.delete(id)
+    try { send('chat:busy', { chatId: id, busy: false }) } finally { run.finish() }
+  }
+}
+
 export function setModel(id: string, model: ModelChoice) {
   const prev = all()[id].model
   update(id, { model })
@@ -304,6 +359,9 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     setMode(id, meta.mode === 'plan' ? meta.work ?? 'auto' : 'plan')
     return append(id, { t: 'notice', text: meta.mode === 'plan' ? 'Left plan mode.' : 'Plan mode: the agent plans and makes no edits. /plan again to leave.', ts: Date.now() })
   }
+  if (slash && account.provider === 'claude' && /^\/mcp\b/.test(text.trim())) return mcpCommand(id, account, cwd)
+  const [, cmd, arg = ''] = text.trim().match(/^\/(help|memory|export|add-dir)(?:\s+([\s\S]*))?$/) ?? []
+  if (slash && cmd) return appCommand(id, meta, account, cwd, cmd, arg.trim())
   let body = text
   if (slash && account.provider === 'codex' && /^\/status\b/.test(text.trim())) return codexStatus(id, account)
   if (slash && account.provider === 'codex') {
@@ -375,6 +433,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     ].filter(Boolean).join('\n'),
     images: images.map((n) => imagePath(n)!),
     resume: sess?.id,
+    dirs: meta.dirs,
     signal: ctrl.signal,
     emit,
     onSession: (sid) => update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0 } } }),

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { call } from '../api'
 import { revealChat } from '../state/actions'
+import { get, toast } from '../state/store'
 import type { Paste } from '../../../shared/types'
 
 type Out = { name: string; ts: number }
@@ -17,11 +18,16 @@ export function ArtifactsView({ pid }: { pid: string }) {
   }, [pid])
 
   if (!items) return <div className="view welcome" />
-  if (!items.length) return <div className="view welcome"><p>Images you paste into a chat, and files agents save to .those-guys/out, show up here.</p></div>
+  const dir = `${get().projects.find((p) => p.id === pid)?.path}/.those-guys/out`
   const outs = items.filter((i) => 'out' in i).length
   return (
     <div className="view arts">
-      <div className="tbar"><b>Artifacts</b><small>{items.length - outs} pasted · {outs} saved · .those-guys</small></div>
+      <div className="tbar">
+        <b>Artifacts</b><small>{items.length - outs} pasted · {outs} saved · .those-guys</small>
+        <button className="btn" style={{ marginLeft: 'auto' }} title={dir} onClick={() => call('chats:openOutDir', pid)}>Open in Finder</button>
+        <button className="btn" title={dir} onClick={() => navigator.clipboard.writeText(dir).then(() => toast('Copied path'))}>Copy path</button>
+      </div>
+      {!items.length && <div className="welcome"><p>Images you paste into a chat, and files agents save to .those-guys/out, show up here.</p></div>}
       <div className="agrid">
         {items.map((p) => 'out' in p ? (
           <figure key={`out/${p.name}`}>
