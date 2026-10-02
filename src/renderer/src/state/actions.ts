@@ -1,7 +1,7 @@
 import { call, errText } from '../api'
 import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, type AppState, type Pane, type Session } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
-import { LIGHT_THEMES, DARK_THEMES, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
+import { FILES, LIGHT_THEMES, DARK_THEMES, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
 import { disposeTerm } from '../panes/terms'
 import { loadLook } from '../look'
 import { answerMcp } from './mcp'
@@ -55,13 +55,14 @@ export async function boot() {
   set({ projects, accounts, limits, active, workflows, ready: true })
   if (active) await openProject(active)
   window.tg.on(onEvent)
+  void takeFiles()
   setInterval(pollGit, 3000)
   // back from a terminal: pick up what was run in the CLIs meanwhile
   window.addEventListener('focus', () => (refreshGit(), get().active && syncHistory(get().active!)))
 }
 
 export async function openProject(pid: string) {
-  set({ active: pid })
+  set({ active: pid, ...(get().view === 'files' ? { view: 'code' as const } : {}) })
   try {
     localStorage.setItem('tg.active', pid)
   } catch {}
@@ -467,9 +468,19 @@ async function pollGit() {
 /** Bring a chat's pane on screen: its project, the Sessions view, its session, focused (and un-hide it if another pane is full size). */
 /** /memory, Artifacts: the file in the project's Code view. */
 export async function openInCode(pid: string, path: string, line?: number) {
+  if (pid === FILES) {
+    // shown once the tab exists: the Files view closes itself when it has none
+    await (await import('../code/codeStore')).openFile(pid, path, { line })
+    return set({ view: 'files', files: true })
+  }
   if (get().active !== pid) await openProject(pid)
   set({ view: 'code' })
   await (await import('../code/codeStore')).openFile(pid, path, { line })
+}
+
+/** Files opened from Finder, in the Files view. */
+async function takeFiles() {
+  for (const path of await call('files:take')) await openInCode(FILES, path)
 }
 
 export async function revealChat(pid: string, chatId: string) {
@@ -524,6 +535,7 @@ function onEvent(channel: string, payload: any) {
   else if (channel === 'mcp:call') answerMcp(payload)
   else if (channel === 'chat:reveal') revealChat(payload.projectId, payload.chatId)
   else if (channel === 'code:open') void openInCode(payload.projectId, payload.path)
+  else if (channel === 'files:open') void takeFiles()
   else if (channel === 'workflows:changed') refreshWorkflows()
   else if (channel === 'workflows:reveal') openWorkflow(payload.workflowId, payload.chatId)
   else if (channel === 'meetings:changed') refreshMeetings()

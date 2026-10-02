@@ -182,6 +182,8 @@ export interface Calls {
   'meetings:delete': (id: string) => void
   'meetings:reveal': (id: string) => void
 
+  /** Files opened from Finder since the last ask, now readable by the editor. */
+  'files:take': () => string[]
   /** Files with unsaved edits, so quitting can offer to save them. */
   'code:dirty': (paths: string[]) => void
   /** The renderer's answer to an MCP tool call that main forwarded as an `mcp:call` event. */
@@ -312,6 +314,7 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:summarize': 's o',
   'meetings:delete': 's',
   'meetings:reveal': 's',
+  'files:take': '',
   'code:dirty': 's[]',
   'mcp:reply': 's o',
 }

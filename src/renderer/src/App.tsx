@@ -11,6 +11,7 @@ import { ArtifactsView } from './chrome/Artifacts'
 import { Onboarding, Profile, loadProfile } from './chrome/Onboarding'
 import { WorkflowsView } from './workflows/Workflows'
 import { MeetingsView } from './meetings/Meetings'
+import { FILES } from '../../shared/types'
 
 // Preload the editor when idle; the loading animation shows only while it's actually loading.
 const loadCode = () => import('./code/CodeView')
@@ -85,6 +86,14 @@ function useShortcuts() {
   }, [])
 }
 
+const Code = ({ pid }: { pid: string }) => (
+  <ViewBoundary>
+    <Suspense fallback={<Loader label="those guys are setting up your editor" />}>
+      <CodeView pid={pid} />
+    </Suspense>
+  </ViewBoundary>
+)
+
 export function App() {
   const ready = useApp((s) => s.ready)
   const active = useApp((s) => s.active)
@@ -105,6 +114,8 @@ export function App() {
         <WorkflowsView />
       ) : view === 'meetings' ? (
         <MeetingsView />
+      ) : view === 'files' ? (
+        <Code pid={FILES} />
       ) : active && hasWs ? (
         view === 'sessions' ? (
           <div className="view sessions">
@@ -117,11 +128,7 @@ export function App() {
         ) : view === 'artifacts' ? (
           <ArtifactsView pid={active} />
         ) : (
-          <ViewBoundary>
-            <Suspense fallback={<Loader label="those guys are setting up your editor" />}>
-              <CodeView pid={active} />
-            </Suspense>
-          </ViewBoundary>
+          <Code pid={active} />
         )
       ) : (
         <Welcome />

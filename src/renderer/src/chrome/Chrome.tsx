@@ -15,6 +15,8 @@ let dragPid: string | null = null
 export function ProjectTabs() {
   const projects = useApp((s) => s.projects)
   const active = useApp((s) => s.active)
+  const files = useApp((s) => s.files)
+  const inFiles = useApp((s) => s.view === 'files')
   const strip = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
@@ -52,13 +54,19 @@ export function ProjectTabs() {
     strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
     const el = strip.current
     if (el) setOverflow(el.scrollWidth > el.clientWidth + 1)
-  }, [active, projects.length])
+  }, [active, inFiles, projects.length])
   return (
     <div className="top">
       <div className="lights" />
       <div className="ptabs" role="tablist" aria-label="Projects" ref={strip}>
+        {files && (
+          <button className="ptab" role="tab" aria-selected={inFiles} style={{ ['--c' as any]: 'var(--dev)' }} onClick={() => set({ view: 'files' })} title="Files opened from Finder">
+            <i>F</i>
+            <b>Files</b>
+          </button>
+        )}
         {projects.map((p) => (
-          <button key={p.id} data-pid={p.id} className={dragging === p.id ? 'ptab drag' : 'ptab'} role="tab" aria-selected={p.id === active} style={{ ['--c' as any]: `var(${p.color})` }} onClick={() => openProject(p.id)} title={`${p.name} · ${p.path}`}
+          <button key={p.id} data-pid={p.id} className={dragging === p.id ? 'ptab drag' : 'ptab'} role="tab" aria-selected={p.id === active && !inFiles} style={{ ['--c' as any]: `var(${p.color})` }} onClick={() => openProject(p.id)} title={`${p.name} · ${p.path}`}
             onDoubleClick={() => setEditing(p.id)}
             onContextMenu={(e) => { e.preventDefault(); menuAt(e.currentTarget, [{ label: 'Rename', onClick: () => setEditing(p.id) }, { label: 'Reset name', onClick: () => rename(p.id, '') }]) }}
             draggable={editing !== p.id} onDragStart={(e) => { dragPid = p.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); requestAnimationFrame(() => setDragging(p.id)) }}

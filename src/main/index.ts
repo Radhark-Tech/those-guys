@@ -3,7 +3,9 @@ import { pathToFileURL } from 'node:url'
 import { join, basename, dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import type { Project } from '../shared/types'
+import { statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { FILES, type Project } from '../shared/types'
 import { ARGS, badArgs, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
 import { load, save } from './store'
 import * as pty from './pty'
@@ -26,6 +28,7 @@ import { startLog, log, brief, logFile } from './log'
 const COLORS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db']
 let projects: Project[] = []
 const projectPath = (id: string) => {
+  if (id === FILES) return homedir() // the Files space's terminal starts at home
   const p = projects.find((x) => x.id === id)
   if (!p) throw new Error('Unknown project')
   return p.path
@@ -44,6 +47,19 @@ function openPath(path: string): Project {
   save('projects.json', projects)
   return p
 }
+
+/**
+ * Files opened from Finder (Open With, double-click, dropped on the dock icon): no project, just these files.
+ * macOS can send them before the app is ready, so they wait until the renderer takes them.
+ */
+let pendingFiles: string[] = []
+let looseFiles: string[] = [] // ponytail: grows with every file ever opened this way; prune on tab close if it matters
+app.on('open-file', (e, path) => {
+  e.preventDefault()
+  if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return
+  pendingFiles.push(path)
+  if (app.isReady()) chats.send('files:open', null)
+})
 
 let mainWin: BrowserWindow | null = null
 /** The app's own page: the dev server's origin, or exactly the built index.html (any query/hash). */
@@ -227,7 +243,14 @@ function registerIpc() {
   handle('fs:replace', (_e, projectId, files, q, replacement, o) => replaceIn(projectPath(projectId), files, q, replacement, o))
 
   // the editor's file:// provider (VS Code services read and save through this)
-  const roots = () => projects.filter((p) => !p.closed).map((p) => p.path)
+  const roots = () => [...projects.filter((p) => !p.closed).map((p) => p.path), ...looseFiles]
+  handle('files:take', () => {
+    const taken = pendingFiles
+    pendingFiles = []
+    looseFiles = [...new Set([...looseFiles, ...taken])]
+    save('loose-files.json', looseFiles)
+    return taken
+  })
   handle('fsp:stat', (_e, p: string) => viaProvider(() => pStat(roots(), p)))
   handle('fsp:readdir', (_e, p: string) => viaProvider(() => pReaddir(roots(), p)))
   handle('fsp:read', (_e, p: string) => viaProvider(() => pRead(roots(), p)))
@@ -425,6 +448,7 @@ app.whenReady().then(() => {
     return file ? net.fetch(pathToFileURL(file).toString()) : new Response('not found', { status: 404 })
   })
   projects = load<Project[]>('projects.json', [])
+  looseFiles = load<string[]>('loose-files.json', [])
   chats.setProjectResolver(projectPath)
   workflows.setProjectLookup((path) => projects.find((p) => p.path === path && !p.closed)?.id)
   registerIpc()

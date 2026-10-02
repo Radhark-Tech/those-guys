@@ -116,7 +116,20 @@
       "icon": "resources/icon.icns",
       "category": "public.app-category.developer-tools",
       "identity": "Those guys Dev",
-      "hardenedRuntime": false
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "Text",
+            "CFBundleTypeRole": "Editor",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": [
+              "public.text",
+              "public.data"
+            ]
+          }
+        ]
+      }
     },
     "dmg": {
       "title": "Those guys ${version}"

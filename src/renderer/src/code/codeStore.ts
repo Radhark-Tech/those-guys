@@ -3,6 +3,7 @@ import { toast, get as appGet } from '../state/store'
 import { confirmDlg } from '../ui'
 import { initVscode, createModelReference, monaco, fsProvider } from './vscode'
 import { ensureLanguageClient } from './lsp'
+import { FILES } from '../../../shared/types'
 import { errText } from '../api'
 
 export interface Tab {
@@ -58,7 +59,7 @@ export function adoptRef(pid: string, path: string, ref: ModelRef) {
     if (t) pinTab(pid, t.key)
   })
   const lang = m.textEditorModel?.getLanguageId()
-  if (lang) ensureLanguageClient(pid, lang).catch(() => {})
+  if (lang && pid !== FILES) ensureLanguageClient(pid, lang).catch(() => {}) // a server rooted at ~ would index all of it
   return ref
 }
 

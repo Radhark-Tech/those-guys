@@ -68,7 +68,9 @@ export interface AppState {
   ready: boolean
   projects: Project[]
   active: string | null
-  view: 'sessions' | 'code' | 'skills' | 'artifacts' | 'workflows' | 'meetings'
+  view: 'sessions' | 'code' | 'files' | 'skills' | 'artifacts' | 'workflows' | 'meetings'
+  /** Files opened from Finder have tabs open: the Files tab shows in the project strip. */
+  files: boolean
   accounts: { account: Account; models: ModelInfo[]; default: string }[]
   workflows: Workflow[]
   /** The workflow open in its view ('new' = the empty form), and the run shown next to it. */
@@ -92,6 +94,13 @@ export const useApp = create<AppState>(() => ({
   projects: [],
   active: null,
   view: 'sessions',
+  files: (() => {
+    try {
+      return !!JSON.parse(localStorage.getItem('tg.code.files') ?? '{}').tabs?.length
+    } catch {
+      return false
+    }
+  })(),
   accounts: [],
   workflows: [],
   wfSel: { id: null },

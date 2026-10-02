@@ -12,6 +12,7 @@ import { QuickOpen } from './QuickOpen'
 import { FileIcon } from '../look'
 import { Loader } from '../panes/AgentMark'
 import { openLookPrompt } from '../chrome/LookPrompt'
+import { FILES } from '../../../shared/types'
 
 // One private shell per project for the Code tab; it is not part of any session.
 const codeShells = new Map<string, string>()
@@ -78,13 +79,13 @@ function Tabs({ pid }: { pid: string }) {
       { label: 'Close others', onClick: () => closeOthers(pid, t.key) },
       { label: 'Close to the right', onClick: () => closeOthers(pid, t.key, true) },
       { sep: true },
-      { label: t.kind === 'file' ? 'Open changes' : 'Open file', onClick: () => openFile(pid, t.path, { kind: t.kind === 'file' ? 'diff' : 'file' }) },
+      ...(pid === FILES ? [] : [{ label: t.kind === 'file' ? 'Open changes' : 'Open file', onClick: () => openFile(pid, t.path, { kind: t.kind === 'file' ? 'diff' : 'file' }) }]),
       { label: 'Copy path', onClick: () => navigator.clipboard.writeText(t.path).then(() => toast('Copied path')) },
       { label: 'Reveal in Finder', onClick: () => call('fs:reveal', pid, t.path) },
     ])
   }
   return (
-    <div className="etabs" onDoubleClick={(e) => e.target === e.currentTarget && toggleQuickOpen(true)}>
+    <div className="etabs" onDoubleClick={(e) => pid !== FILES && e.target === e.currentTarget && toggleQuickOpen(true)}>
       {c.tabs.map((t) => {
         const dirty = !!dirtyMap[t.path]
         return (
@@ -108,13 +109,21 @@ export function CodeView({ pid }: { pid: string }) {
   const quick = useCode((s) => s.quickOpen)
   useEffect(() => {
     pc(pid) // load this project's saved tabs and layout
-    call('fs:watch', pid)
+    if (pid !== FILES) call('fs:watch', pid)
   }, [pid])
+  // Files from Finder: closing the last one closes the Files view
+  const empty = pid === FILES && c && !c.tabs.length
+  useEffect(() => {
+    if (empty) useApp.setState({ files: false, view: 'code' })
+  }, [empty])
   if (!c) return <Loader label="those guys are setting up your editor" />
   return <CodeLayout pid={pid} c={c} quick={quick} />
 }
 
-function CodeLayout({ pid, c, quick }: { pid: string; c: ReturnType<typeof pc>; quick: boolean }) {
+function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeof pc>; quick: boolean }) {
+  // The Files space has no folder to list, search or diff: just the tabs
+  const loose = pid === FILES
+  const c = loose ? { ...saved, side: null } : saved
   const dirtyMap = useCode((s) => s.dirty)
   const stale = useCode((s) => s.stale)
   const tab = c.tabs.find((t) => t.key === c.active) ?? null
@@ -124,11 +133,12 @@ function CodeLayout({ pid, c, quick }: { pid: string; c: ReturnType<typeof pc>; 
   // shortcuts (capture, so the editor doesn't swallow them first)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!e.metaKey || useApp.getState().view !== 'code') return
+      if (!e.metaKey || useApp.getState().view !== (loose ? 'files' : 'code')) return
       const k = e.key.toLowerCase()
       const cur = pc(pid)
       const act = cur.tabs.find((t) => t.key === cur.active)
       const stop = () => { e.preventDefault(); e.stopPropagation() }
+      if (loose && (k === 'p' || k === 'b' || (e.shiftKey && 'feg'.includes(k)))) return
       if (k === 'p' && !e.shiftKey) { stop(); toggleQuickOpen() }
       else if (k === 'f' && e.shiftKey) { stop(); upd(pid, (p) => ({ ...p, side: 'search' })) }
       else if (k === 'e' && e.shiftKey) { stop(); upd(pid, (p) => ({ ...p, side: 'files' })) }
@@ -149,7 +159,7 @@ function CodeLayout({ pid, c, quick }: { pid: string; c: ReturnType<typeof pc>; 
     }
     addEventListener('keydown', key, true)
     return () => removeEventListener('keydown', key, true)
-  }, [pid])
+  }, [pid, loose])
 
   const gitCount = useApp((s) => s.git[pid]?.files.length ?? 0)
   const crumbs = tab ? rel(pid, tab.path).split('/') : []
@@ -158,12 +168,12 @@ function CodeLayout({ pid, c, quick }: { pid: string; c: ReturnType<typeof pc>; 
   return (
     <div className="view code" style={{ gridTemplateColumns: c.side ? `44px ${c.sideW}px 4px minmax(0,1fr)` : '44px minmax(0,1fr)' }}>
       <div className="acts">
-        {(['files', 'search', 'git'] as const).map((v) => (
+        {!loose && (['files', 'search', 'git'] as const).map((v) => (
           <button key={v} className="pa" aria-pressed={c.side === v} title={SIDES[v]} onClick={() => upd(pid, (p) => ({ ...p, side: p.side === v ? null : v }))}>
             <Icon d={ICONS[v]} />{v === 'git' && gitCount > 0 && <span className="badge">{gitCount}</span>}
           </button>
         ))}
-        <button className="pa" title="Go to file ⌘P" onClick={() => toggleQuickOpen(true)}><Icon d={ICONS.goto} /></button>
+        {!loose && <button className="pa" title="Go to file ⌘P" onClick={() => toggleQuickOpen(true)}><Icon d={ICONS.goto} /></button>}
         <span className="grow" />
         <button className="pa" title="Your VS Code look: fonts, theme, icons" onClick={() => openLookPrompt(true)}><Icon d={ICONS.look} /></button>
         <button className="pa" aria-pressed={c.termOpen} title="Terminal ⌘J" onClick={() => upd(pid, (p) => ({ ...p, termOpen: !p.termOpen }))}><Icon d={ICONS.term} /></button>
@@ -207,7 +217,7 @@ function CodeLayout({ pid, c, quick }: { pid: string; c: ReturnType<typeof pc>; 
           </>
         )}
       </div>
-      {quick && <QuickOpen pid={pid} />}
+      {quick && !loose && <QuickOpen pid={pid} />}
     </div>
   )
 }
