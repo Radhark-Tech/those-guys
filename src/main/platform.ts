@@ -1,0 +1,69 @@
+import { execFile, execFileSync, type ChildProcess, type ExecFileOptions } from 'node:child_process'
+import { promisify } from 'node:util'
+import { slashPath } from '../shared/os'
+
+export const isWin = process.platform === 'win32'
+
+/** A program on PATH, or null. On Windows `where` also finds npm's .cmd shims. */
+export function which(bin: string): string | null {
+  try {
+    return execFileSync(isWin ? 'where.exe' : '/usr/bin/which', [bin], { encoding: 'utf8', windowsHide: true }).split(/\r?\n/)[0].trim() || null
+  } catch {
+    return null
+  }
+}
+
+/** Windows runs .cmd/.bat (npm's shims for codex, pyright, ...) only through a shell. */
+export const viaShell = (path: string) => isWin && /\.(cmd|bat)$/i.test(path)
+
+/** Kill a child and what it started: on Windows a shim's real program is a grandchild that `kill()` would orphan. */
+export function killTree(child: ChildProcess) {
+  if (isWin && child.pid) execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {})
+  else child.kill()
+}
+
+/** Paths as the renderer sees them: `/` separated (Windows takes `C:/x` too), drive letter upper-cased. */
+export const slash = (p: string) => slashPath(p, isWin)
+/** Same file or folder: Windows paths ignore case and separator style. */
+export const samePath = (a: string, b: string) => (isWin ? slash(a).toLowerCase() === slash(b).toLowerCase() : a === b)
+
+/* ---------- WSL: a project at \\wsl.localhost\<distro>\... lives in that Linux; its tools and agents run there ---------- */
+
+/** The distro and Linux path of a folder inside WSL (//wsl.localhost/Ubuntu/home/me → Ubuntu, /home/me), else null. */
+export function wslOf(p: string | undefined): { distro: string; linux: string } | null {
+  const m = p ? /^[\\/]{2}wsl(?:\.localhost|\$)[\\/]([^\\/]+)([\\/].*)?$/i.exec(p) : null
+  return m ? { distro: m[1], linux: (m[2] ?? '/').replace(/\\/g, '/') } : null
+}
+/** A path as a WSL process sees it: its own files by their Linux path, Windows drives under /mnt. */
+export function toLinux(p: string): string {
+  const s = slashPath(p, true)
+  const d = /^([A-Za-z]):(\/.*)?$/.exec(s)
+  return wslOf(s)?.linux ?? (d ? `/mnt/${d[1].toLowerCase()}${d[2] ?? '/'}` : s)
+}
+/** The path a process started in `cwd` should be told: Linux paths when it runs in WSL. */
+export const pathFor = (cwd: string, p: string) => (wslOf(cwd) ? toLinux(p) : p)
+
+/**
+ * `cmd args` to start in `cwd`: inside WSL it goes through wsl.exe into that folder. `login` runs it from a login shell,
+ * so what the user installed under ~ (~/.local/bin/claude, nvm's codex) is on its PATH.
+ */
+export function inHost(cmd: string, args: string[], cwd?: string, login = false): { cmd: string; args: string[]; wsl: boolean } {
+  const w = wslOf(cwd)
+  if (!w) return { cmd, args, wsl: false }
+  return { cmd: 'wsl.exe', args: ['-d', w.distro, '--cd', w.linux, '--exec', ...(login ? ['bash', '-lc', 'exec "$0" "$@"'] : []), cmd, ...args], wsl: true }
+}
+/** Environment variables a WSL process gets from here (WSLENV); /p translates a Windows path. */
+export const wslEnv = (env: NodeJS.ProcessEnv, names: string[], paths: string[] = []) =>
+  [env.WSLENV, ...names.filter((k) => env[k] !== undefined).map((k) => `${k}${paths.includes(k) ? '/p' : '/u'}`)].filter(Boolean).join(':')
+
+const execP = promisify(execFile)
+/** execFile, promised, in `cwd`; inside WSL the command is that Linux's (its git, its rg). Missing there: ENOENT, as here. */
+export async function execIn(cmd: string, args: string[], opts: ExecFileOptions = {}): Promise<{ stdout: string; stderr: string }> {
+  const h = inHost(cmd, args, opts.cwd?.toString())
+  try {
+    return (await execP(h.cmd, h.args, { ...opts, ...(h.wsl ? { cwd: undefined } : {}), windowsHide: true, encoding: 'utf8' })) as { stdout: string; stderr: string }
+  } catch (e: any) {
+    if (h.wsl && /execvpe?\(/.test(String(e?.stderr))) e.code = 'ENOENT'
+    throw e
+  }
+}

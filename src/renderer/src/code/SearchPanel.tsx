@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { call, errText } from '../api'
+import { call, errText, mod, kbd } from '../api'
 import { toast } from '../state/store'
 import { openFile, abs } from './codeStore'
 import { FileIcon } from '../look'
@@ -97,8 +97,8 @@ export function SearchPanel({ pid }: { pid: string }) {
           {s.showRepl && (
             <div className="sbox">
               <input value={s.repl} onChange={(e) => set({ repl: e.target.value })} placeholder="Replace" aria-label="Replace"
-                onKeyDown={(e) => e.key === 'Enter' && e.metaKey && groups.size && replace([...groups.keys()])} />
-              <button title="Replace all ⌘↵" disabled={!groups.size} onClick={() => replace([...groups.keys()])}>All</button>
+                onKeyDown={(e) => e.key === 'Enter' && mod(e) && groups.size && replace([...groups.keys()])} />
+              <button title={kbd('Replace all ⌘↵')} disabled={!groups.size} onClick={() => replace([...groups.keys()])}>All</button>
             </div>
           )}
         </div>

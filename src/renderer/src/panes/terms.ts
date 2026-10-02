@@ -2,7 +2,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
 import '@xterm/xterm/css/xterm.css'
-import { call } from '../api'
+import { call, isWin } from '../api'
 import { useLook } from '../look'
 
 // One xterm per shell, kept outside React: a pane moving around the tree re-attaches the same
@@ -101,6 +101,19 @@ export function getTerm(ptyId: string): Entry {
   } catch {}
   term.onData((d) => call('pty:write', ptyId, d))
   term.onSelectionChange(() => term.hasSelection() && navigator.clipboard.writeText(term.getSelection()))
+  // Windows, like Windows Terminal: Ctrl+V pastes, Ctrl+C copies a selection (else it interrupts), Ctrl+Shift+C copies;
+  // Ctrl+1…6 switch views. Returning false leaves the key to the browser (its paste event) and the app.
+  if (isWin)
+    term.attachCustomKeyEventHandler((ev) => {
+      if (ev.type !== 'keydown' || !ev.ctrlKey || ev.altKey) return true
+      const k = ev.key.toLowerCase()
+      if (k === 'v' || /^[1-6]$/.test(k)) return false
+      if (k !== 'c' || !(ev.shiftKey || term.hasSelection())) return true
+      ev.preventDefault()
+      void navigator.clipboard.writeText(term.getSelection())
+      term.clearSelection()
+      return false
+    })
   term.onResize(({ cols, rows }) => call('pty:resize', ptyId, cols, rows))
   e = { term, fit, el, exited: false, replaying: true }
   terms.set(ptyId, e)

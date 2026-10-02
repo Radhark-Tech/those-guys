@@ -530,7 +530,14 @@ function onEvent(channel: string, payload: any) {
       unqueue(payload.chatId, 0)
       send(payload.chatId, next.text, next.imgs)
     }
+  } else if (channel === 'chat:reload') {
+    // another computer's longer copy of this chat (sync)
+    if (chats[payload.chatId]) void call('chats:get', payload.chatId).then((c) => c?.meta && set({ chats: { ...get().chats, [payload.chatId]: { ...get().chats[payload.chatId], ...c } } }))
+  } else if (channel === 'sync:arrived') {
+    // chats from other computers: into the sidebars of the projects loaded here (the rest get them when opened)
+    for (const pid of payload as string[]) if (get().ws[pid]) void syncHistory(pid)
   } else if (channel === 'chat:error') toast(payload.text)
+  else if (channel === 'accounts:changed') void refreshAccounts() // a login made in a pane
   else if (channel === 'limits') set({ limits: payload })
   else if (channel === 'mcp:call') answerMcp(payload)
   else if (channel === 'chat:reveal') revealChat(payload.projectId, payload.chatId)

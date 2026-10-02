@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useApp, set, curSession, isDraft, acctColor, acctIcon, acctName, modelLabel, toast } from '../state/store'
 import { addProject, closeProject, openProject, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting } from '../state/actions'
-import { menuAt, openMenu, confirmDlg, popAt, closePop, type MenuItem } from '../ui'
+import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem } from '../ui'
 import type { LogEntry, Workflow } from '../../../shared/types'
-import { call } from '../api'
+import { call, kbd, OS } from '../api'
 import { Avatar, setPref, pickPalette, useRailIcons } from './Onboarding'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
 import { DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
@@ -60,7 +60,7 @@ export function ProjectTabs() {
       <div className="lights" />
       <div className="ptabs" role="tablist" aria-label="Projects" ref={strip}>
         {files && (
-          <button className="ptab" role="tab" aria-selected={inFiles} style={{ ['--c' as any]: 'var(--dev)' }} onClick={() => set({ view: 'files' })} title="Files opened from Finder">
+          <button className="ptab" role="tab" aria-selected={inFiles} style={{ ['--c' as any]: 'var(--dev)' }} onClick={() => set({ view: 'files' })} title={`Files opened from ${OS.files}`}>
             <i>F</i>
             <b>Files</b>
           </button>
@@ -120,8 +120,8 @@ export function Rail() {
   const rec = useApp((s) => s.meetLive?.status)
   const liveId = useApp((s) => s.meetLive?.id)
   const icons = useRailIcons()
-  const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, kbd: string) => (
-    <button className="nv" aria-current={view === v} style={{ ['--c' as any]: `var(${c})` }} onClick={() => set({ view: v })} title={`${label} ${kbd}`}>
+  const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, keys: string) => (
+    <button className="nv" aria-current={view === v} style={{ ['--c' as any]: `var(${c})` }} onClick={() => set({ view: v })} title={kbd(`${label} ${keys}`)}>
       <RailIcon name={v} set={icons} />
       <small>{label}</small>
     </button>
@@ -134,12 +134,12 @@ export function Rail() {
       {nv('artifacts', 'Artifacts', '--brand', '⌘4')}
       {nv('workflows', 'Workflows', '--tunnel', '⌘5')}
       <hr className="rsep" />
-      <button className="nv" aria-current={view === 'meetings'} style={{ ['--c' as any]: 'var(--db)' }} onClick={() => (liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={rec ? `Meetings · ${rec === 'recording' ? 'recording now' : rec} ⌘6` : 'Meetings ⌘6'}>
+      <button className="nv" aria-current={view === 'meetings'} style={{ ['--c' as any]: 'var(--db)' }} onClick={() => (liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? `Meetings · ${rec === 'recording' ? 'recording now' : rec} ⌘6` : 'Meetings ⌘6')}>
         <RailIcon name="meetings" set={icons} />
         {rec && <span className={rec === 'recording' ? 'led rec' : 'led busy rec'} style={{ ['--sc' as any]: 'var(--rec)' }} />}
         <small>{rec === 'recording' ? 'Recording' : 'Meetings'}</small>
       </button>
-      <button className="nv theme" style={{ ['--c' as any]: 'var(--dev)' }} title="Theme · ⌥⌘T flips light/dark" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right + 6, r.top, themeMenu(icons)) }}>
+      <button className="nv theme" style={{ ['--c' as any]: 'var(--dev)' }} title={kbd('Theme · ⌥⌘T flips light/dark')} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right + 6, r.top, themeMenu(icons)) }}>
         <RailIcon name="theme" set={icons} />
         <small>Theme</small>
       </button>
@@ -170,7 +170,7 @@ function themeMenu(icons: RailIconSet): MenuItem[] {
     })),
     { sep: true },
     ...(['light', 'dark', 'system'] as const).map((t) => ({
-      label: bold(t === mode, t === 'system' ? 'Match macOS' : t === 'light' ? 'Light' : 'Dark'),
+      label: bold(t === mode, t === 'system' ? `Match ${OS.name}` : t === 'light' ? 'Light' : 'Dark'),
       kbd: t === (dark ? 'light' : 'dark') ? '⌥⌘T' : undefined,
       onClick: () => { applyTheme(t, true); setPref({ theme: t }) },
     })),
@@ -274,7 +274,7 @@ export function SessionList({ pid }: { pid: string }) {
     <nav className="slist" aria-label="Sessions">
       <div className="shead">
         <b>Sessions</b>
-        <button className="plus" title="New session ⌘N" aria-label="New session" onClick={() => newSession(pid)}>+</button>
+        <NewButton title={kbd('New session ⌘N')} onClick={() => newSession(pid)} />
       </div>
       <input className="sfind" type="search" placeholder="Search sessions…" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="sfilt" role="tablist">
@@ -328,7 +328,7 @@ export function Toolbar({ pid }: { pid: string }) {
         </small>
       </div>
       <span className="grow" />
-      <button className="ib" style={{ ['--c' as any]: 'var(--tunnel)' }} title="Add a chat or shell pane ⌘T" onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
+      <button className="ib" style={{ ['--c' as any]: 'var(--tunnel)' }} title={kbd('Add a chat or shell pane ⌘T')} onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="2" y="4" width="20" height="16" rx="3" /><path d="M7 10l3 2-3 2M13 15h4" /></svg>New terminal
       </button>
       <button className="ib go" style={{ ['--c' as any]: 'var(--ok)' }} title="Finish this session and stop its shells" onClick={() => askDone(pid)} disabled={!s || s.done}>
@@ -478,7 +478,7 @@ export function StatusBar() {
         </>
       ) : <span className="bseg" style={{ color: 'var(--faint)' }}>{pid && st === null ? 'not a git repo' : ''}</span>}
       {pid && <WorkflowButtons pid={pid} />}
-      {pid && <button className="bseg envb" title="Open .env in Code ⌘E" onClick={(e) => openEnv(pid, e.currentTarget)}>⚙ .env</button>}
+      {pid && <button className="bseg envb" title={kbd('Open .env in Code ⌘E')} onClick={(e) => openEnv(pid, e.currentTarget)}>⚙ .env</button>}
       <div className="right">
         <button onClick={(e) => popAt(e.currentTarget, <UsagePop />)} title="Usage limits">
           {used.length ? used.map((id) => {

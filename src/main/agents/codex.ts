@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline'
 import type { RunOptions } from './claude'
 import { codexHome, contextWindowOf } from './models'
 import type { PermissionMode } from '../../shared/types'
+import { inHost, isWin, killTree, pathFor, wslEnv } from '../platform'
 
 // Warnings Codex prints on every run that say nothing about this chat.
 const NOISE = /unrecognized configuration setting|Under-development features|suppress_unstable_features_warning/
@@ -68,11 +69,17 @@ const withHint = (text: string) =>
  * Approvals and plan-mode questions ask in the chat like Claude's; a plan is offered once its turn completes.
  */
 export function runCodex(o: RunOptions): Promise<void> {
-  const child = spawn('codex', ['app-server'], {
-    cwd: o.cwd,
-    env: { ...process.env, CODEX_HOME: codexHome(o.account) },
+  // A project inside WSL runs that Linux's codex, with its own ~/.codex unless the account has a folder of its own.
+  const h = inHost('codex', ['app-server'], o.cwd, true)
+  const env = { ...process.env, ...(h.wsl && !o.account.configDir ? {} : { CODEX_HOME: codexHome(o.account) }) }
+  const child = spawn(h.cmd, h.args, {
+    cwd: h.wsl ? undefined : o.cwd,
+    env: h.wsl ? { ...env, WSLENV: wslEnv(env, ['CODEX_HOME'], ['CODEX_HOME']) } : env,
     stdio: ['pipe', 'pipe', 'pipe'],
+    shell: isWin && !h.wsl, // npm installs codex.cmd on Windows
+    windowsHide: true,
   })
+  const input = (text: string, images?: string[]) => inputOf(text, images?.map((p) => pathFor(o.cwd, p)))
   let stderr = ''
   child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-4000)))
   child.stdin.on('error', () => {}) // a write after the server exited must not crash main
@@ -99,19 +106,19 @@ export function runCodex(o: RunOptions): Promise<void> {
     if (over) return
     over = true
     child.stdin.end()
-    setTimeout(() => child.exitCode == null && child.kill(), 3000).unref()
+    setTimeout(() => child.exitCode == null && killTree(child), 3000).unref()
   }
 
   o.signal.addEventListener('abort', () => {
     if (turnId && thread) call('turn/interrupt', { threadId: thread, turnId }).catch(() => {})
-    else child.kill()
-    setTimeout(() => child.exitCode == null && child.kill(), 3000).unref()
+    else killTree(child)
+    setTimeout(() => child.exitCode == null && killTree(child), 3000).unref()
   })
   o.onLive?.({
     steer: async (text, images) => {
       if (!turnId || !thread || over || o.signal.aborted) return false
       try {
-        await call('turn/steer', { threadId: thread, input: inputOf(text, images), expectedTurnId: turnId })
+        await call('turn/steer', { threadId: thread, input: input(text, images), expectedTurnId: turnId })
         return true
       } catch {
         return false // the turn ended meanwhile, or can't be steered (review, compact)
@@ -121,7 +128,7 @@ export function runCodex(o: RunOptions): Promise<void> {
 
   const turn = async (text: string, images?: string[]) => {
     const collaborationMode = { mode: o.mode === 'plan' ? 'plan' : 'default', settings: { model: o.model, reasoning_effort: o.effort || null, developer_instructions: null } }
-    turnId = (await call('turn/start', { threadId: thread, input: inputOf(text, images), effort: o.effort, collaborationMode })).turn.id
+    turnId = (await call('turn/start', { threadId: thread, input: input(text, images), effort: o.effort, collaborationMode })).turn.id
   }
   const fail = (err: Error) => {
     if (!o.signal.aborted && !over) o.emit({ t: 'error', text: withHint(`Codex: ${err.message}`) })
@@ -204,7 +211,7 @@ export function runCodex(o: RunOptions): Promise<void> {
     } else if (msg.method) notify(msg.method, msg.params)
   })
 
-  const settings = { model: o.model, cwd: o.cwd, developerInstructions: o.instructions ?? null, ...POLICY[o.mode] }
+  const settings = { model: o.model, cwd: pathFor(o.cwd, o.cwd), developerInstructions: o.instructions ?? null, ...POLICY[o.mode] }
   const start = async () => {
     // plan mode (collaborationMode) is experimental API
     await call('initialize', { clientInfo: { name: 'those-guys', title: null, version: '1' }, capabilities: { experimentalApi: true, requestAttestation: false } })

@@ -12,10 +12,11 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "rebuild": "electron-rebuild -f -w node-pty",
-    "postinstall": "electron-rebuild -f -w node-pty && (test \"$(uname)\" != Darwin || pnpm brand-electron)",
+    "postinstall": "electron-rebuild -f -w node-pty && node scripts/brand-electron.mjs",
     "brand-electron": "node scripts/brand-electron.mjs",
     "dist": "electron-vite build && pnpm meetingd && node scripts/bundle-tsc.mjs && electron-builder --mac --arm64 --publish never",
-    "meetingd": "test \"$(uname)\" != Darwin || [ out/meetingd/meetingd -nt resources/meetingd/main.swift ] || (mkdir -p out/meetingd && swiftc -O -target arm64-apple-macos26.0 -framework Speech -framework AVFoundation -framework CoreAudio -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker resources/meetingd/Info.plist -o out/meetingd/meetingd resources/meetingd/main.swift && codesign -s - -f out/meetingd/meetingd)"
+    "dist:win": "electron-vite build && node scripts/bundle-tsc.mjs && electron-builder --win --x64 --publish never",
+    "meetingd": "node scripts/meetingd.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.283",
@@ -129,20 +130,54 @@
             ]
           }
         ]
-      }
+      },
+      "extraResources": [
+        {
+          "from": "out/meetingd/meetingd",
+          "to": "meetingd"
+        }
+      ]
     },
     "dmg": {
       "title": "Those guys ${version}"
     },
     "extraResources": [
       {
-        "from": "out/meetingd/meetingd",
-        "to": "meetingd"
-      },
-      {
         "from": "out/tsc",
         "to": "tsc"
       }
-    ]
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "resources/icon.png",
+      "fileAssociations": [
+        {
+          "ext": [
+            "txt",
+            "md",
+            "log",
+            "json",
+            "yaml",
+            "yml",
+            "toml",
+            "ini",
+            "csv"
+          ],
+          "name": "Text",
+          "role": "Editor"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
+    }
   }
 }

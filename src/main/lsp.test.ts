@@ -4,6 +4,7 @@ import { PassThrough } from 'node:stream'
 
 const procs: any[] = []
 vi.mock('node:child_process', () => ({
+  execFile: () => {},
   execFileSync: () => '',
   spawn: () => {
     const p = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true })

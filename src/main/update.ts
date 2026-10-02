@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { mkdtemp, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { getPrefs, setPrefs } from './look'
 
 const REPO = 'Radhark-Tech/those-guys'
 
@@ -16,6 +17,21 @@ export function isNewer(a: string, b: string): boolean {
 }
 
 const run = promisify(execFile)
+const isWin = process.platform === 'win32'
+/** This platform's download in a release: the dmg, or the Windows installer (uploaded by CI a few minutes after). */
+const ASSET = isWin ? '.exe' : '.dmg'
+
+// Windows: the installer waits for us to quit (the quit dialog can still cancel; it then runs on the next quit),
+// replaces the app and starts it again.
+async function installWin(tag: string): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), 'those-guys-update-'))
+  await run('gh', ['release', 'download', tag, '-R', REPO, '-p', '*.exe', '-D', dir], { timeout: 600000 })
+  const exe = (await readdir(dir)).find((f) => f.endsWith('.exe'))
+  if (!exe) throw new Error(`no Windows installer in release ${tag}`)
+  const ps = `Wait-Process -Id ${process.pid} -ErrorAction SilentlyContinue; Start-Process -FilePath '${join(dir, exe).replace(/'/g, "''")}'`
+  spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+  app.quit()
+}
 
 // Pulls the release DMG with `gh` (no quarantine flag, so no Gatekeeper prompt), copies the app out,
 // and swaps it over the running bundle once this process exits, then relaunches.
@@ -48,9 +64,9 @@ mv "$1" "$2.old" && { mv "$2" "$1" || mv "$2.old" "$1"; }; rm -rf "$2.old"; open
 export async function checkForUpdate(): Promise<void> {
   if (!app.isPackaged) return
   try {
-    const { stdout } = await promisify(execFile)('gh', ['api', `repos/${REPO}/releases/latest`, '--jq', '[.tag_name, .html_url] | @tsv'], { timeout: 15000 })
-    const [tag, url] = stdout.trim().split('\t')
-    if (!tag || !isNewer(app.getVersion(), tag)) return
+    const { stdout } = await run('gh', ['api', `repos/${REPO}/releases/latest`, '--jq', '[.tag_name, .html_url, ([.assets[].name] | join("/"))] | @tsv'], { timeout: 15000 })
+    const [tag, url, assets = ''] = stdout.trim().split('\t')
+    if (!tag || !isNewer(app.getVersion(), tag) || !assets.split('/').some((a) => a.endsWith(ASSET))) return
     const { response } = await dialog.showMessageBox({
       type: 'info',
       message: `Those guys ${tag.replace(/^v/, '')} is available`,
@@ -61,9 +77,31 @@ export async function checkForUpdate(): Promise<void> {
     })
     if (response === 2) return void shell.openExternal(url)
     if (response !== 0) return
-    await install(tag).catch((err) => {
+    await (isWin ? installWin : install)(tag).catch((err) => {
       dialog.showMessageBox({ type: 'error', message: 'Update failed', detail: String(err?.message ?? err), buttons: ['Open on GitHub', 'OK'] })
         .then(({ response }) => { if (response === 0) void shell.openExternal(url) })
     })
   } catch {}
+}
+
+export interface Release { tag: string; notes: string }
+
+/** Releases after `seen` up to `cur`, as listed (newest first); no `seen` (updated from before this existed) = just `cur`'s. */
+export const releasesSince = (all: Release[], seen: string | undefined, cur: string) =>
+  all.filter(({ tag }) => !isNewer(cur, tag) && (seen ? isNewer(seen, tag) : !isNewer(tag, cur)))
+
+/** Release notes since the version the user ran last, once per update. A fresh install records its version and shows none. */
+export async function whatsNew(): Promise<Release[]> {
+  if (!app.isPackaged) return []
+  const { seenVersion, onboard } = getPrefs()
+  const cur = app.getVersion()
+  if (seenVersion === cur) return []
+  if (onboard !== 'done') return (setPrefs({ seenVersion: cur }), [])
+  try {
+    const { stdout } = await run('gh', ['api', `repos/${REPO}/releases`, '--jq', '[.[] | select((.draft | not) and (.body // "") != "") | {tag: .tag_name, notes: .body}]'], { timeout: 15000 })
+    setPrefs({ seenVersion: cur })
+    return releasesSince(JSON.parse(stdout), seenVersion, cur)
+  } catch {
+    return [] // offline or no gh login: asks again next launch
+  }
 }

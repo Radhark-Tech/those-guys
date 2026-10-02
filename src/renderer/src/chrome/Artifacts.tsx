@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { call } from '../api'
+import { call, OS } from '../api'
 import { openInCode, revealChat } from '../state/actions'
 import { get, toast } from '../state/store'
+import { openMenu } from '../ui'
 import type { Paste } from '../../../shared/types'
 
 type Out = { name: string; ts: number }
@@ -25,14 +26,20 @@ export function ArtifactsView({ pid }: { pid: string }) {
     <div className="view arts">
       <div className="tbar">
         <b>Artifacts</b><small>{items.length - outs} pasted · {outs} saved · .those-guys</small>
-        <button className="btn" style={{ marginLeft: 'auto' }} title={dir} onClick={() => call('chats:openOutDir', pid)}>Open in Finder</button>
+        <button className="btn" style={{ marginLeft: 'auto' }} title={dir} onClick={() => call('chats:openOutDir', pid)}>Open in {OS.files}</button>
         <button className="btn" title={dir} onClick={() => navigator.clipboard.writeText(dir).then(() => toast('Copied path'))}>Copy path</button>
       </div>
       {!items.length && <div className="welcome"><p>Images you paste into a chat, and files agents save to .those-guys/out, show up here.</p></div>}
       <div className="agrid">
         {items.map((p) => 'out' in p ? (
           <figure key={`out/${p.name}`}>
-            {IMG.test(p.name)
+            {/\.html?$/i.test(p.name)
+              ? <div className="afile" title={'Open in browser\nRight-click to open in Code'} onClick={() => call('chats:openOut', pid, p.name)}
+                  onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, [
+                    { label: 'Open in Browser', onClick: () => call('chats:openOut', pid, p.name) },
+                    { label: 'Open in Code', onClick: () => openInCode(pid, `${dir}/${p.name}`) },
+                  ]) }}>{p.name.split('.').pop()}</div>
+              : IMG.test(p.name)
               ? <img src={`tg-asset://out/${pid}/${encodeURIComponent(p.name)}`} alt={p.name} title="Open" onClick={() => call('chats:openOut', pid, p.name)} />
               : TEXT.test(p.name)
                 ? <div className="afile" title="Open in Code" onClick={() => openInCode(pid, `${dir}/${p.name}`)}>{p.name.split('.').pop()}</div>
@@ -44,7 +51,7 @@ export function ArtifactsView({ pid }: { pid: string }) {
           </figure>
         ) : (
           <figure key={p.name}>
-            <img src={`tg-asset://img/${p.name}`} alt={p.sent?.text || 'Pasted image'} title="Open in Preview" onClick={() => call('chats:openImage', p.name)} />
+            <img src={`tg-asset://img/${p.name}`} alt={p.sent?.text || 'Pasted image'} title={`Open in ${OS.viewer}`} onClick={() => call('chats:openImage', p.name)} />
             <figcaption>
               {p.sent
                 ? <button onClick={() => revealChat(pid, p.sent!.chatId)} title="Open the chat">{p.sent.title}<em>{p.sent.text}</em></button>

@@ -1,8 +1,29 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import type { GitStatus } from '../shared/types'
+import { execIn } from './platform'
 
-const run = promisify(execFile)
+const run = execIn // a project inside WSL uses that Linux's git
+
+/**
+ * A remote URL as a key that's the same on every computer and safe as a folder path: git@github.com:Org/Repo.git,
+ * https://github.com/org/repo and ssh://git@github.com:22/org/repo.git are all github.com/org/repo. Local remotes: null.
+ */
+export function remoteKey(url: string): string | null {
+  const m = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/]+@)?([^/:\\]{2,})(?::\d+)?[:/]([^\\]+?)(?:\.git)?\/?$/i.exec(url.trim())
+  if (!m || /^file:/i.test(url) || !/^[a-z0-9][a-z0-9.-]*$/i.test(m[1])) return null // a path like ../other isn't a host
+  const parts = m[2].split('/').map((s) => s.toLowerCase().replace(/[^a-z0-9._-]/g, '_')).filter((s) => s && s !== '.' && s !== '..')
+  return parts.length ? [m[1].toLowerCase(), ...parts].join('/') : null
+}
+
+/** The project's remote (origin, else the first one) as a key, or undefined. */
+export async function gitRemote(cwd: string): Promise<string | undefined> {
+  try {
+    const names = (await run('git', ['remote'], { cwd })).stdout.split('\n').filter(Boolean)
+    const name = names.includes('origin') ? 'origin' : names[0]
+    return (name && remoteKey((await run('git', ['remote', 'get-url', name], { cwd })).stdout)) || undefined
+  } catch {
+    return undefined
+  }
+}
 
 export async function gitStatus(cwd: string): Promise<GitStatus | null> {
   try {

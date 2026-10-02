@@ -1,11 +1,12 @@
 // The one contract between renderer and main: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, ChatMeta, Meeting, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand, Workflow, WorkflowDraft } from './types'
+import type { Account, ChatMeta, Meeting, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand, SyncStatus, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import type { Detected, Look, Prefs } from '../main/look'
 import type { FoundProject, PastPrompt } from '../main/history'
 import type { ProviderStat, SearchHit, SearchOpts } from '../main/files'
 import type { Changes, Change, Commit } from '../main/git'
+import type { Release } from '../main/update'
 
 /** The editor's file provider gets errors as values, so VS Code can map them to its own codes. */
 export type Provided<T> = { ok: true; value: T } | { ok: false; code: string; message: string }
@@ -59,6 +60,8 @@ export interface Calls {
   /** Replace every match in these files; returns how many. */
   'fs:replace': (projectId: string, files: string[], q: string, replacement: string, o: SearchOpts) => number
   'fs:reveal': (projectId: string, path: string) => void
+  /** An HTML file in the project, in the default browser. */
+  'fs:browse': (projectId: string, path: string) => void
   'fs:watch': (projectId: string) => void
 
   'fsp:stat': (p: string) => Provided<ProviderStat>
@@ -76,7 +79,7 @@ export interface Calls {
 
   /** `default` is the model the agent itself picks when none is named (what a workflow on "Default" runs). */
   'accounts:list': () => { account: Account; models: ModelInfo[]; default: string }[]
-  'accounts:add': (provider: Provider, label: string) => { account: Account; loginCmd: string }
+  'accounts:add': (provider: Provider, label: string, projectId?: string) => { account: Account; loginCmd: string }
   'accounts:rename': (id: string, label: string) => void
   'accounts:remove': (id: string) => void
   'skills:list': (accountId: string) => Skill[]
@@ -124,6 +127,11 @@ export interface Calls {
   /** Show a test notification; the first one makes macOS ask for permission. */
   'notify:test': (title: string) => void
   'notify:settings': () => void
+  /** What the macOS menu has, for Windows (no menu bar): the command that connects Claude Code, and the debug log. */
+  'app:mcpSetup': () => string
+  'app:revealLog': () => void
+  /** Release notes since the version the user ran last; empty after the first ask per version. */
+  'app:whatsNew': () => Release[]
   /** Preview an alert sound. */
   'sound:play': (sound: Sound) => void
 
@@ -133,6 +141,24 @@ export interface Calls {
   'history:import': (paths: string[]) => { project: Project; chats: { meta: ChatMeta; updatedAt: number }[] }[]
   /** Import the project's CLI sessions the app doesn't have yet (run outside it) as done chats. */
   'history:sync': (projectId: string) => { meta: ChatMeta; updatedAt: number }[]
+
+  /** Sync with your other computers through a private git repo (main/sync.ts). */
+  'sync:get': () => SyncStatus
+  /** Turn sync on with this repo URL, or off with ''. */
+  'sync:set': (url: string) => SyncStatus
+  /** Make a private GitHub repo for it (through gh); its URL. */
+  'sync:create': () => string
+  'sync:now': () => void
+
+  /** Windows: a WSL distro where the user has Claude Code or Codex, unless that offer was answered. */
+  'wsl:detect': () => { distro: string; home: string; tools: Provider[] } | null
+  /** Open folders from that distro from now on, and import its history. */
+  'wsl:use': () => void
+
+  /** Agents set up on another computer (sync) but not here, the ones not declined yet. */
+  'install:missing': () => { provider: Provider; on: string }[]
+  /** The command that installs one and logs in, for a shell pane in this project; its account appears once logged in. */
+  'install:start': (provider: Provider, projectId: string) => string
   /** Prompts typed into the CLIs themselves, newest first. */
   'history:prompts': () => PastPrompt[]
 
@@ -235,6 +261,7 @@ export const ARGS: { [K in CallName]: string } = {
   'fs:search': 's s o?',
   'fs:replace': 's s[] s s o',
   'fs:reveal': 's s',
+  'fs:browse': 's s',
   'fs:watch': 's',
   'fsp:stat': 's',
   'fsp:readdir': 's',
@@ -248,7 +275,7 @@ export const ARGS: { [K in CallName]: string } = {
   'lsp:send': 's o',
   'lsp:stop': 's',
   'accounts:list': '',
-  'accounts:add': 'claude|codex s',
+  'accounts:add': 'claude|codex s s?',
   'accounts:rename': 's s',
   'accounts:remove': 's',
   'skills:list': 's',
@@ -284,10 +311,21 @@ export const ARGS: { [K in CallName]: string } = {
   'prefs:set': 'o',
   'notify:test': 's',
   'notify:settings': '',
+  'app:mcpSetup': '',
+  'app:revealLog': '',
+  'app:whatsNew': '',
   'sound:play': 's',
   'history:scan': '',
   'history:import': 's[]',
   'history:sync': 's',
+  'sync:get': '',
+  'sync:set': 's',
+  'sync:create': '',
+  'sync:now': '',
+  'wsl:detect': '',
+  'wsl:use': '',
+  'install:missing': '',
+  'install:start': 'claude|codex s',
   'history:prompts': '',
   'workflows:list': '',
   'workflows:save': 'o',
@@ -354,7 +392,7 @@ export const PrefsPatchSchema = z.object({
   mcp: z.boolean(),
   awake: z.boolean(),
   name: z.string(),
-  onboard: z.enum(['name', 'notify', 'look', 'import', 'done']),
+  onboard: z.enum(['name', 'notify', 'look', 'sync', 'import', 'done']),
   theme: z.enum(['system', 'light', 'dark']),
   darkTheme: z.enum(Object.keys(DARK_THEMES) as [DarkTheme, ...DarkTheme[]]),
   lightTheme: z.enum(Object.keys(LIGHT_THEMES) as [LightTheme, ...LightTheme[]]),
@@ -362,6 +400,8 @@ export const PrefsPatchSchema = z.object({
   soundDecision: z.boolean(),
   sound: z.enum(Object.keys(SOUNDS) as [Sound, ...Sound[]]),
   railIcons: z.enum(['pixel', 'alive']),
+  wslAsked: z.boolean(),
+  installAsked: z.array(z.enum(['claude', 'codex'])),
 }).partial().strict()
 
 const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'plan', 'review'] as const
@@ -374,7 +414,7 @@ export const WorkflowSchema = z.object({
   model: ModelChoiceSchema,
   mode: z.enum(MODES),
   enabled: z.boolean(),
-  projects: z.array(z.string().startsWith('/')),
+  projects: z.array(z.string().trim().min(1)), // folders (any OS), or a git remote like github.com/org/repo
 })
 export const WorkflowDraftSchema = z.object({
   name: z.string().trim().min(1).max(120),

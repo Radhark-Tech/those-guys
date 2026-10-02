@@ -1,12 +1,11 @@
 import { readdir, readFile, writeFile, realpath, mkdir, rename, stat, lstat } from 'node:fs/promises'
 import { watch, type FSWatcher } from 'node:fs'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { join, relative, isAbsolute, dirname, basename } from 'node:path'
 import { shell, type WebContents } from 'electron'
 import type { DirEntry } from '../shared/types'
+import { execIn, slash } from './platform'
 
-const run = promisify(execFile)
+const run = execIn // a project inside WSL uses that Linux's git and rg
 const HIDDEN = new Set(['.git', 'node_modules', '.DS_Store', 'out', 'dist', '.next', '.turbo'])
 
 /** The renderer only ever touches files inside an open project. */
@@ -40,7 +39,7 @@ export async function listDir(root: string, dir: string): Promise<DirEntry[]> {
   const items = await readdir(full, { withFileTypes: true })
   return items
     .filter((d) => !HIDDEN.has(d.name))
-    .map((d) => ({ name: d.name, path: join(full, d.name), dir: d.isDirectory() }))
+    .map((d) => ({ name: d.name, path: slash(join(full, d.name)), dir: d.isDirectory() }))
     .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1))
 }
 
@@ -82,7 +81,7 @@ export async function allFiles(root: string): Promise<string[]> {
         if (HIDDEN.has(e.name)) continue
         const p = join(d, e.name)
         if (e.isDirectory()) await walk(p)
-        else out.push(relative(root, p))
+        else out.push(slash(relative(root, p)))
       }
     }
     await walk(root)
@@ -123,7 +122,7 @@ export async function search(root: string, query: string, o: SearchOpts): Promis
   if (!query) return []
   const hits: SearchHit[] = []
   try {
-    const args = ['--json', '--max-count', '50', '--max-columns', '300', o.caseSensitive ? '--case-sensitive' : '--smart-case', ...(o.regex ? [] : ['--fixed-strings']), ...(o.wholeWord ? ['-w'] : []), ...globs(o.include, false), ...globs(o.exclude, true), '--', query, '.']
+    const args = ['--json', '--max-count', '50', '--max-columns', '300', o.caseSensitive ? '--case-sensitive' : '--smart-case', ...(o.regex ? [] : ['--fixed-strings']), ...(o.wholeWord ? ['-w'] : []), ...globs(o.include, false), ...globs(o.exclude, true), '--path-separator', '/', '--', query, '.']
     const { stdout } = await run('rg', args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }).catch((e) => {
       if (e.code === 'ENOENT') throw e // no rg: fall back to git grep below
       if (e.code === 2 && !e.stdout) throw Object.assign(new Error(String(e.stderr).trim().split('\n').pop() || 'Search failed'), { shown: true })
@@ -175,7 +174,7 @@ export async function replaceIn(root: string, files: string[], query: string, re
 
 /** The file as committed at HEAD (or another commit, `<sha>^` for its parent), for diff views. Empty where it didn't exist. */
 export async function headText(root: string, p: string, ref = 'HEAD'): Promise<string> {
-  const rel = relative(await realpath(root), await inside(root, p))
+  const rel = slash(relative(await realpath(root), await inside(root, p))) // git wants / even on Windows
   try {
     const { stdout } = await run('git', ['show', `${ref}:${rel}`], { cwd: root, maxBuffer: 64 * 1024 * 1024 })
     return stdout
@@ -192,8 +191,8 @@ export function watchProject(wc: WebContents, projectId: string, root: string) {
   let t: ReturnType<typeof setTimeout> | undefined
   try {
     const w = watch(root, { recursive: true }, (_ev, name) => {
-      if (!name || /(^|\/)(\.git|node_modules|out|dist)(\/|$)/.test(name)) return
-      pending.add(join(root, name))
+      if (!name || /(^|[\\/])(\.git|node_modules|out|dist)([\\/]|$)/.test(name)) return
+      pending.add(slash(join(root, name)))
       clearTimeout(t)
       t = setTimeout(() => {
         if (!wc.isDestroyed()) wc.send('tg:event', 'fs:changed', { projectId, paths: [...pending] })

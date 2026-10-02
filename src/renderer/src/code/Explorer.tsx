@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { call } from '../api'
+import { call, OS } from '../api'
 import { useApp, toast } from '../state/store'
 import { openMenu, confirmDlg } from '../ui'
 import { useCode, upd, openFile, bumpTree, rel, closeTab, pc, tabPath, renameFile } from './codeStore'
@@ -67,7 +67,7 @@ function Dir({ pid, dir, depth, edit, setEdit, badges }: { pid: string; dir: str
       { icon: '✎', label: 'Rename…', onClick: () => setEdit({ kind: 'rename', path: it.path }) },
       { icon: '⧉', label: 'Copy path', onClick: () => navigator.clipboard.writeText(it.path).then(() => toast('Copied path')) },
       { icon: '⧉', label: 'Copy relative path', onClick: () => navigator.clipboard.writeText(rel(pid, it.path)).then(() => toast('Copied relative path')) },
-      { icon: '◰', label: 'Reveal in Finder', onClick: () => call('fs:reveal', pid, it.path) },
+      { icon: '◰', label: `Reveal in ${OS.files}`, onClick: () => call('fs:reveal', pid, it.path) },
       { sep: true },
       { icon: '×', label: 'Move to Trash', danger: true, onClick: () => confirmDlg({ title: `Move ${it.name} to the Trash?`, body: 'You can put it back from the Trash in Finder.', yes: 'Move to Trash', onYes: async () => { await call('fs:trash', pid, it.path); pc(pid).tabs.filter((t) => t.path === it.path || t.path.startsWith(it.path + '/')).forEach((t) => closeTab(pid, t.key, true)); bumpTree() } }) },
     ])

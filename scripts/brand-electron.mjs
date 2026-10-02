@@ -5,6 +5,7 @@ import { copyFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 
+if (process.platform !== 'darwin') process.exit(0) // Windows dev keeps Electron's own name
 const NAME = 'Those guys'
 const pkg = dirname(createRequire(import.meta.url).resolve('electron/package.json'))
 const app = resolve(pkg, 'dist', `${NAME}.app`)

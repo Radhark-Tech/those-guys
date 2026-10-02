@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useApp, acctColor, acctIcon, acctName, toast } from '../state/store'
 import { confirmDlg } from '../ui'
-import { call } from '../api'
+import { call, mod, kbd } from '../api'
 import type { Skill } from '../../../shared/types'
 
 /** Every account's skills (<home>/skills/<name>/SKILL.md), each one editable in place. */
@@ -68,10 +68,10 @@ export function SkillsView() {
             <b>{sel.name}</b><small>{acctName(sel.accountId)} · SKILL.md{dirty && ' · edited'}</small>
             <span className="grow" />
             <button className="tb" onClick={() => del(sel.accountId, sel.name)}>Delete</button>
-            <button className="tb" disabled={!dirty} onClick={save}>Save <kbd>⌘S</kbd></button>
+            <button className="tb" disabled={!dirty} onClick={save}>Save <kbd>{kbd('⌘S')}</kbd></button>
           </div>
           <textarea value={text} spellCheck={false} aria-label="SKILL.md" onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (e.metaKey && e.key.toLowerCase() === 's') { e.preventDefault(); save() } }} />
+            onKeyDown={(e) => { if (mod(e) && e.key.toLowerCase() === 's') { e.preventDefault(); save() } }} />
         </div>
       ) : <div className="welcome"><p>Pick a skill to edit it.</p></div>}
     </div>

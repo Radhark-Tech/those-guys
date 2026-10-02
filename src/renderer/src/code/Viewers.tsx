@@ -56,7 +56,7 @@ const resolve = (from: string, href: string) => {
   }
   return out.join('/')
 }
-const external = (href: string) => /^[a-z][a-z0-9+.-]*:/i.test(href)
+const external = (href: string) => /^[a-z][a-z0-9+.-]+:/i.test(href) // not C: (a Windows drive)
 
 /** Markdown, rendered like VS Code's preview; follows unsaved edits as you type in the source tab. */
 export function MdView({ pid, path }: { pid: string; path: string }) {

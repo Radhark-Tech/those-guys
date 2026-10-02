@@ -1,8 +1,9 @@
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { app, type WebContents } from 'electron'
 import { StreamMessageReader, StreamMessageWriter, type Message } from 'vscode-jsonrpc/node'
+import { isWin, killTree, viaShell, which, wslOf } from './platform'
 
 /**
  * Language servers run here, as real processes with real node_modules resolution (like desktop VS Code).
@@ -15,23 +16,16 @@ export interface ServerSpec {
   command: () => string[] | null
 }
 
-const which = (bin: string) => {
-  try {
-    return execFileSync('/usr/bin/which', [bin], { encoding: 'utf8' }).trim() || null
-  } catch {
-    return null
-  }
-}
-
 // TypeScript 7 is native and ships its own LSP server: `tsc --lsp --stdio`. We bundle it, so every project gets it.
+const TSC = isWin ? 'tsc.exe' : 'tsc'
 const tsExe = () => {
   // packaged, scripts/bundle-tsc.mjs put it (and the lib.*.d.ts it reads beside itself) in Resources/tsc
-  if (app.isPackaged) return join(process.resourcesPath, 'tsc', 'tsc')
+  if (app.isPackaged) return join(process.resourcesPath, 'tsc', TSC)
   try {
     // the native binary lives in a per-platform package that typescript depends on
     const fromTs = createRequire(createRequire(import.meta.url).resolve('typescript/package.json'))
     const pkg = fromTs.resolve(`@typescript/typescript-${process.platform}-${process.arch}/package.json`)
-    return pkg.replace(/package\.json$/, 'lib/tsc')
+    return pkg.replace(/package\.json$/, `lib/${TSC}`)
   } catch {
     return null
   }
@@ -62,12 +56,14 @@ export function startServer(wc: WebContents, projectId: string, root: string, se
   // A client asking again means the renderer reloaded; its new client must initialize a fresh server.
   if (running.has(key)) stopServer(key)
   const spec = SERVERS.find((s) => s.id === serverId)
-  if (!spec) return false
+  // ponytail: no language servers for a project inside WSL yet (they'd have to run in that Linux)
+  if (!spec || wslOf(root)) return false
   if (!commands.has(serverId)) commands.set(serverId, spec.command())
   const cmd = commands.get(serverId)
   if (!cmd) return false
 
-  const proc = spawn(cmd[0], cmd.slice(1), { cwd: root, env: process.env, stdio: ['pipe', 'pipe', 'pipe'] })
+  const shell = viaShell(cmd[0])
+  const proc = spawn(shell ? `"${cmd[0]}"` : cmd[0], cmd.slice(1), { cwd: root, env: process.env, stdio: ['pipe', 'pipe', 'pipe'], shell, windowsHide: true })
   const reader = new StreamMessageReader(proc.stdout!)
   const writer = new StreamMessageWriter(proc.stdin!)
   reader.listen((msg: Message) => {
@@ -96,7 +92,8 @@ export function sendToServer(key: string, msg: Message) {
 }
 
 export function stopServer(key: string) {
-  running.get(key)?.proc.kill()
+  const r = running.get(key)
+  if (r) killTree(r.proc)
   running.delete(key)
 }
 

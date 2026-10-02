@@ -1,13 +1,14 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useApp, get, drafts, acct, acctColor, acctIcon, acctLogo, acctName, modelLabel, rememberModel } from '../state/store'
 import { addPane, enqueue, openInCode, send, setChatModel, steer, unqueue } from '../state/actions'
-import { call } from '../api'
-import { popAt, menuAt } from '../ui'
+import { call, isWin, slash, kbd, OS } from '../api'
+import { popAt, menuAt, openMenu } from '../ui'
 import { ModelPicker } from './ModelPicker'
 import { AgentPet } from './AgentMark'
 import { EDITS, toolDigest } from './digest'
 import type { LogEntry, ModelChoice, PlanReply, Question, SlashCommand } from '../../../shared/types'
 import type { PastPrompt } from '../../../main/history'
+import { envCmd, shq } from '../../../shared/os'
 
 /** How long the running prompt has been going, in minutes; ticks while shown. */
 function Elapsed({ since }: { since?: number }) {
@@ -59,29 +60,54 @@ function ModeSwitch({ stage, onPick }: { stage: Stage; onPick: (s: Stage) => voi
 // Chat links act like a terminal's: plain clicks select text, ⌘-click opens in the browser (via main's
 // window-open handler). Holding ⌘ turns on the pointer cursor over them.
 const cmdHeld = (on: boolean) => document.documentElement.classList.toggle('cmd-held', on)
-addEventListener('keydown', (e) => cmdHeld(e.metaKey))
-addEventListener('keyup', (e) => cmdHeld(e.metaKey))
+addEventListener('keydown', (e) => cmdHeld(isWin ? e.ctrlKey : e.metaKey))
+addEventListener('keyup', (e) => cmdHeld(isWin ? e.ctrlKey : e.metaKey))
 addEventListener('blur', () => cmdHeld(false))
+/** A file link's path, resolved against its chat's project, and line. */
+function fileLink(a: HTMLAnchorElement) {
+  const f = a.dataset.file && /^(.*?)(?::(\d+)(?::\d+)?|#L(\d+)\S*)?$/.exec(a.dataset.file)
+  const pid = (a.closest('[data-pid]') as HTMLElement | null)?.dataset.pid
+  if (!f || !pid) return null
+  const root = get().projects.find((p) => p.id === pid)?.path ?? ''
+  // an agent in WSL writes its Linux paths (/home/me/x): on Windows they're under the distro's //wsl.localhost/<name>
+  const wsl = /^\/\/wsl(?:\.localhost|\$)\/[^/]+/i.exec(root)?.[0]
+  const path = slash(f[1])
+  const full = wsl && /^\/[^/]/.test(path) ? wsl + path : /^([a-z]:)?\//i.test(path) ? path : `${root}/${path.replace(/^\.\//, '')}`
+  return { pid, path: full, line: Number(f[2] ?? f[3]) || undefined }
+}
+const HTML = /\.html?$/i
 addEventListener('click', (e) => {
   const a = (e.target as Element).closest?.('.tui a') as HTMLAnchorElement | null
   if (!a) return
   e.preventDefault()
-  // file paths open in Code on a plain click (in-app, nothing to misfire), resolved against the chat's project
-  const f = a.dataset.file && /^(.*?)(?::(\d+)(?::\d+)?|#L(\d+)\S*)?$/.exec(a.dataset.file)
-  const pid = (a.closest('[data-pid]') as HTMLElement | null)?.dataset.pid
-  if (f && pid) openInCode(pid, f[1].startsWith('/') ? f[1] : `${get().projects.find((p) => p.id === pid)?.path}/${f[1].replace(/^\.\//, '')}`, Number(f[2] ?? f[3]) || undefined)
-  else if (e.metaKey && !a.dataset.file) window.open(a.href)
+  // file paths open on a plain click (in-app, nothing to misfire): HTML in the browser, the rest in Code
+  const f = fileLink(a)
+  if (f) void (HTML.test(f.path) ? call('fs:browse', f.pid, f.path) : openInCode(f.pid, f.path, f.line))
+  else if ((isWin ? e.ctrlKey : e.metaKey) && !a.dataset.file) window.open(a.href)
+}, true)
+// capture, so it wins over the pane's own menu
+addEventListener('contextmenu', (e) => {
+  const a = (e.target as Element).closest?.('.tui a[data-file]') as HTMLAnchorElement | null
+  const f = a && fileLink(a)
+  if (!f || !HTML.test(f.path)) return
+  e.preventDefault()
+  e.stopPropagation()
+  openMenu(e.clientX, e.clientY, [
+    { label: 'Open in Browser', onClick: () => call('fs:browse', f.pid, f.path) },
+    { label: 'Open in Code', onClick: () => openInCode(f.pid, f.path, f.line) },
+  ])
 }, true)
 
 /** Bare http(s) URLs become links (trailing punctuation stays text); main opens them in the browser. */
 const URL_RE = /(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]])/g
 const links = (text: string, key = ''): ReactNode[] =>
-  text.split(URL_RE).map((p, i) => (i % 2 ? <a key={key + i} href={p} title="⌘-click to open">{p}</a> : p))
+  text.split(URL_RE).map((p, i) => (i % 2 ? <a key={key + i} href={p} title={kbd('⌘-click to open')}>{p}</a> : p))
 
 /** Paths with a known source/text extension (optionally :line[:col]) become links to the file in Code. */
 const FILE_RE = /(?<![\w/.@-])((?:\.{0,2}\/)?(?:[\w@.-]+\/)*[\w@-][\w@.-]*\.(?:tsx?|jsx?|mjs|cjs|json|jsonl|mdx?|css|scss|html?|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|ya?ml|toml|sql|txt|csv|env|xml|svg|lock)(?::\d+(?::\d+)?)?)(?![\w/])/g
+const fileTitle = (p: string) => (HTML.test(p) ? 'Open in browser\nRight-click to open in Code' : 'Open in Code')
 const files = (text: string, key = ''): ReactNode[] =>
-  text.split(FILE_RE).map((p, i) => (i % 2 ? <a key={key + i} data-file={p} title="Open in Code">{p}</a> : p))
+  text.split(FILE_RE).map((p, i) => (i % 2 ? <a key={key + i} data-file={p} title={fileTitle(p)}>{p}</a> : p))
 /** URLs, then file paths in what's left. */
 const rich = (text: string, key = ''): ReactNode[] => links(text, key).flatMap((n, i) => (typeof n === 'string' ? files(n, `${key}${i}f`) : n))
 
@@ -92,7 +118,7 @@ const inline = (text: string): ReactNode[] =>
     if (p.startsWith('**') && p.endsWith('**')) return <b key={i}>{rich(p.slice(2, -2), `${i}-`)}</b>
     const m = /^\[([^\]]+)\]\(([^\s)]+)\)$/.exec(p)
     // Codex cites files as [name](/abs/path:12)
-    if (m) return /^https?:/.test(m[2]) ? <a key={i} href={m[2]} title={`${m[2]}\n⌘-click to open`}>{m[1]}</a> : <a key={i} data-file={m[2]} title={`${m[2]}\nOpen in Code`}>{m[1]}</a>
+    if (m) return /^https?:/.test(m[2]) ? <a key={i} href={m[2]} title={`${m[2]}\n${kbd('⌘-click to open')}`}>{m[1]}</a> : <a key={i} data-file={m[2]} title={`${m[2]}\n${fileTitle(m[2])}`}>{m[1]}</a>
     return rich(p, `${i}-`)
   })
 
@@ -229,10 +255,9 @@ const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model 
   )
 })
 
-const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 const terminalCmd = (accountId: string, text: string) => {
   const dir = acct(accountId)?.account.configDir
-  return `${dir ? `CLAUDE_CONFIG_DIR=${shq(dir)} ` : ''}claude ${shq(text.trim())}`
+  return envCmd(dir ? { CLAUDE_CONFIG_DIR: dir } : {}, `claude ${shq(text.trim(), isWin)}`, isWin)
 }
 
 type ToolCall = { name: string; summary: string; r?: Extract<LogEntry, { t: 'tool_result' }> }
@@ -398,7 +423,7 @@ export function Thumbs({ names, onRemove }: { names: string[]; onRemove?: (name:
     <div className="thumbs">
       {names.map((n) => (
         <span key={n}>
-          <img src={`tg-asset://img/${n}`} alt="Pasted image" title="Open in Preview" onClick={() => call('chats:openImage', n)} />
+          <img src={`tg-asset://img/${n}`} alt="Pasted image" title={`Open in ${OS.viewer}`} onClick={() => call('chats:openImage', n)} />
           {onRemove && <button onClick={() => onRemove(n)} aria-label="Remove image">×</button>}
         </span>
       ))}
@@ -593,8 +618,11 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
           <ModeSwitch stage={stage} onPick={setStage} />
           <span className="grow" />
           {busy
-            ? <button className={`sendb stop${stopping ? ' stopping' : ''}`} onClick={stop} disabled={stopping} aria-label={stopping ? 'Stopping' : 'Stop'} title={stopping ? 'Stopping…' : 'Stop (esc or ⌃C)'} />
-            : <button className="sendb" onClick={() => submit()} aria-label="Send">↑</button>}
+            ? <button className={`interrupt${stopping ? ' stopping' : ''}`} onClick={stop} disabled={stopping} title="Stop (esc or ⌃C)">
+                <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" /></svg>
+                {stopping ? 'interrupting…' : <span><b>esc</b> to interrupt</span>}
+              </button>
+            : <button className="sendb" onClick={() => submit()} aria-label="Send"><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>}
         </div>
       </div>
     </>

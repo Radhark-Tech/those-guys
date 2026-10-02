@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useApp, toast } from '../state/store'
-import { call } from '../api'
+import { call, mod, kbd, OS } from '../api'
 import { openMenu } from '../ui'
 import { EditorHost } from './EditorHost'
 import { getTerm } from '../panes/terms'
@@ -42,7 +42,7 @@ function BottomShell({ pid }: { pid: string }) {
   return <div className="termhost" ref={host} />
 }
 
-const SIDES = { files: 'Explorer ⌘⇧E', search: 'Search ⌘⇧F', git: 'Source Control ⌘⇧G' }
+const SIDES = { files: kbd('Explorer ⌘⇧E'), search: kbd('Search ⌘⇧F'), git: kbd('Source Control ⌘⇧G') }
 // Lucide-style strokes, like the rail's
 const ICONS = {
   files: <><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z" /><path d="M14 2v5h6" /></>,
@@ -81,7 +81,7 @@ function Tabs({ pid }: { pid: string }) {
       { sep: true },
       ...(pid === FILES ? [] : [{ label: t.kind === 'file' ? 'Open changes' : 'Open file', onClick: () => openFile(pid, t.path, { kind: t.kind === 'file' ? 'diff' : 'file' }) }]),
       { label: 'Copy path', onClick: () => navigator.clipboard.writeText(t.path).then(() => toast('Copied path')) },
-      { label: 'Reveal in Finder', onClick: () => call('fs:reveal', pid, t.path) },
+      { label: `Reveal in ${OS.files}`, onClick: () => call('fs:reveal', pid, t.path) },
     ])
   }
   return (
@@ -133,7 +133,7 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
   // shortcuts (capture, so the editor doesn't swallow them first)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!e.metaKey || useApp.getState().view !== (loose ? 'files' : 'code')) return
+      if (!mod(e) || useApp.getState().view !== (loose ? 'files' : 'code')) return
       const k = e.key.toLowerCase()
       const cur = pc(pid)
       const act = cur.tabs.find((t) => t.key === cur.active)
@@ -173,10 +173,10 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
             <Icon d={ICONS[v]} />{v === 'git' && gitCount > 0 && <span className="badge">{gitCount}</span>}
           </button>
         ))}
-        {!loose && <button className="pa" title="Go to file ⌘P" onClick={() => toggleQuickOpen(true)}><Icon d={ICONS.goto} /></button>}
+        {!loose && <button className="pa" title={kbd('Go to file ⌘P')} onClick={() => toggleQuickOpen(true)}><Icon d={ICONS.goto} /></button>}
         <span className="grow" />
         <button className="pa" title="Your VS Code look: fonts, theme, icons" onClick={() => openLookPrompt(true)}><Icon d={ICONS.look} /></button>
-        <button className="pa" aria-pressed={c.termOpen} title="Terminal ⌘J" onClick={() => upd(pid, (p) => ({ ...p, termOpen: !p.termOpen }))}><Icon d={ICONS.term} /></button>
+        <button className="pa" aria-pressed={c.termOpen} title={kbd('Terminal ⌘J')} onClick={() => upd(pid, (p) => ({ ...p, termOpen: !p.termOpen }))}><Icon d={ICONS.term} /></button>
       </div>
       {c.side && (
         <>
@@ -191,7 +191,7 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
           {tab?.kind === 'diff' && <span className="dnote">changes since HEAD · left is committed, right is your file</span>}
           {tab?.kind === 'commit' && <span className="dnote">commit {tab.ref!.slice(0, 7)} · left is before it, right is after</span>}
           {tab && isMd(tab.path) && (tab.kind === 'md' || tab.kind === 'file') && (
-            <button className="dnote mdtoggle" title="⌘⇧V" onClick={() => openFile(pid, tab.path, { kind: tab.kind === 'md' ? 'file' : 'md' })}>{tab.kind === 'md' ? 'Edit source' : 'Open preview'}</button>
+            <button className="dnote mdtoggle" title={kbd('⌘⇧V')} onClick={() => openFile(pid, tab.path, { kind: tab.kind === 'md' ? 'file' : 'md' })}>{tab.kind === 'md' ? 'Edit source' : 'Open preview'}</button>
           )}
           {tab && stale[tab.path] && (
             <span className="stale">
@@ -207,7 +207,7 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
           {tab?.kind === 'file' && <span>{status.lang}</span>}
           {tab?.kind === 'file' && <span>Spaces: 2</span>}
           <span className="grow" />
-          <span title="F12 go to definition · ⇧F12 references · F2 rename · ⌘. quick fix · F1 commands">F12 definition · F2 rename · F1 commands</span>
+          <span title={kbd('F12 go to definition · ⇧F12 references · F2 rename · ⌘. quick fix · F1 commands')}>F12 definition · F2 rename · F1 commands</span>
           {unsaved > 0 && <span className="dy">● {unsaved} unsaved</span>}
         </div>
         {c.termOpen && (

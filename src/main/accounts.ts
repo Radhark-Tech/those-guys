@@ -5,8 +5,12 @@ import { randomUUID } from 'node:crypto'
 import type { Account, Provider } from '../shared/types'
 import { load, save, dataDir } from './store'
 import { defaultModelOf, modelsFor, setLiveModels } from './agents/models'
-import { claudeModels } from './agents/claude'
+import { claudeBin, claudeModels } from './agents/claude'
 import { log } from './log'
+import { isWin, pathFor, wslOf } from './platform'
+import { envCmd, shq } from '../shared/os'
+import { getPrefs } from './look'
+import { unc } from './wsl'
 
 let accounts: Account[] | null = null
 
@@ -23,18 +27,56 @@ export function listAccounts(): Account[] {
   return accounts
 }
 
-export const getAccount = (id: string) => listAccounts().find((a) => a.id === id)
+/** The CLI's own login for these providers, added when missing (agents found in WSL, a login made since first run). */
+export function addDefaults(providers: Provider[]) {
+  const missing = providers.filter((p) => !listAccounts().some((a) => a.id === `${p}-default`))
+  if (!missing.length) return
+  accounts = [...listAccounts(), ...missing.map((p): Account => ({ id: `${p}-default`, provider: p, label: 'default' }))]
+  save('accounts.json', accounts)
+}
 
-/** A new account gets its own config folder; the user logs in once from a shell pane. */
-export function addAccount(provider: Provider, label: string): { account: Account; loginCmd: string } {
+export const getAccount = (id: string) => listAccounts().find((a) => a.id === id)
+/** An account id from another computer (sync), as this one's: the same id, else the first account of its provider. */
+export const localAccountId = (id: string) => (getAccount(id) ?? listAccounts().find((a) => id.startsWith(`${a.provider}-`)))?.id ?? id
+
+/**
+ * Installs an agent's CLI and logs in, typed into a shell pane in `cwd`: inside WSL when that's where the user's
+ * projects live. Windows logs in with the app's own claude: the one just installed isn't on that shell's PATH yet.
+ */
+export function installCmd(provider: Provider, cwd: string): string {
+  const unix = provider === 'claude' ? 'curl -fsSL https://claude.ai/install.sh | bash && ~/.local/bin/claude /login' : 'npm i -g @openai/codex && codex login'
+  const w = getPrefs().wsl
+  if (wslOf(cwd)) return unix // the pane is already a shell in that Linux
+  if (isWin && w) return `wsl.exe -d ${w.distro} --exec bash -lc ${shq(unix, true)}`
+  if (isWin) return provider === 'claude' ? `irm https://claude.ai/install.ps1 | iex; & ${shq(claudeBin ?? 'claude', true)} /login` : 'npm i -g @openai/codex; codex login'
+  return unix
+}
+
+/** Once the login a pane is running creates the CLI's home, its default account appears (checked for 15 minutes). */
+export function watchLogin(provider: Provider, onAdded: () => void) {
+  const w = getPrefs().wsl
+  const dir = isWin && w ? unc(w.distro, `${w.home}/.${provider}`) : join(homedir(), `.${provider}`)
+  const started = Date.now()
+  const t = setInterval(() => {
+    if (Date.now() - started > 15 * 60_000) return clearInterval(t)
+    if (!existsSync(dir)) return
+    clearInterval(t)
+    addDefaults([provider])
+    onAdded()
+  }, 3000)
+}
+
+/** A new account gets its own config folder; the user logs in once from a shell pane in `cwd` (a WSL project's is bash, its paths Linux ones). */
+export function addAccount(provider: Provider, label: string, cwd?: string): { account: Account; loginCmd: string } {
   const id = `${provider}-${randomUUID().slice(0, 8)}`
   const configDir = join(dataDir(), 'accounts', id)
   mkdirSync(configDir, { recursive: true })
   const account: Account = { id, provider, label: label.trim() || 'new', configDir }
   accounts = [...listAccounts(), account]
   save('accounts.json', accounts)
-  const q = JSON.stringify(configDir)
-  const loginCmd = provider === 'claude' ? `CLAUDE_CONFIG_DIR=${q} claude /login` : `CODEX_HOME=${q} codex login`
+  const dir = cwd ? pathFor(cwd, configDir) : configDir
+  const ps = isWin && !wslOf(cwd)
+  const loginCmd = provider === 'claude' ? envCmd({ CLAUDE_CONFIG_DIR: dir }, 'claude /login', ps) : envCmd({ CODEX_HOME: dir }, 'codex login', ps)
   return { account, loginCmd }
 }
 

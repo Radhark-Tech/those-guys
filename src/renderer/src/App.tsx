@@ -1,4 +1,5 @@
 import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react'
+import { mod } from './api'
 import { useApp, set, get, curSession } from './state/store'
 import { addPane, addProject, closePane, newSession, openProject, toggleZoom } from './state/actions'
 import { ProjectTabs, Rail, SessionList, Toolbar, StatusBar, addPaneMenu, openEnv, toggleDark } from './chrome/Chrome'
@@ -8,7 +9,7 @@ import { LookPrompt } from './chrome/LookPrompt'
 import { Loader } from './panes/AgentMark'
 import { SkillsView } from './chrome/Skills'
 import { ArtifactsView } from './chrome/Artifacts'
-import { Onboarding, Profile, loadProfile } from './chrome/Onboarding'
+import { Onboarding, Profile, loadProfile, WslPrompt, InstallPrompt, WhatsNew } from './chrome/Onboarding'
 import { WorkflowsView } from './workflows/Workflows'
 import { MeetingsView } from './meetings/Meetings'
 import { FILES } from '../../shared/types'
@@ -53,7 +54,7 @@ function Welcome() {
 function useShortcuts() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!e.metaKey) return
+      if (!mod(e)) return
       if (e.altKey && e.code === 'KeyT') { e.preventDefault(); toggleDark(); return } // e.code: ⌥ turns e.key into †
       const k = e.key.toLowerCase()
       const views = { '1': 'sessions', '2': 'code', '3': 'skills', '4': 'artifacts', '5': 'workflows', '6': 'meetings' } as const
@@ -136,6 +137,9 @@ export function App() {
       <StatusBar />
       <Overlays />
       <LookPrompt />
+      <WslPrompt />
+      <InstallPrompt />
+      <WhatsNew />
       <Profile />
       <Onboarding />
     </div>

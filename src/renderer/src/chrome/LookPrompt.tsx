@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { OS } from '../api'
 import { create } from 'zustand'
 import { useLook, loadLook, type Detected } from '../look'
 import { toast } from '../state/store'
@@ -9,7 +10,7 @@ const useLookPrompt = create<{ open: boolean; found: Detected[] }>(() => ({ open
 export async function openLookPrompt(force = false) {
   const found: Detected[] = await window.tg.call('look:detect')
   if (!found.length) {
-    if (force) toast('No VS Code, Cursor, VSCodium or Windsurf settings found on this Mac.')
+    if (force) toast(`No VS Code, Cursor, VSCodium or Windsurf settings found on ${OS.machine}.`)
     return
   }
   useLookPrompt.setState({ open: true, found })
@@ -66,7 +67,7 @@ export function LookPrompt() {
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="dlg lookdlg" role="dialog" aria-label="Import your editor look">
         <h3>Bring your {found.length === 1 ? found[0].name : 'editor'} look?</h3>
-        <p>Your fonts, color theme and file icons, so the editor and terminals feel like the ones you already use. It's copied from this Mac; nothing is sent anywhere and your editor isn't changed.</p>
+        <p>Your fonts, color theme and file icons, so the editor and terminals feel like the ones you already use. It's copied from {OS.machine}; nothing is sent anywhere and your editor isn't changed.</p>
         <div className="lookopts" role="radiogroup">
           {found.map((d) => (
             <label key={d.product} className={`lookopt${pick === d.product ? ' on' : ''}`}>

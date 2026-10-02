@@ -1,6 +1,6 @@
 import { app, Notification, shell } from 'electron'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { MEETING_LANGS, transcriptLine, type Meeting, type MeetingLang, type MeetingState, type MicList, type ModelChoice } from '../shared/types'
@@ -10,6 +10,7 @@ import { postCard, renderCard } from './slack'
 import { fireMeeting, home, slug } from './workflows'
 import { getPrefs } from './look'
 import { log } from './log'
+import { replaceFile } from './store'
 
 /** ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/: meeting.json, transcript.md, summary.md. */
 export const meetingsDir = () => join(home(), 'meetings')
@@ -21,7 +22,7 @@ const readMeta = (id: string): Meeting => JSON.parse(readFileSync(join(dirOf(id)
 function writeMeta(m: Meeting) {
   const f = join(dirOf(m.id), 'meeting.json')
   writeFileSync(f + '.tmp', JSON.stringify(m, null, 2))
-  renameSync(f + '.tmp', f)
+  replaceFile(f + '.tmp', f)
 }
 const update = (id: string, patch: Partial<Meeting>) => writeMeta({ ...readMeta(id), ...patch })
 const read = (id: string, file: string) => {

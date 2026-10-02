@@ -1,10 +1,11 @@
 import { open, readFile, readdir, stat } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { join, basename } from 'node:path'
+import { join, basename, relative, isAbsolute } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import type { Account, LogEntry, Provider } from '../shared/types'
 import { listAccounts } from './accounts'
 import { titleOf } from './chats'
+import { samePath, slash, wslOf } from './platform'
 
 /**
  * Past sessions from the CLIs themselves (~/.claude/projects, ~/.codex/sessions), offered once
@@ -140,7 +141,9 @@ async function files(a: Account, only?: string): Promise<string[]> {
     const root = join(home(a), 'projects')
     if (!existsSync(root)) return []
     const dirs = await readdir(root, { withFileTypes: true })
-    const all = await Promise.all(dirs.filter((d) => d.isDirectory() && (!only || d.name === claudeDir(only))).map(async (d) => (await readdir(join(root, d.name))).filter((f) => f.endsWith('.jsonl')).map((f) => join(root, d.name, f))))
+    // a WSL home's Claude Code named the folder after its Linux path
+    const want = only && claudeDir(a.wsl ? (wslOf(only)?.linux ?? only) : only)
+    const all = await Promise.all(dirs.filter((d) => d.isDirectory() && (!want || d.name === want)).map(async (d) => (await readdir(join(root, d.name))).filter((f) => f.endsWith('.jsonl')).map((f) => join(root, d.name, f))))
     return all.flat()
   }
   const root = join(home(a), 'sessions')
@@ -166,32 +169,37 @@ const skipped = new Map<string, number>()
 // Sessions left behind by the app's old follow-up-suggestion runs; they aren't the user's.
 // ponytail: that feature is gone, drop this once those sessions age out of the 30-day window.
 const ours = (title: string) => title.startsWith('You just had this exchange with the user')
-const scratch = (p: string) => [tmpdir(), '/tmp', '/private/tmp', '/private/var/folders'].some((t) => p === t || p.startsWith(t.replace(/\/$/, '') + '/'))
+const within = (dir: string, p: string) => {
+  const r = relative(dir, p)
+  return !r.startsWith('..') && !isAbsolute(r)
+}
+const scratch = (p: string) => [tmpdir(), '/tmp', '/private/tmp', '/private/var/folders'].some((t) => within(t, p))
 
 /**
  * Projects with CLI sessions from the last 30 days. `seen` holds session ids the app already has
  * (its own runs, or earlier imports), so those are left out. `only` limits it to one project folder.
  */
-export async function scan(seen: Set<string>, knownPaths: Set<string>, userData: string, only?: string): Promise<FoundProject[]> {
+export async function scan(seen: Set<string>, knownPaths: Set<string>, userData: string, only?: string, more: Account[] = []): Promise<FoundProject[]> {
   const since = Date.now() - DAYS * 864e5
   const byPath = new Map<string, Found[]>()
-  for (const a of listAccounts()) {
+  for (const a of [...listAccounts(), ...more]) {
     const names = a.provider === 'codex' ? await codexNames(a) : new Map<string, string>()
     for (const file of await files(a, only)) {
       const mtime = (await stat(file).catch(() => null))?.mtimeMs ?? 0
       if (mtime < since || skipped.get(file) === mtime) continue
       const p = (a.provider === 'claude' ? parseClaude : parseCodex)(await head(file).catch(() => []), a.id)
-      if (!p || seen.has(p.sessionId) || ours(p.title) || scratch(p.cwd) || p.cwd.startsWith(userData) || !existsSync(p.cwd)) {
+      if (p) p.cwd = a.wsl && p.cwd.startsWith('/') ? `//wsl.localhost/${a.wsl}${p.cwd}` : slash(p.cwd) // a WSL session's folder, as Windows reaches it
+      if (!p || seen.has(p.sessionId) || ours(p.title) || scratch(p.cwd) || within(userData, p.cwd) || !existsSync(p.cwd)) {
         skipped.set(file, mtime)
         continue
       }
-      if (only && p.cwd !== only) continue
+      if (only && !samePath(p.cwd, only)) continue
       const title = names.has(p.sessionId) ? titleOf(names.get(p.sessionId)!) : p.title
       byPath.set(p.cwd, [...(byPath.get(p.cwd) ?? []), { provider: a.provider, accountId: a.id, sessionId: p.sessionId, title, model: p.model, updatedAt: mtime, file }])
     }
   }
   return [...byPath]
-    .map(([path, s]) => ({ path, name: basename(path), known: knownPaths.has(path), sessions: s.sort((x, y) => y.updatedAt - x.updatedAt).slice(0, PER_PROJECT) }))
+    .map(([path, s]) => ({ path, name: basename(path), known: [...knownPaths].some((k) => samePath(k, path)), sessions: s.sort((x, y) => y.updatedAt - x.updatedAt).slice(0, PER_PROJECT) }))
     .sort((x, y) => y.sessions[0].updatedAt - x.sessions[0].updatedAt)
 }
 

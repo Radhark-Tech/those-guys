@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { BrowserWindow, Notification, shell, type WebContents } from 'electron'
 import { SOUNDS, isStage, type Sound } from '../shared/types'
 import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, RateLimit, WorkflowRun } from '../shared/types'
-import { load, save, appendLine, readLines, dataDir } from './store'
+import { load, save, appendLine, readLines, dataDir, replaceFile } from './store'
 import { log } from './log'
 import { getAccount, listAccounts } from './accounts'
 import { buildPack, toTurns } from './agents/handoff'
@@ -15,6 +15,7 @@ import { join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { getPrefs } from './look'
 import { commandsFor, expandCodexPrompt } from './agents/commands'
+import { pathFor, wslOf } from './platform'
 
 let metas: Record<string, ChatMeta> | null = null
 
@@ -76,6 +77,7 @@ function append(id: string, entry: LogEntry) {
   appendLine(`chats/${id}.jsonl`, entry)
   send('chat:entry', { chatId: id, entry })
   if (entry.t === 'user' && !isCmd(entry.text)) retitleSoon(id)
+  if (entry.t === 'turn_end') turnEnded()
   const needs = entry.t === 'permission' || entry.t === 'question' || entry.t === 'plan'
   if (needs) notifyNeeded(id, entry)
   if (needs && getPrefs().soundDecision) chime(getPrefs().sound)
@@ -143,8 +145,8 @@ export function outPath(projectId: string, name: string): string | null {
 
 const REVIEW = 'Review mode: review the code for this request (bugs, risks, simplifications) and report findings with file:line. Do not edit any files.'
 
-/** macOS's own alert sounds; no audio files to ship. */
-export const chime = (sound?: string) => execFile('afplay', [`/System/Library/Sounds/${SOUNDS[sound as Sound] ?? 'Ping'}.aiff`], () => {})
+/** macOS's own alert sounds; no audio files to ship. ponytail: silent on Windows, where the notification itself chimes */
+export const chime = (sound?: string) => process.platform === 'darwin' && execFile('afplay', [`/System/Library/Sounds/${SOUNDS[sound as Sound] ?? 'Ping'}.aiff`], () => {})
 
 // Held until clicked or closed: a notification that gets garbage-collected loses its click handler.
 const shown = new Set<Notification>()
@@ -164,7 +166,7 @@ function notifyNeeded(id: string, e: Extract<LogEntry, { t: 'permission' | 'ques
   n.show()
 }
 
-const update = (id: string, patch: Partial<ChatMeta>) => {
+export const update = (id: string, patch: Partial<ChatMeta>) => {
   all()[id] = { ...all()[id], ...patch }
   persist()
   send('chat:meta', all()[id])
@@ -184,6 +186,28 @@ export function importChat(projectId: string, title: string, model: ModelChoice,
   persist()
   entries.forEach((e) => appendLine(`chats/${meta.id}.jsonl`, e))
   return meta
+}
+
+/* ---------- sync (sync.ts): a chat travels as its log plus the meta that isn't tied to this computer ---------- */
+
+let turnEnded = () => {}
+export const onTurnEnd = (f: () => void) => (turnEnded = f)
+export const allChats = () => Object.values(all())
+export const isBusy = (id: string) => running.get(id)?.busy ?? false
+export const chatLogFile = (id: string) => join(dataDir(), 'chats', `${id}.jsonl`)
+/** A chat from another computer, or this one's copy replaced by a longer one from there; an open pane reloads it. */
+export function putSynced(meta: ChatMeta, log: string) {
+  mkdirSync(join(dataDir(), 'chats'), { recursive: true })
+  writeFileSync(chatLogFile(meta.id) + '.tmp', log)
+  replaceFile(chatLogFile(meta.id) + '.tmp', chatLogFile(meta.id))
+  logs.delete(meta.id)
+  // an idle connection (kept for background shells) never saw the new turns: the next message starts a fresh one, which gets them
+  const r = running.get(meta.id)
+  if (r) r.next = async () => (r.ctrl.abort(), false)
+  const had = !!all()[meta.id]
+  all()[meta.id] = meta
+  persist()
+  if (had) send('chat:reload', { chatId: meta.id })
 }
 
 /** Every provider session id some chat already owns. */
@@ -464,8 +488,9 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     prompt,
     instructions: [
       // a chat outside any project (global workflow runs, meeting chats) has no Artifacts folder
-      meta.projectId ? `Save files you download or produce for the user (images, docs, exports) in ${outDir(meta.projectId)} — they show in the app's Artifacts view.` : '',
-      MEETINGS_NOTE,
+      meta.projectId ? `Save files you download or produce for the user (images, docs, exports) in ${pathFor(cwd, outDir(meta.projectId))} — they show in the app's Artifacts view.` : '',
+      // an agent inside WSL has its own ~: the meetings are on the Windows side
+      wslOf(cwd) ? MEETINGS_NOTE.replace('~/those-guys/meetings', pathFor(cwd, join(homedir(), 'those-guys', 'meetings'))) : MEETINGS_NOTE,
       meta.meetingId ? `This chat is about the meeting recorded in ${cwd}. Its transcript.md is appended live while the meeting is recorded: re-read it before every answer. summary.md is its summary once written.` : '',
     ].filter(Boolean).join('\n'),
     images: images.map((n) => imagePath(n)!),

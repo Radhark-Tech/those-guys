@@ -1,6 +1,8 @@
 import * as pty from 'node-pty'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { homedir } from 'node:os'
+import { isWin, which, wslOf } from './platform'
 import type { WebContents } from 'electron'
 
 interface Shell {
@@ -12,18 +14,25 @@ interface Shell {
 
 const shells = new Map<string, Shell>()
 const MAX_BUF = 200_000
+/** PowerShell 7 when installed, else the one Windows ships. */
+let pwsh: string | undefined
+const winShell = () => (pwsh ??= which('pwsh.exe') ? 'pwsh.exe' : 'powershell.exe')
 
 export function createShell(wc: WebContents, owner: string, cwd: string, cmd?: string): string {
   // Unique across restarts: saved panes keep their old id, which must never match a new shell.
   const id = `pty-${randomUUID()}`
-  const shell = process.env.SHELL || '/bin/zsh'
+  const w = wslOf(cwd)
+  const shell = w ? 'wsl.exe' : isWin ? winShell() : process.env.SHELL || '/bin/zsh'
   // A command pane runs the command inside a login shell, and stays a shell after it exits.
-  const args = cmd ? ['-l', '-c', `${cmd}; exec ${shell} -l`] : ['-l']
+  // A folder inside WSL gets that Linux's own login shell (wsl.exe starts it when there's no command).
+  const args = w
+    ? ['-d', w.distro, '--cd', w.linux, ...(cmd ? ['--exec', 'bash', '-lc', `${cmd}; exec "\${SHELL:-bash}" -l`] : [])]
+    : isWin ? ['-NoLogo', ...(cmd ? ['-NoExit', '-Command', cmd] : [])] : cmd ? ['-l', '-c', `${cmd}; exec ${shell} -l`] : ['-l']
   const proc = pty.spawn(shell, args, {
     name: 'xterm-256color',
     cols: 100,
     rows: 30,
-    cwd,
+    cwd: w ? homedir() : cwd,
     env: { ...process.env, TERM_PROGRAM: 'those-guys', COLORTERM: 'truecolor' } as Record<string, string>,
   })
   const s: Shell = { proc, owner, cmd, buf: '' }
@@ -62,7 +71,8 @@ export function killShell(id: string): void {
 const SHELL = /(^|\/)-?(zsh|bash|fish|sh)$/
 /** Shells with something running, not just a prompt: a command pane still in its `sh -c <cmd>` phase, or a foreground job. */
 export const busyShells = () =>
-  [...shells.values()].flatMap((s) => {
+  // ponytail: Windows' pty only reports the shell itself, so running servers aren't flagged at quit
+  isWin ? [] : [...shells.values()].flatMap((s) => {
     const fg = s.proc.process
     if (fg && !SHELL.test(fg)) return [s.cmd ?? fg] // a job typed at the prompt (job control makes it the foreground)
     if (!s.cmd) return []

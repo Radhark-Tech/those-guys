@@ -242,7 +242,7 @@ export interface Prefs {
   mcp?: boolean
   awake?: boolean // keep the Mac awake while open; unset = off
   name?: string
-  onboard?: 'name' | 'notify' | 'look' | 'import' | 'done'
+  onboard?: 'name' | 'notify' | 'look' | 'sync' | 'import' | 'done'
   theme?: 'system' | 'light' | 'dark'
   darkTheme?: DarkTheme // which palette dark uses; unset = indigo
   lightTheme?: LightTheme // which palette light uses; unset = cream
@@ -250,6 +250,11 @@ export interface Prefs {
   soundDecision?: boolean
   sound?: Sound // unset = Ping
   railIcons?: 'pixel' | 'alive' // unset = pixel
+  sync?: { backend: 'git'; url: string } // unset = off; set through sync:set, not prefs:set
+  wsl?: { distro: string; home: string } // open folders from this WSL distro, and import its history (main/wsl.ts)
+  wslAsked?: boolean // the WSL offer was answered
+  installAsked?: ('claude' | 'codex')[] // agents whose install offer (another computer has them) was answered
+  seenVersion?: string // the version whose release notes were shown; set by main/update.ts, not prefs:set
 }
 export const getPrefs = () => load<Prefs>('prefs.json', {})
 export const setPrefs = (patch: Record<string, unknown>) => save('prefs.json', { ...getPrefs(), ...patch })

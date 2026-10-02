@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useApp, set, get, acctLogo, acctName, modelLabel, defaultModel, toast } from '../state/store'
 import { openWorkflow, runWorkflow, loadChat, refreshWorkflows } from '../state/actions'
-import { popAt, confirmDlg } from '../ui'
-import { call, errText } from '../api'
+import { popAt, confirmDlg, NewButton } from '../ui'
+import { call, errText, mod, kbd } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane } from '../panes/ChatPane'
 import type { MeetingEvent, ModelChoice, PermissionMode, Workflow, WorkflowDraft, WorkflowRun } from '../../../shared/types'
@@ -67,7 +67,7 @@ export function WorkflowsView() {
       <nav className="slist" aria-label="Workflows">
         <div className="shead">
           <b>Workflows</b>
-          <button className="plus" title="New workflow" aria-label="New workflow" onClick={() => set({ wfSel: { id: 'new' } })}>+</button>
+          <NewButton title="New workflow" onClick={() => set({ wfSel: { id: 'new' } })} />
         </div>
         <div className="sscroll">
           {groups.map((g) => (
@@ -160,7 +160,7 @@ function Editor({ initial }: { initial: Workflow }) {
   }
 
   return (
-    <div className="wmain" onKeyDown={(e) => { if (e.metaKey && e.key.toLowerCase() === 's') { e.preventDefault(); if (dirty || isNew) save() } }}>
+    <div className="wmain" onKeyDown={(e) => { if (mod(e) && e.key.toLowerCase() === 's') { e.preventDefault(); if (dirty || isNew) save() } }}>
       <div className="tbar">
         <b>{isNew ? 'New workflow' : initial.name}</b>
         <small>{isNew ? 'not saved yet' : `${initial.id}.md${dirty ? ' · edited' : ''}`}</small>
@@ -173,7 +173,7 @@ function Editor({ initial }: { initial: Workflow }) {
         {!isNew && <button className="btn" onClick={run} title={f.projects.length > 1 ? 'Runs once in each project' : ''}>Run now</button>}
         {!isNew && <button className="btn" onClick={() => call('workflows:reveal', initial.id)}>Show recipe</button>}
         {!isNew && <button className="btn" onClick={del}>Delete</button>}
-        <button className="btn go" disabled={!dirty && !isNew} onClick={() => save()}>Save <kbd>⌘S</kbd></button>
+        <button className="btn go" disabled={!dirty && !isNew} onClick={() => save()}>Save <kbd>{kbd('⌘S')}</kbd></button>
       </div>
       {initial.modelGone && (
         <div className="wban warn">
@@ -288,7 +288,7 @@ function Builder({ f, isNew, onDraft }: { f: Workflow; isNew: boolean; onDraft: 
     <div className="wbuild">
       <textarea value={text} rows={2} disabled={busy} aria-label="Describe the workflow"
         placeholder={fresh ? 'Describe it: “every Friday at 5pm, draft release notes from this week’s merged PRs”' : 'Ask for a change: “also on Mondays”, “post the summary as a GitHub issue”'}
-        onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && e.metaKey) { e.preventDefault(); build() } }} />
+        onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && mod(e)) { e.preventDefault(); build() } }} />
       <div className="wbrow">
         <button className="agent" title="The agent that writes the workflow" onClick={(e) => popAt(e.currentTarget, <ModelPicker value={model} onPick={setModel} />)}>
           <span className="ag">{model && acctLogo(model.accountId)}</span>
@@ -296,7 +296,7 @@ function Builder({ f, isNew, onDraft }: { f: Workflow; isNew: boolean; onDraft: 
           <Chevron />
         </button>
         <span className="grow" />
-        <button className="btn go" title="⌘ Enter" disabled={busy || !text.trim() || !model} onClick={build}>
+        <button className="btn go" title={kbd('⌘↩')} disabled={busy || !text.trim() || !model} onClick={build}>
           {busy ? <><span className="led busy" style={{ ['--sc' as any]: 'currentColor' }} /> Writing…</> : fresh ? 'Write it' : 'Change it'}
         </button>
       </div>

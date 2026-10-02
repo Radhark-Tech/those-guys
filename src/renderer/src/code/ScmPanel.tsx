@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { call, errText } from '../api'
+import { call, errText, mod, kbd } from '../api'
 import { toast } from '../state/store'
 import { refreshGit } from '../state/actions'
 import { confirmDlg } from '../ui'
@@ -123,8 +123,8 @@ export function ScmPanel({ pid }: { pid: string }) {
         <Btn i="down" title="Pull" onClick={() => act('pull', () => call('git:pull', pid), 'Pulled')} />
         <Btn i="up" title={ch.upstream ? 'Push' : 'Publish branch'} onClick={() => act('push', () => call('git:push', pid), 'Pushed')} />
       </div>
-      <textarea className="scmsg" value={msg} rows={Math.min(8, Math.max(2, msg.split('\n').length))} placeholder={`Message (⌘Enter to commit on "${ch.branch}")`}
-        onChange={(e) => setMsg(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.metaKey && (e.preventDefault(), commit())} />
+      <textarea className="scmsg" value={msg} rows={Math.min(8, Math.max(2, msg.split('\n').length))} placeholder={`Message (${kbd('⌘Enter')} to commit on "${ch.branch}")`}
+        onChange={(e) => setMsg(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && mod(e) && (e.preventDefault(), commit())} />
       {all > 0 || !sync ? (
         <button className="scmbtn" disabled={!msg.trim() || !all || !!busy} onClick={commit} title={ch.staged.length ? 'Commit the staged changes' : 'Stage everything and commit'}>
           {busy === 'commit' ? 'Committing…' : ch.staged.length ? 'Commit' : 'Commit all'}

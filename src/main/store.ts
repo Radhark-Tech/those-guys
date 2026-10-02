@@ -17,7 +17,18 @@ export function save(name: string, data: unknown): void {
   const file = join(dataDir(), name)
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file + '.tmp', JSON.stringify(data, null, 2))
-  renameSync(file + '.tmp', file)
+  replaceFile(file + '.tmp', file)
+}
+
+/** rename(), retried briefly on Windows, where antivirus or the indexer can hold the target open for a moment. */
+export function replaceFile(from: string, to: string): void {
+  for (let i = 0; ; i++)
+    try {
+      return renameSync(from, to)
+    } catch (e: any) {
+      if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(e?.code) || i >= 5) throw e
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+    }
 }
 
 export function appendLine(name: string, obj: unknown): void {

@@ -1,10 +1,12 @@
-import { query, type SDKMessage, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk'
+import { query, type SDKMessage, type SDKUserMessage, type PermissionResult, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import type { Account, AgentEvent, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit } from '../../shared/types'
 import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { CLAUDE, contextWindowOf } from './models'
+import { inHost, pathFor, wslEnv, wslOf } from '../platform'
 
 export interface RunOptions {
   account: Account
@@ -86,8 +88,16 @@ export function inbox() {
 
 // Packaged, the SDK resolves its native binary inside app.asar, which can't be spawned (ENOTDIR); point it at the unpacked copy.
 export const claudeBin = (() => {
-  try { return createRequire(import.meta.url).resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`).replace(`app.asar/`, `app.asar.unpacked/`) } catch { return undefined }
+  const exe = process.platform === 'win32' ? 'claude.exe' : 'claude'
+  try { return createRequire(import.meta.url).resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/${exe}`).replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked') } catch { return undefined }
 })()
+
+/** A project inside WSL runs that Linux's own claude (its login, its tools) in the project's Linux folder. */
+const inWsl = (cwd: string) => (s: SpawnOptions) => {
+  const h = inHost('claude', s.args, cwd, true)
+  const names = Object.keys(s.env).filter((k) => /^(CLAUDE|ANTHROPIC)_/.test(k))
+  return spawn(h.cmd, h.args, { env: { ...s.env, WSLENV: wslEnv(s.env, names, ['CLAUDE_CONFIG_DIR']) }, stdio: ['pipe', 'pipe', 'pipe'], signal: s.signal, windowsHide: true })
+}
 
 const envOf = (a: Account) => ({ ...(process.env as Record<string, string>), ...(a.configDir ? { CLAUDE_CONFIG_DIR: a.configDir } : {}) })
 
@@ -189,7 +199,8 @@ export async function runClaude(o: RunOptions): Promise<void> {
       effort: o.effort as any,
       permissionMode: sdkMode(o.mode),
       resume: o.resume,
-      additionalDirectories: o.dirs,
+      additionalDirectories: o.dirs?.map((d) => pathFor(o.cwd, d)),
+      ...(wslOf(o.cwd) ? { spawnClaudeCodeProcess: inWsl(o.cwd) } : {}),
       abortController,
       settingSources: ['user', 'project', 'local'],
       ...(o.instructions ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: o.instructions } } : {}),

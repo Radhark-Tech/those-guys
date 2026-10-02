@@ -1,16 +1,17 @@
 import { Notification, shell } from 'electron'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { MeetingEvent, ModelChoice, PermissionMode, Workflow, WorkflowDraft } from '../shared/types'
 import { WorkflowDraftSchema, WorkflowSchema } from '../shared/ipc'
-import { getAccount } from './accounts'
+import { getAccount, localAccountId } from './accounts'
 import { resolveModel } from './agents/models'
 import { runClaude, type RunOptions } from './agents/claude'
 import { runCodex } from './agents/codex'
 import { createChat, getChat, runsOf, send, sendMessage, showApp } from './chats'
 import { getPrefs } from './look'
 import { log } from './log'
+import { replaceFile } from './store'
 
 /** ~/those-guys: recipes/ holds one <id>.md per workflow, workspaces/<id>/ is where a global one works. */
 export const home = () => join(homedir(), 'those-guys')
@@ -124,6 +125,12 @@ export function nextRun(expr: string, from = new Date()): Date | null {
 
 /* ---------- the list ---------- */
 
+// Set by index.ts. A recipe names a project by its git remote (github.com/org/repo) when it has one, so a synced
+// recipe runs in that repo on every computer; the app itself only ever sees folders.
+let remotes = { toKey: (_path: string): string | undefined => undefined, toPath: (_key: string): string | undefined => undefined }
+export const setRemotes = (r: typeof remotes) => (remotes = r)
+const isKey = (x: string) => !/^([a-z]:)?[\\/]/i.test(x)
+
 export function listWorkflows(): Workflow[] {
   let files: string[] = []
   try {
@@ -133,7 +140,8 @@ export function listWorkflows(): Workflow[] {
     const id = f.slice(0, -3)
     const runs = runsOf(id)
     try {
-      const w = parseRecipe(id, readFileSync(join(recipesDir(), f), 'utf8'))
+      const r = parseRecipe(id, readFileSync(join(recipesDir(), f), 'utf8'))
+      const w = { ...r, model: { ...r.model, accountId: localAccountId(r.model.accountId) }, projects: r.projects.map((x) => (isKey(x) && remotes.toPath(x)) || x) }
       const a = getAccount(w.model.accountId)
       const gone = a && resolveModel(a, w.model.model).gone
       return { ...w, runs, ...(gone ? { modelGone: w.model.model } : {}) }
@@ -158,8 +166,8 @@ export function saveWorkflow(input: Workflow): Workflow {
     for (let n = 2; existsSync(recipeFile(id)); n++) id = `${slug(w.name)}-${n}`
   }
   const saved: Workflow = { ...w, id, prompt: w.prompt.trim() }
-  writeFileSync(recipeFile(id) + '.tmp', serializeRecipe(saved))
-  renameSync(recipeFile(id) + '.tmp', recipeFile(id))
+  writeFileSync(recipeFile(id) + '.tmp', serializeRecipe({ ...saved, projects: saved.projects.map((x) => remotes.toKey(x) ?? x) }))
+  replaceFile(recipeFile(id) + '.tmp', recipeFile(id))
   changed()
   return saved
 }
@@ -212,8 +220,8 @@ export function runWorkflow(id: string, only?: string, extra = ''): string[] {
   for (const cwd of targets) {
     if (w.runs?.some((x) => x.cwd === cwd && (x.status === 'running' || x.status === 'needs'))) continue
     if (cwd === workspaceOf(id)) mkdirSync(cwd, { recursive: true })
-    else if (!existsSync(cwd)) {
-      notify(`${w.name} didn't run`, `${cwd} doesn't exist anymore.`, id)
+    else if (isKey(cwd) || !existsSync(cwd)) {
+      notify(`${w.name} didn't run`, isKey(cwd) ? `${cwd} isn't open on this computer.` : `${cwd} doesn't exist anymore.`, id)
       continue
     }
     const at = new Date().toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })

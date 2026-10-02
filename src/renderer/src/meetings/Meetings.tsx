@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useApp, set, acct, acctLogo, modelLabel, defaultModel, toast } from '../state/store'
 import { openMeeting, refreshMeetings, startMeeting, meetingChat, discussMeeting, loadChat } from '../state/actions'
-import { popAt, closePop, confirmDlg } from '../ui'
+import { popAt, closePop, confirmDlg, NewButton } from '../ui'
 import { useShallow } from 'zustand/react/shallow'
-import { call, errText } from '../api'
+import { call, errText, isWin } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane, md } from '../panes/ChatPane'
 import { bubbles } from './bubbles'
@@ -198,7 +198,7 @@ export function MeetingsView() {
       <nav className="slist" aria-label="Meetings">
         <div className="shead">
           <b>Meetings</b>
-          <button className="plus" title="Record a meeting" aria-label="Record a meeting" onClick={() => set({ meetSel: { id: 'new' } })}>+</button>
+          {!isWin && <NewButton title="Record a meeting" onClick={() => set({ meetSel: { id: 'new' } })} />}
         </div>
         <div className="sscroll">
           {list.map((m) => (
@@ -219,8 +219,14 @@ export function MeetingsView() {
       ) : (
         <div className="welcome">
           <div>
-            <p>Record a meeting: what this Mac plays and what you say, transcribed on this Mac.<br />Nothing joins the call, and the audio isn’t kept.</p>
-            <button className="btn go" onClick={() => (liveId ? openMeeting(liveId) : set({ meetSel: { id: 'new' } }))}>{liveId ? 'Open the recording' : 'Record a meeting'}</button>
+            {isWin ? (
+              <p>Recording meetings needs the Mac app for now.<br />Meetings recorded there show up here once Sync is on (Profile → Sync).</p>
+            ) : (
+              <>
+                <p>Record a meeting: what this Mac plays and what you say, transcribed on this Mac.<br />Nothing joins the call, and the audio isn’t kept.</p>
+                <button className="btn go" onClick={() => (liveId ? openMeeting(liveId) : set({ meetSel: { id: 'new' } }))}>{liveId ? 'Open the recording' : 'Record a meeting'}</button>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -283,7 +289,7 @@ function Start({ title: initial }: { title?: string }) {
             </select>
             <small>{picked ? 'Read straight from this mic, without echo cancellation: wear headphones if the others come out of the speakers.' : 'Follows the Mac’s input setting, with echo cancellation.'}</small>
           </label>
-          <div><button className="btn go" disabled={busy || !!liveId} onClick={go}>Start recording</button></div>
+          <div><button className="btn go" disabled={busy || !!liveId || isWin} title={isWin ? 'Recording needs the Mac app for now' : undefined} onClick={go}>Start recording</button></div>
           <p className="mnote">Records what this Mac plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.</p>
         </div>
       </div>

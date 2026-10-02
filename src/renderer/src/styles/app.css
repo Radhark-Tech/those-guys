@@ -60,6 +60,9 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .top { grid-column:1/3; display:flex; align-items:stretch; padding-top:8px; background:color-mix(in srgb, var(--chrome) var(--top-mix, 88%), #000); box-shadow:inset 0 -1px var(--line); -webkit-app-region:drag }
 .top > * { -webkit-app-region:no-drag }
 .top .lights { width:76px; flex:none; -webkit-app-region:drag }
+/* Windows: no traffic lights on the left; its caption buttons cover the right end (window controls overlay) */
+[data-platform=win32] .top .lights { width:12px }
+[data-platform=win32] .top { padding-right:calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) }
 /* Tabs sit on a darker strip; the selected one is a folder tab in the chrome color that runs into the view below,
    with curved feet and the wordmark's colors along its top. Shrink like browser tabs. */
 .ptabs { display:flex; align-items:flex-end; gap:2px; padding:0 12px; min-width:0; overflow-x:auto; scrollbar-width:none }
@@ -176,10 +179,8 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .ib.go:hover:not(:disabled) { filter:brightness(1.08) }
 .ib:disabled { opacity:.4 }
 .slist { grid-row:1/3; display:flex; flex-direction:column; min-height:0; background:var(--chrome); border-right:1px solid var(--line) }
-.shead { display:flex; align-items:center; justify-content:space-between; padding:12px 12px 10px 14px }
+.shead { display:flex; align-items:center; justify-content:space-between; padding:12px 10px 10px 14px }
 .shead b { font-size:16px; font-weight:700 }
-.shead .plus { width:28px; height:28px; border-radius:6px; background:var(--brand); color:#fff; font-size:18px; line-height:1 }
-.shead .plus:hover { opacity:.88 }
 .sfind { margin:0 10px; padding:7px 10px; border-radius:6px; border:1px solid var(--line); background:var(--pane); outline:none; font-size:12.5px }
 .sfind:focus { border-color:var(--brand) }
 .sfind::placeholder { color:var(--faint) }
@@ -382,23 +383,20 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 /* No pane ring when a pane is alone on screen (solo or full size), nor around a chat: its composer ring already shows focus. */
 .tiles > .pane.focus, .pane.focus:not(.droptarget):has(.comp) { border-color:var(--line) }
 @media (prefers-reduced-motion: reduce) { .modes .pill, .comp, .pane { transition:none } }
-.sendb { width:32px; height:32px; border-radius:6px; background:var(--ac); color:var(--pane); font-weight:800; font-size:15px; flex:none }
-.sendb { transition:transform .12s, filter .12s }
+.sendb { width:32px; height:32px; display:grid; place-items:center; border-radius:50%; background:var(--ac); color:var(--pane); flex:none; transition:transform .12s, filter .12s }
+.sendb .g { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round }
 .sendb:hover:not(:disabled) { filter:brightness(1.08) }
 .sendb:active:not(:disabled) { transform:scale(.86) }
-/* Stop: a ring spins while the agent works; once pressed it pulses until the chat goes idle. */
-/* Working: a comet runs around the button's rounded edge. The ring stays put; only the gradient's angle turns. */
-@property --spin { syntax:'<angle>'; inherits:false; initial-value:0deg }
-.sendb.stop { position:relative; display:grid; place-items:center; background:var(--err) }
-.sendb.stop::before { content:""; width:10px; height:10px; border-radius:2px; background:var(--pane) }
-.sendb.stop::after { content:""; position:absolute; left:-4px; top:-4px; width:calc(100% + 8px); height:calc(100% + 8px); box-sizing:border-box; border-radius:9px; padding:2px; pointer-events:none;
-  background:conic-gradient(from var(--spin), transparent 0 30%, var(--err)), color-mix(in srgb, var(--err) 18%, transparent);
-  -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude;
-  animation:spin-edge 1s linear infinite }
-@keyframes spin-edge { to { --spin:360deg } }
-.sendb.stopping { cursor:default; background:var(--faint) }
-.sendb.stopping::after { background:conic-gradient(from var(--spin), transparent 0 30%, var(--faint)), color-mix(in srgb, var(--faint) 18%, transparent); animation-duration:.5s }
-@media (prefers-reduced-motion: reduce) { .sendb.stop::after { animation:none } }
+/* Working: Send gives way to Claude Code's own line, which is the stop button; red on hover, grey and spinning faster once pressed. */
+.interrupt { display:inline-flex; align-items:center; gap:8px; height:32px; padding:0 10px; border-radius:6px; color:var(--faint); font-size:12px; white-space:nowrap; flex:none; transition:color .15s, background .15s }
+.interrupt .g { width:14px; height:14px; fill:none; stroke:var(--ac); stroke-width:2; stroke-linecap:round; animation:spin 2.4s linear infinite }
+.interrupt b { font-weight:600; color:var(--muted) }
+.interrupt:hover:not(:disabled) { color:var(--err); background:color-mix(in srgb, var(--err) 10%, transparent) }
+.interrupt:hover:not(:disabled) b { color:var(--err) }
+.interrupt:hover:not(:disabled) .g { stroke:var(--err) }
+.interrupt:disabled { opacity:1 }
+.interrupt.stopping .g { stroke:var(--faint); animation-duration:.6s }
+@media (prefers-reduced-motion: reduce) { .interrupt .g { animation:none } }
 
 /* ---------- popovers ---------- */
 .pop { position:fixed; z-index:40; background:var(--pane); border:1px solid var(--line2); border-radius:10px; box-shadow:var(--shadow); overflow:hidden; max-height:calc(100vh - 16px); display:flex; flex-direction:column }
@@ -445,6 +443,10 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .dlg h3 { margin:0; font-size:17px }
 .dlg p { margin:0; color:var(--muted) }
 .dlg .acts { display:flex; flex-direction:row; align-items:center; justify-content:flex-end; gap:8px; padding:0; background:none; border:0 }
+.dlg.news .notes { max-height:50vh; overflow:auto; color:var(--muted) }
+.dlg.news h4 { margin:12px 0 4px; color:var(--text) }
+.dlg.news h4:first-child { margin-top:0 }
+.dlg.news ul { margin:0; padding-left:18px }
 .btn { display:inline-flex; align-items:center; gap:7px; padding:5px 12px; border:1px solid var(--line2); border-radius:6px; background:var(--pane); white-space:nowrap }
 .btn:hover { border-color:var(--muted) }
 .btn.go { background:var(--text); color:var(--pane); border-color:var(--text); font-weight:600 }

@@ -3,7 +3,7 @@ import { useApp, curSession, acctColor, modelLabel } from '../state/store'
 import { addPane, closePane, focusPane, movePane, recolorPane, renamePane, setTree, swapPanes, toggleZoom } from '../state/actions'
 import { isLeaf, leaves, setSizes, type Node, type Side, type Split } from './tree'
 import { openMenu, type MenuItem } from '../ui'
-import { call } from '../api'
+import { call, kbd } from '../api'
 import { ShellPane } from './ShellPane'
 import { ChatPane } from './ChatPane'
 
@@ -109,10 +109,10 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
           <button className={`pa ctx${chat.meta.ctx > 60 ? ' hot' : ''}`} disabled={chat.busy} title={`Context ${chat.meta.ctx}% used · click to /compact`}
             onClick={() => call('chats:compact', pane.chatId!)}>compact ({chat.meta.ctx}%)</button>
         )}
-        <button className="pa" title="Split right ⌘D" onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' })}>◫</button>
-        <button className="pa" title="Split down ⌘⇧D" onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' })}>⊟</button>
-        <button className="pa" title={zoomed ? 'Back to the layout ⌘⇧↩' : 'Full size ⌘⇧↩'} aria-pressed={zoomed} onClick={() => toggleZoom(pid, sid)}>{zoomed ? '⤡' : '⤢'}</button>
-        <button className="pa" title="Close pane ⌘W" onClick={() => closePane(pid, sid)}>×</button>
+        <button className="pa" title={kbd('Split right ⌘D')} onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' })}>◫</button>
+        <button className="pa" title={kbd('Split down ⌘⇧D')} onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' })}>⊟</button>
+        <button className="pa" title={kbd(zoomed ? 'Back to the layout ⌘⇧↩' : 'Full size ⌘⇧↩')} aria-pressed={zoomed} onClick={() => toggleZoom(pid, sid)}>{zoomed ? '⤡' : '⤢'}</button>
+        <button className="pa" title={kbd('Close pane ⌘W')} onClick={() => closePane(pid, sid)}>×</button>
       </header>
       {pane.kind === 'shell' ? <ShellPane pid={pid} pane={pane} focused={focused} /> : <ChatPane pid={pid} chatId={pane.chatId!} focused={focused} />}
     </section>

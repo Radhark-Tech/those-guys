@@ -67,10 +67,10 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
     done()
   }
   const add = async () => {
-    const { account, loginCmd } = await call('accounts:add', prov, label || (prov === 'claude' ? 'work' : 'personal'))
+    const pid = get().active
+    const { account, loginCmd } = await call('accounts:add', prov, label || (prov === 'claude' ? 'work' : 'personal'), pid || undefined)
     await refreshAccounts()
     closePop()
-    const pid = get().active
     if (pid) await addPane(pid, 'shell', { cmd: loginCmd, name: `log in · ${account.label}` })
     toast(`Log in to ${acctName(account.id)} in the new pane. Its models show up here after that.`)
   }

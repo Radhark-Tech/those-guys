@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { kbd } from './api'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp } from './state/store'
 
@@ -69,7 +70,7 @@ function Menu() {
           <button key={i} role="menuitem" className={it.danger ? 'danger' : ''} disabled={it.disabled} onClick={() => { closeMenu(); it.onClick?.() }}>
             {it.icon != null && <i>{it.icon}</i>}
             {it.label}
-            {it.kbd && <kbd>{it.kbd}</kbd>}
+            {it.kbd && <kbd>{kbd(it.kbd)}</kbd>}
           </button>
         )
       )}
@@ -99,6 +100,13 @@ function Confirm() {
     </div>
   )
 }
+
+/** A sidebar header's "+ New" button, styled like the toolbar's .ib buttons. */
+export const NewButton = ({ title, onClick }: { title: string; onClick: () => void }) => (
+  <button className="ib" style={{ ['--c' as any]: 'var(--brand)' }} title={title} onClick={onClick}>
+    <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>New
+  </button>
+)
 
 export function Overlays() {
   const { menu, pop, confirm } = useUi()

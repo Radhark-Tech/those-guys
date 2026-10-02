@@ -1,6 +1,6 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, Notification, powerSaveBlocker } from 'electron'
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, Notification, powerSaveBlocker, nativeTheme, type MenuItemConstructorOptions } from 'electron'
 import { pathToFileURL } from 'node:url'
-import { join, basename, dirname } from 'node:path'
+import { join, basename, dirname, normalize } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { statSync } from 'node:fs'
@@ -9,8 +9,8 @@ import { FILES, type Project } from '../shared/types'
 import { ARGS, badArgs, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
 import { load, save } from './store'
 import * as pty from './pty'
-import { gitStatus, gitBranches, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, isSha } from './git'
-import { listDir, createPath, renamePath, trashPath, allFiles, search, replaceIn, headText, watchProject, unwatchProject, viaProvider, pStat, pReaddir, pRead, pWrite, pMkdir, pDelete, pRename } from './files'
+import { gitRemote, gitStatus, gitBranches, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, isSha } from './git'
+import { inside, listDir, createPath, renamePath, trashPath, allFiles, search, replaceIn, headText, watchProject, unwatchProject, viaProvider, pStat, pReaddir, pRead, pWrite, pMkdir, pDelete, pRename } from './files'
 import * as lsp from './lsp'
 import * as look from './look'
 import * as accounts from './accounts'
@@ -21,9 +21,12 @@ import * as history from './history'
 import * as workflows from './workflows'
 import * as meetings from './meetings'
 import * as slack from './slack'
+import * as sync from './sync'
+import * as wsl from './wsl'
 import { modelsFor } from './agents/models'
-import { checkForUpdate } from './update'
+import { checkForUpdate, whatsNew } from './update'
 import { startLog, log, brief, logFile } from './log'
+import { isWin, samePath, slash, wslOf } from './platform'
 
 const COLORS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db']
 let projects: Project[] = []
@@ -36,7 +39,8 @@ const projectPath = (id: string) => {
 
 /** Open a folder as a project: a known folder keeps its id (and reopens if closed), a new one gets an id. */
 function openPath(path: string): Project {
-  const existing = projects.find((p) => p.path === path)
+  path = slash(path)
+  const existing = projects.find((p) => samePath(p.path, path))
   if (existing?.closed) {
     projects = projects.map((p) => (p === existing ? { ...p, closed: false } : p))
     save('projects.json', projects)
@@ -45,20 +49,34 @@ function openPath(path: string): Project {
   const p: Project = { id: randomUUID().slice(0, 8), path, name: basename(path), color: COLORS[projects.length % COLORS.length] }
   projects = [...projects, p]
   save('projects.json', projects)
+  void readRemote(p).then((changed) => void (changed && sync.syncNow())) // its chats from other computers
   return p
 }
 
+/** Note the project's git remote (it can change); true when it did. */
+async function readRemote(p: Project): Promise<boolean> {
+  const remote = await gitRemote(p.path)
+  const cur = projects.find((x) => x.id === p.id)
+  if (!cur || cur.remote === remote) return false
+  projects = projects.map((x) => (x === cur ? { ...x, remote } : x))
+  save('projects.json', projects)
+  return true
+}
+
 /**
- * Files opened from Finder (Open With, double-click, dropped on the dock icon): no project, just these files.
+ * Files opened from Finder or Explorer (Open With, double-click, dropped on the dock icon): no project, just these files.
  * macOS can send them before the app is ready, so they wait until the renderer takes them.
  */
 let pendingFiles: string[] = []
 let looseFiles: string[] = [] // ponytail: grows with every file ever opened this way; prune on tab close if it matters
-app.on('open-file', (e, path) => {
-  e.preventDefault()
+function openFile(path: string) {
   if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return
   pendingFiles.push(path)
   if (app.isReady()) chats.send('files:open', null)
+}
+app.on('open-file', (e, path) => {
+  e.preventDefault()
+  openFile(path)
 })
 
 let mainWin: BrowserWindow | null = null
@@ -73,8 +91,9 @@ function createWindow() {
     height: 920,
     minWidth: 900,
     minHeight: 560,
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 16, y: 19 }, // centered on the tab row (top bar's bottom 34px)
+    ...(isWin
+      ? { titleBarStyle: 'hidden' as const, titleBarOverlay: overlay() } // Windows' own buttons over the top bar's right end
+      : { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 19 } }), // centered on the tab row (top bar's bottom 34px)
     backgroundColor: '#151626',
     // Shells and agents stream while the window is in the background; throttled frames left panes half-painted.
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false },
@@ -164,8 +183,10 @@ function registerIpc() {
   handle('projects:list', () => projects.filter((p) => !p.closed))
   handle('projects:open', async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender)!
-    // Start in the folder the last project was picked from.
-    const defaultPath = load<string | undefined>('last-open-dir.json', undefined)
+    // Start in the folder the last project was picked from; WSL users, in their WSL home unless that was inside WSL too.
+    const last = load<string | undefined>('last-open-dir.json', undefined)
+    const w = look.getPrefs().wsl
+    const defaultPath = w && !wslOf(last) ? normalize(wsl.unc(w.distro, w.home)) : last
     const r = await dialog.showOpenDialog(win, { defaultPath, properties: ['openDirectory', 'createDirectory'], message: 'Open a project folder' })
     if (r.canceled || !r.filePaths[0]) return null
     save('last-open-dir.json', dirname(r.filePaths[0]))
@@ -220,7 +241,10 @@ function registerIpc() {
   handle('fs:all', (_e, projectId: string) => allFiles(projectPath(projectId)))
   handle('fs:search', (_e, projectId: string, q: string, o) => search(projectPath(projectId), q, o ?? {}))
   handle('fs:reveal', (_e, projectId, path) => {
-    if (path.startsWith(projectPath(projectId))) shell.showItemInFolder(path)
+    if (path.startsWith(projectPath(projectId))) shell.showItemInFolder(normalize(path))
+  })
+  handle('fs:browse', async (_e, projectId, path) => {
+    if (/\.html?$/i.test(path)) void shell.openPath(await inside(projectPath(projectId), path))
   })
   handle('fs:watch', (e, projectId: string) => watchProject(e.sender, projectId, projectPath(projectId)))
   handle('git:head', (_e, projectId: string, path: string) => headText(projectPath(projectId), path))
@@ -267,7 +291,7 @@ function registerIpc() {
 
   // accounts
   handle('accounts:list', () => accounts.accountsWithModels())
-  handle('accounts:add', (_e, provider, label) => accounts.addAccount(provider, label))
+  handle('accounts:add', (_e, provider, label, projectId) => accounts.addAccount(provider, label, projectId && projectPath(projectId)))
   handle('accounts:rename', (_e, id, label) => accounts.renameAccount(id, label))
   handle('accounts:remove', (_e, id) => accounts.removeAccount(id))
   handle('skills:list', (_e, accountId) => skills.listSkills(accountId))
@@ -314,18 +338,23 @@ function registerIpc() {
     const p = PrefsPatchSchema.parse(patch)
     look.setPrefs(p)
     if (p.awake !== undefined) setAwake(p.awake)
+    if (p.mcp !== undefined) setAgentControl(p.mcp)
+    if (p.theme !== undefined) tintOverlay()
   })
   handle('notify:test', (_e, title) => {
     if (Notification.isSupported()) new Notification({ title, body: 'This is how those guys tells you an agent needs you.' }).show()
     chats.chime('Ding')
   })
   handle('sound:play', (_e, sound) => void chats.chime(sound))
+  handle('app:mcpSetup', () => mcp.setupCommand())
+  handle('app:revealLog', () => shell.showItemInFolder(logFile()))
+  handle('app:whatsNew', whatsNew)
   // Straight to this app's row in Notifications (bundle id set by scripts/brand-electron.mjs).
-  handle('notify:settings', () => void shell.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.thoseguys.app'))
+  handle('notify:settings', () => void shell.openExternal(isWin ? 'ms-settings:notifications' : 'x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.thoseguys.app'))
 
   // past sessions from the CLIs' own history
   let found: history.FoundProject[] = []
-  handle('history:scan', async () => (found = await history.scan(chats.knownSessions(), new Set(projects.filter((p) => !p.closed).map((p) => p.path)), app.getPath('userData'))))
+  handle('history:scan', async () => (found = await history.scan(chats.knownSessions(), new Set(projects.filter((p) => !p.closed).map((p) => p.path)), app.getPath('userData'), undefined, wsl.wslAccounts())))
   handle('history:prompts', () => history.prompts())
   handle('history:import', (_e, paths) => serial(async () => {
     const out = []
@@ -336,9 +365,25 @@ function registerIpc() {
   handle('history:sync', (_e, projectId) => serial(async () => {
     const p = projects.find((x) => x.id === projectId)
     if (!p) return []
-    const [f] = await history.scan(chats.knownSessions(), new Set(), app.getPath('userData'), p.path)
-    return f ? (await importFound(f)).chats : []
+    const [f] = await history.scan(chats.knownSessions(), new Set(), app.getPath('userData'), p.path, wslOf(p.path) ? wsl.wslAccounts() : [])
+    return [...(f ? (await importFound(f)).chats : []), ...sync.takeArrived(projectId)] // and those synced from other computers
   }))
+  handle('sync:get', () => sync.syncStatus())
+  handle('sync:set', (_e, url) => sync.setSync(url))
+  handle('sync:create', () => sync.createRepo())
+  handle('sync:now', () => sync.syncNow())
+  handle('install:missing', () => sync.missingHere().filter((m) => !look.getPrefs().installAsked?.includes(m.provider)))
+  handle('install:start', (_e, provider, projectId) => {
+    accounts.watchLogin(provider, () => chats.send('accounts:changed', null))
+    return accounts.installCmd(provider, projectPath(projectId))
+  })
+  handle('wsl:detect', async () => (look.getPrefs().wslAsked ? null : wsl.detectWsl()))
+  handle('wsl:use', async () => {
+    const w = await wsl.detectWsl()
+    if (!w) return
+    look.setPrefs({ wsl: { distro: w.distro, home: w.home }, wslAsked: true })
+    accounts.addDefaults(w.tools) // its chats run on the distro's own logins
+  })
 
   // workflows: recipes in ~/those-guys/recipes, run as chats
   handle('workflows:list', () => workflows.listWorkflows())
@@ -409,11 +454,13 @@ if (process.env.TG_USER_DATA) app.setPath('userData', process.env.TG_USER_DATA)
  * No undo/redo items either, so ⌘Z reaches the editor and inputs instead of the native menu.
  */
 function setMenu() {
+  // Windows shows no menu bar (the top bar is the title bar), only its shortcuts work, and Ctrl+C/Ctrl+R there
+  // belong to terminals and the composer: no Edit menu or reload; the Agents and Help items are in Profile too.
+  const mac: MenuItemConstructorOptions[] = [{ role: 'appMenu' }, { label: 'Edit', submenu: [{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }]
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
-      { role: 'appMenu' },
-      { label: 'Edit', submenu: [{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
-      { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+      ...(isWin ? [] : mac),
+      { label: 'View', submenu: [...(isWin ? [] : [{ role: 'reload' } as const]), { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
       {
         label: 'Agents',
         submenu: [
@@ -421,19 +468,37 @@ function setMenu() {
           { label: 'Copy Claude Code Setup Command', click: () => clipboard.writeText(mcp.setupCommand()) },
         ],
       },
-      { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'close', accelerator: 'Cmd+Shift+W' }] },
+      ...(isWin ? [] : [{ label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'close', accelerator: 'Cmd+Shift+W' }] } satisfies MenuItemConstructorOptions]),
       { role: 'help', submenu: [{ label: 'Reveal Debug Log', click: () => shell.showItemInFolder(logFile()) }] },
     ])
   )
 }
 
+/** Windows' caption buttons sit on the top bar, see-through, their glyphs in the theme's ink (42px: the top bar's height). */
+function overlay() {
+  const t = look.getPrefs().theme ?? 'system'
+  const dark = t === 'system' ? nativeTheme.shouldUseDarkColors : t === 'dark'
+  return { color: '#00000000', symbolColor: dark ? '#e9e7f3' : '#2b2a38', height: 42 }
+}
+const tintOverlay = () => isWin && mainWin && !mainWin.isDestroyed() && mainWin.setTitleBarOverlay(overlay())
+
 // Launched from Finder/Dock, the app gets launchd's bare PATH, so codex, git, rg and language servers aren't found:
 // take the PATH the user's login shell would have.
-if (app.isPackaged) {
+if (app.isPackaged && !isWin) {
   try {
     process.env.PATH = execFileSync(process.env.SHELL || '/bin/zsh', ['-ilc', 'printf %s "$PATH"'], { encoding: 'utf8', timeout: 5000 }) || process.env.PATH
   } catch {}
 }
+
+// Windows: notifications are attributed to this id (the installer's shortcut carries the same one).
+if (isWin) app.setAppUserModelId('com.thoseguys.app')
+// Windows opens files (Open With, double-click) by starting the app with them: one app, files handed to it.
+if (isWin && !app.requestSingleInstanceLock()) app.exit()
+app.on('second-instance', (_e, argv) => {
+  argv.slice(1).forEach(openFile)
+  chats.showApp()
+})
+if (isWin && app.isPackaged) process.argv.slice(1).forEach(openFile)
 
 app.whenReady().then(() => {
   startLog()
@@ -447,14 +512,22 @@ app.whenReady().then(() => {
     const file = u.host === 'look' ? look.lookAssetPath(rel) : u.host === 'img' ? chats.imagePath(rel) : u.host === 'out' && name.length === 1 ? chats.outPath(pid, name[0]) : null
     return file ? net.fetch(pathToFileURL(file).toString()) : new Response('not found', { status: 404 })
   })
-  projects = load<Project[]>('projects.json', [])
+  projects = load<Project[]>('projects.json', []).map((p) => ({ ...p, path: slash(p.path) }))
   looseFiles = load<string[]>('loose-files.json', [])
   chats.setProjectResolver(projectPath)
-  workflows.setProjectLookup((path) => projects.find((p) => p.path === path && !p.closed)?.id)
+  workflows.setProjectLookup((path) => projects.find((p) => samePath(p.path, path) && !p.closed)?.id)
+  workflows.setRemotes({
+    toKey: (path) => projects.find((p) => samePath(p.path, path))?.remote,
+    toPath: (key) => (projects.find((p) => p.remote === key && !p.closed) ?? projects.find((p) => p.remote === key))?.path,
+  })
+  sync.setProjects(() => projects)
+  chats.onTurnEnd(sync.syncLater)
   registerIpc()
   if (look.getPrefs().mcp) mcp.startMcp(mcpDeps)
   if (look.getPrefs().awake) setAwake(true)
-  createWindow()
+  createWindow().on('focus', sync.syncSoon)
+  // remotes first: a repo's synced chats are matched by them
+  void Promise.all(projects.map(readRemote)).finally(() => sync.syncNow())
   void checkForUpdate()
   workflows.watchRecipes()
   workflows.startScheduler()
@@ -464,6 +537,7 @@ app.whenReady().then(() => {
   void models()
   setInterval(models, 24 * 3600_000).unref()
   app.on('activate', () => !chats.appWindow() && createWindow())
+  nativeTheme.on('updated', tintOverlay)
 })
 
 // One window: closing it quits, so no dev server keeps running behind a closed window.
@@ -510,6 +584,7 @@ app.on('before-quit', async (e) => {
       return
     }
     await mcp.askRenderer(wc, 'app_flush', {}).catch(() => {}) // pending layout saves; best effort
+    await Promise.race([sync.syncNow(), new Promise((r) => setTimeout(r, 5000))]) // the last turns, to the other computers; best effort
     quitting = true
     workflows.stopWorkflows()
     meetings.stopAll()

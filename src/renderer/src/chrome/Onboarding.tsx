@@ -1,20 +1,24 @@
 import { useEffect, useState } from 'react'
+import { errText, isWin, OS } from '../api'
 import { create } from 'zustand'
+import { marked } from 'marked'
+import DOMPurify from 'dompurify'
 import type { Prefs } from '../../../main/look'
 import type { FoundProject } from '../../../main/history'
 import type { Detected } from '../look'
-import { SOUNDS, type Sound, type LightTheme, type DarkTheme } from '../../../shared/types'
+import { SOUNDS, type Sound, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../../shared/types'
 import { AgentMark } from '../panes/AgentMark'
-import { applyDark, applyLight, applyTheme, importHistory } from '../state/actions'
-import { toast } from '../state/store'
+import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts } from '../state/actions'
+import { toast, useApp } from '../state/store'
 import { importEditorLook } from './LookPrompt'
 
-/* First run: who you are, notifications, the app's look, then your CLI projects. Each step is saved, so a restart resumes it. */
+/* First run: who you are, notifications, the app's look, sync (optional), then your CLI projects. Each step is saved, so a restart resumes it. */
 
 type Step = NonNullable<Prefs['onboard']>
-const STEPS: Step[] = ['name', 'notify', 'look', 'import']
+const STEPS: Step[] = ['name', 'notify', 'look', 'sync', 'import']
 
-const useProfile = create<{ prefs: Prefs | null; profile: boolean; importing: boolean }>(() => ({ prefs: null, profile: false, importing: false }))
+// wslPending: the WSL offer may still come (Windows), so other offers wait for it
+const useProfile = create<{ prefs: Prefs | null; profile: boolean; importing: boolean; wslPending: boolean }>(() => ({ prefs: null, profile: false, importing: false, wslPending: isWin }))
 
 export async function loadProfile() {
   useProfile.setState({ prefs: await window.tg.call('prefs:get') })
@@ -64,7 +68,7 @@ function ThemePick() {
       {(['light', 'dark', 'system'] as const).map((t) => (
         <button key={t} role="radio" aria-checked={theme === t} className={`themeopt ${t}`} onClick={() => pick(t)}>
           <i><b /><b /><b /></i>
-          {t === 'system' ? 'Match macOS' : t[0].toUpperCase() + t.slice(1)}
+          {t === 'system' ? `Match ${OS.name}` : t[0].toUpperCase() + t.slice(1)}
         </button>
       ))}
     </div>
@@ -164,7 +168,7 @@ export function Onboarding() {
           <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) { setPref({ name: name.trim() }); go('notify') } }}>
             <h1 className="hi"><span>t</span><span>h</span><span>o</span><span>s</span><span>e</span>&nbsp;guys</h1>
             <h3>Hi! What should we call you?</h3>
-            <p>Just a name. No email, no password: everything stays on this Mac.</p>
+            <p>Just a name. No email, no password: everything stays on {OS.machine}.</p>
             <input className="onbin" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" maxLength={40} />
             <div className="acts"><button className="btn go" disabled={!name.trim()}>Continue</button></div>
           </form>
@@ -197,6 +201,17 @@ export function Onboarding() {
             ))}
             <div className="acts">
               <button className="btn ghost" onClick={() => go('notify')} style={{ marginRight: 'auto' }}>Back</button>
+              <button className="btn go" onClick={() => go('sync')}>Continue</button>
+            </div>
+          </>
+        )}
+        {step === 'sync' && (
+          <>
+            <h3>Using another computer too?</h3>
+            <p>Optional: skip it, or set it up later from your profile.</p>
+            <SyncSettings />
+            <div className="acts">
+              <button className="btn ghost" onClick={() => go('look')} style={{ marginRight: 'auto' }}>Back</button>
               <button className="btn go" onClick={() => go('import')}>Continue</button>
             </div>
           </>
@@ -211,7 +226,145 @@ function AppSettings() {
   const p = useProfile((s) => s.prefs) ?? {}
   return (
     <div className="tgls">
-      <Toggle on={!!p.awake} set={(v) => setPref({ awake: v })} label="Keep Mac awake" hint="While the app is open. Closing the lid still sleeps unless an external display is connected." />
+      <Toggle on={!!p.awake} set={(v) => setPref({ awake: v })} label={isWin ? 'Keep the PC awake' : 'Keep Mac awake'} hint="While the app is open. Closing the lid still sleeps unless an external display is connected." />
+      {isWin && (
+        <>
+          <Toggle on={!!p.mcp} set={(v) => setPref({ mcp: v })} label="Let agents control this app" hint="Claude Code in a terminal can open projects, chats and panes here." />
+          <div className="onbrow">
+            <button className="btn" onClick={async () => (await navigator.clipboard.writeText(await window.tg.call('app:mcpSetup')), toast('Copied. Run it in a terminal.'))}>Copy Claude Code setup command</button>
+            <button className="btn ghost" onClick={() => window.tg.call('app:revealLog')}>Reveal debug log</button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** Chats, workflows and meetings with the user's other computers, through a private git repo they own. */
+function SyncSettings() {
+  const [st, setSt] = useState<SyncStatus | null>(null)
+  const [url, setUrl] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    void window.tg.call('sync:get').then(setSt)
+    return window.tg.on((ch, p) => ch === 'sync:status' && setSt(p))
+  }, [])
+  const act = async (f: () => Promise<unknown>) => {
+    setBusy(true)
+    try {
+      await f()
+    } catch (e) {
+      toast(errText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (!st) return null
+  if (!st.url)
+    return (
+      <>
+        <p>Pick up a repo's chats on your other computers, with your workflows and meetings. They're kept in a private git repo you own.</p>
+        <div className="onbrow">
+          <input className="onbin" value={url} placeholder="git@github.com:you/those-guys-sync.git" onChange={(e) => setUrl(e.target.value)} aria-label="Sync repo URL" />
+          <button className="btn go" disabled={busy || !url.trim()} onClick={() => act(async () => setSt(await window.tg.call('sync:set', url)))}>Turn on</button>
+        </div>
+        <div className="onbrow"><button className="btn ghost" disabled={busy} onClick={() => act(async () => setUrl(await window.tg.call('sync:create')))}>Create a private repo on GitHub</button></div>
+      </>
+    )
+  const at = st.last && new Date(st.last).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return (
+    <>
+      <p>Syncing with <span className="mono">{st.url}</span></p>
+      <p className="mono">{st.busy ? 'Syncing…' : st.error ? `Failed: ${st.error}` : at ? `Synced at ${at}` : 'Not synced yet'}</p>
+      <div className="onbrow">
+        <button className="btn" disabled={st.busy} onClick={() => window.tg.call('sync:now')}>Sync now</button>
+        <button className="btn ghost" disabled={busy} onClick={() => act(async () => setSt(await window.tg.call('sync:set', '')))}>Turn off</button>
+      </div>
+    </>
+  )
+}
+
+/** Windows: once, when the user has Claude Code or Codex in a WSL distro, offer to make it the home of their projects. */
+export function WslPrompt() {
+  const done = useProfile((s) => s.prefs?.onboard === 'done')
+  const [w, setW] = useState<{ distro: string; tools: string[] } | null>(null)
+  useEffect(() => {
+    if (isWin && done) void window.tg.call('wsl:detect').then((f) => (setW(f), f || useProfile.setState({ wslPending: false })))
+  }, [done])
+  if (!w) return null
+  const no = () => (setPref({ wslAsked: true }), setW(null), useProfile.setState({ wslPending: false }))
+  const yes = async () => {
+    await window.tg.call('wsl:use')
+    await refreshAccounts()
+    setW(null)
+    useProfile.setState((s) => ({ prefs: { ...s.prefs, wslAsked: true }, importing: true, wslPending: false })) // on to the import, WSL's sessions in it
+  }
+  const tools = w.tools.map((t) => (t === 'claude' ? 'Claude Code' : 'Codex')).join(' and ')
+  return (
+    <div className="scrim">
+      <div className="dlg" role="dialog" aria-label="Use your WSL projects">
+        <h3>Working in {w.distro}?</h3>
+        <p>You use {tools} in WSL. Import your projects from {w.distro} and open folders from it from now on? Their shells, git and agents run in {w.distro}, like in your terminal there.</p>
+        <div className="acts">
+          <button className="btn ghost" onClick={no}>Not now</button>
+          <button className="btn go" onClick={yes} autoFocus>Import from {w.distro}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** An agent the user has on another computer (sync) but not here: offered once, installed and logged in in a shell pane. */
+export function InstallPrompt() {
+  const pid = useApp((s) => s.active)
+  const ready = useProfile((s) => s.prefs?.onboard === 'done' && !s.wslPending && !s.importing)
+  const asked = useProfile((s) => s.prefs?.installAsked) ?? []
+  const [missing, setMissing] = useState<{ provider: Provider; on: string }[]>([])
+  useEffect(() => {
+    const look = () => void window.tg.call('install:missing').then(setMissing)
+    look()
+    return window.tg.on((ch, p) => ch === 'sync:status' && !p.busy && look()) // after each sync: the other computers' agents
+  }, [])
+  const m = missing.find((x) => !asked.includes(x.provider))
+  if (!m || !pid || !ready) return null
+  const name = m.provider === 'claude' ? 'Claude Code' : 'Codex'
+  const later = () => setPref({ installAsked: [...asked, m.provider] })
+  const install = async () => {
+    later()
+    addPane(pid, 'shell', { cmd: await window.tg.call('install:start', m.provider, pid), name: `Install ${name}` })
+  }
+  return (
+    <div className="scrim">
+      <div className="dlg" role="dialog" aria-label={`Install ${name}`}>
+        <h3>{name} here too?</h3>
+        <p>You use {name} on {m.on}, but it isn't set up on {OS.machine}. Install it and log in? A shell pane runs the official installer, then the login; your chats from there continue here.</p>
+        <div className="acts">
+          <button className="btn ghost" onClick={later}>Not now</button>
+          <button className="btn go" onClick={install} autoFocus>Install {name}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** After an update: the release notes of every version since the one the user ran last. */
+export function WhatsNew() {
+  const ready = useProfile((s) => s.prefs?.onboard === 'done' && !s.wslPending && !s.importing)
+  const [html, setHtml] = useState('')
+  useEffect(() => {
+    void window.tg.call('app:whatsNew').then((rs) => rs.length && setHtml(DOMPurify.sanitize(marked.parse(rs.map((r) => `#### ${r.tag.replace(/^v/, '')}\n\n${r.notes}`).join('\n\n'), { async: false }))))
+  }, [])
+  if (!html || !ready) return null
+  const close = () => setHtml('')
+  return (
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="dlg news" role="dialog" aria-label="What's new">
+        <h3>What's new</h3>
+        <div className="notes" dangerouslySetInnerHTML={{ __html: html }} />
+        <div className="acts">
+          <button className="btn go" onClick={close} autoFocus>Got it</button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -259,6 +412,10 @@ export function Profile() {
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></svg></span>App</h4>
           <AppSettings />
           <p className="mono">Version {__APP_VERSION__}</p>
+        </section>
+        <section className="card">
+          <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" /><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" /><path d="M21 3v5h-5M3 21v-5h5" /></svg></span>Sync</h4>
+          <SyncSettings />
         </section>
         <section className="card">
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M7 10l5 5 5-5M12 15V3" /></svg></span>Your CLI history</h4>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { call } from '../api'
+import { call, slash, kbd } from '../api'
 import { initVscode, monaco, setOpenEditor } from './vscode'
 import { Loader } from '../panes/AgentMark'
 import { useCode, refs, adoptRef, openFile, clearReveal, type Tab } from './codeStore'
@@ -38,7 +38,7 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
       e.onDidChangeModel(report)
       // Go to definition, references and links into other files land in our tabs.
       setOpenEditor(async (modelRef, options) => {
-        const path = modelRef.object.textEditorModel.uri.fsPath
+        const path = slash(modelRef.object.textEditorModel.uri.fsPath)
         const ref = adoptRef(pid, path, modelRef as any)
         e.setModel(ref.object.textEditorModel)
         shown.current = path
@@ -121,11 +121,11 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
       {!tab && (
         <div className="empty">
           <div className="hints">
-            <span><kbd>⌘P</kbd> go to file</span>
-            <span><kbd>⌘⇧F</kbd> search in files</span>
+            <span><kbd>{kbd('⌘P')}</kbd> go to file</span>
+            <span><kbd>{kbd('⌘⇧F')}</kbd> search in files</span>
             <span><kbd>F12</kbd> go to definition · <kbd>⇧F12</kbd> references · <kbd>F2</kbd> rename</span>
-            <span><kbd>⌘B</kbd> sidebar · <kbd>⌘J</kbd> terminal · <kbd>F1</kbd> all editor commands</span>
-            <span><kbd>⌘S</kbd> save · <kbd>⌘⌥S</kbd> save all · <kbd>⌘W</kbd> close tab · <kbd>⌘⇧T</kbd> reopen</span>
+            <span><kbd>{kbd('⌘B')}</kbd> sidebar · <kbd>{kbd('⌘J')}</kbd> terminal · <kbd>F1</kbd> all editor commands</span>
+            <span><kbd>{kbd('⌘S')}</kbd> save · <kbd>{kbd('⌘⌥S')}</kbd> save all · <kbd>{kbd('⌘W')}</kbd> close tab · <kbd>{kbd('⌘⇧T')}</kbd> reopen</span>
           </div>
         </div>
       )}

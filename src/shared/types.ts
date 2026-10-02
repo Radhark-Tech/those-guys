@@ -33,6 +33,7 @@ export interface Account {
   provider: Provider
   label: string // "work", "personal"
   configDir?: string // CLAUDE_CONFIG_DIR / CODEX_HOME; undefined = the CLI's default home
+  wsl?: string // the distro, for a WSL home read only to import its history (main/wsl.ts)
 }
 
 export interface ModelInfo {
@@ -60,12 +61,21 @@ export interface ModelChoice {
   effort: string
 }
 
+/** Sync with the user's other computers (main/sync.ts); url unset = off. */
+export interface SyncStatus {
+  url?: string
+  busy: boolean
+  last?: number // the last round that finished
+  error?: string // the last round's failure
+}
+
 export interface Project {
   id: string
   path: string
   name: string
   color: string
   closed?: boolean // closed projects keep their id, layout and chats for when they're reopened
+  remote?: string // its git remote as a key (github.com/org/repo): the same repo on another computer, for sync
 }
 
 /** 'agent' sets nothing, so the CLI's own configured default applies (e.g. Claude's auto mode). */

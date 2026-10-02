@@ -97,7 +97,7 @@ async function start(projectId: string, serverId: string, key: string): Promise<
     name: `${serverId} · ${project.name}`,
     id: key,
     clientOptions: {
-      documentSelector: languages[serverId].map((language) => ({ scheme: 'file', language, pattern: `${project.path}/**/*` })),
+      documentSelector: languages[serverId].map((language) => ({ scheme: 'file', language, pattern: { baseUri: vscode.Uri.file(project.path).toString(), pattern: '**/*' } })), // not a path glob: Windows paths don't match one
       workspaceFolder: { uri: vscode.Uri.file(project.path), name: project.name, index: 0 },
       diagnosticPullOptions: { onChange: true, onSave: true },
       errorHandler: {
