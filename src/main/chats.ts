@@ -436,7 +436,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const before = logOf(id).slice()
   const images = (opts.images ?? []).filter((n) => imagePath(n))
   if (!opts.raw) append(id, { t: 'user', text, ...(images.length ? { images } : {}), ts: Date.now() })
-  if (meta.title === 'New chat' && !opts.raw) update(id, { title: titleOf(text) })
+  if (meta.title === 'New chat' && !opts.raw && text.trim()) update(id, { title: titleOf(text) })
 
   const sess = meta.sessions[account.id]
   // Resume the account's own session and tell it only what it missed; else seed a new session.

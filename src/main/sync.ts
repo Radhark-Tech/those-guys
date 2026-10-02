@@ -22,8 +22,9 @@ import { log } from './log'
 const run = promisify(execFile)
 const MEETINGS = '_meetings' // meeting chats belong to no project
 const gitDir = () => join(dataDir(), 'sync.git')
+// postBuffer: at git's default 1MB, an HTTPS push of the first sync (all chats) fails with HTTP 400 "remote end hung up"
 const git = async (...args: string[]) =>
-  (await run('git', ['--git-dir', gitDir(), '--work-tree', home(), '-c', 'core.autocrlf=false', '-c', 'core.quotepath=false', '-c', `user.name=${hostname()}`, '-c', 'user.email=sync@those-guys.app', ...args],
+  (await run('git', ['--git-dir', gitDir(), '--work-tree', home(), '-c', 'core.autocrlf=false', '-c', 'core.quotepath=false', '-c', 'http.postBuffer=524288000', '-c', `user.name=${hostname()}`, '-c', 'user.email=sync@those-guys.app', ...args],
     { cwd: home(), timeout: 120_000, maxBuffer: 64 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, windowsHide: true })).stdout
 const errText = (e: any) => String(e?.stderr || e?.message || e).trim().split('\n').filter(Boolean).pop() ?? 'Sync failed'
 const readOr = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : null)

@@ -485,7 +485,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const { meta, entries, busy } = chat
   const color = acctColor(meta.model.accountId)
   const submit = (t = text) => {
-    if (!t.trim()) return
+    if (!t.trim() && !imgs.length) return // an image alone is a message too
     remember(t, path)
     walk.current = null
     peak.current = lost.current = ''

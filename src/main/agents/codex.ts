@@ -33,7 +33,7 @@ const POLICY: Record<PermissionMode, object> = {
   review: { sandbox: 'read-only', approvalPolicy: 'never' },
 }
 
-const inputOf = (text: string, images: string[] = []) => [{ type: 'text', text, text_elements: [] }, ...images.map((path) => ({ type: 'localImage', path }))]
+const inputOf = (text: string, images: string[] = []) => [...(text ? [{ type: 'text', text, text_elements: [] }] : []), ...images.map((path) => ({ type: 'localImage', path }))]
 
 /**
  * `codex app-server` doesn't report rate limits per turn, but Codex logs them (what /status shows) in the thread's

@@ -60,7 +60,7 @@ const resultSummary = (content: unknown): string => {
 const image = (p: string) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: `image/${p.split('.').pop()}` as 'image/png', data: readFileSync(p).toString('base64') } })
 const userMsg = (text: string, paths: string[]): SDKUserMessage => ({
   type: 'user',
-  message: { role: 'user', content: paths.length ? [{ type: 'text', text }, ...paths.map(image)] : text },
+  message: { role: 'user', content: paths.length ? [...(text ? [{ type: 'text' as const, text }] : []), ...paths.map(image)] : text }, // the API refuses an empty text block
   parent_tool_use_id: null,
   session_id: '',
   uuid: randomUUID(),

@@ -383,7 +383,7 @@ export async function finishSession(pid: string) {
 /* ---------- chats ---------- */
 
 export function send(chatId: string, text: string, images?: string[]) {
-  if (!text.trim()) return
+  if (!text.trim() && !images?.length) return
   const pid = get().chats[chatId]?.meta.projectId
   const sid = pid ? Object.values(get().ws[pid]?.panes ?? {}).find((p) => p.chatId === chatId)?.sid : undefined
   if (/^\/new\s*$/.test(text.trim())) return pid && sid != null ? void freshChatIn(pid, sid, chatId) : undefined
@@ -412,14 +412,14 @@ async function freshChatIn(pid: string, sid: number, oldId: string) {
 /** Tab in the composer: send now if the chat is idle, else line it up for when the turn ends. */
 export function enqueue(chatId: string, text: string, imgs: string[]) {
   const c = get().chats[chatId]
-  if (!c || !text.trim()) return
+  if (!c || (!text.trim() && !imgs.length)) return
   if (!c.busy && !c.queue?.length) return send(chatId, text, imgs)
   set({ chats: { ...get().chats, [chatId]: { ...c, queue: [...(c.queue ?? []), { text, imgs }] } } })
 }
 
 /** Enter while the agent works: hand the message to the running turn. Commands, or a turn that just ended, fall back to the queue. */
 export async function steer(chatId: string, text: string, imgs: string[]) {
-  if (!text.trim()) return
+  if (!text.trim() && !imgs.length) return
   if (text.trimStart().startsWith('/') || !(await call('chats:steer', chatId, text, imgs))) enqueue(chatId, text, imgs)
 }
 
