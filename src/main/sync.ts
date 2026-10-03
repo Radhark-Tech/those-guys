@@ -18,6 +18,7 @@ import { remoteKey } from './git'
 import { listAccounts, localAccountId } from './accounts'
 import * as chats from './chats'
 import { log } from './log'
+import { t } from '../shared/i18n'
 
 const run = promisify(execFile)
 const MEETINGS = '_meetings' // meeting chats belong to no project
@@ -26,7 +27,7 @@ const gitDir = () => join(dataDir(), 'sync.git')
 const git = async (...args: string[]) =>
   (await run('git', ['--git-dir', gitDir(), '--work-tree', home(), '-c', 'core.autocrlf=false', '-c', 'core.quotepath=false', '-c', 'http.postBuffer=524288000', '-c', `user.name=${hostname()}`, '-c', 'user.email=sync@those-guys.app', ...args],
     { cwd: home(), timeout: 120_000, maxBuffer: 64 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, windowsHide: true })).stdout
-const errText = (e: any) => String(e?.stderr || e?.message || e).trim().split('\n').filter(Boolean).pop() ?? 'Sync failed'
+const errText = (e: any) => String(e?.stderr || e?.message || e).trim().split('\n').filter(Boolean).pop() ?? t('Sync failed')
 const readOr = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : null)
 
 /** This computer, as it signs its commits and its file in machines/. */
@@ -209,7 +210,7 @@ async function merge() {
     await git('merge', '-q', '--no-edit', '--allow-unrelated-histories', 'origin/main')
   } catch {
     const both = (await git('diff', '--name-only', '--diff-filter=U')).split('\n').filter(Boolean)
-    if (!both.length) throw new Error('git merge failed')
+    if (!both.length) throw new Error(t('git merge failed'))
     for (const f of both) {
       if (!f.startsWith('chats/')) await git('checkout', '--ours', '--', f).then(() => copyFileSync(join(home(), f), join(home(), `${f}.${hostname()}.conflict`)), () => {})
       await git('checkout', '--theirs', '--', f).catch(() => git('rm', '-q', '--', f))
@@ -277,9 +278,9 @@ async function assertPrivate(key: string) {
   if (!key.startsWith('github.com/')) return
   const repo = key.split('/').slice(1, 3).join('/')
   const priv = (await run('gh', ['repo', 'view', repo, '--json', 'isPrivate', '-q', '.isPrivate'], { timeout: 20_000, windowsHide: true }).catch((e) => {
-    throw new Error(e?.code === 'ENOENT' ? 'Needs the GitHub CLI to check the repo is private: install gh and run gh auth login.' : `Can't check that ${repo} is private: ${errText(e)}`)
+    throw new Error(e?.code === 'ENOENT' ? t('Needs the GitHub CLI to check the repo is private: install gh and run gh auth login.') : t("Can't check that {repo} is private: {error}", { repo, error: errText(e) }))
   })).stdout.trim()
-  if (priv !== 'true') throw new Error(`${repo} is public. Chats can hold secrets: use a private repo.`)
+  if (priv !== 'true') throw new Error(t('{repo} is public. Chats can hold secrets: use a private repo.', { repo }))
 }
 
 /** Sync on, with this repo (it must answer), or off with ''. The synced folder stays either way. */
@@ -291,10 +292,10 @@ export async function setSync(url: string): Promise<SyncStatus> {
     return syncStatus()
   }
   const key = remoteKey(url)
-  if (!key) throw new Error("That isn't a git remote URL, like git@github.com:you/those-guys-sync.git.")
+  if (!key) throw new Error(t("That isn't a git remote URL, like git@github.com:you/those-guys-sync.git."))
   await assertPrivate(key)
   await run('git', ['ls-remote', url], { timeout: 30_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, windowsHide: true }).catch((e) => {
-    throw new Error(`Can't reach that repo: ${errText(e)}`)
+    throw new Error(t("Can't reach that repo: {error}", { error: errText(e) }))
   })
   setPrefs({ sync: { backend: 'git', url } })
   void syncNow()
@@ -305,7 +306,7 @@ export async function setSync(url: string): Promise<SyncStatus> {
 export async function createRepo(): Promise<string> {
   const gh = (...a: string[]) => run('gh', a, { timeout: 60_000, windowsHide: true }).then((r) => r.stdout.trim())
   await gh('repo', 'create', 'those-guys-sync', '--private', '--description', 'Chats, workflows and meetings synced by those guys').catch((e) => {
-    if (e?.code === 'ENOENT') throw new Error('Needs the GitHub CLI: install gh and run gh auth login, or paste a repo URL.')
+    if (e?.code === 'ENOENT') throw new Error(t('Needs the GitHub CLI: install gh and run gh auth login, or paste a repo URL.'))
     if (!/already exists/i.test(String(e?.stderr))) throw new Error(errText(e))
   })
   const ssh = (await gh('config', 'get', 'git_protocol').catch(() => '')) === 'ssh'

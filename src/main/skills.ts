@@ -5,13 +5,14 @@ import { shell } from 'electron'
 import type { Skill } from '../shared/types'
 import { getAccount } from './accounts'
 import { codexHome } from './agents/models'
+import { t } from '../shared/i18n'
 
 /** Each account keeps its skills in its own config home: <home>/skills/<name>/SKILL.md. */
 function dirOf(accountId: string, name?: string): string {
   const a = getAccount(accountId)
-  if (!a) throw new Error('No such account')
+  if (!a) throw new Error(t('No such account'))
   const home = a.provider === 'codex' ? codexHome(a) : a.configDir ?? join(homedir(), '.claude')
-  if (name != null && (!/^[\w.-]+$/.test(name) || name.startsWith('.'))) throw new Error('Bad skill name')
+  if (name != null && (!/^[\w.-]+$/.test(name) || name.startsWith('.'))) throw new Error(t('Bad skill name'))
   return name == null ? join(home, 'skills') : join(home, 'skills', name)
 }
 

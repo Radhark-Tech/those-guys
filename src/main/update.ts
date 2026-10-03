@@ -5,6 +5,7 @@ import { mkdtemp, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { getPrefs, setPrefs } from './look'
+import { t } from '../shared/i18n'
 
 const REPO = 'Radhark-Tech/those-guys'
 
@@ -27,7 +28,7 @@ async function installWin(tag: string): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'those-guys-update-'))
   await run('gh', ['release', 'download', tag, '-R', REPO, '-p', '*.exe', '-D', dir], { timeout: 600000 })
   const exe = (await readdir(dir)).find((f) => f.endsWith('.exe'))
-  if (!exe) throw new Error(`no Windows installer in release ${tag}`)
+  if (!exe) throw new Error(t('no Windows installer in release {tag}', { tag }))
   const ps = `Wait-Process -Id ${process.pid} -ErrorAction SilentlyContinue; Start-Process -FilePath '${join(dir, exe).replace(/'/g, "''")}'`
   spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
   app.quit()
@@ -40,13 +41,13 @@ async function install(tag: string): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'those-guys-update-'))
   await run('gh', ['release', 'download', tag, '-R', REPO, '-p', '*.dmg', '-D', dir], { timeout: 600000 })
   const dmg = (await readdir(dir)).find((f) => f.endsWith('.dmg'))
-  if (!dmg) throw new Error(`no .dmg in release ${tag}`)
+  if (!dmg) throw new Error(t('no .dmg in release {tag}', { tag }))
   const mnt = join(dir, 'mnt')
   const next = join(dir, 'next.app')
   await run('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mnt, join(dir, dmg)])
   try {
     const bundle = (await readdir(mnt)).find((f) => f.endsWith('.app'))
-    if (!bundle) throw new Error('no .app in the dmg')
+    if (!bundle) throw new Error(t('no .app in the dmg'))
     await run('ditto', [join(mnt, bundle), next])
   } finally {
     await run('hdiutil', ['detach', mnt, '-force']).catch(() => {})
@@ -69,16 +70,16 @@ export async function checkForUpdate(): Promise<void> {
     if (!tag || !isNewer(app.getVersion(), tag) || !assets.split('/').some((a) => a.endsWith(ASSET))) return
     const { response } = await dialog.showMessageBox({
       type: 'info',
-      message: `Those guys ${tag.replace(/^v/, '')} is available`,
-      detail: `You have ${app.getVersion()}. Install it and restart?`,
-      buttons: ['Install and restart', 'Later', 'Open on GitHub'],
+      message: t('Those guys {version} is available', { version: tag.replace(/^v/, '') }),
+      detail: t('You have {version}. Install it and restart?', { version: app.getVersion() }),
+      buttons: [t('Install and restart'), t('Later'), t('Open on GitHub')],
       defaultId: 0,
       cancelId: 1,
     })
     if (response === 2) return void shell.openExternal(url)
     if (response !== 0) return
     await (isWin ? installWin : install)(tag).catch((err) => {
-      dialog.showMessageBox({ type: 'error', message: 'Update failed', detail: String(err?.message ?? err), buttons: ['Open on GitHub', 'OK'] })
+      dialog.showMessageBox({ type: 'error', message: t('Update failed'), detail: String(err?.message ?? err), buttons: [t('Open on GitHub'), 'OK'] })
         .then(({ response }) => { if (response === 0) void shell.openExternal(url) })
     })
   } catch {}

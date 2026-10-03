@@ -12,6 +12,7 @@ import { createChat, getChat, runsOf, send, sendMessage, showApp } from './chats
 import { getPrefs } from './look'
 import { log } from './log'
 import { replaceFile } from './store'
+import { dateLocale, t } from '../shared/i18n'
 
 /** ~/those-guys: recipes/ holds one <id>.md per workflow, workspaces/<id>/ is where a global one works. */
 export const home = () => join(homedir(), 'those-guys')
@@ -25,7 +26,7 @@ const unquote = (v: string) => v.trim().replace(/^(["'])(.*)\1$/, '$2')
 
 export function parseRecipe(id: string, text: string): Workflow {
   const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text.replace(/\r\n/g, '\n'))
-  if (!m) throw new Error('The recipe needs a header between two --- lines')
+  if (!m) throw new Error(t('The recipe needs a header between two --- lines'))
   const f: Record<string, string | string[]> = {}
   let list: string[] | null = null
   for (const line of m[1].split('\n')) {
@@ -36,7 +37,7 @@ export function parseRecipe(id: string, text: string): Workflow {
       continue
     }
     const kv = /^([\w-]+):\s*(.*)$/.exec(line)
-    if (!kv) throw new Error(`Can't read this line: ${line.trim()}`)
+    if (!kv) throw new Error(t("Can't read this line: {line}", { line: line.trim() }))
     // an empty value opens a list (projects:), else it's a plain value
     list = kv[2].trim() ? null : []
     f[kv[1]] = list ?? (kv[2].trim() === '[]' ? [] : unquote(kv[2]))
@@ -80,18 +81,18 @@ export function serializeRecipe(w: Workflow): string {
 /* ---------- cron: minute hour day-of-month month day-of-week, local time ---------- */
 
 const RANGES = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]] as const
-const NAMES = ['minute', 'hour', 'day of month', 'month', 'weekday']
+const names = () => [t('minute'), t('hour'), t('day of month'), t('month'), t('weekday')]
 
 function field(s: string, i: number): Set<number> {
   const [lo, hi] = RANGES[i]
   const out = new Set<number>()
   for (const part of s.split(',')) {
     const m = /^(?:(\*)|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part)
-    if (!m) throw new Error(`Can't read the ${NAMES[i]} field: ${s}`)
+    if (!m) throw new Error(t("Can't read the {field} field: {value}", { field: names()[i], value: s }))
     const a = m[1] ? lo : +m[2]
     const b = m[1] ? hi : m[3] != null ? +m[3] : m[4] ? hi : a
     const step = m[4] ? +m[4] : 1
-    if (a < lo || b > hi || a > b || step < 1) throw new Error(`The ${NAMES[i]} field is out of range (${lo}-${hi}): ${s}`)
+    if (a < lo || b > hi || a > b || step < 1) throw new Error(t('The {field} field is out of range ({lo}-{hi}): {value}', { field: names()[i], lo, hi, value: s }))
     for (let v = a; v <= b; v += step) out.add(v)
   }
   return out
@@ -100,7 +101,7 @@ function field(s: string, i: number): Set<number> {
 /** A matcher for a 5-field cron expression; throws with a readable reason when it can't be read. */
 export function parseCron(expr: string): (d: Date) => boolean {
   const parts = expr.trim().split(/\s+/)
-  if (parts.length !== 5) throw new Error('A schedule has 5 fields: minute hour day-of-month month weekday, e.g. 0 9 * * 1-5')
+  if (parts.length !== 5) throw new Error(t('A schedule has 5 fields: minute hour day-of-month month weekday, e.g. 0 9 * * 1-5'))
   const [mi, h, dom, mon, dow] = parts.map(field)
   if (dow.has(7)) dow.add(0) // 7 is Sunday too
   // cron's rule: with both day fields restricted, either one matching is enough
@@ -151,7 +152,7 @@ export function listWorkflows(): Workflow[] {
     }
   }).sort((a, b) => a.name.localeCompare(b.name))
 }
-const zodText = (err: any) => (err.issues ?? []).map((i: any) => `${i.path.join('.') || 'recipe'}: ${i.message}`).join('; ')
+const zodText = (err: any) => (err.issues ?? []).map((i: any) => `${i.path.join('.') || t('recipe')}: ${i.message}`).join('; ')
 
 export const slug = (name: string, fallback = 'workflow') => name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || fallback
 
@@ -200,7 +201,7 @@ function warnGone(w: Workflow, to: string) {
   const key = `${w.id}:${w.model.model}`
   if (warned.has(key)) return
   warned.add(key)
-  notify(`${w.name}: ${w.model.model} is no longer available`, `It runs on the agent's default (${to}) until you pick another model.`, w.id)
+  notify(t('{workflow}: {model} is no longer available', { workflow: w.name, model: w.model.model }), t("It runs on the agent's default ({model}) until you pick another model.", { model: to }), w.id)
 }
 
 /**
@@ -209,10 +210,10 @@ function warnGone(w: Workflow, to: string) {
  */
 export function runWorkflow(id: string, only?: string, extra = ''): string[] {
   const w = listWorkflows().find((x) => x.id === id)
-  if (!w) throw new Error('That workflow is gone.')
-  if (w.error) throw new Error(`${w.name} can't run: ${w.error}`)
+  if (!w) throw new Error(t('That workflow is gone.'))
+  if (w.error) throw new Error(t("{workflow} can't run: {error}", { workflow: w.name, error: w.error }))
   const account = getAccount(w.model.accountId)
-  if (!account) throw new Error(`${w.name} can't run: its agent account was removed. Pick another agent.`)
+  if (!account) throw new Error(t("{workflow} can't run: its agent account was removed. Pick another agent.", { workflow: w.name }))
   const r = resolveModel(account, w.model.model)
   if (r.gone) warnGone(w, r.model)
   const targets = only ? [only] : w.projects.length ? w.projects : [workspaceOf(id)]
@@ -221,10 +222,10 @@ export function runWorkflow(id: string, only?: string, extra = ''): string[] {
     if (w.runs?.some((x) => x.cwd === cwd && (x.status === 'running' || x.status === 'needs'))) continue
     if (cwd === workspaceOf(id)) mkdirSync(cwd, { recursive: true })
     else if (isKey(cwd) || !existsSync(cwd)) {
-      notify(`${w.name} didn't run`, isKey(cwd) ? `${cwd} isn't open on this computer.` : `${cwd} doesn't exist anymore.`, id)
+      notify(t("{workflow} didn't run", { workflow: w.name }), isKey(cwd) ? t("{folder} isn't open on this computer.", { folder: cwd }) : t("{folder} doesn't exist anymore.", { folder: cwd }), id)
       continue
     }
-    const at = new Date().toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+    const at = new Date().toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' })
     const meta = createChat(projectIdOf(cwd) ?? '', { ...w.model, model: r.model }, w.mode, { title: `${w.name} · ${at}`, workflowId: id, cwd })
     started.push(meta.id)
     void sendMessage(meta.id, w.prompt + extra + UNATTENDED(w.name))
@@ -232,7 +233,7 @@ export function runWorkflow(id: string, only?: string, extra = ''): string[] {
       .finally(() => {
         changed()
         const run = runsOf(id).find((x) => x.chatId === meta.id)
-        if (run?.status === 'error') notify(`${w.name} failed`, lastError(meta.id), id, meta.id)
+        if (run?.status === 'error') notify(t('{workflow} failed', { workflow: w.name }), lastError(meta.id), id, meta.id)
       })
   }
   changed()
@@ -253,7 +254,7 @@ export function fireMeeting(event: MeetingEvent, folder: string) {
 
 const lastError = (chatId: string) => {
   const e = getChat(chatId).entries.findLast((x) => x.t === 'error')
-  return (e && 'text' in e ? e.text : 'See its run for details.').slice(0, 180)
+  return (e && 'text' in e ? e.text : t('See its run for details.')).slice(0, 180)
 }
 
 // Held until clicked or closed, like chats' notifications, so the click handler survives.
@@ -360,7 +361,7 @@ export function parseDraft(reply: string): WorkflowDraft {
     if (d.schedule) parseCron(d.schedule)
     return d
   } catch (err) {
-    throw new Error(`The agent's reply wasn't a workflow (${err instanceof Error ? err.message.split('\n')[0] : err}):\n\n${reply.trim().slice(0, 1500)}`)
+    throw new Error(`${t("The agent's reply wasn't a workflow ({error}):", { error: err instanceof Error ? err.message.split('\n')[0] : String(err) })}\n\n${reply.trim().slice(0, 1500)}`)
   }
 }
 
@@ -371,7 +372,7 @@ export function parseDraft(reply: string): WorkflowDraft {
  */
 export async function buildWorkflow(text: string, model: ModelChoice, projectPath?: string, draft?: WorkflowDraft): Promise<WorkflowDraft> {
   const account = getAccount(model.accountId)
-  if (!account) throw new Error('That agent account is gone. Pick another.')
+  if (!account) throw new Error(t('That agent account is gone. Pick another.'))
   const signal = AbortSignal.timeout(5 * 60_000)
   let reply = ''
   let failed = ''
@@ -395,6 +396,6 @@ export async function buildWorkflow(text: string, model: ModelChoice, projectPat
   }
   mkdirSync(o.cwd, { recursive: true })
   await (account.provider === 'claude' ? runClaude(o) : runCodex(o))
-  if (!reply.trim()) throw new Error(failed || (signal.aborted ? 'The agent took too long.' : 'The agent sent no reply.'))
+  if (!reply.trim()) throw new Error(failed || (signal.aborted ? t('The agent took too long.') : t('The agent sent no reply.')))
   return parseDraft(reply)
 }

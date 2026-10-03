@@ -1,5 +1,6 @@
 import type { GitStatus } from '../shared/types'
 import { execIn } from './platform'
+import { t } from '../shared/i18n'
 
 const run = execIn // a project inside WSL uses that Linux's git
 
@@ -66,7 +67,7 @@ async function tryGit(cwd: string, args: string[]): Promise<string | null> {
 }
 
 export function gitSwitch(cwd: string, name: string, create: boolean): Promise<string | null> {
-  if (!name.trim() || name.startsWith('-')) return Promise.resolve('Not a valid branch name.')
+  if (!name.trim() || name.startsWith('-')) return Promise.resolve(t('Not a valid branch name.'))
   return tryGit(cwd, create ? ['switch', '-c', name.trim()] : ['switch', name])
 }
 
@@ -136,7 +137,7 @@ export const gitDiscard = (cwd: string, ps: string[]) => tryGit(cwd, ['restore',
 
 /** Commit what's staged; with nothing staged, everything (VS Code's "smart commit"). */
 export async function gitCommit(cwd: string, message: string, all: boolean) {
-  if (!message.trim()) return 'Write a commit message first.'
+  if (!message.trim()) return t('Write a commit message first.')
   if (all) {
     const err = await tryGit(cwd, ['add', '-A'])
     if (err) return err

@@ -28,14 +28,14 @@ import { modelsFor } from './agents/models'
 import { checkForUpdate, whatsNew } from './update'
 import { startLog, log, brief, logFile } from './log'
 import { isWin, samePath, slash, wslOf } from './platform'
-import { getLang, langFor, setLang } from '../shared/i18n'
+import { getLang, langFor, setLang, t } from '../shared/i18n'
 
 const COLORS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db']
 let projects: Project[] = []
 const projectPath = (id: string) => {
   if (id === FILES) return homedir() // the Files space's terminal starts at home
   const p = projects.find((x) => x.id === id)
-  if (!p) throw new Error('Unknown project')
+  if (!p) throw new Error(t('Unknown project'))
   return p.path
 }
 
@@ -123,7 +123,7 @@ function createWindow() {
   // Reload with unsaved files (the renderer's beforeunload stopped it): let the user choose. Quitting already asked.
   win.webContents.on('will-prevent-unload', (e) => {
     if (quitting) return e.preventDefault()
-    const o = { type: 'warning' as const, buttons: ['Discard and reload', 'Cancel'], defaultId: 1, cancelId: 1, message: 'Reload with unsaved files?', detail: 'Your edits are not saved.' }
+    const o = { type: 'warning' as const, buttons: [t('Discard and reload'), t('Cancel')], defaultId: 1, cancelId: 1, message: t('Reload with unsaved files?'), detail: t('Your edits are not saved.') }
     if (dialog.showMessageBoxSync(win, o) === 0) e.preventDefault()
   })
   if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -189,7 +189,7 @@ function registerIpc() {
     const last = load<string | undefined>('last-open-dir.json', undefined)
     const w = look.getPrefs().wsl
     const defaultPath = w && !wslOf(last) ? normalize(wsl.unc(w.distro, w.home)) : last
-    const r = await dialog.showOpenDialog(win, { defaultPath, properties: ['openDirectory', 'createDirectory'], message: 'Open a project folder' })
+    const r = await dialog.showOpenDialog(win, { defaultPath, properties: ['openDirectory', 'createDirectory'], message: t('Open a project folder') })
     if (r.canceled || !r.filePaths[0]) return null
     save('last-open-dir.json', dirname(r.filePaths[0]))
     return openPath(r.filePaths[0])
@@ -353,7 +353,7 @@ function registerIpc() {
     if (p.lang !== undefined) applyLang() // the renderer reloads itself
   })
   handle('notify:test', (_e, title) => {
-    if (Notification.isSupported()) new Notification({ title, body: 'This is how those guys tells you an agent needs you.' }).show()
+    if (Notification.isSupported()) new Notification({ title, body: t('This is how those guys tells you an agent needs you.') }).show()
     chats.chime('Ding')
   })
   handle('sound:play', (_e, sound) => void chats.chime(sound))
@@ -467,20 +467,20 @@ if (process.env.TG_USER_DATA) app.setPath('userData', process.env.TG_USER_DATA)
 function setMenu() {
   // Windows shows no menu bar (the top bar is the title bar), only its shortcuts work, and Ctrl+C/Ctrl+R there
   // belong to terminals and the composer: no Edit menu or reload; the Agents and Help items are in Profile too.
-  const mac: MenuItemConstructorOptions[] = [{ role: 'appMenu' }, { label: 'Edit', submenu: [{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }]
+  const mac: MenuItemConstructorOptions[] = [{ role: 'appMenu' }, { label: t('Edit'), submenu: [{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }]
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       ...(isWin ? [] : mac),
-      { label: 'View', submenu: [...(isWin ? [] : [{ role: 'reload' } as const]), { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+      { label: t('View'), submenu: [...(isWin ? [] : [{ role: 'reload' } as const]), { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
       {
-        label: 'Agents',
+        label: t('Agents'),
         submenu: [
-          { label: 'Let Agents Control This App', type: 'checkbox', checked: !!look.getPrefs().mcp, click: (i) => setAgentControl(i.checked) },
-          { label: 'Copy Claude Code Setup Command', click: () => clipboard.writeText(mcp.setupCommand()) },
+          { label: t('Let Agents Control This App'), type: 'checkbox', checked: !!look.getPrefs().mcp, click: (i) => setAgentControl(i.checked) },
+          { label: t('Copy Claude Code Setup Command'), click: () => clipboard.writeText(mcp.setupCommand()) },
         ],
       },
-      ...(isWin ? [] : [{ label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'close', accelerator: 'Cmd+Shift+W' }] } satisfies MenuItemConstructorOptions]),
-      { role: 'help', submenu: [{ label: 'Reveal Debug Log', click: () => shell.showItemInFolder(logFile()) }] },
+      ...(isWin ? [] : [{ label: t('Window'), submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'close', accelerator: 'Cmd+Shift+W' }] } satisfies MenuItemConstructorOptions]),
+      { role: 'help', submenu: [{ label: t('Reveal Debug Log'), click: () => shell.showItemInFolder(logFile()) }] },
     ])
   )
 }
@@ -573,16 +573,16 @@ function askToQuit(): 'quit' | 'save' | 'cancel' {
   if (!servers.length && !working && !unsaved && !recording) return 'quit'
   const stops = [
     ...servers.map((s) => `• ${s}`),
-    working ? `• ${working} agent${working > 1 ? 's' : ''} still working (their chats are saved)` : '',
-    recording ? '• the meeting being recorded (its transcript so far is kept)' : '',
+    working === 1 ? t('• 1 agent still working (their chats are saved)') : working ? t('• {n} agents still working (their chats are saved)', { n: working }) : '',
+    recording ? t('• the meeting being recorded (its transcript so far is kept)') : '',
   ].filter(Boolean)
   const detail = [
-    stops.length ? `This stops:\n${stops.join('\n')}` : '',
-    unsaved ? `Not saved yet:\n${dirtyPaths.slice(0, 10).map((p) => `• ${basename(p)}`).join('\n')}${unsaved > 10 ? `\n• and ${unsaved - 10} more` : ''}` : '',
+    stops.length ? `${t('This stops:')}\n${stops.join('\n')}` : '',
+    unsaved ? `${t('Not saved yet:')}\n${dirtyPaths.slice(0, 10).map((p) => `• ${basename(p)}`).join('\n')}${unsaved > 10 ? `\n${t('• and {n} more', { n: unsaved - 10 })}` : ''}` : '',
   ].filter(Boolean).join('\n\n')
-  const buttons = unsaved ? ['Save and quit', 'Discard and quit', 'Cancel'] : ['Stop everything and quit', 'Cancel']
+  const buttons = unsaved ? [t('Save and quit'), t('Discard and quit'), t('Cancel')] : [t('Stop everything and quit'), t('Cancel')]
   const win = chats.appWindow()
-  const o = { type: 'warning' as const, buttons, defaultId: 0, cancelId: buttons.length - 1, message: 'Quit those guys?', detail }
+  const o = { type: 'warning' as const, buttons, defaultId: 0, cancelId: buttons.length - 1, message: t('Quit those guys?'), detail }
   const i = win ? dialog.showMessageBoxSync(win, o) : dialog.showMessageBoxSync(o)
   return i === buttons.length - 1 ? 'cancel' : unsaved && i === 0 ? 'save' : 'quit'
 }
@@ -599,7 +599,7 @@ app.on('before-quit', async (e) => {
     if (choice === 'cancel') return
     const wc = mainWin && !mainWin.isDestroyed() ? mainWin.webContents : undefined
     if (choice === 'save' && !(await mcp.askRenderer(wc, 'app_save_all', {}).catch(() => false))) {
-      dialog.showMessageBoxSync({ type: 'error', message: 'Some files could not be saved', detail: 'Nothing was closed. Save or discard them, then quit again.' })
+      dialog.showMessageBoxSync({ type: 'error', message: t('Some files could not be saved'), detail: t('Nothing was closed. Save or discard them, then quit again.') })
       return
     }
     await mcp.askRenderer(wc, 'app_flush', {}).catch(() => {}) // pending layout saves; best effort

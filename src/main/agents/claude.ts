@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { CLAUDE, contextWindowOf } from './models'
 import { inHost, pathFor, wslEnv, wslOf } from '../platform'
+import { t } from '../../shared/i18n'
 
 export interface RunOptions {
   account: Account
@@ -153,7 +154,7 @@ export async function claudeMcp(account: Account, cwd: string, signal: AbortSign
   try {
     let all = await q.mcpServerStatus()
     for (let i = 0; i < 30 && all.some((s) => s.status === 'pending') && !signal.aborted; i++) all = (await sleep(500), await q.mcpServerStatus())
-    if (!all.length) return say('No MCP servers are set up for this folder.')
+    if (!all.length) return say(t('No MCP servers are set up for this folder.'))
     say(all.map((s) => `${s.name}: ${s.status}${s.error ? ` (${s.error})` : ''}`).join('\n'))
     for (const s of all.filter((x) => x.status === 'needs-auth')) {
       if (signal.aborted) return
@@ -161,7 +162,7 @@ export async function claudeMcp(account: Account, cwd: string, signal: AbortSign
       const r: { authUrl?: string; callbackExpected?: boolean } = await (q as any).mcpAuthenticate(s.name)
       if (r.authUrl) {
         open(r.authUrl)
-        say(`Sign in to ${s.name} in your browser. If it didn't open: ${r.authUrl}`)
+        say(t("Sign in to {server} in your browser. If it didn't open: {url}", { server: s.name, url: r.authUrl }))
       }
       let status = s.status
       for (const until = Date.now() + 5 * 60_000; status === 'needs-auth' && Date.now() < until && !signal.aborted; ) {
@@ -170,7 +171,7 @@ export async function claudeMcp(account: Account, cwd: string, signal: AbortSign
         status = (await q.mcpServerStatus()).find((x) => x.name === s.name)?.status ?? status
       }
       if (status === 'connected') toldAuth.delete(`${account.id}:${s.name}`)
-      if (!signal.aborted) say(status === 'connected' ? `${s.name}: connected.` : `${s.name}: still ${status}. Run /mcp to try again.`)
+      if (!signal.aborted) say(status === 'connected' ? t('{server}: connected.', { server: s.name }) : t('{server}: still {status}. Run /mcp to try again.', { server: s.name, status }))
     }
   } finally {
     signal.removeEventListener('abort', stop)
@@ -272,7 +273,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
         o.onBusy?.(true)
         // Claude idles until a background agent reports, which can take many minutes: say so, or the chat looks hung.
         const w = m.state === 'idle' && !pending.size ? bgWork.join(', ') : ''
-        if (w && w !== waitingOn) o.emit({ t: 'notice', text: `Waiting on background work: ${w}. Send a message to steer, esc to stop.` })
+        if (w && w !== waitingOn) o.emit({ t: 'notice', text: t('Waiting on background work: {work}. Send a message to steer, esc to stop.', { work: w }) })
         waitingOn = w
       }
     } else if (m.type === 'assistant') {
@@ -298,12 +299,15 @@ export async function runClaude(o: RunOptions): Promise<void> {
       // A steer that came too late to fold in runs as its own follow-up turn; the chat's turn ends with the last one.
       // ponytail: a CLI without either UUID echo counts everything as answered, so a late steer is dropped.
       for (const u of m.user_message_uuids ?? (m.user_message_uuid ? [m.user_message_uuid] : [...pending])) pending.delete(u)
-      if (m.subtype !== 'success') o.emit({ t: 'error', text: `Claude stopped: ${m.subtype.replace(/_/g, ' ')}` })
+      if (m.subtype !== 'success') o.emit({ t: 'error', text: t('Claude stopped: {reason}', { reason: m.subtype.replace(/_/g, ' ') }) })
       if (pending.size) continue
       // The CLI's own "needs auth" hint only shows in its terminal UI, and a skill whose server isn't signed in just fails.
       const auth = (await Promise.resolve().then(() => q.mcpServerStatus()).catch(() => [])).filter((s) => s.status === 'needs-auth' && !toldAuth.has(`${o.account.id}:${s.name}`))
       auth.forEach((s) => toldAuth.add(`${o.account.id}:${s.name}`))
-      if (auth.length) o.emit({ t: 'notice', text: `${auth.map((s) => s.name).join(', ')} need${auth.length > 1 ? '' : 's'} sign-in. Run /mcp to sign in.` })
+      if (auth.length) {
+        const servers = auth.map((s) => s.name).join(', ')
+        o.emit({ t: 'notice', text: auth.length > 1 ? t('{servers} need sign-in. Run /mcp to sign in.', { servers }) : t('{servers} needs sign-in. Run /mcp to sign in.', { servers }) })
+      }
       const ctx = lastInput ? Math.round((lastInput / contextWindowOf(o.account, o.model)) * 100) : undefined
       o.emit({ t: 'turn_end', ctx, costUsd: m.total_cost_usd })
     }

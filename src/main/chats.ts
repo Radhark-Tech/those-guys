@@ -16,6 +16,7 @@ import { execFile } from 'node:child_process'
 import { getPrefs } from './look'
 import { commandsFor, expandCodexPrompt } from './agents/commands'
 import { pathFor, wslOf } from './platform'
+import { dateLocale, t } from '../shared/i18n'
 
 let metas: Record<string, ChatMeta> | null = null
 
@@ -159,8 +160,8 @@ function notifyNeeded(id: string, e: Extract<LogEntry, { t: 'permission' | 'ques
   const win = appWindow()
   if (!win || (win.isFocused() && win.isVisible()) || !Notification.isSupported() || getPrefs().notify === false) return
   const meta = all()[id]
-  const body = e.t === 'permission' ? `Wants to run ${e.tool}${e.summary ? `: ${e.summary}` : ''}` : e.t === 'question' ? e.questions[0]?.question ?? 'Has a question for you' : 'The plan is ready for your review'
-  const n = new Notification({ title: `${meta?.title ?? 'A chat'} needs you`, body: body.slice(0, 180) })
+  const body = e.t === 'permission' ? (e.summary ? t('Wants to run {tool}: {summary}', { tool: e.tool, summary: e.summary }) : t('Wants to run {tool}', { tool: e.tool })) : e.t === 'question' ? e.questions[0]?.question ?? t('Has a question for you') : t('The plan is ready for your review')
+  const n = new Notification({ title: t('{title} needs you', { title: meta?.title ?? t('A chat') }), body: body.slice(0, 180) })
   shown.add(n)
   n.on('click', () => {
     shown.delete(n)
@@ -253,7 +254,7 @@ async function codexStatus(id: string, account: Account) {
   const mine = () => Object.values(limits).filter((l) => l.accountId === account.id)
   if (!mine().some((l) => l.kind === 'five_hour' && (l.resetsAt ?? 0) > now)) {
     const luna = modelsFor(account).find((m) => /luna/.test(m.id))?.id ?? all()[id].model.model
-    append(id, { t: 'notice', text: `No Codex usage from the last 5h. Asking ${luna} (low) for a fresh reading…`, ts: Date.now() })
+    append(id, { t: 'notice', text: t('No Codex usage from the last 5h. Asking {model} (low) for a fresh reading…', { model: luna }), ts: Date.now() })
     const ctrl = new AbortController()
     const run = startRunning(id, ctrl)
     const no = () => Promise.reject(new Error('not interactive'))
@@ -264,9 +265,9 @@ async function codexStatus(id: string, account: Account) {
       try { send('chat:busy', { chatId: id, busy: false }) } finally { run.finish() }
     }
   }
-  const at = (t?: number) => (t ? new Date(t * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '?')
-  const rows = mine().map((l) => `${l.kind.replace('five_hour', '5h').replace('seven_day', 'week')}: ${Math.round((l.utilization ?? 0) * 100)}% used, resets ${at(l.resetsAt)}`)
-  append(id, { t: 'notice', text: rows.length ? `Codex usage · ${account.label}\n${rows.join('\n')}` : 'Codex did not report usage. Try again after a prompt.', ts: Date.now() })
+  const at = (t?: number) => (t ? new Date(t * 1000).toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '?')
+  const rows = mine().map((l) => t('{kind}: {pct}% used, resets {at}', { kind: l.kind.replace('five_hour', '5h').replace('seven_day', t('week')), pct: Math.round((l.utilization ?? 0) * 100), at: at(l.resetsAt) }))
+  append(id, { t: 'notice', text: rows.length ? `${t('Codex usage · {account}', { account: account.label })}\n${rows.join('\n')}` : t('Codex did not report usage. Try again after a prompt.'), ts: Date.now() })
 }
 
 /** /help, /memory, /export, /add-dir: the CLI only has these in its terminal UI (Codex exec has none), so the app answers them. */
@@ -276,7 +277,7 @@ async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: str
   const claude = account.provider === 'claude'
   if (cmd === 'help') {
     const cs = await commandsFor(account, cwd)
-    return say(`${cs.map((c) => `/${c.name}${c.argumentHint ? ' ' + c.argumentHint : ''}  ${c.description.split('\n')[0].slice(0, 90)}`).join('\n')}\n\nCommands only the terminal runs (/permissions, /hooks, /plugin…) offer to open in a shell pane.`)
+    return say(`${cs.map((c) => `/${c.name}${c.argumentHint ? ' ' + c.argumentHint : ''}  ${c.description.split('\n')[0].slice(0, 90)}`).join('\n')}\n\n${t('Commands only the terminal runs (/permissions, /hooks, /plugin…) offer to open in a shell pane.')}`)
   }
   if (cmd === 'memory') {
     const file = claude ? 'CLAUDE.md' : 'AGENTS.md'
@@ -286,7 +287,7 @@ async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: str
     // the Code view only opens project files; the user's own memory opens in the default editor
     if (arg !== 'user' && meta.projectId) send('code:open', { projectId: meta.projectId, path })
     else void shell.openPath(path)
-    return say(`Opened ${path}.${arg === 'user' ? '' : ` Your memory for every project: /memory user (${user}).`}`)
+    return say(arg === 'user' ? t('Opened {path}.', { path }) : t('Opened {path}. Your memory for every project: /memory user ({user}).', { path, user }))
   }
   if (cmd === 'export') {
     const dir = meta.projectId ? outDir(meta.projectId) : cwd
@@ -296,15 +297,15 @@ async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: str
     // what was said and done up to the /export line itself
     const md = toTurns(logOf(id).slice(0, -1)).map((t) => `## ${t.who}\n\n${t.lines.map((l) => l.text).join('\n\n')}`).join('\n\n')
     writeFileSync(path, `# ${meta.title}\n\n${md}\n`)
-    return say(`Exported to ${path}${meta.projectId ? ' (in Artifacts)' : ''}.`)
+    return say(meta.projectId ? t('Exported to {path} (in Artifacts).', { path }) : t('Exported to {path}.', { path }))
   }
   // add-dir
-  if (!claude) return say('Codex works in the project folder only; /add-dir is for Claude chats.')
-  if (!arg) return say(meta.dirs?.length ? `Extra folders:\n${meta.dirs.join('\n')}` : 'Usage: /add-dir <folder>. Lets Claude read and edit a folder outside this project.')
+  if (!claude) return say(t('Codex works in the project folder only; /add-dir is for Claude chats.'))
+  if (!arg) return say(meta.dirs?.length ? `${t('Extra folders:')}\n${meta.dirs.join('\n')}` : t('Usage: /add-dir <folder>. Lets Claude read and edit a folder outside this project.'))
   const dir = resolve(cwd, arg.replace(/^~(?=\/|$)/, homedir()))
-  if (!existsSync(dir) || !statSync(dir).isDirectory()) return say(`No folder at ${dir}.`)
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return say(t('No folder at {dir}.', { dir }))
   if (!meta.dirs?.includes(dir)) update(id, { dirs: [...(meta.dirs ?? []), dir] })
-  say(`Added ${dir}. Claude can use it from the next message.`)
+  say(t('Added {dir}. Claude can use it from the next message.', { dir }))
 }
 
 /** Claude /mcp: the CLI only runs it in its terminal UI, so the app lists the servers and runs any sign-in itself. */
@@ -316,7 +317,7 @@ async function mcpCommand(id: string, account: Account, cwd: string) {
   try {
     await claudeMcp(account, cwd, ctrl.signal, say, (url) => void shell.openExternal(url))
   } catch (err: any) {
-    if (!ctrl.signal.aborted) say(`/mcp failed: ${err?.message ?? err}`)
+    if (!ctrl.signal.aborted) say(t('/mcp failed: {error}', { error: err?.message ?? String(err) }))
   } finally {
     running.delete(id)
     try { send('chat:busy', { chatId: id, busy: false }) } finally { run.finish() }
@@ -401,10 +402,10 @@ export async function steer(id: string, text: string, images: string[] = []): Pr
 export async function sendMessage(id: string, text: string, opts: { raw?: boolean; images?: string[] } = {}) {
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
-  if (!meta || !account) return send('chat:error', { chatId: id, text: 'That account no longer exists. Pick another model.' })
+  if (!meta || !account) return send('chat:error', { chatId: id, text: t('That account no longer exists. Pick another model.') })
   const active = running.get(id)
   if (active) {
-    if (active.busy) return send('chat:error', { chatId: id, text: 'Still working on the last message. Press esc to interrupt.' })
+    if (active.busy) return send('chat:error', { chatId: id, text: t('Still working on the last message. Press esc to interrupt.') })
     if (await active.next?.(text, opts.images ?? [])) return
     await active.done
     return sendMessage(id, text, opts)
@@ -421,7 +422,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   if (slash && /^\/compact\b/.test(text.trim())) return compact(id)
   if (slash && /^\/plan\b/.test(text.trim())) {
     setMode(id, meta.mode === 'plan' ? meta.work ?? 'auto' : 'plan')
-    return append(id, { t: 'notice', text: meta.mode === 'plan' ? 'Left plan mode.' : 'Plan mode: the agent plans and makes no edits. /plan again to leave.', ts: Date.now() })
+    return append(id, { t: 'notice', text: meta.mode === 'plan' ? t('Left plan mode.') : t('Plan mode: the agent plans and makes no edits. /plan again to leave.'), ts: Date.now() })
   }
   if (slash && account.provider === 'claude' && /^\/mcp\b/.test(text.trim())) return mcpCommand(id, account, cwd)
   const [, cmd, arg = ''] = text.trim().match(/^\/(help|memory|export|add-dir)(?:\s+([\s\S]*))?$/) ?? []
@@ -430,7 +431,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   if (slash && account.provider === 'codex' && /^\/status\b/.test(text.trim())) return codexStatus(id, account)
   if (slash && account.provider === 'codex') {
     const x = expandCodexPrompt(account, text)
-    if (x == null) return send('chat:error', { chatId: id, text: `Codex has no ${text.trim().split(/\s/)[0]} here. /status shows your usage (the first time, it sends a quick prompt to Codex). Custom prompts run as /prompts:<name>.` })
+    if (x == null) return send('chat:error', { chatId: id, text: t('Codex has no {cmd} here. /status shows your usage (the first time, it sends a quick prompt to Codex). Custom prompts run as /prompts:<name>.', { cmd: text.trim().split(/\s/)[0] }) })
     body = x
   }
   // The CLI only parses a command at the very start of the prompt, so nothing may be packed in front of it.
@@ -592,12 +593,12 @@ export async function compact(id: string) {
   append(id, { t: 'user', text: '/compact', ts: Date.now() })
   if (account.provider === 'claude' && meta.sessions[account.id]) {
     await sendMessage(id, '/compact', { raw: true })
-    append(id, { t: 'notice', text: 'Compacted. Claude kept a summary of the conversation.', ts: Date.now() })
+    append(id, { t: 'notice', text: t('Compacted. Claude kept a summary of the conversation.'), ts: Date.now() })
   } else {
     const sessions = { ...meta.sessions }
     delete sessions[account.id]
     update(id, { sessions, ctx: 0 })
-    append(id, { t: 'notice', text: 'Compacted. The next turn starts a fresh session with a condensed summary of this chat.', ts: Date.now() })
+    append(id, { t: 'notice', text: t('Compacted. The next turn starts a fresh session with a condensed summary of this chat.'), ts: Date.now() })
   }
 }
 

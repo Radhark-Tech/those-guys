@@ -11,6 +11,7 @@ import { fireMeeting, home, slug } from './workflows'
 import { getPrefs } from './look'
 import { log } from './log'
 import { replaceFile } from './store'
+import { dateLocale, t } from '../shared/i18n'
 
 /** ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/: meeting.json, transcript.md, summary.md. */
 export const meetingsDir = () => join(home(), 'meetings')
@@ -34,7 +35,7 @@ const read = (id: string, file: string) => {
 }
 /** Ids come from the renderer and become paths: only meetings that are there. */
 function known(id: string) {
-  if (!/^[\w-]+$/.test(id) || !existsSync(join(dirOf(id), 'meeting.json'))) throw new Error('That meeting is gone.')
+  if (!/^[\w-]+$/.test(id) || !existsSync(join(dirOf(id), 'meeting.json'))) throw new Error(t('That meeting is gone.'))
   return id
 }
 const changed = () => send('meetings:changed', null)
@@ -90,8 +91,8 @@ export function listMics(): Promise<MicList> {
 const cleanLabel = (s = '') => s.replace(/\s+/g, ' ').trim().slice(0, 40) || undefined
 
 export function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string): Meeting {
-  if (cur) throw new Error('A meeting is already being recorded.')
-  if (process.platform !== 'darwin' || !existsSync(helper())) throw new Error("The recorder isn't built: run pnpm meetingd (needs macOS 26 and Xcode).")
+  if (cur) throw new Error(t('A meeting is already being recorded.'))
+  if (process.platform !== 'darwin' || !existsSync(helper())) throw new Error(t("The recorder isn't built: run pnpm meetingd (needs macOS 26 and Xcode)."))
   title = title.replace(/\s+/g, ' ').trim().slice(0, 120)
   const untitled = !title
   const now = new Date()
@@ -144,7 +145,7 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
   proc.stderr!.on('data', (d) => log('meetingd', String(d).trim()))
   proc.on('error', (err) => log('meetingd', `spawn: ${err.message}`))
   proc.on('close', (code) => {
-    const error = code ? (cur?.id === id && cur.error) || `The recorder stopped unexpectedly (exit ${code}).` : undefined
+    const error = code ? (cur?.id === id && cur.error) || t('The recorder stopped unexpectedly (exit {code}).', { code }) : undefined
     if (cur?.id === id) cur = null
     if (existsSync(dirOf(id))) update(id, { endedAt: Date.now() })
     state({ id, status: error ? 'error' : 'stopped', error })
@@ -235,7 +236,7 @@ export function setLabel(id: string, label: string) {
 /** The card's second line: when, how long, who for. */
 export const cardLine = (m: Meeting) =>
   [
-    new Date(m.startedAt).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }),
+    new Date(m.startedAt).toLocaleDateString(dateLocale(), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }),
     m.endedAt ? `${Math.max(1, Math.round((m.endedAt - m.startedAt) / 60_000))} min` : '',
     m.label ?? '',
   ].filter(Boolean).join(' · ')
@@ -243,7 +244,7 @@ export const cardLine = (m: Meeting) =>
 /** The meeting on Slack: its card (kept as card.png) as the message, the summary in the thread. Only when asked. */
 export async function toSlack(id: string, channel: string, name: string) {
   const { meta, summary } = getMeeting(id)
-  if (!summary.trim()) throw new Error('Summarize it first: the summary is what goes in the Slack thread.')
+  if (!summary.trim()) throw new Error(t('Summarize it first: the summary is what goes in the Slack thread.'))
   const line = cardLine(meta)
   const card = await renderCard(meta.title, line)
   writeFileSync(join(dirOf(id), 'card.png'), card)
@@ -255,7 +256,7 @@ export async function toSlack(id: string, channel: string, name: string) {
 
 export async function deleteMeeting(id: string) {
   known(id)
-  if (cur?.id === id) throw new Error('Stop the recording first.')
+  if (cur?.id === id) throw new Error(t('Stop the recording first.'))
   const m = readMeta(id)
   for (const c of Object.values(m.chatIds)) if (c) markDone(c)
   await shell.trashItem(dirOf(id))
@@ -315,7 +316,7 @@ async function micOn() {
   lastPrompt = Date.now()
   const title = await chromeMeeting()
   if (cur) return
-  const n = new Notification({ title: 'Meeting started?', body: title ? `Click to record "${title}" with a live transcript.` : 'Click to record it with a live transcript.' })
+  const n = new Notification({ title: t('Meeting started?'), body: title ? t('Click to record "{title}" with a live transcript.', { title }) : t('Click to record it with a live transcript.') })
   shown.add(n)
   n.on('click', () => {
     shown.delete(n)

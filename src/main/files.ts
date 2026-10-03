@@ -4,6 +4,7 @@ import { join, relative, isAbsolute, dirname, basename } from 'node:path'
 import { shell, type WebContents } from 'electron'
 import type { DirEntry } from '../shared/types'
 import { execIn, slash } from './platform'
+import { t } from '../shared/i18n'
 
 const run = execIn // a project inside WSL uses that Linux's git and rg
 const HIDDEN = new Set(['.git', 'node_modules', '.DS_Store', 'out', 'dist', '.next', '.turbo'])
@@ -31,7 +32,7 @@ export async function inside(root: string, p: string): Promise<string> {
       probe = parent
     }
   }
-  throw new Error(`Refusing to touch ${p}: it is outside the project`)
+  throw new Error(t('Refusing to touch {path}: it is outside the project', { path: p }))
 }
 
 export async function listDir(root: string, dir: string): Promise<DirEntry[]> {
@@ -58,7 +59,7 @@ export async function renamePath(root: string, from: string, to: string): Promis
   const there = await lstat(dst).catch(() => null)
   if (there) {
     const s = await lstat(src)
-    if (s.ino !== there.ino || s.dev !== there.dev) throw new Error(`${basename(dst)} already exists`)
+    if (s.ino !== there.ino || s.dev !== there.dev) throw new Error(t('{name} already exists', { name: basename(dst) }))
   }
   await rename(src, dst)
 }
@@ -125,7 +126,7 @@ export async function search(root: string, query: string, o: SearchOpts): Promis
     const args = ['--json', '--max-count', '50', '--max-columns', '300', o.caseSensitive ? '--case-sensitive' : '--smart-case', ...(o.regex ? [] : ['--fixed-strings']), ...(o.wholeWord ? ['-w'] : []), ...globs(o.include, false), ...globs(o.exclude, true), '--path-separator', '/', '--', query, '.']
     const { stdout } = await run('rg', args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }).catch((e) => {
       if (e.code === 'ENOENT') throw e // no rg: fall back to git grep below
-      if (e.code === 2 && !e.stdout) throw Object.assign(new Error(String(e.stderr).trim().split('\n').pop() || 'Search failed'), { shown: true })
+      if (e.code === 2 && !e.stdout) throw Object.assign(new Error(String(e.stderr).trim().split('\n').pop() || t('Search failed')), { shown: true })
       return { stdout: e.stdout ?? '' } // exit 1 is just "no matches"; exit 2 with matches is a partial read error"
     })
     for (const line of String(stdout).split('\n')) {
@@ -144,7 +145,7 @@ export async function search(root: string, query: string, o: SearchOpts): Promis
   } catch (err: any) {
     if (err?.shown) throw err
     const { stdout } = await run('git', ['grep', '-n', '--column', ...(o.caseSensitive ? [] : ['-i']), ...(o.wholeWord ? ['-w'] : []), ...(o.regex ? ['-E'] : ['-F']), '--', query], { cwd: root, maxBuffer: 64 * 1024 * 1024 }).catch((e) => {
-      if (e.code !== 1) throw new Error(String(e.stderr).trim().split('\n').pop() || 'Search is unavailable: install ripgrep, or open a git repo')
+      if (e.code !== 1) throw new Error(String(e.stderr).trim().split('\n').pop() || t('Search is unavailable: install ripgrep, or open a git repo'))
       return { stdout: e.stdout ?? '' } // exit 1 is just "no matches"
     })
     for (const line of String(stdout).split('\n').slice(0, 2000)) {
@@ -224,7 +225,7 @@ export async function insideAny(roots: string[], p: string): Promise<string> {
       return await inside(r, p)
     } catch {}
   }
-  throw Object.assign(new Error(`Refusing to touch ${p}: it is outside every open project`), { code: 'NoPermissions' })
+  throw Object.assign(new Error(t('Refusing to touch {path}: it is outside every open project', { path: p })), { code: 'NoPermissions' })
 }
 
 const fsCode = (e: any) => (e?.code === 'ENOENT' ? 'FileNotFound' : e?.code === 'EEXIST' ? 'FileExists' : e?.code === 'EISDIR' ? 'FileIsADirectory' : e?.code === 'ENOTDIR' ? 'FileNotADirectory' : e?.code === 'NoPermissions' ? 'NoPermissions' : 'Unknown')

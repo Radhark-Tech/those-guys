@@ -4,19 +4,20 @@ import { query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { Account, SlashCommand } from '../../shared/types'
 import { codexHome } from './models'
 import { claudeBin } from './claude'
+import { t } from '../../shared/i18n'
 
-// The app's own commands work on every agent.
-const APP: SlashCommand[] = [
-  { name: 'compact', description: 'Condense the conversation to free up context', argumentHint: '' },
-  { name: 'plan', description: 'Toggle plan mode: the agent plans and makes no edits', argumentHint: '' },
-  { name: 'new', description: 'Start a new conversation in this pane; the current one stays saved', argumentHint: '' },
-  { name: 'help', description: 'List the commands this chat understands', argumentHint: '' },
-  { name: 'memory', description: "Open the project's CLAUDE.md / AGENTS.md (user: your own, for every project)", argumentHint: '[user]' },
-  { name: 'export', description: 'Save this chat as Markdown in Artifacts', argumentHint: '' },
+// The app's own commands work on every agent. Functions: t() needs the app's language, set once the app is ready.
+const app = (): SlashCommand[] => [
+  { name: 'compact', description: t('Condense the conversation to free up context'), argumentHint: '' },
+  { name: 'plan', description: t('Toggle plan mode: the agent plans and makes no edits'), argumentHint: '' },
+  { name: 'new', description: t('Start a new conversation in this pane; the current one stays saved'), argumentHint: '' },
+  { name: 'help', description: t('List the commands this chat understands'), argumentHint: '' },
+  { name: 'memory', description: t("Open the project's CLAUDE.md / AGENTS.md (user: your own, for every project)"), argumentHint: '[user]' },
+  { name: 'export', description: t('Save this chat as Markdown in Artifacts'), argumentHint: '' },
 ]
-const ADD_DIR: SlashCommand = { name: 'add-dir', description: 'Let Claude read and edit a folder outside this project', argumentHint: '<folder>' }
+const addDir = (): SlashCommand => ({ name: 'add-dir', description: t('Let Claude read and edit a folder outside this project'), argumentHint: t('<folder>') })
 // Codex exec has no /status; the app reads Codex's usage log instead (chats.ts).
-const CODEX_STATUS: SlashCommand = { name: 'status', description: 'Your 5h and weekly Codex usage', argumentHint: '' }
+const codexStatus = (): SlashCommand => ({ name: 'status', description: t('Your 5h and weekly Codex usage'), argumentHint: '' })
 // Claude built-ins whose state the app owns (model picker, chat list); running them in the session would desync the pane.
 const HIDDEN = new Set(['compact', 'plan', 'model', 'effort', 'clear'])
 
@@ -60,13 +61,13 @@ function codexPrompts(a: Account): (SlashCommand & { body: string })[] {
 // ponytail: listing Claude's commands spawns the CLI, so a folder's list is reused for a minute.
 const cache = new Map<string, { at: number; p: Promise<SlashCommand[]> }>()
 export function commandsFor(a: Account, cwd: string): Promise<SlashCommand[]> {
-  if (a.provider === 'codex') return Promise.resolve([...APP, CODEX_STATUS, ...codexPrompts(a).map(({ body, ...c }) => c)])
+  if (a.provider === 'codex') return Promise.resolve([...app(), codexStatus(), ...codexPrompts(a).map(({ body, ...c }) => c)])
   const key = `${a.id}:${cwd}`
   const hit = cache.get(key)
   if (hit && Date.now() - hit.at < 60_000) return hit.p
   const p = claudeCommands(a, cwd)
-    .then((cs) => [...APP, ADD_DIR, ...cs])
-    .catch(() => [...APP, ADD_DIR])
+    .then((cs) => [...app(), addDir(), ...cs])
+    .catch(() => [...app(), addDir()])
   cache.set(key, { at: Date.now(), p })
   return p
 }

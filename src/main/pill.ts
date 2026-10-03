@@ -1,5 +1,6 @@
 import { BrowserWindow, screen } from 'electron'
 import { appWindow } from './chats'
+import { t } from '../shared/i18n'
 
 /**
  * The floating meeting pill: while a meeting records and the app isn't in front, a small always-on-top capsule at
@@ -8,7 +9,7 @@ import { appWindow } from './chats'
  */
 const W = 48
 const H = 104
-const PAGE = `<!doctype html><title>pill</title><style>
+const page = () => `<!doctype html><title>pill</title><style>
 html,body{margin:0;height:100%;background:transparent;overflow:hidden;-webkit-user-select:none;cursor:default}
 #p{position:absolute;inset:4px;border-radius:20px;background:#1d1e2b;border:1px solid #3a3b52;box-shadow:0 4px 14px rgba(0,0,0,.35);
   display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:9px 0 13px;box-sizing:border-box;-webkit-app-region:drag}
@@ -17,7 +18,7 @@ html,body{margin:0;height:100%;background:transparent;overflow:hidden;-webkit-us
 svg{width:18px;height:18px;fill:none;stroke:#F1EFFA;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 #b{display:flex;gap:3px;align-items:center;height:24px}
 #b i{display:block;width:4px;height:4px;border-radius:2px;background:#4ADE80;transition:height .12s linear}
-</style><div id=p><button id=o title="Open the meeting"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></button><div id=b title="Me · both · Them"><i></i><i></i><i></i></div></div>
+</style><div id=p><button id=o title="${t('Open the meeting')}"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></button><div id=b title="${t('Me · both · Them')}"><i></i><i></i><i></i></div></div>
 <script>
 o.onclick = () => (document.title = 'open ' + Date.now())
 const bar = (v) => Math.round(4 + Math.min(1, Math.sqrt(v)) * 20) + 'px'
@@ -49,7 +50,7 @@ function create() {
   pill.webContents.on('page-title-updated', (_e, t) => t.startsWith('open ') && open())
   pill.webContents.on('will-navigate', (e) => e.preventDefault())
   pill.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  void pill.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(PAGE))
+  void pill.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page()))
   const app = appWindow()
   for (const ev of ['focus', 'blur', 'show', 'hide', 'minimize', 'restore'] as const) app?.on(ev as any, sync)
   pill.on('closed', () => (pill = null))

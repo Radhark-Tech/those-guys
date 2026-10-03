@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import type { Account, ChatMeta, Meeting, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand, SyncStatus, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
+import { t } from './i18n'
 import type { Detected, Look, Prefs } from '../main/look'
 import type { FoundProject, PastPrompt } from '../main/history'
 import type { ProviderStat, SearchHit, SearchOpts } from '../main/files'
@@ -410,7 +411,7 @@ export const PrefsPatchSchema = z.object({
 
 const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'plan', 'review'] as const
 export const WorkflowSchema = z.object({
-  id: z.string().regex(/^\w[\w.-]*$/, 'use letters, digits, - and _ in the file name').or(z.literal('')), // the file name; '' = new
+  id: z.string().regex(/^\w[\w.-]*$/, { error: () => t('use letters, digits, - and _ in the file name') }).or(z.literal('')), // the file name; '' = new
   name: z.string().trim().min(1).max(120),
   prompt: z.string().trim().min(1),
   schedule: z.string().trim().min(1).nullable(),

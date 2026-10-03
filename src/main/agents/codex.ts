@@ -6,6 +6,7 @@ import type { RunOptions } from './claude'
 import { codexHome, contextWindowOf } from './models'
 import type { PermissionMode } from '../../shared/types'
 import { inHost, isWin, killTree, pathFor, wslEnv } from '../platform'
+import { t } from '../../shared/i18n'
 
 // Warnings Codex prints on every run that say nothing about this chat.
 const NOISE = /unrecognized configuration setting|Under-development features|suppress_unstable_features_warning/
@@ -59,7 +60,7 @@ function readLimits(home: string, thread: string) {
   return null
 }
 
-/** The model list comes from Codex's server-side cache, which can name models newer than the installed CLI. */
+/** The model list comes from Codex's server-side cache, which can name models newer than the installed CLI. Stays English: the chat pane parses "Update it with:". */
 const withHint = (text: string) =>
   /not supported when using Codex/.test(text) ? `${text}\n\nThis model is newer than your codex CLI. Update it with: npm i -g @openai/codex@latest` : text
 
@@ -180,12 +181,12 @@ export function runCodex(o: RunOptions): Promise<void> {
       window = p.tokenUsage?.modelContextWindow ?? window
     } else if (method === 'warning' && p?.message && !NOISE.test(p.message)) o.emit({ t: 'notice', text: p.message })
     else if (method === 'turn/completed') {
-      const t = p.turn
+      const done = p.turn
       const proposed = plan
       plan = ''
-      if (t.status === 'completed' && proposed.trim()) return void offer(proposed)
-      if (t.status === 'failed') o.emit({ t: 'error', text: withHint(t.error?.message ?? 'Codex failed') })
-      else if (t.status === 'completed') end()
+      if (done.status === 'completed' && proposed.trim()) return void offer(proposed)
+      if (done.status === 'failed') o.emit({ t: 'error', text: withHint(done.error?.message ?? t('Codex failed')) })
+      else if (done.status === 'completed') end()
       finish()
     }
   }
@@ -225,7 +226,7 @@ export function runCodex(o: RunOptions): Promise<void> {
     start().catch(fail)
     child.on('error', (err) => {
       over = true
-      o.emit({ t: 'error', text: `Could not start codex: ${err.message}. Is it installed and on PATH?` })
+      o.emit({ t: 'error', text: t('Could not start codex: {error}. Is it installed and on PATH?', { error: err.message }) })
       resolve()
     })
     child.on('close', () => {
@@ -233,7 +234,7 @@ export function runCodex(o: RunOptions): Promise<void> {
       // read after exit so Codex has flushed its log
       for (const w of (thread && readLimits(codexHome(o.account), thread)) || [])
         o.onRateLimit({ accountId: o.account.id, kind: w.window_minutes === 300 ? 'five_hour' : w.window_minutes === 10080 ? 'seven_day' : `${w.window_minutes}m`, utilization: w.used_percent / 100, resetsAt: w.resets_at, status: 'allowed' })
-      if (!over && !o.signal.aborted) o.emit({ t: 'error', text: `codex exited before the turn finished. ${stderr.split('\n').filter((l) => l && !NOISE.test(l)).slice(-3).join(' ')}` })
+      if (!over && !o.signal.aborted) o.emit({ t: 'error', text: `${t('codex exited before the turn finished.')} ${stderr.split('\n').filter((l) => l && !NOISE.test(l)).slice(-3).join(' ')}` })
       resolve()
     })
   })

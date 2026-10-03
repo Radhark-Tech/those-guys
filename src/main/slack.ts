@@ -1,5 +1,6 @@
 import { BrowserWindow, safeStorage } from 'electron'
 import { load, save } from './store'
+import { t } from '../shared/i18n'
 
 /**
  * Posting meetings to Slack with the user's own Slack app ("Those guys", from MANIFEST) and its bot token:
@@ -26,23 +27,24 @@ function token(): string | null {
   }
 }
 
-const WHY: Record<string, string> = {
-  invalid_auth: 'Slack refused the token. Connect again with the Bot User OAuth Token (xoxb-…).',
-  not_authed: 'Slack refused the token. Connect again with the Bot User OAuth Token (xoxb-…).',
-  account_inactive: 'That Slack app was removed or its token revoked. Connect again.',
-  token_revoked: 'That Slack app was removed or its token revoked. Connect again.',
-  not_in_channel: 'The Those guys app isn’t in that private channel. In Slack, type /invite @Those guys there, then send again.',
-  channel_not_found: 'Slack can’t find that channel. For a private one, invite @Those guys to it first.',
-  is_archived: 'That channel is archived.',
-  missing_scope: 'The Slack app is missing a permission: recreate it from the manifest, reinstall it, and connect the new token.',
-  ratelimited: 'Slack is rate limiting; try again in a minute.',
-}
-const fail = (method: string, error: string) => new Error(WHY[error] ?? `Slack ${method} failed: ${error}`)
+// A function: t() needs the app's language, set once the app is ready.
+const why = (): Record<string, string> => ({
+  invalid_auth: t('Slack refused the token. Connect again with the Bot User OAuth Token (xoxb-…).'),
+  not_authed: t('Slack refused the token. Connect again with the Bot User OAuth Token (xoxb-…).'),
+  account_inactive: t('That Slack app was removed or its token revoked. Connect again.'),
+  token_revoked: t('That Slack app was removed or its token revoked. Connect again.'),
+  not_in_channel: t('The Those guys app isn’t in that private channel. In Slack, type /invite @Those guys there, then send again.'),
+  channel_not_found: t('Slack can’t find that channel. For a private one, invite @Those guys to it first.'),
+  is_archived: t('That channel is archived.'),
+  missing_scope: t('The Slack app is missing a permission: recreate it from the manifest, reinstall it, and connect the new token.'),
+  ratelimited: t('Slack is rate limiting; try again in a minute.'),
+})
+const fail = (method: string, error: string) => new Error(why()[error] ?? t('Slack {method} failed: {error}', { method, error }))
 
 /** One Web API call. `form` for the methods that only take form fields; JSON otherwise. */
 async function api(method: string, params: Record<string, unknown>, opts: { form?: boolean; tok?: string } = {}): Promise<any> {
   const tok = opts.tok ?? token()
-  if (!tok) throw new Error('Connect Slack first.')
+  if (!tok) throw new Error(t('Connect Slack first.'))
   const form = opts.form || method === 'conversations.list'
   const res = await fetch(`${API()}/${method}`, {
     method: 'POST',
@@ -62,8 +64,8 @@ export const slackStatus = () => {
 
 export async function connectSlack(raw: string) {
   const tok = raw.trim()
-  if (!/^xoxb-/.test(tok)) throw new Error('That isn’t a bot token: copy the Bot User OAuth Token, it starts with xoxb-.')
-  if (!safeStorage.isEncryptionAvailable()) throw new Error('macOS Keychain isn’t available to keep the token safe.')
+  if (!/^xoxb-/.test(tok)) throw new Error(t('That isn’t a bot token: copy the Bot User OAuth Token, it starts with xoxb-.'))
+  if (!safeStorage.isEncryptionAvailable()) throw new Error(t('macOS Keychain isn’t available to keep the token safe.'))
   const r = await api('auth.test', {}, { tok })
   save('slack.json', { token: safeStorage.encryptString(tok).toString('base64'), team: r.team } satisfies Saved)
   return { team: String(r.team) }

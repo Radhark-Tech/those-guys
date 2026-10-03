@@ -1,5 +1,5 @@
 import type { DarkTheme, LightTheme, Sound } from '../shared/types'
-import type { LangPref } from '../shared/i18n'
+import { t, type LangPref } from '../shared/i18n'
 import { readFile, readdir, mkdir, copyFile, writeFile, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join, dirname, resolve, relative, isAbsolute, basename } from 'node:path'
@@ -194,7 +194,7 @@ export async function importLook(productId: string): Promise<Look> {
   const p = PRODUCTS.find((x) => x.id === productId)
   if (!p) throw new Error('Unknown editor')
   const r = await readProduct(p)
-  if (!r) throw new Error(`${p.name} settings not found`)
+  if (!r) throw new Error(t('{editor} settings not found', { editor: p.name }))
   const dir = LOOK_DIR()
   await rm(dir, { recursive: true, force: true })
   await mkdir(dir, { recursive: true })
