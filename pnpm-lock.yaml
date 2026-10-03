@@ -59,6 +59,9 @@ importers:
       '@codingame/monaco-vscode-keybindings-service-override':
         specifier: 37.1.0
         version: 37.1.0
+      '@codingame/monaco-vscode-language-pack-pt-br':
+        specifier: 37.1.0
+        version: 37.1.0
       '@codingame/monaco-vscode-languages-service-override':
         specifier: 37.1.0
         version: 37.1.0

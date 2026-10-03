@@ -36,6 +36,7 @@
     "@codingame/monaco-vscode-javascript-default-extension": "37.1.0",
     "@codingame/monaco-vscode-json-default-extension": "37.1.0",
     "@codingame/monaco-vscode-keybindings-service-override": "37.1.0",
+    "@codingame/monaco-vscode-language-pack-pt-br": "37.1.0",
     "@codingame/monaco-vscode-languages-service-override": "37.1.0",
     "@codingame/monaco-vscode-make-default-extension": "37.1.0",
     "@codingame/monaco-vscode-markdown-basics-default-extension": "37.1.0",
