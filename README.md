@@ -1,17 +1,23 @@
 # those guys
 
-A desktop app for developers: terminal-native chats across your Claude and Codex accounts, your own shells in a free-form pane layout, and a code editor, in one window. The design reference is `design/prototype.html`.
+A desktop app for developers: terminal-native chats across your Claude and Codex accounts, your own shells in a free-form pane layout, and a code editor, in one window.
+
+## Requirements
+
+- macOS on Apple Silicon or Windows x64. Building from source needs Node 24 and pnpm 10.
+- `claude` and/or `codex` on your PATH, logged in.
+- Meetings only: macOS 26 and Xcode, to build the Swift recorder.
 
 ## Run
 
 ```sh
 pnpm install        # also rebuilds node-pty for Electron
 pnpm dev            # app with hot reload
-pnpm test           # pane-tree and handoff tests
+pnpm test           # unit tests (vitest)
 pnpm typecheck
 ```
 
-Needs `claude` and/or `codex` on your PATH, logged in. On first run the app offers your existing logins (`~/.claude`, `~/.codex`) as the "default" accounts. More accounts: open any chat's model picker → **Add an account**. The app creates a separate config folder and opens a shell pane where you log in once.
+On first run the app offers your existing logins (`~/.claude`, `~/.codex`) as the "default" accounts. More accounts: open any chat's model picker → **Add an account**. The app creates a separate config folder and opens a shell pane where you log in once.
 
 `TG_USER_DATA=/some/dir pnpm dev` runs against a throwaway data folder.
 
@@ -24,7 +30,7 @@ Needs `claude` and/or `codex` on your PATH, logged in. On first run the app offe
 - **Windows** (`platform.ts`): PowerShell shell panes, npm `.cmd` shims, a named pipe for agent control, `/` paths in the renderer. A project at `\\wsl.localhost\<distro>\…` runs its shells, git, rg and agents in that Linux through `wsl.exe` (`wsl.ts` offers it once to users who have Claude Code or Codex there). No meeting recording on Windows yet.
 - **Renderer** (`src/renderer`): React + zustand. The pane layout is an n-ary split tree (`panes/tree.ts`), saved per project in `<userData>/ws/<project>.json`.
 
-## Known limits (v0.1)
+## Known limits
 
 - Codex runs through `codex exec`, which has no interactive approvals: the sandbox (`workspace-write`, or `read-only` in plan mode) is the permission boundary. Inline approvals for Codex need its app-server protocol.
 - Usage meters come from Claude's rate-limit events, so they appear after the first reply. Codex doesn't report limits to the CLI.
