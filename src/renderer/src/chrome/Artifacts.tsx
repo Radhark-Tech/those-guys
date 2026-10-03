@@ -4,6 +4,7 @@ import { openInCode, revealChat } from '../state/actions'
 import { get, toast } from '../state/store'
 import { confirmDlg, openMenu } from '../ui'
 import type { Paste } from '../../../shared/types'
+import { t, dateLocale } from '../../../shared/i18n'
 
 /** One row: a pasted image (file = <projectId>/<name>) or a file agents saved in .those-guys/out (file = its name). */
 type Item = { file: string; name: string; ts: number; size: number; out: boolean; sent?: Paste['sent'] }
@@ -14,10 +15,11 @@ const TEXT = /\.(txt|md|markdown|mdx|json|jsonl|csv|tsv|ya?ml|toml|xml|[cm]?[jt]
 const bytes = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
 const dayStart = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
 const group = (ts: number) => ts >= dayStart() ? 'Today' : ts >= dayStart() - 864e5 ? 'Yesterday' : 'Earlier'
+const GROUP = { Today: t('Today'), Yesterday: t('Yesterday'), Earlier: t('Earlier') }
 const when = (ts: number) => {
   const d = new Date(ts)
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  const day = d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  const time = d.toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' })
+  const day = d.toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric' })
   return group(ts) === 'Today' ? time : group(ts) === 'Yesterday' ? `${day}, ${time}` : day
 }
 
@@ -61,24 +63,24 @@ export function ArtifactsView({ pid }: { pid: string }) {
   const src = (i: Item) => i.out ? `tg-asset://out/${pid}/${encodeURIComponent(i.file)}` : `tg-asset://img/${i.file}`
   const open = (i: Item) => !i.out ? call('chats:openImage', i.file)
     : TEXT.test(i.name) ? openInCode(pid, path(i)) : call('chats:openOut', pid, i.file)
-  const copy = (i: Item) => call('chats:artifact', pid, i.file, 'copy').then(() => toast(IMG.test(i.name) && !/\.svg$/i.test(i.name) ? 'Copied image' : TEXT.test(i.name) || /\.(html?|svg)$/i.test(i.name) ? 'Copied contents' : 'Copied path'))
+  const copy = (i: Item) => call('chats:artifact', pid, i.file, 'copy').then(() => toast(IMG.test(i.name) && !/\.svg$/i.test(i.name) ? t('Copied image') : TEXT.test(i.name) || /\.(html?|svg)$/i.test(i.name) ? t('Copied contents') : t('Copied path')))
   const reveal = (i: Item) => call('chats:artifact', pid, i.file, 'reveal')
   const trash = (i: Item) => {
-    const go = () => call('chats:artifact', pid, i.file, 'trash').then(() => { toast(`Moved ${i.name} to Trash`); void load() })
-    if (i.sent) confirmDlg({ title: `Move ${i.name} to Trash?`, body: `It was sent in “${i.sent.title}”; that chat will show it as missing.`, yes: 'Move to Trash', onYes: go })
+    const go = () => call('chats:artifact', pid, i.file, 'trash').then(() => { toast(t('Moved {name} to Trash', { name: i.name })); void load() })
+    if (i.sent) confirmDlg({ title: t('Move {name} to Trash?', { name: i.name }), body: t('It was sent in “{chat}”; that chat will show it as missing.', { chat: i.sent.title }), yes: t('Move to Trash'), onYes: go })
     else void go()
   }
   const menu = (e: React.MouseEvent, i: Item) => {
     e.preventDefault()
     setSel(i.file)
     openMenu(e.clientX, e.clientY, [
-      { label: 'Open', onClick: () => open(i) },
-      ...(i.out ? [{ label: 'Open in Code', onClick: () => openInCode(pid, path(i)) }] : []),
-      ...(i.sent ? [{ label: 'Open the chat', onClick: () => revealChat(pid, i.sent!.chatId) }] : []),
-      { label: 'Copy', onClick: () => copy(i) },
-      { label: 'Copy path', onClick: () => navigator.clipboard.writeText(path(i)).then(() => toast('Copied path')) },
-      { label: `Reveal in ${OS.files}`, onClick: () => reveal(i) },
-      { label: 'Move to Trash', onClick: () => trash(i) },
+      { label: t('Open'), onClick: () => open(i) },
+      ...(i.out ? [{ label: t('Open in Code'), onClick: () => openInCode(pid, path(i)) }] : []),
+      ...(i.sent ? [{ label: t('Open the chat'), onClick: () => revealChat(pid, i.sent!.chatId) }] : []),
+      { label: t('Copy'), onClick: () => copy(i) },
+      { label: t('Copy path'), onClick: () => navigator.clipboard.writeText(path(i)).then(() => toast(t('Copied path'))) },
+      { label: t('Reveal in {app}', { app: OS.files }), onClick: () => reveal(i) },
+      { label: t('Move to Trash'), onClick: () => trash(i) },
     ])
   }
   const keys = (e: React.KeyboardEvent) => {
@@ -99,17 +101,17 @@ export function ArtifactsView({ pid }: { pid: string }) {
     e.preventDefault()
   }
 
-  const folders: [Folder, string, number][] = [['all', 'All', items.length], ['pasted', 'Pasted', items.length - outs], ['out', 'Saved', outs]]
+  const folders: [Folder, string, number][] = [['all', t('All'), items.length], ['pasted', t('Pasted'), items.length - outs], ['out', t('Saved'), outs]]
   let last = ''
   return (
     <div className="view arts">
       <div className="tbar">
-        <b>Artifacts</b><small>{items.length - outs} pasted · {outs} saved · .those-guys</small>
-        <input className="afilter" placeholder="Filter by name or chat" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button className="btn" title={dir} onClick={() => call('chats:openOutDir', pid)}>Open in {OS.files}</button>
-        <button className="btn" title={dir} onClick={() => navigator.clipboard.writeText(dir).then(() => toast('Copied path'))}>Copy path</button>
+        <b>{t('Artifacts')}</b><small>{items.length - outs === 1 ? t('1 pasted') : t('{n} pasted', { n: items.length - outs })} · {outs === 1 ? t('1 saved') : t('{n} saved', { n: outs })} · .those-guys</small>
+        <input className="afilter" placeholder={t('Filter by name or chat')} value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="btn" title={dir} onClick={() => call('chats:openOutDir', pid)}>{t('Open in {app}', { app: OS.files })}</button>
+        <button className="btn" title={dir} onClick={() => navigator.clipboard.writeText(dir).then(() => toast(t('Copied path')))}>{t('Copy path')}</button>
       </div>
-      {!items.length ? <div className="welcome"><p>Images you paste into a chat, and files agents save to .those-guys/out, show up here.</p></div> : (
+      {!items.length ? <div className="welcome"><p>{t('Images you paste into a chat, and files agents save to .those-guys/out, show up here.')}</p></div> : (
         <div className="abody">
           <nav className="aside">
             {folders.map(([f, label, n]) => (
@@ -117,12 +119,12 @@ export function ArtifactsView({ pid }: { pid: string }) {
             ))}
           </nav>
           <div className="alist" ref={list} tabIndex={0} onKeyDown={keys}>
-            {!shown.length && <p className="aempty">Nothing matches.</p>}
+            {!shown.length && <p className="aempty">{t('Nothing matches.')}</p>}
             {shown.map((i) => {
               const g = group(i.ts)
               const head = g !== last && (last = g)
               return [
-                head && <h6 key={`h/${g}`}>{g}</h6>,
+                head && <h6 key={`h/${g}`}>{GROUP[g]}</h6>,
                 <div key={i.file} data-f={i.file} className="arow" aria-selected={i.file === sel}
                   onClick={() => setSel(i.file)} onDoubleClick={() => open(i)} onContextMenu={(e) => menu(e, i)}>
                   <span className="athumb">{IMG.test(i.name) ? <img src={src(i)} alt="" loading="lazy" /> : <Svg d={TEXT.test(i.name) ? 'doc' : 'code'} />}</span>
@@ -130,31 +132,31 @@ export function ArtifactsView({ pid }: { pid: string }) {
                   <small>{when(i.ts)}</small>
                   <small className="asize">{bytes(i.size)}</small>
                   <span className="aacts">
-                    <button title="Copy" onClick={(e) => { e.stopPropagation(); copy(i) }}><Svg d="copy" /></button>
-                    <button title={`Reveal in ${OS.files}`} onClick={(e) => { e.stopPropagation(); void reveal(i) }}><Svg d="reveal" /></button>
-                    <button className="adel" title="Move to Trash" onClick={(e) => { e.stopPropagation(); trash(i) }}><Svg d="trash" /></button>
+                    <button title={t('Copy')} onClick={(e) => { e.stopPropagation(); copy(i) }}><Svg d="copy" /></button>
+                    <button title={t('Reveal in {app}', { app: OS.files })} onClick={(e) => { e.stopPropagation(); void reveal(i) }}><Svg d="reveal" /></button>
+                    <button className="adel" title={t('Move to Trash')} onClick={(e) => { e.stopPropagation(); trash(i) }}><Svg d="trash" /></button>
                   </span>
                 </div>,
               ]
             })}
           </div>
           <aside className="aprev">
-            {!cur ? <p className="aempty">Select a file to preview it.</p> : <>
+            {!cur ? <p className="aempty">{t('Select a file to preview it.')}</p> : <>
               {IMG.test(cur.name)
                 ? <img src={src(cur)} alt={cur.name} onDoubleClick={() => open(cur)} />
                 : <div className="aext">{cur.name.split('.').pop()}</div>}
               <b>{cur.name}</b>
               <dl>
-                <dt>Size</dt><dd>{bytes(cur.size)}</dd>
-                <dt>Date</dt><dd>{new Date(cur.ts).toLocaleString()}</dd>
-                {!cur.out && <><dt>Chat</dt><dd>{cur.sent ? <button className="alink" onClick={() => revealChat(pid, cur.sent!.chatId)}>{cur.sent.title}</button> : 'Not sent'}</dd></>}
-                {cur.sent?.text && <><dt>Message</dt><dd className="amsg">{cur.sent.text}</dd></>}
+                <dt>{t('Size')}</dt><dd>{bytes(cur.size)}</dd>
+                <dt>{t('Date')}</dt><dd>{new Date(cur.ts).toLocaleString(dateLocale())}</dd>
+                {!cur.out && <><dt>Chat</dt><dd>{cur.sent ? <button className="alink" onClick={() => revealChat(pid, cur.sent!.chatId)}>{cur.sent.title}</button> : t('Not sent')}</dd></>}
+                {cur.sent?.text && <><dt>{t('Message')}</dt><dd className="amsg">{cur.sent.text}</dd></>}
               </dl>
               <div className="abtns">
-                <button className="btn" onClick={() => open(cur)}>Open</button>
-                <button className="btn" onClick={() => copy(cur)}>Copy</button>
-                <button className="btn" onClick={() => reveal(cur)}>Reveal</button>
-                <button className="btn adel" onClick={() => trash(cur)}>Delete</button>
+                <button className="btn" onClick={() => open(cur)}>{t('Open')}</button>
+                <button className="btn" onClick={() => copy(cur)}>{t('Copy')}</button>
+                <button className="btn" onClick={() => reveal(cur)}>{t('Reveal')}</button>
+                <button className="btn adel" onClick={() => trash(cur)}>{t('Delete')}</button>
               </div>
             </>}
           </aside>

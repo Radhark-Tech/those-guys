@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
-import { useApp, acct, acctName, acctLogo, acctColor, toast, get } from '../state/store'
+import { useApp, acct, acctName, acctLogo, acctColor, effortLabel, toast, get } from '../state/store'
 import { closePop, openMenu, confirmDlg } from '../ui'
 import { call } from '../api'
 import { addPane, refreshAccounts } from '../state/actions'
 import type { ModelChoice, ModelInfo, PermissionMode, Provider } from '../../../shared/types'
+import { t } from '../../../shared/i18n'
 
 const WORK: [PermissionMode, string, string][] = [
-  ['default', 'Ask before edits', 'Build asks before each edit or command.'],
-  ['acceptEdits', 'Auto-approve edits', 'Build edits files without asking; commands still ask.'],
-  ['auto', 'Auto', 'Claude approves safe actions itself and asks only for risky ones. Codex asks only to leave its sandbox.'],
+  ['default', t('Ask before edits'), t('Build asks before each edit or command.')],
+  ['acceptEdits', t('Auto-approve edits'), t('Build edits files without asking; commands still ask.')],
+  ['auto', t('Auto'), t('Claude approves safe actions itself and asks only for risky ones. Codex asks only to leave its sandbox.')],
 ]
 const CLOSE_KEY = 'tg.pickClose'
 
@@ -17,7 +18,7 @@ type Entry = ReturnType<typeof get>['accounts'][number]
 const modelsOf = (a: Entry | undefined, latest?: boolean): ModelInfo[] => {
   if (!a) return []
   const def = a.models.find((m) => m.id === a.default) ?? a.models[0]
-  return latest && def ? [{ ...def, id: 'default', label: `Default · ${def.label}`, description: `Follows ${a.account.provider === 'claude' ? 'Claude Code' : 'Codex'}'s default model, so it keeps working when models are retired.` }, ...a.models] : a.models
+  return latest && def ? [{ ...def, id: 'default', label: t('Default · {model}', { model: def.label }), description: t("Follows {agent}'s default model, so it keeps working when models are retired.", { agent: a.account.provider === 'claude' ? 'Claude Code' : 'Codex' }) }, ...a.models] : a.models
 }
 
 /** One column per choice (agent, model, effort, permissions); each click applies at once. Build/Plan/Review stays in the composer. */
@@ -41,9 +42,9 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
   const [label, setLabel] = useState('')
   const [renaming, setRenaming] = useState<string | null>(null)
   const remove = (id: string) => confirmDlg({
-    title: `Remove ${acctName(id)}?`,
-    body: 'It leaves the app. Its login and config folder stay on disk; chats on it need another account picked.',
-    yes: 'Remove account',
+    title: t('Remove {account}?', { account: acctName(id) }),
+    body: t('It leaves the app. Its login and config folder stay on disk; chats on it need another account picked.'),
+    yes: t('Remove account'),
     onYes: async () => {
       await call('accounts:remove', id)
       await refreshAccounts()
@@ -73,7 +74,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
     await refreshAccounts()
     closePop()
     if (pid) await addPane(pid, 'shell', { cmd: loginCmd, name: `log in · ${account.label}` })
-    toast(`Log in to ${acctName(account.id)} in the new pane. Its models show up here after that.`)
+    toast(t('Log in to {account} in the new pane. Its models show up here after that.', { account: acctName(account.id) }))
   }
   const bars = (id: string) =>
     (['five_hour', 'seven_day'] as const).map((k) => {
@@ -82,7 +83,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
       const left = Math.max(0, Math.round((1 - u) * 100))
       return (
         <span key={k} className={`ubar${left < 30 ? ' hot' : ''}`} style={{ ['--v' as any]: `${left}%` }}>
-          <small>{k === 'five_hour' ? '5 hours' : 'Weekly'}</small><small>{left}% left</small><em />
+          <small>{k === 'five_hour' ? t('5 hours') : t('Weekly')}</small><small>{t('{n}% left', { n: left })}</small><em />
         </span>
       )
     })
@@ -91,7 +92,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
     <div className="mpick">
       <div className="mcols">
         <div className="mcol">
-          <span className="lab">Agent</span>
+          <span className="lab">{t('Agent')}</span>
           {accounts.map((entry) => {
             const { account: a } = entry
             const models = modelsOf(entry, latest)
@@ -103,14 +104,14 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
                   onContextMenu={(e) => {
                     e.preventDefault()
                     openMenu(e.clientX, e.clientY, [
-                      { icon: '✎', label: 'Rename', onClick: () => setRenaming(a.id) },
+                      { icon: '✎', label: t('Rename'), onClick: () => setRenaming(a.id) },
                       { sep: true },
-                      { icon: '×', label: 'Remove account', danger: true, onClick: () => remove(a.id) },
+                      { icon: '×', label: t('Remove account'), danger: true, onClick: () => remove(a.id) },
                     ])
                   }}>
                   <span className="ag">{acctLogo(a.id)}</span>
                   {renaming === a.id ? (
-                    <input className="agt ren" defaultValue={a.label} autoFocus aria-label="Account name" onFocus={(e) => e.target.select()}
+                    <input className="agt ren" defaultValue={a.label} autoFocus aria-label={t('Account name')} onFocus={(e) => e.target.select()}
                       onClick={(e) => e.stopPropagation()} onBlur={(e) => rename(a.id, e.target.value)}
                       onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRenaming(null) }} />
                   ) : <b className="agt">{acctName(a.id)}</b>}
@@ -122,37 +123,37 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
           })}
           {adding ? (
             <div className="addacct">
-              <select value={prov} onChange={(e) => setProv(e.target.value as Provider)} aria-label="Provider">
+              <select value={prov} onChange={(e) => setProv(e.target.value as Provider)} aria-label={t('Provider')}>
                 <option value="claude">Claude Code</option>
                 <option value="codex">Codex</option>
               </select>
-              <input placeholder="label, e.g. work" value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} aria-label="Account label" autoFocus />
-              <button className="btn go" onClick={add}>Add</button>
+              <input placeholder={t('label, e.g. work')} value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} aria-label={t('Account label')} autoFocus />
+              <button className="btn go" onClick={add}>{t('Add')}</button>
             </div>
           ) : (
-            <button className="mlink" onClick={() => setAdding(true)}>+ Add an account</button>
+            <button className="mlink" onClick={() => setAdding(true)}>{t('+ Add an account')}</button>
           )}
         </div>
         <div className="mcol">
-          <span className="lab">Model</span>
+          <span className="lab">{t('Model')}</span>
           {cur && modelsOf(cur, latest).map((m) => (
             <button key={m.id} className={`mrow${sel?.accountId === cur.account.id && sel.model === m.id ? ' on' : ''}`} title={m.description} onClick={() => pick(cur.account.id, m.id)}>
               {m.label}
             </button>
           ))}
-          {cur && !cur.models.length && <span className="mnone">No models yet. Log in first.</span>}
+          {cur && !cur.models.length && <span className="mnone">{t('No models yet. Log in first.')}</span>}
         </div>
         <div className="mcol">
-          <span className="lab">Effort</span>
+          <span className="lab">{t('Effort')}</span>
           {sel && selInfo?.efforts.map((e) => (
             <button key={e} className={`mrow${sel.effort === e ? ' on' : ''}`} onClick={() => pick(sel.accountId, sel.model, e)}>
-              {e[0].toUpperCase() + e.slice(1)}
+              {effortLabel(e)}
             </button>
           ))}
         </div>
         {onWork && (
           <div className="mcol">
-            <span className="lab">Permissions</span>
+            <span className="lab">{t('Permissions')}</span>
             {WORK.map(([m, label, tip]) => (
               <button key={m} className={`mrow${m === wk ? ' on' : ''}`} title={tip} onClick={() => { setWk(m); onWork(m); done() }}>{label}</button>
             ))}
@@ -166,7 +167,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
           try {
             localStorage.setItem(CLOSE_KEY, e.target.checked ? '1' : '0')
           } catch {}
-        }} /> Close after selection</label>
+        }} /> {t('Close after selection')}</label>
       </div>
     </div>
   )

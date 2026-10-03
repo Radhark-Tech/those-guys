@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { useApp, get, drafts, acct, acctColor, acctIcon, acctLogo, acctName, modelLabel, rememberModel } from '../state/store'
+import { useApp, get, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, modelLabel, rememberModel, shown } from '../state/store'
 import { addPane, enqueue, openInCode, send, setChatModel, steer, unqueue } from '../state/actions'
 import { call, isWin, slash, kbd, OS } from '../api'
 import { popAt, menuAt, openMenu } from '../ui'
@@ -9,6 +9,7 @@ import { EDITS, toolDigest } from './digest'
 import type { LogEntry, ModelChoice, PlanReply, Question, SlashCommand } from '../../../shared/types'
 import type { PastPrompt } from '../../../main/history'
 import { envCmd, shq } from '../../../shared/os'
+import { t } from '../../../shared/i18n'
 
 /** How long the running prompt has been going, in minutes; ticks while shown. */
 function Elapsed({ since }: { since?: number }) {
@@ -19,14 +20,14 @@ function Elapsed({ since }: { since?: number }) {
   }, [])
   return since ? <>{Math.floor((now - since) / 60000)}m</> : null
 }
-const hello = (h = new Date().getHours()) => (h < 5 ? 'Up late?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening')
+const hello = (h = new Date().getHours()) => (h < 5 ? t('Up late?') : h < 12 ? t('Good morning') : h < 18 ? t('Good afternoon') : t('Good evening'))
 
 type Stage = 'build' | 'plan'
 const STAGES: [Stage, string, string][] = [
-  ['build', 'Build', 'Make the changes (⇧Tab)'],
-  ['plan', 'Plan', 'Plan only, no edits (⇧Tab)'],
+  ['build', t('Build'), t('Make the changes (⇧Tab)')],
+  ['plan', t('Plan'), t('Plan only, no edits (⇧Tab)')],
 ]
-const PROMPT: Record<Stage, string> = { build: 'Build amazing things', plan: 'What should we plan?' }
+const PROMPT: Record<Stage, string> = { build: t('Build amazing things'), plan: t('What should we plan?') }
 
 /* Prompt history: what you sent here (kept locally) plus what you typed into the CLIs. */
 const SENT = 'tg.prompts'
@@ -50,7 +51,7 @@ async function pastPrompts(project?: string): Promise<string[]> {
 /** Build or Plan; how Build edits (ask or auto-approve) lives in the model picker. */
 function ModeSwitch({ stage, onPick }: { stage: Stage; onPick: (s: Stage) => void }) {
   return (
-    <div className="modes" role="radiogroup" aria-label="Mode" data-stage={stage}>
+    <div className="modes" role="radiogroup" aria-label={t('Mode')} data-stage={stage}>
       <span className="pill" />
       {STAGES.map(([s, label, title]) => <button key={s} role="radio" aria-checked={stage === s} title={title} onClick={() => onPick(s)}>{label}</button>)}
     </div>
@@ -93,19 +94,19 @@ addEventListener('contextmenu', (e) => {
   e.preventDefault()
   e.stopPropagation()
   openMenu(e.clientX, e.clientY, [
-    { label: 'Open in Browser', onClick: () => call('fs:browse', f.pid, f.path) },
-    { label: 'Open in Code', onClick: () => openInCode(f.pid, f.path, f.line) },
+    { label: t('Open in Browser'), onClick: () => call('fs:browse', f.pid, f.path) },
+    { label: t('Open in Code'), onClick: () => openInCode(f.pid, f.path, f.line) },
   ])
 }, true)
 
 /** Bare http(s) URLs become links (trailing punctuation stays text); main opens them in the browser. */
 const URL_RE = /(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]])/g
 const links = (text: string, key = ''): ReactNode[] =>
-  text.split(URL_RE).map((p, i) => (i % 2 ? <a key={key + i} href={p} title={kbd('⌘-click to open')}>{p}</a> : p))
+  text.split(URL_RE).map((p, i) => (i % 2 ? <a key={key + i} href={p} title={kbd(t('⌘-click to open'))}>{p}</a> : p))
 
 /** Paths with a known source/text extension (optionally :line[:col]) become links to the file in Code. */
 const FILE_RE = /(?<![\w/.@-])((?:\.{0,2}\/)?(?:[\w@.-]+\/)*[\w@-][\w@.-]*\.(?:tsx?|jsx?|mjs|cjs|json|jsonl|mdx?|css|scss|html?|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|ya?ml|toml|sql|txt|csv|env|xml|svg|lock)(?::\d+(?::\d+)?)?)(?![\w/])/g
-const fileTitle = (p: string) => (HTML.test(p) ? 'Open in browser\nRight-click to open in Code' : 'Open in Code')
+const fileTitle = (p: string) => (HTML.test(p) ? t('Open in browser\nRight-click to open in Code') : t('Open in Code'))
 const files = (text: string, key = ''): ReactNode[] =>
   text.split(FILE_RE).map((p, i) => (i % 2 ? <a key={key + i} data-file={p} title={fileTitle(p)}>{p}</a> : p))
 /** URLs, then file paths in what's left. */
@@ -118,7 +119,7 @@ const inline = (text: string): ReactNode[] =>
     if (p.startsWith('**') && p.endsWith('**')) return <b key={i}>{rich(p.slice(2, -2), `${i}-`)}</b>
     const m = /^\[([^\]]+)\]\(([^\s)]+)\)$/.exec(p)
     // Codex cites files as [name](/abs/path:12)
-    if (m) return /^https?:/.test(m[2]) ? <a key={i} href={m[2]} title={`${m[2]}\n${kbd('⌘-click to open')}`}>{m[1]}</a> : <a key={i} data-file={m[2]} title={`${m[2]}\n${fileTitle(m[2])}`}>{m[1]}</a>
+    if (m) return /^https?:/.test(m[2]) ? <a key={i} href={m[2]} title={`${m[2]}\n${kbd(t('⌘-click to open'))}`}>{m[1]}</a> : <a key={i} data-file={m[2]} title={`${m[2]}\n${fileTitle(m[2])}`}>{m[1]}</a>
     return rich(p, `${i}-`)
   })
 
@@ -172,7 +173,7 @@ const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model 
         out.push(
           <div key={k} style={at}>
             <span className="bl">●</span> {inline(e.text)}
-            {cmd && <div><button className="btn go fix" onClick={() => addPane(pid, 'shell', { cmd, name: asked.split(/\s/)[0] })}>Run in terminal</button> <span className="res">opens Claude Code in a shell pane</span></div>}
+            {cmd && <div><button className="btn go fix" onClick={() => addPane(pid, 'shell', { cmd, name: asked.split(/\s/)[0] })}>{t('Run in terminal')}</button> <span className="res">{t('opens Claude Code in a shell pane')}</span></div>}
           </div>
         )
         break
@@ -191,7 +192,7 @@ const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model 
       }
       case 'permission':
         // an allowed call already shows as its tool line; only a refusal needs its own line
-        if (answered.get(e.reqId) === 'deny') out.push(<div key={k} className="res">  ⎿  <span className="er">Denied</span> {e.tool}({e.summary})</div>)
+        if (answered.get(e.reqId) === 'deny') out.push(<div key={k} className="res">  ⎿  <span className="er">{t('Denied')}</span> {e.tool}({e.summary})</div>)
         else if (!answered.has(e.reqId))
           out.push(<Permission key={k} reqId={e.reqId} tool={e.tool} summary={e.summary} />)
         break
@@ -201,7 +202,7 @@ const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model 
         out.push(
           <div key={k} style={at}>
             {e.questions.map((q, j) => (
-              <Fragment key={j}>{j > 0 && '\n'}<span className="bl">●</span> {q.question}{'\n  '}<span className="res">⎿  {a ? <b>{a[q.question] || '—'}</b> : <span className="er">Dismissed</span>}</span></Fragment>
+              <Fragment key={j}>{j > 0 && '\n'}<span className="bl">●</span> {q.question}{'\n  '}<span className="res">⎿  {a ? <b>{a[q.question] || '—'}</b> : <span className="er">{t('Dismissed')}</span>}</span></Fragment>
             ))}
           </div>
         )
@@ -211,16 +212,16 @@ const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model 
         const r = plans.get(e.reqId)
         out.push(
           <div key={k} className="plan">
-            <div className="pt">◈ Plan</div>
+            <div className="pt">{t('◈ Plan')}</div>
             <div className="pb">{md(e.plan)}</div>
-            {r ? <div className="res">⎿  {'feedback' in r ? <>Kept planning{r.feedback && <>: <b>{r.feedback}</b></>}</> : <>Approved{r.model && <> · implemented by <b>{modelLabel(r.model)}</b> · {acctName(r.model.accountId)}</>}</>}</div>
+            {r ? <div className="res">⎿  {'feedback' in r ? <>{t('Kept planning')}{r.feedback && <>: <b>{r.feedback}</b></>}</> : <>{t('Approved')}{r.model && <> · {t('implemented by')} <b>{modelLabel(r.model)}</b> · {acctName(r.model.accountId)}</>}</>}</div>
                : <PlanChoice reqId={e.reqId} chatId={chatId} />}
           </div>
         )
         break
       }
       case 'notice':
-        out.push(<div key={k} className="res">{links(e.text)}</div>)
+        out.push(<div key={k} className="res">{links(shown(e.text))}</div>)
         break
       case 'error': {
         // main appends "Update it with: <cmd>" when the CLI is too old; one click runs it in a shell pane
@@ -228,7 +229,7 @@ const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model 
         out.push(
           <div key={k} className="er">
             ✗ {links(e.text)}
-            {fix && <div><button className="btn go fix" onClick={() => addPane(pid, 'shell', { cmd: fix, name: 'Update CLI' })}>Update now</button> <span className="res">runs it in a shell pane, then send again</span></div>}
+            {fix && <div><button className="btn go fix" onClick={() => addPane(pid, 'shell', { cmd: fix, name: 'Update CLI' })}>{t('Update now')}</button> <span className="res">{t('runs it in a shell pane, then send again')}</span></div>}
           </div>
         )
         break
@@ -245,12 +246,12 @@ const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model 
         <div className="empty">
           <span className="pet" style={{ color: `var(${acctColor(model.accountId)})` }}><AgentPet provider={acct(model.accountId)?.account.provider} /></span>
           <b>{hello()}</b>
-          <span>{modelLabel(model)} is here and ready when you are.</span>
-          <span className="keys"><span><kbd>/</kbd> commands</span><span><kbd>↑</kbd> past prompts</span><span><kbd>⇧Tab</kbd> plan</span></span>
+          <span>{t('{model} is here and ready when you are.', { model: modelLabel(model) })}</span>
+          <span className="keys"><span><kbd>/</kbd> {t('commands')}</span><span><kbd>↑</kbd> {t('past prompts')}</span><span><kbd>⇧Tab</kbd> {t('plan')}</span></span>
         </div>
       )}
       {out}
-      {busy && <div className="spin"><i>✻</i> Working… <Elapsed since={entries.findLast((e) => e.t === 'turn_start')?.ts} /> (enter to steer · tab to queue · esc to interrupt)</div>}
+      {busy && <div className="spin"><i>✻</i> {t('Working…')} <Elapsed since={entries.findLast((e) => e.t === 'turn_start')?.ts} /> {t('(enter to steer · tab to queue · esc to interrupt)')}</div>}
     </div>
   )
 })
@@ -266,7 +267,7 @@ function ToolLine({ name, summary, r }: ToolCall) {
   return (
     <>
       <span className="bl">●</span> {name}({files(summary)})
-      {r && <>{'\n  '}<span className="res">⎿  <span className={r.ok ? '' : 'er'}>{r.summary || (r.ok ? 'done' : 'failed')}</span></span></>}
+      {r && <>{'\n  '}<span className="res">⎿  <span className={r.ok ? '' : 'er'}>{r.summary || (r.ok ? t('done') : t('failed'))}</span></span></>}
     </>
   )
 }
@@ -279,7 +280,7 @@ function ToolRun({ calls, style }: { calls: ToolCall[]; style?: object }) {
   return (
     <div style={style}>
       <button className="run" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="bl">●</span> {toolDigest(calls.map((c) => c.name))}{failed > 0 && <span className="er"> · {failed} failed</span>} <svg className="chev" viewBox="0 0 24 24" aria-hidden><path d="M9 6l6 6-6 6" /></svg>
+        <span className="bl">●</span> {toolDigest(calls.map((c) => c.name))}{failed > 0 && <span className="er"> · {t('{n} failed', { n: failed })}</span>} <svg className="chev" viewBox="0 0 24 24" aria-hidden><path d="M9 6l6 6-6 6" /></svg>
       </button>
       {open ? calls.map((c, i) => <div key={i} className="runi"><ToolLine {...c} /></div>)
         : live && <div className="runi res">⎿  {live.name}({live.summary})</div>}
@@ -354,11 +355,11 @@ function Questions({ reqId, questions }: { reqId: string; questions: Question[] 
         </button>
       ))}
       <label className="orow">
-        <input className="opt other" placeholder={`${q.options.length + 1}. Something else…`} value={other} aria-label="Your own answer"
+        <input className="opt other" placeholder={t('{n}. Something else…', { n: q.options.length + 1 })} value={other} aria-label={t('Your own answer')}
           onChange={(e) => setOthers((o) => ({ ...o, [q.question]: e.target.value }))} onKeyDown={(e) => e.key === 'Enter' && answer(other)} />
       </label>
-      {q.multiSelect && <button className="opt" onClick={() => answer(picked.join(', '))} disabled={!picked.length}>Submit</button>}
-      <div className="hint">↑↓ to move{questions.length > 1 && ' · ←→ questions'} · enter to {q.multiSelect ? 'toggle' : 'choose'} · esc to dismiss</div>
+      {q.multiSelect && <button className="opt" onClick={() => answer(picked.join(', '))} disabled={!picked.length}>{t('Submit')}</button>}
+      <div className="hint">{[t('↑↓ to move'), questions.length > 1 && t('←→ questions'), q.multiSelect ? t('enter to toggle') : t('enter to choose'), t('esc to dismiss')].filter(Boolean).join(' · ')}</div>
     </div>
   )
 }
@@ -389,14 +390,14 @@ function PlanChoice({ reqId, chatId }: { reqId: string; chatId: string }) {
       if (e.key === '2') handOff(e.target as Element)
       if (e.key === '3') box.current?.querySelector<HTMLElement>('.other')?.focus()
     }}>
-      <div className="q">Ready to implement?</div>
-      <button className="opt" onClick={() => reply({ implement: true })}>1. Yes, implement</button>
-      <button className="opt" onClick={(e) => handOff(e.currentTarget)}>2. Yes, implement with… <span style={{ color: 'var(--faint)' }}>(pick a model on any account)</span></button>
+      <div className="q">{t('Ready to implement?')}</div>
+      <button className="opt" onClick={() => reply({ implement: true })}>{t('1. Yes, implement')}</button>
+      <button className="opt" onClick={(e) => handOff(e.currentTarget)}>{t('2. Yes, implement with…')} <span style={{ color: 'var(--faint)' }}>{t('(pick a model on any account)')}</span></button>
       <label className="orow">
-        <input className="opt other" placeholder="3. No, keep planning. Tell Claude what to change…" value={feedback} aria-label="What to change in the plan"
+        <input className="opt other" placeholder={t('3. No, keep planning. Tell Claude what to change…')} value={feedback} aria-label={t('What to change in the plan')}
           onChange={(e) => setFeedback(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && reply({ feedback: feedback.trim() })} />
       </label>
-      <div className="hint">↑↓ to move · enter to choose</div>
+      <div className="hint">{t('↑↓ to move')} · {t('enter to choose')}</div>
     </div>
   )
 }
@@ -409,10 +410,10 @@ function Permission({ reqId, tool, summary }: { reqId: string; tool: string; sum
   const answer = (d: 'allow' | 'always' | 'deny') => call('chats:permission', reqId, d)
   return (
     <div className="box" onKeyDown={(e) => { arrows(e); if (e.key === '1') answer('allow'); if (e.key === '2') answer('always'); if (e.key === '3' || e.key === 'Escape') answer('deny') }}>
-      <div className="q">{tool}  <code>{summary}</code>{'\n'}Do you want to proceed?</div>
-      <button className="opt" ref={first} onClick={() => answer('allow')}>1. Yes</button>
-      <button className="opt" onClick={() => answer('always')}>2. Yes, and don’t ask again for {tool} in this chat</button>
-      <button className="opt" onClick={() => answer('deny')}>3. No, tell it what to do instead  (esc)</button>
+      <div className="q">{tool}  <code>{summary}</code>{'\n'}{t('Do you want to proceed?')}</div>
+      <button className="opt" ref={first} onClick={() => answer('allow')}>{t('1. Yes')}</button>
+      <button className="opt" onClick={() => answer('always')}>{t('2. Yes, and don’t ask again for {tool} in this chat', { tool })}</button>
+      <button className="opt" onClick={() => answer('deny')}>{t('3. No, tell it what to do instead  (esc)')}</button>
     </div>
   )
 }
@@ -423,8 +424,8 @@ export function Thumbs({ names, onRemove }: { names: string[]; onRemove?: (name:
     <div className="thumbs">
       {names.map((n) => (
         <span key={n}>
-          <img src={`tg-asset://img/${n}`} alt="Pasted image" title={`Open in ${OS.viewer}`} onClick={() => call('chats:openImage', n)} />
-          {onRemove && <button onClick={() => onRemove(n)} aria-label="Remove image">×</button>}
+          <img src={`tg-asset://img/${n}`} alt={t('Pasted image')} title={t('Open in {app}', { app: OS.viewer })} onClick={() => call('chats:openImage', n)} />
+          {onRemove && <button onClick={() => onRemove(n)} aria-label={t('Remove image')}>×</button>}
         </span>
       ))}
     </div>
@@ -481,7 +482,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
     if (accountId) call('chats:commands', chatId).then(setCmds)
   }, [chatId, accountId])
 
-  if (!chat) return <div className="tui"><span className="res">Loading…</span></div>
+  if (!chat) return <div className="tui"><span className="res">{t('Loading…')}</span></div>
   const { meta, entries, busy } = chat
   const color = acctColor(meta.model.accountId)
   const submit = (t = text) => {
@@ -539,8 +540,8 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
       <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} />
       <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})` }}>
         {search && (
-          <div className="slash hist" role="listbox" aria-label="Past prompts">
-            <input autoFocus value={search.q} placeholder="Search past prompts…" aria-label="Search past prompts"
+          <div className="slash hist" role="listbox" aria-label={t('Past prompts')}>
+            <input autoFocus value={search.q} placeholder={t('Search past prompts…')} aria-label={t('Search past prompts')}
               onChange={(e) => setSearch({ ...search, q: e.target.value, i: 0 })}
               onBlur={() => setSearch(null)}
               onKeyDown={(e) => {
@@ -554,7 +555,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
                 <span>{t}</span>
               </button>
             ))}
-            {!hits.length && <small>{search.list.length ? 'No match' : 'Loading…'}</small>}
+            {!hits.length && <small>{search.list.length ? t('No match') : t('Loading…')}</small>}
           </div>
         )}
         {!search && menu.length > 0 && (
@@ -567,8 +568,8 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
           </div>
         )}
         {chat.queue?.length ? (
-          <ol className="queue" aria-label="Queued messages">
-            {chat.queue.map((m, i) => <li key={i}><span>{m.text}</span>{m.imgs.length > 0 && <small>+{m.imgs.length} img</small>}<button title="Remove from queue" onClick={() => unqueue(chatId, i)}>×</button></li>)}
+          <ol className="queue" aria-label={t('Queued messages')}>
+            {chat.queue.map((m, i) => <li key={i}><span>{m.text}</span>{m.imgs.length > 0 && <small>+{m.imgs.length} img</small>}<button title={t('Remove from queue')} onClick={() => unqueue(chatId, i)}>×</button></li>)}
           </ol>
         ) : null}
         {imgs.length > 0 && <Thumbs names={imgs} onRemove={(n) => setImgs((x) => x.filter((y) => y !== n))} />}
@@ -611,18 +612,18 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
         <div className="crow">
           <button className="agent" onClick={(e) => popAt(e.currentTarget, <ModelPicker value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'auto')} onWork={(m) => call('chats:work', chatId, m)} />)}>
             <span className="ag">{acctLogo(meta.model.accountId)}</span>
-            <span className="agt"><b>{acctName(meta.model.accountId)}</b><small>{modelLabel(meta.model)} · {meta.model.effort}</small></span>
+            <span className="agt"><b>{acctName(meta.model.accountId)}</b><small>{modelLabel(meta.model)} · {effortLabel(meta.model.effort).toLowerCase()}</small></span>
             <span style={{ color: 'var(--faint)' }}>⌄</span>
           </button>
           <span className="vr" />
           <ModeSwitch stage={stage} onPick={setStage} />
           <span className="grow" />
           {busy
-            ? <button className={`interrupt${stopping ? ' stopping' : ''}`} onClick={stop} disabled={stopping} title="Stop (esc or ⌃C)">
+            ? <button className={`interrupt${stopping ? ' stopping' : ''}`} onClick={stop} disabled={stopping} title={t('Stop (esc or ⌃C)')}>
                 <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" /></svg>
-                {stopping ? 'interrupting…' : <span><b>esc</b> to interrupt</span>}
+                {stopping ? t('interrupting…') : <span><b>esc</b> {t('to interrupt')}</span>}
               </button>
-            : <button className="sendb" onClick={() => submit()} aria-label="Send"><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>}
+            : <button className="sendb" onClick={() => submit()} aria-label={t('Send')}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>}
         </div>
       </div>
     </>

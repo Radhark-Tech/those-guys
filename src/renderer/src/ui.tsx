@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { kbd } from './api'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp } from './state/store'
+import { t } from '../../shared/i18n'
 
 /* One menu and one popover at a time, positioned in viewport coordinates. */
 
@@ -93,7 +94,7 @@ function Confirm() {
         <h3>{c.title}</h3>
         <p>{c.body}</p>
         <div className="acts">
-          <button className="btn ghost" onClick={close}>No</button>
+          <button className="btn ghost" onClick={close}>{t('No')}</button>
           <button className="btn danger" autoFocus onClick={() => { close(); c.onYes() }}>{c.yes}</button>
         </div>
       </div>
@@ -104,7 +105,7 @@ function Confirm() {
 /** A sidebar header's "+ New" button, styled like the toolbar's .ib buttons. */
 export const NewButton = ({ title, onClick }: { title: string; onClick: () => void }) => (
   <button className="ib" style={{ ['--c' as any]: 'var(--brand)' }} title={title} onClick={onClick}>
-    <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>New
+    <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>{t('New')}
   </button>
 )
 

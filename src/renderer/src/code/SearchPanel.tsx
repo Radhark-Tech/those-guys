@@ -4,6 +4,7 @@ import { toast } from '../state/store'
 import { openFile, abs } from './codeStore'
 import { FileIcon } from '../look'
 import type { SearchOpts } from '../../../main/files'
+import { t } from '../../../shared/i18n'
 
 type Hit = { path: string; line: number; col: number; len: number; text: string }
 type Query = SearchOpts & { q: string; repl: string; showRepl: boolean; showGlobs: boolean }
@@ -50,12 +51,12 @@ export function SearchPanel({ pid }: { pid: string }) {
       setHits(null)
       return
     }
-    const t = setTimeout(async () => {
+    const timer = setTimeout(async () => {
       let e = ''
       const r = await call('fs:search', pid, s.q, opts()).catch((x) => ((e = errText(x)), []))
       if (n === seq.current) (setHits(r), setErr(e))
     }, 220)
-    return () => clearTimeout(t)
+    return () => clearTimeout(timer)
   }, [s.q, s.regex, s.caseSensitive, s.wholeWord, s.include, s.exclude, pid, run])
 
   const groups = new Map<string, Hit[]>()
@@ -66,7 +67,7 @@ export function SearchPanel({ pid }: { pid: string }) {
   const replace = async (files: string[]) => {
     try {
       const n = await call('fs:replace', pid, files, s.q, s.repl, opts())
-      toast(`Replaced ${n} occurrence${n === 1 ? '' : 's'} in ${files.length} file${files.length === 1 ? '' : 's'}`)
+      toast(t('Replaced {occ} in {files}', { occ: n === 1 ? t('1 occurrence') : t('{n} occurrences', { n }), files: files.length === 1 ? t('1 file') : t('{n} files', { n: files.length }) }))
     } catch (e) {
       toast(errText(e))
     }
@@ -79,38 +80,38 @@ export function SearchPanel({ pid }: { pid: string }) {
   return (
     <div className="search">
       <div className="sidehead">
-        <span>Search</span>
+        <span>{t('Search')}</span>
         <span className="grow" />
-        {s.q && <button className="pa" title="Clear" onClick={() => set({ q: '', repl: '' })}>Clear</button>}
+        {s.q && <button className="pa" title={t('Clear')} onClick={() => set({ q: '', repl: '' })}>{t('Clear')}</button>}
       </div>
       <div className="srow">
-        <button className="pa stw" title="Toggle replace" aria-expanded={s.showRepl} onClick={() => set({ showRepl: !s.showRepl })}>
+        <button className="pa stw" title={t('Toggle replace')} aria-expanded={s.showRepl} onClick={() => set({ showRepl: !s.showRepl })}>
           <svg className="ic" viewBox="0 0 24 24" aria-hidden style={{ transform: s.showRepl ? 'rotate(90deg)' : undefined }}><path d="M9 6l6 6-6 6" /></svg>
         </button>
         <div className="scol">
           <div className="sbox">
-            <input ref={input} value={s.q} onChange={(e) => set({ q: e.target.value })} placeholder="Search" aria-label="Search in files" />
-            {toggle('caseSensitive', 'Aa', 'Match case')}
-            {toggle('wholeWord', 'ab', 'Match whole word')}
-            {toggle('regex', '.*', 'Regular expression')}
+            <input ref={input} value={s.q} onChange={(e) => set({ q: e.target.value })} placeholder={t('Search')} aria-label={t('Search in files')} />
+            {toggle('caseSensitive', 'Aa', t('Match case'))}
+            {toggle('wholeWord', 'ab', t('Match whole word'))}
+            {toggle('regex', '.*', t('Regular expression'))}
           </div>
           {s.showRepl && (
             <div className="sbox">
-              <input value={s.repl} onChange={(e) => set({ repl: e.target.value })} placeholder="Replace" aria-label="Replace"
+              <input value={s.repl} onChange={(e) => set({ repl: e.target.value })} placeholder={t('Replace')} aria-label={t('Replace')}
                 onKeyDown={(e) => e.key === 'Enter' && mod(e) && groups.size && replace([...groups.keys()])} />
-              <button title={kbd('Replace all ⌘↵')} disabled={!groups.size} onClick={() => replace([...groups.keys()])}>All</button>
+              <button title={kbd(t('Replace all ⌘↵'))} disabled={!groups.size} onClick={() => replace([...groups.keys()])}>{t('All')}</button>
             </div>
           )}
         </div>
       </div>
-      <button className="sglobs" onClick={() => set({ showGlobs: !s.showGlobs })} aria-expanded={s.showGlobs}>{s.showGlobs ? 'hide' : 'files to include / exclude'}{!s.showGlobs && (s.include || s.exclude) ? ' (on)' : ''}</button>
+      <button className="sglobs" onClick={() => set({ showGlobs: !s.showGlobs })} aria-expanded={s.showGlobs}>{s.showGlobs ? t('hide') : t('files to include / exclude')}{!s.showGlobs && (s.include || s.exclude) ? ' ' + t('(on)') : ''}</button>
       {s.showGlobs && (
         <div className="sglob">
-          <label>files to include<input value={s.include} onChange={(e) => set({ include: e.target.value })} placeholder="e.g. src, *.ts" /></label>
-          <label>files to exclude<input value={s.exclude} onChange={(e) => set({ exclude: e.target.value })} placeholder="e.g. **/*.test.ts, docs" /></label>
+          <label>{t('files to include')}<input value={s.include} onChange={(e) => set({ include: e.target.value })} placeholder={t('e.g. src, *.ts')} /></label>
+          <label>{t('files to exclude')}<input value={s.exclude} onChange={(e) => set({ exclude: e.target.value })} placeholder={t('e.g. **/*.test.ts, docs')} /></label>
         </div>
       )}
-      {hits && <div className="shint">{err || (hits.length ? `${hits.length}${hits.length >= 2000 ? '+' : ''} results in ${groups.size} files` : 'No results')}</div>}
+      {hits && <div className="shint">{err || (hits.length ? t('{n} results in {files} files', { n: `${hits.length}${hits.length >= 2000 ? '+' : ''}`, files: groups.size }) : t('No results'))}</div>}
       {[...groups].map(([path, hs]) => (
         <div key={path}>
           <div className="fl sfile" role="button" tabIndex={0} onClick={() => setFolded((f) => ({ ...f, [path]: !f[path] }))} title={path}>
@@ -118,7 +119,7 @@ export function SearchPanel({ pid }: { pid: string }) {
             <FileIcon name={path.split('/').pop()!} />
             <span className="nm">{path.split('/').pop()}</span>
             <small>{path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''}</small>
-            {s.showRepl && <button className="srepl" title="Replace in this file" onClick={(e) => { e.stopPropagation(); replace([path]) }}>Replace</button>}
+            {s.showRepl && <button className="srepl" title={t('Replace in this file')} onClick={(e) => { e.stopPropagation(); replace([path]) }}>{t('Replace')}</button>}
             <span className="cnt">{hs.length}</span>
           </div>
           {!folded[path] && hs.map((h) => (

@@ -1,16 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { useApp, curSession, acctColor, modelLabel } from '../state/store'
+import { useApp, curSession, acctColor, modelLabel, shown } from '../state/store'
 import { addPane, closePane, focusPane, movePane, recolorPane, renamePane, setTree, swapPanes, toggleZoom } from '../state/actions'
 import { isLeaf, leaves, setSizes, type Node, type Side, type Split } from './tree'
 import { openMenu, type MenuItem } from '../ui'
 import { call, kbd } from '../api'
 import { ShellPane } from './ShellPane'
 import { ChatPane } from './ChatPane'
+import { t } from '../../../shared/i18n'
+
+// 'New chat' is the stored default name (main and actions.ts compare it), so it's translated only where shown.
 
 export function paneMenu(pid: string, sid: number | null): MenuItem[] {
   const pane = sid != null ? useApp.getState().ws[pid].panes[sid] : null
   const add: MenuItem[] = [
-    { heading: pane ? 'Add next to this pane' : 'Add to the right' },
+    { heading: pane ? t('Add next to this pane') : t('Add to the right') },
     { icon: '◎', label: 'Chat', onClick: () => addPane(pid, 'chat', { nextTo: sid ?? undefined }) },
     { icon: '❯', label: 'Shell', onClick: () => addPane(pid, 'shell', { nextTo: sid ?? undefined }) },
   ]
@@ -19,17 +22,17 @@ export function paneMenu(pid: string, sid: number | null): MenuItem[] {
   const zoomed = s?.zoom === sid
   const focus = s?.focus
   return [
-    { heading: pane.name },
-    ...(s?.panes.length === 1 && pane.kind === 'chat' ? [] : [{ icon: '✎', label: 'Rename pane', onClick: () => document.querySelector<HTMLElement>(`[data-sid="${sid}"] .ph b`)?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) }]),
-    ...(focus != null && focus !== sid && !zoomed ? [{ icon: '⇄', label: 'Swap with focused pane', onClick: () => swapPanes(pid, sid, focus) }] : []),
-    { icon: '◫', label: 'Split right', kbd: '⌘D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },
-    { icon: '⊟', label: 'Split down', kbd: '⌘⇧D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' }) },
-    { icon: zoomed ? '⤡' : '⤢', label: zoomed ? 'Exit full size' : 'Full size', kbd: '⌘⇧↩', onClick: () => toggleZoom(pid, sid) },
-    ...(pane.kind === 'shell' ? [{ icon: '●', label: 'Change color', onClick: () => recolorPane(pid, sid) }] : []),
+    { heading: shown(pane.name) },
+    ...(s?.panes.length === 1 && pane.kind === 'chat' ? [] : [{ icon: '✎', label: t('Rename pane'), onClick: () => document.querySelector<HTMLElement>(`[data-sid="${sid}"] .ph b`)?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) }]),
+    ...(focus != null && focus !== sid && !zoomed ? [{ icon: '⇄', label: t('Swap with focused pane'), onClick: () => swapPanes(pid, sid, focus) }] : []),
+    { icon: '◫', label: t('Split right'), kbd: '⌘D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },
+    { icon: '⊟', label: t('Split down'), kbd: '⌘⇧D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' }) },
+    { icon: zoomed ? '⤡' : '⤢', label: zoomed ? t('Exit full size') : t('Full size'), kbd: '⌘⇧↩', onClick: () => toggleZoom(pid, sid) },
+    ...(pane.kind === 'shell' ? [{ icon: '●', label: t('Change color'), onClick: () => recolorPane(pid, sid) }] : []),
     { sep: true },
     ...add,
     { sep: true },
-    { icon: '×', label: 'Close pane', kbd: '⌘W', danger: true, onClick: () => closePane(pid, sid) },
+    { icon: '×', label: t('Close pane'), kbd: '⌘W', danger: true, onClick: () => closePane(pid, sid) },
   ]
 }
 
@@ -76,7 +79,7 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
         e.preventDefault()
         e.stopPropagation()
         const sel = getSelection()?.toString() ?? ''
-        const copy: MenuItem[] = sel ? [{ icon: '⧉', label: 'Copy', kbd: '⌘C', onClick: () => navigator.clipboard.writeText(sel) }, { sep: true }] : []
+        const copy: MenuItem[] = sel ? [{ icon: '⧉', label: t('Copy'), kbd: '⌘C', onClick: () => navigator.clipboard.writeText(sel) }, { sep: true }] : []
         openMenu(e.clientX, e.clientY, [...copy, ...paneMenu(pid, sid)])
       }}
       onDragOver={(e) => { if (dragSid != null && dragSid !== sid) { e.preventDefault(); setDrop(dropZone(e)) } }}
@@ -90,29 +93,29 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
         else movePane(pid, dragSid, sid, z)
       }}
     >
-      <header className="ph" draggable={!editing} title="Drag to move · double-click the title to rename"
+      <header className="ph" draggable={!editing} title={t('Drag to move · double-click the title to rename')}
         onDragStart={(e) => { dragSid = sid; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(sid)) }}
         onDragEnd={() => (dragSid = null)}>
-        {pane.kind === 'shell' && <span className="ix" title="Change color" onClick={() => recolorPane(pid, sid)}>❯</span>}
+        {pane.kind === 'shell' && <span className="ix" title={t('Change color')} onClick={() => recolorPane(pid, sid)}>❯</span>}
         {pane.kind === 'shell' && <span className="led on" />}
         {chat?.busy && <span className="led busy" />}
         {!(solo && pane.kind === 'chat') && <b
           contentEditable={editing}
           suppressContentEditableWarning
           onDoubleClick={(e) => { setEditing(true); requestAnimationFrame(() => { const el = e.target as HTMLElement; el.focus(); getSelection()?.selectAllChildren(el) }) }}
-          onBlur={(e) => { setEditing(false); const v = e.currentTarget.textContent?.trim(); if (v && v !== pane.name) renamePane(pid, sid, v); else e.currentTarget.textContent = pane.name }}
+          onBlur={(e) => { setEditing(false); const v = e.currentTarget.textContent?.trim(); if (v && v !== shown(pane.name)) renamePane(pid, sid, v); else e.currentTarget.textContent = shown(pane.name) }}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLElement).blur() } }}
-        >{pane.name}</b>}
+        >{shown(pane.name)}</b>}
         <span className="pmeta">{chat ? modelLabel(chat.meta.model) : pane.cmd ?? 'zsh'}</span>
         <span className="grow" />
         {chat && (
-          <button className={`pa ctx${chat.meta.ctx > 60 ? ' hot' : ''}`} disabled={chat.busy} title={`Context ${chat.meta.ctx}% used · click to /compact`}
-            onClick={() => call('chats:compact', pane.chatId!)}>compact ({chat.meta.ctx}%)</button>
+          <button className={`pa ctx${chat.meta.ctx > 60 ? ' hot' : ''}`} disabled={chat.busy} title={t('Context {n}% used · click to /compact', { n: chat.meta.ctx })}
+            onClick={() => call('chats:compact', pane.chatId!)}>{t('compact ({n}%)', { n: chat.meta.ctx })}</button>
         )}
-        <button className="pa" title={kbd('Split right ⌘D')} onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' })}>◫</button>
-        <button className="pa" title={kbd('Split down ⌘⇧D')} onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' })}>⊟</button>
-        <button className="pa" title={kbd(zoomed ? 'Back to the layout ⌘⇧↩' : 'Full size ⌘⇧↩')} aria-pressed={zoomed} onClick={() => toggleZoom(pid, sid)}>{zoomed ? '⤡' : '⤢'}</button>
-        <button className="pa" title={kbd('Close pane ⌘W')} onClick={() => closePane(pid, sid)}>×</button>
+        <button className="pa" title={kbd(t('Split right ⌘D'))} onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' })}>◫</button>
+        <button className="pa" title={kbd(t('Split down ⌘⇧D'))} onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' })}>⊟</button>
+        <button className="pa" title={kbd(zoomed ? t('Back to the layout ⌘⇧↩') : t('Full size ⌘⇧↩'))} aria-pressed={zoomed} onClick={() => toggleZoom(pid, sid)}>{zoomed ? '⤡' : '⤢'}</button>
+        <button className="pa" title={kbd(t('Close pane ⌘W'))} onClick={() => closePane(pid, sid)}>×</button>
       </header>
       {pane.kind === 'shell' ? <ShellPane pid={pid} pane={pane} focused={focused} /> : <ChatPane pid={pid} chatId={pane.chatId!} focused={focused} />}
     </section>
@@ -154,7 +157,7 @@ function SplitView({ pid, node, path, style }: { pid: string; node: Split; path:
     <div className={`split ${node.dir}`} ref={ref} style={style}>
       {node.kids.map((k, i) => (
         <SplitKid key={isLeaf(k) ? `p${k.sid}` : `s${i}`} pid={pid} node={k} path={[...path, i]} grow={node.sizes[i]}
-          gutter={i > 0 ? <div className="gut" role="separator" title="Drag to resize · double-click to even out" onPointerDown={(e) => startDrag(i, e)}
+          gutter={i > 0 ? <div className="gut" role="separator" title={t('Drag to resize · double-click to even out')} onPointerDown={(e) => startDrag(i, e)}
             onDoubleClick={() => { const tree = curSession(useApp.getState().ws[pid])?.tree; if (tree) setTree(pid, setSizes(tree, path, node.sizes.map(() => 1))) }} /> : null} />
       ))}
     </div>

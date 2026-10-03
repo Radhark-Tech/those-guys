@@ -1,32 +1,33 @@
 import { useEffect, useState } from 'react'
-import { useApp, set, get, acctLogo, acctName, modelLabel, defaultModel, toast } from '../state/store'
+import { useApp, set, get, acctLogo, acctName, modelLabel, defaultModel, effortLabel, toast } from '../state/store'
 import { openWorkflow, runWorkflow, loadChat, refreshWorkflows } from '../state/actions'
 import { popAt, confirmDlg, NewButton } from '../ui'
 import { call, errText, mod, kbd } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane } from '../panes/ChatPane'
+import { t, dateLocale } from '../../../shared/i18n'
 import type { MeetingEvent, ModelChoice, PermissionMode, Workflow, WorkflowDraft, WorkflowRun } from '../../../shared/types'
 
 const PRESETS: [string, string][] = [
-  ['Every hour', '0 * * * *'],
-  ['Every day at 9:00', '0 9 * * *'],
-  ['Weekdays at 9:00', '0 9 * * 1-5'],
-  ['Mondays at 9:00', '0 9 * * 1'],
-  ['Fridays at 17:00', '0 17 * * 5'],
+  [t('Every hour'), '0 * * * *'],
+  [t('Every day at 9:00'), '0 9 * * *'],
+  [t('Weekdays at 9:00'), '0 9 * * 1-5'],
+  [t('Mondays at 9:00'), '0 9 * * 1'],
+  [t('Fridays at 17:00'), '0 17 * * 5'],
 ]
-const MODES: Partial<Record<PermissionMode, string>> = { auto: 'Auto', acceptEdits: 'Auto-approve edits', default: 'Asks before edits', agent: 'Agent config' }
+const MODES: Partial<Record<PermissionMode, string>> = { auto: t('Auto'), acceptEdits: t('Auto-approve edits'), default: t('Asks before edits'), agent: t('Agent config') }
 const STATUS: Record<WorkflowRun['status'], [string, string]> = {
-  running: ['--warn', 'Running'],
-  needs: ['--db', 'Needs you'],
-  ok: ['--ok', 'Done'],
-  error: ['--err', 'Failed'],
-  stopped: ['--faint', 'Stopped'],
+  running: ['--warn', t('Running')],
+  needs: ['--db', t('Needs you')],
+  ok: ['--ok', t('Done')],
+  error: ['--err', t('Failed')],
+  stopped: ['--faint', t('Stopped')],
 }
 const Chevron = ({ d = 'M6 9l6 6 6-6' }: { d?: string }) => <svg className="ico" viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>
 
-const when = (at: number) => new Date(at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-const ON: Record<MeetingEvent, string> = { 'meeting-transcript': 'After each meeting', 'meeting-summary': 'After each meeting summary' }
-const summary = (w: Workflow) => (w.error ? "Can't read the recipe" : w.modelGone ? 'Its model was retired' : w.schedule || w.on ? `${w.enabled ? '' : 'Paused · '}${w.on ? ON[w.on] : w.schedule}` : 'On demand')
+const when = (at: number) => new Date(at).toLocaleString(dateLocale(), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const ON: Record<MeetingEvent, string> = { 'meeting-transcript': t('After each meeting'), 'meeting-summary': t('After each meeting summary') }
+const summary = (w: Workflow) => (w.error ? t("Can't read the recipe") : w.modelGone ? t('Its model was retired') : w.schedule || w.on ? `${w.enabled ? '' : `${t('Paused')} · `}${w.on ? ON[w.on] : w.schedule}` : t('On demand'))
 /** What the recipe holds, to tell an edited form from the saved one. */
 const core = (w: Workflow) => JSON.stringify([w.name, w.prompt, w.schedule, w.on, w.model, w.mode, w.enabled, w.projects])
 
@@ -48,9 +49,9 @@ export function WorkflowsView() {
   const mine = projects.find((p) => p.id === active)
   const groups = [
     ...(mine ? [{ key: mine.id, title: mine.name, color: mine.color, items: list.filter((w) => w.projects.includes(mine.path)) }] : []),
-    { key: 'global', title: 'Global', color: '--faint', items: list.filter((w) => !w.projects.length) },
+    { key: 'global', title: t('Global'), color: '--faint', items: list.filter((w) => !w.projects.length) },
     ...projects.filter((p) => p !== mine).map((p) => ({ key: p.id, title: p.name, color: p.color, items: list.filter((w) => w.projects.includes(p.path)) })),
-    { key: 'other', title: 'Folders not open', color: '--faint', items: list.filter((w) => w.projects.length && !w.projects.some((x) => paths.has(x))) },
+    { key: 'other', title: t('Folders not open'), color: '--faint', items: list.filter((w) => w.projects.length && !w.projects.some((x) => paths.has(x))) },
   ].filter((g) => g.items.length)
   const row = (w: Workflow, g: string) => {
     const running = w.runs?.some((r) => r.status === 'running' || r.status === 'needs')
@@ -64,10 +65,10 @@ export function WorkflowsView() {
   }
   return (
     <div className="view skills wf">
-      <nav className="slist" aria-label="Workflows">
+      <nav className="slist" aria-label={t('Workflows')}>
         <div className="shead">
-          <b>Workflows</b>
-          <NewButton title="New workflow" onClick={() => set({ wfSel: { id: 'new' } })} />
+          <b>{t('Workflows')}</b>
+          <NewButton title={t('New workflow')} onClick={() => set({ wfSel: { id: 'new' } })} />
         </div>
         <div className="sscroll">
           {groups.map((g) => (
@@ -76,9 +77,9 @@ export function WorkflowsView() {
               {g.items.map((w) => row(w, g.key))}
             </div>
           ))}
-          {!list.length && <p className="sempty">No workflows yet.</p>}
+          {!list.length && <p className="sempty">{t('No workflows yet.')}</p>}
         </div>
-        <div className="sfoot"><span title="One Markdown file per workflow; edit them by hand if you like.">~/those-guys/recipes</span></div>
+        <div className="sfoot"><span title={t('One Markdown file per workflow; edit them by hand if you like.')}>~/those-guys/recipes</span></div>
       </nav>
       {sel.id === 'new' ? (
         <Editor key="new" initial={blank()} />
@@ -87,8 +88,8 @@ export function WorkflowsView() {
       ) : (
         <div className="welcome">
           <div>
-            <p>A workflow is a prompt an agent runs for you, on demand or on a schedule.<br />Describe one in a sentence and your agent writes it.</p>
-            <button className="btn go" onClick={() => set({ wfSel: { id: 'new' } })}>New workflow</button>
+            <p>{t('A workflow is a prompt an agent runs for you, on demand or on a schedule.')}<br />{t('Describe one in a sentence and your agent writes it.')}</p>
+            <button className="btn go" onClick={() => set({ wfSel: { id: 'new' } })}>{t('New workflow')}</button>
           </div>
         </div>
       )}
@@ -113,14 +114,14 @@ function Editor({ initial }: { initial: Workflow }) {
   /** `onlyThis`: save `w` without replacing the form, which may hold other edits. */
   const save = async (w: Workflow = f, onlyThis = false): Promise<Workflow | null> => {
     const schedule = w.schedule?.trim() || null
-    const why = !w.name.trim() ? 'Give it a name.' : !w.prompt.trim() ? 'Write what the agent should do.' : !w.model.accountId ? 'Pick an agent to run it.' : !onlyThis && schedule && next?.error // `next` is the form's schedule
+    const why = !w.name.trim() ? t('Give it a name.') : !w.prompt.trim() ? t('Write what the agent should do.') : !w.model.accountId ? t('Pick an agent to run it.') : !onlyThis && schedule && next?.error // `next` is the form's schedule
     if (why) return toast(why), null
     try {
       const saved = await call('workflows:save', { ...w, schedule, runs: undefined, modelGone: undefined, error: undefined })
       if (!onlyThis) setF(saved)
       set({ wfSel: { id: saved.id } })
       await refreshWorkflows()
-      if (isNew) toast(saved.schedule || saved.on ? 'Saved, and paused. Switch it on to run on its own.' : 'Saved. Run it from here or from the project’s bottom bar.')
+      if (isNew) toast(saved.schedule || saved.on ? t('Saved, and paused. Switch it on to run on its own.') : t('Saved. Run it from here or from the project’s bottom bar.'))
       return saved
     } catch (err) {
       toast(errText(err))
@@ -136,9 +137,9 @@ function Editor({ initial }: { initial: Workflow }) {
     if (!isNew) save({ ...initial, enabled }, true) // only the switch; other edits stay in the form
   }
   const del = () => confirmDlg({
-    title: `Delete “${initial.name}”?`,
-    body: 'Moves its recipe to the Trash. Its past runs stay readable here until then.',
-    yes: 'Delete workflow',
+    title: t('Delete “{name}”?', { name: initial.name }),
+    body: t('Moves its recipe to the Trash. Its past runs stay readable here until then.'),
+    yes: t('Delete workflow'),
     onYes: async () => {
       await call('workflows:delete', initial.id)
       set({ wfSel: { id: null } })
@@ -151,10 +152,10 @@ function Editor({ initial }: { initial: Workflow }) {
     return (
       <div className="wmain">
         <div className="tbar"><b>{initial.id}.md</b><span className="grow" />
-          <button className="btn" onClick={() => call('workflows:reveal', initial.id)}>Show recipe</button>
-          <button className="btn" onClick={del}>Delete</button>
+          <button className="btn" onClick={() => call('workflows:reveal', initial.id)}>{t('Show recipe')}</button>
+          <button className="btn" onClick={del}>{t('Delete')}</button>
         </div>
-        <div className="wban err">This recipe can’t be read: {initial.error}. Fix it in the file; it shows up here once it reads.</div>
+        <div className="wban err">{t('This recipe can’t be read: {error}. Fix it in the file; it shows up here once it reads.', { error: initial.error })}</div>
       </div>
     )
   }
@@ -162,62 +163,62 @@ function Editor({ initial }: { initial: Workflow }) {
   return (
     <div className="wmain" onKeyDown={(e) => { if (mod(e) && e.key.toLowerCase() === 's') { e.preventDefault(); if (dirty || isNew) save() } }}>
       <div className="tbar">
-        <b>{isNew ? 'New workflow' : initial.name}</b>
-        <small>{isNew ? 'not saved yet' : `${initial.id}.md${dirty ? ' · edited' : ''}`}</small>
+        <b>{isNew ? t('New workflow') : initial.name}</b>
+        <small>{isNew ? t('not saved yet') : `${initial.id}.md${dirty ? ` · ${t('edited')}` : ''}`}</small>
         <span className="grow" />
         {!isNew && (f.schedule || f.on) && (
-          <label className="wsw" title={f.enabled ? (f.on ? 'Runs after meetings' : 'Runs on its schedule') : 'Paused: runs only when you start it'}>
-            <input type="checkbox" role="switch" checked={f.enabled} onChange={(e) => toggle(e.target.checked)} /> {f.enabled ? 'On' : 'Paused'}
+          <label className="wsw" title={f.enabled ? (f.on ? t('Runs after meetings') : t('Runs on its schedule')) : t('Paused: runs only when you start it')}>
+            <input type="checkbox" role="switch" checked={f.enabled} onChange={(e) => toggle(e.target.checked)} /> {f.enabled ? t('On') : t('Paused')}
           </label>
         )}
-        {!isNew && <button className="btn" onClick={run} title={f.projects.length > 1 ? 'Runs once in each project' : ''}>Run now</button>}
-        {!isNew && <button className="btn" onClick={() => call('workflows:reveal', initial.id)}>Show recipe</button>}
-        {!isNew && <button className="btn" onClick={del}>Delete</button>}
-        <button className="btn go" disabled={!dirty && !isNew} onClick={() => save()}>Save <kbd>{kbd('⌘S')}</kbd></button>
+        {!isNew && <button className="btn" onClick={run} title={f.projects.length > 1 ? t('Runs once in each project') : ''}>{t('Run now')}</button>}
+        {!isNew && <button className="btn" onClick={() => call('workflows:reveal', initial.id)}>{t('Show recipe')}</button>}
+        {!isNew && <button className="btn" onClick={del}>{t('Delete')}</button>}
+        <button className="btn go" disabled={!dirty && !isNew} onClick={() => save()}>{t('Save')} <kbd>{kbd('⌘S')}</kbd></button>
       </div>
       {initial.modelGone && (
         <div className="wban warn">
-          {initial.modelGone} is no longer available, so it runs on {modelLabel({ ...f.model, model: 'default' })}.
-          <button className="btn" onClick={(e) => pickModel(e.currentTarget)}>Pick a model</button>
+          {t('{model} is no longer available, so it runs on {fallback}.', { model: initial.modelGone, fallback: modelLabel({ ...f.model, model: 'default' }) })}
+          <button className="btn" onClick={(e) => pickModel(e.currentTarget)}>{t('Pick a model')}</button>
         </div>
       )}
       <div className="wbody">
         <div className="wform">
           <Builder f={f} isNew={isNew} onDraft={(d, model) => upd({ name: d.name, prompt: d.prompt, schedule: d.schedule, ...(d.schedule ? { on: null } : {}), ...(isNew ? { model: { ...model, model: 'default' } } : {}) })} />
-          <label className="wl">Name
-            <input value={f.name} placeholder="Release notes" onChange={(e) => upd({ name: e.target.value })} />
+          <label className="wl">{t('Name')}
+            <input value={f.name} placeholder={t('Release notes')} onChange={(e) => upd({ name: e.target.value })} />
           </label>
-          <div className="wl">When
+          <div className="wl">{t('When')}
             <div className="seg" role="radiogroup">
-              <button role="radio" aria-checked={f.schedule == null && !f.on} onClick={() => upd({ schedule: null, on: null })}>On demand</button>
-              <button role="radio" aria-checked={f.schedule != null} onClick={() => upd({ schedule: f.schedule ?? '0 9 * * 1-5', on: null })}>On a schedule</button>
-              <button role="radio" aria-checked={!!f.on} onClick={() => upd({ on: f.on ?? 'meeting-summary', schedule: null })}>After a meeting</button>
+              <button role="radio" aria-checked={f.schedule == null && !f.on} onClick={() => upd({ schedule: null, on: null })}>{t('On demand')}</button>
+              <button role="radio" aria-checked={f.schedule != null} onClick={() => upd({ schedule: f.schedule ?? '0 9 * * 1-5', on: null })}>{t('On a schedule')}</button>
+              <button role="radio" aria-checked={!!f.on} onClick={() => upd({ on: f.on ?? 'meeting-summary', schedule: null })}>{t('After a meeting')}</button>
             </div>
             {f.on && (
               <>
-                <select value={f.on} aria-label="Which meeting event" onChange={(e) => upd({ on: e.target.value as MeetingEvent })}>
-                  <option value="meeting-summary">When its summary is written</option>
-                  <option value="meeting-transcript">When its recording stops</option>
+                <select value={f.on} aria-label={t('Which meeting event')} onChange={(e) => upd({ on: e.target.value as MeetingEvent })}>
+                  <option value="meeting-summary">{t('When its summary is written')}</option>
+                  <option value="meeting-transcript">{t('When its recording stops')}</option>
                 </select>
-                <small>Runs after every meeting{f.enabled ? '' : ', once switched on'}, with the meeting’s folder in the prompt.</small>
+                <small>{f.enabled ? t('Runs after every meeting, with the meeting’s folder in the prompt.') : t('Runs after every meeting, once switched on, with the meeting’s folder in the prompt.')}</small>
               </>
             )}
             {f.schedule != null && (
               <>
                 <div className="wcron">
-                  <input className="mono" value={f.schedule} aria-label="Cron schedule" placeholder="minute hour day month weekday" onChange={(e) => upd({ schedule: e.target.value })} />
-                  <select value="" aria-label="Schedule presets" onChange={(e) => e.target.value && upd({ schedule: e.target.value })}>
-                    <option value="">Presets</option>
+                  <input className="mono" value={f.schedule} aria-label={t('Cron schedule')} placeholder={t('minute hour day month weekday')} onChange={(e) => upd({ schedule: e.target.value })} />
+                  <select value="" aria-label={t('Schedule presets')} onChange={(e) => e.target.value && upd({ schedule: e.target.value })}>
+                    <option value="">{t('Presets')}</option>
                     {PRESETS.map(([label, cron]) => <option key={cron} value={cron}>{label}</option>)}
                   </select>
                 </div>
                 <small className={next?.error ? 'bad' : ''}>
-                  {next?.error ?? (next?.at ? `Next: ${when(next.at)}${f.enabled ? '' : ', once switched on'}. Runs only while the app is open.` : next ? 'Never fires.' : ' ')}
+                  {next?.error ?? (next?.at ? (f.enabled ? t('Next: {when}. Runs only while the app is open.', { when: when(next.at) }) : t('Next: {when}, once switched on. Runs only while the app is open.', { when: when(next.at) })) : next ? t('Never fires.') : ' ')}
                 </small>
               </>
             )}
           </div>
-          <div className="wl">Runs in
+          <div className="wl">{t('Runs in')}
             {projects.map((p) => (
               <label key={p.id} className="wchk">
                 <input type="checkbox" checked={f.projects.includes(p.path)} onChange={(e) => upd({ projects: e.target.checked ? [...f.projects, p.path] : f.projects.filter((x) => x !== p.path) })} />
@@ -225,21 +226,21 @@ function Editor({ initial }: { initial: Workflow }) {
               </label>
             ))}
             {f.projects.filter((x) => !projects.some((p) => p.path === x)).map((x) => (
-              <label key={x} className="wchk" title="Not open as a project">
+              <label key={x} className="wchk" title={t('Not open as a project')}>
                 <input type="checkbox" checked onChange={() => upd({ projects: f.projects.filter((y) => y !== x) })} /> <span className="mono">{x}</span>
               </label>
             ))}
-            <small>{f.projects.length ? 'Runs once in each, and gets a button in their bottom bar.' : `No project: it runs in ~/those-guys/workspaces/${f.id || 'its-name'}.`}</small>
+            <small>{f.projects.length ? t('Runs once in each, and gets a button in their bottom bar.') : t('No project: it runs in {path}.', { path: `~/those-guys/workspaces/${f.id || t('its-name')}` })}</small>
           </div>
-          <div className="wl">Agent
+          <div className="wl">{t('Agent')}
             <button className="agent wagent" onClick={(e) => pickModel(e.currentTarget)}>
               <span className="ag">{acctLogo(f.model.accountId)}</span>
-              <span className="agt"><b>{acctName(f.model.accountId)}</b><small>{modelLabel(f.model)} · {f.model.effort} · {MODES[f.mode] ?? f.mode}</small></span>
+              <span className="agt"><b>{acctName(f.model.accountId)}</b><small>{modelLabel(f.model)} · {effortLabel(f.model.effort).toLowerCase()} · {MODES[f.mode] ?? f.mode}</small></span>
               <Chevron />
             </button>
           </div>
-          <label className="wl wprompt">Prompt
-            <textarea value={f.prompt} spellCheck={false} placeholder="What the agent does on each run. Nobody answers its questions, so be specific." onChange={(e) => upd({ prompt: e.target.value })} />
+          <label className="wl wprompt">{t('Prompt')}
+            <textarea value={f.prompt} spellCheck={false} placeholder={t('What the agent does on each run. Nobody answers its questions, so be specific.')} onChange={(e) => upd({ prompt: e.target.value })} />
           </label>
         </div>
         {!isNew && <Runs w={initial} />}
@@ -286,18 +287,18 @@ function Builder({ f, isNew, onDraft }: { f: Workflow; isNew: boolean; onDraft: 
   }
   return (
     <div className="wbuild">
-      <textarea value={text} rows={2} disabled={busy} aria-label="Describe the workflow"
-        placeholder={fresh ? 'Describe it: “every Friday at 5pm, draft release notes from this week’s merged PRs”' : 'Ask for a change: “also on Mondays”, “post the summary as a GitHub issue”'}
+      <textarea value={text} rows={2} disabled={busy} aria-label={t('Describe the workflow')}
+        placeholder={fresh ? t('Describe it: “every Friday at 5pm, draft release notes from this week’s merged PRs”') : t('Ask for a change: “also on Mondays”, “post the summary as a GitHub issue”')}
         onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && mod(e)) { e.preventDefault(); build() } }} />
       <div className="wbrow">
-        <button className="agent" title="The agent that writes the workflow" onClick={(e) => popAt(e.currentTarget, <ModelPicker value={model} onPick={setModel} />)}>
+        <button className="agent" title={t('The agent that writes the workflow')} onClick={(e) => popAt(e.currentTarget, <ModelPicker value={model} onPick={setModel} />)}>
           <span className="ag">{model && acctLogo(model.accountId)}</span>
-          <span className="agt"><small>{model ? `${modelLabel(model)} · ${model.effort}` : 'Pick an agent'}</small></span>
+          <span className="agt"><small>{model ? `${modelLabel(model)} · ${effortLabel(model.effort).toLowerCase()}` : t('Pick an agent')}</small></span>
           <Chevron />
         </button>
         <span className="grow" />
         <button className="btn go" title={kbd('⌘↩')} disabled={busy || !text.trim() || !model} onClick={build}>
-          {busy ? <><span className="led busy" style={{ ['--sc' as any]: 'currentColor' }} /> Writing…</> : fresh ? 'Write it' : 'Change it'}
+          {busy ? <><span className="led busy" style={{ ['--sc' as any]: 'currentColor' }} /> {t('Writing…')}</> : fresh ? t('Write it') : t('Change it')}
         </button>
       </div>
       {note && <p className="wnote">{note}</p>}
@@ -314,12 +315,12 @@ function Runs({ w }: { w: Workflow }) {
   useEffect(() => {
     if (sel.chatId) void loadChat(sel.chatId)
   }, [sel.chatId])
-  const where = (r: WorkflowRun) => projects.find((p) => p.path === r.cwd)?.name ?? (r.cwd.includes('/those-guys/workspaces/') ? 'workspace' : r.cwd)
+  const where = (r: WorkflowRun) => projects.find((p) => p.path === r.cwd)?.name ?? (r.cwd.includes('/those-guys/workspaces/') ? t('workspace') : r.cwd)
   if (sel.chatId && chat) {
     return (
       <section className="pane focus wrun">
         <header className="ph">
-          <button className="pa" title="Back to the runs" aria-label="Back to the runs" onClick={() => openWorkflow(w.id)}><Chevron d="M15 18l-6-6 6-6" /></button>
+          <button className="pa" title={t('Back to the runs')} aria-label={t('Back to the runs')} onClick={() => openWorkflow(w.id)}><Chevron d="M15 18l-6-6 6-6" /></button>
           <b>{chat.meta.title}</b>
           <span className="pmeta">{modelLabel(chat.meta.model)}</span>
         </header>
@@ -329,15 +330,15 @@ function Runs({ w }: { w: Workflow }) {
   }
   return (
     <div className="wruns">
-      <div className="sh">Runs</div>
+      <div className="sh">{t('Runs')}</div>
       {w.runs?.map((r) => (
         <button key={r.chatId} className="sess" onClick={() => openWorkflow(w.id, r.chatId)}>
           <span className={`led ${r.status === 'running' ? 'busy' : 'on'}`} style={{ ['--sc' as any]: `var(${STATUS[r.status][0]})` }} />
-          <span className="nm">{r.at ? when(r.at) : 'Starting'}<em>{where(r)}</em></span>
+          <span className="nm">{r.at ? when(r.at) : t('Starting')}<em>{where(r)}</em></span>
           <span className="chip" style={{ ['--cc' as any]: `var(${STATUS[r.status][0]})` }}>{STATUS[r.status][1]}</span>
         </button>
       ))}
-      {!w.runs?.length && <p className="sempty">No runs yet. Run now, or wait for its schedule.</p>}
+      {!w.runs?.length && <p className="sempty">{t('No runs yet. Run now, or wait for its schedule.')}</p>}
     </div>
   )
 }

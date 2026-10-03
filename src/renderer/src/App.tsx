@@ -13,6 +13,7 @@ import { Onboarding, Profile, loadProfile, WslPrompt, InstallPrompt, WhatsNew } 
 import { WorkflowsView } from './workflows/Workflows'
 import { MeetingsView } from './meetings/Meetings'
 import { FILES } from '../../shared/types'
+import { t } from '../../shared/i18n'
 
 // Preload the editor when idle; the loading animation shows only while it's actually loading.
 const loadCode = () => import('./code/CodeView')
@@ -30,8 +31,8 @@ class ViewBoundary extends Component<{ children: ReactNode }, { err: Error | nul
     return (
       <div className="welcome">
         <div>
-          <p>This view crashed: {this.state.err.message}</p>
-          <button className="btn go" onClick={() => location.reload()}>Reload</button>
+          <p>{t('This view crashed: {error}', { error: this.state.err.message })}</p>
+          <button className="btn go" onClick={() => location.reload()}>{t('Reload')}</button>
         </div>
       </div>
     )
@@ -43,8 +44,8 @@ function Welcome() {
     <div className="welcome">
       <div>
         <h1><span>t</span><span>h</span><span>o</span><span>s</span><span>e</span>&nbsp;guys</h1>
-        <p>Open a project folder to start. Your shells and chats live per project.</p>
-        <button className="btn go" onClick={addProject}>Open a folder…</button>
+        <p>{t('Open a project folder to start. Your shells and chats live per project.')}</p>
+        <button className="btn go" onClick={addProject}>{t('Open a folder…')}</button>
       </div>
     </div>
   )
@@ -89,7 +90,7 @@ function useShortcuts() {
 
 const Code = ({ pid }: { pid: string }) => (
   <ViewBoundary>
-    <Suspense fallback={<Loader label="those guys are setting up your editor" />}>
+    <Suspense fallback={<Loader label={t('those guys are setting up your editor')} />}>
       <CodeView pid={pid} />
     </Suspense>
   </ViewBoundary>

@@ -32,6 +32,7 @@ describe('i18n', () => {
   it('fills vars, and falls back to English', () => {
     setLang('pt-BR')
     expect(t('No such text {n}', { n: 2 })).toBe('No such text 2')
+    expect(t('No such text::button')).toBe('No such text')
     expect(dateLocale()).toBe('pt-BR')
     setLang('en')
   })

@@ -5,6 +5,7 @@ import { initVscode, createModelReference, monaco, fsProvider } from './vscode'
 import { ensureLanguageClient } from './lsp'
 import { FILES } from '../../../shared/types'
 import { errText } from '../api'
+import { t } from '../../../shared/i18n'
 
 export interface Tab {
   key: string // `${kind}:${path}`, commits `commit:${ref}:${path}`
@@ -77,7 +78,7 @@ async function ensureModel(pid: string, path: string): Promise<boolean> {
     adoptRef(pid, path, await createModelReference(monaco.Uri.file(path)))
     return true
   } catch (e: any) {
-    toast(e?.message ?? 'Could not open that file')
+    toast(e?.message ?? t('Could not open that file'))
     return false
   }
 }
@@ -169,7 +170,7 @@ export async function save(path: string): Promise<boolean> {
     if (ok !== false) set({ stale: { ...get().stale, [path]: false } })
     return ok !== false
   } catch (e: any) {
-    toast(`Could not save ${path.split('/').pop()}: ${e?.message ?? e}`)
+    toast(t('Could not save {name}: {error}', { name: path.split('/').pop()!, error: String(e?.message ?? e) }))
     return false
   }
 }
@@ -177,8 +178,8 @@ export async function save(path: string): Promise<boolean> {
 /** Save these paths; the toast counts only what actually saved. True when all of them did. */
 async function saveMany(paths: string[]): Promise<boolean> {
   const ok = (await Promise.all(paths.map(save))).filter(Boolean).length
-  const files = (n: number) => `${n} file${n === 1 ? '' : 's'}`
-  if (paths.length) toast(ok === paths.length ? `Saved ${files(ok)}` : `Saved ${ok} of ${files(paths.length)}; ${paths.length - ok} failed`)
+  const files = (n: number) => (n === 1 ? t('1 file') : t('{n} files', { n }))
+  if (paths.length) toast(ok === paths.length ? (ok === 1 ? t('Saved 1 file') : t('Saved {n} files', { n: ok })) : t('Saved {ok} of {files}; {failed} failed', { ok, files: files(paths.length), failed: paths.length - ok }))
   return ok === paths.length
 }
 
@@ -199,20 +200,20 @@ function dropModel(path: string, discard = false) {
 
 export function closeTab(pid: string, key: string, force = false) {
   const p = pc(pid)
-  const t = p.tabs.find((x) => x.key === key)
-  if (!t) return
-  const stillOpen = p.tabs.some((x) => x.key !== key && x.path === t.path)
-  if (!force && !stillOpen && isDirty(t.path)) {
-    confirmDlg({ title: `Discard changes to ${t.path.split('/').pop()}?`, body: 'Your edits are not saved.', yes: 'Discard', onYes: () => closeTab(pid, key, true) })
+  const tab = p.tabs.find((x) => x.key === key)
+  if (!tab) return
+  const stillOpen = p.tabs.some((x) => x.key !== key && x.path === tab.path)
+  if (!force && !stillOpen && isDirty(tab.path)) {
+    confirmDlg({ title: t('Discard changes to {name}?', { name: tab.path.split('/').pop()! }), body: t('Your edits are not saved.'), yes: t('Discard'), onYes: () => closeTab(pid, key, true) })
     return
   }
   upd(pid, (p) => {
     const i = p.tabs.findIndex((x) => x.key === key)
     const tabs = p.tabs.filter((x) => x.key !== key)
     const active = p.active === key ? (tabs[i] ?? tabs[i - 1])?.key ?? null : p.active
-    return { ...p, tabs, active, closed: [...p.closed.slice(-19), t] }
+    return { ...p, tabs, active, closed: [...p.closed.slice(-19), tab] }
   })
-  if (!stillOpen) dropModel(t.path, force)
+  if (!stillOpen) dropModel(tab.path, force)
 }
 
 export function closeOthers(pid: string, key: string, onlyRight = false) {
@@ -262,9 +263,9 @@ export async function renameFile(pid: string, from: string, to: string) {
   }
   if (!unsaved.length) return go()
   confirmDlg({
-    title: `Save changes before renaming ${from.split('/').pop()}?`,
-    body: `${unsaved.length === 1 ? 'An open file has' : `${unsaved.length} open files have`} unsaved edits. They’re saved first, then renamed.`,
-    yes: 'Save and rename',
+    title: t('Save changes before renaming {name}?', { name: from.split('/').pop()! }),
+    body: unsaved.length === 1 ? t('An open file has unsaved edits. They’re saved first, then renamed.') : t('{n} open files have unsaved edits. They’re saved first, then renamed.', { n: unsaved.length }),
+    yes: t('Save and rename'),
     onYes: async () => {
       if (await saveMany(unsaved)) await go()
     },

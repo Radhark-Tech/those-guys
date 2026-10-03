@@ -5,6 +5,7 @@ import { FILES, LIGHT_THEMES, DARK_THEMES, type Meeting, type MeetingLang, type 
 import { disposeTerm } from '../panes/terms'
 import { loadLook } from '../look'
 import { answerMcp } from './mcp'
+import { t } from '../../../shared/i18n'
 
 const SHELL_COLORS = ['--new', '--dev', '--tunnel', '--db', '--shell']
 const uid = () => Math.random().toString(36).slice(2, 10)
@@ -180,11 +181,11 @@ export async function meetingChat(id: string, model: ModelChoice, kind: 'live' |
 /** A new chat in the active project with the meeting's folder already in its composer. */
 export async function discussMeeting(m: Meeting) {
   const pid = get().active
-  if (!pid) return toast('Open a project first.')
+  if (!pid) return toast(t('Open a project first.'))
   await newSession(pid)
   const w = get().ws[pid]
   const chatId = curSession(w)?.panes.map((sid) => w.panes[sid]?.chatId).find(Boolean)
-  if (!chatId) return toast('Couldn’t open a chat there.')
+  if (!chatId) return toast(t('Couldn’t open a chat there.'))
   drafts.set(chatId, { text: `About the meeting “${m.title}” (~/those-guys/meetings/${m.id}: transcript.md, summary.md): `, imgs: [] })
   set({ view: 'sessions' })
 }
@@ -193,7 +194,7 @@ export async function discussMeeting(m: Meeting) {
 export async function runWorkflow(id: string, cwd?: string) {
   try {
     const started = await call('workflows:run', id, cwd)
-    if (!started.length) toast('Already running there. It runs again once that run ends.')
+    if (!started.length) toast(t('Already running there. It runs again once that run ends.'))
     return started
   } catch (err) {
     toast(errText(err))
@@ -233,7 +234,7 @@ async function makeShell(pid: string, cmd?: string, name?: string): Promise<Pane
 
 async function makeChat(pid: string, model = defaultModel()): Promise<Pane | null> {
   if (!model) {
-    toast('Add a Claude or Codex account first: open the model picker in any chat.')
+    toast(t('Add a Claude or Codex account first: open the model picker in any chat.'))
     return null
   }
   const meta = await call('chats:create', pid, model)
@@ -291,7 +292,7 @@ export function closePane(pid: string, sid: number) {
   call('session:end', [], [pane.chatId]) // stops it if working, marks it done
   const s: Session = { id: uid(), name: pane.name, panes: [sid], tree: L(sid), focus: sid, done: true, seen: Date.now() }
   updWs(pid, (w) => ({ ...w, sessions: [s, ...w.sessions] }))
-  toast('Chat moved to Done in Sessions.')
+  toast(t('Chat moved to Done in Sessions.'))
 }
 
 export const focusPane = (pid: string, sid: number) => updSession(pid, (s) => (s.focus === sid ? s : { ...s, focus: sid }))

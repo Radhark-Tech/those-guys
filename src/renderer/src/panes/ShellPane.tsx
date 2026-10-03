@@ -3,6 +3,7 @@ import { call } from '../api'
 import { getTerm, peekTerm, disposeTerm } from './terms'
 import { replacePty } from '../state/actions'
 import type { Pane } from '../state/store'
+import { t } from '../../../shared/i18n'
 
 /** A real shell. The xterm lives in terms.ts; this only attaches it and keeps it fitted. */
 export function ShellPane({ pid, pane, focused }: { pid: string; pane: Pane; focused: boolean }) {
@@ -51,14 +52,16 @@ export function ShellPane({ pid, pane, focused }: { pid: string; pane: Pane; foc
     if (focused && status === 'live') getTerm(pane.ptyId!).term.focus()
   }, [focused, status, pane.ptyId])
 
-  if (dead)
+  if (dead) {
+    const [before, after] = t('Run {cmd} again').split('{cmd}')
     return (
       <div className="deadpane">
-        <span>This shell isn’t running anymore.</span>
+        <span>{t('This shell isn’t running anymore.')}</span>
         <button className="btn go" onClick={async () => replacePty(pid, pane.sid, await call('pty:create', pid, pane.cmd))}>
-          ▶ Run <code>{pane.cmd}</code> again
+          ▶ {before}<code>{pane.cmd}</code>{after}
         </button>
       </div>
     )
+  }
   return <div className="termhost" ref={host} />
 }

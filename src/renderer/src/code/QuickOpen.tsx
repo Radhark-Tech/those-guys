@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { call } from '../api'
 import { openFile, abs, toggleQuickOpen, pc, rel, tabPath } from './codeStore'
 import { FileIcon } from '../look'
+import { t } from '../../../shared/i18n'
 
 /** Subsequence match, scored so filename hits, consecutive runs and word starts win. */
 export function fuzzy(query: string, path: string): number {
@@ -64,8 +65,8 @@ export function QuickOpen({ pid }: { pid: string }) {
 
   return (
     <div className="scrim qscrim" onMouseDown={(e) => e.target === e.currentTarget && toggleQuickOpen(false)}>
-      <div className="qopen" role="dialog" aria-label="Go to file">
-        <input autoFocus value={q} placeholder="Go to file… (add :line to jump)" aria-label="Go to file"
+      <div className="qopen" role="dialog" aria-label={t('Go to file')}>
+        <input autoFocus value={q} placeholder={t('Go to file… (add :line to jump)')} aria-label={t('Go to file')}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(results.length - 1, s + 1)) }
@@ -79,10 +80,10 @@ export function QuickOpen({ pid }: { pid: string }) {
               <FileIcon name={f.split('/').pop()!} />
               <b>{f.split('/').pop()}</b>
               <small>{f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : ''}</small>
-              {!term && recent.includes(f) && <em>open</em>}
+              {!term && recent.includes(f) && <em>{t('open')}</em>}
             </button>
           ))}
-          {!results.length && <div className="qitem"><small>No matching files</small></div>}
+          {!results.length && <div className="qitem"><small>{t('No matching files')}</small></div>}
         </div>
       </div>
     </div>

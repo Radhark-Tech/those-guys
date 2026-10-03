@@ -3,6 +3,7 @@ import { MonacoLanguageClient } from 'monaco-languageclient'
 import { CloseAction, ErrorAction } from 'vscode-languageclient/browser'
 import { AbstractMessageReader, AbstractMessageWriter, type DataCallback, type Message, type Disposable } from 'vscode-jsonrpc/browser'
 import { get as appGet, toast } from '../state/store'
+import { t } from '../../../shared/i18n'
 
 /* The language servers run in the main process; these relay their JSON-RPC over IPC. */
 
@@ -59,7 +60,7 @@ const clients = new Map<string, Promise<TgLanguageClient | null>>()
 window.tg.on((ch, p) => {
   if (ch === 'lsp:msg') readers.get(p.key)?.push(p.msg)
   if (ch === 'lsp:exit') {
-    if (p.error) toast(`The ${p.key.split(':').pop()} language server didn't start (${p.error}), so those files get highlighting only.`)
+    if (p.error) toast(t("The {name} language server didn't start ({error}), so those files get highlighting only.", { name: p.key.split(':').pop(), error: p.error }))
     readers.get(p.key)?.close()
     readers.delete(p.key)
     clients.delete(p.key) // the next file open starts it again
@@ -84,7 +85,7 @@ async function start(projectId: string, serverId: string, key: string): Promise<
   const ok: boolean = await window.tg.call('lsp:start', projectId, serverId)
   if (!ok) {
     readers.delete(key)
-    toast(serverId === 'typescript' ? 'The bundled TypeScript language server is missing, so TS and JS files get highlighting only.' : `No ${serverId} language server found on your PATH, so ${serverId} files get highlighting only.`)
+    toast(serverId === 'typescript' ? t('The bundled TypeScript language server is missing, so TS and JS files get highlighting only.') : t('No {id} language server found on your PATH, so {id} files get highlighting only.', { id: serverId }))
     return null
   }
   const languages: Record<string, string[]> = {

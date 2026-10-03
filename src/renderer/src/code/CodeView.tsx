@@ -13,6 +13,7 @@ import { FileIcon } from '../look'
 import { Loader } from '../panes/AgentMark'
 import { openLookPrompt } from '../chrome/LookPrompt'
 import { FILES } from '../../../shared/types'
+import { t } from '../../../shared/i18n'
 
 // One private shell per project for the Code tab; it is not part of any session.
 const codeShells = new Map<string, string>()
@@ -42,7 +43,7 @@ function BottomShell({ pid }: { pid: string }) {
   return <div className="termhost" ref={host} />
 }
 
-const SIDES = { files: kbd('Explorer ⌘⇧E'), search: kbd('Search ⌘⇧F'), git: kbd('Source Control ⌘⇧G') }
+const SIDES = { files: kbd(t('Explorer ⌘⇧E')), search: kbd(t('Search ⌘⇧F')), git: kbd(t('Source Control ⌘⇧G')) }
 // Lucide-style strokes, like the rail's
 const ICONS = {
   files: <><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z" /><path d="M14 2v5h6" /></>,
@@ -72,31 +73,32 @@ function Resizer({ dir, onDrag }: { dir: 'x' | 'y'; onDrag: (delta: number, star
 function Tabs({ pid }: { pid: string }) {
   const c = useCode((s) => s.byProject[pid])!
   const dirtyMap = useCode((s) => s.dirty)
-  const menu = (e: React.MouseEvent, t: Tab) => {
+  const menu = (e: React.MouseEvent, tab: Tab) => {
     e.preventDefault()
     openMenu(e.clientX, e.clientY, [
-      { label: 'Close', kbd: '⌘W', onClick: () => closeTab(pid, t.key) },
-      { label: 'Close others', onClick: () => closeOthers(pid, t.key) },
-      { label: 'Close to the right', onClick: () => closeOthers(pid, t.key, true) },
+      { label: t('Close'), kbd: '⌘W', onClick: () => closeTab(pid, tab.key) },
+      { label: t('Close others'), onClick: () => closeOthers(pid, tab.key) },
+      { label: t('Close to the right'), onClick: () => closeOthers(pid, tab.key, true) },
       { sep: true },
-      ...(pid === FILES ? [] : [{ label: t.kind === 'file' ? 'Open changes' : 'Open file', onClick: () => openFile(pid, t.path, { kind: t.kind === 'file' ? 'diff' : 'file' }) }]),
-      { label: 'Copy path', onClick: () => navigator.clipboard.writeText(t.path).then(() => toast('Copied path')) },
-      { label: `Reveal in ${OS.files}`, onClick: () => call('fs:reveal', pid, t.path) },
+      ...(pid === FILES ? [] : [{ label: tab.kind === 'file' ? t('Open changes') : t('Open file'), onClick: () => openFile(pid, tab.path, { kind: tab.kind === 'file' ? 'diff' : 'file' }) }]),
+      { label: t('Copy path'), onClick: () => navigator.clipboard.writeText(tab.path).then(() => toast(t('Copied path'))) },
+      { label: t('Reveal in {app}', { app: OS.files }), onClick: () => call('fs:reveal', pid, tab.path) },
     ])
   }
   return (
     <div className="etabs" onDoubleClick={(e) => pid !== FILES && e.target === e.currentTarget && toggleQuickOpen(true)}>
-      {c.tabs.map((t) => {
-        const dirty = !!dirtyMap[t.path]
+      {c.tabs.map((tab) => {
+        const dirty = !!dirtyMap[tab.path]
+        const name = tab.path.split('/').pop()!
         return (
-          <button key={t.key} className={`etab${t.preview ? ' preview' : ''}`} aria-selected={t.key === c.active} title={t.path}
-            onClick={() => upd(pid, (p) => ({ ...p, active: t.key }))}
-            onDoubleClick={() => pinTab(pid, t.key)}
-            onAuxClick={(e) => e.button === 1 && closeTab(pid, t.key)}
-            onContextMenu={(e) => menu(e, t)}>
-            {t.kind === 'diff' || t.kind === 'commit' ? <span className="dk">±</span> : <FileIcon name={t.path.split('/').pop()!} />}
-            {t.kind === 'md' ? 'Preview ' : ''}{t.path.split('/').pop()}{t.kind === 'commit' ? <small className="ref">{t.ref!.slice(0, 7)}</small> : null}
-            <span className={`x${dirty ? ' dirty' : ''}`} role="button" aria-label="Close" onClick={(e) => { e.stopPropagation(); closeTab(pid, t.key) }}>{dirty ? '●' : '×'}</span>
+          <button key={tab.key} className={`etab${tab.preview ? ' preview' : ''}`} aria-selected={tab.key === c.active} title={tab.path}
+            onClick={() => upd(pid, (p) => ({ ...p, active: tab.key }))}
+            onDoubleClick={() => pinTab(pid, tab.key)}
+            onAuxClick={(e) => e.button === 1 && closeTab(pid, tab.key)}
+            onContextMenu={(e) => menu(e, tab)}>
+            {tab.kind === 'diff' || tab.kind === 'commit' ? <span className="dk">±</span> : <FileIcon name={name} />}
+            {tab.kind === 'md' ? t('Preview {name}', { name }) : name}{tab.kind === 'commit' ? <small className="ref">{tab.ref!.slice(0, 7)}</small> : null}
+            <span className={`x${dirty ? ' dirty' : ''}`} role="button" aria-label={t('Close')} onClick={(e) => { e.stopPropagation(); closeTab(pid, tab.key) }}>{dirty ? '●' : '×'}</span>
           </button>
         )
       })}
@@ -116,7 +118,7 @@ export function CodeView({ pid }: { pid: string }) {
   useEffect(() => {
     if (empty) useApp.setState({ files: false, view: 'code' })
   }, [empty])
-  if (!c) return <Loader label="those guys are setting up your editor" />
+  if (!c) return <Loader label={t('those guys are setting up your editor')} />
   return <CodeLayout pid={pid} c={c} quick={quick} />
 }
 
@@ -147,7 +149,7 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
       else if (k === 'b') { stop(); upd(pid, (p) => ({ ...p, side: p.side ? null : 'files' })) }
       else if (k === 'j') { stop(); upd(pid, (p) => ({ ...p, termOpen: !p.termOpen })) }
       else if (k === 's' && e.altKey) { stop(); saveAll(pid) }
-      else if (k === 's' && act) { stop(); save(act.path).then((ok) => ok && toast(`Saved ${act.path.split('/').pop()}`)) }
+      else if (k === 's' && act) { stop(); save(act.path).then((ok) => ok && toast(t('Saved {name}', { name: act.path.split('/').pop()! }))) }
       else if (k === 'w' && act) { stop(); closeTab(pid, act.key) }
       else if (k === 't' && e.shiftKey) { stop(); reopenClosed(pid) }
       else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && e.altKey && cur.tabs.length) {
@@ -173,9 +175,9 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
             <Icon d={ICONS[v]} />{v === 'git' && gitCount > 0 && <span className="badge">{gitCount}</span>}
           </button>
         ))}
-        {!loose && <button className="pa" title={kbd('Go to file ⌘P')} onClick={() => toggleQuickOpen(true)}><Icon d={ICONS.goto} /></button>}
+        {!loose && <button className="pa" title={kbd(t('Go to file ⌘P'))} onClick={() => toggleQuickOpen(true)}><Icon d={ICONS.goto} /></button>}
         <span className="grow" />
-        <button className="pa" title="Your VS Code look: fonts, theme, icons" onClick={() => openLookPrompt(true)}><Icon d={ICONS.look} /></button>
+        <button className="pa" title={t('Your VS Code look: fonts, theme, icons')} onClick={() => openLookPrompt(true)}><Icon d={ICONS.look} /></button>
         <button className="pa" aria-pressed={c.termOpen} title={kbd('Terminal ⌘J')} onClick={() => upd(pid, (p) => ({ ...p, termOpen: !p.termOpen }))}><Icon d={ICONS.term} /></button>
       </div>
       {c.side && (
@@ -188,27 +190,27 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
         <Tabs pid={pid} />
         <div className="crumbs">
           {crumbs.map((p, i) => <span key={i}>{i ? <i>›</i> : null}{i === crumbs.length - 1 ? <b>{p}</b> : p}</span>)}
-          {tab?.kind === 'diff' && <span className="dnote">changes since HEAD · left is committed, right is your file</span>}
-          {tab?.kind === 'commit' && <span className="dnote">commit {tab.ref!.slice(0, 7)} · left is before it, right is after</span>}
+          {tab?.kind === 'diff' && <span className="dnote">{t('changes since HEAD · left is committed, right is your file')}</span>}
+          {tab?.kind === 'commit' && <span className="dnote">{t('commit {sha} · left is before it, right is after', { sha: tab.ref!.slice(0, 7) })}</span>}
           {tab && isMd(tab.path) && (tab.kind === 'md' || tab.kind === 'file') && (
-            <button className="dnote mdtoggle" title={kbd('⌘⇧V')} onClick={() => openFile(pid, tab.path, { kind: tab.kind === 'md' ? 'file' : 'md' })}>{tab.kind === 'md' ? 'Edit source' : 'Open preview'}</button>
+            <button className="dnote mdtoggle" title={kbd('⌘⇧V')} onClick={() => openFile(pid, tab.path, { kind: tab.kind === 'md' ? 'file' : 'md' })}>{tab.kind === 'md' ? t('Edit source') : t('Open preview')}</button>
           )}
           {tab && stale[tab.path] && (
             <span className="stale">
-              Changed on disk.
-              <button onClick={() => reloadFromDisk(tab.path)}>Reload</button>
-              <button onClick={() => keepMine(tab.path)}>Keep mine</button>
+              {t('Changed on disk.')}
+              <button onClick={() => reloadFromDisk(tab.path)}>{t('Reload')}</button>
+              <button onClick={() => keepMine(tab.path)}>{t('Keep mine')}</button>
             </span>
           )}
         </div>
         <EditorHost pid={pid} tab={tab} onStatus={setStatus} />
         <div className="efoot">
-          {tab?.kind === 'file' && <span>Ln {status.line}, Col {status.col}{status.sel ? ` (${status.sel} selected)` : ''}</span>}
+          {tab?.kind === 'file' && <span>{t('Ln {line}, Col {col}', { line: status.line, col: status.col })}{status.sel ? ' ' + t('({n} selected)', { n: status.sel }) : ''}</span>}
           {tab?.kind === 'file' && <span>{status.lang}</span>}
-          {tab?.kind === 'file' && <span>Spaces: 2</span>}
+          {tab?.kind === 'file' && <span>{t('Spaces: 2')}</span>}
           <span className="grow" />
-          <span title={kbd('F12 go to definition · ⇧F12 references · F2 rename · ⌘. quick fix · F1 commands')}>F12 definition · F2 rename · F1 commands</span>
-          {unsaved > 0 && <span className="dy">● {unsaved} unsaved</span>}
+          <span title={kbd(t('F12 go to definition · ⇧F12 references · F2 rename · ⌘. quick fix · F1 commands'))}>{t('F12 definition · F2 rename · F1 commands')}</span>
+          {unsaved > 0 && <span className="dy">● {unsaved === 1 ? t('1 unsaved') : t('{n} unsaved', { n: unsaved })}</span>}
         </div>
         {c.termOpen && (
           <>

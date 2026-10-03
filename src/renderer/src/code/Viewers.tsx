@@ -3,6 +3,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { monaco, fenceLanguage } from './vscode'
 import { refs, openFile, abs, rel } from './codeStore'
+import { t } from '../../../shared/i18n'
 
 /** A file's bytes through the editor's file provider (open projects only). */
 async function bytes(path: string): Promise<Uint8Array> {
@@ -37,7 +38,7 @@ export function ImageView({ path }: { path: string }) {
     <div className="imgview">
       {err && <div className="empty">{err}</div>}
       {url && (
-        <div className={`imgwrap${actual ? ' actual' : ''}`} onClick={() => setActual(!actual)} title={actual ? 'Click to fit' : 'Click for actual size'}>
+        <div className={`imgwrap${actual ? ' actual' : ''}`} onClick={() => setActual(!actual)} title={actual ? t('Click to fit') : t('Click for actual size')}>
           <img src={url} alt={path.split('/').pop()} onLoad={(e) => { const { naturalWidth: w, naturalHeight: h } = e.currentTarget; setSize((s) => ({ bytes: s?.bytes ?? 0, w, h })) }} />
         </div>
       )}

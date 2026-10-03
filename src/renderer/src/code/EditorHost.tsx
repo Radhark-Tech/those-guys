@@ -4,6 +4,7 @@ import { initVscode, monaco, setOpenEditor } from './vscode'
 import { Loader } from '../panes/AgentMark'
 import { useCode, refs, adoptRef, openFile, clearReveal, type Tab } from './codeStore'
 import { ImageView, MdView } from './Viewers'
+import { t } from '../../../shared/i18n'
 
 type Status = { line: number; col: number; sel: number; lang: string }
 
@@ -121,15 +122,15 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
       {!tab && (
         <div className="empty">
           <div className="hints">
-            <span><kbd>{kbd('⌘P')}</kbd> go to file</span>
-            <span><kbd>{kbd('⌘⇧F')}</kbd> search in files</span>
-            <span><kbd>F12</kbd> go to definition · <kbd>⇧F12</kbd> references · <kbd>F2</kbd> rename</span>
-            <span><kbd>{kbd('⌘B')}</kbd> sidebar · <kbd>{kbd('⌘J')}</kbd> terminal · <kbd>F1</kbd> all editor commands</span>
-            <span><kbd>{kbd('⌘S')}</kbd> save · <kbd>{kbd('⌘⌥S')}</kbd> save all · <kbd>{kbd('⌘W')}</kbd> close tab · <kbd>{kbd('⌘⇧T')}</kbd> reopen</span>
+            <span><kbd>{kbd('⌘P')}</kbd> {t('go to file')}</span>
+            <span><kbd>{kbd('⌘⇧F')}</kbd> {t('search in files')}</span>
+            <span><kbd>F12</kbd> {t('go to definition')} · <kbd>⇧F12</kbd> {t('references')} · <kbd>F2</kbd> {t('rename')}</span>
+            <span><kbd>{kbd('⌘B')}</kbd> {t('sidebar')} · <kbd>{kbd('⌘J')}</kbd> terminal · <kbd>F1</kbd> {t('all editor commands')}</span>
+            <span><kbd>{kbd('⌘S')}</kbd> {t('save')} · <kbd>{kbd('⌘⌥S')}</kbd> {t('save all')} · <kbd>{kbd('⌘W')}</kbd> {t('close tab')} · <kbd>{kbd('⌘⇧T')}</kbd> {t('reopen')}</span>
           </div>
         </div>
       )}
-      {tab && !ready && <div className="empty"><Loader label="those guys are setting up your editor" /></div>}
+      {tab && !ready && <div className="empty"><Loader label={t('those guys are setting up your editor')} /></div>}
     </div>
   )
 }

@@ -3,6 +3,7 @@ import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
 import type { Account, ChatMeta, GitStatus, LogEntry, Meeting, MeetingState, ModelChoice, ModelInfo, Project, RateLimit, Workflow } from '../../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
+import { t } from '../../../shared/i18n'
 
 export interface Pane {
   sid: number
@@ -127,13 +128,19 @@ export const acctIcon = (id: string) => createElement(AgentMark, { provider: acc
 export const acctLogo = (id: string) => createElement(AgentLogo, { provider: acct(id)?.account.provider })
 export const acctName = (id: string) => {
   const a = acct(id)?.account
-  return a ? `${a.provider === 'claude' ? 'Claude Code' : 'Codex'} · ${a.label}` : 'missing account'
+  return a ? `${a.provider === 'claude' ? 'Claude Code' : 'Codex'} · ${a.label}` : t('missing account')
 }
 export const modelLabel = (m: ModelChoice): string => {
   const a = acct(m.accountId)
-  if (m.model === 'default') return `Default · ${a ? modelLabel({ ...m, model: a.default }) : '?'}`
+  if (m.model === 'default') return t('Default · {model}', { model: a ? modelLabel({ ...m, model: a.default }) : '?' })
   return a?.models.find((x) => x.id === m.model)?.label ?? m.model
 }
+// Effort levels are values (sent to the CLIs); only their labels are translated.
+const EFFORTS: Record<string, string> = { minimal: t('Minimal'), low: t('Low'), medium: t('Medium'), high: t('High'), xhigh: t('Xhigh'), max: t('Max') }
+export const effortLabel = (e: string) => EFFORTS[e] ?? e[0].toUpperCase() + e.slice(1)
+// Names and notices stored in English (code compares them), as the user reads them.
+const STORED: Record<string, string> = { 'New chat': t('New chat'), 'New session': t('New session'), 'Untitled meeting': t('Untitled meeting'), 'Interrupted.': t('Interrupted.'), Personal: t('Personal') }
+export const shown = (s: string) => STORED[s] ?? s
 
 export function updWs(pid: string, f: (w: Workspace) => Workspace) {
   const w = get().ws[pid]

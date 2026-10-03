@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useApp, set, curSession, isDraft, acctColor, acctIcon, acctName, modelLabel, toast } from '../state/store'
+import { useApp, set, curSession, isDraft, acctColor, acctIcon, acctName, modelLabel, shown, toast } from '../state/store'
 import { addProject, closeProject, openProject, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting } from '../state/actions'
 import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem } from '../ui'
-import type { LogEntry, Workflow } from '../../../shared/types'
+import type { LightTheme, DarkTheme, LogEntry, MeetingState, Workflow } from '../../../shared/types'
 import { call, kbd, OS } from '../api'
 import { Avatar, setPref, pickPalette, useRailIcons } from './Onboarding'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
 import { DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
+import { dateLocale, t } from '../../../shared/i18n'
 
 // The project tab being dragged; tabs reorder live as it passes their midpoint.
 let dragPid: string | null = null
@@ -58,17 +59,17 @@ export function ProjectTabs() {
   return (
     <div className="top">
       <div className="lights" />
-      <div className="ptabs" role="tablist" aria-label="Projects" ref={strip}>
+      <div className="ptabs" role="tablist" aria-label={t('Projects')} ref={strip}>
         {files && (
-          <button className="ptab" role="tab" aria-selected={inFiles} style={{ ['--c' as any]: 'var(--dev)' }} onClick={() => set({ view: 'files' })} title={`Files opened from ${OS.files}`}>
-            <i>F</i>
-            <b>Files</b>
+          <button className="ptab" role="tab" aria-selected={inFiles} style={{ ['--c' as any]: 'var(--dev)' }} onClick={() => set({ view: 'files' })} title={t('Files opened from {files}', { files: OS.files })}>
+            <i>{t('Files')[0]}</i>
+            <b>{t('Files')}</b>
           </button>
         )}
         {projects.map((p) => (
           <button key={p.id} data-pid={p.id} className={dragging === p.id ? 'ptab drag' : 'ptab'} role="tab" aria-selected={p.id === active && !inFiles} style={{ ['--c' as any]: `var(${p.color})` }} onClick={() => openProject(p.id)} title={`${p.name} · ${p.path}`}
             onDoubleClick={() => setEditing(p.id)}
-            onContextMenu={(e) => { e.preventDefault(); menuAt(e.currentTarget, [{ label: 'Rename', onClick: () => setEditing(p.id) }, { label: 'Reset name', onClick: () => rename(p.id, '') }]) }}
+            onContextMenu={(e) => { e.preventDefault(); menuAt(e.currentTarget, [{ label: t('Rename'), onClick: () => setEditing(p.id) }, { label: t('Reset name'), onClick: () => rename(p.id, '') }]) }}
             draggable={editing !== p.id} onDragStart={(e) => { dragPid = p.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); requestAnimationFrame(() => setDragging(p.id)) }}
             onDragOver={(e) => {
               if (!dragPid || dragPid === p.id) return
@@ -86,17 +87,17 @@ export function ProjectTabs() {
             onDragEnd={() => { if (dragPid) call('projects:order', useApp.getState().projects.map((x) => x.id)); dragPid = null; setDragging(null) }}>
             <i>{(p.name.match(/[a-z0-9]/i)?.[0] ?? '?').toUpperCase()}</i>
             {editing === p.id ? (
-              <input autoFocus defaultValue={p.name} aria-label="Project name" onFocus={(e) => e.currentTarget.select()} onClick={(e) => e.stopPropagation()}
+              <input autoFocus defaultValue={p.name} aria-label={t('Project name')} onFocus={(e) => e.currentTarget.select()} onClick={(e) => e.stopPropagation()}
                 onBlur={(e) => rename(p.id, e.currentTarget.value)}
                 onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setEditing(null) }} />
             ) : <b>{p.name}</b>}
-            <span className="x" role="button" aria-label={`Close ${p.name}`} onClick={(e) => { e.stopPropagation(); confirmDlg({ title: `Close ${p.name}?`, body: 'Its shells are killed. Chats and layout are kept for when you open it again.', yes: 'Close project', onYes: () => closeProject(p.id) }) }}>×</span>
+            <span className="x" role="button" aria-label={t('Close {name}', { name: p.name })} onClick={(e) => { e.stopPropagation(); confirmDlg({ title: t('Close {name}?', { name: p.name }), body: t('Its shells are killed. Chats and layout are kept for when you open it again.'), yes: t('Close project'), onYes: () => closeProject(p.id) }) }}>×</span>
           </button>
         ))}
       </div>
       {overflow && (
-        <button className="plist" title="All projects" aria-label="All projects" onClick={(e) => menuAt(e.currentTarget, [
-          { heading: `${projects.length} projects` },
+        <button className="plist" title={t('All projects')} aria-label={t('All projects')} onClick={(e) => menuAt(e.currentTarget, [
+          { heading: t('{n} projects', { n: projects.length }) },
           ...projects.map((p) => ({
             icon: <i className="pdot" style={{ ['--c' as any]: `var(${p.color})` }} />,
             label: p.id === active ? <b>{p.name}</b> : p.name,
@@ -107,7 +108,7 @@ export function ProjectTabs() {
           <small>{projects.length}</small>
         </button>
       )}
-      <button className="padd" title="Open a project folder" aria-label="Open a project folder" onClick={addProject}>
+      <button className="padd" title={t('Open a project folder')} aria-label={t('Open a project folder')} onClick={addProject}>
         <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
       </button>
       <Avatar />
@@ -127,30 +128,37 @@ export function Rail() {
     </button>
   )
   return (
-    <nav className="rail" aria-label="Views">
-      {nv('sessions', 'Sessions', '--claude', '⌘1')}
-      {nv('code', 'Code', '--codex', '⌘2')}
+    <nav className="rail" aria-label={t('Views')}>
+      {nv('sessions', t('Sessions'), '--claude', '⌘1')}
+      {nv('code', t('Code'), '--codex', '⌘2')}
       {nv('skills', 'Skills', '--gemini', '⌘3')}
-      {nv('artifacts', 'Artifacts', '--brand', '⌘4')}
+      {nv('artifacts', t('Artifacts'), '--brand', '⌘4')}
       {nv('workflows', 'Workflows', '--tunnel', '⌘5')}
       <hr className="rsep" />
-      <button className="nv" aria-current={view === 'meetings'} style={{ ['--c' as any]: 'var(--db)' }} onClick={() => (liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? `Meetings · ${rec === 'recording' ? 'recording now' : rec} ⌘6` : 'Meetings ⌘6')}>
+      <button className="nv" aria-current={view === 'meetings'} style={{ ['--c' as any]: 'var(--db)' }} onClick={() => (liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? t('Meetings · {status} ⌘6', { status: REC[rec] }) : t('Meetings ⌘6'))}>
         <RailIcon name="meetings" set={icons} />
         {rec && <span className={rec === 'recording' ? 'led rec' : 'led busy rec'} style={{ ['--sc' as any]: 'var(--rec)' }} />}
-        <small>{rec === 'recording' ? 'Recording' : 'Meetings'}</small>
+        <small>{rec === 'recording' ? t('Recording') : t('Meetings')}</small>
       </button>
-      <button className="nv theme" style={{ ['--c' as any]: 'var(--dev)' }} title={kbd('Theme · ⌥⌘T flips light/dark')} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right + 6, r.top, themeMenu(icons)) }}>
+      <button className="nv theme" style={{ ['--c' as any]: 'var(--dev)' }} title={kbd(t('Theme · ⌥⌘T flips light/dark'))} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right + 6, r.top, themeMenu(icons)) }}>
         <RailIcon name="theme" set={icons} />
-        <small>Theme</small>
+        <small>{t('Theme')}</small>
       </button>
     </nav>
   )
 }
 
+const REC: Record<MeetingState['status'], string> = { installing: t('installing'), recording: t('recording now'), stopping: t('stopping'), stopped: t('stopped'), error: t('error') }
+
 export function toggleDark() {
   const next = isDark() ? 'light' : 'dark'
   applyTheme(next, true)
   setPref({ theme: next })
+}
+
+const PALETTES: Record<LightTheme | DarkTheme, string> = {
+  cream: t('Cream'), stone: t('Stone'), paper: t('Paper'), sage: t('Sage'), rose: t('Rose'),
+  indigo: t('Indigo'), graphite: t('Graphite'), nord: 'Nord', forest: t('Forest'), mocha: 'Mocha',
 }
 
 /** Palettes for whichever mode is showing (dark ones at night), the mode itself, then the rail's icon set. Current state is read off <html>. */
@@ -162,21 +170,21 @@ function themeMenu(icons: RailIconSet): MenuItem[] {
   const mode = root.theme ?? 'system'
   const bold = (on: boolean, s: string) => (on ? <b>{s}</b> : s)
   return [
-    { heading: dark ? 'Dark themes' : 'Light themes' },
+    { heading: dark ? t('Dark themes') : t('Light themes') },
     ...Object.entries(list).map(([n, p]) => ({
       icon: <span className="sw" style={{ background: `linear-gradient(135deg, ${p.bg} 50%, ${p.raised} 50%)` }} />,
-      label: bold(n === cur, n[0].toUpperCase() + n.slice(1)),
+      label: bold(n === cur, PALETTES[n as LightTheme | DarkTheme]),
       onClick: () => pickPalette(dark ? 'dark' : 'light', n),
     })),
     { sep: true },
-    ...(['light', 'dark', 'system'] as const).map((t) => ({
-      label: bold(t === mode, t === 'system' ? `Match ${OS.name}` : t === 'light' ? 'Light' : 'Dark'),
-      kbd: t === (dark ? 'light' : 'dark') ? '⌥⌘T' : undefined,
-      onClick: () => { applyTheme(t, true); setPref({ theme: t }) },
+    ...(['light', 'dark', 'system'] as const).map((m) => ({
+      label: bold(m === mode, m === 'system' ? t('Match {os}', { os: OS.name }) : m === 'light' ? t('Light') : t('Dark')),
+      kbd: m === (dark ? 'light' : 'dark') ? '⌥⌘T' : undefined,
+      onClick: () => { applyTheme(m, true); setPref({ theme: m }) },
     })),
     { sep: true },
-    { heading: 'Rail icons' },
-    ...([['pixel', 'Pixel'], ['alive', 'Alive']] as const).map(([set, label]) => ({
+    { heading: t('Rail icons') },
+    ...([['pixel', 'Pixel'], ['alive', t('Alive')]] as const).map(([set, label]) => ({
       icon: <span style={{ ['--c' as any]: 'var(--claude)' }}><RailIcon name="sessions" set={set} /></span>,
       label: bold(set === icons, label),
       onClick: () => setPref({ railIcons: set }),
@@ -194,13 +202,13 @@ export function addPaneMenu(pid: string, nextTo?: number): MenuItem[] {
 /** Open the repo's .env in Code; with several (.env, .env.local…) pick one. The editor loads lazily, hence the dynamic import. */
 export async function openEnv(pid: string, anchor?: Element | null) {
   const envs = (await call('fs:list', pid)).filter((f) => !f.dir && /^\.env/.test(f.name))
-  if (!envs.length) return toast('No .env file at the root of this repo.')
+  if (!envs.length) return toast(t('No .env file at the root of this repo.'))
   const open = (path: string) => {
     set({ view: 'code' })
     import('../code/codeStore').then((m) => m.openFile(pid, path))
   }
   if (envs.length === 1) return open(envs[0].path)
-  const items: MenuItem[] = [{ heading: 'Open in Code' }, ...envs.map((f) => ({ icon: '⚙', label: f.name, onClick: () => open(f.path) }))]
+  const items: MenuItem[] = [{ heading: t('Open in Code') }, ...envs.map((f) => ({ icon: '⚙', label: f.name, onClick: () => open(f.path) }))]
   if (anchor) menuAt(anchor, items)
   else openMenu(innerWidth / 2 - 100, innerHeight / 3, items)
 }
@@ -212,20 +220,27 @@ export function askDone(pid: string) {
   const shells = s.panes.map((sid) => w.panes[sid]).filter((p) => p?.kind === 'shell')
   const servers = shells.filter((p) => p.cmd)
   const idle = shells.length - servers.length
+  const names = servers.map((p) => p.name).join(', ')
   const parts = [
-    servers.length ? `kills ${servers.length} server${servers.length > 1 ? 's' : ''} (${servers.map((p) => p.name).join(', ')})` : '',
-    idle ? `closes ${idle} shell${idle > 1 ? 's' : ''}` : '',
+    servers.length ? (servers.length > 1 ? t('kills {n} servers ({names})', { n: servers.length, names }) : t('kills 1 server ({names})', { names })) : '',
+    idle ? (idle > 1 ? t('closes {n} shells', { n: idle }) : t('closes 1 shell')) : '',
   ].filter(Boolean)
   confirmDlg({
-    title: `Finish “${s.name}”?`,
-    body: `${parts.length ? `This ${parts.join(' and ')}. ` : ''}It stays in the sidebar marked done; pick it back up anytime.`,
-    yes: 'Yes, finish',
+    title: t('Finish “{name}”?', { name: shown(s.name) }),
+    body: `${parts.length ? `${t('This {what}.', { what: parts.join(` ${t('and')} `) })} ` : ''}${t('It stays in the sidebar marked done; pick it back up anytime.')}`,
+    yes: t('Yes, finish'),
     onYes: () => finishSession(pid),
   })
 }
 
 type Filter = 'all' | 'needs' | 'working' | 'unread'
-const FILTERS: [Filter, string][] = [['all', 'All'], ['needs', 'Needs you'], ['working', 'Working'], ['unread', 'Unread']]
+// tab label, then what the list says when none match
+const FILTERS: [Filter, string, string][] = [
+  ['all', t('All'), t('No sessions yet.')],
+  ['needs', t('Needs you'), t('Nothing needs you.')],
+  ['working', t('Working'), t('Nothing working.')],
+  ['unread', t('Unread'), t('Nothing unread.')],
+]
 
 export function SessionList({ pid }: { pid: string }) {
   const w = useApp((s) => s.ws[pid])
@@ -258,25 +273,25 @@ export function SessionList({ pid }: { pid: string }) {
   })
   const counts = { all: rows.length, needs: rows.filter((r) => r.needs).length, working: rows.filter((r) => r.working).length, unread: rows.filter((r) => r.unread).length }
   const needle = q.trim().toLowerCase()
-  const shown = rows.filter((r) => (filter === 'all' || r[filter]) && (showDone || !r.x.done) && (!needle || `${r.x.name} ${r.preview}`.toLowerCase().includes(needle)))
+  const visible = rows.filter((r) => (filter === 'all' || r[filter]) && (showDone || !r.x.done) && (!needle || `${r.x.name} ${r.preview}`.toLowerCase().includes(needle)))
   const row = (r: (typeof rows)[number]) => (
     <button key={r.x.id} className={`sess${r.x.done ? ' done' : ''}${r.unread ? ' unread' : ''}`} aria-current={r.x.id === w.cur} onClick={() => switchSession(pid, r.x.id)}>
       {r.x.done ? <span className="ck">✓</span> : <span className={`led ${r.working ? 'busy' : 'on'}`} style={{ ['--sc' as any]: `var(${r.needs ? '--db' : r.color})` }} />}
-      <span className="nm">{r.x.name}{r.preview && <em>{r.needs ? 'Waiting for your permission' : r.preview}</em>}</span>
-      {r.needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--db)' }}>Needs you</span> : r.working && <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>Working</span>}
-      {r.shells > 0 && <small title={`${r.shells} shell${r.shells > 1 ? 's' : ''} running`}>❯ {r.shells}</small>}
-      <span className="x" role="button" aria-label="Close session" title={r.shells ? 'Close and kill its shells' : 'Close'} onClick={(e) => { e.stopPropagation(); closeSession(pid, r.x.id) }}>×</span>
+      <span className="nm">{shown(r.x.name)}{r.preview && <em>{r.needs ? t('Waiting for your permission') : r.preview}</em>}</span>
+      {r.needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--db)' }}>{t('Needs you')}</span> : r.working && <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Working')}</span>}
+      {r.shells > 0 && <small title={r.shells > 1 ? t('{n} shells running', { n: r.shells }) : t('1 shell running')}>❯ {r.shells}</small>}
+      <span className="x" role="button" aria-label={t('Close session')} title={r.shells ? t('Close and kill its shells') : t('Close')} onClick={(e) => { e.stopPropagation(); closeSession(pid, r.x.id) }}>×</span>
     </button>
   )
-  const open = shown.filter((r) => !r.x.done)
-  const done = shown.filter((r) => r.x.done)
+  const open = visible.filter((r) => !r.x.done)
+  const done = visible.filter((r) => r.x.done)
   return (
-    <nav className="slist" aria-label="Sessions">
+    <nav className="slist" aria-label={t('Sessions')}>
       <div className="shead">
-        <b>Sessions</b>
-        <NewButton title={kbd('New session ⌘N')} onClick={() => newSession(pid)} />
+        <b>{t('Sessions')}</b>
+        <NewButton title={kbd(t('New session ⌘N'))} onClick={() => newSession(pid)} />
       </div>
-      <input className="sfind" type="search" placeholder="Search sessions…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input className="sfind" type="search" placeholder={t('Search sessions…')} value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="sfilt" role="tablist">
         {FILTERS.map(([k, label]) => (
           <button key={k} role="tab" aria-selected={filter === k} onClick={() => setFilter(k)}>{label} <small>{counts[k]}</small></button>
@@ -284,18 +299,18 @@ export function SessionList({ pid }: { pid: string }) {
       </div>
       <div className="sscroll">
         {open.map(row)}
-        {done.length > 0 && <div className="sh">Done</div>}
+        {done.length > 0 && <div className="sh">{t('Done::header')}</div>}
         {done.map(row)}
-        {!shown.length && <p className="sempty">{needle ? 'No session matches.' : filter === 'all' ? 'No sessions yet.' : `Nothing ${FILTERS.find(([k]) => k === filter)![1].toLowerCase()}.`}</p>}
+        {!visible.length && <p className="sempty">{needle ? t('No session matches.') : FILTERS.find(([k]) => k === filter)![2]}</p>}
       </div>
       <div className="sfoot">
-        <span>{rows.length} session{rows.length === 1 ? '' : 's'}</span>
+        <span>{rows.length === 1 ? t('1 session') : t('{n} sessions', { n: rows.length })}</span>
         <label><input type="checkbox" checked={showDone} onChange={(e) => {
           setShowDone(e.target.checked)
           try {
             localStorage.setItem('tg.showDone', e.target.checked ? '1' : '0')
           } catch {}
-        }} /> Show completed</label>
+        }} /> {t('Show completed')}</label>
       </div>
     </nav>
   )
@@ -306,7 +321,6 @@ const waitingOnUser = (entries: LogEntry[]) => {
   const answered = new Set(entries.flatMap((e) => (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done' ? [e.reqId] : [])))
   return entries.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId))
 }
-const panes = (n: number) => (n === 1 ? 'one pane' : `${n} panes`)
 
 export function Toolbar({ pid }: { pid: string }) {
   const s = useApp((st) => curSession(st.ws[pid]))
@@ -315,8 +329,11 @@ export function Toolbar({ pid }: { pid: string }) {
     return [cs.filter((c) => waitingOnUser(c.entries)).length, cs.filter((c) => c.busy && !waitingOnUser(c.entries)).length]
   }))
   const shells = useApp((st) => s?.panes.filter((sid) => st.ws[pid].panes[sid]?.kind === 'shell').length ?? 0)
-  const status = s?.done ? 'Done'
-    : [needs && `${needs === 1 ? 'One pane needs' : `${needs} panes need`} your attention`, working && `working in ${panes(working)}`].filter(Boolean).join(' · ') || 'Waiting'
+  const status = s?.done ? t('Done')
+    : [
+      needs && (needs === 1 ? t('One pane needs your attention') : t('{n} panes need your attention', { n: needs })),
+      working && (working === 1 ? t('working in one pane') : t('working in {n} panes', { n: working })),
+    ].filter(Boolean).join(' · ') || t('Waiting')
   return (
     <div className="tbar">
       <div className="stitle">
@@ -328,11 +345,11 @@ export function Toolbar({ pid }: { pid: string }) {
         </small>
       </div>
       <span className="grow" />
-      <button className="ib" style={{ ['--c' as any]: 'var(--tunnel)' }} title={kbd('Add a chat or shell pane ⌘T')} onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
-        <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="2" y="4" width="20" height="16" rx="3" /><path d="M7 10l3 2-3 2M13 15h4" /></svg>New terminal
+      <button className="ib" style={{ ['--c' as any]: 'var(--tunnel)' }} title={kbd(t('Add a chat or shell pane ⌘T'))} onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
+        <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="2" y="4" width="20" height="16" rx="3" /><path d="M7 10l3 2-3 2M13 15h4" /></svg>{t('New terminal')}
       </button>
-      <button className="ib go" style={{ ['--c' as any]: 'var(--ok)' }} title="Finish this session and stop its shells" onClick={() => askDone(pid)} disabled={!s || s.done}>
-        <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>Done
+      <button className="ib go" style={{ ['--c' as any]: 'var(--ok)' }} title={t('Finish this session and stop its shells')} onClick={() => askDone(pid)} disabled={!s || s.done}>
+        <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>{t('Done::button')}
       </button>
     </div>
   )
@@ -352,7 +369,7 @@ function UsagePop() {
   const limits = useApp((s) => s.limits)
   return (
     <div className="menu" style={{ width: 340, padding: 12, gap: 8 }}>
-      <b>Usage</b>
+      <b>{t('Usage')}</b>
       {accounts.map(({ account: a }) => {
         const rows = Object.values(limits).filter((l) => l.accountId === a.id)
         return (
@@ -360,10 +377,10 @@ function UsagePop() {
             <span><span style={{ color: `var(${acctColor(a.id)})` }}>{acctIcon(a.id)}</span> {acctName(a.id)}</span>
             {rows.length ? rows.map((l) => (
               <span key={l.kind} className="um mono" style={{ ['--c' as any]: `var(${acctColor(a.id)})`, ['--v' as any]: `${Math.round((l.utilization ?? 0) * 100)}%`, fontSize: 11 }}>
-                {l.kind.replace('five_hour', '5h').replace('seven_day', 'week')}<em style={{ width: 120 }} /><b>{l.utilization != null ? Math.round(l.utilization * 100) + '%' : l.status}</b>
-                {l.resetsAt && <span style={{ color: 'var(--faint)' }}>resets {new Date(l.resetsAt * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span>}
+                {l.kind.replace('five_hour', '5h').replace('seven_day', t('week'))}<em style={{ width: 120 }} /><b>{l.utilization != null ? Math.round(l.utilization * 100) + '%' : l.status}</b>
+                {l.resetsAt && <span style={{ color: 'var(--faint)' }}>{t('resets {date}', { date: new Date(l.resetsAt * 1000).toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }) })}</span>}
               </span>
-            )) : <span style={{ color: 'var(--faint)', fontSize: 12 }}>Shows up after the first reply.</span>}
+            )) : <span style={{ color: 'var(--faint)', fontSize: 12 }}>{t('Shows up after the first reply.')}</span>}
           </div>
         )
       })}
@@ -392,36 +409,36 @@ function BranchPop({ pid }: { pid: string }) {
   }
   const needle = q.trim().toLowerCase()
   const shown = branches.filter((b) => b.toLowerCase().includes(needle))
-  const create = () => q.trim() && run(call('git:switch', pid, q.trim(), true), `Created and switched to ${q.trim()}.`)
+  const create = () => q.trim() && run(call('git:switch', pid, q.trim(), true), t('Created and switched to {branch}.', { branch: q.trim() }))
   return (
     <div className="brpop">
-      <div className="brhead"><b>Switch branch</b><button onClick={closePop} aria-label="Close">×</button></div>
-      <small>Applies to every conversation in this project.</small>
-      <input className="sfind" autoFocus value={q} placeholder={creating ? 'New branch name…' : 'Find a branch…'} aria-label={creating ? 'New branch name' : 'Find a branch'}
+      <div className="brhead"><b>{t('Switch branch')}</b><button onClick={closePop} aria-label={t('Close')}>×</button></div>
+      <small>{t('Applies to every conversation in this project.')}</small>
+      <input className="sfind" autoFocus value={q} placeholder={creating ? t('New branch name…') : t('Find a branch…')} aria-label={creating ? t('New branch name') : t('Find a branch')}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
           if (e.key !== 'Enter') return
           if (creating) create()
-          else if (shown[0] && shown[0] !== cur) run(call('git:switch', pid, shown[0], false), `Switched to ${shown[0]}.`)
+          else if (shown[0] && shown[0] !== cur) run(call('git:switch', pid, shown[0], false), t('Switched to {branch}.', { branch: shown[0] }))
         }} />
       {!creating && (
         <div className="brlist">
           {shown.map((b) => (
             <div key={b} className={`brrow${b === cur ? ' on' : ''}`}>
-              <button disabled={busy} onClick={() => b !== cur && run(call('git:switch', pid, b, false), `Switched to ${b}.`)}>
+              <button disabled={busy} onClick={() => b !== cur && run(call('git:switch', pid, b, false), t('Switched to {branch}.', { branch: b }))}>
                 <span>⎇</span> <b>{b}</b>{b === cur && <i>✓</i>}
               </button>
-              {b === cur && <button className="brpush" disabled={busy} onClick={() => run(call('git:pull', pid), `Pulled ${b}.`)}>↓ Pull</button>}
-              {b === cur && <button className="brpush" disabled={busy} onClick={() => run(call('git:push', pid), `Pushed ${b}.`)}>↑ Push</button>}
+              {b === cur && <button className="brpush" disabled={busy} onClick={() => run(call('git:pull', pid), t('Pulled {branch}.', { branch: b }))}>↓ Pull</button>}
+              {b === cur && <button className="brpush" disabled={busy} onClick={() => run(call('git:push', pid), t('Pushed {branch}.', { branch: b }))}>↑ Push</button>}
             </div>
           ))}
-          {!shown.length && <p className="sempty">No branch matches.</p>}
+          {!shown.length && <p className="sempty">{t('No branch matches.')}</p>}
         </div>
       )}
       <hr />
       {creating
-        ? <button className="brnew" disabled={busy || !q.trim()} onClick={create}>+ Create {q.trim() ? `“${q.trim()}”` : 'branch'} from {cur}</button>
-        : <button className="brnew" onClick={() => setCreating(true)}>+ New branch…</button>}
+        ? <button className="brnew" disabled={busy || !q.trim()} onClick={create}>{q.trim() ? t('+ Create “{name}” from {from}', { name: q.trim(), from: cur ?? '' }) : t('+ Create branch from {from}', { from: cur ?? '' })}</button>
+        : <button className="brnew" onClick={() => setCreating(true)}>{t('+ New branch…')}</button>}
     </div>
   )
 }
@@ -433,11 +450,11 @@ function WorkflowButtons({ pid }: { pid: string }) {
   if (!path || !wfs.length) return null
   const last = (w: Workflow) => w.runs?.find((r) => r.cwd === path)
   const busy = (w: Workflow) => ['running', 'needs'].includes(last(w)?.status ?? '')
-  const tip = (w: Workflow) => `${busy(w) ? 'Running' : `Run ${w.name} in this project`}${last(w)?.status === 'error' ? ' · the last run failed (dot opens it)' : ''}`
+  const tip = (w: Workflow) => [busy(w) ? t('Running') : t('Run {name} in this project', { name: w.name }), last(w)?.status === 'error' && t('the last run failed (dot opens it)')].filter(Boolean).join(' · ')
   const btn = (w: Workflow) => (
     <button key={w.id} className="bact wfb" disabled={busy(w)} title={tip(w)} onClick={() => runWorkflow(w.id, path)}>
       {busy(w) ? <span className="led busy" style={{ ['--sc' as any]: 'var(--tunnel)' }} />
-        : last(w)?.status === 'error' && <span className="led on" role="button" aria-label="Open the failed run" style={{ ['--sc' as any]: 'var(--err)' }} onClick={(e) => { e.stopPropagation(); openWorkflow(w.id, last(w)!.chatId) }} />}
+        : last(w)?.status === 'error' && <span className="led on" role="button" aria-label={t('Open the failed run')} style={{ ['--sc' as any]: 'var(--err)' }} onClick={(e) => { e.stopPropagation(); openWorkflow(w.id, last(w)!.chatId) }} />}
       {w.name}
     </button>
   )
@@ -448,7 +465,7 @@ function WorkflowButtons({ pid }: { pid: string }) {
         <button className="bact" onClick={(e) => menuAt(e.currentTarget, [
           { heading: 'Workflows' },
           ...wfs.slice(4).map((w) => ({ label: w.name, disabled: busy(w), onClick: () => runWorkflow(w.id, path) })),
-        ])}>{wfs.length - 4} more <svg className="ico" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg></button>
+        ])}>{t('{n} more', { n: wfs.length - 4 })} <svg className="ico" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg></button>
       )}
     </>
   )
@@ -462,25 +479,25 @@ export function StatusBar() {
   const chat = useApp((s) => (chatId ? s.chats[chatId] : null))
   const used = useApp(useShallow((s) => [...new Set(Object.values(s.chats).filter((c) => c.meta.projectId === pid && !c.meta.done).map((c) => c.meta.model.accountId))]))
   const git = (kind: 'commit' | 'push') => {
-    if (!chatId) return toast('Open a chat first. The agent in the focused chat does the commit.')
+    if (!chatId) return toast(t('Open a chat first. The agent in the focused chat does the commit.'))
     send(chatId, kind === 'commit' ? 'Commit my changes. Write a clear commit message from the diff. Do not push.' : 'Push this branch to origin. Set the upstream if needed. Never force-push.')
   }
   return (
     <div className="bar">
       {st ? (
         <>
-          <button className="bseg" title={st.files.map((f) => `${f.code} ${f.path}`).join('\n') || 'Clean'} onClick={(e) => popAt(e.currentTarget, <BranchPop pid={pid!} />)}>
+          <button className="bseg" title={st.files.map((f) => `${f.code} ${f.path}`).join('\n') || t('Clean')} onClick={(e) => popAt(e.currentTarget, <BranchPop pid={pid!} />)}>
             ⎇ <span className="mono">{st.branch}</span> <span style={{ color: 'var(--faint)' }}>⌄</span>{st.ahead > 0 && <span className="ah">↑{st.ahead}</span>}{st.behind > 0 && <span className="ah">↓{st.behind}</span>}
             {st.dirty ? <span className="dy">●{st.dirty}</span> : <span className="cl">✓</span>}
           </button>
-          <button className="bact" disabled={!st.dirty || chat?.busy} onClick={() => git('commit')} title={chat ? `${modelLabel(chat.meta.model)} writes the message and commits` : ''}>Commit</button>
-          <button className="bact" disabled={!st.ahead || chat?.busy} onClick={() => git('push')} title={chat ? `${modelLabel(chat.meta.model)} pushes and reports back` : ''}>Push{st.ahead ? ` ↑${st.ahead}` : ''}</button>
+          <button className="bact" disabled={!st.dirty || chat?.busy} onClick={() => git('commit')} title={chat ? t('{model} writes the message and commits', { model: modelLabel(chat.meta.model) }) : ''}>Commit</button>
+          <button className="bact" disabled={!st.ahead || chat?.busy} onClick={() => git('push')} title={chat ? t('{model} pushes and reports back', { model: modelLabel(chat.meta.model) }) : ''}>Push{st.ahead ? ` ↑${st.ahead}` : ''}</button>
         </>
-      ) : <span className="bseg" style={{ color: 'var(--faint)' }}>{pid && st === null ? 'not a git repo' : ''}</span>}
+      ) : <span className="bseg" style={{ color: 'var(--faint)' }}>{pid && st === null ? t('not a git repo') : ''}</span>}
       {pid && <WorkflowButtons pid={pid} />}
-      {pid && <button className="bseg envb" title={kbd('Open .env in Code ⌘E')} onClick={(e) => openEnv(pid, e.currentTarget)}>⚙ .env</button>}
+      {pid && <button className="bseg envb" title={kbd(t('Open .env in Code ⌘E'))} onClick={(e) => openEnv(pid, e.currentTarget)}>⚙ .env</button>}
       <div className="right">
-        <button onClick={(e) => popAt(e.currentTarget, <UsagePop />)} title="Usage limits">
+        <button onClick={(e) => popAt(e.currentTarget, <UsagePop />)} title={t('Usage limits')}>
           {used.length ? used.map((id) => {
             const l = limits[`${id}:five_hour`] ?? limits[`${id}:seven_day`]
             const v = l?.utilization != null ? Math.round(l.utilization * 100) : null
@@ -489,7 +506,7 @@ export function StatusBar() {
                 <i>{acctIcon(id)}</i>{acctName(id).split(' · ')[1]}{v != null && <><em /><b>{v}%</b></>}
               </span>
             )
-          }) : 'usage'}
+          }) : t('usage')}
         </button>
         <Clock />
       </div>
