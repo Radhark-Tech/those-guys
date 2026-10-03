@@ -1,5 +1,6 @@
 import { execFile, execFileSync, type ChildProcess, type ExecFileOptions } from 'node:child_process'
 import { promisify } from 'node:util'
+import { delimiter } from 'node:path'
 import { slashPath } from '../shared/os'
 
 export const isWin = process.platform === 'win32'
@@ -11,6 +12,19 @@ export function which(bin: string): string | null {
   } catch {
     return null
   }
+}
+
+/**
+ * PATH as a new terminal gets it (the login shell's; on Windows the registry's), ahead of this process's own.
+ * At launch from Finder/Dock (launchd's bare PATH), and when a CLI installed while the app runs isn't found.
+ */
+export function freshPath() {
+  try {
+    const fresh = isWin
+      ? execFileSync('powershell.exe', ['-NoProfile', '-Command', "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')"], { encoding: 'utf8', timeout: 10_000, windowsHide: true })
+      : execFileSync(process.env.SHELL || '/bin/zsh', ['-ilc', 'printf %s "$PATH"'], { encoding: 'utf8', timeout: 5000 })
+    process.env.PATH = [...new Set([...fresh.trim().split(delimiter), ...(process.env.PATH ?? '').split(delimiter)].filter(Boolean))].join(delimiter)
+  } catch {}
 }
 
 /** Windows runs .cmd/.bat (npm's shims for codex, pyright, ...) only through a shell. */

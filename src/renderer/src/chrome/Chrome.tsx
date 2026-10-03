@@ -121,8 +121,9 @@ export function Rail() {
   const rec = useApp((s) => s.meetLive?.status)
   const liveId = useApp((s) => s.meetLive?.id)
   const icons = useRailIcons()
+  const tint = (c: string) => ({ ['--c' as any]: icons === 'solid' ? 'var(--text)' : `var(${c})` }) // Solid has no per-view colour
   const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, keys: string) => (
-    <button className="nv" aria-current={view === v} style={{ ['--c' as any]: `var(${c})` }} onClick={() => set({ view: v })} title={kbd(`${label} ${keys}`)}>
+    <button className="nv" aria-current={view === v} style={tint(c)} onClick={() => set({ view: v })} title={kbd(`${label} ${keys}`)}>
       <RailIcon name={v} set={icons} />
       <small>{label}</small>
     </button>
@@ -135,12 +136,12 @@ export function Rail() {
       {nv('artifacts', t('Artifacts'), '--brand', '⌘4')}
       {nv('workflows', 'Workflows', '--tunnel', '⌘5')}
       <hr className="rsep" />
-      <button className="nv" aria-current={view === 'meetings'} style={{ ['--c' as any]: 'var(--db)' }} onClick={() => (liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? t('Meetings · {status} ⌘6', { status: REC[rec] }) : t('Meetings ⌘6'))}>
+      <button className="nv" aria-current={view === 'meetings'} style={tint('--db')} onClick={() => (liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? t('Meetings · {status} ⌘6', { status: REC[rec] }) : t('Meetings ⌘6'))}>
         <RailIcon name="meetings" set={icons} />
         {rec && <span className={rec === 'recording' ? 'led rec' : 'led busy rec'} style={{ ['--sc' as any]: 'var(--rec)' }} />}
         <small>{rec === 'recording' ? t('Recording') : t('Meetings')}</small>
       </button>
-      <button className="nv theme" style={{ ['--c' as any]: 'var(--dev)' }} title={kbd(t('Theme · ⌥⌘T flips light/dark'))} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right + 6, r.top, themeMenu(icons)) }}>
+      <button className="nv theme" style={tint('--dev')} title={kbd(t('Theme · ⌥⌘T flips light/dark'))} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right + 6, r.top, themeMenu(icons)) }}>
         <RailIcon name="theme" set={icons} />
         <small>{t('Theme')}</small>
       </button>
@@ -184,7 +185,7 @@ function themeMenu(icons: RailIconSet): MenuItem[] {
     })),
     { sep: true },
     { heading: t('Rail icons') },
-    ...([['pixel', 'Pixel'], ['alive', t('Alive')]] as const).map(([set, label]) => ({
+    ...([['pixel', 'Pixel'], ['alive', t('Alive')], ['solid', t('Solid')]] as const).map(([set, label]) => ({
       icon: <span style={{ ['--c' as any]: 'var(--claude)' }}><RailIcon name="sessions" set={set} /></span>,
       label: bold(set === icons, label),
       onClick: () => setPref({ railIcons: set }),
@@ -261,13 +262,14 @@ export function SessionList({ pid }: { pid: string }) {
     const all = cs.flatMap((c) => c.entries)
     const last = cs[0]?.entries.findLast((e) => e.t === 'user' || e.t === 'text')
     const answered = new Set(all.flatMap((e) => (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done' ? [e.reqId] : [])))
+    const busy = cs.find((c) => c.busy)
     return {
       x,
-      color: cs[0] ? acctColor(cs[0].meta.model.accountId) : '--new',
       shells: x.panes.filter((sid) => w.panes[sid]?.kind === 'shell').length,
       preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '',
       needs: all.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId)),
-      working: cs.some((c) => c.busy),
+      working: !!busy,
+      run: busy ? acctColor(busy.meta.model.accountId) : '--claude', // Claude orange, Codex blue
       unread: x.id !== w.cur && (all.at(-1)?.ts ?? 0) > (x.seen ?? 0),
     }
   })
@@ -276,9 +278,9 @@ export function SessionList({ pid }: { pid: string }) {
   const visible = rows.filter((r) => (filter === 'all' || r[filter]) && (showDone || !r.x.done) && (!needle || `${r.x.name} ${r.preview}`.toLowerCase().includes(needle)))
   const row = (r: (typeof rows)[number]) => (
     <button key={r.x.id} className={`sess${r.x.done ? ' done' : ''}${r.unread ? ' unread' : ''}`} aria-current={r.x.id === w.cur} onClick={() => switchSession(pid, r.x.id)}>
-      {r.x.done ? <span className="ck">✓</span> : <span className={`led ${r.working ? 'busy' : 'on'}`} style={{ ['--sc' as any]: `var(${r.needs ? '--db' : r.color})` }} />}
+      {r.x.done ? <span className="ck">✓</span> : <span className={`led on${r.working && !r.needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${r.needs ? '--warn' : r.working ? r.run : '--ok'})` }} />}
       <span className="nm">{shown(r.x.name)}{r.preview && <em>{r.needs ? t('Waiting for your permission') : r.preview}</em>}</span>
-      {r.needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--db)' }}>{t('Needs you')}</span> : r.working && <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Working')}</span>}
+      {r.needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : r.working && <span className="chip" style={{ ['--cc' as any]: `var(${r.run})` }}>{t('Working')}</span>}
       {r.shells > 0 && <small title={r.shells > 1 ? t('{n} shells running', { n: r.shells }) : t('1 shell running')}>❯ {r.shells}</small>}
       <span className="x" role="button" aria-label={t('Close session')} title={r.shells ? t('Close and kill its shells') : t('Close')} onClick={(e) => { e.stopPropagation(); closeSession(pid, r.x.id) }}>×</span>
     </button>
@@ -324,9 +326,10 @@ const waitingOnUser = (entries: LogEntry[]) => {
 
 export function Toolbar({ pid }: { pid: string }) {
   const s = useApp((st) => curSession(st.ws[pid]))
-  const [needs, working] = useApp(useShallow((st) => {
+  const [needs, working, run] = useApp(useShallow((st) => {
     const cs = (s?.panes ?? []).map((sid) => st.chats[st.ws[pid].panes[sid]?.chatId ?? '']).filter(Boolean)
-    return [cs.filter((c) => waitingOnUser(c.entries)).length, cs.filter((c) => c.busy && !waitingOnUser(c.entries)).length]
+    const busy = cs.filter((c) => c.busy && !waitingOnUser(c.entries))
+    return [cs.filter((c) => waitingOnUser(c.entries)).length, busy.length, busy[0] ? acctColor(busy[0].meta.model.accountId) : '--claude'] as const
   }))
   const shells = useApp((st) => s?.panes.filter((sid) => st.ws[pid].panes[sid]?.kind === 'shell').length ?? 0)
   const status = s?.done ? t('Done')
@@ -339,7 +342,7 @@ export function Toolbar({ pid }: { pid: string }) {
       <div className="stitle">
         <b>{s?.name ?? ''}</b>
         <small>
-          <span className="led on" style={{ ['--sc' as any]: `var(${needs ? '--db' : working ? '--warn' : '--faint'})` }} />
+          <span className={`led on${working && !needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${needs ? '--warn' : working ? run : s?.done ? '--faint' : '--ok'})` }} />
           <span className="st">{status}</span>
           {shells > 0 && <> · ❯ {shells} shell{shells > 1 ? 's' : ''}</>}
         </small>
@@ -482,6 +485,10 @@ export function StatusBar() {
     if (!chatId) return toast(t('Open a chat first. The agent in the focused chat does the commit.'))
     send(chatId, kind === 'commit' ? 'Commit my changes. Write a clear commit message from the diff. Do not push.' : 'Push this branch to origin. Set the upstream if needed. Never force-push.')
   }
+  const openRepo = async () => {
+    const url = await call('git:remote', pid!)
+    url ? window.open(url) : toast(t('This repo has no remote.')) // the main window opens it in the browser
+  }
   return (
     <div className="bar">
       {st ? (
@@ -492,6 +499,7 @@ export function StatusBar() {
           </button>
           <button className="bact" disabled={!st.dirty || chat?.busy} onClick={() => git('commit')} title={chat ? t('{model} writes the message and commits', { model: modelLabel(chat.meta.model) }) : ''}>Commit</button>
           <button className="bact" disabled={!st.ahead || chat?.busy} onClick={() => git('push')} title={chat ? t('{model} pushes and reports back', { model: modelLabel(chat.meta.model) }) : ''}>Push{st.ahead ? ` ↑${st.ahead}` : ''}</button>
+          <button className="bact" onClick={openRepo}>{t('Open repo')}</button>
         </>
       ) : <span className="bseg" style={{ color: 'var(--faint)' }}>{pid && st === null ? t('not a git repo') : ''}</span>}
       {pid && <WorkflowButtons pid={pid} />}

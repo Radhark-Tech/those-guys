@@ -250,7 +250,7 @@ export interface Prefs {
   notify?: boolean // unset = on
   soundDecision?: boolean
   sound?: Sound // unset = Ping
-  railIcons?: 'pixel' | 'alive' // unset = pixel
+  railIcons?: 'pixel' | 'alive' | 'solid' // unset = pixel
   lang?: LangPref // unset = system
   sync?: { backend: 'git'; url: string } // unset = off; set through sync:set, not prefs:set
   wsl?: { distro: string; home: string } // open folders from this WSL distro, and import its history (main/wsl.ts)

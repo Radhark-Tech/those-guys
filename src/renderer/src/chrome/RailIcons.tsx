@@ -1,6 +1,6 @@
-/* The left rail's two icon sets, picked in the profile. Classed parts animate in app.css. */
+/* The left rail's three icon sets, picked in the profile. Classed parts animate in app.css. */
 
-export type RailIconSet = 'pixel' | 'alive'
+export type RailIconSet = 'pixel' | 'alive' | 'solid'
 export type RailIconName = keyof typeof PIXEL
 
 // Pixel art on a 12×12 grid, same family as Clawd and the Codex pet.
@@ -25,8 +25,18 @@ const ALIVE: typeof PIXEL = {
   theme: <><circle cx="13.5" cy="6.5" r=".5" /><circle cx="17.5" cy="10.5" r=".5" /><circle cx="8.5" cy="7.5" r=".5" /><circle cx="6.5" cy="12.5" r=".5" /><path className="f" d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z" /></>,
 }
 
+// Filled shapes in the theme's own text colours (no per-view colour); details are knocked out in the button's background.
+const SOLID: typeof PIXEL = {
+  sessions: <><path className="f" d="M4 4h16a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 1 20 17h-9l-4.5 3.5V17H4a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 4 4z" /><path className="k" d="M7.5 8.5l2.5 2-2.5 2" /><path className="k cur" d="M12.5 12.5h4" /></>,
+  code: <><rect className="f" x="2.5" y="3.5" width="19" height="17" rx="3.5" /><path className="k l" d="M9 9l-3 3 3 3" /><path className="k r" d="M15 9l3 3-3 3" /><path className="k" d="M13 8l-2 8" /></>,
+  skills: <><path className="f" d="M6 2.5h11a2.5 2.5 0 0 1 2.5 2.5v14.5H8a2.5 2.5 0 0 1-2.5-2.5V3z" /><path className="f" d="M3 3.5a2 2 0 0 1 4 0V7H3z" /><path className="k ln" d="M9.5 8h6" /><path className="k ln" d="M9.5 12h4" /><path className="f" d="M10 18.5h11.5v.5a2.5 2.5 0 0 1-2.5 2.5H9.5a2.5 2.5 0 0 0 .5-3z" /></>,
+  artifacts: <><path className="f lift" d="M12.8 2.2a2 2 0 0 0-1.6 0L2.6 6.1a1 1 0 0 0 0 1.8l8.6 3.9a2 2 0 0 0 1.6 0l8.6-3.9a1 1 0 0 0 0-1.8z" /><path d="M2 12a1 1 0 0 0 .6.9l8.6 3.9a2 2 0 0 0 1.6 0l8.6-3.9A1 1 0 0 0 22 12" /><path d="M2 17a1 1 0 0 0 .6.9l8.6 3.9a2 2 0 0 0 1.6 0l8.6-3.9A1 1 0 0 0 22 17" /></>,
+  workflows: <><circle className="f" cx="5" cy="12" r="3" /><circle className="f" cx="19" cy="5.5" r="3" /><circle className="f" cx="19" cy="18.5" r="3" /><path className="wire" d="M7.5 12h2a3 3 0 0 0 3-3V8.5a3 3 0 0 1 3-3h1M9.5 12a3 3 0 0 1 3 3v.5a3 3 0 0 0 3 3h1" /></>,
+  meetings: <g className="bars"><path d="M4 10v4" /><path d="M8 6.5v11" /><path d="M12 3.5v17" /><path d="M16 7.5v9" /><path d="M20 10.5v3" /></g>,
+  theme: <g className="spin"><circle cx="12" cy="12" r="9" /><path className="f" d="M12 3a9 9 0 0 1 0 18z" /></g>,
+}
+
 export function RailIcon({ name, set = 'pixel' }: { name: RailIconName; set?: RailIconSet }) {
-  return set === 'alive'
-    ? <svg className="g alive" viewBox="0 0 24 24" aria-hidden>{ALIVE[name]}</svg>
-    : <svg className="g px" viewBox="0 0 12 12" aria-hidden>{PIXEL[name]}</svg>
+  if (set === 'pixel') return <svg className="g px" viewBox="0 0 12 12" aria-hidden>{PIXEL[name]}</svg>
+  return <svg className={`g ${set}`} viewBox="0 0 24 24" aria-hidden>{(set === 'solid' ? SOLID : ALIVE)[name]}</svg>
 }

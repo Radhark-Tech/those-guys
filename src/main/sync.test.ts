@@ -134,4 +134,19 @@ describe('two computers', () => {
     expect(readdirSync(join(b.home, 'those-guys', 'machines'))).toHaveLength(2)
     expect(existsSync(join(b.home, 'those-guys', '.git'))).toBe(false) // the repo lives in userData
   })
+
+  it('brings settings over, keeping what each side changed', async () => {
+    Object.assign(a.prefs, { name: 'Ana', theme: 'dark', awake: true })
+    await on(a)
+    await on(b)
+    expect(b.prefs).toMatchObject({ name: 'Ana', theme: 'dark' })
+    expect(b.prefs.awake).toBeUndefined() // this computer's own
+    a.prefs.theme = 'light'
+    b.prefs.sound = 'Ding'
+    await on(b)
+    await on(a)
+    await on(b)
+    expect(a.prefs).toMatchObject({ theme: 'light', sound: 'Ding' })
+    expect(b.prefs).toMatchObject({ theme: 'light', sound: 'Ding' })
+  })
 })

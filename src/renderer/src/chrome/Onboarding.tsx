@@ -13,16 +13,26 @@ import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccou
 import { toast, useApp } from '../state/store'
 import { importEditorLook } from './LookPrompt'
 
-/* First run: who you are, notifications, the app's look, sync (optional), then your CLI projects. Each step is saved, so a restart resumes it. */
+/* First run: sync with GitHub (it brings the rest from another computer), or who you are, notifications and the app's look; then your CLI projects. Each step is saved, so a restart resumes it. */
 
 type Step = NonNullable<Prefs['onboard']>
-const STEPS: Step[] = ['name', 'notify', 'look', 'sync', 'import']
+const STEPS: Step[] = ['sync', 'name', 'notify', 'look', 'import']
 
 // wslPending: the WSL offer may still come (Windows), so other offers wait for it
 const useProfile = create<{ prefs: Prefs | null; profile: boolean; importing: boolean; wslPending: boolean }>(() => ({ prefs: null, profile: false, importing: false, wslPending: isWin }))
 
 export async function loadProfile() {
   useProfile.setState({ prefs: await window.tg.call('prefs:get') })
+  // settings changed on another computer (sync): the look shows now, a language after a reload
+  window.tg.on((ch, payload) => {
+    if (ch !== 'prefs:changed') return
+    const p = payload as Partial<Prefs>
+    if (p.lang !== undefined) return location.reload()
+    useProfile.setState((s) => ({ prefs: { ...s.prefs, ...p } }))
+    if (p.theme) applyTheme(p.theme, true)
+    if (p.darkTheme) applyDark(p.darkTheme)
+    if (p.lightTheme) applyLight(p.lightTheme)
+  })
 }
 export const useRailIcons = () => useProfile((s) => s.prefs?.railIcons) ?? 'pixel'
 
@@ -108,6 +118,50 @@ const withEl = (text: string, slot: string, el: ReactNode) => {
 
 const initial = (name?: string) => (name?.trim()[0] ?? '?').toUpperCase()
 
+/** Sync with GitHub through gh: on another computer already, its name, settings, chats, workflows and meetings come over. */
+function SyncStep({ fresh }: { fresh: () => void }) {
+  const [gh, setGh] = useState<'missing' | 'login' | 'ready' | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    const look = () => void window.tg.call('gh:status').then(setGh)
+    look()
+    window.addEventListener('focus', look) // installed or logged in from a terminal meanwhile
+    return () => window.removeEventListener('focus', look)
+  }, [])
+  const run = async () => {
+    setBusy(true)
+    try {
+      const s = await window.tg.call('gh:status')
+      setGh(s)
+      if (s !== 'ready') return
+      await window.tg.call('sync:set', await window.tg.call('sync:create')) // the repo, made the first time
+      await window.tg.call('sync:now') // the first round, with another computer's settings
+      const { error } = await window.tg.call('sync:get')
+      if (error) return toast(t('Failed: {error}', { error }))
+      const prefs = await window.tg.call('prefs:get')
+      useProfile.setState({ prefs }) // with a name from another computer, on to the import
+      if (!prefs.name) fresh()
+    } catch (e) {
+      toast(errText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <h1 className="hi"><span>t</span><span>h</span><span>o</span><span>s</span><span>e</span>&nbsp;guys</h1>
+      <h3>{t('Sync with GitHub?')}</h3>
+      <p>{t('Your name, settings, chats, workflows and meetings on all your computers, kept in a private repo on your GitHub. Set up on another computer already? It all comes right over.')}</p>
+      {gh === 'missing' && <p>{withEl(t("Needs the GitHub CLI: install it ({cmd} or cli.github.com), then run gh auth login. It's picked up when you're back here, no restart needed."), 'cmd', <span className="mono">{isWin ? 'winget install GitHub.cli' : 'brew install gh'}</span>)}</p>}
+      {gh === 'login' && <p>{withEl(t("Sign in to GitHub first: run {cmd} in a terminal, then come back here."), 'cmd', <span className="mono">gh auth login</span>)}</p>}
+      <div className="acts">
+        <button className="btn ghost" onClick={fresh} disabled={busy}>{t('Start fresh')}</button>
+        <button className="btn go" onClick={run} disabled={busy} autoFocus>{busy ? t('Syncing…') : t('Sync with GitHub')}</button>
+      </div>
+    </>
+  )
+}
+
 /** Pick which CLI projects to bring in; their sessions land in the sidebar as done. */
 function ImportStep({ onDone }: { onDone: () => void }) {
   const [found, setFound] = useState<FoundProject[] | null>(null)
@@ -178,7 +232,8 @@ export function Onboarding() {
     window.tg.call('look:detect').then(setEditors, () => {})
   }, [])
   if (!prefs) return null
-  const step: Step = importing ? 'import' : prefs.onboard ?? 'name'
+  let step: Step = importing ? 'import' : prefs.onboard ?? 'sync'
+  if (step === 'sync' && prefs.sync && prefs.name) step = 'import' // settings came from another computer (a language change reloads mid-sync)
   if (step === 'done') return null
   const go = (next: Step) => setPref({ onboard: next })
   const finish = () => (importing ? useProfile.setState({ importing: false }) : go('done'))
@@ -187,9 +242,9 @@ export function Onboarding() {
     <div className="scrim onb">
       <div className="dlg onbdlg" role="dialog" aria-label={t('Welcome to those guys')}>
         {!importing && <div className="dots">{STEPS.map((s) => <i key={s} className={s === step ? 'on' : STEPS.indexOf(s) < STEPS.indexOf(step) ? 'past' : ''} />)}</div>}
+        {step === 'sync' && <SyncStep fresh={() => go('name')} />}
         {step === 'name' && (
           <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) { setPref({ name: name.trim() }); go('notify') } }}>
-            <h1 className="hi"><span>t</span><span>h</span><span>o</span><span>s</span><span>e</span>&nbsp;guys</h1>
             <h3>{t('Hi! What should we call you?')}</h3>
             <p>{t('Just a name. No email, no password: everything stays on {machine}.', { machine: OS.machine })}</p>
             <input className="onbin" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={t('Your name')} maxLength={40} />
@@ -224,17 +279,6 @@ export function Onboarding() {
             ))}
             <div className="acts">
               <button className="btn ghost" onClick={() => go('notify')} style={{ marginRight: 'auto' }}>{t('Back')}</button>
-              <button className="btn go" onClick={() => go('sync')}>{t('Continue')}</button>
-            </div>
-          </>
-        )}
-        {step === 'sync' && (
-          <>
-            <h3>{t('Using another computer too?')}</h3>
-            <p>{t('Optional: skip it, or set it up later from your profile.')}</p>
-            <SyncSettings />
-            <div className="acts">
-              <button className="btn ghost" onClick={() => go('look')} style={{ marginRight: 'auto' }}>{t('Back')}</button>
               <button className="btn go" onClick={() => go('import')}>{t('Continue')}</button>
             </div>
           </>
@@ -286,7 +330,7 @@ function SyncSettings() {
   if (!st.url)
     return (
       <>
-        <p>{t("Pick up a repo's chats on your other computers, with your workflows and meetings. They're kept in a private git repo you own.")}</p>
+        <p>{t("Pick up a repo's chats on your other computers, with your settings, workflows and meetings. They're kept in a private git repo you own.")}</p>
         <div className="onbrow">
           <input className="onbin" value={url} placeholder="git@github.com:you/those-guys-sync.git" onChange={(e) => setUrl(e.target.value)} aria-label={t('Sync repo URL')} />
           <button className="btn go" disabled={busy || !url.trim()} onClick={() => act(async () => setSt(await window.tg.call('sync:set', url)))}>{t('Turn on')}</button>

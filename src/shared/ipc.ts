@@ -40,6 +40,8 @@ export interface Calls {
   'git:switch': (projectId: string, name: string, create: boolean) => string | null
   'git:push': (projectId: string) => string | null
   'git:pull': (projectId: string) => string | null
+  /** origin's (else the first remote's) web page, undefined when there's none */
+  'git:remote': (projectId: string) => string | undefined
   'git:changes': (projectId: string) => Changes | null
   'git:init': (projectId: string) => string | null
   'git:stage': (projectId: string, paths: string[]) => string | null
@@ -152,6 +154,8 @@ export interface Calls {
   /** Make a private GitHub repo for it (through gh); its URL. */
   'sync:create': () => string
   'sync:now': () => void
+  /** GitHub sync's needs: gh installed (found also when installed while the app runs), then logged in. */
+  'gh:status': () => 'missing' | 'login' | 'ready'
 
   /** Windows: a WSL distro where the user has Claude Code or Codex, unless that offer was answered. */
   'wsl:detect': () => { distro: string; home: string; tools: Provider[] } | null
@@ -247,6 +251,7 @@ export const ARGS: { [K in CallName]: string } = {
   'git:switch': 's s b',
   'git:push': 's',
   'git:pull': 's',
+  'git:remote': 's',
   'git:changes': 's',
   'git:init': 's',
   'git:stage': 's s[]',
@@ -326,6 +331,7 @@ export const ARGS: { [K in CallName]: string } = {
   'sync:set': 's',
   'sync:create': '',
   'sync:now': '',
+  'gh:status': '',
   'wsl:detect': '',
   'wsl:use': '',
   'install:missing': '',
@@ -403,7 +409,7 @@ export const PrefsPatchSchema = z.object({
   notify: z.boolean(),
   soundDecision: z.boolean(),
   sound: z.enum(Object.keys(SOUNDS) as [Sound, ...Sound[]]),
-  railIcons: z.enum(['pixel', 'alive']),
+  railIcons: z.enum(['pixel', 'alive', 'solid']),
   lang: z.enum(['system', 'en', 'pt-BR']),
   wslAsked: z.boolean(),
   installAsked: z.array(z.enum(['claude', 'codex'])),

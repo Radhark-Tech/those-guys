@@ -2,7 +2,6 @@ import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipbo
 import { pathToFileURL } from 'node:url'
 import { join, basename, dirname, normalize } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -10,7 +9,7 @@ import { FILES, type Project } from '../shared/types'
 import { ARGS, badArgs, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
 import { load, save } from './store'
 import * as pty from './pty'
-import { gitRemote, gitStatus, gitBranches, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, isSha } from './git'
+import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, isSha } from './git'
 import { inside, listDir, createPath, renamePath, trashPath, allFiles, search, replaceIn, headText, watchProject, unwatchProject, viaProvider, pStat, pReaddir, pRead, pWrite, pMkdir, pDelete, pRename } from './files'
 import * as lsp from './lsp'
 import * as look from './look'
@@ -27,7 +26,7 @@ import * as wsl from './wsl'
 import { modelsFor } from './agents/models'
 import { checkForUpdate, whatsNew } from './update'
 import { startLog, log, brief, logFile } from './log'
-import { isWin, samePath, slash, wslOf } from './platform'
+import { freshPath, isWin, samePath, slash, wslOf } from './platform'
 import { getLang, langFor, setLang, t } from '../shared/i18n'
 
 const COLORS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db']
@@ -236,6 +235,7 @@ function registerIpc() {
   handle('git:switch', (_e, projectId, name, create) => gitSwitch(projectPath(projectId), name, create))
   handle('git:push', (_e, projectId) => gitPush(projectPath(projectId)))
   handle('git:pull', (_e, projectId) => gitPull(projectPath(projectId)))
+  handle('git:remote', (_e, projectId) => gitWebUrl(projectPath(projectId)))
   handle('fs:list', (_e, projectId: string, dir?: string) => listDir(projectPath(projectId), dir ?? projectPath(projectId)))
   handle('fs:create', (_e, projectId: string, path: string, dir: boolean) => createPath(projectPath(projectId), path, dir))
   handle('fs:rename', (_e, projectId: string, from: string, to: string) => renamePath(projectPath(projectId), from, to))
@@ -347,10 +347,7 @@ function registerIpc() {
   handle('prefs:set', (_e, patch) => {
     const p = PrefsPatchSchema.parse(patch)
     look.setPrefs(p)
-    if (p.awake !== undefined) setAwake(p.awake)
-    if (p.mcp !== undefined) setAgentControl(p.mcp)
-    if (p.theme !== undefined) tintOverlay()
-    if (p.lang !== undefined) applyLang() // the renderer reloads itself
+    prefsChanged(p)
   })
   handle('notify:test', (_e, title) => {
     if (Notification.isSupported()) new Notification({ title, body: t('This is how those guys tells you an agent needs you.') }).show()
@@ -383,6 +380,7 @@ function registerIpc() {
   handle('sync:set', (_e, url) => sync.setSync(url))
   handle('sync:create', () => sync.createRepo())
   handle('sync:now', () => sync.syncNow())
+  handle('gh:status', () => sync.ghStatus())
   handle('install:missing', () => sync.missingHere().filter((m) => !look.getPrefs().installAsked?.includes(m.provider)))
   handle('install:start', (_e, provider, projectId) => {
     accounts.watchLogin(provider, () => chats.send('accounts:changed', null))
@@ -495,11 +493,7 @@ const tintOverlay = () => isWin && mainWin && !mainWin.isDestroyed() && mainWin.
 
 // Launched from Finder/Dock, the app gets launchd's bare PATH, so codex, git, rg and language servers aren't found:
 // take the PATH the user's login shell would have.
-if (app.isPackaged && !isWin) {
-  try {
-    process.env.PATH = execFileSync(process.env.SHELL || '/bin/zsh', ['-ilc', 'printf %s "$PATH"'], { encoding: 'utf8', timeout: 5000 }) || process.env.PATH
-  } catch {}
-}
+if (app.isPackaged && !isWin) freshPath()
 
 // Windows: notifications are attributed to this id (the installer's shortcut carries the same one).
 if (isWin) app.setAppUserModelId('com.thoseguys.app')
@@ -510,6 +504,14 @@ app.on('second-instance', (_e, argv) => {
   chats.showApp()
 })
 if (isWin && app.isPackaged) process.argv.slice(1).forEach(openFile)
+
+/** What a saved pref change does here; the renderer's side is its own (a language change reloads it). */
+function prefsChanged(p: Partial<look.Prefs>) {
+  if (p.awake !== undefined) setAwake(p.awake)
+  if (p.mcp !== undefined) setAgentControl(p.mcp)
+  if (p.theme !== undefined) tintOverlay()
+  if (p.lang !== undefined) applyLang()
+}
 
 /** The UI language from the pref (or the OS's), for main's own texts and the menu. */
 function applyLang() {
@@ -540,6 +542,7 @@ app.whenReady().then(() => {
     toPath: (key) => (projects.find((p) => p.remote === key && !p.closed) ?? projects.find((p) => p.remote === key))?.path,
   })
   sync.setProjects(() => projects)
+  sync.onSettings((p) => (prefsChanged(p), chats.send('prefs:changed', p))) // another computer's
   chats.onTurnEnd(sync.syncLater)
   registerIpc()
   if (look.getPrefs().mcp) mcp.startMcp(mcpDeps)

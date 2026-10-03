@@ -1,4 +1,4 @@
-// Sync: a repo's chats, the workflows and the meetings follow you to your other computers (a Mac and a Windows PC).
+// Sync: a repo's chats, the workflows, the meetings and your settings follow you to your other computers (a Mac and a Windows PC).
 // ~/those-guys is the synced folder: recipes/ and meetings/ already live there, and chats are mirrored into
 // chats/<remote>/ as their log plus the meta that isn't tied to one computer (no CLI sessions, folders or project ids).
 // Another computer continues a chat from its log: its agent has no session there, so it gets the handoff pack.
@@ -12,12 +12,14 @@ import { hostname } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import type { ChatMeta, LogEntry, Project, Provider, SyncStatus } from '../shared/types'
 import { dataDir, load, save } from './store'
-import { getPrefs, setPrefs } from './look'
+import { getPrefs, setPrefs, type Prefs } from './look'
 import { home } from './workflows'
 import { remoteKey } from './git'
 import { listAccounts, localAccountId } from './accounts'
 import * as chats from './chats'
 import { log } from './log'
+import { which, freshPath } from './platform'
+import { PrefsPatchSchema } from '../shared/ipc'
 import { t } from '../shared/i18n'
 
 const run = promisify(execFile)
@@ -184,6 +186,34 @@ export function missingHere(): { provider: Provider; on: string }[] {
   return out
 }
 
+/* ---------- settings: the folder's settings.json ↔ prefs ---------- */
+
+// What follows you; the rest (sync itself, onboarding, offers answered, mcp, awake) is this computer's.
+const SETTINGS = ['name', 'theme', 'darkTheme', 'lightTheme', 'notify', 'soundDecision', 'sound', 'railIcons', 'lang'] as const
+const settingsFile = () => join(home(), 'settings.json')
+// Set by index.ts: what a pref change does in main, and telling the window.
+let settingsChanged: (p: Partial<Prefs>) => void = () => {}
+export const onSettings = (f: typeof settingsChanged) => (settingsChanged = f)
+
+/** The settings another computer changed since `was` (settings.json before the merge, what this one last agreed on): theirs win. */
+export function theirSettings(was: string | null, now: string | null): Partial<Prefs> {
+  if (!now || now === was) return {}
+  try {
+    const theirs = JSON.parse(now)
+    const base = was ? JSON.parse(was) : {}
+    return Object.fromEntries(SETTINGS.filter((k) => theirs[k] !== undefined && JSON.stringify(theirs[k]) !== JSON.stringify(base[k]) && PrefsPatchSchema.safeParse({ [k]: theirs[k] }).success).map((k) => [k, theirs[k]]))
+  } catch {
+    return {}
+  }
+}
+
+function syncSettings(was: string | null) {
+  const changed = theirSettings(was, readOr(settingsFile()))
+  if (Object.keys(changed).length) (setPrefs(changed), settingsChanged(changed))
+  const p = getPrefs()
+  writeIfChanged(settingsFile(), JSON.stringify(Object.fromEntries(SETTINGS.filter((k) => p[k] !== undefined).map((k) => [k, p[k]])), null, 2) + '\n')
+}
+
 /* ---------- git ---------- */
 
 async function ensureRepo(url: string) {
@@ -235,8 +265,10 @@ export function syncNow(): Promise<void> {
       await commit(`${hostname()}: local changes`)
       for (let i = 0; ; i++) {
         const base = metaFiles()
+        const was = readOr(settingsFile())
         await merge()
         reconcile(base)
+        syncSettings(was)
         exportChats()
         writeMachine()
         await commit(`${hostname()} ${new Date().toISOString().slice(0, 16)}`)
@@ -273,13 +305,21 @@ export const syncLater = () => {
 
 /* ---------- setup ---------- */
 
+/** gh, also when installed after the app started: not on PATH, PATH is read again. */
+const gh = (...args: string[]) => {
+  if (!which('gh')) freshPath()
+  return run('gh', args, { timeout: 60_000, windowsHide: true }).then((r) => r.stdout.trim())
+}
+/** Whether sync with GitHub can go: gh installed, then logged in. */
+export const ghStatus = () => gh('auth', 'status').then(() => 'ready' as const, (e) => (e?.code === 'ENOENT' ? 'missing' as const : 'login' as const))
+
 /** Chats can hold secrets: a GitHub repo must be private, as gh confirms (no answer: no sync). ponytail: other hosts aren't checked */
 async function assertPrivate(key: string) {
   if (!key.startsWith('github.com/')) return
   const repo = key.split('/').slice(1, 3).join('/')
-  const priv = (await run('gh', ['repo', 'view', repo, '--json', 'isPrivate', '-q', '.isPrivate'], { timeout: 20_000, windowsHide: true }).catch((e) => {
+  const priv = await gh('repo', 'view', repo, '--json', 'isPrivate', '-q', '.isPrivate').catch((e) => {
     throw new Error(e?.code === 'ENOENT' ? t('Needs the GitHub CLI to check the repo is private: install gh and run gh auth login.') : t("Can't check that {repo} is private: {error}", { repo, error: errText(e) }))
-  })).stdout.trim()
+  })
   if (priv !== 'true') throw new Error(t('{repo} is public. Chats can hold secrets: use a private repo.', { repo }))
 }
 
@@ -304,7 +344,6 @@ export async function setSync(url: string): Promise<SyncStatus> {
 
 /** A private GitHub repo for it, through gh; its URL the way gh clones (ssh or https). */
 export async function createRepo(): Promise<string> {
-  const gh = (...a: string[]) => run('gh', a, { timeout: 60_000, windowsHide: true }).then((r) => r.stdout.trim())
   await gh('repo', 'create', 'those-guys-sync', '--private', '--description', 'Chats, workflows and meetings synced by those guys').catch((e) => {
     if (e?.code === 'ENOENT') throw new Error(t('Needs the GitHub CLI: install gh and run gh auth login, or paste a repo URL.'))
     if (!/already exists/i.test(String(e?.stderr))) throw new Error(errText(e))

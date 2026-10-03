@@ -26,6 +26,15 @@ export async function gitRemote(cwd: string): Promise<string | undefined> {
   }
 }
 
+/** The remote's web page. An SSH alias (Host github-work in ~/.ssh/config) becomes its real host, and a port-443 host (ssh.github.com) its site. */
+export async function gitWebUrl(cwd: string): Promise<string | undefined> {
+  const key = await gitRemote(cwd)
+  if (!key) return undefined
+  const [alias, ...path] = key.split('/')
+  const host = await run('ssh', ['-G', alias], { cwd }).then((r) => /^hostname (\S+)/m.exec(r.stdout)?.[1], () => undefined)
+  return `https://${[(host ?? alias).replace(/^(alt)?ssh\./, ''), ...path].join('/')}`
+}
+
 export async function gitStatus(cwd: string): Promise<GitStatus | null> {
   try {
     const { stdout } = await run('git', ['status', '--porcelain=v2', '--branch', '--untracked-files=all'], { cwd })

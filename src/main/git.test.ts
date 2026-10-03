@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, readFileSync, realpathSync, mkdirSync, rena
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles } from './git'
+import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, gitWebUrl } from './git'
 
 const git = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } })
 
@@ -63,5 +63,14 @@ describe('source control', () => {
     expect(await gitChanges(d)).toBeNull()
     expect(await gitInit(d)).toBeNull()
     expect((await gitChanges(d))!.staged).toEqual([])
+  })
+  it('opens the remote on the web, from SSH, HTTPS and port-443 hosts', async () => {
+    expect(await gitWebUrl(r)).toBeUndefined()
+    git(r, 'remote', 'add', 'origin', 'git@github.com:Org/Repo.git')
+    expect(await gitWebUrl(r)).toBe('https://github.com/org/repo')
+    git(r, 'remote', 'set-url', 'origin', 'ssh://git@ssh.github.com:443/org/repo.git')
+    expect(await gitWebUrl(r)).toBe('https://github.com/org/repo')
+    git(r, 'remote', 'set-url', 'origin', 'https://gitlab.com/group/sub/repo')
+    expect(await gitWebUrl(r)).toBe('https://gitlab.com/group/sub/repo')
   })
 })
