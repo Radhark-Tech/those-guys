@@ -1,66 +1,165 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { call, OS } from '../api'
 import { openInCode, revealChat } from '../state/actions'
 import { get, toast } from '../state/store'
-import { openMenu } from '../ui'
+import { confirmDlg, openMenu } from '../ui'
 import type { Paste } from '../../../shared/types'
 
-type Out = { name: string; ts: number }
+/** One row: a pasted image (file = <projectId>/<name>) or a file agents saved in .those-guys/out (file = its name). */
+type Item = { file: string; name: string; ts: number; size: number; out: boolean; sent?: Paste['sent'] }
+type Folder = 'all' | 'pasted' | 'out'
 const IMG = /\.(png|jpe?g|gif|webp|svg)$/i
-const TEXT = /\.(txt|md|markdown|mdx|json|jsonl|csv|tsv|ya?ml|toml|xml|html?|css|[cm]?[jt]sx?|py|rb|go|rs|sh|sql|log|ini|env|diff|patch)$/i
+const TEXT = /\.(txt|md|markdown|mdx|json|jsonl|csv|tsv|ya?ml|toml|xml|[cm]?[jt]sx?|py|rb|go|rs|sh|sql|log|ini|env|diff|patch|css)$/i
 
-/** Images pasted into this project's chats (.those-guys/pastes) and files agents saved (.those-guys/out), newest first. */
+const bytes = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
+const dayStart = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+const group = (ts: number) => ts >= dayStart() ? 'Today' : ts >= dayStart() - 864e5 ? 'Yesterday' : 'Earlier'
+const when = (ts: number) => {
+  const d = new Date(ts)
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const day = d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  return group(ts) === 'Today' ? time : group(ts) === 'Yesterday' ? `${day}, ${time}` : day
+}
+
+const ICON = {
+  copy: <path d="M8 8h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2zM16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />,
+  reveal: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+  trash: <path d="M4 7h16M10 11v6m4-6v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />,
+  code: <path d="m8 9-4 3 4 3m8-6 4 3-4 3" />,
+  doc: <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6" />,
+}
+const Svg = ({ d }: { d: keyof typeof ICON }) => <svg className="g" viewBox="0 0 24 24">{ICON[d]}</svg>
+
+/** Images pasted into this project's chats (.those-guys/pastes) and files agents saved (.those-guys/out), as a file list with a preview. */
 export function ArtifactsView({ pid }: { pid: string }) {
-  const [items, setItems] = useState<(Paste | (Out & { out: true }))[] | null>(null)
+  const [items, setItems] = useState<Item[] | null>(null)
+  const [folder, setFolder] = useState<Folder>('all')
+  const [q, setQ] = useState('')
+  const [sel, setSel] = useState<string | null>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const load = () => Promise.all([call('chats:pastes', pid), call('chats:out', pid)]).then(([ps, os]) =>
+    setItems([
+      ...ps.map((p) => ({ file: p.name, name: p.name.split('/').pop()!, ts: p.ts, size: p.size, out: false, sent: p.sent })),
+      ...os.map((o) => ({ file: o.name, name: o.name, ts: o.ts, size: o.size, out: true })),
+    ].sort((a, b) => b.ts - a.ts)))
   useEffect(() => {
     setItems(null)
-    Promise.all([call('chats:pastes', pid), call('chats:out', pid)]).then(([ps, os]) =>
-      setItems([...ps, ...os.map((o) => ({ ...o, out: true as const }))].sort((a, b) => b.ts - a.ts)),
-    )
+    setSel(null)
+    void load()
   }, [pid])
 
   if (!items) return <div className="view welcome" />
-  const dir = `${get().projects.find((p) => p.id === pid)?.path}/.those-guys/out`
-  const outs = items.filter((i) => 'out' in i).length
+  const root = `${get().projects.find((p) => p.id === pid)?.path}/.those-guys`
+  const dir = `${root}/out`
+  const path = (i: Item) => `${root}/${i.out ? 'out' : 'pastes'}/${i.name}`
+  const outs = items.filter((i) => i.out).length
+  const ql = q.trim().toLowerCase()
+  const shown = items.filter((i) => (folder === 'all' || i.out === (folder === 'out'))
+    && (!ql || [i.name, i.sent?.title, i.sent?.text].some((s) => s?.toLowerCase().includes(ql))))
+  const cur = shown.find((i) => i.file === sel) ?? null
+
+  const src = (i: Item) => i.out ? `tg-asset://out/${pid}/${encodeURIComponent(i.file)}` : `tg-asset://img/${i.file}`
+  const open = (i: Item) => !i.out ? call('chats:openImage', i.file)
+    : TEXT.test(i.name) ? openInCode(pid, path(i)) : call('chats:openOut', pid, i.file)
+  const copy = (i: Item) => call('chats:artifact', pid, i.file, 'copy').then(() => toast(IMG.test(i.name) && !/\.svg$/i.test(i.name) ? 'Copied image' : TEXT.test(i.name) || /\.(html?|svg)$/i.test(i.name) ? 'Copied contents' : 'Copied path'))
+  const reveal = (i: Item) => call('chats:artifact', pid, i.file, 'reveal')
+  const trash = (i: Item) => {
+    const go = () => call('chats:artifact', pid, i.file, 'trash').then(() => { toast(`Moved ${i.name} to Trash`); void load() })
+    if (i.sent) confirmDlg({ title: `Move ${i.name} to Trash?`, body: `It was sent in “${i.sent.title}”; that chat will show it as missing.`, yes: 'Move to Trash', onYes: go })
+    else void go()
+  }
+  const menu = (e: React.MouseEvent, i: Item) => {
+    e.preventDefault()
+    setSel(i.file)
+    openMenu(e.clientX, e.clientY, [
+      { label: 'Open', onClick: () => open(i) },
+      ...(i.out ? [{ label: 'Open in Code', onClick: () => openInCode(pid, path(i)) }] : []),
+      ...(i.sent ? [{ label: 'Open the chat', onClick: () => revealChat(pid, i.sent!.chatId) }] : []),
+      { label: 'Copy', onClick: () => copy(i) },
+      { label: 'Copy path', onClick: () => navigator.clipboard.writeText(path(i)).then(() => toast('Copied path')) },
+      { label: `Reveal in ${OS.files}`, onClick: () => reveal(i) },
+      { label: 'Move to Trash', onClick: () => trash(i) },
+    ])
+  }
+  const keys = (e: React.KeyboardEvent) => {
+    const at = shown.findIndex((i) => i.file === sel)
+    const move = (d: number) => {
+      const n = shown[Math.max(0, Math.min(shown.length - 1, at + d))]
+      if (!n) return
+      setSel(n.file)
+      list.current?.querySelector(`[data-f="${CSS.escape(n.file)}"]`)?.scrollIntoView({ block: 'nearest' })
+    }
+    if (e.key === 'ArrowDown') move(at < 0 ? 0 : 1)
+    else if (e.key === 'ArrowUp') move(at < 0 ? 0 : -1)
+    else if (!cur) return
+    else if (e.key === 'Enter') open(cur)
+    else if (e.key === 'Backspace' || e.key === 'Delete') trash(cur)
+    else if (e.key === 'c' && (e.metaKey || e.ctrlKey)) copy(cur)
+    else return
+    e.preventDefault()
+  }
+
+  const folders: [Folder, string, number][] = [['all', 'All', items.length], ['pasted', 'Pasted', items.length - outs], ['out', 'Saved', outs]]
+  let last = ''
   return (
     <div className="view arts">
       <div className="tbar">
         <b>Artifacts</b><small>{items.length - outs} pasted · {outs} saved · .those-guys</small>
-        <button className="btn" style={{ marginLeft: 'auto' }} title={dir} onClick={() => call('chats:openOutDir', pid)}>Open in {OS.files}</button>
+        <input className="afilter" placeholder="Filter by name or chat" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="btn" title={dir} onClick={() => call('chats:openOutDir', pid)}>Open in {OS.files}</button>
         <button className="btn" title={dir} onClick={() => navigator.clipboard.writeText(dir).then(() => toast('Copied path'))}>Copy path</button>
       </div>
-      {!items.length && <div className="welcome"><p>Images you paste into a chat, and files agents save to .those-guys/out, show up here.</p></div>}
-      <div className="agrid">
-        {items.map((p) => 'out' in p ? (
-          <figure key={`out/${p.name}`}>
-            {/\.html?$/i.test(p.name)
-              ? <div className="afile" title={'Open in browser\nRight-click to open in Code'} onClick={() => call('chats:openOut', pid, p.name)}
-                  onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, [
-                    { label: 'Open in Browser', onClick: () => call('chats:openOut', pid, p.name) },
-                    { label: 'Open in Code', onClick: () => openInCode(pid, `${dir}/${p.name}`) },
-                  ]) }}>{p.name.split('.').pop()}</div>
-              : IMG.test(p.name)
-              ? <img src={`tg-asset://out/${pid}/${encodeURIComponent(p.name)}`} alt={p.name} title="Open" onClick={() => call('chats:openOut', pid, p.name)} />
-              : TEXT.test(p.name)
-                ? <div className="afile" title="Open in Code" onClick={() => openInCode(pid, `${dir}/${p.name}`)}>{p.name.split('.').pop()}</div>
-                : <div className="afile" title="Open" onClick={() => call('chats:openOut', pid, p.name)}>{p.name.split('.').pop()}</div>}
-            <figcaption>
-              <em>{p.name}</em>
-              <small>{new Date(p.ts).toLocaleString()}</small>
-            </figcaption>
-          </figure>
-        ) : (
-          <figure key={p.name}>
-            <img src={`tg-asset://img/${p.name}`} alt={p.sent?.text || 'Pasted image'} title={`Open in ${OS.viewer}`} onClick={() => call('chats:openImage', p.name)} />
-            <figcaption>
-              {p.sent
-                ? <button onClick={() => revealChat(pid, p.sent!.chatId)} title="Open the chat">{p.sent.title}<em>{p.sent.text}</em></button>
-                : <em>Not sent</em>}
-              <small>{new Date(p.ts).toLocaleString()}</small>
-            </figcaption>
-          </figure>
-        ))}
-      </div>
+      {!items.length ? <div className="welcome"><p>Images you paste into a chat, and files agents save to .those-guys/out, show up here.</p></div> : (
+        <div className="abody">
+          <nav className="aside">
+            {folders.map(([f, label, n]) => (
+              <button key={f} aria-current={folder === f} onClick={() => setFolder(f)}>{label}<span>{n}</span></button>
+            ))}
+          </nav>
+          <div className="alist" ref={list} tabIndex={0} onKeyDown={keys}>
+            {!shown.length && <p className="aempty">Nothing matches.</p>}
+            {shown.map((i) => {
+              const g = group(i.ts)
+              const head = g !== last && (last = g)
+              return [
+                head && <h6 key={`h/${g}`}>{g}</h6>,
+                <div key={i.file} data-f={i.file} className="arow" aria-selected={i.file === sel}
+                  onClick={() => setSel(i.file)} onDoubleClick={() => open(i)} onContextMenu={(e) => menu(e, i)}>
+                  <span className="athumb">{IMG.test(i.name) ? <img src={src(i)} alt="" loading="lazy" /> : <Svg d={TEXT.test(i.name) ? 'doc' : 'code'} />}</span>
+                  <span className="aname" title={i.name}>{i.name}</span>
+                  <small>{when(i.ts)}</small>
+                  <small className="asize">{bytes(i.size)}</small>
+                  <span className="aacts">
+                    <button title="Copy" onClick={(e) => { e.stopPropagation(); copy(i) }}><Svg d="copy" /></button>
+                    <button title={`Reveal in ${OS.files}`} onClick={(e) => { e.stopPropagation(); void reveal(i) }}><Svg d="reveal" /></button>
+                    <button className="adel" title="Move to Trash" onClick={(e) => { e.stopPropagation(); trash(i) }}><Svg d="trash" /></button>
+                  </span>
+                </div>,
+              ]
+            })}
+          </div>
+          <aside className="aprev">
+            {!cur ? <p className="aempty">Select a file to preview it.</p> : <>
+              {IMG.test(cur.name)
+                ? <img src={src(cur)} alt={cur.name} onDoubleClick={() => open(cur)} />
+                : <div className="aext">{cur.name.split('.').pop()}</div>}
+              <b>{cur.name}</b>
+              <dl>
+                <dt>Size</dt><dd>{bytes(cur.size)}</dd>
+                <dt>Date</dt><dd>{new Date(cur.ts).toLocaleString()}</dd>
+                {!cur.out && <><dt>Chat</dt><dd>{cur.sent ? <button className="alink" onClick={() => revealChat(pid, cur.sent!.chatId)}>{cur.sent.title}</button> : 'Not sent'}</dd></>}
+                {cur.sent?.text && <><dt>Message</dt><dd className="amsg">{cur.sent.text}</dd></>}
+              </dl>
+              <div className="abtns">
+                <button className="btn" onClick={() => open(cur)}>Open</button>
+                <button className="btn" onClick={() => copy(cur)}>Copy</button>
+                <button className="btn" onClick={() => reveal(cur)}>Reveal</button>
+                <button className="btn adel" onClick={() => trash(cur)}>Delete</button>
+              </div>
+            </>}
+          </aside>
+        </div>
+      )}
     </div>
   )
 }

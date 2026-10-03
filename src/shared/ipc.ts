@@ -98,11 +98,13 @@ export interface Calls {
   /** Open a saved image in the default app (Preview). */
   'chats:openImage': (name: string) => void
   /** Files agents saved in <repo>/.those-guys/out, newest first; served at tg-asset://out/<projectId>/<name>. */
-  'chats:out': (projectId: string) => { name: string; ts: number }[]
+  'chats:out': (projectId: string) => { name: string; ts: number; size: number }[]
   /** Open an out file in its default app. */
   'chats:openOut': (projectId: string, name: string) => void
   /** Shows the project's .those-guys/out folder in Finder, creating it if needed. */
   'chats:openOutDir': (projectId: string) => void
+  /** Act on an Artifacts file: a paste name (<projectId>/<file>) or an out file name. copy puts an image or a text file's contents on the clipboard, else its path. */
+  'chats:artifact': (projectId: string, name: string, op: 'copy' | 'reveal' | 'trash') => void
   'chats:model': (id: string, model: ModelChoice) => void
   'chats:mode': (id: string, mode: PermissionMode) => void
   'chats:work': (id: string, mode: PermissionMode) => void
@@ -291,6 +293,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:out': 's',
   'chats:openOut': 's s',
   'chats:openOutDir': 's',
+  'chats:artifact': 's s s',
   'chats:model': 's o',
   'chats:mode': 's agent|default|acceptEdits|auto|plan|review',
   'chats:work': 's default|acceptEdits|auto',

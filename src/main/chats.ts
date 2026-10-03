@@ -118,10 +118,11 @@ export function pastes(projectId: string): Paste[] {
   return files
     .map((f) => `${projectId}/${f}`)
     .filter((n) => imagePath(n))
-    .map((name) => ({ name, ts: statSync(imagePath(name)!).mtimeMs, sent: sent.get(name) }))
+    .map((name) => ({ name, st: statSync(imagePath(name)!) }))
+    .map(({ name, st }) => ({ name, ts: st.mtimeMs, size: st.size, sent: sent.get(name) }))
     .sort((a, b) => b.ts - a.ts)
 }
-export function outFiles(projectId: string): { name: string; ts: number }[] {
+export function outFiles(projectId: string): { name: string; ts: number; size: number }[] {
   let files: string[] = []
   try {
     files = readdirSync(outDir(projectId))
@@ -130,7 +131,7 @@ export function outFiles(projectId: string): { name: string; ts: number }[] {
     .filter((f) => !f.startsWith('.'))
     .map((f) => ({ f, st: statSync(join(outDir(projectId), f)) }))
     .filter(({ st }) => st.isFile())
-    .map(({ f, st }) => ({ name: f, ts: st.mtimeMs }))
+    .map(({ f, st }) => ({ name: f, ts: st.mtimeMs, size: st.size }))
     .sort((a, b) => b.ts - a.ts)
 }
 /** A file in a project's out folder; plain names only, so nothing outside it resolves. */
@@ -142,6 +143,9 @@ export function outPath(projectId: string, name: string): string | null {
     return null
   }
 }
+/** A file the Artifacts view lists: one of the project's pastes, or an out file. */
+export const artifactPath = (projectId: string, name: string) =>
+  name.includes('/') ? (name.startsWith(`${projectId}/`) ? imagePath(name) : null) : outPath(projectId, name)
 
 const REVIEW = 'Review mode: review the code for this request (bugs, risks, simplifications) and report findings with file:line. Do not edit any files.'
 

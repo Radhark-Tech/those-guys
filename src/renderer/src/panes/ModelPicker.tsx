@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useApp, acct, acctName, acctLogo, acctColor, toast, get } from '../state/store'
 import { closePop, openMenu, confirmDlg } from '../ui'
 import { call } from '../api'
@@ -37,6 +37,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
   })
   const [adding, setAdding] = useState(accounts.length === 0)
   const [prov, setProv] = useState<Provider>('claude')
+  useEffect(() => void refreshAccounts(), []) // Codex rewrites its models_cache.json whenever it likes; show what it offers now
   const [label, setLabel] = useState('')
   const [renaming, setRenaming] = useState<string | null>(null)
   const remove = (id: string) => confirmDlg({

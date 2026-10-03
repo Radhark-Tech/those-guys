@@ -116,6 +116,7 @@ export interface Question {
 export interface Paste {
   name: string
   ts: number
+  size: number
   sent?: { chatId: string; title: string; text: string }
 }
 

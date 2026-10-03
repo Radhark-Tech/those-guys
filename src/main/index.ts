@@ -1,9 +1,10 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, Notification, powerSaveBlocker, nativeTheme, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, ClipboardItem, nativeImage, Notification, powerSaveBlocker, nativeTheme, type MenuItemConstructorOptions } from 'electron'
 import { pathToFileURL } from 'node:url'
 import { join, basename, dirname, normalize } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { FILES, type Project } from '../shared/types'
 import { ARGS, badArgs, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
@@ -315,6 +316,14 @@ function registerIpc() {
     if (p) void shell.openPath(p)
   })
   handle('chats:openOutDir', (_e, projectId) => void shell.openPath(chats.outDirMade(projectId)))
+  handle('chats:artifact', async (_e, projectId, name, op) => {
+    const p = chats.artifactPath(projectId, name)
+    if (!p) return
+    if (op === 'reveal') return shell.showItemInFolder(p)
+    if (op === 'trash') return shell.trashItem(p)
+    if (/\.(png|jpe?g|gif|webp)$/i.test(p)) return clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(nativeImage.createFromPath(p).toPNG())], { type: 'image/png' }) })])
+    return clipboard.writeText(/\.(txt|md|json|csv|ya?ml|html?|css|[jt]sx?|py|sh|sql|log|svg|xml)$/i.test(p) ? await readFile(p, 'utf8') : p)
+  })
   handle('chats:model', (_e, id, model) => chats.setModel(id, ModelChoiceSchema.parse(model)))
   handle('chats:mode', (_e, id, mode) => chats.setMode(id, mode))
   handle('chats:work', (_e, id, mode) => chats.setWork(id, mode))
