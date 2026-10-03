@@ -403,6 +403,7 @@ export const PrefsPatchSchema = z.object({
   soundDecision: z.boolean(),
   sound: z.enum(Object.keys(SOUNDS) as [Sound, ...Sound[]]),
   railIcons: z.enum(['pixel', 'alive']),
+  lang: z.enum(['system', 'en', 'pt-BR']),
   wslAsked: z.boolean(),
   installAsked: z.array(z.enum(['claude', 'codex'])),
 }).partial().strict()

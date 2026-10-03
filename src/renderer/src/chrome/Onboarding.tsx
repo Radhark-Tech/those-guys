@@ -7,6 +7,7 @@ import type { Prefs } from '../../../main/look'
 import type { FoundProject } from '../../../main/history'
 import type { Detected } from '../look'
 import { SOUNDS, type Sound, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../../shared/types'
+import { LANGS, type LangPref } from '../../../shared/i18n'
 import { AgentMark } from '../panes/AgentMark'
 import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts } from '../state/actions'
 import { toast, useApp } from '../state/store'
@@ -27,7 +28,7 @@ export const useRailIcons = () => useProfile((s) => s.prefs?.railIcons) ?? 'pixe
 
 export function setPref(patch: Partial<Prefs>) {
   useProfile.setState((s) => ({ prefs: { ...s.prefs, ...patch } }))
-  window.tg.call('prefs:set', patch)
+  return window.tg.call('prefs:set', patch)
 }
 
 function Toggle({ on, set, label, hint }: { on: boolean; set: (v: boolean) => void; label: string; hint?: string }) {
@@ -71,6 +72,22 @@ function ThemePick() {
           {t === 'system' ? `Match ${OS.name}` : t[0].toUpperCase() + t.slice(1)}
         </button>
       ))}
+    </div>
+  )
+}
+
+/** The UI language: texts are translated as the modules load, so the window reloads in it. */
+function LangPick() {
+  const lang = useProfile((s) => s.prefs?.lang) ?? 'system'
+  return (
+    <div className="tgls">
+      <label className="tgl">
+        <span>Language</span>
+        <select value={lang} onChange={(e) => void setPref({ lang: e.target.value as LangPref }).then(() => location.reload())}>
+          <option value="system">Match {OS.name}</option>
+          {Object.entries(LANGS).map(([k, name]) => <option key={k} value={k}>{name}</option>)}
+        </select>
+      </label>
     </div>
   )
 }
@@ -407,6 +424,7 @@ export function Profile() {
         <section className="card">
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></svg></span>Appearance</h4>
           <ThemePick />
+          <LangPick />
         </section>
         <section className="card">
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></svg></span>App</h4>

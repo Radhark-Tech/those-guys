@@ -1,5 +1,6 @@
 import type { Calls, CallName } from '../../shared/ipc'
 import { keysFor, slashPath } from '../../shared/os'
+import type { Lang } from '../../shared/i18n'
 
 declare global {
   interface Window {
@@ -7,6 +8,7 @@ declare global {
       call: <K extends CallName>(name: K, ...args: Parameters<Calls[K]>) => Promise<Awaited<ReturnType<Calls[K]>>>
       on: (cb: (channel: string, payload: any) => void) => () => void
       platform: string
+      lang: Lang
     }
   }
 }

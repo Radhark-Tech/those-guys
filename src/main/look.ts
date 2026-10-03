@@ -1,4 +1,5 @@
 import type { DarkTheme, LightTheme, Sound } from '../shared/types'
+import type { LangPref } from '../shared/i18n'
 import { readFile, readdir, mkdir, copyFile, writeFile, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join, dirname, resolve, relative, isAbsolute, basename } from 'node:path'
@@ -250,6 +251,7 @@ export interface Prefs {
   soundDecision?: boolean
   sound?: Sound // unset = Ping
   railIcons?: 'pixel' | 'alive' // unset = pixel
+  lang?: LangPref // unset = system
   sync?: { backend: 'git'; url: string } // unset = off; set through sync:set, not prefs:set
   wsl?: { distro: string; home: string } // open folders from this WSL distro, and import its history (main/wsl.ts)
   wslAsked?: boolean // the WSL offer was answered

@@ -28,6 +28,7 @@ import { modelsFor } from './agents/models'
 import { checkForUpdate, whatsNew } from './update'
 import { startLog, log, brief, logFile } from './log'
 import { isWin, samePath, slash, wslOf } from './platform'
+import { getLang, langFor, setLang } from '../shared/i18n'
 
 const COLORS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db']
 let projects: Project[] = []
@@ -349,6 +350,7 @@ function registerIpc() {
     if (p.awake !== undefined) setAwake(p.awake)
     if (p.mcp !== undefined) setAgentControl(p.mcp)
     if (p.theme !== undefined) tintOverlay()
+    if (p.lang !== undefined) applyLang() // the renderer reloads itself
   })
   handle('notify:test', (_e, title) => {
     if (Notification.isSupported()) new Notification({ title, body: 'This is how those guys tells you an agent needs you.' }).show()
@@ -509,9 +511,17 @@ app.on('second-instance', (_e, argv) => {
 })
 if (isWin && app.isPackaged) process.argv.slice(1).forEach(openFile)
 
+/** The UI language from the pref (or the OS's), for main's own texts and the menu. */
+function applyLang() {
+  setLang(langFor(look.getPrefs().lang, app.getPreferredSystemLanguages()[0] ?? app.getLocale()))
+  setMenu()
+}
+// The preload asks before the renderer's modules load (sync: they translate as they're evaluated).
+ipcMain.on('tg-lang', (e) => void (e.returnValue = getLang()))
+
 app.whenReady().then(() => {
   startLog()
-  setMenu()
+  applyLang()
   // ponytail: unpackaged runs only; a packaged build takes resources/icon.icns from its packager config
   if (!app.isPackaged) app.dock?.setIcon(join(import.meta.dirname, '../../resources/icon.png'))
   protocol.handle('tg-asset', (req) => {
