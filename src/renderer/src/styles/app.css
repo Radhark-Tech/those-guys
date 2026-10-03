@@ -495,6 +495,10 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .dlg.news h4 { margin:12px 0 4px; color:var(--text) }
 .dlg.news h4:first-child { margin-top:0 }
 .dlg.news ul { margin:0; padding-left:18px }
+.newproj code { flex:1; min-width:0; display:flex; white-space:nowrap; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:var(--sunk); color:var(--muted) }
+.newproj code span { overflow:hidden; text-overflow:ellipsis }
+.newproj code b { color:var(--text); font-weight:500 }
+.newproj .bad { color:var(--err) }
 .btn { display:inline-flex; align-items:center; gap:7px; padding:5px 12px; border:1px solid var(--line2); border-radius:6px; background:var(--pane); white-space:nowrap }
 .btn:hover { border-color:var(--muted) }
 .btn.go { background:var(--text); color:var(--pane); border-color:var(--text); font-weight:600 }

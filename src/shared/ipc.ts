@@ -15,6 +15,12 @@ export type Provided<T> = { ok: true; value: T } | { ok: false; code: string; me
 export interface Calls {
   'projects:list': () => Project[]
   'projects:open': () => Project | null
+  /** Where a new project's folder goes unless picked: the folder pickers' start. */
+  'projects:startDir': () => string
+  /** Pick a folder to put a new project in, starting at `from`. */
+  'projects:pickDir': (from: string) => string | null
+  /** Make the folder `name` inside `parent` and open it; throws when it exists. */
+  'projects:create': (parent: string, name: string) => Project
   'projects:close': (id: string) => void
   /** Display name only; the folder is untouched. Empty resets to the folder name. */
   'projects:rename': (id: string, name: string) => Project[]
@@ -232,6 +238,9 @@ export type CallName = keyof Calls
 export const ARGS: { [K in CallName]: string } = {
   'projects:list': '',
   'projects:open': '',
+  'projects:startDir': '',
+  'projects:pickDir': 's',
+  'projects:create': 's s',
   'projects:close': 's',
   'projects:rename': 's s',
   'projects:order': 's[]',

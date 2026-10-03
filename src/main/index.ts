@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipbo
 import { pathToFileURL } from 'node:url'
 import { join, basename, dirname, normalize } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { FILES, type Project } from '../shared/types'
@@ -52,6 +52,13 @@ function openPath(path: string): Project {
   save('projects.json', projects)
   void readRemote(p).then((changed) => void (changed && sync.syncNow())) // its chats from other computers
   return p
+}
+
+/** Where folder pickers start: the folder the last project was picked from; WSL users, their WSL home unless that was inside WSL too. */
+function startDir(): string | undefined {
+  const last = load<string | undefined>('last-open-dir.json', undefined)
+  const w = look.getPrefs().wsl
+  return w && !wslOf(last) ? normalize(wsl.unc(w.distro, w.home)) : last
 }
 
 /** Note the project's git remote (it can change); true when it did. */
@@ -184,14 +191,28 @@ function registerIpc() {
   handle('projects:list', () => projects.filter((p) => !p.closed))
   handle('projects:open', async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender)!
-    // Start in the folder the last project was picked from; WSL users, in their WSL home unless that was inside WSL too.
-    const last = load<string | undefined>('last-open-dir.json', undefined)
-    const w = look.getPrefs().wsl
-    const defaultPath = w && !wslOf(last) ? normalize(wsl.unc(w.distro, w.home)) : last
-    const r = await dialog.showOpenDialog(win, { defaultPath, properties: ['openDirectory', 'createDirectory'], message: t('Open a project folder') })
+    const r = await dialog.showOpenDialog(win, { defaultPath: startDir(), properties: ['openDirectory', 'createDirectory'], message: t('Open a project folder') })
     if (r.canceled || !r.filePaths[0]) return null
     save('last-open-dir.json', dirname(r.filePaths[0]))
     return openPath(r.filePaths[0])
+  })
+  handle('projects:startDir', () => slash(startDir() ?? homedir()))
+  handle('projects:pickDir', async (e, from) => {
+    const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender)!, { defaultPath: from, properties: ['openDirectory', 'createDirectory'], message: t('Where should the project live?') })
+    return r.canceled || !r.filePaths[0] ? null : slash(r.filePaths[0])
+  })
+  handle('projects:create', (_e, parent, name) => {
+    name = name.trim()
+    if (!name || name === '.' || name === '..' || /[\\/:*?"<>|]/.test(name)) throw new Error(t('A folder name can’t have / \\ : * ? " < > |'))
+    const path = join(parent, name)
+    try {
+      mkdirSync(path)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(t('{name} already exists', { name: slash(path) }))
+      throw err
+    }
+    save('last-open-dir.json', parent)
+    return openPath(path)
   })
   handle('projects:close', (_e, id) => {
     chats.stopProject(id)

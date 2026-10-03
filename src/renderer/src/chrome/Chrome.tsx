@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useApp, set, curSession, isDraft, acctColor, acctIcon, acctName, modelLabel, shown, toast } from '../state/store'
-import { addProject, closeProject, openProject, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting } from '../state/actions'
+import { addProject, showProject, closeProject, openProject, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting } from '../state/actions'
 import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem } from '../ui'
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Workflow } from '../../../shared/types'
-import { call, kbd, OS } from '../api'
+import { call, errText, kbd, OS } from '../api'
 import { Avatar, setPref, pickPalette, useRailIcons } from './Onboarding'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
 import { DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
@@ -22,6 +22,7 @@ export function ProjectTabs() {
   const [overflow, setOverflow] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const [dragging, setDragging] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
   // Tab lefts captured right before a reorder, so the layout effect can slide each tab from where it was (FLIP).
   const lefts = useRef(new Map<string, number>())
   useLayoutEffect(() => {
@@ -108,10 +109,56 @@ export function ProjectTabs() {
           <small>{projects.length}</small>
         </button>
       )}
-      <button className="padd" title={t('Open a project folder')} aria-label={t('Open a project folder')} onClick={addProject}>
+      <button className="padd" title={t('New project or open a folder')} aria-label={t('New project or open a folder')} onClick={(e) => menuAt(e.currentTarget, [
+        { icon: <Stroke d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5zM12 10.5v5M9.5 13h5" />, label: t('New project…'), onClick: () => setCreating(true) },
+        { icon: <Stroke d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" />, label: t('Open a folder…'), onClick: addProject },
+      ])}>
         <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
       </button>
       <Avatar />
+      {creating && <NewProject onClose={() => setCreating(false)} />}
+    </div>
+  )
+}
+
+const Stroke = ({ d }: { d: string }) => (
+  <svg className="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
+)
+
+/** A new, empty folder opened as a project: just its name and where it goes. */
+function NewProject({ onClose }: { onClose: () => void }) {
+  const [name, setName] = useState('')
+  const [dir, setDir] = useState('')
+  const [err, setErr] = useState('')
+  useEffect(() => void call('projects:startDir').then(setDir), [])
+  const pick = async () => {
+    const d = await call('projects:pickDir', dir)
+    if (d) setDir(d)
+  }
+  const create = async (e: FormEvent) => {
+    e.preventDefault()
+    try {
+      await showProject(await call('projects:create', dir, name))
+      onClose()
+    } catch (x) {
+      setErr(errText(x))
+    }
+  }
+  return (
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <form className="dlg newproj" role="dialog" aria-label={t('New project')} onSubmit={create} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+        <h3>{t('New project')}</h3>
+        <input className="onbin" autoFocus placeholder={t('Name')} aria-label={t('Name')} value={name} onChange={(e) => { setName(e.target.value); setErr('') }} />
+        <div className="onbrow">
+          <code title={dir}><span>{dir}/</span><b>{name.trim()}</b></code>
+          <button type="button" className="btn" onClick={pick}>{t('Change…')}</button>
+        </div>
+        {err && <p className="bad">{err}</p>}
+        <div className="acts">
+          <button type="button" className="btn ghost" onClick={onClose}>{t('Cancel')}</button>
+          <button className="btn go" disabled={!name.trim() || !dir}>{t('Create')}</button>
+        </div>
+      </form>
     </div>
   )
 }
