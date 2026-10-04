@@ -388,6 +388,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .comp:has(.queue) .cph { display:none }
 .comp .thumbs { padding:10px 12px 0 }
 .comp:has(.thumbs) .cph { top:88px }
+.comp:has(.chips) .cph { top:47px } /* an orchestrator's chips sit above its text */
 .tui .u .thumbs { padding:4px 0 }
 .thumbs span { position:relative; display:block }
 .thumbs img { display:block; width:96px; height:64px; object-fit:cover; object-position:top left; border-radius:7px; border:1px solid var(--line2); cursor:pointer }
@@ -481,6 +482,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .menu button:hover { background:var(--raised) }
 .menu button i { width:16px; font-style:normal; text-align:center; color:var(--muted) }
 .menu button i .g { display:block; width:16px; height:16px }
+.menu button i svg.g:not(.mark) { fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
 .menu button kbd { margin-left:auto }
 .menu hr { border:0; border-top:1px solid var(--line); margin:4px 2px }
 .menu .danger { color:var(--err) }
@@ -895,3 +897,90 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mdbody tr:nth-child(2n) td { background:var(--sunk) }
 .mdbody img { max-width:100% }
 .mdbody hr { border:0; height:1px; background:var(--line); margin:1.6em 0 }
+
+/* ---------- teams: the orchestrator's chat with its team beside it ---------- */
+.tsplit { flex:1; display:flex; min-height:0; min-width:0 }
+.tmain { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0 }
+.tcol { width:280px; flex:none; border-left:1px solid var(--line); background:color-mix(in srgb, var(--sunk) 60%, var(--pane)); padding:10px 12px; overflow:auto; display:flex; flex-direction:column; gap:8px }
+.tlead { border:1px solid color-mix(in srgb, var(--plan) 40%, var(--line)); border-radius:8px; padding:8px 10px; background:var(--pane); display:flex; flex-direction:column; gap:3px }
+.tlead .thd, .ttree .tw .thd { display:flex; align-items:center; gap:7px; min-width:0 }
+.tlead .ag, .ttree .ag, .omodel .ag { width:18px; height:18px; font-size:15px }
+.tlead small { color:var(--faint); font-size:11px }
+.tlead .say { font-size:12px; line-height:1.45; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden }
+.ttree { margin-left:12px; display:flex; flex-direction:column }
+.tnode { position:relative; padding:4px 0 4px 16px }
+.tnode::before { content:''; position:absolute; left:0; top:0; bottom:0; border-left:1.5px solid var(--line2) }
+.tnode:last-child::before { bottom:auto; height:24px }
+.tnode::after { content:''; position:absolute; left:0; top:24px; width:14px; border-top:1.5px solid var(--line2) }
+.ttree .tw { width:100%; display:flex; flex-direction:column; gap:2px; text-align:left; border:1px solid var(--line); border-radius:8px; background:var(--pane); padding:8px 10px; transition:border-color .2s }
+.ttree .tw:hover:not(:disabled) { border-color:var(--line2) }
+.ttree .tw:disabled { opacity:1; cursor:default }
+.ttree .tw.needs { border-color:color-mix(in srgb, var(--warn) 70%, var(--line)); background:color-mix(in srgb, var(--warn) 7%, var(--pane)) }
+.ttree .tw .st { margin-left:auto; display:flex; align-items:center; gap:6px; font-size:11px; color:var(--faint); white-space:nowrap }
+.ttree .tw.needs .st { color:var(--warn); font-weight:600 }
+.ttree .tw .mdl { font-size:11px; color:var(--faint) }
+.ttree .tw .last { font:11px/1.5 var(--mono); color:var(--term); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; word-break:break-word }
+.ttree .tw.idle .last, .ttree .tw.stopped .last { color:var(--faint) }
+.tdots { display:none; gap:6px; flex-wrap:wrap; padding:2px 14px 6px }
+.tdots button { display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:var(--muted); padding:2px 8px; border:1px solid var(--line); border-radius:10px }
+.tdots button:disabled { opacity:1; cursor:default }
+@container pane (max-width: 720px) { .tcol { display:none } .tdots { display:flex } }
+.comp .chips { display:flex; gap:6px; flex-wrap:wrap; padding:9px 10px 0 }
+.comp .chips .chip { display:inline-flex; align-items:center; gap:6px; height:24px; padding:0 10px 0 8px; border-radius:12px; border:1px solid var(--line2); color:var(--muted); font-size:12px; background:var(--pane) }
+.comp .chips .chip .g { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+.comp .chips .chip:hover { color:var(--text); border-color:var(--faint) }
+.comp .chips .chip.stop:hover { color:var(--err); border-color:var(--err) }
+.comp .chips .chip.go { color:var(--ok); border-color:color-mix(in srgb, var(--ok) 50%, var(--line2)) }
+.ro { display:flex; align-items:center; gap:8px; margin:10px; padding:8px 8px 8px 12px; border:1px dashed var(--line2); border-radius:10px; color:var(--faint); font-size:12px; flex:none }
+.ro .g { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.75; flex:none }
+.ro span { flex:1 }
+.tcard { font-family:var(--sans); font-size:12.5px; white-space:normal; border:1px solid var(--line2); border-radius:8px; background:var(--sunk); overflow:hidden; margin-top:4px }
+.tcard .th { display:flex; align-items:center; gap:8px; padding:7px 10px; border-bottom:1px solid var(--line); color:var(--text) }
+.tcard .th .g { width:14px; height:14px; fill:none; stroke:var(--muted); stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+.tcard .th small { color:var(--faint) }
+.tcard .th button { margin-left:auto; color:var(--tunnel); font-size:12px }
+.tcard .tr { display:grid; grid-template-columns:12px 96px 1fr auto; gap:8px; align-items:center; padding:5px 10px; color:var(--muted) }
+.tcard .tr b { color:var(--text); font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.tcard .tr span { font:11px var(--mono); color:var(--term); overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.tcard .tr small { color:var(--faint); font-size:11px }
+.tcard .tr.needs span, .tcard .tr.needs small { color:var(--warn) }
+.menu .tm em { display:block; font-style:normal; font-size:11.5px; color:var(--faint) }
+
+/* ---------- teams in the Workflows view ---------- */
+.wtabs { margin:0 10px 6px; align-self:stretch; display:flex }
+.wtabs button { flex:1 }
+.sess .tbadge { --c:var(--tunnel); display:grid; place-items:center; width:20px; height:20px; border-radius:5px; color:var(--c); background:color-mix(in srgb, var(--c) 14%, transparent); flex:none }
+.sess .tbadge .g { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+.wbody.wteam { grid-template-columns:minmax(0, 900px) }
+.wbt { display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600; color:var(--text) }
+.wbt .g { width:14px; height:14px; fill:none; stroke:var(--brand); stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+.org { display:flex; flex-direction:column; align-items:safe center; padding:12px 8px 8px; border:1px solid var(--line); border-radius:9px; background:var(--pane); overflow-x:auto }
+.org .oc { position:relative; width:180px; flex:none; border:1px solid var(--line2); border-radius:8px; background:var(--sunk); padding:8px 9px; display:flex; flex-direction:column; gap:5px; text-align:left }
+.org .oc.lead { width:240px; border-color:color-mix(in srgb, var(--plan) 50%, var(--line2)) }
+.org .k { font-size:10.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint) }
+.org .lnote { font-size:11px; color:var(--faint); line-height:1.4 }
+.org .rolein { border:0; background:none; font-weight:650; font-size:13px; padding:1px 2px; margin:-1px -2px; border-radius:4px; outline:none; width:calc(100% - 22px); color:var(--text) }
+.org .rolein:hover, .org .rolein:focus { background:var(--raised) }
+.org .x { position:absolute; top:7px; right:6px; color:var(--faint); width:18px; height:18px; display:grid; place-items:center; border-radius:4px }
+.org .x:hover { color:var(--err); background:var(--raised) }
+.org .g { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+.omodel { display:flex; align-items:center; gap:6px; padding:3px 7px; border:1px solid var(--line); border-radius:6px; background:var(--pane); font-size:12px; text-align:left; white-space:nowrap; overflow:hidden }
+.omodel:hover { border-color:var(--line2) }
+.omodel .ml { overflow:hidden; text-overflow:ellipsis }
+.omodel .ico { margin-left:auto }
+.org .pchip { align-self:flex-start; font-size:11px; padding:1px 8px; border-radius:10px; border:1px solid var(--line2); color:var(--muted); text-align:left }
+.org .pchip:hover { color:var(--text) }
+.org .pchip.on { color:var(--tunnel); border-color:color-mix(in srgb, var(--tunnel) 50%, var(--line2)) }
+.org .brief { border:1px solid transparent; border-radius:5px; background:none; resize:none; font-size:11.5px; line-height:1.4; color:var(--muted); padding:2px 3px; margin:0 -3px; outline:none; height:34px }
+.org .brief:hover, .org .brief:focus { border-color:var(--line) }
+.org .oc.add { width:110px; border-style:dashed; align-items:center; justify-content:center; color:var(--faint); gap:6px; min-height:132px }
+.org .oc.add .g { width:16px; height:16px }
+.org .oc.add:hover { color:var(--text); border-color:var(--faint) }
+.org .stem { height:18px; border-left:1.5px solid var(--line2) }
+.org .kids { display:flex; gap:12px }
+.org .kid { position:relative; padding-top:18px }
+.org .kid::before { content:''; position:absolute; top:0; left:50%; height:18px; border-left:1.5px solid var(--line2) }
+.org .kid::after { content:''; position:absolute; top:0; left:-6px; right:-6px; border-top:1.5px solid var(--line2) }
+.org .kid:first-child::after { left:50% }
+.org .kid:last-child::after { right:50% }
+.org .kid:only-child::after { display:none }

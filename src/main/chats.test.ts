@@ -9,7 +9,7 @@ const runClaude = vi.hoisted(() => vi.fn(async (o: any) => o.emit({ t: 'turn_end
 const claudeOnce = vi.hoisted(() => vi.fn(async () => ''))
 vi.mock('./agents/claude', () => ({ runClaude, claudeOnce }))
 vi.mock('./agents/codex', () => ({ runCodex: vi.fn() }))
-import { answerPermission, attach, createChat, getChat, interrupt, runsOf, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
+import { answerPermission, attach, createChat, endChats, getChat, interrupt, pauseTeam, runsOf, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
 
 describe('chat setup failure', () => {
   it('reports the error, never stays busy, and accepts a retry', async () => {
@@ -192,5 +192,35 @@ describe('app commands', () => {
     await sendMessage(chat.id, '/export')
     const out = join(dir, '.those-guys', 'out')
     expect(readFileSync(join(out, readdirSync(out)[0]), 'utf8')).toContain('## User\n\nhi')
+  })
+})
+
+describe('teams', () => {
+  const team = { id: 't', name: 'T', instructions: '', workers: [], chats: {} as Record<string, string> }
+  it('resume waits for the pause to finish stopping, then the orchestrator carries on', async () => {
+    attach({ isDestroyed: () => false, send: vi.fn() } as any)
+    setProjectResolver(() => '/p')
+    const lead = createChat('p', { accountId: 'a1', model: 'm', effort: 'high' }, 'auto', { title: 'T', team })
+    let stopped!: () => void
+    runClaude.mockImplementationOnce((o: any) => new Promise((r) => o.signal.addEventListener('abort', () => (stopped = r as any))))
+    void sendMessage(lead.id, 'go')
+    await vi.waitFor(() => expect(workingCount()).toBe(1))
+    pauseTeam(lead.id, true)
+    const resumed = pauseTeam(lead.id, false) // before the interrupt has landed
+    runClaude.mockClear()
+    stopped()
+    await resumed
+    await vi.waitFor(() => expect(runClaude).toHaveBeenCalledTimes(1))
+    expect(getChat(lead.id).meta.team?.paused).toBe(false)
+  })
+
+  it("closing a worker's pane leaves it working; ending its orchestrator stops it", () => {
+    const lead = createChat('p', { accountId: 'a1', model: 'm', effort: 'high' }, 'auto', { title: 'T', team })
+    const w = createChat('p', { accountId: 'a1', model: 'm', effort: 'high' }, 'auto', { title: 'w', lead: { chatId: lead.id, role: 'implementer' } })
+    getChat(lead.id).meta.team!.chats = { implementer: w.id }
+    endChats([w.id])
+    expect(getChat(w.id).meta.done).toBeUndefined()
+    endChats([w.id, lead.id])
+    expect(getChat(w.id).meta.done).toBe(true)
   })
 })

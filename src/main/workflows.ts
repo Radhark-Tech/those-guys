@@ -24,7 +24,8 @@ const workspaceOf = (id: string) => join(home(), 'workspaces', id)
 
 const unquote = (v: string) => v.trim().replace(/^(["'])(.*)\1$/, '$2')
 
-export function parseRecipe(id: string, text: string): Workflow {
+/** The header's keys (a list for `key:` followed by `- item` lines) and the body below it. Teams use the same format. */
+export function parseHeader(text: string): { f: Record<string, string | string[]>; body: string } {
   const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text.replace(/\r\n/g, '\n'))
   if (!m) throw new Error(t('The recipe needs a header between two --- lines'))
   const f: Record<string, string | string[]> = {}
@@ -42,11 +43,16 @@ export function parseRecipe(id: string, text: string): Workflow {
     list = kv[2].trim() ? null : []
     f[kv[1]] = list ?? (kv[2].trim() === '[]' ? [] : unquote(kv[2]))
   }
+  return { f, body: m[2] }
+}
+
+export function parseRecipe(id: string, text: string): Workflow {
+  const { f, body } = parseHeader(text)
   const str = (k: string) => (typeof f[k] === 'string' ? (f[k] as string) : '')
   const w = WorkflowSchema.parse({
     id,
     name: str('name') || id,
-    prompt: m[2],
+    prompt: body,
     schedule: str('schedule') || null,
     on: (str('on') || null) as MeetingEvent | null,
     model: { accountId: str('agent'), model: str('model') || 'default', effort: str('effort') || 'high' },

@@ -90,7 +90,7 @@ export type AgentEvent =
   | { t: 'text'; text: string }
   | { t: 'tool_start'; id: string; name: string; summary: string; input?: unknown }
   | { t: 'tool_result'; id: string; ok: boolean; summary: string }
-  | { t: 'permission'; reqId: string; tool: string; summary: string }
+  | { t: 'permission'; reqId: string; tool: string; summary: string; role?: string } // role: a team worker's, asked in its orchestrator's chat
   | { t: 'permission_done'; reqId: string; decision: PermissionDecision }
   | { t: 'question'; reqId: string; questions: Question[] }
   | { t: 'question_done'; reqId: string; answers: Record<string, string> | null } // null = dismissed
@@ -103,7 +103,7 @@ export type AgentEvent =
 export type PermissionDecision = 'allow' | 'always' | 'deny'
 
 /** The answer to Claude's ExitPlanMode: implement in one of the Work modes (optionally on another model/account), or keep planning with feedback. */
-export type PlanReply = { implement: true; model?: ModelChoice } | { feedback: string }
+export type PlanReply = { implement: true; model?: ModelChoice; team?: string } | { feedback: string }
 
 /** Claude's AskUserQuestion; answers go back keyed by question text, multi-select joined with ", ". */
 export interface Question {
@@ -146,6 +146,10 @@ export interface ChatMeta {
   meetingId?: string
   /** Folders outside cwd the agent may use (/add-dir). */
   dirs?: string[]
+  /** An orchestrator: its team as it was when started, each role's chat, the chat whose plan it took (`from`), paused by Stop now. */
+  team?: { id: string; name: string; instructions: string; workers: Worker[]; chats: Record<string, string>; from?: string; paused?: boolean }
+  /** A team worker: the orchestrator chat it works for, and its role there. Only the orchestrator talks to it. */
+  lead?: { chatId: string; role: string }
 }
 
 /** A recorded meeting: ~/those-guys/meetings/<id>/ holds meeting.json, transcript.md and (once summarized) summary.md. */
@@ -205,6 +209,40 @@ export interface WorkflowRun {
   projectId: string
   at: number
   status: 'running' | 'needs' | 'ok' | 'error' | 'stopped'
+}
+
+/** A worker on a team: works in its orchestrator's permission mode ('lead') or read only ('review'). */
+export interface Worker {
+  role: string
+  model: ModelChoice
+  mode: 'lead' | 'review'
+  brief: string
+  /** The orchestrator may run as many copies as it sees fit ("implementer 2", "implementer 3"…), each its own chat. */
+  many?: boolean
+}
+
+/**
+ * A team is ~/those-guys/teams/<id>.md: an orchestrator (model, permission mode, instructions) and the workers it
+ * hands work to. Teams are global: any project orchestrates with them. They are not workflows.
+ */
+export interface Team {
+  id: string // the file name without .md
+  name: string
+  model: ModelChoice // the orchestrator's
+  mode: PermissionMode // the orchestrator's, which its workers follow
+  workers: Worker[]
+  instructions: string
+  error?: string // derived: the file couldn't be read
+}
+
+/** What the builder agent hands back for a sentence like "Codex leads, Opus builds, a GPT reviewer reads each diff". */
+export interface TeamDraft {
+  name: string
+  model: ModelChoice
+  mode: PermissionMode
+  workers: Worker[]
+  instructions: string
+  note?: string
 }
 
 /** What the builder agent hands back for a sentence like "every Friday at 5pm, draft release notes". */

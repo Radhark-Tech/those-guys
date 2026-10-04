@@ -1,12 +1,12 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { useApp, get, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, modelLabel, rememberModel, shown } from '../state/store'
-import { addPane, enqueue, openInCode, send, setChatModel, steer, unqueue } from '../state/actions'
+import { useApp, get, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
+import { addPane, enqueue, loadChat, openInCode, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue } from '../state/actions'
 import { call, isWin, slash, kbd, OS } from '../api'
-import { popAt, menuAt, openMenu } from '../ui'
+import { popAt, menuAt, openMenu, type MenuItem } from '../ui'
 import { ModelPicker } from './ModelPicker'
 import { AgentPet } from './AgentMark'
 import { EDITS, toolDigest } from './digest'
-import type { LogEntry, ModelChoice, PlanReply, Question, SlashCommand } from '../../../shared/types'
+import type { LogEntry, ModelChoice, PlanReply, Question, SlashCommand, Team } from '../../../shared/types'
 import type { PastPrompt } from '../../../main/history'
 import { envCmd, shq } from '../../../shared/os'
 import { t } from '../../../shared/i18n'
@@ -191,10 +191,11 @@ const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model 
         break
       }
       case 'permission':
-        // an allowed call already shows as its tool line; only a refusal needs its own line
-        if (answered.get(e.reqId) === 'deny') out.push(<div key={k} className="res">  ⎿  <span className="er">{t('Denied')}</span> {e.tool}({e.summary})</div>)
+        // an allowed call already shows as its tool line; only a refusal needs its own line (and a worker's answer, asked here)
+        if (answered.get(e.reqId) === 'deny') out.push(<div key={k} className="res">  ⎿  <span className="er">{t('Denied')}</span> {e.role && <b>{e.role} · </b>}{e.tool}({e.summary})</div>)
         else if (!answered.has(e.reqId))
-          out.push(<Permission key={k} reqId={e.reqId} tool={e.tool} summary={e.summary} />)
+          out.push(<Permission key={k} reqId={e.reqId} tool={e.tool} summary={e.summary} role={e.role} />)
+        else if (e.role) out.push(<div key={k} className="res">  ⎿  {t('Allowed')} <b>{e.role}</b> · {e.tool}({e.summary})</div>)
         break
       case 'question': {
         if (!replies.has(e.reqId)) { out.push(<Questions key={k} reqId={e.reqId} questions={e.questions} />); break }
@@ -214,8 +215,9 @@ const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model 
           <div key={k} className="plan">
             <div className="pt">{t('◈ Plan')}</div>
             <div className="pb">{md(e.plan)}</div>
-            {r ? <div className="res">⎿  {'feedback' in r ? <>{t('Kept planning')}{r.feedback && <>: <b>{r.feedback}</b></>}</> : <>{t('Approved')}{r.model && <> · {t('implemented by')} <b>{modelLabel(r.model)}</b> · {acctName(r.model.accountId)}</>}</>}</div>
-               : <PlanChoice reqId={e.reqId} chatId={chatId} />}
+            {r ? <div className="res">⎿  {'feedback' in r ? <>{t('Kept planning')}{r.feedback && <>: <b>{r.feedback}</b></>}</> : <>{t('Approved')}{r.model && <> · {t('implemented by')} <b>{modelLabel(r.model)}</b> · {acctName(r.model.accountId)}</>}{r.team && <> · {t('orchestrated by a team')}</>}</>}</div>
+               : <PlanChoice reqId={e.reqId} chatId={chatId} pid={pid} plan={e.plan} />}
+            {r && 'implement' in r && r.team && <TeamCard pid={pid} from={chatId} />}
           </div>
         )
         break
@@ -365,7 +367,7 @@ function Questions({ reqId, questions }: { reqId: string; questions: Question[] 
 }
 
 /** Implement (in the chat's Build mode) or keep planning with feedback. */
-function PlanChoice({ reqId, chatId }: { reqId: string; chatId: string }) {
+function PlanChoice({ reqId, chatId, pid, plan }: { reqId: string; chatId: string; pid: string; plan: string }) {
   const [feedback, setFeedback] = useState('')
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -373,6 +375,7 @@ function PlanChoice({ reqId, chatId }: { reqId: string; chatId: string }) {
   }, [])
   const reply = (r: PlanReply) => call('chats:plan', reqId, r)
   const cur = useApp((s) => s.chats[chatId]?.meta.model)
+  const inProject = useApp((s) => !!s.ws[pid]) // a meeting chat or a global run has no panes to open a team in
   // every model but this one, grouped by account; the effort carries over where the model has it
   const handOff = (el: Element) => menuAt(el, get().accounts.flatMap(({ account: a, models }) => [
     { heading: acctName(a.id) },
@@ -382,19 +385,29 @@ function PlanChoice({ reqId, chatId }: { reqId: string; chatId: string }) {
       onClick: () => reply({ implement: true, model: { accountId: a.id, model: m.id, effort: cur && m.efforts.includes(cur.effort) ? cur.effort : m.efforts.includes('high') ? 'high' : m.efforts.at(-1) ?? 'medium' } }),
     })),
   ]))
+  // the planner stops; the team's orchestrator opens next to it with the plan
+  const toTeam = (el: Element) => menuAt(el, teamMenu(pid, {
+    onPick: (team) => {
+      reply({ implement: true, team })
+      const sid = Object.values(get().ws[pid]?.panes ?? {}).find((p) => p.chatId === chatId)?.sid
+      void orchestrate(pid, team, { brief: `Implement this approved plan with your team:\n\n${plan}`, from: chatId, nextTo: sid })
+    },
+  }))
   return (
     <div className="box ask" ref={box} onKeyDown={(e) => {
       arrows(e)
       if ((e.target as HTMLElement).tagName !== 'BUTTON') return
       if (e.key === '1') reply({ implement: true })
       if (e.key === '2') handOff(e.target as Element)
-      if (e.key === '3') box.current?.querySelector<HTMLElement>('.other')?.focus()
+      if (e.key === '3' && inProject) toTeam(e.target as Element)
+      if (e.key === '4') box.current?.querySelector<HTMLElement>('.other')?.focus()
     }}>
       <div className="q">{t('Ready to implement?')}</div>
       <button className="opt" onClick={() => reply({ implement: true })}>{t('1. Yes, implement')}</button>
       <button className="opt" onClick={(e) => handOff(e.currentTarget)}>{t('2. Yes, implement with…')} <span style={{ color: 'var(--faint)' }}>{t('(pick a model on any account)')}</span></button>
+      <button className="opt" disabled={!inProject} onClick={(e) => toTeam(e.currentTarget)}>{t('3. Yes, orchestrate with…')} <span style={{ color: 'var(--faint)' }}>{inProject ? t('(pick a team)') : t('(from a chat in a project)')}</span></button>
       <label className="orow">
-        <input className="opt other" placeholder={t('3. No, keep planning. Tell Claude what to change…')} value={feedback} aria-label={t('What to change in the plan')}
+        <input className="opt other" placeholder={t('4. No, keep planning. Tell Claude what to change…')} value={feedback} aria-label={t('What to change in the plan')}
           onChange={(e) => setFeedback(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && reply({ feedback: feedback.trim() })} />
       </label>
       <div className="hint">{t('↑↓ to move')} · {t('enter to choose')}</div>
@@ -402,7 +415,7 @@ function PlanChoice({ reqId, chatId }: { reqId: string; chatId: string }) {
   )
 }
 
-function Permission({ reqId, tool, summary }: { reqId: string; tool: string; summary: string }) {
+function Permission({ reqId, tool, summary, role }: { reqId: string; tool: string; summary: string; role?: string }) {
   const first = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     first.current?.focus()
@@ -410,9 +423,9 @@ function Permission({ reqId, tool, summary }: { reqId: string; tool: string; sum
   const answer = (d: 'allow' | 'always' | 'deny') => call('chats:permission', reqId, d)
   return (
     <div className="box" onKeyDown={(e) => { arrows(e); if (e.key === '1') answer('allow'); if (e.key === '2') answer('always'); if (e.key === '3' || e.key === 'Escape') answer('deny') }}>
-      <div className="q">{tool}  <code>{summary}</code>{'\n'}{t('Do you want to proceed?')}</div>
-      <button className="opt" ref={first} onClick={() => answer('allow')}>{t('1. Yes')}</button>
-      <button className="opt" onClick={() => answer('always')}>{t('2. Yes, and don’t ask again for {tool} in this chat', { tool })}</button>
+      <div className="q">{role && <><b>{t('The {role} wants to run', { role })}</b>{'\n'}</>}{tool}  <code>{summary}</code>{'\n'}{role ? t("Your team's permission mode doesn't cover it. Allow it?") : t('Do you want to proceed?')}</div>
+      <button className="opt" ref={first} onClick={() => answer('allow')}>{role ? t('1. Yes, once') : t('1. Yes')}</button>
+      <button className="opt" onClick={() => answer('always')}>{role ? t('2. Yes, and don’t ask again for {tool} from the {role}', { tool, role }) : t('2. Yes, and don’t ask again for {tool} in this chat', { tool })}</button>
       <button className="opt" onClick={() => answer('deny')}>{t('3. No, tell it what to do instead  (esc)')}</button>
     </div>
   )
@@ -428,6 +441,130 @@ export function Thumbs({ names, onRemove }: { names: string[]; onRemove?: (name:
           {onRemove && <button onClick={() => onRemove(n)} aria-label={t('Remove image')}>×</button>}
         </span>
       ))}
+    </div>
+  )
+}
+
+/* ---------- teams: an orchestrator chat shows its workers beside it; a worker's chat is read only ---------- */
+
+const G = ({ children }: { children: ReactNode }) => <svg className="g" viewBox="0 0 24 24" aria-hidden>{children}</svg>
+export const CHAT_ICON = <G><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /></G>
+export const SHELL_ICON = <G><path d="M5 7l5 5-5 5M12 17h7" /></G>
+export const TEAM_ICON = <G><rect x="9" y="3" width="6" height="5" rx="1.2" /><rect x="3" y="16" width="6" height="5" rx="1.2" /><rect x="15" y="16" width="6" height="5" rx="1.2" /><path d="M12 8v4M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2" /></G>
+const PLUS_ICON = <G><path d="M12 5v14M5 12h14" /></G>
+const EDIT_ICON = <G><path d="M4 20h4L19 9l-4-4L4 16z" /></G>
+
+export const teamLine = (x: Team) => [t('{model} leads', { model: modelLabel(x.model) }), ...x.workers.map((w) => modelLabel(w.model))].join(' · ')
+
+/** The teams to pick from (Orchestrate…, or a plan's "orchestrate with…"); none yet: make one in Workflows → Teams. */
+export function teamMenu(pid: string, o: { nextTo?: number; onPick?: (teamId: string) => void } = {}): MenuItem[] {
+  const teams = get().teams.filter((x) => !x.error)
+  return [
+    { heading: t('Teams') },
+    ...teams.map((x) => ({
+      icon: TEAM_ICON,
+      label: <span className="tm">{x.name}<em>{teamLine(x)}</em></span>,
+      onClick: () => (o.onPick ? o.onPick(x.id) : void orchestrate(pid, x.id, { nextTo: o.nextTo })),
+    })),
+    ...(teams.length ? [{ sep: true }] : []),
+    { icon: PLUS_ICON, label: t('New team…'), onClick: () => openTeam('new') },
+    ...(teams.length ? [{ icon: EDIT_ICON, label: t('Edit teams'), onClick: () => openTeam(null) }] : []),
+  ]
+}
+
+type WStatus = 'idle' | 'working' | 'needs' | 'done' | 'failed' | 'stopped'
+const W_LABEL: Record<WStatus, string> = { idle: t('idle'), working: t('working'), needs: t('needs your OK'), done: t('done'), failed: t('failed'), stopped: t('stopped') }
+
+/** A worker's status, as crew.ts tells its orchestrator: a prompt of its waiting here in the orchestrator's chat is "needs". */
+function workerStatus(lead: ChatState, role: string, w?: ChatState): WStatus {
+  if (!w) return 'idle'
+  if (w.busy) {
+    const done = new Set(lead.entries.flatMap((e) => (e.t === 'permission_done' ? [e.reqId] : [])))
+    return lead.entries.some((e) => e.t === 'permission' && e.role === role && !done.has(e.reqId)) ? 'needs' : 'working'
+  }
+  const end = w.entries.findLast((e) => e.t === 'turn_end' || e.t === 'error' || (e.t === 'notice' && e.text === 'Interrupted.'))
+  return !end ? 'idle' : end.t === 'turn_end' ? 'done' : end.t === 'error' ? 'failed' : 'stopped'
+}
+/** A worker's chats in its team: the role itself, then the copies started so far ("implementer 2"…), in order. */
+function keysOf(team: NonNullable<ChatState['meta']['team']>, w: Team['workers'][number]) {
+  const n = (k: string) => Number(k.slice(w.role.length + 1))
+  const copies = w.many ? Object.keys(team.chats).filter((k) => k.startsWith(`${w.role} `) && Number.isInteger(n(k)) && n(k) > 1) : []
+  return [w.role, ...copies.sort((a, b) => n(a) - n(b))]
+}
+
+/** What a chat said or did last, one line. */
+const lastLine = (c?: ChatState) => {
+  const e = c?.entries.findLast((x) => x.t === 'text' || x.t === 'tool_start')
+  return !e ? '' : e.t === 'text' ? e.text.trim().split('\n')[0] : e.t === 'tool_start' ? `${e.name} ${e.summary}`.trim() : ''
+}
+function Led({ st, accountId }: { st: WStatus; accountId: string }) {
+  if (st === 'idle' || st === 'stopped') return <span className="led off" />
+  const c = st === 'needs' ? '--warn' : st === 'working' ? acctColor(accountId) : st === 'failed' ? '--err' : '--ok'
+  return <span className={`led on${st === 'working' ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${c})` }} />
+}
+
+/** The team, as a tree beside the orchestrator's chat (or a row of dots on a narrow pane): click a worker to read its chat. */
+function TeamColumn({ pid, chatId, dots }: { pid: string; chatId: string; dots?: boolean }) {
+  const chats = useApp((s) => s.chats)
+  const lead = chats[chatId]
+  const team = lead?.meta.team
+  const ids = Object.values(team?.chats ?? {}).join(' ')
+  useEffect(() => {
+    for (const id of ids.split(' ').filter(Boolean)) void loadChat(id)
+  }, [ids])
+  if (!lead || !team) return null
+  const sid = Object.values(get().ws[pid]?.panes ?? {}).find((p) => p.chatId === chatId)?.sid
+  const rows = team.workers.flatMap((w) => keysOf(team, w).map((key) => {
+    const wc = chats[team.chats[key] ?? '']
+    return { w, key, wc, st: workerStatus(lead, key, wc) }
+  }))
+  const open = (wc?: ChatState) => wc && void showWorker(pid, wc.meta.id, sid)
+  if (dots)
+    return (
+      <div className="tdots">
+        {rows.map(({ w, key, wc, st }) => (
+          <button key={key} disabled={!wc} onClick={() => open(wc)} title={`${key} · ${W_LABEL[st]}`}><Led st={st} accountId={w.model.accountId} />{key}</button>
+        ))}
+      </div>
+    )
+  const leadSt: WStatus = team.paused ? 'stopped' : lead.busy ? 'working' : 'done'
+  return (
+    <aside className="tcol" aria-label={t('Team')}>
+      <div className="tlead">
+        <div className="thd"><span className="ag">{acctIcon(lead.meta.model.accountId)}</span><b>{modelLabel(lead.meta.model)}</b><small>{t('orchestrator')}</small><span className="grow" /><Led st={leadSt} accountId={lead.meta.model.accountId} /></div>
+        <div className="say">{team.paused ? t('Paused. Resume picks it up.') : lastLine(lead) || t('Waiting for a task.')}</div>
+      </div>
+      <div className="ttree">
+        {rows.map(({ w, key, wc, st }) => (
+          <div className="tnode" key={key}>
+            <button className={`tw ${st}`} style={{ ['--ac' as any]: `var(${acctColor(w.model.accountId)})` }} disabled={!wc} onClick={() => open(wc)} title={wc ? t('Read its chat') : t('Not given work yet')}>
+              <span className="thd"><span className="ag">{acctIcon(w.model.accountId)}</span><b>{key}</b><span className="st"><Led st={st} accountId={w.model.accountId} />{W_LABEL[st]}</span></span>
+              <span className="mdl">{modelLabel(w.model)} · {w.mode === 'review' ? t('read only') : t('your mode')}{w.many && key === w.role ? ` · ${t('copies as needed')}` : ''}</span>
+              <span className="last">{st === 'needs' ? t('Waiting for your OK in this chat') : lastLine(wc) || t('Not started yet')}</span>
+            </button>
+          </div>
+        ))}
+      </div>
+    </aside>
+  )
+}
+
+/** Under the approved plan: how the team it went to is doing, without leaving this chat. */
+function TeamCard({ pid, from }: { pid: string; from: string }) {
+  const chats = useApp((s) => s.chats)
+  const lead = Object.values(chats).find((c) => c.meta.team?.from === from)
+  const team = lead?.meta.team
+  if (!lead || !team) return null
+  return (
+    <div className="tcard">
+      <div className="th">{TEAM_ICON}<b>{team.name}</b><small>{team.paused ? t('paused') : lead.busy ? t('working') : t('waiting')}</small>
+        <button onClick={() => revealChat(pid, lead.meta.id)}>{t('Open orchestrator')}</button></div>
+      <div className="tr"><Led st={team.paused ? 'stopped' : lead.busy ? 'working' : 'done'} accountId={lead.meta.model.accountId} /><b>{modelLabel(lead.meta.model)}</b><span>{lastLine(lead)}</span></div>
+      {team.workers.flatMap((w) => keysOf(team, w).map((key) => {
+        const wc = chats[team.chats[key] ?? '']
+        const st = workerStatus(lead, key, wc)
+        return <div key={key} className={`tr ${st}`}><Led st={st} accountId={w.model.accountId} /><b>{key}</b><span>{st === 'needs' ? t('needs your OK in the orchestrator’s chat') : lastLine(wc) || t('not started')}</span><small>{W_LABEL[st]}</small></div>
+      }))}
     </div>
   )
 }
@@ -535,7 +672,19 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
     ta.current?.focus()
   }
 
-  return (
+  if (meta.lead)
+    return (
+      <>
+        <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} />
+        <div className="ro">
+          <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
+          <span>{t('Read only: the {role} takes work from its orchestrator. Talk to the orchestrator.', { role: meta.lead.role })}</span>
+          <button className="btn ghost" onClick={() => revealChat(pid, meta.lead!.chatId)}>{t('Go to orchestrator')}</button>
+        </div>
+      </>
+    )
+  const team = meta.team
+  const body = (
     <>
       <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} />
       <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})` }}>
@@ -572,13 +721,22 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
             {chat.queue.map((m, i) => <li key={i}><span>{m.text}</span>{m.imgs.length > 0 && <small>+{m.imgs.length} img</small>}<button title={t('Remove from queue')} onClick={() => unqueue(chatId, i)}>×</button></li>)}
           </ol>
         ) : null}
+        {team && (
+          <div className="chips">
+            <button className="chip" onClick={() => submit('Status? Where does each worker stand, and what are you doing now?')}><G><path d="M3 12h4l2-6 4 12 2-6h6" /></G>{t('Status?')}</button>
+            <button className="chip" onClick={() => submit('How is it going? Anything in the plan or the approach you would change?')}><G><path d="M4 5h16v11H9l-5 4z" /></G>{t('Ask for feedback')}</button>
+            {team.paused
+              ? <button className="chip go" onClick={() => call('chats:pause', chatId, false)}><G><path d="M7 5l12 7-12 7z" /></G>{t('Resume')}</button>
+              : <button className="chip stop" onClick={() => call('chats:pause', chatId, true)}><G><path d="M9 5v14M15 5v14" /></G>{t('Stop now, pick this up later')}</button>}
+          </div>
+        )}
         {imgs.length > 0 && <Thumbs names={imgs} onRemove={(n) => setImgs((x) => x.filter((y) => y !== n))} />}
         {stage === 'plan' && <div className="stars" aria-hidden />}
         {!text && (
           // a placeholder can't carry a gradient, so an overlay stands in for it
-          <div className="cph" aria-hidden>{PROMPT[stage]}</div>
+          <div className="cph" aria-hidden>{team ? t('Give the team a task, or ask how it’s going') : PROMPT[stage]}</div>
         )}
-        <textarea ref={ta} rows={1} value={text} aria-label={PROMPT[stage]}
+        <textarea ref={ta} rows={1} value={text} aria-label={team ? t('Give the team a task, or ask how it’s going') : PROMPT[stage]}
           onChange={(e) => {
             const v = e.target.value
             if (v.length >= text.length) peak.current = v
@@ -627,5 +785,12 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
         </div>
       </div>
     </>
+  )
+  if (!team) return body
+  return (
+    <div className="tsplit">
+      <div className="tmain"><TeamColumn pid={pid} chatId={chatId} dots />{body}</div>
+      <TeamColumn pid={pid} chatId={chatId} />
+    </div>
   )
 }

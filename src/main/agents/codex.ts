@@ -3,15 +3,15 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { RunOptions } from './claude'
-import { codexHome, contextWindowOf } from './models'
-import type { PermissionMode } from '../../shared/types'
+import { codexHome, codexModels, contextWindowOf } from './models'
+import type { Account, ModelInfo, PermissionMode } from '../../shared/types'
 import { inHost, isWin, killTree, pathFor, wslEnv } from '../platform'
+import { lookupMiss, shell } from './shell'
 import { t } from '../../shared/i18n'
 
 // Warnings Codex prints on every run that say nothing about this chat.
 const NOISE = /unrecognized configuration setting|Under-development features|suppress_unstable_features_warning/
 
-const shell = (cmd: unknown) => String(cmd ?? '').replace(/^\/bin\/\w+ -lc /, '').replace(/^'(.*)'$/s, '$1')
 const itemTool = (it: any): { name: string; summary: string } => {
   switch (it.type) {
     case 'commandExecution': return { name: 'Bash', summary: shell(it.command) }
@@ -60,6 +60,39 @@ function readLimits(home: string, thread: string) {
   return null
 }
 
+/**
+ * The models this codex offers, asked over `codex app-server` (`model/list`). Not models_cache.json: other codex
+ * builds (ChatGPT.app bundles an older one) rewrite that shared file with their own, shorter list.
+ */
+export function codexModelList(a: Account): Promise<{ models: ModelInfo[]; default: string; known: string[] }> {
+  const child = spawn('codex', ['app-server'], { env: { ...process.env, CODEX_HOME: codexHome(a) }, stdio: ['pipe', 'pipe', 'ignore'], shell: isWin, windowsHide: true })
+  child.stdin.on('error', () => {})
+  const done = new Promise<any>((resolve, reject) => {
+    createInterface({ input: child.stdout }).on('line', (l) => {
+      let m: any
+      try { m = JSON.parse(l) } catch { return }
+      if (m.id === 2) m.error ? reject(new Error(m.error.message)) : resolve(m.result)
+    })
+    child.on('error', reject)
+    child.on('exit', () => reject(new Error('codex app-server exited')))
+    setTimeout(() => reject(new Error('codex model/list timed out')), 30_000).unref()
+  })
+  for (const msg of [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'those-guys', version: '0' } } }, { method: 'initialized' }, { id: 2, method: 'model/list', params: {} }])
+    child.stdin.write(JSON.stringify(msg) + '\n')
+  return done
+    .then((r) => {
+      const models: ModelInfo[] = (r.data as any[]).filter((m) => !m.hidden).map((m) => ({
+        id: m.model,
+        label: m.displayName ?? m.model,
+        description: m.description ?? '',
+        efforts: (m.supportedReasoningEfforts ?? []).map((e: any) => e.reasoningEffort),
+        contextWindow: codexModels(a).find((c) => c.id === m.model)?.contextWindow ?? 272_000, // model/list doesn't say; the cache usually does
+      }))
+      return { models, default: (r.data.find((m: any) => m.isDefault) ?? r.data[0]).model, known: r.data.map((m: any) => m.model) }
+    })
+    .finally(() => killTree(child))
+}
+
 /** The model list comes from Codex's server-side cache, which can name models newer than the installed CLI. Stays English: the chat pane parses "Update it with:". */
 const withHint = (text: string) =>
   /not supported when using Codex/.test(text) ? `${text}\n\nThis model is newer than your codex CLI. Update it with: npm i -g @openai/codex@latest` : text
@@ -71,7 +104,16 @@ const withHint = (text: string) =>
  */
 export function runCodex(o: RunOptions): Promise<void> {
   // A project inside WSL runs that Linux's codex, with its own ~/.codex unless the account has a folder of its own.
-  const h = inHost('codex', ['app-server'], o.cwd, true)
+  // An orchestrator's crew tools: a stdio MCP server for this run only, its tools allowed without asking, long waits allowed.
+  // ponytail: not for WSL projects (the socket is on this side); Windows passes these through cmd.exe untested.
+  const toml = (v: unknown) => JSON.stringify(v) // JSON strings and arrays are TOML too
+  // Codex can't drop tools by name: an orchestrator (no edits) runs read-only and its patches are declined; a worker's questions go back as errors
+  const noEdits = o.disallow?.includes('Edit')
+  const crew = o.mcp
+    ? [`command=${toml(o.mcp.command)}`, `args=${toml(o.mcp.args)}`, 'tool_timeout_sec=1800', 'default_tools_approval_mode="approve"',
+      ...(o.mcp.env ? [`env={${Object.entries(o.mcp.env).map(([k, v]) => `${k}=${toml(v)}`).join(',')}}`] : [])].flatMap((kv) => ['-c', `mcp_servers.crew.${kv}`])
+    : []
+  const h = inHost('codex', [...crew, 'app-server'], o.cwd, true)
   const env = { ...process.env, ...(h.wsl && !o.account.configDir ? {} : { CODEX_HOME: codexHome(o.account) }) }
   const child = spawn(h.cmd, h.args, {
     cwd: h.wsl ? undefined : o.cwd,
@@ -149,10 +191,12 @@ export function runCodex(o: RunOptions): Promise<void> {
   const answer = async (method: string, p: any) => {
     if (method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval') {
       const cmd = method === 'item/commandExecution/requestApproval'
+      if (!cmd && noEdits) return { decision: 'decline' }
       const d = await o.askPermission(cmd ? 'Bash' : 'Edit', (cmd ? shell(p.command) : '') || summaries.get(p.itemId) || p.reason || '')
       return { decision: o.signal.aborted ? 'cancel' : d === 'allow' ? 'accept' : d === 'always' ? 'acceptForSession' : 'decline' }
     }
     if (method === 'item/tool/requestUserInput') {
+      if (o.disallow?.includes('AskUserQuestion')) throw new Error("You can't ask the user. End your turn with the question; the orchestrator answers it.")
       const qs: any[] = p.questions ?? []
       const a = await o.askQuestions(qs.map((q) => ({ question: q.question, header: q.header, options: q.options ?? [], multiSelect: false })))
       return { answers: Object.fromEntries(qs.map((q) => [q.id, { answers: a?.[q.question] ? [a[q.question]] : [] }])) }
@@ -172,7 +216,7 @@ export function runCodex(o: RunOptions): Promise<void> {
       else if (it.type === 'plan') plan = it.text ?? ''
       else if (!SILENT.has(it.type)) {
         const out = String(it.aggregatedOutput ?? '').trim()
-        const ok = it.status !== 'failed' && it.status !== 'declined' && (it.exitCode == null || it.exitCode === 0)
+        const ok = (it.status !== 'failed' && it.status !== 'declined' && (it.exitCode == null || it.exitCode === 0)) || (it.type === 'commandExecution' && lookupMiss(shell(it.command), it.exitCode))
         const summary = it.type === 'commandExecution' ? `exit ${it.exitCode ?? '?'}${out ? ' · ' + out.split('\n')[0].slice(0, 120) : ''}` : it.status ?? 'done'
         o.emit({ t: 'tool_result', id: it.id, ok, summary })
       }
@@ -212,7 +256,7 @@ export function runCodex(o: RunOptions): Promise<void> {
     } else if (msg.method) notify(msg.method, msg.params)
   })
 
-  const settings = { model: o.model, cwd: pathFor(o.cwd, o.cwd), developerInstructions: o.instructions ?? null, ...POLICY[o.mode] }
+  const settings = { model: o.model, cwd: pathFor(o.cwd, o.cwd), developerInstructions: o.instructions ?? null, ...POLICY[o.mode], ...(noEdits && { sandbox: 'read-only' }) }
   const start = async () => {
     // plan mode (collaborationMode) is experimental API
     await call('initialize', { clientInfo: { name: 'those-guys', title: null, version: '1' }, capabilities: { experimentalApi: true, requestAttestation: false } })

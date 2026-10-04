@@ -8,6 +8,7 @@ import { call, errText, kbd, OS } from '../api'
 import { Avatar, setPref, pickPalette, useRailIcons } from './Onboarding'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
 import { DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
+import { CHAT_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from '../panes/ChatPane'
 import { dateLocale, t } from '../../../shared/i18n'
 
 // The project tab being dragged; tabs reorder live as it passes their midpoint.
@@ -181,7 +182,7 @@ export function Rail() {
       {nv('code', t('Code'), '--codex', '⌘2')}
       {nv('skills', 'Skills', '--gemini', '⌘3')}
       {nv('artifacts', t('Artifacts'), '--brand', '⌘4')}
-      {nv('workflows', 'Workflows', '--tunnel', '⌘5')}
+      {nv('workflows', t('Workflows & teams'), '--tunnel', '⌘5')}
       <hr className="rsep" />
       <button className="nv" aria-current={view === 'meetings'} style={tint('--db')} onClick={() => (liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? t('Meetings · {status} ⌘6', { status: REC[rec] }) : t('Meetings ⌘6'))}>
         <RailIcon name="meetings" set={icons} />
@@ -242,8 +243,9 @@ function themeMenu(icons: RailIconSet): MenuItem[] {
 
 export function addPaneMenu(pid: string, nextTo?: number): MenuItem[] {
   return [
-    { icon: '◎', label: 'Chat', onClick: () => addPane(pid, 'chat', { nextTo }) },
-    { icon: '❯', label: 'Shell', kbd: '⌘T', onClick: () => addPane(pid, 'shell', { nextTo }) },
+    { icon: CHAT_ICON, label: t('Chat'), onClick: () => addPane(pid, 'chat', { nextTo }) },
+    { icon: SHELL_ICON, label: t('Shell'), kbd: '⌘T', onClick: () => addPane(pid, 'shell', { nextTo }) },
+    { icon: TEAM_ICON, label: t('Orchestrate…'), onClick: () => teamMenu(pid, { nextTo }) },
   ]
 }
 
@@ -395,7 +397,7 @@ export function Toolbar({ pid }: { pid: string }) {
         </small>
       </div>
       <span className="grow" />
-      <button className="ib" style={{ ['--c' as any]: 'var(--tunnel)' }} title={kbd(t('Add a chat or shell pane ⌘T'))} onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
+      <button className="ib addp" style={{ ['--c' as any]: 'var(--tunnel)' }} title={kbd(t('Add a chat, shell or team ⌘T'))} onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="2" y="4" width="20" height="16" rx="3" /><path d="M7 10l3 2-3 2M13 15h4" /></svg>{t('New terminal')}
       </button>
       <button className="ib go" style={{ ['--c' as any]: 'var(--ok)' }} title={t('Finish this session and stop its shells')} onClick={() => askDone(pid)} disabled={!s || s.done}>

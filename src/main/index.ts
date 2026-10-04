@@ -6,7 +6,7 @@ import { mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { FILES, type Project } from '../shared/types'
-import { ARGS, badArgs, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
+import { ARGS, badArgs, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
 import { load, save } from './store'
 import * as pty from './pty'
 import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, isSha } from './git'
@@ -19,6 +19,8 @@ import * as chats from './chats'
 import * as mcp from './mcp'
 import * as history from './history'
 import * as workflows from './workflows'
+import * as teams from './teams'
+import * as crew from './crew'
 import * as meetings from './meetings'
 import * as slack from './slack'
 import * as sync from './sync'
@@ -124,8 +126,8 @@ function createWindow() {
     if (/^https?:/.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
-  // The window only ever shows the app; a link that would navigate it goes nowhere.
-  win.webContents.on('will-navigate', (e) => e.preventDefault())
+  // The window only ever shows the app; a link that would navigate it goes nowhere. location.reload() (a language change) comes here too: it goes on.
+  win.webContents.on('will-navigate', (e, url) => url !== win.webContents.getURL() && e.preventDefault())
   // Reload with unsaved files (the renderer's beforeunload stopped it): let the user choose. Quitting already asked.
   win.webContents.on('will-prevent-unload', (e) => {
     if (quitting) return e.preventDefault()
@@ -155,9 +157,9 @@ const handle = <K extends CallName>(name: K, fn: (e: Electron.IpcMainInvokeEvent
     }
   })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['workflows:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'meetings:mics', 'slack:status', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'meetings:mics', 'slack:status', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
-const PRIVATE = new Set<CallName>(['slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'fs:replace', 'git:commit', 'workflows:build'])
+const PRIVATE = new Set<CallName>(['slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'fs:replace', 'git:commit', 'workflows:build', 'teams:build'])
 
 // Imports run one at a time, so two at once can't bring in the same session twice.
 let queue: Promise<unknown> = Promise.resolve()
@@ -234,7 +236,7 @@ function registerIpc() {
   })
   handle('session:end', (_e, ptyIds, chatIds) => {
     ptyIds.forEach(pty.killShell)
-    chatIds.forEach(chats.markDone)
+    chats.endChats(chatIds)
   })
 
   // per-project workspace (sessions, pane tree) is owned by the renderer; main just stores it
@@ -357,6 +359,8 @@ function registerIpc() {
   handle('chats:permission', (_e, reqId, decision) => chats.answerPermission(reqId, decision))
   handle('chats:answer', (_e, reqId, answers) => chats.answerAsk(reqId, answers ?? null))
   handle('chats:plan', (_e, reqId, reply) => chats.answerAsk(reqId, PlanReplySchema.parse(reply)))
+  handle('chats:team', (_e, projectId, teamId, from) => teams.startTeam(projectId, teamId, from))
+  handle('chats:pause', (_e, id, on) => chats.pauseTeam(id, on))
   handle('limits:get', () => chats.getLimits())
 
   // your VS Code look (fonts, theme, icons)
@@ -430,6 +434,12 @@ function registerIpc() {
       return { at: null, error: err instanceof Error ? err.message : String(err) }
     }
   })
+
+  // teams: ~/those-guys/teams, global, an orchestrator and its workers (crew.ts gives it the tools)
+  handle('teams:list', () => teams.listTeams())
+  handle('teams:save', (_e, team) => teams.saveTeam(TeamSchema.parse(team)))
+  handle('teams:delete', (_e, id) => teams.deleteTeam(id))
+  handle('teams:build', (_e, text, model, draft) => teams.buildTeam(text, ModelChoiceSchema.parse(model), draft && TeamDraftSchema.parse(draft)))
 
   // meetings: ~/those-guys/meetings, recorded by the meetingd helper, discussed in ordinary chats
   handle('meetings:list', () => meetings.listMeetings())
@@ -557,6 +567,7 @@ app.whenReady().then(() => {
   projects = load<Project[]>('projects.json', []).map((p) => ({ ...p, path: slash(p.path) }))
   looseFiles = load<string[]>('loose-files.json', [])
   chats.setProjectResolver(projectPath)
+  chats.setCrew(crew)
   workflows.setProjectLookup((path) => projects.find((p) => samePath(p.path, path) && !p.closed)?.id)
   workflows.setRemotes({
     toKey: (path) => projects.find((p) => samePath(p.path, path))?.remote,
@@ -573,6 +584,7 @@ app.whenReady().then(() => {
   void Promise.all(projects.map(readRemote)).finally(() => sync.syncNow())
   void checkForUpdate()
   workflows.watchRecipes()
+  teams.watchTeams()
   workflows.startScheduler()
   meetings.watchMic()
   // Fresh model lists from the CLIs, then say which workflows lost their model; again daily.
@@ -630,6 +642,8 @@ app.on('before-quit', async (e) => {
     await Promise.race([sync.syncNow(), new Promise((r) => setTimeout(r, 5000))]) // the last turns, to the other computers; best effort
     quitting = true
     workflows.stopWorkflows()
+    teams.stopTeams()
+    crew.stopAll()
     meetings.stopAll()
     chats.stopAll()
     lsp.stopAllServers()

@@ -43,7 +43,7 @@ const paletteCss = (mode: 'light' | 'dark', list: Record<string, Surfaces>) =>
 document.head.append(Object.assign(document.createElement('style'), { textContent: [...paletteCss('light', LIGHT_THEMES), ...paletteCss('dark', DARK_THEMES)].join('\n') }))
 
 export async function boot() {
-  const [projects, accounts, limits, , prefs, workflows, live] = await Promise.all([call('projects:list'), call('accounts:list'), call('limits:get'), loadLook(), window.tg.call('prefs:get'), call('workflows:list'), call('meetings:current')])
+  const [projects, accounts, limits, , prefs, workflows, live, teams] = await Promise.all([call('projects:list'), call('accounts:list'), call('limits:get'), loadLook(), window.tg.call('prefs:get'), call('workflows:list'), call('meetings:current'), call('teams:list')])
   if (live) set({ meetLive: { ...live, vol: { me: '', them: '' }, lines: [] } }) // a reloaded window picks the recording back up
   if (prefs.theme) applyTheme(prefs.theme)
   applyDark(prefs.darkTheme)
@@ -53,7 +53,7 @@ export async function boot() {
     active = localStorage.getItem('tg.active')
   } catch {}
   if (!projects.find((p) => p.id === active)) active = projects[0]?.id ?? null
-  set({ projects, accounts, limits, active, workflows, ready: true })
+  set({ projects, accounts, limits, active, workflows, teams, ready: true })
   if (active) await openProject(active)
   window.tg.on(onEvent)
   void takeFiles()
@@ -141,10 +141,19 @@ export async function refreshWorkflows() {
   set({ workflows: await call('workflows:list') })
 }
 
+export async function refreshTeams() {
+  set({ teams: await call('teams:list') })
+}
+
+/** The Teams tab of the Workflows view, on a team ('new': an empty one). */
+export function openTeam(id: string | 'new' | null) {
+  set({ view: 'workflows', wfTab: 'teams', teamSel: id })
+}
+
 /** Open a workflow in its view, with one of its runs beside it. */
 export function openWorkflow(id: string, chatId?: string) {
   if (chatId) void loadChat(chatId)
-  set({ view: 'workflows', wfSel: { id, chatId } })
+  set({ view: 'workflows', wfTab: 'flows', wfSel: { id, chatId } })
 }
 
 /* ---------- meetings ---------- */
@@ -239,11 +248,41 @@ async function makeChat(pid: string, model = defaultModel()): Promise<Pane | nul
   }
   const meta = await call('chats:create', pid, model)
   set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
-  const w = get().ws[pid]
-  const sid = w.nextSid
-  const pane: Pane = { sid, kind: 'chat', name: 'New chat', color: acctColor(model.accountId), chatId: meta.id }
+  return chatPane(pid, meta)
+}
+
+/** A pane for a chat that exists already. */
+function chatPane(pid: string, meta: ChatMeta, name = 'New chat'): Pane {
+  const sid = get().ws[pid].nextSid
+  const pane: Pane = { sid, kind: 'chat', name, color: acctColor(meta.model.accountId), chatId: meta.id }
   updWs(pid, (w) => ({ ...w, nextSid: w.nextSid + 1, panes: { ...w.panes, [sid]: pane } }))
   return pane
+}
+
+/**
+ * A team's orchestrator in a pane next to `nextTo` (or as the right half). With a brief (an approved plan, a task)
+ * it starts on it; without, the user types the task.
+ */
+export async function orchestrate(pid: string, teamId: string, o: { brief?: string; from?: string; nextTo?: number } = {}) {
+  try {
+    const meta = await call('chats:team', pid, teamId, o.from)
+    set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
+    const pane = chatPane(pid, meta, meta.title)
+    place(pid, pane.sid, o.nextTo)
+    if (o.brief) call('chats:send', meta.id, o.brief)
+  } catch (e) {
+    toast(errText(e))
+  }
+}
+
+/** A worker's chat, read only, next to its orchestrator's pane; focused if it's on screen already. */
+export async function showWorker(pid: string, chatId: string, nextTo?: number) {
+  const s = curSession(get().ws[pid])
+  const open = s?.panes.find((sid) => get().ws[pid].panes[sid]?.chatId === chatId)
+  if (open != null) return focusPane(pid, open)
+  await loadChat(chatId)
+  const c = get().chats[chatId]
+  if (c) place(pid, chatPane(pid, c.meta, c.meta.title).sid, nextTo)
 }
 
 export async function loadChat(chatId: string) {
@@ -273,7 +312,9 @@ export async function addPane(pid: string, kind: 'shell' | 'chat', o: { nextTo?:
 export function closePane(pid: string, sid: number) {
   const w = get().ws[pid]
   const pane = w.panes[sid]
-  const talked = !!get().chats[pane.chatId ?? '']?.entries.some((e) => e.t === 'user')
+  const c = get().chats[pane.chatId ?? '']
+  const worker = !!c?.meta.lead // a worker's read-only view: closing only hides it, its orchestrator runs it
+  const talked = !worker && !!c?.entries.some((e) => e.t === 'user')
   const cur = curSession(w)
   if (talked && cur?.panes.length === 1) return void finishSession(pid) // the whole session is this chat
   updSession(pid, (s) => {
@@ -284,7 +325,7 @@ export function closePane(pid: string, sid: number) {
     call('pty:kill', pane.ptyId)
     disposeTerm(pane.ptyId)
   }
-  if (pane.kind === 'shell' || !pane.chatId) return
+  if (pane.kind === 'shell' || !pane.chatId || worker) return
   if (!talked) {
     if (get().chats[pane.chatId]?.busy) call('chats:interrupt', pane.chatId)
     return
@@ -526,7 +567,7 @@ function onEvent(channel: string, payload: any) {
   } else if (channel === 'chat:busy') {
     const c = chats[payload.chatId]
     if (c) set({ chats: { ...chats, [payload.chatId]: { ...c, busy: payload.busy } } })
-    const next = !payload.busy && c?.queue?.[0]
+    const next = !payload.busy && !c?.meta.team?.paused && c?.queue?.[0] // a paused orchestrator holds its queue until Resume
     if (next) {
       unqueue(payload.chatId, 0)
       send(payload.chatId, next.text, next.imgs)
@@ -545,6 +586,7 @@ function onEvent(channel: string, payload: any) {
   else if (channel === 'code:open') void openInCode(payload.projectId, payload.path)
   else if (channel === 'files:open') void takeFiles()
   else if (channel === 'workflows:changed') refreshWorkflows()
+  else if (channel === 'teams:changed') refreshTeams()
   else if (channel === 'workflows:reveal') openWorkflow(payload.workflowId, payload.chatId)
   else if (channel === 'meetings:changed') refreshMeetings()
   else if (channel === 'meetings:open') openMeeting(payload.id)

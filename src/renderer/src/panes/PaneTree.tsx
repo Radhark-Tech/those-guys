@@ -5,7 +5,7 @@ import { isLeaf, leaves, setSizes, type Node, type Side, type Split } from './tr
 import { openMenu, type MenuItem } from '../ui'
 import { call, kbd } from '../api'
 import { ShellPane } from './ShellPane'
-import { ChatPane } from './ChatPane'
+import { ChatPane, CHAT_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from './ChatPane'
 import { t } from '../../../shared/i18n'
 
 // 'New chat' is the stored default name (main and actions.ts compare it), so it's translated only where shown.
@@ -14,8 +14,9 @@ export function paneMenu(pid: string, sid: number | null): MenuItem[] {
   const pane = sid != null ? useApp.getState().ws[pid].panes[sid] : null
   const add: MenuItem[] = [
     { heading: pane ? t('Add next to this pane') : t('Add to the right') },
-    { icon: '◎', label: 'Chat', onClick: () => addPane(pid, 'chat', { nextTo: sid ?? undefined }) },
-    { icon: '❯', label: 'Shell', onClick: () => addPane(pid, 'shell', { nextTo: sid ?? undefined }) },
+    { icon: CHAT_ICON, label: t('Chat'), onClick: () => addPane(pid, 'chat', { nextTo: sid ?? undefined }) },
+    { icon: SHELL_ICON, label: t('Shell'), onClick: () => addPane(pid, 'shell', { nextTo: sid ?? undefined }) },
+    { icon: TEAM_ICON, label: t('Orchestrate…'), onClick: () => teamMenu(pid, { nextTo: sid ?? undefined }) },
   ]
   if (!pane || sid == null) return add
   const s = curSession(useApp.getState().ws[pid])

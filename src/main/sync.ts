@@ -58,7 +58,7 @@ export function decide(here: string | null, there: string): 'import' | 'take' | 
   return 'fork' // both went on: the synced one keeps the id, this computer's turns become a chat of their own
 }
 
-const PORTABLE = ['id', 'title', 'titlePinned', 'model', 'mode', 'work', 'done', 'workflowId', 'meetingId'] as const
+const PORTABLE = ['id', 'title', 'titlePinned', 'model', 'mode', 'work', 'done', 'workflowId', 'meetingId', 'team', 'lead'] as const
 const portable = (m: ChatMeta) => Object.fromEntries(PORTABLE.filter((k) => m[k] !== undefined).map((k) => [k, m[k]]))
 const lastTs = (log: string) => {
   try {
@@ -134,6 +134,8 @@ function reconcile(base: Map<string, string>) {
     else if (how === 'keep' && Object.keys(changed).length) chats.update(mine!.id, changed)
     else if (how === 'fork') {
       const copy = { ...mine!, id: randomUUID(), title: `${mine!.title} (${hostname()})` }
+      // a forked orchestrator starts its workers afresh: the ones it names are the original's, and their prompts go there
+      if (copy.team) copy.team = { ...copy.team, chats: {} }
       chats.putSynced(copy, here!)
       arrive(copy, here!)
       chats.putSynced({ ...mine!, ...synced, sessions: {} }, there)

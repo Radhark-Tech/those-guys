@@ -1,6 +1,6 @@
 // The one contract between renderer and main: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, ChatMeta, Meeting, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand, SyncStatus, Workflow, WorkflowDraft } from './types'
+import type { Account, ChatMeta, Meeting, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t } from './i18n'
 import type { Detected, Look, Prefs } from '../main/look'
@@ -127,6 +127,10 @@ export interface Calls {
   'chats:permission': (reqId: string, decision: PermissionDecision) => void
   'chats:answer': (reqId: string, answers?: Record<string, string>) => void
   'chats:plan': (reqId: string, reply: PlanReply) => void
+  /** An orchestrator chat for this team in a project; `from` is the chat whose approved plan it takes. */
+  'chats:team': (projectId: string, teamId: string, from?: string) => ChatMeta
+  /** Stop now, pick this up later (true): the orchestrator and its workers stop, everything is kept. false: Resume. */
+  'chats:pause': (id: string, on: boolean) => void
   'limits:get': () => Record<string, RateLimit>
 
   'look:detect': () => Detected[]
@@ -188,6 +192,14 @@ export interface Calls {
   'workflows:reveal': (id: string) => void
   /** When a schedule fires next (epoch ms), or why it can't be read. */
   'workflows:next': (schedule: string) => { at: number | null; error?: string }
+
+  /** Every team in ~/those-guys/teams. Global, and kept apart from workflows. */
+  'teams:list': () => Team[]
+  /** Write the team file (a new one gets an id from its name); returns it as saved. */
+  'teams:save': (team: Team) => Team
+  'teams:delete': (id: string) => void
+  /** The picked agent turns a sentence into a team; pass the current one to change it. */
+  'teams:build': (text: string, model: ModelChoice, draft?: TeamDraft) => TeamDraft
 
   /** Every meeting in ~/those-guys/meetings, newest first. */
   'meetings:list': () => Meeting[]
@@ -320,6 +332,8 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:permission': 's allow|always|deny',
   'chats:answer': 's o?',
   'chats:plan': 's o',
+  'chats:team': 's s s?',
+  'chats:pause': 's b',
   'limits:get': '',
   'look:detect': '',
   'look:import': 's',
@@ -353,6 +367,10 @@ export const ARGS: { [K in CallName]: string } = {
   'workflows:build': 's o s? o?',
   'workflows:reveal': 's',
   'workflows:next': 's',
+  'teams:list': '',
+  'teams:save': 'o',
+  'teams:delete': 's',
+  'teams:build': 's o o?',
   'meetings:list': '',
   'meetings:get': 's',
   'meetings:current': '',
@@ -404,7 +422,7 @@ export function badArgs(spec: string, args: unknown[]): string | null {
 
 export const ModelChoiceSchema = z.object({ accountId: z.string(), model: z.string(), effort: z.string() })
 export const PlanReplySchema = z.union([
-  z.object({ implement: z.literal(true), model: ModelChoiceSchema.optional() }),
+  z.object({ implement: z.literal(true), model: ModelChoiceSchema.optional(), team: z.string().optional() }),
   z.object({ feedback: z.string() }),
 ])
 export const PrefsPatchSchema = z.object({
@@ -440,5 +458,30 @@ export const WorkflowDraftSchema = z.object({
   name: z.string().trim().min(1).max(120),
   prompt: z.string().trim().min(1),
   schedule: z.string().trim().min(1).nullable(),
+  note: z.string().optional(),
+})
+
+export const WorkerSchema = z.object({
+  role: z.string().trim().min(1).max(40).regex(/^[^|\n]+$/, { error: () => t('a role has no | or line breaks') }),
+  model: ModelChoiceSchema,
+  mode: z.enum(['lead', 'review']),
+  brief: z.string().trim().max(300).regex(/^[^|\n]*$/, { error: () => t('a brief is one line, without |') }),
+  many: z.boolean().optional(),
+})
+const workers = z.array(WorkerSchema).refine((ws) => new Set(ws.map((w) => w.role.toLowerCase())).size === ws.length, { error: () => t('two workers have the same role') })
+export const TeamSchema = z.object({
+  id: z.string().regex(/^\w[\w.-]*$/, { error: () => t('use letters, digits, - and _ in the file name') }).or(z.literal('')), // the file name; '' = new
+  name: z.string().trim().min(1).max(120),
+  model: ModelChoiceSchema,
+  mode: z.enum(['agent', 'default', 'acceptEdits', 'auto']),
+  workers,
+  instructions: z.string(),
+})
+export const TeamDraftSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  model: ModelChoiceSchema,
+  mode: z.enum(['agent', 'default', 'acceptEdits', 'auto']),
+  workers: workers.refine((ws) => ws.length > 0, { error: () => t('a team needs at least one worker') }),
+  instructions: z.string(),
   note: z.string().optional(),
 })

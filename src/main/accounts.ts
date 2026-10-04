@@ -6,6 +6,7 @@ import type { Account, Provider } from '../shared/types'
 import { load, save, dataDir } from './store'
 import { defaultModelOf, modelsFor, setLiveModels } from './agents/models'
 import { claudeBin, claudeModels } from './agents/claude'
+import { codexModelList } from './agents/codex'
 import { log } from './log'
 import { isWin, pathFor, wslOf } from './platform'
 import { envCmd, shq } from '../shared/os'
@@ -92,11 +93,11 @@ export function removeAccount(id: string): void {
 
 export const accountsWithModels = () => listAccounts().map((a) => ({ account: a, models: modelsFor(a), default: defaultModelOf(a) }))
 
-/** Ask each Claude account's CLI which models it offers now (Codex keeps its own models_cache.json fresh). */
+/** Ask each account's CLI which models it offers now. */
 export async function refreshModels() {
-  for (const a of listAccounts().filter((x) => x.provider === 'claude')) {
+  for (const a of listAccounts()) {
     try {
-      setLiveModels(a.id, await claudeModels(a))
+      setLiveModels(a.id, await (a.provider === 'claude' ? claudeModels(a) : codexModelList(a)))
     } catch (err) {
       log('models', `${a.id}: ${err instanceof Error ? err.message : String(err)}`) // not logged in, offline: the last list stays
     }

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { CLAUDE, contextWindowOf } from './models'
 import { inHost, pathFor, wslEnv, wslOf } from '../platform'
+import { lookupMiss } from './shell'
 import { t } from '../../shared/i18n'
 
 export interface RunOptions {
@@ -32,7 +33,11 @@ export interface RunOptions {
   askPermission: (tool: string, summary: string) => Promise<PermissionDecision>
   askQuestions: (questions: Question[]) => Promise<Record<string, string> | null>
   /** on approval, the mode the chat builds in afterwards */
-  askPlan: (plan: string) => Promise<{ mode: PermissionMode; model?: ModelChoice } | { feedback: string }>
+  askPlan: (plan: string) => Promise<{ mode: PermissionMode; model?: ModelChoice; team?: string } | { feedback: string }>
+  /** an MCP server over stdio for this chat only (an orchestrator's crew tools), allowed without asking */
+  mcp?: { command: string; args: string[]; env?: Record<string, string> }
+  /** tools this chat may not use */
+  disallow?: string[]
   /** hands back controls for the running turn: its permission mode (Claude only), and steering */
   onLive?: (live: Live) => void
 }
@@ -206,7 +211,8 @@ export async function runClaude(o: RunOptions): Promise<void> {
       settingSources: ['user', 'project', 'local'],
       ...(o.instructions ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: o.instructions } } : {}),
       // The user's own settings may register this app's MCP server; an agent inside the app must not drive the app.
-      disallowedTools: ['mcp__those-guys', ...(o.mode === 'review' ? ['Edit', 'Write', 'NotebookEdit'] : [])],
+      disallowedTools: ['mcp__those-guys', ...(o.mode === 'review' ? ['Edit', 'Write', 'NotebookEdit'] : []), ...(o.disallow ?? [])],
+      ...(o.mcp ? { mcpServers: { crew: { type: 'stdio' as const, ...o.mcp } }, allowedTools: ['mcp__crew'] } : {}),
       // Session state events distinguish active turns from idle connections with background shells.
       env: { ...envOf(o.account), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
       canUseTool: async (tool, input, { suggestions }): Promise<PermissionResult> => {
@@ -222,6 +228,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
           const r = await o.askPlan(String((input as any).plan ?? ''))
           if (o.signal.aborted) return { behavior: 'deny', message: 'The user stopped this turn.', interrupt: true }
           if ('model' in r && r.model) return { behavior: 'deny', message: 'The user approved this plan and handed it to another agent to implement. Do not implement it. Reply with one short line and stop.' }
+          if ('team' in r && r.team) return { behavior: 'deny', message: 'The user approved this plan and handed it to a team to implement. Do not implement it. Reply with one short line and stop.' }
           if ('feedback' in r) return { behavior: 'deny', message: r.feedback ? `The user wants to keep planning. Their feedback: ${r.feedback}` : 'The user wants to keep planning. Ask what to change.' }
           return { behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'setMode', mode: sdkMode(r.mode) ?? 'default', destination: 'session' }] }
         }
@@ -250,6 +257,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
   })
 
   let lastInput = 0
+  const bash = new Map<string, string>() // Bash call id → its command, to tell a lookup's miss from a failure
   /** background agents and commands still running; when one finishes, Claude takes another turn */
   let bgTasks = 0
   /** what those still running are, for the notice shown while the turn waits on them */
@@ -283,12 +291,18 @@ export async function runClaude(o: RunOptions): Promise<void> {
       for (const b of (m.message as any).content ?? []) {
         if (b.type === 'text' && b.text.trim()) o.emit({ t: 'text', text: b.text })
         if (b.type === 'tool_use') o.emit({ t: 'tool_start', id: b.id, name: b.name, summary: summarizeTool(b.name, b.input), input: b.input })
+        if (b.type === 'tool_use' && b.name === 'Bash') bash.set(b.id, String(b.input?.command ?? ''))
       }
     } else if (m.type === 'user' && !m.parent_tool_use_id) {
       const content = (m.message as any).content
       if (Array.isArray(content))
         for (const b of content)
-          if (b.type === 'tool_result') o.emit({ t: 'tool_result', id: b.tool_use_id, ok: !b.is_error, summary: resultSummary(b.content) })
+          if (b.type === 'tool_result') {
+            const summary = resultSummary(b.content)
+            const exit = Number(/^Exit code (\d+)/.exec(summary)?.[1])
+            o.emit({ t: 'tool_result', id: b.tool_use_id, ok: !b.is_error || lookupMiss(bash.get(b.tool_use_id) ?? '', exit), summary })
+            bash.delete(b.tool_use_id)
+          }
     } else if (m.type === 'rate_limit_event') {
       const r = m.rate_limit_info
       // ponytail: unifiedWindows is untyped in the SDK; if it disappears, only the status shows.

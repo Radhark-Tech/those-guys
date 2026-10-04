@@ -19,7 +19,7 @@ export const CLAUDE: ModelInfo[] = [
 export const codexHome = (a: Account) => a.configDir ?? join(homedir(), '.codex')
 
 /** Codex keeps the models an account can use in models_cache.json; read it per account. */
-function codexModels(a: Account): ModelInfo[] {
+export function codexModels(a: Account): ModelInfo[] {
   try {
     const cache = JSON.parse(readFileSync(join(codexHome(a), 'models_cache.json'), 'utf8'))
     return (cache.models as any[])
@@ -37,7 +37,7 @@ function codexModels(a: Account): ModelInfo[] {
   }
 }
 
-/** What the Claude SDK reported per account: its models, its default, and every id and alias it accepts. */
+/** What the CLI reported per account (Claude SDK's supportedModels, codex's model/list): its models, its default, and every id and alias it accepts. */
 type Live = Record<string, { at: number; models: ModelInfo[]; default: string; known: string[] }>
 let live: Live | null = null
 const liveAll = () => (live ??= load<Live>('models-live.json', {}))
@@ -46,16 +46,16 @@ export function setLiveModels(accountId: string, v: { models: ModelInfo[]; defau
   save('models-live.json', liveAll())
 }
 
-export const modelsFor = (a: Account): ModelInfo[] => (a.provider === 'claude' ? liveAll()[a.id]?.models ?? CLAUDE : codexModels(a))
+export const modelsFor = (a: Account): ModelInfo[] => liveAll()[a.id]?.models ?? (a.provider === 'claude' ? CLAUDE : codexModels(a))
 
 /** The model the agent picks by itself: the Claude SDK's "Default (recommended)", Codex's top-priority model. */
 export const defaultModelOf = (a: Account): string =>
-  a.provider === 'claude' ? liveAll()[a.id]?.default ?? CLAUDE[0].id : codexModels(a)[0]?.id ?? 'gpt-5.5'
+  liveAll()[a.id]?.default ?? (a.provider === 'claude' ? CLAUDE[0].id : codexModels(a)[0]?.id ?? 'gpt-5.5')
 
 /** The model to run for `id`: 'default' follows the agent; a pinned model the agent stopped offering falls back to it. */
 export function resolveModel(a: Account, id: string): { model: string; gone?: true } {
   if (id === 'default') return { model: defaultModelOf(a) }
-  const known = a.provider === 'claude' ? liveAll()[a.id]?.known : undefined
+  const known = liveAll()[a.id]?.known
   const ok = known ? known.includes(id) : modelsFor(a).some((m) => m.id === id)
   return ok ? { model: id } : { model: defaultModelOf(a), gone: true }
 }

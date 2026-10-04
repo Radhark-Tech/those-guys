@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
-import type { Account, ChatMeta, GitStatus, LogEntry, Meeting, MeetingState, ModelChoice, ModelInfo, Project, RateLimit, Workflow } from '../../../shared/types'
+import type { Account, ChatMeta, GitStatus, LogEntry, Meeting, MeetingState, ModelChoice, ModelInfo, Project, RateLimit, Team, Workflow } from '../../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
 import { t } from '../../../shared/i18n'
 
@@ -76,6 +76,11 @@ export interface AppState {
   workflows: Workflow[]
   /** The workflow open in its view ('new' = the empty form), and the run shown next to it. */
   wfSel: { id: string | 'new' | null; chatId?: string }
+  /** The Workflows view's tab: workflows, or teams (global, never mixed into the workflow list). */
+  wfTab: 'flows' | 'teams'
+  teams: Team[]
+  /** The team open in the Teams tab ('new' = the empty form). */
+  teamSel: string | 'new' | null
   meetings: Meeting[]
   /** The meeting open in its view ('new' = the start form, with a title from the "Meeting started?" prompt), and its chat beside it. */
   meetSel: { id: string | 'new' | null; chatId?: string; title?: string }
@@ -105,6 +110,9 @@ export const useApp = create<AppState>(() => ({
   accounts: [],
   workflows: [],
   wfSel: { id: null },
+  wfTab: 'flows',
+  teams: [],
+  teamSel: null,
   meetings: [],
   meetSel: { id: null },
   meetLive: null,

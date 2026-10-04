@@ -14,7 +14,8 @@ export interface MenuItem {
   heading?: string
   sep?: boolean
   disabled?: boolean
-  onClick?: () => void
+  /** Returning items opens them in place, as a second menu (pick a team after Orchestrate…). */
+  onClick?: () => unknown
 }
 
 interface UiState {
@@ -68,7 +69,7 @@ function Menu() {
     <div className="pop menu" ref={ref} style={style} role="menu">
       {m.items.map((it, i) =>
         it.sep ? <hr key={i} /> : it.heading ? <span key={i} className="h">{it.heading}</span> : (
-          <button key={i} role="menuitem" className={it.danger ? 'danger' : ''} disabled={it.disabled} onClick={() => { closeMenu(); it.onClick?.() }}>
+          <button key={i} role="menuitem" className={it.danger ? 'danger' : ''} disabled={it.disabled} onClick={() => { closeMenu(); const next = it.onClick?.(); if (Array.isArray(next)) openMenu(m.x, m.y, next) }}>
             {it.icon != null && <i>{it.icon}</i>}
             {it.label}
             {it.kbd && <kbd>{kbd(it.kbd)}</kbd>}

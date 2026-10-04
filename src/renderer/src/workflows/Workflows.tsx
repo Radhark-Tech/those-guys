@@ -5,6 +5,7 @@ import { popAt, confirmDlg, NewButton } from '../ui'
 import { call, errText, mod, kbd } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane } from '../panes/ChatPane'
+import { TeamsView, WfTabs } from './Teams'
 import { t, dateLocale } from '../../../shared/i18n'
 import type { MeetingEvent, ModelChoice, PermissionMode, Workflow, WorkflowDraft, WorkflowRun } from '../../../shared/types'
 
@@ -37,8 +38,11 @@ function blank(): Workflow {
   return { id: '', name: '', prompt: '', schedule: null, on: null, model: m ? { ...m, model: 'default' } : { accountId: '', model: 'default', effort: 'high' }, mode: 'auto', enabled: false, projects: path ? [path] : [] }
 }
 
+/** The view has two tabs: workflows, and teams (global, kept out of the workflow list). */
+export const WorkflowsView = () => (useApp((s) => s.wfTab) === 'teams' ? <TeamsView /> : <FlowsView />)
+
 /** Every workflow, grouped by the projects it runs in (the active one on top), each opening its recipe and runs. */
-export function WorkflowsView() {
+function FlowsView() {
   const list = useApp((s) => s.workflows)
   const projects = useApp((s) => s.projects)
   const active = useApp((s) => s.active)
@@ -70,6 +74,7 @@ export function WorkflowsView() {
           <b>{t('Workflows')}</b>
           <NewButton title={t('New workflow')} onClick={() => set({ wfSel: { id: 'new' } })} />
         </div>
+        <WfTabs />
         <div className="sscroll">
           {groups.map((g) => (
             <div key={g.key} className="sgroup">

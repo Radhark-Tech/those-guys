@@ -177,7 +177,7 @@ export const update = (id: string, patch: Partial<ChatMeta>) => {
   send('chat:meta', all()[id])
 }
 
-export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId'> = { title: 'New chat' }): ChatMeta {
+export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId' | 'team' | 'lead'> = { title: 'New chat' }): ChatMeta {
   const meta: ChatMeta = { id: randomUUID(), projectId, model, mode, ctx: 0, sessions: {}, ...extra }
   all()[meta.id] = meta
   persist()
@@ -355,7 +355,7 @@ function retitleSoon(id: string) {
 /** After the user's messages a fast model renames the chat to what they're after now, so a long back-and-forth isn't stuck with its first line. */
 async function retitle(id: string) {
   const meta = all()[id]
-  if (!meta || meta.titlePinned || meta.workflowId || meta.meetingId || naming.has(id)) return
+  if (!meta || meta.titlePinned || meta.workflowId || meta.meetingId || meta.lead || naming.has(id)) return
   const own = getAccount(meta.model.accountId)
   // ponytail: naming always uses a Claude account; Codex-only users keep the first-message title
   const account = own?.provider === 'claude' ? own : listAccounts().find((a) => a.provider === 'claude')
@@ -372,10 +372,37 @@ async function retitle(id: string) {
     naming.delete(id)
   }
 }
+/** The user ending chats (closing their panes or session): a worker is its orchestrator's to stop, so it keeps going. */
+export function endChats(ids: string[]) {
+  for (const id of ids) {
+    const lead = all()[id]?.lead
+    if (!lead || !all()[lead.chatId]) markDone(id) // in the same batch as its orchestrator, that one's markDone stops it
+  }
+}
+
 /** Done stops the agent too: a chat nobody can see anymore must not keep working or asking for permissions. */
 export function markDone(id: string) {
   interrupt(id)
   if (all()[id]) update(id, { done: true })
+  const team = all()[id]?.team
+  if (!team) return
+  Object.values(team.chats).forEach(markDone) // an orchestrator's workers go with it
+  crew.stop(id)
+}
+
+/** Stop now, pick this up later: the orchestrator and its workers stop where they are, every chat and session kept. Resume tells it to carry on. */
+export async function pauseTeam(id: string, on: boolean) {
+  const m = all()[id]
+  if (!m?.team) return
+  update(id, { team: { ...m.team, paused: on } })
+  if (!on) {
+    const r = running.get(id)
+    if (r?.busy) await r.done // a pause still stopping would turn the message away as still working
+    return sendSafe(id, 'Pick up where you left off: check where each worker was (team, worker_read), then carry on.')
+  }
+  interrupt(id)
+  Object.values(m.team.chats).forEach(interrupt)
+  append(id, { t: 'notice', text: t('Paused. Every chat is kept; Resume picks it up.'), ts: Date.now() })
 }
 
 export function answerPermission(reqId: string, decision: PermissionDecision) {
@@ -438,6 +465,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const direct = slash && account.provider === 'claude'
 
   if (meta.done) update(id, { done: false }) // picking a finished chat back up
+  if (meta.team?.paused) update(id, { team: { ...meta.team, paused: false } }) // talking to a paused orchestrator picks it back up
   const before = logOf(id).slice()
   const images = (opts.images ?? []).filter((n) => imagePath(n))
   if (!opts.raw) append(id, { t: 'user', text, ...(images.length ? { images } : {}), ts: Date.now() })
@@ -497,7 +525,11 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       // an agent inside WSL has its own ~: the meetings are on the Windows side
       wslOf(cwd) ? MEETINGS_NOTE.replace('~/those-guys/meetings', pathFor(cwd, join(homedir(), 'those-guys', 'meetings'))) : MEETINGS_NOTE,
       meta.meetingId ? `This chat is about the meeting recorded in ${cwd}. Its transcript.md is appended live while the meeting is recorded: re-read it before every answer. summary.md is its summary once written.` : '',
+      meta.team ? teamNote(meta) : '',
+      meta.lead ? workerNote(meta) : '',
     ].filter(Boolean).join('\n'),
+    // an orchestrator gets its team's tools and never edits; a worker can't ask the user anything
+    ...(meta.team ? { mcp: crew.serve(id), disallow: ['Edit', 'Write', 'NotebookEdit'] } : meta.lead ? { disallow: ['AskUserQuestion'] } : {}),
     images: images.map((n) => imagePath(n)!),
     resume: sess?.id,
     dirs: meta.dirs,
@@ -529,14 +561,16 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     askPermission: (tool, summary) =>
       new Promise<PermissionDecision>((resolve) => {
         const reqId = randomUUID()
+        // A worker's prompt (its mode didn't cover it) is asked in its orchestrator's chat: the user only talks to the orchestrator.
+        const where = meta.lead && all()[meta.lead.chatId] ? meta.lead.chatId : id
         const done = (d: PermissionDecision) => {
           pendingPerms.delete(reqId)
           resolve(d)
-          append(id, { t: 'permission_done', reqId, decision: d, ts: Date.now() })
+          append(where, { t: 'permission_done', reqId, decision: d, ts: Date.now() })
         }
         pendingPerms.set(reqId, done)
         ctrl.signal.addEventListener('abort', () => pendingPerms.has(reqId) && done('deny'))
-        append(id, { t: 'permission', reqId, tool, summary, ts: Date.now() })
+        append(where, { t: 'permission', reqId, tool, summary, ...(where !== id && { role: meta.lead!.role }), ts: Date.now() })
       }),
     askQuestions: (questions) =>
       ask((reqId) => ({ t: 'question', reqId, questions }), (reqId, answers) => ({ t: 'question_done', reqId, answers }), null),
@@ -544,6 +578,11 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       ask<PlanReply>((reqId) => ({ t: 'plan', reqId, plan }), (reqId, reply) => ({ t: 'plan_done', reqId, reply }), { feedback: '' }).then((r) => {
         // a handoff to an account that's gone falls back to this agent implementing
         if ('feedback' in r) return r
+        if (r.team) {
+          const mode = all()[id].work ?? 'auto'
+          setMode(id, mode)
+          return { mode, team: r.team } // the renderer opens the team's orchestrator with this plan
+        }
         if (r.model && getAccount(r.model.accountId)) handoff = r.model // another model implements once this turn ends
         else implement = account.provider === 'codex'
         const mode = all()[id].work ?? 'auto' // back to the chat's own Build mode
@@ -614,6 +653,36 @@ export function commands(id: string) {
 const MEETINGS_NOTE =
   "The user's recorded meetings are in ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/, each with meeting.json (title, label: the company it's for or Personal, language, start and end time), " +
   'transcript.md (**Me** is the user, **Them** the other participants) and summary.md when summarized. When the user refers to a meeting (by topic, date or company), find it there (newest first) and read it.'
+
+/** What an orchestrator chat needs from crew.ts (set by index.ts; crew.ts imports this file). */
+type McpStdio = { command: string; args: string[]; env?: Record<string, string> }
+let crew: { serve: (leadId: string) => McpStdio; stop: (leadId: string) => void } = { serve: () => ({ command: '', args: [] }), stop: () => {} }
+export const setCrew = (c: typeof crew) => (crew = c)
+
+/** What an orchestrator is told about its team and how to run it; the team's own instructions go last. */
+function teamNote(m: ChatMeta) {
+  const team = m.team!
+  const mode = isStage(m.mode) ? m.work ?? 'auto' : m.mode
+  return [
+    `You lead the team "${team.name}" in the app "those guys": you orchestrate and validate, your workers do the work. Never edit files yourself.`,
+    'Your workers, through your crew tools (team, worker_send, worker_wait, worker_read, worker_stop). Each role keeps its own chat, so a follow-up to the same role remembers its earlier work:',
+    ...team.workers.map((w) => `- ${w.role} (${w.model.model}, ${w.mode === 'review' ? 'read only' : `works in your permission mode, ${mode}`}${w.many ? `; runs in as many copies as you see fit: "${w.role} 2", "${w.role} 3"…` : ''})${w.brief ? `: ${w.brief}` : ''}`),
+    'Split the task into steps. Give each step to the right worker with worker_send, with complete instructions (what to do, which files, what done looks like), then worker_wait.',
+    'Workers share this folder: run workers that edit at the same time only on separate files, and tell each one which files are its own and which to leave alone. Overlapping work goes to one worker.',
+    'Check every result yourself (read the diff, run the checks) before the next step, and send fixes back to whoever made the change. After each step, tell the user in one or two lines where things stand.',
+    "Workers can't ask the user anything: answer their questions yourself, or ask the user. When a worker waits on the user to allow something your mode doesn't cover, tell the user what it needs and never work around it.",
+    'The user talks only to you. When they ask for status or feedback, answer from what your workers report (team, worker_read).',
+    team.instructions.trim() ? `This team's own instructions:\n${team.instructions.trim()}` : '',
+  ].filter(Boolean).join('\n')
+}
+
+function workerNote(m: ChatMeta) {
+  const team = all()[m.lead!.chatId]?.team
+  const role = m.lead!.role // a copy is "<role> 2"
+  const brief = team?.workers.find((w) => w.role === role || (w.many && role.startsWith(`${w.role} `)))?.brief
+  return `You are the ${m.lead!.role} on the team "${team?.name ?? ''}" in the app "those guys".${brief ? ` ${brief}` : ''} Your messages come from the team's orchestrator, not the user. ` +
+    "Do the work you're given, then end with a short report: what you changed and what you checked. If you need a decision, end your turn with the question; the orchestrator answers it. You can't ask the user yourself."
+}
 
 let projectPathOf: (projectId: string) => string = () => process.cwd()
 export const setProjectResolver = (f: (projectId: string) => string) => (projectPathOf = f)

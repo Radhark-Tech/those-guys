@@ -22,6 +22,9 @@ import { shq } from '../shared/os'
 // one pipe per data folder, so a second instance (TG_USER_DATA) doesn't collide
 export const socketPath = () => (isWin ? `\\\\.\\pipe\\those-guys-${createHash('sha1').update(dataDir()).digest('hex').slice(0, 12)}` : join(dataDir(), 'mcp.sock'))
 const RELAY = 'const s=require(`net`).connect(process.argv[1]);process.stdin.pipe(s).pipe(process.stdout)'
+/** How an agent CLI starts a stdio MCP client for a socket (a named pipe on Windows) here: nc, or the app's own exe as plain Node. */
+export const stdioFor = (path: string): { command: string; args: string[]; env?: Record<string, string> } =>
+  isWin ? { command: process.execPath, args: ['-e', RELAY, path], env: { ELECTRON_RUN_AS_NODE: '1' } } : { command: 'nc', args: ['-U', path] }
 export const setupCommand = () =>
   isWin
     ? `claude mcp add those-guys -e ELECTRON_RUN_AS_NODE=1 -- ${[process.execPath, '-e', RELAY, socketPath()].map((a) => shq(a, true)).join(' ')}`
@@ -63,13 +66,13 @@ const slim = (e: LogEntry) => {
   return rest
 }
 
-function pendingPermission(entries: LogEntry[]) {
+export function pendingPermission(entries: LogEntry[]) {
   const done = new Set(entries.flatMap((e) => (e.t === 'permission_done' ? [e.reqId] : [])))
   const p = entries.findLast((e) => e.t === 'permission' && !done.has(e.reqId))
   return p?.t === 'permission' ? { tool: p.tool, summary: p.summary } : null
 }
 
-function chatView(id: string, since?: number) {
+export function chatView(id: string, since?: number) {
   const c = chats.getChat(id)
   if (!c.meta) throw new Error(`No chat ${id}`)
   // Default: from the last message sent, which is what a caller waiting on a reply wants.
