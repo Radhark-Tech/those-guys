@@ -11,6 +11,7 @@ vi.mock('node:fs', async (orig) => {
   const fs = await orig<typeof import('node:fs')>()
   return { ...fs, existsSync: (p: string) => p.endsWith('meetingd/meetingd') || fs.existsSync(p) } // the helper "is built"
 })
+Object.defineProperty(process, 'platform', { value: 'darwin' }) // and this is a Mac, also on CI's Linux
 vi.mock('node:child_process', () => ({
   execFile: vi.fn(),
   spawn: vi.fn(() => {

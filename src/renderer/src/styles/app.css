@@ -954,6 +954,13 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .wbody.wteam { grid-template-columns:minmax(0, 900px) }
 .wbt { display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600; color:var(--text) }
 .wbt .g { width:14px; height:14px; fill:none; stroke:var(--brand); stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+.wbody.wteam.tpls { grid-template-columns:minmax(0, 900px) minmax(240px, 320px) }
+.ttpl { gap:8px; overflow-y:auto; min-height:0 }
+.ttpl .tpl { display:flex; flex-direction:column; gap:4px; text-align:left; padding:9px 11px; border:1px solid var(--line); border-radius:8px; background:var(--pane); font-size:12.5px }
+.ttpl .tpl:hover { border-color:var(--line2) }
+.ttpl .tpl[aria-pressed=true] { border-color:color-mix(in srgb, var(--brand) 50%, var(--line2)); background:color-mix(in srgb, var(--brand) 5%, var(--pane)) }
+.ttpl .tpl span { color:var(--muted); line-height:1.4 }
+.ttpl .tpl em { margin-top:auto; padding-top:2px; font-style:normal; font-size:11px; color:var(--faint) }
 .org { display:flex; flex-direction:column; align-items:safe center; padding:12px 8px 8px; border:1px solid var(--line); border-radius:9px; background:var(--pane); overflow-x:auto }
 .org .oc { position:relative; width:180px; flex:none; border:1px solid var(--line2); border-radius:8px; background:var(--sunk); padding:8px 9px; display:flex; flex-direction:column; gap:5px; text-align:left }
 .org .oc.lead { width:240px; border-color:color-mix(in srgb, var(--plan) 50%, var(--line2)) }

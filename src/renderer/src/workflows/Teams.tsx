@@ -5,6 +5,7 @@ import { popAt, menuAt, confirmDlg, NewButton } from '../ui'
 import { call, errText, mod, kbd } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { TEAM_ICON, teamLine } from '../panes/ChatPane'
+import { TEMPLATES, fromTemplate } from './teamTemplates'
 import { t } from '../../../shared/i18n'
 import type { ModelChoice, PermissionMode, Team, TeamDraft, Worker } from '../../../shared/types'
 
@@ -140,7 +141,7 @@ function Editor({ initial }: { initial: Team }) {
         {!isNew && <button className="btn" onClick={del}>{t('Delete')}</button>}
         <button className="btn go" disabled={!dirty && !isNew} onClick={save}>{t('Save')} <kbd>{kbd('⌘S')}</kbd></button>
       </div>
-      <div className="wbody wteam">
+      <div className={`wbody wteam${isNew ? ' tpls' : ''}`}>
         <div className="wform">
           <Builder f={f} onDraft={(d) => upd({ name: d.name, model: d.model, mode: d.mode, workers: d.workers, instructions: d.instructions })} />
           <label className="wl">{t('Name')}
@@ -153,6 +154,7 @@ function Editor({ initial }: { initial: Team }) {
             <textarea value={f.instructions} spellCheck={false} placeholder={t('How this team works through a task: who does what, in what order, what to check before moving on. Create team writes this for you.')} onChange={(e) => upd({ instructions: e.target.value })} />
           </label>
         </div>
+        {isNew && <Templates cur={f.name} onPick={setF} />}
       </div>
     </div>
   )
@@ -212,6 +214,25 @@ function Organogram({ f, upd, setWorker }: { f: Team; upd: (p: Partial<Team>) =>
   )
 }
 
+/** Teams to start from, beside the new team's form, with models picked from the accounts there are; picking one fills the whole form. */
+function Templates({ cur, onPick }: { cur: string; onPick: (x: Team) => void }) {
+  const accounts = useApp((s) => s.accounts)
+  return (
+    <aside className="wl ttpl">{t('Start from a template')}
+      {TEMPLATES.map((tpl) => {
+        const x = fromTemplate(tpl, accounts)
+        return (
+          <button key={tpl.name} className="tpl" aria-pressed={cur === x.name} onClick={() => onPick(x)}>
+            <b>{x.name}</b>
+            <span>{tpl.blurb}</span>
+            <em>{teamLine(x)}</em>
+          </button>
+        )
+      })}
+    </aside>
+  )
+}
+
 /** A sentence in, a team out: the picked model drafts the orchestrator, the workers and the instructions (or changes them). */
 function Builder({ f, onDraft }: { f: Team; onDraft: (d: TeamDraft) => void }) {
   const [text, setText] = useState('')
@@ -238,7 +259,7 @@ function Builder({ f, onDraft }: { f: Team; onDraft: (d: TeamDraft) => void }) {
   }
   return (
     <div className="wbuild">
-      <div className="wbt"><G><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /></G>{fresh ? t('Create team with a model') : t('Change the team with a model')}</div>
+      <div className="wbt"><G><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /></G>{t('Edit team with a prompt')}</div>
       <textarea value={text} rows={2} disabled={busy} aria-label={t('Describe the team')}
         placeholder={fresh ? t('Describe it: “Codex leads and checks every step, Opus builds, a GPT reviewer reads each diff”') : t('Ask for a change: “add a tester on Sonnet”, “reviewer on Opus”, “no tester”')}
         onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && mod(e)) { e.preventDefault(); build() } }} />
