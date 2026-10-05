@@ -1,7 +1,7 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useApp, get, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
 import { addPane, enqueue, loadChat, openInCode, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
-import { call, isWin, slash, kbd, OS } from '../api'
+import { call, isWin, slash, kbd, mod, OS } from '../api'
 import { popAt, menuAt, openMenu, type MenuItem } from '../ui'
 import { ModelPicker } from './ModelPicker'
 import { AgentPet } from './AgentMark'
@@ -262,6 +262,62 @@ const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model 
     </div>
   )
 })
+
+/**
+ * ⌘F: finds text in the transcript right after the bar, highlighting every match natively (CSS highlights, no DOM changes).
+ * ponytail: a match split across elements (bold, links) or inside a folded tool run isn't found; walk textContent offsets if that matters
+ */
+function FindBar({ entries, tick, onClose }: { entries: LogEntry[]; tick: number; onClose: () => void }) {
+  const bar = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const [q, setQ] = useState('')
+  const [i, setI] = useState(0)
+  const [ranges, setRanges] = useState<Range[]>([])
+  const jump = useRef(false) // scroll to the current match only when the user moves, not when the chat grows
+  useEffect(() => input.current?.select(), [tick])
+  useEffect(() => {
+    const lq = q.toLowerCase()
+    const tui = bar.current?.nextElementSibling
+    const found: Range[] = []
+    if (tui && lq) {
+      const w = document.createTreeWalker(tui, NodeFilter.SHOW_TEXT)
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        const s = n.textContent!.toLowerCase()
+        for (let at = s.indexOf(lq); at >= 0; at = s.indexOf(lq, at + lq.length)) {
+          const r = new Range()
+          r.setStart(n, at)
+          r.setEnd(n, at + lq.length)
+          found.push(r)
+        }
+      }
+    }
+    setRanges(found)
+  }, [q, entries])
+  const cur = ranges.length ? ((i % ranges.length) + ranges.length) % ranges.length : -1
+  useEffect(() => {
+    CSS.highlights.set('find', new Highlight(...ranges))
+    if (cur < 0) return void CSS.highlights.delete('find-cur')
+    CSS.highlights.set('find-cur', new Highlight(ranges[cur]))
+    if (jump.current) ranges[cur].startContainer.parentElement?.scrollIntoView({ block: 'center' })
+    jump.current = false
+  }, [ranges, cur])
+  useEffect(() => () => { CSS.highlights.delete('find'); CSS.highlights.delete('find-cur') }, [])
+  const step = (d: number) => { jump.current = true; setI(cur + d) }
+  return (
+    <div className="findbar" ref={bar}>
+      <input ref={input} autoFocus value={q} placeholder={t('Find in chat')} aria-label={t('Find in chat')}
+        onChange={(e) => { jump.current = true; setQ(e.target.value); setI(0) }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1) }
+          if (e.key === 'Escape') { e.preventDefault(); onClose() }
+        }} />
+      <small>{cur >= 0 ? `${cur + 1}/${ranges.length}` : q && t('No match')}</small>
+      <button title={t('Previous match (⇧↩)')} disabled={!ranges.length} onClick={() => step(-1)}><G><path d="M6 15l6-6 6 6" /></G></button>
+      <button title={t('Next match (↩)')} disabled={!ranges.length} onClick={() => step(1)}><G><path d="M6 9l6 6 6-6" /></G></button>
+      <button title={t('Close (esc)')} onClick={onClose}><G><path d="M6 6l12 12M18 6L6 18" /></G></button>
+    </div>
+  )
+}
 
 const terminalCmd = (accountId: string, text: string) => {
   const dir = acct(accountId)?.account.configDir
@@ -589,9 +645,23 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
     return () => { drafts.set(chatId, draft.current) }
   }, [chatId])
   const ta = useRef<HTMLTextAreaElement>(null)
+  const ro = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (focused) ta.current?.focus()
   }, [focused])
+  // ⌘F opens the find bar, or reselects its text when open; 0 = closed. Only the focused chat on screen takes it.
+  const [find, setFind] = useState(0)
+  useEffect(() => {
+    if (!focused) return
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (!mod(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f' || !(ta.current ?? ro.current)?.offsetParent) return
+      e.preventDefault()
+      setFind((n) => n + 1)
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [focused])
+  const endFind = () => { setFind(0); ta.current?.focus() }
   const path = useApp((s) => s.projects.find((p) => p.id === s.chats[chatId]?.meta.projectId)?.path)
   // ↑/↓ walk this folder's past prompts; typing ends the walk. ctrl+r searches every prompt.
   const walk = useRef<Promise<{ list: string[]; i: number; draft: string }> | null>(null)
@@ -680,8 +750,9 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   if (meta.lead)
     return (
       <>
+        {find > 0 && <FindBar entries={entries} tick={find} onClose={endFind} />}
         <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} />
-        <div className="ro">
+        <div className="ro" ref={ro}>
           <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
           <span>{t('Read only: the {role} takes work from its orchestrator. Talk to the orchestrator.', { role: meta.lead.role })}</span>
           <button className="btn ghost" onClick={() => revealChat(pid, meta.lead!.chatId)}>{t('Go to orchestrator')}</button>
@@ -691,6 +762,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const team = meta.team
   const body = (
     <>
+      {find > 0 && <FindBar entries={entries} tick={find} onClose={endFind} />}
       <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} />
       <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})` }}>
         {search && (

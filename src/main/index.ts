@@ -588,7 +588,7 @@ app.whenReady().then(() => {
     const u = new URL(req.url)
     const rel = decodeURIComponent(u.pathname.slice(1))
     const [pid, ...name] = rel.split('/')
-    const file = u.host === 'look' ? look.lookAssetPath(rel) : u.host === 'img' ? chats.imagePath(rel) : u.host === 'out' && name.length === 1 ? chats.outPath(pid, name[0]) : null
+    const file = u.host === 'look' ? look.lookAssetPath(rel) : u.host === 'img' ? chats.imagePath(rel) : u.host === 'out' ? chats.outPath(pid, name.join('/')) : null
     return file ? net.fetch(pathToFileURL(file).toString()) : new Response('not found', { status: 404 })
   })
   projects = load<Project[]>('projects.json', []).map((p) => ({ ...p, path: slash(p.path) }))

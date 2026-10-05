@@ -984,4 +984,10 @@ export const PT: Record<string, string> = {
   'Features with clear behaviour: tests are written and seen failing first, then implementers make them pass.': 'Funcionalidades com comportamento claro: os testes são escritos e vistos falhando primeiro, depois os implementadores os fazem passar.',
   'Bug hunt': 'Caça ao bug',
   'Hard bugs: reproduced first, two independent root causes, then the smallest fix.': 'Bugs difíceis: reproduzidos primeiro, duas causas-raiz independentes, depois a menor correção.',
+  'Find in chat': 'Buscar no chat',
+  'Previous match (⇧↩)': 'Resultado anterior (⇧↩)',
+  'Next match (↩)': 'Próximo resultado (↩)',
+  'Close (esc)': 'Fechar (esc)',
+  'Group meetings': 'Agrupar reuniões',
+  'No label': 'Sem etiqueta',
 }

@@ -13,6 +13,7 @@ import { t, dateLocale, getLang } from '../../../shared/i18n'
 const LANG_KEY = 'tg.meetLang'
 const MODEL_KEY = 'tg.meetModel'
 const MIC_KEY = 'tg.meetMic'
+const GROUP_KEY = 'tg.meetByLabel' // the list grouped by label instead of by date
 const stored = <T,>(k: string): T | null => {
   try {
     return JSON.parse(localStorage.getItem(k) ?? 'null')
@@ -194,6 +195,19 @@ export function MeetingsView() {
   const liveId = useApp((s) => s.meetLive?.id)
   useEffect(() => void refreshMeetings(), [])
   const cur = list.find((m) => m.id === sel.id)
+  // By date: one list, newest first. By label: a group per label (A–Z, unlabeled last), newest first in each.
+  const [byLabel, setByLabel] = useState(() => stored<boolean>(GROUP_KEY) ?? false)
+  const group = (v: boolean) => { setByLabel(v); keep(GROUP_KEY, v) }
+  const groups: [string, Meeting[]][] = byLabel
+    ? [...new Set(list.map((m) => m.label ?? ''))].sort((a, b) => (!a ? 1 : !b ? -1 : shown(a).localeCompare(shown(b)))).map((l) => [l, list.filter((m) => (m.label ?? '') === l)])
+    : [['', list]]
+  const row = (m: Meeting) => (
+    <button key={m.id} className="sess" aria-current={sel.id === m.id} onClick={() => openMeeting(m.id)}>
+      <span className={`led ${liveId === m.id ? 'busy' : m.chatIds.summary ? 'on' : 'off'}`} style={{ ['--sc' as any]: `var(${liveId === m.id ? '--err' : '--db'})` }} />
+      <span className="nm">{shown(m.title)}<em>{liveId === m.id ? t('Recording') : `${when(m.startedAt)}${length(m)}`}</em></span>
+      {m.label && !byLabel && <span className="chip" style={tint(m.label)}>{shown(m.label)}</span>}
+    </button>
+  )
   return (
     <div className="view skills wf">
       <nav className="slist" aria-label={t('Meetings')}>
@@ -201,14 +215,16 @@ export function MeetingsView() {
           <b>{t('Meetings')}</b>
           {!isWin && <NewButton title={t('Record a meeting')} onClick={() => set({ meetSel: { id: 'new' } })} />}
         </div>
+        {list.length > 0 && (
+          <div className="sfilt" role="tablist" aria-label={t('Group meetings')}>
+            <button role="tab" aria-selected={!byLabel} onClick={() => group(false)}>{t('Date')}</button>
+            <button role="tab" aria-selected={byLabel} onClick={() => group(true)}>{t('Label')}</button>
+          </div>
+        )}
         <div className="sscroll">
-          {list.map((m) => (
-            <button key={m.id} className="sess" aria-current={sel.id === m.id} onClick={() => openMeeting(m.id)}>
-              <span className={`led ${liveId === m.id ? 'busy' : m.chatIds.summary ? 'on' : 'off'}`} style={{ ['--sc' as any]: `var(${liveId === m.id ? '--err' : '--db'})` }} />
-              <span className="nm">{shown(m.title)}<em>{liveId === m.id ? t('Recording') : `${when(m.startedAt)}${length(m)}`}</em></span>
-              {m.label && <span className="chip" style={tint(m.label)}>{shown(m.label)}</span>}
-            </button>
-          ))}
+          {groups.map(([label, ms]) => byLabel
+            ? <div key={label} className="sgroup"><div className="sh" style={tint(label || undefined)}>{label ? shown(label) : t('No label')} <small>{ms.length}</small></div>{ms.map(row)}</div>
+            : ms.map(row))}
           {!list.length && <p className="sempty">{t('No meetings yet.')}</p>}
         </div>
         <div className="sfoot"><span title={t('One folder per meeting with transcript.md and summary.md. Any chat can read them.')}>~/those-guys/meetings</span></div>

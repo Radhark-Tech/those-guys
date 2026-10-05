@@ -124,21 +124,22 @@ export function pastes(projectId: string): Paste[] {
     .map(({ name, st }) => ({ name, ts: st.mtimeMs, size: st.size, sent: sent.get(name) }))
     .sort((a, b) => b.ts - a.ts)
 }
+/** Every file in the out folder, subfolders included (agents group files per task), as `sub/name` paths. */
 export function outFiles(projectId: string): { name: string; ts: number; size: number }[] {
   let files: string[] = []
   try {
-    files = readdirSync(outDir(projectId))
+    files = readdirSync(outDir(projectId), { recursive: true }).map((f) => String(f).replaceAll('\\', '/'))
   } catch {}
   return files
-    .filter((f) => !f.startsWith('.'))
+    .filter((f) => outPath(projectId, f))
     .map((f) => ({ f, st: statSync(join(outDir(projectId), f)) }))
     .filter(({ st }) => st.isFile())
     .map(({ f, st }) => ({ name: f, ts: st.mtimeMs, size: st.size }))
     .sort((a, b) => b.ts - a.ts)
 }
-/** A file in a project's out folder; plain names only, so nothing outside it resolves. */
+/** A file in a project's out folder, maybe in a subfolder; no `..` or hidden parts, so nothing outside it resolves. */
 export function outPath(projectId: string, name: string): string | null {
-  if (!name || name.includes('/') || name.includes('\\') || name.startsWith('.')) return null
+  if (!name || name.includes('\\') || name.split('/').some((s) => !s || s.startsWith('.'))) return null
   try {
     return join(outDir(projectId), name)
   } catch {
@@ -147,7 +148,7 @@ export function outPath(projectId: string, name: string): string | null {
 }
 /** A file the Artifacts view lists: one of the project's pastes, or an out file. */
 export const artifactPath = (projectId: string, name: string) =>
-  name.includes('/') ? (name.startsWith(`${projectId}/`) ? imagePath(name) : null) : outPath(projectId, name)
+  name.startsWith(`${projectId}/`) ? imagePath(name) : outPath(projectId, name)
 
 const REVIEW = 'Review mode: review the code for this request (bugs, risks, simplifications) and report findings with file:line. Do not edit any files.'
 
@@ -534,7 +535,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     prompt,
     instructions: [
       // a chat outside any project (global workflow runs, meeting chats) has no Artifacts folder
-      meta.projectId ? `Save files you download or produce for the user (images, docs, exports) in ${pathFor(cwd, outDir(meta.projectId))} — they show in the app's Artifacts view.` : '',
+      meta.projectId ? `Save files you download or produce for the user (images, docs, exports) in ${pathFor(cwd, outDir(meta.projectId))} — they show in the app's Artifacts view. When you hand the user such files, tell them they're in Artifacts.` : '',
       // an agent inside WSL has its own ~: the meetings are on the Windows side
       wslOf(cwd) ? MEETINGS_NOTE.replace('~/those-guys/meetings', pathFor(cwd, join(homedir(), 'those-guys', 'meetings'))) : MEETINGS_NOTE,
       meta.meetingId ? `This chat is about the meeting recorded in ${cwd}. Its transcript.md is appended live while the meeting is recorded: re-read it before every answer. summary.md is its summary once written.` : '',

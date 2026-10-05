@@ -9,7 +9,7 @@ const runClaude = vi.hoisted(() => vi.fn(async (o: any) => o.emit({ t: 'turn_end
 const claudeOnce = vi.hoisted(() => vi.fn(async () => ''))
 vi.mock('./agents/claude', () => ({ runClaude, claudeOnce }))
 vi.mock('./agents/codex', () => ({ runCodex: vi.fn() }))
-import { answerPermission, attach, createChat, endChats, getChat, interrupt, pauseTeam, runsOf, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
+import { answerPermission, artifactPath, attach, createChat, endChats, getChat, interrupt, outFiles, outPath, pauseTeam, runsOf, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
 
 describe('chat setup failure', () => {
   it('reports the error, never stays busy, and accepts a retry', async () => {
@@ -192,6 +192,19 @@ describe('app commands', () => {
     await sendMessage(chat.id, '/export')
     const out = join(dir, '.those-guys', 'out')
     expect(readFileSync(join(out, readdirSync(out)[0]), 'utf8')).toContain('## User\n\nhi')
+  })
+  it('lists out files in subfolders, and nothing outside the folder resolves', async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'tg-'))
+    setProjectResolver(() => dir)
+    mkdirSync(join(dir, '.those-guys', 'out', 'plll-9127', '.hid'), { recursive: true })
+    writeFileSync(join(dir, '.those-guys', 'out', 'plll-9127', 'a.png'), 'x')
+    writeFileSync(join(dir, '.those-guys', 'out', 'plll-9127', '.hid', 'b.png'), 'x')
+    expect(outFiles('p').map((f) => f.name)).toEqual(['plll-9127/a.png'])
+    expect(artifactPath('p', 'plll-9127/a.png')).toBe(join(dir, '.those-guys', 'out', 'plll-9127', 'a.png'))
+    for (const bad of ['../x', 'a/../../x', '.hid/b.png', 'a//b', 'a\\b']) expect(outPath('p', bad)).toBeNull()
   })
 })
 
