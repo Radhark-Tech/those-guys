@@ -1,6 +1,7 @@
 import { app, Notification, shell } from 'electron'
-import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { MEETING_LANGS, transcriptLine, type Meeting, type MeetingLang, type MeetingState, type MicList, type ModelChoice } from '../shared/types'
@@ -201,10 +202,20 @@ export function meetingChat(id: string, model: ModelChoice, kind: 'live' | 'summ
   return chat.id
 }
 
-const SUMMARY = (lang: MeetingLang, untitled?: boolean) =>
+/** The user's full name from macOS (id -F), else their login. */
+const userName = () => {
+  try {
+    return execFileSync('id', ['-F'], { encoding: 'utf8' }).trim() || userInfo().username
+  } catch {
+    return userInfo().username
+  }
+}
+
+const SUMMARY = (lang: MeetingLang, untitled?: boolean, me = userName()) =>
   (untitled ? `This meeting has no name yet: make the first line of summary.md "# " and a short name for it (3 to 6 words, in ${MEETING_LANGS[lang]}), nothing else on that line. ` : '') +
   `Read meeting.json and transcript.md in this folder: a meeting transcribed on-device (meeting.json says who it's for when labeled), so expect some misheard words (fix them from context). ` +
-  `**Me** is the user, **Them** the other participants. Write summary.md in this folder, in ${MEETING_LANGS[lang]}, with: ` +
+  `**Me** is the user, ${me}; **Them** the other participants (use their names when the transcript says them). ` +
+  `The summary gets shared (Slack, email), so never write "Me" or "Them" in it: write ${me} for the user, and the others' names or "the team". Write summary.md in this folder, in ${MEETING_LANGS[lang]}, with: ` +
   `a short overview, key points, decisions, action items (owner and due date when said) and open questions. ` +
   `Leave out what wasn't discussed. Then reply with just the action items.`
 
