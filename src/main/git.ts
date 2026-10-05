@@ -59,16 +59,20 @@ export async function gitStatus(cwd: string): Promise<GitStatus | null> {
   }
 }
 
-/** Local branches, most recently committed first. */
+/** Local branches and the remotes' (origin/x as x: switching to it makes the local one), most recently committed first. */
 export async function gitBranches(cwd: string): Promise<string[]> {
-  const { stdout } = await run('git', ['branch', '--sort=-committerdate', '--format=%(refname:short)'], { cwd })
-  return stdout.split('\n').filter(Boolean)
+  const { stdout } = await run('git', ['for-each-ref', '--sort=-committerdate', '--format=%(refname)', 'refs/heads', 'refs/remotes'], { cwd })
+  const names = stdout.split('\n').filter((r) => r && !r.endsWith('/HEAD')).map((r) => r.replace(/^refs\/(heads|remotes\/[^/]+)\//, ''))
+  return [...new Set(names)]
 }
 
+/** Brings in branches made on the remote; a remote that wants a password fails instead of waiting. */
+export const gitFetch = (cwd: string) => tryGit(cwd, ['fetch', '--all', '--prune', '--quiet'], 30_000)
+
 /** Git's own message on failure (e.g. local changes would be overwritten), null when it worked. */
-async function tryGit(cwd: string, args: string[]): Promise<string | null> {
+async function tryGit(cwd: string, args: string[], timeout?: number): Promise<string | null> {
   try {
-    await run('git', args, { cwd })
+    await run('git', args, { cwd, timeout })
     return null
   } catch (e: any) {
     return String(e.stderr || e.message).trim()

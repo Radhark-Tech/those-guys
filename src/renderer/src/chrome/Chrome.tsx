@@ -448,8 +448,16 @@ function BranchPop({ pid }: { pid: string }) {
   const [q, setQ] = useState('')
   const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [fetching, setFetching] = useState(true)
   useEffect(() => {
-    call('git:branches', pid).then(setBranches)
+    let live = true
+    call('git:branches', pid).then((b) => live && setBranches(b))
+    // the local list shows at once; the remote's new branches join it after the fetch
+    call('git:fetch', pid)
+      .then(() => call('git:branches', pid))
+      .then((b) => live && setBranches(b))
+      .finally(() => live && setFetching(false))
+    return () => void (live = false)
   }, [pid])
   const run = async (p: Promise<string | null>, ok: string) => {
     setBusy(true)
@@ -466,7 +474,7 @@ function BranchPop({ pid }: { pid: string }) {
   return (
     <div className="brpop">
       <div className="brhead"><b>{t('Switch branch')}</b><button onClick={closePop} aria-label={t('Close')}>×</button></div>
-      <small>{t('Applies to every conversation in this project.')}</small>
+      <small>{t('Applies to every conversation in this project.')}{fetching && ` ${t('Fetching…')}`}</small>
       <input className="sfind" autoFocus value={q} placeholder={creating ? t('New branch name…') : t('Find a branch…')} aria-label={creating ? t('New branch name') : t('Find a branch')}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {

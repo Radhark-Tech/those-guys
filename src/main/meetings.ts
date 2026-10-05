@@ -110,6 +110,21 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
   const proc = spawn(helper(), ['record', lang, ...(mic ? [mic] : [])], { stdio: ['pipe', 'pipe', 'pipe'] })
   cur = { id, proc, status: 'installing' }
   let lines = 0
+  let heard = Date.now() // last time anyone spoke; 5 quiet minutes suggest stopping, 10 stop
+  let nudged = false
+  const quiet = setInterval(() => {
+    const idle = Date.now() - heard
+    if (cur?.id !== id || cur.status !== 'recording') return
+    if (idle >= 10 * 60_000) {
+      stopMeeting()
+      notify(t('Recording stopped'), t('No one spoke for 10 minutes, so "{title}" was stopped. Its transcript is saved.', { title }), () => showApp() && send('meetings:open', { id }))
+    } else if (idle >= 5 * 60_000 && !nudged) {
+      nudged = true
+      const text = t('No one has spoken for 5 minutes. The recording stops by itself after 10.')
+      send('meeting:warn', { id, text })
+      notify(t('Stop recording?'), text, stopMeeting)
+    }
+  }, 15_000)
   const began: { me?: number; them?: number } = {} // when each side's current utterance was first heard
   createInterface({ input: proc.stdout! }).on('line', (l) => {
     let ev: any
@@ -121,6 +136,11 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
     if (ev.t === 'seg') {
       const who: 'me' | 'them' = ev.who === 'me' ? 'me' : 'them'
       began[who] ??= Date.now()
+      heard = Date.now()
+      if (nudged) {
+        nudged = false
+        send('meeting:warn', { id, text: undefined })
+      }
       if (!ev.final) return send('meeting:segment', { id, who, text: String(ev.text), final: false })
       const at = began[who]! - meta.startedAt
       delete began[who]
@@ -130,7 +150,10 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
         lines++
       }
       send('meeting:segment', { id, who, text: line, final: true })
-    } else if (ev.t === 'status' && (ev.s === 'installing' || ev.s === 'recording')) state({ id, status: ev.s })
+    } else if (ev.t === 'status' && (ev.s === 'installing' || ev.s === 'recording')) {
+      if (ev.s === 'recording') heard = Date.now()
+      state({ id, status: ev.s })
+    }
     else if (ev.t === 'level') {
       const level = { me: Number(ev.me) || 0, them: Number(ev.them) || 0 }
       send('meeting:level', { id, ...level })
@@ -145,6 +168,7 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
   proc.stderr!.on('data', (d) => log('meetingd', String(d).trim()))
   proc.on('error', (err) => log('meetingd', `spawn: ${err.message}`))
   proc.on('close', (code) => {
+    clearInterval(quiet)
     const error = code ? (cur?.id === id && cur.error) || t('The recorder stopped unexpectedly (exit {code}).', { code }) : undefined
     if (cur?.id === id) cur = null
     if (existsSync(dirOf(id))) update(id, { endedAt: Date.now() })
@@ -310,20 +334,25 @@ const chromeMeeting = () =>
     ),
   )
 
+function notify(title: string, body: string, onClick: () => void) {
+  if (!Notification.isSupported()) return
+  const n = new Notification({ title, body })
+  shown.add(n)
+  n.on('click', () => {
+    shown.delete(n)
+    onClick()
+  })
+  n.on('close', () => shown.delete(n))
+  n.show()
+}
+
 async function micOn() {
   // ponytail: any app using the mic (dictation, Siri) prompts too; match the Chrome tab only if that gets noisy
   if (cur || Date.now() - lastPrompt < 5 * 60_000 || !Notification.isSupported() || getPrefs().notify === false) return
   lastPrompt = Date.now()
   const title = await chromeMeeting()
   if (cur) return
-  const n = new Notification({ title: t('Meeting started?'), body: title ? t('Click to record "{title}" with a live transcript.', { title }) : t('Click to record it with a live transcript.') })
-  shown.add(n)
-  n.on('click', () => {
-    shown.delete(n)
-    if (showApp()) send('meetings:prompt', { title })
-  })
-  n.on('close', () => shown.delete(n))
-  n.show()
+  notify(t('Meeting started?'), title ? t('Click to record "{title}" with a live transcript.', { title }) : t('Click to record it with a live transcript.'), () => showApp() && send('meetings:prompt', { title }))
 }
 
 /** On quit: the recording ends where it is (its transcript so far is kept), and the mic watcher goes. */

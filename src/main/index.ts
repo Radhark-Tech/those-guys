@@ -9,7 +9,7 @@ import { FILES, type Project } from '../shared/types'
 import { ARGS, badArgs, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
 import { load, save } from './store'
 import * as pty from './pty'
-import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, isSha } from './git'
+import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, isSha } from './git'
 import { inside, listDir, createPath, renamePath, trashPath, allFiles, search, replaceIn, headText, watchProject, unwatchProject, viaProvider, pStat, pReaddir, pRead, pWrite, pMkdir, pDelete, pRename } from './files'
 import * as lsp from './lsp'
 import * as look from './look'
@@ -262,6 +262,7 @@ function registerIpc() {
   // git + files, scoped to a project
   handle('git:status', (_e, projectId: string) => gitStatus(projectPath(projectId)))
   handle('git:branches', (_e, projectId) => gitBranches(projectPath(projectId)))
+  handle('git:fetch', (_e, projectId) => gitFetch(projectPath(projectId)))
   handle('git:switch', (_e, projectId, name, create) => gitSwitch(projectPath(projectId), name, create))
   handle('git:push', (_e, projectId) => gitPush(projectPath(projectId)))
   handle('git:pull', (_e, projectId) => gitPull(projectPath(projectId)))

@@ -42,6 +42,7 @@ export interface Calls {
   'git:status': (projectId: string) => GitStatus | null
   'git:head': (projectId: string, path: string) => string
   'git:branches': (projectId: string) => string[]
+  'git:fetch': (projectId: string) => string | null
   /** null when it worked, else git's message */
   'git:switch': (projectId: string, name: string, create: boolean) => string | null
   'git:push': (projectId: string) => string | null
@@ -275,6 +276,7 @@ export const ARGS: { [K in CallName]: string } = {
   'git:status': 's',
   'git:head': 's s',
   'git:branches': 's',
+  'git:fetch': 's',
   'git:switch': 's s b',
   'git:push': 's',
   'git:pull': 's',
