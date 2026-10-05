@@ -7,6 +7,7 @@ import { codexHome, codexModels, contextWindowOf } from './models'
 import type { Account, ModelInfo, PermissionMode } from '../../shared/types'
 import { inHost, isWin, killTree, pathFor, wslEnv } from '../platform'
 import { lookupMiss, shell } from './shell'
+import { updateCmd } from './versions'
 import { t } from '../../shared/i18n'
 
 // Warnings Codex prints on every run that say nothing about this chat.
@@ -61,11 +62,28 @@ function readLimits(home: string, thread: string) {
 }
 
 /**
- * The models this codex offers, asked over `codex app-server` (`model/list`). Not models_cache.json: other codex
- * builds (ChatGPT.app bundles an older one) rewrite that shared file with their own, shorter list.
+ * `codex <args>` as a chat in `cwd` runs it: inside WSL that Linux's codex (from a login shell), with its own ~/.codex
+ * unless the account has a folder of its own.
  */
-export function codexModelList(a: Account): Promise<{ models: ModelInfo[]; default: string; known: string[] }> {
-  const child = spawn('codex', ['app-server'], { env: { ...process.env, CODEX_HOME: codexHome(a) }, stdio: ['pipe', 'pipe', 'ignore'], shell: isWin, windowsHide: true })
+function spawnCodex(a: Account, args: string[], cwd?: string) {
+  const h = inHost('codex', args, cwd, true)
+  const env = { ...process.env, ...(h.wsl && !a.configDir ? {} : { CODEX_HOME: codexHome(a) }) }
+  return spawn(h.cmd, h.args, {
+    cwd: h.wsl ? undefined : cwd,
+    env: h.wsl ? { ...env, WSLENV: wslEnv(env, ['CODEX_HOME'], ['CODEX_HOME']) } : env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    shell: isWin && !h.wsl, // npm installs codex.cmd on Windows
+    windowsHide: true,
+  })
+}
+
+/**
+ * The models this codex offers, asked over `codex app-server` (`model/list`), of the codex that runs in `cwd`. Not
+ * models_cache.json: other codex builds (ChatGPT.app bundles an older one) rewrite that shared file with their own, shorter list.
+ */
+export function codexModelList(a: Account, cwd?: string): Promise<{ models: ModelInfo[]; default: string; known: string[] }> {
+  const child = spawnCodex(a, ['app-server'], cwd)
+  child.stderr.resume() // unread, it would fill and stall the server
   child.stdin.on('error', () => {})
   const done = new Promise<any>((resolve, reject) => {
     createInterface({ input: child.stdout }).on('line', (l) => {
@@ -94,8 +112,8 @@ export function codexModelList(a: Account): Promise<{ models: ModelInfo[]; defau
 }
 
 /** The model list comes from Codex's server-side cache, which can name models newer than the installed CLI. Stays English: the chat pane parses "Update it with:". */
-const withHint = (text: string) =>
-  /not supported when using Codex/.test(text) ? `${text}\n\nThis model is newer than your codex CLI. Update it with: npm i -g @openai/codex@latest` : text
+const withHint = (text: string, cwd: string) =>
+  /not supported when using Codex/.test(text) ? `${text}\n\nThis model is newer than your codex CLI. Update it with: ${updateCmd('codex', cwd)}` : text
 
 /**
  * One turn over `codex app-server` (JSON-RPC, one JSON object per line on stdio): start or resume the thread,
@@ -103,7 +121,6 @@ const withHint = (text: string) =>
  * Approvals and plan-mode questions ask in the chat like Claude's; a plan is offered once its turn completes.
  */
 export function runCodex(o: RunOptions): Promise<void> {
-  // A project inside WSL runs that Linux's codex, with its own ~/.codex unless the account has a folder of its own.
   // An orchestrator's crew tools: a stdio MCP server for this run only, its tools allowed without asking, long waits allowed.
   // ponytail: not for WSL projects (the socket is on this side); Windows passes these through cmd.exe untested.
   const toml = (v: unknown) => JSON.stringify(v) // JSON strings and arrays are TOML too
@@ -113,15 +130,7 @@ export function runCodex(o: RunOptions): Promise<void> {
     ? [`command=${toml(o.mcp.command)}`, `args=${toml(o.mcp.args)}`, 'tool_timeout_sec=1800', 'default_tools_approval_mode="approve"',
       ...(o.mcp.env ? [`env={${Object.entries(o.mcp.env).map(([k, v]) => `${k}=${toml(v)}`).join(',')}}`] : [])].flatMap((kv) => ['-c', `mcp_servers.crew.${kv}`])
     : []
-  const h = inHost('codex', [...crew, 'app-server'], o.cwd, true)
-  const env = { ...process.env, ...(h.wsl && !o.account.configDir ? {} : { CODEX_HOME: codexHome(o.account) }) }
-  const child = spawn(h.cmd, h.args, {
-    cwd: h.wsl ? undefined : o.cwd,
-    env: h.wsl ? { ...env, WSLENV: wslEnv(env, ['CODEX_HOME'], ['CODEX_HOME']) } : env,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    shell: isWin && !h.wsl, // npm installs codex.cmd on Windows
-    windowsHide: true,
-  })
+  const child = spawnCodex(o.account, [...crew, 'app-server'], o.cwd)
   const input = (text: string, images?: string[]) => inputOf(text, images?.map((p) => pathFor(o.cwd, p)))
   let stderr = ''
   child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-4000)))
@@ -174,7 +183,7 @@ export function runCodex(o: RunOptions): Promise<void> {
     turnId = (await call('turn/start', { threadId: thread, input: input(text, images), effort: o.effort, collaborationMode })).turn.id
   }
   const fail = (err: Error) => {
-    if (!o.signal.aborted && !over) o.emit({ t: 'error', text: withHint(`Codex: ${err.message}`) })
+    if (!o.signal.aborted && !over) o.emit({ t: 'error', text: withHint(`Codex: ${err.message}`, o.cwd) })
     finish()
   }
   const end = () => o.emit({ t: 'turn_end', ctx: Math.round((lastInput / (window || contextWindowOf(o.account, o.model))) * 100) })
@@ -229,7 +238,7 @@ export function runCodex(o: RunOptions): Promise<void> {
       const proposed = plan
       plan = ''
       if (done.status === 'completed' && proposed.trim()) return void offer(proposed)
-      if (done.status === 'failed') o.emit({ t: 'error', text: withHint(done.error?.message ?? t('Codex failed')) })
+      if (done.status === 'failed') o.emit({ t: 'error', text: withHint(done.error?.message ?? t('Codex failed'), o.cwd) })
       else if (done.status === 'completed') end()
       finish()
     }

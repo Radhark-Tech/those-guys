@@ -9,7 +9,7 @@ import type { Detected } from '../look'
 import { SOUNDS, type Sound, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../../shared/types'
 import { LANGS, dateLocale, t, type LangPref } from '../../../shared/i18n'
 import { AgentMark } from '../panes/AgentMark'
-import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts } from '../state/actions'
+import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts, updateAgent } from '../state/actions'
 import { toast, useApp } from '../state/store'
 import { importEditorLook } from './LookPrompt'
 
@@ -408,6 +408,33 @@ export function InstallPrompt() {
         <div className="acts">
           <button className="btn ghost" onClick={later}>{t('Not now')}</button>
           <button className="btn go" onClick={install} autoFocus>{t('Install {name}', { name })}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Claude Code or Codex is behind what's out (its model list is the old one): offered once per version, updated in a shell pane. */
+export function UpdatePrompt() {
+  const pid = useApp((s) => s.active)
+  const ready = useProfile((s) => s.prefs?.onboard === 'done' && !s.wslPending && !s.importing)
+  const asked = useProfile((s) => s.prefs?.updateAsked) ?? {}
+  const o = useApp((s) => s.outdated).find((x) => asked[x.provider] !== x.latest)
+  if (!o || !pid || !ready) return null
+  const name = o.provider === 'claude' ? 'Claude Code' : 'Codex'
+  const later = () => setPref({ updateAsked: { ...asked, [o.provider]: o.latest } })
+  const update = () => {
+    later()
+    void updateAgent(pid, o.provider)
+  }
+  return (
+    <div className="scrim">
+      <div className="dlg" role="dialog" aria-label={t('Update {name}', { name })}>
+        <h3>{t('{name} {latest} is out', { name, latest: o.latest })}</h3>
+        <p>{t("You have {have}. New models need the new version, and until then they don't show up in the model picker. Update now? A shell pane runs the update.", { have: o.have })}</p>
+        <div className="acts">
+          <button className="btn ghost" onClick={later}>{t('Not now')}</button>
+          <button className="btn go" onClick={update} autoFocus>{t('Update {name}', { name })}</button>
         </div>
       </div>
     </div>

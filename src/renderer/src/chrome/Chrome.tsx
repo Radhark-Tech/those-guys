@@ -91,7 +91,8 @@ export function ProjectTabs() {
             {editing === p.id ? (
               <input autoFocus defaultValue={p.name} aria-label={t('Project name')} onFocus={(e) => e.currentTarget.select()} onClick={(e) => e.stopPropagation()}
                 onBlur={(e) => rename(p.id, e.currentTarget.value)}
-                onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setEditing(null) }} />
+                onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setEditing(null) }}
+                onKeyUp={(e) => e.key === ' ' && e.preventDefault()} /> // inside the tab's button: Space's keyup would click it, opening the project and ending the rename
             ) : <b>{p.name}</b>}
             <span className="x" role="button" aria-label={t('Close {name}', { name: p.name })} onClick={(e) => { e.stopPropagation(); confirmDlg({ title: t('Close {name}?', { name: p.name }), body: t('Its shells are killed. Chats and layout are kept for when you open it again.'), yes: t('Close project'), onYes: () => closeProject(p.id) }) }}>×</span>
           </button>

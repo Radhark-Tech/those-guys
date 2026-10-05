@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
-import type { Account, ChatMeta, GitStatus, LogEntry, Meeting, MeetingState, ModelChoice, ModelInfo, Project, RateLimit, Team, Workflow } from '../../../shared/types'
+import type { Account, ChatMeta, GitStatus, LogEntry, Meeting, MeetingState, ModelChoice, ModelInfo, Outdated, Project, RateLimit, Team, Workflow } from '../../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
 import { t } from '../../../shared/i18n'
 
@@ -73,6 +73,8 @@ export interface AppState {
   /** Files opened from Finder have tabs open: the Files tab shows in the project strip. */
   files: boolean
   accounts: { account: Account; models: ModelInfo[]; default: string }[]
+  /** Agent CLIs behind what's out: the model picker and the update offer show them. */
+  outdated: Outdated[]
   workflows: Workflow[]
   /** The workflow open in its view ('new' = the empty form), and the run shown next to it. */
   wfSel: { id: string | 'new' | null; chatId?: string }
@@ -108,6 +110,7 @@ export const useApp = create<AppState>(() => ({
     }
   })(),
   accounts: [],
+  outdated: [],
   workflows: [],
   wfSel: { id: null },
   wfTab: 'flows',

@@ -3,12 +3,13 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const fake = vi.hoisted(() => ({ home: '', runs: [] as any[], created: [] as any[], sent: [] as string[] }))
+const fake = vi.hoisted(() => ({ home: '', runs: [] as any[], created: [] as any[], sent: [] as string[], remotes: {} as Record<string, string> }))
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), homedir: () => fake.home }))
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] }, Notification: { isSupported: () => false }, shell: {} }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => (id === 'gone' ? undefined : { id, provider: 'claude', label: 'a' }), localAccountId: (id: string) => id }))
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 vi.mock('./log', () => ({ log: () => {} }))
+vi.mock('./git', () => ({ gitRemote: async (p: string) => fake.remotes[p] }))
 vi.mock('./agents/models', () => ({
   resolveModel: (_a: unknown, id: string) => (id === 'default' ? { model: 'm-new' } : id === 'm-old' ? { model: 'm-new', gone: true } : { model: id }),
 }))
@@ -25,7 +26,8 @@ vi.mock('./chats', () => ({
     return meta
   },
 }))
-import { parseRecipe, serializeRecipe, parseCron, nextRun, parseDraft, saveWorkflow, runWorkflow, listWorkflows, fireMeeting } from './workflows'
+import { readFileSync } from 'node:fs'
+import { parseRecipe, serializeRecipe, parseCron, nextRun, parseDraft, saveWorkflow, runWorkflow, listWorkflows, fireMeeting, upgradeRecipes } from './workflows'
 import type { Workflow } from '../shared/types'
 
 const wf: Workflow = {
@@ -90,32 +92,45 @@ describe('runs', () => {
     fake.runs = []
     fake.created = []
     fake.sent = []
+    fake.remotes = {}
   })
-  it('gives a new workflow a free id and runs it once per attached folder', () => {
+  it('gives a new workflow a free id and runs it once per attached folder', async () => {
     const one = join(fake.home, 'one'), two = join(fake.home, 'two')
     mkdirSync(one)
     mkdirSync(two)
-    const a = saveWorkflow({ ...wf, id: '', projects: [one, two] })
-    const b = saveWorkflow({ ...wf, id: '' })
+    const a = await saveWorkflow({ ...wf, id: '', projects: [one, two] })
+    const b = await saveWorkflow({ ...wf, id: '' })
     expect([a.id, b.id]).toEqual(['release-notes-weekly', 'release-notes-weekly-2'])
     expect(runWorkflow(a.id)).toHaveLength(2)
     expect(fake.created.map((c) => [c.cwd, c.model.model, c.workflowId])).toEqual([[one, 'm-new', a.id], [two, 'm-new', a.id]])
   })
-  it('runs a global one in its workspace, skips a folder still running, and falls back from a gone model', () => {
-    const g = saveWorkflow({ ...wf, id: '', name: 'global', projects: [], model: { ...wf.model, model: 'm-old' } })
+  it('runs a global one in its workspace, skips a folder still running, and falls back from a gone model', async () => {
+    const g = await saveWorkflow({ ...wf, id: '', name: 'global', projects: [], model: { ...wf.model, model: 'm-old' } })
     expect(listWorkflows().find((x) => x.id === g.id)?.modelGone).toBe('m-old')
     runWorkflow(g.id)
     expect(fake.created[0]).toMatchObject({ cwd: join(fake.home, 'those-guys', 'workspaces', 'global'), model: { model: 'm-new' } })
     fake.runs = [{ chatId: 'c0', cwd: fake.created[0].cwd, status: 'running' }]
     expect(runWorkflow(g.id)).toEqual([])
   })
-  it('runs the enabled workflows waiting on a meeting event, with the meeting folder in the prompt', () => {
-    const on = saveWorkflow({ ...wf, id: '', name: 'tickets', projects: [], schedule: null, on: 'meeting-summary' })
-    saveWorkflow({ ...wf, id: '', name: 'paused', projects: [], schedule: null, on: 'meeting-summary', enabled: false })
-    saveWorkflow({ ...wf, id: '', name: 'other', projects: [], schedule: null, on: 'meeting-transcript' })
+  it('runs the enabled workflows waiting on a meeting event, with the meeting folder in the prompt', async () => {
+    const on = await saveWorkflow({ ...wf, id: '', name: 'tickets', projects: [], schedule: null, on: 'meeting-summary' })
+    await saveWorkflow({ ...wf, id: '', name: 'paused', projects: [], schedule: null, on: 'meeting-summary', enabled: false })
+    await saveWorkflow({ ...wf, id: '', name: 'other', projects: [], schedule: null, on: 'meeting-transcript' })
     fireMeeting('meeting-summary', '/m/2026-09-30-1000-sync')
     expect(fake.created.map((c) => c.workflowId)).toEqual([on.id])
     expect(fake.sent[0]).toMatch(/^Draft the notes[\s\S]*in \/m\/2026-09-30-1000-sync\. Read meeting\.json [\s\S]*then summary\.md and transcript\.md there first\.[\s\S]*unattended/)
+  })
+  it("names a folder by its git remote, also in recipes saved with the folder's path", async () => {
+    const repo = join(fake.home, 'repo')
+    mkdirSync(repo)
+    const recipe = (id: string) => readFileSync(join(fake.home, 'those-guys', 'recipes', `${id}.md`), 'utf8')
+    const old = await saveWorkflow({ ...wf, id: '', name: 'old', projects: [repo] })
+    expect(recipe(old.id)).toContain(`  - ${repo}`) // no remote: the path is all there is
+    fake.remotes[repo] = 'github.com/org/repo'
+    await upgradeRecipes()
+    expect(recipe(old.id)).toContain('  - github.com/org/repo')
+    const fresh = await saveWorkflow({ ...wf, id: '', name: 'fresh', projects: [repo, '/Users/someone/elsewhere'] })
+    expect(recipe(fresh.id)).toContain('  - github.com/org/repo\n  - /Users/someone/elsewhere') // another computer's folder stays as it was
   })
   it('lists a broken recipe with its error and never runs it', () => {
     mkdirSync(join(fake.home, 'those-guys', 'recipes'), { recursive: true })

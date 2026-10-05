@@ -12,6 +12,7 @@ import { createChat, getChat, runsOf, send, sendMessage, showApp } from './chats
 import { getPrefs } from './look'
 import { log } from './log'
 import { replaceFile } from './store'
+import { gitRemote } from './git'
 import { dateLocale, t } from '../shared/i18n'
 
 /** ~/those-guys: recipes/ holds one <id>.md per workflow, workspaces/<id>/ is where a global one works. */
@@ -137,6 +138,26 @@ export function nextRun(expr: string, from = new Date()): Date | null {
 let remotes = { toKey: (_path: string): string | undefined => undefined, toPath: (_key: string): string | undefined => undefined }
 export const setRemotes = (r: typeof remotes) => (remotes = r)
 const isKey = (x: string) => !/^([a-z]:)?[\\/]/i.test(x)
+/** A folder as a recipe names it: its remote, asked of git when the project's isn't known yet (or it isn't open). */
+const keyOf = async (x: string) => (isKey(x) ? x : remotes.toKey(x) ?? (existsSync(x) ? await gitRemote(x) : undefined) ?? x)
+
+/** Recipes saved with a folder path (before recipes named remotes, or before the remote was read) get its remote: other computers can't use the path. */
+export async function upgradeRecipes() {
+  let files: string[] = []
+  try {
+    files = readdirSync(recipesDir()).filter((f) => f.endsWith('.md'))
+  } catch {}
+  for (const f of files) {
+    try {
+      const r = parseRecipe(f.slice(0, -3), readFileSync(join(recipesDir(), f), 'utf8'))
+      const projects = await Promise.all(r.projects.map(keyOf))
+      if (projects.every((x, i) => x === r.projects[i])) continue
+      writeFileSync(join(recipesDir(), f) + '.tmp', serializeRecipe({ ...r, projects }))
+      replaceFile(join(recipesDir(), f) + '.tmp', join(recipesDir(), f))
+      log('workflows', `${f}: named its projects by remote`)
+    } catch {} // a broken recipe shows its error in the list
+  }
+}
 
 export function listWorkflows(): Workflow[] {
   let files: string[] = []
@@ -163,7 +184,7 @@ const zodText = (err: any) => (err.issues ?? []).map((i: any) => `${i.path.join(
 export const slug = (name: string, fallback = 'workflow') => name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || fallback
 
 /** Write the recipe through a temp file. A new workflow (id '') gets a free id from its name. */
-export function saveWorkflow(input: Workflow): Workflow {
+export async function saveWorkflow(input: Workflow): Promise<Workflow> {
   const w = WorkflowSchema.parse(input)
   if (w.schedule) parseCron(w.schedule)
   mkdirSync(recipesDir(), { recursive: true })
@@ -173,7 +194,7 @@ export function saveWorkflow(input: Workflow): Workflow {
     for (let n = 2; existsSync(recipeFile(id)); n++) id = `${slug(w.name)}-${n}`
   }
   const saved: Workflow = { ...w, id, prompt: w.prompt.trim() }
-  writeFileSync(recipeFile(id) + '.tmp', serializeRecipe({ ...saved, projects: saved.projects.map((x) => remotes.toKey(x) ?? x) }))
+  writeFileSync(recipeFile(id) + '.tmp', serializeRecipe({ ...saved, projects: await Promise.all(saved.projects.map(keyOf)) }))
   replaceFile(recipeFile(id) + '.tmp', recipeFile(id))
   changed()
   return saved
@@ -346,7 +367,7 @@ function builderPrompt(text: string, projectPath: string | undefined, draft?: Wo
       ? 'You may read the project to learn its conventions (tags, release steps, scripts). Change nothing. Shell commands and tools outside the user\'s allowlist are declined here, nobody is asked, so read files directly instead (Read, Glob, Grep): .git/config for the remote, the README, package.json, Makefile, pyproject.toml. A declined call is not a reason to stop reading.'
       : 'Change nothing.',
     '',
-    'Write "prompt" as complete instructions for an agent working alone: nobody answers questions. Name the commands and CLIs to use (git, gh, ...), what to check first, what to do when there is nothing to do, and to stop and report if blocked. Leave the schedule out of the prompt.',
+    'Write "prompt" as complete instructions for an agent working alone: nobody answers questions. It runs in the project folder on whichever computer runs it, so refer to the project as "this repo" and never write its absolute path. Name the commands and CLIs to use (git, gh, ...), what to check first, what to do when there is nothing to do, and to stop and report if blocked. Leave the schedule out of the prompt.',
     '',
     'Reply with one JSON code block and nothing else:',
     '```json',

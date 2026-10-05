@@ -12,6 +12,12 @@ const run = promisify(execFile)
 /** A Linux path in a distro, as Windows reaches it. */
 export const unc = (distro: string, linux: string) => `//wsl.localhost/${distro}${linux}`
 
+/** A folder where the user's agents run: their WSL home when they work in WSL, else undefined (this machine). */
+export const agentHome = () => {
+  const w = isWin ? getPrefs().wsl : undefined
+  return w ? unc(w.distro, w.home) : undefined
+}
+
 export interface WslFound {
   distro: string
   home: string // its Linux path

@@ -9,7 +9,7 @@ import { LookPrompt } from './chrome/LookPrompt'
 import { Loader } from './panes/AgentMark'
 import { SkillsView } from './chrome/Skills'
 import { ArtifactsView } from './chrome/Artifacts'
-import { Onboarding, Profile, loadProfile, WslPrompt, InstallPrompt, WhatsNew } from './chrome/Onboarding'
+import { Onboarding, Profile, loadProfile, WslPrompt, InstallPrompt, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
 import { WorkflowsView } from './workflows/Workflows'
 import { MeetingsView } from './meetings/Meetings'
 import { FILES } from '../../shared/types'
@@ -140,6 +140,7 @@ export function App() {
       <LookPrompt />
       <WslPrompt />
       <InstallPrompt />
+      <UpdatePrompt />
       <WhatsNew />
       <Profile />
       <Onboarding />

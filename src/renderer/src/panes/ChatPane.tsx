@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useApp, get, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
-import { addPane, enqueue, loadChat, openInCode, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue } from '../state/actions'
+import { addPane, enqueue, loadChat, openInCode, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
 import { call, isWin, slash, kbd, OS } from '../api'
 import { popAt, menuAt, openMenu, type MenuItem } from '../ui'
 import { ModelPicker } from './ModelPicker'
@@ -223,15 +223,20 @@ const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model 
         break
       }
       case 'notice':
-        out.push(<div key={k} className="res">{links(shown(e.text))}</div>)
+        out.push(
+          <div key={k} className="res">
+            {links(shown(e.text))}
+            {e.update && <div><button className="btn go fix" onClick={() => updateAgent(pid, e.update!, true)}>{t('Update now')}</button> <span className="res">{t('runs it in a shell pane')}</span></div>}
+          </div>
+        )
         break
       case 'error': {
         // main appends "Update it with: <cmd>" when the CLI is too old; one click runs it in a shell pane
-        const fix = /Update it with: (.+)$/m.exec(e.text)?.[1]
+        const fix = /Update it with: (.+)$/m.test(e.text)
         out.push(
           <div key={k} className="er">
             ✗ {links(e.text)}
-            {fix && <div><button className="btn go fix" onClick={() => addPane(pid, 'shell', { cmd: fix, name: 'Update CLI' })}>{t('Update now')}</button> <span className="res">{t('runs it in a shell pane, then send again')}</span></div>}
+            {fix && <div><button className="btn go fix" onClick={() => updateAgent(pid, acct(model.accountId)?.account.provider ?? 'codex', true)}>{t('Update now')}</button> <span className="res">{t('runs it in a shell pane, then send again')}</span></div>}
           </div>
         )
         break

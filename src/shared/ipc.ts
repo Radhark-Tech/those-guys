@@ -1,6 +1,6 @@
 // The one contract between renderer and main: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, ChatMeta, Meeting, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import type { Account, ChatMeta, Outdated, Meeting, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t } from './i18n'
 import type { Detected, Look, Prefs } from '../main/look'
@@ -91,6 +91,12 @@ export interface Calls {
   'accounts:add': (provider: Provider, label: string, projectId?: string) => { account: Account; loginCmd: string }
   'accounts:rename': (id: string, label: string) => void
   'accounts:remove': (id: string) => void
+  /** Ask the CLIs for their models again unless that was moments ago; `accounts:changed` follows once they answer. */
+  'accounts:refresh': () => void
+  /** The agent CLIs behind what's out, where the user's agents run. `agents:outdated` brings changes. */
+  'agents:outdated': () => Outdated[]
+  /** The command that updates an agent's CLI, for a shell pane in the project; its models are asked again after. `here`: the CLI this project's chats run. */
+  'agents:update': (provider: Provider, projectId: string, here?: boolean) => string
   'skills:list': (accountId: string) => Skill[]
   'skills:read': (accountId: string, name: string) => string
   'skills:write': (accountId: string, name: string, text: string) => void
@@ -307,6 +313,9 @@ export const ARGS: { [K in CallName]: string } = {
   'accounts:add': 'claude|codex s s?',
   'accounts:rename': 's s',
   'accounts:remove': 's',
+  'accounts:refresh': '',
+  'agents:outdated': '',
+  'agents:update': 'claude|codex s b?',
   'skills:list': 's',
   'skills:read': 's s',
   'skills:write': 's s s',
@@ -440,6 +449,7 @@ export const PrefsPatchSchema = z.object({
   lang: z.enum(['system', 'en', 'pt-BR']),
   wslAsked: z.boolean(),
   installAsked: z.array(z.enum(['claude', 'codex'])),
+  updateAsked: z.object({ claude: z.string(), codex: z.string() }).partial().strict(),
 }).partial().strict()
 
 const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'plan', 'review'] as const

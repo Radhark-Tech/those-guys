@@ -1,0 +1,98 @@
+// Whether the agent CLIs the user's chats run are behind what's out: an old codex lists old models and can't run
+// new ones. Codex chats run the user's own codex; Claude chats run the Claude Code bundled with the app (it updates
+// with the app), except in WSL, where they run that Linux's claude.
+import { execFile } from 'node:child_process'
+import { realpathSync } from 'node:fs'
+import { promisify } from 'node:util'
+import type { Outdated, Provider } from '../../shared/types'
+import { inHost, isWin, which, wslOf } from '../platform'
+import { isNewer } from '../update'
+import { shq } from '../../shared/os'
+import { log } from '../log'
+
+const run = promisify(execFile)
+// Claude Code's stable channel trails latest; comparing with latest would nag everyone on stable.
+const PKG: Record<Provider, { name: string; tag: string }> = { codex: { name: '@openai/codex', tag: 'latest' }, claude: { name: '@anthropic-ai/claude-code', tag: 'stable' } }
+
+/** `<cli> --version` where the agent runs (inside WSL from a login shell, like its chats); null when it isn't there. */
+export async function installedVersion(p: Provider, cwd?: string): Promise<string | null> {
+  const h = inHost(p, ['--version'], cwd, true)
+  try {
+    const { stdout } = await run(h.cmd, h.args, { timeout: 20_000, windowsHide: true, shell: isWin && !h.wsl })
+    return /\d+\.\d+\.\d+/.exec(stdout)?.[0] ?? null
+  } catch {
+    return null
+  }
+}
+
+async function latestVersion(p: Provider): Promise<string | null> {
+  const r = await fetch(`https://registry.npmjs.org/-/package/${PKG[p].name}/dist-tags`, { signal: AbortSignal.timeout(15_000) })
+  return r.ok ? ((await r.json()) as Record<string, string>)[PKG[p].tag] ?? null : null
+}
+
+/** Only Claude Code inside WSL is the user's own; elsewhere the app runs its bundled copy. */
+const checked = (p: Provider, cwd?: string) => p === 'codex' || !!wslOf(cwd)
+const key = (p: Provider, cwd?: string) => `${p}@${wslOf(cwd)?.distro ?? ''}`
+const cache = new Map<string, Promise<Outdated | null>>()
+const done = new Map<string, Outdated | null>()
+
+/** The agent's CLI where `cwd` runs it, when it's behind what's out. Asked once per launch (again after `recheck`). */
+export function outdated(p: Provider, cwd?: string): Promise<Outdated | null> {
+  if (!checked(p, cwd)) return Promise.resolve(null)
+  const k = key(p, cwd)
+  let c = cache.get(k)
+  if (!c) {
+    c = Promise.all([installedVersion(p, cwd), latestVersion(p)])
+      .then(([have, latest]) => (have && latest && isNewer(have, latest) ? { provider: p, have, latest } : null))
+      .catch((err) => (log('versions', `${k}: ${err instanceof Error ? err.message : String(err)}`), null)) // offline: no offer
+    cache.set(k, c)
+    void c.then((o) => done.set(k, o))
+  }
+  return c
+}
+
+/** What `outdated` found, if it's done looking: a chat doesn't wait for npm to start its turn. */
+export const outdatedNow = (p: Provider, cwd?: string) => (checked(p, cwd) ? done.get(key(p, cwd)) ?? null : null)
+
+export function recheck() {
+  cache.clear()
+  done.clear()
+}
+
+/**
+ * Typed into a shell pane in `cwd` to update the agent's CLI where `home` runs it (a folder in WSL, or this machine).
+ * npm's global folder is root's on a system Node: then it asks for sudo.
+ */
+export function updateCmd(p: Provider, cwd: string, home = cwd): string {
+  const npm = 'npm i -g @openai/codex@latest'
+  const unix = p === 'claude' ? 'claude update' : `${npm} || sudo ${npm}`
+  const w = wslOf(home)
+  if (w) return wslOf(cwd)?.distro === w.distro ? unix : `wsl.exe -d ${w.distro} --exec bash -lc ${shq(unix, true)}`
+  if (p === 'claude') return unix
+  if (isWin) return npm
+  return fromBrew() ? 'brew upgrade codex' : unix
+}
+
+const fromBrew = () => {
+  try {
+    return /\/(Cellar|Caskroom)\//.test(realpathSync(which('codex') ?? ''))
+  } catch {
+    return false
+  }
+}
+
+/** After an update starts in a pane: once the CLI reports another version (checked for 15 minutes), `then` runs. */
+export function watchUpdate(p: Provider, cwd: string | undefined, then: () => void) {
+  const before = outdatedNow(p, cwd)?.have ?? installedVersion(p, cwd) // what the offer saw: a quick update can beat a fresh look
+  const started = Date.now()
+  const look = async () => {
+    const now = await installedVersion(p, cwd)
+    if (now && now !== (await before)) {
+      cache.delete(key(p, cwd))
+      done.delete(key(p, cwd))
+      return then()
+    }
+    if (Date.now() - started < 15 * 60_000) setTimeout(look, 5000).unref()
+  }
+  setTimeout(look, 5000).unref()
+}

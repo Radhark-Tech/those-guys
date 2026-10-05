@@ -256,6 +256,7 @@ export interface Prefs {
   wsl?: { distro: string; home: string } // open folders from this WSL distro, and import its history (main/wsl.ts)
   wslAsked?: boolean // the WSL offer was answered
   installAsked?: ('claude' | 'codex')[] // agents whose install offer (another computer has them) was answered
+  updateAsked?: { claude?: string; codex?: string } // per agent, the version whose update offer was answered
   seenVersion?: string // the version whose release notes were shown; set by main/update.ts, not prefs:set
 }
 export const getPrefs = () => load<Prefs>('prefs.json', {})

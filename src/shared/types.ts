@@ -44,6 +44,13 @@ export interface ModelInfo {
   contextWindow: number
 }
 
+/** An agent CLI behind what's out (main/agents/versions.ts). */
+export interface Outdated {
+  provider: Provider
+  have: string
+  latest: string
+}
+
 export interface SlashCommand {
   name: string // without the leading slash
   description: string
@@ -96,7 +103,7 @@ export type AgentEvent =
   | { t: 'question_done'; reqId: string; answers: Record<string, string> | null } // null = dismissed
   | { t: 'plan'; reqId: string; plan: string }
   | { t: 'plan_done'; reqId: string; reply: PlanReply }
-  | { t: 'notice'; text: string }
+  | { t: 'notice'; text: string; update?: Provider } // update: offers to update that agent's CLI
   | { t: 'turn_end'; ctx?: number; costUsd?: number }
   | { t: 'error'; text: string }
 

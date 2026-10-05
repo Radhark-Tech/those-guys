@@ -1,4 +1,4 @@
-import { mkdirSync, existsSync } from 'node:fs'
+import { mkdirSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -11,7 +11,7 @@ import { log } from './log'
 import { isWin, pathFor, wslOf } from './platform'
 import { envCmd, shq } from '../shared/os'
 import { getPrefs } from './look'
-import { unc } from './wsl'
+import { agentHome, unc } from './wsl'
 
 let accounts: Account[] | null = null
 
@@ -53,8 +53,8 @@ export function installCmd(provider: Provider, cwd: string): string {
   return unix
 }
 
-/** Once the login a pane is running creates the CLI's home, its default account appears (checked for 15 minutes). */
-export function watchLogin(provider: Provider, onAdded: () => void) {
+/** Once the login a pane is running creates the CLI's home, its default account appears (checked for 15 minutes), and its models once logged in. */
+export function watchLogin(provider: Provider) {
   const w = getPrefs().wsl
   const dir = isWin && w ? unc(w.distro, `${w.home}/.${provider}`) : join(homedir(), `.${provider}`)
   const started = Date.now()
@@ -63,7 +63,32 @@ export function watchLogin(provider: Provider, onAdded: () => void) {
     if (!existsSync(dir)) return
     clearInterval(t)
     addDefaults([provider])
-    onAdded()
+    changed()
+    whenLoggedIn(provider, dir, () => void refreshModels([`${provider}-default`]))
+  }, 3000)
+}
+
+const fileText = (f: string) => {
+  try {
+    return readFileSync(f, 'utf8')
+  } catch {
+    return ''
+  }
+}
+/** Codex's auth.json; Claude Code's credentials file, or (macOS keeps those in the keychain) the account in its config. */
+const loggedIn = (provider: Provider, dir: string) =>
+  provider === 'codex'
+    ? existsSync(join(dir, 'auth.json'))
+    : existsSync(join(dir, '.credentials.json')) || [join(dir, '.claude.json'), `${dir}.json`].some((f) => fileText(f).includes('"oauthAccount"')) // ~/.claude.json for the default home
+
+/** Once a login into `dir` finishes, `then` runs (checked every 3 seconds for 15 minutes). */
+function whenLoggedIn(provider: Provider, dir: string, then: () => void) {
+  const started = Date.now()
+  const t = setInterval(() => {
+    if (Date.now() - started > 15 * 60_000) return clearInterval(t)
+    if (!loggedIn(provider, dir)) return
+    clearInterval(t)
+    then()
   }, 3000)
 }
 
@@ -75,6 +100,7 @@ export function addAccount(provider: Provider, label: string, cwd?: string): { a
   const account: Account = { id, provider, label: label.trim() || 'new', configDir }
   accounts = [...listAccounts(), account]
   save('accounts.json', accounts)
+  whenLoggedIn(provider, configDir, () => void refreshModels([id])) // until now it showed the models of no login
   const dir = cwd ? pathFor(cwd, configDir) : configDir
   const ps = isWin && !wslOf(cwd)
   const loginCmd = provider === 'claude' ? envCmd({ CLAUDE_CONFIG_DIR: dir }, 'claude /login', ps) : envCmd({ CODEX_HOME: dir }, 'codex login', ps)
@@ -93,13 +119,37 @@ export function removeAccount(id: string): void {
 
 export const accountsWithModels = () => listAccounts().map((a) => ({ account: a, models: modelsFor(a), default: defaultModelOf(a) }))
 
-/** Ask each account's CLI which models it offers now. */
-export async function refreshModels() {
-  for (const a of listAccounts()) {
+let changed = () => {}
+/** `f` runs whenever the accounts or their models change (the renderer reads them again). */
+export const onAccountsChanged = (f: () => void) => void (changed = f)
+
+/** The codex the user's chats run: in their WSL when they work there, else (or when that fails) this machine's. */
+function codexLive(a: Account) {
+  const home = agentHome()
+  return codexModelList(a, home).catch((err) => (home ? codexModelList(a).catch(() => Promise.reject(err)) : Promise.reject(err)))
+}
+
+let round: Promise<void> | null = null // every account's, running
+let roundAt = 0
+
+/** Ask each account's CLI (those in `ids`, else every one) which models it offers now. */
+export function refreshModels(ids?: string[]): Promise<void> {
+  if (!ids && round) return round
+  const p = Promise.all(listAccounts().filter((a) => !ids || ids.includes(a.id)).map(async (a) => {
     try {
-      setLiveModels(a.id, await (a.provider === 'claude' ? claudeModels(a) : codexModelList(a)))
+      setLiveModels(a.id, await (a.provider === 'claude' ? claudeModels(a) : codexLive(a)))
     } catch (err) {
       log('models', `${a.id}: ${err instanceof Error ? err.message : String(err)}`) // not logged in, offline: the last list stays
     }
-  }
+  })).then(() => changed())
+  if (ids) return p
+  roundAt = Date.now()
+  return (round = p.finally(() => (round = null)))
+}
+
+/** The model picker opened: ask every CLI again (a CLI updated or logged in meanwhile), unless that was moments ago. Whether it did. */
+export function refreshSoon(): boolean {
+  if (round || Date.now() - roundAt < 30_000) return false
+  void refreshModels()
+  return true
 }

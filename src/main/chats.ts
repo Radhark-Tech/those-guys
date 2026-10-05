@@ -9,6 +9,7 @@ import { buildPack, toTurns } from './agents/handoff'
 import { claudeMcp, claudeOnce, runClaude, type Live, type RunOptions } from './agents/claude'
 import { runCodex } from './agents/codex'
 import { codexHome, modelsFor } from './agents/models'
+import { outdated, outdatedNow } from './agents/versions'
 import { homedir, tmpdir } from 'node:os'
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -425,6 +426,18 @@ export async function steer(id: string, text: string, images: string[] = []): Pr
   return true
 }
 
+const toldOutdated = new Set<string>() // chat:version, said once per launch
+
+/** The CLI this chat runs is behind what's out: said once, offering the update. Known by now unless it's the first turn since launch. */
+function tellOutdated(id: string, account: Account, cwd: string) {
+  void outdated(account.provider, cwd)
+  const o = outdatedNow(account.provider, cwd)
+  if (!o || toldOutdated.has(`${id}:${o.latest}`)) return
+  toldOutdated.add(`${id}:${o.latest}`)
+  const agent = o.provider === 'claude' ? 'Claude Code' : 'Codex'
+  append(id, { t: 'notice', text: t('{agent} {latest} is out; this chat runs {have}. Newer models need the update.', { agent, latest: o.latest, have: o.have }), update: o.provider, ts: Date.now() })
+}
+
 /** One user turn: route it to the chat's current account, resuming or seeding as needed. */
 export async function sendMessage(id: string, text: string, opts: { raw?: boolean; images?: string[] } = {}) {
   const meta = all()[id]
@@ -470,6 +483,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const images = (opts.images ?? []).filter((n) => imagePath(n))
   if (!opts.raw) append(id, { t: 'user', text, ...(images.length ? { images } : {}), ts: Date.now() })
   if (meta.title === 'New chat' && !opts.raw && text.trim()) update(id, { title: titleOf(text) })
+  tellOutdated(id, account, cwd)
 
   const sess = meta.sessions[account.id]
   // Resume the account's own session and tell it only what it missed; else seed a new session.

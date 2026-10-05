@@ -26,6 +26,7 @@ import * as slack from './slack'
 import * as sync from './sync'
 import * as wsl from './wsl'
 import { modelsFor } from './agents/models'
+import * as versions from './agents/versions'
 import { checkForUpdate, whatsNew } from './update'
 import { startLog, log, brief, logFile } from './log'
 import { freshPath, isWin, samePath, slash, wslOf } from './platform'
@@ -55,6 +56,12 @@ function openPath(path: string): Project {
   void readRemote(p).then((changed) => void (changed && sync.syncNow())) // its chats from other computers
   return p
 }
+
+/** The CLIs of the agents the user has accounts for, where their agents run, that are behind what's out. */
+const agentsOutdated = async () =>
+  (await Promise.all([...new Set(accounts.listAccounts().map((a) => a.provider))].map((p) => versions.outdated(p, wsl.agentHome())))).filter((o) => o != null)
+/** To the renderer: the model picker and the update offer show them. */
+const pushOutdated = async () => chats.send('agents:outdated', await agentsOutdated())
 
 /** Where folder pickers start: the folder the last project was picked from; WSL users, their WSL home unless that was inside WSL too. */
 function startDir(): string | undefined {
@@ -319,6 +326,22 @@ function registerIpc() {
   handle('accounts:add', (_e, provider, label, projectId) => accounts.addAccount(provider, label, projectId && projectPath(projectId)))
   handle('accounts:rename', (_e, id, label) => accounts.renameAccount(id, label))
   handle('accounts:remove', (_e, id) => accounts.removeAccount(id))
+  handle('accounts:refresh', () => {
+    if (accounts.refreshSoon()) {
+      versions.recheck() // updated outside the app meanwhile
+      void pushOutdated()
+    }
+  })
+  handle('agents:outdated', () => agentsOutdated())
+  // here: the CLI this project's chats run; else the one the user's agents run (the picker's models are its)
+  handle('agents:update', (_e, provider, projectId, here) => {
+    const home = here ? projectPath(projectId) : wsl.agentHome()
+    versions.watchUpdate(provider, home, () => {
+      void accounts.refreshModels(accounts.listAccounts().filter((a) => a.provider === provider).map((a) => a.id))
+      void pushOutdated()
+    })
+    return versions.updateCmd(provider, projectPath(projectId), home)
+  })
   handle('skills:list', (_e, accountId) => skills.listSkills(accountId))
   handle('skills:read', (_e, accountId, name) => skills.readSkill(accountId, name))
   handle('skills:write', (_e, accountId, name, text) => skills.writeSkill(accountId, name, text))
@@ -408,7 +431,7 @@ function registerIpc() {
   handle('gh:status', () => sync.ghStatus())
   handle('install:missing', () => sync.missingHere().filter((m) => !look.getPrefs().installAsked?.includes(m.provider)))
   handle('install:start', (_e, provider, projectId) => {
-    accounts.watchLogin(provider, () => chats.send('accounts:changed', null))
+    accounts.watchLogin(provider)
     return accounts.installCmd(provider, projectPath(projectId))
   })
   handle('wsl:detect', async () => (look.getPrefs().wslAsked ? null : wsl.detectWsl()))
@@ -417,6 +440,8 @@ function registerIpc() {
     if (!w) return
     look.setPrefs({ wsl: { distro: w.distro, home: w.home }, wslAsked: true })
     accounts.addDefaults(w.tools) // its chats run on the distro's own logins
+    void accounts.refreshModels(w.tools.map((p) => `${p}-default`))
+    void pushOutdated()
   })
 
   // workflows: recipes in ~/those-guys/recipes, run as chats
@@ -581,16 +606,22 @@ app.whenReady().then(() => {
   if (look.getPrefs().awake) setAwake(true)
   createWindow().on('focus', sync.syncSoon)
   // remotes first: a repo's synced chats are matched by them
-  void Promise.all(projects.map(readRemote)).finally(() => sync.syncNow())
+  void Promise.all(projects.map(readRemote)).then(workflows.upgradeRecipes).finally(() => sync.syncNow())
   void checkForUpdate()
   workflows.watchRecipes()
   teams.watchTeams()
   workflows.startScheduler()
   meetings.watchMic()
-  // Fresh model lists from the CLIs, then say which workflows lost their model; again daily.
+  // Fresh model lists from the CLIs, then say which workflows lost their model; again daily, with whether the CLIs are behind.
+  accounts.onAccountsChanged(() => chats.send('accounts:changed', null))
   const models = () => accounts.refreshModels().then(workflows.checkModels).catch((err) => log('models', String(err)))
   void models()
-  setInterval(models, 24 * 3600_000).unref()
+  void pushOutdated()
+  setInterval(() => {
+    versions.recheck()
+    void models()
+    void pushOutdated()
+  }, 24 * 3600_000).unref()
   app.on('activate', () => !chats.appWindow() && createWindow())
   nativeTheme.on('updated', tintOverlay)
 })

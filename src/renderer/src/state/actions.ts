@@ -1,7 +1,7 @@
 import { call, errText } from '../api'
 import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, type AppState, type Pane, type Session } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
-import { FILES, LIGHT_THEMES, DARK_THEMES, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
+import { FILES, LIGHT_THEMES, DARK_THEMES, type Provider, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
 import { disposeTerm } from '../panes/terms'
 import { loadLook } from '../look'
 import { answerMcp } from './mcp'
@@ -56,6 +56,7 @@ export async function boot() {
   set({ projects, accounts, limits, active, workflows, teams, ready: true })
   if (active) await openProject(active)
   window.tg.on(onEvent)
+  void call('agents:outdated').then((outdated) => set({ outdated })) // asks npm: not in the way of the window
   void takeFiles()
   setInterval(pollGit, 3000)
   // back from a terminal: pick up what was run in the CLIs meanwhile
@@ -135,6 +136,16 @@ export async function closeProject(pid: string) {
 
 export async function refreshAccounts() {
   set({ accounts: await call('accounts:list') })
+}
+
+/**
+ * Updates an agent's CLI in a shell pane; its models are asked again once it's done. `here`: the CLI this project's
+ * chats run (a chat's offer), else the one the user's agents run (the model picker's).
+ */
+export async function updateAgent(pid: string, provider: Provider, here = false) {
+  const agent = provider === 'claude' ? 'Claude Code' : 'Codex'
+  await addPane(pid, 'shell', { cmd: await call('agents:update', provider, pid, here), name: t('Update {agent}', { agent }) })
+  toast(t('Updating {agent} in the new pane. Its new models show up once it’s done.', { agent }))
 }
 
 export async function refreshWorkflows() {
@@ -579,7 +590,8 @@ function onEvent(channel: string, payload: any) {
     // chats from other computers: into the sidebars of the projects loaded here (the rest get them when opened)
     for (const pid of payload as string[]) if (get().ws[pid]) void syncHistory(pid)
   } else if (channel === 'chat:error') toast(payload.text)
-  else if (channel === 'accounts:changed') void refreshAccounts() // a login made in a pane
+  else if (channel === 'accounts:changed') void refreshAccounts() // a login made in a pane, models the CLIs reported
+  else if (channel === 'agents:outdated') set({ outdated: payload })
   else if (channel === 'limits') set({ limits: payload })
   else if (channel === 'mcp:call') answerMcp(payload)
   else if (channel === 'chat:reveal') revealChat(payload.projectId, payload.chatId)

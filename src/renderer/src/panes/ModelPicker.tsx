@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useApp, acct, acctName, acctLogo, acctColor, effortLabel, toast, get } from '../state/store'
 import { closePop, openMenu, confirmDlg } from '../ui'
 import { call } from '../api'
-import { addPane, refreshAccounts } from '../state/actions'
+import { addPane, refreshAccounts, updateAgent } from '../state/actions'
 import type { ModelChoice, ModelInfo, PermissionMode, Provider } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
 
@@ -25,6 +25,7 @@ const modelsOf = (a: Entry | undefined, latest?: boolean): ModelInfo[] => {
 export function ModelPicker({ value, onPick, work, onWork, latest }: { value: ModelChoice | null; onPick: (m: ModelChoice) => void; work?: PermissionMode; onWork?: (m: PermissionMode) => void; latest?: boolean }) {
   const accounts = useApp((s) => s.accounts)
   const limits = useApp((s) => s.limits)
+  const outdated = useApp((s) => s.outdated)
   // the popover's props are a snapshot, so the picker tracks what's been chosen itself
   const [sel, setSel] = useState(value)
   const [hi, setHi] = useState(value?.accountId ?? accounts[0]?.account.id)
@@ -38,7 +39,11 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
   })
   const [adding, setAdding] = useState(accounts.length === 0)
   const [prov, setProv] = useState<Provider>('claude')
-  useEffect(() => void refreshAccounts(), []) // Codex rewrites its models_cache.json whenever it likes; show what it offers now
+  // what's known now, then what each CLI offers (one logged in or updated meanwhile): accounts:changed brings it in
+  useEffect(() => {
+    void refreshAccounts()
+    void call('accounts:refresh')
+  }, [])
   const [label, setLabel] = useState('')
   const [renaming, setRenaming] = useState<string | null>(null)
   const remove = (id: string) => confirmDlg({
@@ -58,6 +63,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
   }
 
   const cur = accounts.find((a) => a.account.id === hi)
+  const behind = outdated.find((o) => o.provider === cur?.account.provider)
   const info = (m: ModelChoice | null) => modelsOf(get().accounts.find((a) => a.account.id === m?.accountId), latest).find((x) => x.id === m?.model)
   const selInfo = info(sel)
   const done = () => autoClose && closePop()
@@ -113,7 +119,8 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
                   {renaming === a.id ? (
                     <input className="agt ren" defaultValue={a.label} autoFocus aria-label={t('Account name')} onFocus={(e) => e.target.select()}
                       onClick={(e) => e.stopPropagation()} onBlur={(e) => rename(a.id, e.target.value)}
-                      onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRenaming(null) }} />
+                      onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRenaming(null) }}
+                      onKeyUp={(e) => e.key === ' ' && e.preventDefault()} /> // inside the row's button: Space's keyup would click it
                   ) : <b className="agt">{acctName(a.id)}</b>}
                   <span className="ck">{on ? '✓' : ''}</span>
                 </button>
@@ -142,6 +149,12 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
             </button>
           ))}
           {cur && !cur.models.length && <span className="mnone">{t('No models yet. Log in first.')}</span>}
+          {behind && (
+            <div className="mold">
+              {t('{agent} {latest} is out, you have {have}. Newer models need it.', { agent: behind.provider === 'claude' ? 'Claude Code' : 'Codex', latest: behind.latest, have: behind.have })}
+              <button className="mlink" onClick={() => { const pid = get().active; if (pid) { closePop(); void updateAgent(pid, behind.provider) } else toast(t('Open a project first: the update runs in one of its shell panes.')) }}>{t('Update now')}</button>
+            </div>
+          )}
         </div>
         <div className="mcol">
           <span className="lab">{t('Effort')}</span>
