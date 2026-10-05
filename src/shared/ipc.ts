@@ -139,6 +139,7 @@ export interface Calls {
   /** Stop now, pick this up later (true): the orchestrator and its workers stop, everything is kept. false: Resume. */
   'chats:pause': (id: string, on: boolean) => void
   'limits:get': () => Record<string, RateLimit>
+  'limits:refresh': () => void
 
   'look:detect': () => Detected[]
   'look:import': (product: string) => Look
@@ -346,6 +347,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:team': 's s s?',
   'chats:pause': 's b',
   'limits:get': '',
+  'limits:refresh': '',
   'look:detect': '',
   'look:import': 's',
   'look:get': '',

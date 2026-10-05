@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { RunOptions } from './claude'
 import { codexHome, codexModels, contextWindowOf } from './models'
-import type { Account, ModelInfo, PermissionMode } from '../../shared/types'
+import type { Account, ModelInfo, PermissionMode, RateLimit } from '../../shared/types'
 import { inHost, isWin, killTree, pathFor, wslEnv } from '../platform'
 import { lookupMiss, shell } from './shell'
 import { updateCmd } from './versions'
@@ -82,6 +82,27 @@ function spawnCodex(a: Account, args: string[], cwd?: string) {
  * models_cache.json: other codex builds (ChatGPT.app bundles an older one) rewrite that shared file with their own, shorter list.
  */
 export function codexModelList(a: Account, cwd?: string): Promise<{ models: ModelInfo[]; default: string; known: string[] }> {
+  return appServerCall(a, 'model/list', cwd).then((r) => {
+    const models: ModelInfo[] = (r.data as any[]).filter((m) => !m.hidden).map((m) => ({
+      id: m.model,
+      label: m.displayName ?? m.model,
+      description: m.description ?? '',
+      efforts: (m.supportedReasoningEfforts ?? []).map((e: any) => e.reasoningEffort),
+      contextWindow: codexModels(a).find((c) => c.id === m.model)?.contextWindow ?? 272_000, // model/list doesn't say; the cache usually does
+    }))
+    return { models, default: (r.data.find((m: any) => m.isDefault) ?? r.data[0]).model, known: r.data.map((m: any) => m.model) }
+  })
+}
+
+/** What /status shows (5h and weekly % used), asked over `codex app-server`: no prompt is sent. */
+export async function codexUsage(a: Account): Promise<RateLimit[]> {
+  const r = (await appServerCall(a, 'account/rateLimits/read')).rateLimits
+  return [r?.primary, r?.secondary].filter(Boolean).map((w: any) => ({ accountId: a.id, kind: windowKind(w.windowDurationMins), utilization: w.usedPercent / 100, resetsAt: w.resetsAt, status: 'allowed' }))
+}
+const windowKind = (mins: number) => (mins === 300 ? 'five_hour' : mins === 10080 ? 'seven_day' : `${mins}m`)
+
+/** One JSON-RPC request to a short-lived `codex app-server`. */
+function appServerCall(a: Account, method: string, cwd?: string): Promise<any> {
   const child = spawnCodex(a, ['app-server'], cwd)
   child.stderr.resume() // unread, it would fill and stall the server
   child.stdin.on('error', () => {})
@@ -93,22 +114,11 @@ export function codexModelList(a: Account, cwd?: string): Promise<{ models: Mode
     })
     child.on('error', reject)
     child.on('exit', () => reject(new Error('codex app-server exited')))
-    setTimeout(() => reject(new Error('codex model/list timed out')), 30_000).unref()
+    setTimeout(() => reject(new Error(`codex ${method} timed out`)), 30_000).unref()
   })
-  for (const msg of [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'those-guys', version: '0' } } }, { method: 'initialized' }, { id: 2, method: 'model/list', params: {} }])
+  for (const msg of [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'those-guys', version: '0' } } }, { method: 'initialized' }, { id: 2, method, params: {} }])
     child.stdin.write(JSON.stringify(msg) + '\n')
-  return done
-    .then((r) => {
-      const models: ModelInfo[] = (r.data as any[]).filter((m) => !m.hidden).map((m) => ({
-        id: m.model,
-        label: m.displayName ?? m.model,
-        description: m.description ?? '',
-        efforts: (m.supportedReasoningEfforts ?? []).map((e: any) => e.reasoningEffort),
-        contextWindow: codexModels(a).find((c) => c.id === m.model)?.contextWindow ?? 272_000, // model/list doesn't say; the cache usually does
-      }))
-      return { models, default: (r.data.find((m: any) => m.isDefault) ?? r.data[0]).model, known: r.data.map((m: any) => m.model) }
-    })
-    .finally(() => killTree(child))
+  return done.finally(() => killTree(child))
 }
 
 /** The model list comes from Codex's server-side cache, which can name models newer than the installed CLI. Stays English: the chat pane parses "Update it with:". */
@@ -286,7 +296,7 @@ export function runCodex(o: RunOptions): Promise<void> {
       waiting.forEach((w) => w.reject(new Error('codex exited')))
       // read after exit so Codex has flushed its log
       for (const w of (thread && readLimits(codexHome(o.account), thread)) || [])
-        o.onRateLimit({ accountId: o.account.id, kind: w.window_minutes === 300 ? 'five_hour' : w.window_minutes === 10080 ? 'seven_day' : `${w.window_minutes}m`, utilization: w.used_percent / 100, resetsAt: w.resets_at, status: 'allowed' })
+        o.onRateLimit({ accountId: o.account.id, kind: windowKind(w.window_minutes), utilization: w.used_percent / 100, resetsAt: w.resets_at, status: 'allowed' })
       if (!over && !o.signal.aborted) o.emit({ t: 'error', text: `${t('codex exited before the turn finished.')} ${stderr.split('\n').filter((l) => l && !NOISE.test(l)).slice(-3).join(' ')}` })
       resolve()
     })

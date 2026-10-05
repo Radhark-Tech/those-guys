@@ -134,6 +134,25 @@ export async function claudeModels(account: Account): Promise<{ models: ModelInf
   }
 }
 
+/**
+ * What /usage shows (5h, weekly and per-model windows), straight from the CLI: no prompt is sent. Empty for an API key.
+ * ponytail: the SDK marks this call experimental; if it's renamed, the usage popup keeps the last reading from a chat.
+ */
+export async function claudeUsage(account: Account): Promise<RateLimit[]> {
+  const abortController = new AbortController()
+  const input = inbox()
+  const q = query({ prompt: input, options: { cwd: tmpdir(), pathToClaudeCodeExecutable: claudeBin, abortController, env: envOf(account) } })
+  try {
+    const u = await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })
+    return Object.entries(u.rate_limits ?? {})
+      .filter(([kind, w]: [string, any]) => /^(five_hour|seven_day)/.test(kind) && w?.utilization != null)
+      .map(([kind, w]: [string, any]) => ({ accountId: account.id, kind, utilization: w.utilization / 100, resetsAt: w.resets_at ? Date.parse(w.resets_at) / 1000 : undefined, status: 'allowed' }))
+  } finally {
+    input.close()
+    abortController.abort()
+  }
+}
+
 /** One quick answer from a fast model, with no tools, MCP servers, thinking, settings or saved session (a few hundred tokens): for small chores like naming a chat. */
 export async function claudeOnce(account: Account, system: string, prompt: string): Promise<string> {
   let out = ''

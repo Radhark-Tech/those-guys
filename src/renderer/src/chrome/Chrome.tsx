@@ -420,9 +420,11 @@ function Clock() {
 function UsagePop() {
   const accounts = useApp((s) => s.accounts)
   const limits = useApp((s) => s.limits)
+  const [updating, setUpdating] = useState(true)
+  useEffect(() => void call('limits:refresh').finally(() => setUpdating(false)), [])
   return (
     <div className="menu" style={{ width: 340, padding: 12, gap: 8 }}>
-      <b>{t('Usage')}</b>
+      <b>{t('Usage')}{updating && <span style={{ color: 'var(--faint)', fontWeight: 400, fontSize: 11 }}> {t('updating…')}</span>}</b>
       {accounts.map(({ account: a }) => {
         const rows = Object.values(limits).filter((l) => l.accountId === a.id)
         return (

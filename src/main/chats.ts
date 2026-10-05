@@ -6,11 +6,11 @@ import { load, save, appendLine, readLines, dataDir, replaceFile } from './store
 import { log } from './log'
 import { getAccount, listAccounts } from './accounts'
 import { buildPack, toTurns } from './agents/handoff'
-import { claudeMcp, claudeOnce, runClaude, type Live, type RunOptions } from './agents/claude'
-import { runCodex } from './agents/codex'
-import { codexHome, modelsFor } from './agents/models'
+import { claudeMcp, claudeOnce, claudeUsage, runClaude, type Live, type RunOptions } from './agents/claude'
+import { codexUsage, runCodex } from './agents/codex'
+import { codexHome } from './agents/models'
 import { outdated, outdatedNow } from './agents/versions'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
@@ -244,31 +244,30 @@ function saveLimit(r: RateLimit) {
   limits[k] = { ...limits[k], ...Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined)) } as RateLimit
   save('limits.json', limits)
   send('limits', limits)
+  fresh = Date.now()
 }
 
-/**
- * Codex /status: its 5h and weekly usage, read from Codex's own log after each run. With nothing fresh
- * (no Codex prompt in the last 5h), a one-word prompt on the cheapest model fetches it first.
- */
+/** Every account's usage, asked of its CLI (no prompt is sent); a refresh already under way is shared. */
+let refreshing: Promise<void> | null = null
+let fresh = 0 // when usage last came in, from a chat turn or a refresh
+export function refreshLimits(): Promise<void> {
+  return (refreshing ??= Promise.all(listAccounts().map((a) =>
+    (a.provider === 'codex' ? codexUsage(a) : claudeUsage(a)).then((rows) => rows.forEach(saveLimit), (e) => log('limits', `${a.id}: ${e.message}`)),
+  )).then(() => {
+    fresh = Date.now()
+    refreshing = null
+  }))
+}
+// with no chat turn or popup reading in the last 30 minutes, the bar refreshes itself
+setInterval(() => Date.now() - fresh >= 30 * 60_000 && void refreshLimits(), 60_000).unref()
+
+/** Codex /status: its 5h and weekly usage, read fresh. */
 async function codexStatus(id: string, account: Account) {
-  const now = Date.now() / 1000
-  const mine = () => Object.values(limits).filter((l) => l.accountId === account.id)
-  if (!mine().some((l) => l.kind === 'five_hour' && (l.resetsAt ?? 0) > now)) {
-    const luna = modelsFor(account).find((m) => /luna/.test(m.id))?.id ?? all()[id].model.model
-    append(id, { t: 'notice', text: t('No Codex usage from the last 5h. Asking {model} (low) for a fresh reading…', { model: luna }), ts: Date.now() })
-    const ctrl = new AbortController()
-    const run = startRunning(id, ctrl)
-    const no = () => Promise.reject(new Error('not interactive'))
-    try {
-      await runCodex({ account, model: luna, effort: 'low', mode: 'review', cwd: tmpdir(), prompt: 'Reply with just: ok', signal: ctrl.signal, emit: () => {}, onSession: () => {}, onRateLimit: saveLimit, askPermission: no, askQuestions: no, askPlan: no })
-    } finally {
-      running.delete(id)
-      try { send('chat:busy', { chatId: id, busy: false }) } finally { run.finish() }
-    }
-  }
+  const rows = await codexUsage(account).catch((e) => (log('limits', `${account.id}: ${e.message}`), []))
+  rows.forEach(saveLimit)
   const at = (t?: number) => (t ? new Date(t * 1000).toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '?')
-  const rows = mine().map((l) => t('{kind}: {pct}% used, resets {at}', { kind: l.kind.replace('five_hour', '5h').replace('seven_day', t('week')), pct: Math.round((l.utilization ?? 0) * 100), at: at(l.resetsAt) }))
-  append(id, { t: 'notice', text: rows.length ? `${t('Codex usage · {account}', { account: account.label })}\n${rows.join('\n')}` : t('Codex did not report usage. Try again after a prompt.'), ts: Date.now() })
+  const text = rows.map((l) => t('{kind}: {pct}% used, resets {at}', { kind: l.kind.replace('five_hour', '5h').replace('seven_day', t('week')), pct: Math.round((l.utilization ?? 0) * 100), at: at(l.resetsAt) }))
+  append(id, { t: 'notice', text: text.length ? `${t('Codex usage · {account}', { account: account.label })}\n${text.join('\n')}` : t('Codex did not report usage.'), ts: Date.now() })
 }
 
 /** /help, /memory, /export, /add-dir: the CLI only has these in its terminal UI (Codex exec has none), so the app answers them. */
@@ -471,7 +470,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   if (slash && account.provider === 'codex' && /^\/status\b/.test(text.trim())) return codexStatus(id, account)
   if (slash && account.provider === 'codex') {
     const x = expandCodexPrompt(account, text)
-    if (x == null) return send('chat:error', { chatId: id, text: t('Codex has no {cmd} here. /status shows your usage (the first time, it sends a quick prompt to Codex). Custom prompts run as /prompts:<name>.', { cmd: text.trim().split(/\s/)[0] }) })
+    if (x == null) return send('chat:error', { chatId: id, text: t('Codex has no {cmd} here. /status shows your usage. Custom prompts run as /prompts:<name>.', { cmd: text.trim().split(/\s/)[0] }) })
     body = x
   }
   // The CLI only parses a command at the very start of the prompt, so nothing may be packed in front of it.
