@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: vi.fn() }))
-import { claudeMcp, inbox, runClaude, type Live, type RunOptions } from './claude'
+import { claudeMcp, inbox, planOnly, runClaude, type Live, type RunOptions } from './claude'
 
 const msg = (content: string) => ({ type: 'user' as const, message: { role: 'user' as const, content }, parent_tool_use_id: null, session_id: '' })
 const options = (): RunOptions => ({
@@ -120,4 +120,11 @@ test('/mcp lists servers, opens sign-in for one that needs it, and reports it co
   expect(opened).toEqual(['https://auth/figma'])
   expect(said[0]).toBe('slack: connected\nfigma: needs-auth')
   expect(said.at(-1)).toBe('figma: connected.')
+})
+
+test('an agent kept from editing may still write its plan file, nothing else', async () => {
+  const hook = planOnly('/cfg/plans')
+  expect(await hook({ tool_input: { file_path: '/cfg/plans/bentley.md' } })).toEqual({})
+  for (const p of ['/repo/src/a.ts', '/cfg/plans/../x', '/cfg/plansx/a.md', ''])
+    expect((await hook({ tool_input: { file_path: p } })).hookSpecificOutput?.permissionDecision).toBe('deny')
 })

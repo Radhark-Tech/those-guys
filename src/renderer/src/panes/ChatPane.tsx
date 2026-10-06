@@ -675,6 +675,8 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   // Stop takes a moment to land; the button says so until the chat goes idle.
   const [stopping, setStopping] = useState(false)
   const busyNow = !!useApp((s) => s.chats[chatId]?.busy)
+  // the team chips only make sense while a worker is on it (busy covers waiting on your OK too)
+  const workerBusy = useApp((s) => Object.values(s.chats[chatId]?.meta.team?.chats ?? {}).some((id) => s.chats[id]?.busy))
   useEffect(() => {
     if (!busyNow) setStopping(false)
   }, [busyNow])
@@ -798,7 +800,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
             {chat.queue.map((m, i) => <li key={i}><span>{m.text}</span>{m.imgs.length > 0 && <small>+{m.imgs.length} img</small>}<button title={t('Remove from queue')} onClick={() => unqueue(chatId, i)}>×</button></li>)}
           </ol>
         ) : null}
-        {team && (
+        {team && (team.paused || workerBusy) && (
           <div className="chips">
             <button className="chip" onClick={() => submit('Status? Where does each worker stand, and what are you doing now?')}><G><path d="M3 12h4l2-6 4 12 2-6h6" /></G>{t('Status?')}</button>
             <button className="chip" onClick={() => submit('How is it going? Anything in the plan or the approach you would change?')}><G><path d="M4 5h16v11H9l-5 4z" /></G>{t('Ask for feedback')}</button>

@@ -3,7 +3,8 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import type { Account, AgentEvent, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit } from '../../shared/types'
 import { readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { CLAUDE, contextWindowOf } from './models'
 import { inHost, pathFor, wslEnv, wslOf } from '../platform'
@@ -48,6 +49,13 @@ export interface Live {
   steer: (text: string, images: string[]) => Promise<boolean>
 }
 
+const PLAN_WRITES = ['Edit', 'Write']
+/** Denies a file edit unless it's in Claude's plans folder. */
+export const planOnly = (plans: string) => async (input: any) => {
+  const p = String(input.tool_input?.file_path ?? '').replaceAll('\\', '/')
+  if (p.startsWith(`${plans.replaceAll('\\', '/')}/`) && !p.split('/').includes('..')) return {}
+  return { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: "You don't edit files here: only your plan file. Hand the edit to a worker." } }
+}
 const sdkMode = (m: PermissionMode) => (m === 'agent' ? undefined : m === 'review' ? 'default' : m)
 
 export function summarizeTool(name: string, input: any): string {
@@ -230,7 +238,9 @@ export async function runClaude(o: RunOptions): Promise<void> {
       settingSources: ['user', 'project', 'local'],
       ...(o.instructions ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: o.instructions } } : {}),
       // The user's own settings may register this app's MCP server; an agent inside the app must not drive the app.
-      disallowedTools: ['mcp__those-guys', ...(o.mode === 'review' ? ['Edit', 'Write', 'NotebookEdit'] : []), ...(o.disallow ?? [])],
+      disallowedTools: ['mcp__those-guys', ...(o.mode === 'review' ? ['Edit', 'Write', 'NotebookEdit'] : []), ...(o.disallow ?? []).filter((x) => !PLAN_WRITES.includes(x))],
+      // Plan mode saves its plan with Write/Edit, so an agent kept from editing keeps them for its plan file only (a hook holds in every mode).
+      ...(o.disallow?.some((x) => PLAN_WRITES.includes(x)) ? { hooks: { PreToolUse: [{ matcher: PLAN_WRITES.join('|'), hooks: [planOnly(pathFor(o.cwd, join(o.account.configDir ?? join(homedir(), '.claude'), 'plans')))] }] } } : {}),
       ...(o.mcp ? { mcpServers: { crew: { type: 'stdio' as const, ...o.mcp } }, allowedTools: ['mcp__crew'] } : {}),
       // Session state events distinguish active turns from idle connections with background shells.
       env: { ...envOf(o.account), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
