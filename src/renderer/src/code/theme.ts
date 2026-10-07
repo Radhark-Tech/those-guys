@@ -117,7 +117,7 @@ function theme(name: string, c: Surfaces & typeof DARK, dark: boolean) {
 }
 
 const root = document.documentElement.dataset
-export const themeName = (dark: boolean) => `those guys ${dark ? (root.dark ?? 'indigo') : (root.light ?? 'cream')}`
+export const themeName = (dark: boolean) => `those guys ${dark ? (root.dark ?? 'indigo') : (root.light ?? 'porcelain')}`
 
 export const THEME_EXTENSION = {
   config: {

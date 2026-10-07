@@ -5,9 +5,11 @@
 //   meetingd mics                     {"t":"mics","default":uid,"list":[{"uid","name"}]}: the microphones
 //   meetingd watch                    {"t":"mic","on":bool} when the default mic starts/stops being used
 //   meetingd file <locale> <path>     transcribe an audio file (self-check of the speech pipeline)
+//   meetingd keys                     {"t":"snap","app":bundleId} when both ⌘ keys go down together (needs Input Monitoring)
 //
 // Events: {"t":"status","s":"installing"|"recording"|"stopped"}, {"t":"seg","who":"me"|"them","text","final","at"},
 //         {"t":"level","me","them"} (peaks, 4×/s), {"t":"warn","text"}, {"t":"error","text"} (then exit 1), {"t":"mic","on"}.
+import AppKit
 import AVFoundation
 import CoreAudio
 import Foundation
@@ -357,14 +359,37 @@ func watch() -> Never {
   }
 }
 
+// Device-dependent bits of the flags: left ⌘ 0x08, right ⌘ 0x10.
+var bothCmd = false
+var keyTap: CFMachPort?
+func keys() -> Never {
+  Thread { while readLine() != nil {}; exit(0) }.start() // the app went away
+  if !CGPreflightListenEventAccess() { CGRequestListenEventAccess() }
+  keyTap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+                             eventsOfInterest: CGEventMask(1 << CGEventType.flagsChanged.rawValue), callback: { _, type, ev, _ in
+    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput, let t = keyTap { CGEvent.tapEnable(tap: t, enable: true) }
+    if type == .flagsChanged {
+      let now = ev.flags.rawValue & 0x18 == 0x18
+      if now && !bothCmd { emit(["t": "snap", "app": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""]) }
+      bothCmd = now
+    }
+    return Unmanaged.passUnretained(ev)
+  }, userInfo: nil)
+  guard let tap = keyTap else { fail("Input Monitoring isn't allowed.") }
+  CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+  CFRunLoopRun()
+  exit(0)
+}
+
 let args = CommandLine.arguments
+if args.count > 1, args[1] == "keys" { keys() } // a run loop on the main thread, not a Task
 Task {
   switch (args.count > 1 ? args[1] : "", args.count) {
   case ("record", 3), ("record", 4): await record(args[2], args.count > 3 ? args[3] : nil)
   case ("mics", _): listMics()
   case ("file", 4): await transcribeFile(args[2], args[3])
   case ("watch", _): watch()
-  default: fail("usage: meetingd record <pt-BR|en-US> [mic-uid] | mics | watch | file <locale> <path>")
+  default: fail("usage: meetingd record <pt-BR|en-US> [mic-uid] | mics | watch | keys | file <locale> <path>")
   }
 }
 dispatchMain()

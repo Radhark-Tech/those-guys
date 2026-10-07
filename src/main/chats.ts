@@ -12,7 +12,7 @@ import { codexHome } from './agents/models'
 import { outdated, outdatedNow } from './agents/versions'
 import { homedir } from 'node:os'
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { getPrefs } from './look'
 import { commandsFor, expandCodexPrompt } from './agents/commands'
@@ -108,20 +108,52 @@ export function saveImage(projectId: string, data: Uint8Array, ext: string): str
   writeFileSync(join(pastesDir(projectId), file), data)
   return `${projectId}/${file}`
 }
+/** A dropped file, in its own folder so the name stays as it was; agents only get to read inside the project. */
+export function saveFile(projectId: string, name: string, data: Uint8Array): string {
+  const id = randomUUID().slice(0, 8)
+  const file = basename(name.replace(/\\/g, '/')).replace(/^\.+$/, '') || 'file'
+  mkdirSync(join(pastesDir(projectId), id), { recursive: true })
+  writeFileSync(join(pastesDir(projectId), id, file), data)
+  return `.those-guys/pastes/${id}/${file}`
+}
+/** A dropped file, `<projectId>/<8 hex>/<name>`: its copy in the pastes folder. */
+export function droppedPath(name: string): string | null {
+  const m = /^([\w-]+)\/([0-9a-f]{8})\/([^/\\]+)$/.exec(name)
+  if (!m || /^\.+$/.test(m[3])) return null
+  try {
+    return join(pastesDir(m[1]), m[2], m[3])
+  } catch {
+    return null
+  }
+}
+/** Any of a project's pastes: an image or a dropped file. */
+export const pastePath = (name: string) => imagePath(name) ?? droppedPath(name)
 export function pastes(projectId: string): Paste[] {
   const sent = new Map<string, Paste['sent']>()
+  const said: { text: string; sent: NonNullable<Paste['sent']> }[] = [] // dropped files go by their path in the text
   for (const meta of Object.values(all()))
     if (meta.projectId === projectId)
-      for (const e of logOf(meta.id)) if (e.t === 'user') for (const n of e.images ?? []) sent.set(n, { chatId: meta.id, title: meta.title, text: e.text })
+      for (const e of logOf(meta.id))
+        if (e.t === 'user') {
+          const s = { chatId: meta.id, title: meta.title, text: e.text }
+          for (const n of e.images ?? []) sent.set(n, s)
+          if (e.text.includes('.those-guys/pastes/')) said.push({ text: e.text, sent: s })
+        }
   let files: string[] = []
   try {
-    files = readdirSync(pastesDir(projectId))
+    for (const d of readdirSync(pastesDir(projectId), { withFileTypes: true }))
+      if (!d.isDirectory()) files.push(d.name)
+      else if (/^[0-9a-f]{8}$/.test(d.name)) files.push(...readdirSync(join(pastesDir(projectId), d.name)).map((f) => `${d.name}/${f}`))
   } catch {}
   return files
     .map((f) => `${projectId}/${f}`)
-    .filter((n) => imagePath(n))
-    .map((name) => ({ name, st: statSync(imagePath(name)!) }))
-    .map(({ name, st }) => ({ name, ts: st.mtimeMs, size: st.size, sent: sent.get(name) }))
+    .filter((n) => pastePath(n))
+    .map((name) => ({ name, st: statSync(pastePath(name)!) }))
+    .filter(({ st }) => st.isFile())
+    .map(({ name, st }) => {
+      const rel = `.those-guys/pastes/${name.slice(projectId.length + 1)}`
+      return { name, ts: st.mtimeMs, size: st.size, sent: sent.get(name) ?? said.findLast((x) => x.text.includes(rel))?.sent }
+    })
     .sort((a, b) => b.ts - a.ts)
 }
 /** Every file in the out folder, subfolders included (agents group files per task), as `sub/name` paths. */
@@ -148,7 +180,7 @@ export function outPath(projectId: string, name: string): string | null {
 }
 /** A file the Artifacts view lists: one of the project's pastes, or an out file. */
 export const artifactPath = (projectId: string, name: string) =>
-  name.startsWith(`${projectId}/`) ? imagePath(name) : outPath(projectId, name)
+  name.startsWith(`${projectId}/`) ? pastePath(name) : outPath(projectId, name)
 
 const REVIEW = 'Review mode: review the code for this request (bugs, risks, simplifications) and report findings with file:line. Do not edit any files.'
 
@@ -406,6 +438,17 @@ export async function pauseTeam(id: string, on: boolean) {
   append(id, { t: 'notice', text: t('Paused. Every chat is kept; Resume picks it up.'), ts: Date.now() })
 }
 
+/** Continue alone: the workers stop for good, the orchestrator keeps its chat and session as a plain chat that edits again. */
+export function leaveTeam(id: string) {
+  const m = all()[id]
+  if (!m?.team) return
+  interrupt(id)
+  Object.values(m.team.chats).forEach(markDone)
+  crew.stop(id)
+  update(id, { team: undefined, pastTeam: { name: m.team.name, chats: m.team.chats } })
+  append(id, { t: 'notice', text: t('Left the team · continuing alone'), team: true, ts: Date.now() })
+}
+
 export function answerPermission(reqId: string, decision: PermissionDecision) {
   pendingPerms.get(reqId)?.(decision)
 }
@@ -541,6 +584,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       meta.meetingId ? `This chat is about the meeting recorded in ${cwd}. Its transcript.md is appended live while the meeting is recorded: re-read it before every answer. summary.md is its summary once written.` : '',
       meta.team ? teamNote(meta) : '',
       meta.lead ? workerNote(meta) : '',
+      meta.pastTeam ? `Earlier in this chat you led the team "${meta.pastTeam.name}"; that is over. You now work alone: make the changes yourself.` : '',
     ].filter(Boolean).join('\n'),
     // an orchestrator gets its team's tools and never edits; a worker can't ask the user anything
     ...(meta.team ? { mcp: crew.serve(id), disallow: ['Edit', 'Write', 'NotebookEdit'] } : meta.lead ? { disallow: ['AskUserQuestion'] } : {}),

@@ -207,8 +207,10 @@ export function toggleDark() {
 }
 
 const PALETTES: Record<LightTheme | DarkTheme, string> = {
-  cream: t('Cream'), stone: t('Stone'), paper: t('Paper'), sage: t('Sage'), rose: t('Rose'),
+  porcelain: t('Porcelain'), paper: t('Paper'), snow: t('Snow'), pearl: t('Pearl'), cloud: t('Cloud'),
+  fog: t('Fog'), silver: t('Silver'), newsprint: t('Newsprint'), ash: t('Ash'), contrast: t('High contrast'),
   indigo: t('Indigo'), graphite: t('Graphite'), nord: 'Nord', forest: t('Forest'), mocha: 'Mocha',
+  onyx: t('Onyx'), slate: t('Slate'), charcoal: t('Charcoal'), dusk: t('Dusk'), espresso: t('Espresso'),
 }
 
 /** Palettes for whichever mode is showing (dark ones at night), the mode itself, then the rail's icon set. Current state is read off <html>. */

@@ -8,6 +8,7 @@ declare global {
       call: <K extends CallName>(name: K, ...args: Parameters<Calls[K]>) => Promise<Awaited<ReturnType<Calls[K]>>>
       on: (cb: (channel: string, payload: any) => void) => () => void
       platform: string
+      pathOf: (f: File) => string // '' when it isn't a file on disk
       lang: Lang
     }
   }

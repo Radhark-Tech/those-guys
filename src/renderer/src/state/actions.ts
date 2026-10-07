@@ -26,11 +26,11 @@ export function applyTheme(theme: 'system' | 'light' | 'dark' | undefined, anima
 
 /** Which palette dark / light uses; anything but the default rides on a data-dark / data-light attribute. */
 export function applyDark(d: DarkTheme | undefined) {
-  if (d && d !== 'indigo') document.documentElement.dataset.dark = d
+  if (d && d in DARK_THEMES && d !== 'indigo') document.documentElement.dataset.dark = d
   else delete document.documentElement.dataset.dark
 }
 export function applyLight(l: LightTheme | undefined) {
-  if (l && l !== 'cream') document.documentElement.dataset.light = l
+  if (l && l in LIGHT_THEMES && l !== 'porcelain') document.documentElement.dataset.light = l
   else delete document.documentElement.dataset.light
 }
 export const isDark = () => (document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark'

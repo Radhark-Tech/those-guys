@@ -1,8 +1,8 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { useApp, get, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
+import { useApp, get, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
 import { addPane, enqueue, loadChat, openInCode, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
-import { call, isWin, slash, kbd, mod, OS } from '../api'
-import { popAt, menuAt, openMenu, type MenuItem } from '../ui'
+import { call, errText, isWin, slash, kbd, mod, OS } from '../api'
+import { popAt, closePop, menuAt, openMenu, type MenuItem } from '../ui'
 import { ModelPicker } from './ModelPicker'
 import { AgentPet } from './AgentMark'
 import { EDITS, toolDigest } from './digest'
@@ -20,7 +20,23 @@ function Elapsed({ since }: { since?: number }) {
   }, [])
   return since ? <>{Math.floor((now - since) / 60000)}m</> : null
 }
-const hello = (h = new Date().getHours()) => (h < 5 ? t('Up late?') : h < 12 ? t('Good morning') : h < 18 ? t('Good afternoon') : t('Good evening'))
+/** Screen shots taken `y` CSS px apart, `vh` tall, into one page cut in slices: Claude shrinks very tall images past reading. */
+async function stitch(tiles: { png: Uint8Array; y: number }[], vh: number): Promise<Blob[]> {
+  const bits = await Promise.all(tiles.map((x) => createImageBitmap(new Blob([x.png as BlobPart], { type: 'image/png' }))))
+  const k = bits[0].height / vh // pixels per CSS px (2 on Retina)
+  const H = Math.round((tiles[tiles.length - 1].y + vh) * k)
+  const SLICE = 4000
+  const out: Blob[] = []
+  for (let top = 0; top < H; top += SLICE) {
+    const c = new OffscreenCanvas(bits[0].width, Math.min(SLICE, H - top))
+    const g = c.getContext('2d')!
+    tiles.forEach((x, i) => g.drawImage(bits[i], 0, Math.round(x.y * k) - top))
+    out.push(await c.convertToBlob({ type: 'image/png' }))
+  }
+  return out
+}
+const MAX_DROP = 50 * 1024 * 1024 // bytes go over IPC into the project
+const hello = (h =new Date().getHours()) => (h < 5 ? t('Up late?') : h < 12 ? t('Good morning') : h < 18 ? t('Good afternoon') : t('Good evening'))
 
 type Stage = 'build' | 'plan'
 const STAGES: [Stage, string, string][] = [
@@ -77,13 +93,14 @@ function fileLink(a: HTMLAnchorElement) {
   return { pid, path: full, line: Number(f[2] ?? f[3]) || undefined }
 }
 const HTML = /\.html?$/i
+const browse = (pid: string, path: string) => call('fs:browse', pid, path).catch((x) => toast(errText(x)))
 addEventListener('click', (e) => {
   const a = (e.target as Element).closest?.('.tui a') as HTMLAnchorElement | null
   if (!a) return
   e.preventDefault()
   // file paths open on a plain click (in-app, nothing to misfire): HTML in the browser, the rest in Code
   const f = fileLink(a)
-  if (f) void (HTML.test(f.path) ? call('fs:browse', f.pid, f.path) : openInCode(f.pid, f.path, f.line))
+  if (f) void (HTML.test(f.path) ? browse(f.pid, f.path) : openInCode(f.pid, f.path, f.line))
   else if ((isWin ? e.ctrlKey : e.metaKey) && !a.dataset.file) window.open(a.href)
 }, true)
 // capture, so it wins over the pane's own menu
@@ -94,7 +111,7 @@ addEventListener('contextmenu', (e) => {
   e.preventDefault()
   e.stopPropagation()
   openMenu(e.clientX, e.clientY, [
-    { label: t('Open in Browser'), onClick: () => call('fs:browse', f.pid, f.path) },
+    { label: t('Open in Browser'), onClick: () => browse(f.pid, f.path) },
     { label: t('Open in Code'), onClick: () => openInCode(f.pid, f.path, f.line) },
   ])
 }, true)
@@ -226,6 +243,7 @@ const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model 
         out.push(
           <div key={k} className="res">
             {links(shown(e.text))}
+            {e.team && <> · <button className="tlink" onClick={(ev) => pastTeamMenu(pid, chatId, ev.currentTarget)}>{t('See the team')}</button></>}
             {e.update && <div><button className="btn go fix" onClick={() => updateAgent(pid, e.update!, true)}>{t('Update now')}</button> <span className="res">{t('runs it in a shell pane')}</span></div>}
           </div>
         )
@@ -564,7 +582,31 @@ function Led({ st, accountId }: { st: WStatus; accountId: string }) {
   return <span className={`led on${st === 'working' ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${c})` }} />
 }
 
-/** The team, as a tree beside the orchestrator's chat (or a row of dots on a narrow pane): click a worker to read its chat. */
+/** After Continue alone: each worker's chat, read only. */
+function pastTeamMenu(pid: string, chatId: string, el: HTMLElement) {
+  const past = get().chats[chatId]?.meta.pastTeam
+  if (!past) return
+  const r = el.getBoundingClientRect()
+  openMenu(r.left, r.bottom + 4, Object.entries(past.chats).map(([role, id]) => ({ label: role, onClick: () => void showWorker(pid, id) })))
+}
+
+/** What the orchestrator is up to, in words, with the tool's own line (the command, the file) under it. */
+const DOING: [RegExp, string][] = [
+  [/worker_send/, t('Handing out work')], [/worker_wait/, t('Waiting for workers')], [/worker_read|worker_stop|team$/, t('Checking on the team')],
+  [/^Bash$/, t('Running a command')], [/^(Read|NotebookRead)$/, t('Reading')], [/^(Grep|Glob|WebSearch|ToolSearch)$/, t('Searching')],
+  [/^WebFetch$/, t('Reading the web')], [/^TodoWrite$/, t('Updating the plan')],
+]
+const doing = (c: ChatState) => {
+  const e = c.entries.findLast((x) => x.t === 'text' || x.t === 'tool_start')
+  if (!e) return null
+  if (e.t === 'text') return { label: e.text.trim().split('\n')[0], detail: '' }
+  return e.t === 'tool_start' ? { label: DOING.find(([r]) => r.test(e.name))?.[1] ?? e.name, detail: e.summary } : null
+}
+
+/**
+ * The team beside the orchestrator's chat (or a row of dots on a narrow pane): click a worker to read its chat. Workers
+ * never given work fold into one group. Once the work is done, Continue alone turns the chat back into a plain one.
+ */
 function TeamColumn({ pid, chatId, dots }: { pid: string; chatId: string; dots?: boolean }) {
   const chats = useApp((s) => s.chats)
   const lead = chats[chatId]
@@ -573,6 +615,8 @@ function TeamColumn({ pid, chatId, dots }: { pid: string; chatId: string; dots?:
   useEffect(() => {
     for (const id of ids.split(' ').filter(Boolean)) void loadChat(id)
   }, [ids])
+  const [kept, setKept] = useState(false) // "Keep the team": the finished card stays away until the next task
+  useEffect(() => { if (lead?.busy) setKept(false) }, [lead?.busy])
   if (!lead || !team) return null
   const sid = Object.values(get().ws[pid]?.panes ?? {}).find((p) => p.chatId === chatId)?.sid
   const rows = team.workers.flatMap((w) => keysOf(team, w).map((key) => {
@@ -580,31 +624,55 @@ function TeamColumn({ pid, chatId, dots }: { pid: string; chatId: string; dots?:
     return { w, key, wc, st: workerStatus(lead, key, wc) }
   }))
   const open = (wc?: ChatState) => wc && void showWorker(pid, wc.meta.id, sid)
+  const finished = !team.paused && !lead.busy && rows.some((r) => r.st === 'done') && !rows.some((r) => r.st === 'working' || r.st === 'needs')
+  const leave = () => call('chats:leaveTeam', chatId)
+  const pickAndLeave = (el: HTMLElement) => popAt(el, <ModelPicker value={lead.meta.model} onPick={(m) => { closePop(); setChatModel(pid, chatId, m); void leave() }} />)
   if (dots)
     return (
       <div className="tdots">
         {rows.map(({ w, key, wc, st }) => (
           <button key={key} disabled={!wc} onClick={() => open(wc)} title={`${key} · ${W_LABEL[st]}`}><Led st={st} accountId={w.model.accountId} />{key}</button>
         ))}
+        {finished && <button className="go" onClick={leave}>{t('Continue alone')}</button>}
       </div>
     )
   const leadSt: WStatus = team.paused ? 'stopped' : lead.busy ? 'working' : 'done'
+  const now = lead.busy ? doing(lead) : null
+  const used = rows.filter((r) => r.st !== 'idle')
+  const idle = rows.filter((r) => r.st === 'idle')
+  const row = ({ w, key, wc, st }: (typeof rows)[number]) => (
+    <button key={key} className={`twr ${st}`} disabled={!wc} onClick={() => open(wc)} title={wc ? t('Read its chat') : t('Not given work yet')}>
+      <Led st={st} accountId={w.model.accountId} />
+      <span className="twc">
+        <span><b>{key}</b> <small>{modelLabel(w.model)}{w.mode === 'review' ? ` · ${t('read only')}` : ''}</small></span>
+        {st !== 'idle' && !finished && <span className="sub">{st === 'needs' ? t('Waiting for your OK in this chat') : lastLine(wc)}</span>}
+      </span>
+      <small className="st">{finished && st === 'idle' ? t('not used') : W_LABEL[st]}</small>
+    </button>
+  )
   return (
     <aside className="tcol" aria-label={t('Team')}>
-      <div className="tlead">
-        <div className="thd"><span className="ag">{acctIcon(lead.meta.model.accountId)}</span><b>{modelLabel(lead.meta.model)}</b><small>{t('orchestrator')}</small><span className="grow" /><Led st={leadSt} accountId={lead.meta.model.accountId} /></div>
-        <div className="say">{team.paused ? t('Paused. Resume picks it up.') : lastLine(lead) || t('Waiting for a task.')}</div>
-      </div>
-      <div className="ttree">
-        {rows.map(({ w, key, wc, st }) => (
-          <div className="tnode" key={key}>
-            <button className={`tw ${st}`} style={{ ['--ac' as any]: `var(${acctColor(w.model.accountId)})` }} disabled={!wc} onClick={() => open(wc)} title={wc ? t('Read its chat') : t('Not given work yet')}>
-              <span className="thd"><span className="ag">{acctIcon(w.model.accountId)}</span><b>{key}</b><span className="st"><Led st={st} accountId={w.model.accountId} />{W_LABEL[st]}</span></span>
-              <span className="mdl">{modelLabel(w.model)} · {w.mode === 'review' ? t('read only') : t('your mode')}{w.many && key === w.role ? ` · ${t('copies as needed')}` : ''}</span>
-              <span className="last">{st === 'needs' ? t('Waiting for your OK in this chat') : lastLine(wc) || t('Not started yet')}</span>
-            </button>
+      {finished && !kept ? (
+        <div className="tfin">
+          <div className="thd"><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M5 12l5 5L20 7" /></svg><b>{t('Team finished')}</b></div>
+          <small>{t('{n} of {total} workers', { n: used.length, total: rows.length })}</small>
+          <div className="tsplitb">
+            <button className="btn pri" onClick={leave}>{t('Continue alone with {model}', { model: modelLabel(lead.meta.model) })}</button>
+            <button className="btn pri" aria-label={t('Continue alone with another model')} title={t('Continue alone with another model')} onClick={(e) => pickAndLeave(e.currentTarget)}>⌄</button>
           </div>
-        ))}
+          <button className="tlink" onClick={() => setKept(true)}>{t('Keep the team for another task')}</button>
+        </div>
+      ) : (
+        <div className="tlead">
+          <div className="thd"><span className="ag">{acctIcon(lead.meta.model.accountId)}</span><b>{modelLabel(lead.meta.model)}</b><small>{t('orchestrator')}</small><span className="grow" /><Led st={leadSt} accountId={lead.meta.model.accountId} /></div>
+          <div className="say">{team.paused ? t('Paused. Resume picks it up.') : now?.label || lastLine(lead) || t('Waiting for a task.')}</div>
+          {now?.detail && <div className="cmd">{now.detail}</div>}
+        </div>
+      )}
+      <div className="tws">
+        {(finished ? rows : used).map(row)}
+        {!finished && idle.length > 0 && <div className="tsep">{t('Not given work yet · {n}', { n: idle.length })}</div>}
+        {!finished && idle.map(row)}
       </div>
     </aside>
   )
@@ -661,7 +729,60 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
   }, [focused])
+  // Both ⌘ keys (main/snap.ts): the shot lands in the focused chat of the project on screen.
+  const onScreen = useApp((s) => s.active === pid)
+  useEffect(() => {
+    if (!focused || !onScreen) return
+    return window.tg.on((ch, p) => {
+      if (ch !== 'snap') return
+      if (p.hint) toast(p.hint)
+      const projectId = get().chats[chatId]?.meta.projectId
+      void stitch(p.tiles, p.vh).then((parts) => Promise.all(parts.map(async (b) => call('chats:image', projectId, new Uint8Array(await b.arrayBuffer()), 'png'))))
+        .then((names) => { setImgs((x) => [...x, ...names]); ta.current?.focus() })
+    })
+  }, [focused, onScreen, chatId])
   const endFind = () => { setFind(0); ta.current?.focus() }
+  /**
+   * Images become attachments; any other file goes into the draft as its path from the project root, for the agent to read.
+   * A file from outside the project (Downloads…) is copied in first, so the agent never reads outside the project.
+   */
+  const addFiles = async (files: File[]) => {
+    const projectId = get().chats[chatId]?.meta.projectId
+    const root = useApp.getState().projects.find((p) => p.id === projectId)?.path
+    const paths: string[] = []
+    for (const f of files) {
+      if (/^image\/(png|jpeg|gif|webp)$/.test(f.type)) {
+        const n = await call('chats:image', projectId, new Uint8Array(await f.arrayBuffer()), f.type.slice(6))
+        setImgs((x) => [...x, n])
+        continue
+      }
+      const p = slash(window.tg.pathOf(f))
+      if (!p) continue // not a file on disk
+      if (root && p.startsWith(slash(root) + '/')) paths.push(p.slice(slash(root).length + 1))
+      else if (f.size > MAX_DROP) toast(t('{name} is over 50 MB; copy it into the project instead.', { name: f.name }))
+      else paths.push(await call('chats:file', projectId, f.name, new Uint8Array(await f.arrayBuffer())))
+    }
+    const quoted = paths.map((p) => (/\s/.test(p) ? `"${p}"` : p))
+    if (quoted.length) setText((x) => `${x}${x && !/\s$/.test(x) ? ' ' : ''}${quoted.join(' ')} `)
+    ta.current?.focus()
+  }
+  const addRef = useRef(addFiles)
+  addRef.current = addFiles
+  // Files dropped anywhere on this chat's pane
+  useEffect(() => {
+    const pane = ta.current?.closest('.pane')
+    if (!pane) return
+    const has = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
+    const over = (e: Event) => { if (has(e as DragEvent)) e.preventDefault() }
+    const drop = (e: Event) => {
+      if (!has(e as DragEvent)) return
+      e.preventDefault()
+      void addRef.current([...(e as DragEvent).dataTransfer!.files])
+    }
+    pane.addEventListener('dragover', over)
+    pane.addEventListener('drop', drop)
+    return () => { pane.removeEventListener('dragover', over); pane.removeEventListener('drop', drop) }
+  }, [chatId])
   const path = useApp((s) => s.projects.find((p) => p.id === s.chats[chatId]?.meta.projectId)?.path)
   // ↑/↓ walk this folder's past prompts; typing ends the walk. ctrl+r searches every prompt.
   const walk = useRef<Promise<{ list: string[]; i: number; draft: string }> | null>(null)
@@ -824,10 +945,9 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
             setPick(0)
           }}
           onPaste={(e) => {
-            const files = [...e.clipboardData.files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type))
-            if (!files.length) return
+            if (!e.clipboardData.files.length) return
             e.preventDefault()
-            for (const f of files) f.arrayBuffer().then((b) => call('chats:image', meta.projectId, new Uint8Array(b), f.type.slice(6))).then((n) => setImgs((x) => [...x, n]))
+            void addFiles([...e.clipboardData.files])
           }}
           onKeyDown={(e) => {
             if (e.ctrlKey && e.key === 'c' && busy) { e.preventDefault(); stop(); return }

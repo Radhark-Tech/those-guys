@@ -109,6 +109,8 @@ export interface Calls {
   'chats:send': (id: string, text: string, images?: string[]) => void
   /** Save a pasted image in <repo>/.those-guys/pastes; returns its name, served at tg-asset://img/<name>. */
   'chats:image': (projectId: string, data: Uint8Array, ext: string) => string
+  /** Copy a dropped file from outside the project into <repo>/.those-guys/pastes; returns its path from the project root. */
+  'chats:file': (projectId: string, name: string, data: Uint8Array) => string
   /** The project's pasted images, newest first, with the message each was sent in (if it was). */
   'chats:pastes': (projectId: string) => Paste[]
   /** Open a saved image in the default app (Preview). */
@@ -138,6 +140,8 @@ export interface Calls {
   'chats:team': (projectId: string, teamId: string, from?: string) => ChatMeta
   /** Stop now, pick this up later (true): the orchestrator and its workers stop, everything is kept. false: Resume. */
   'chats:pause': (id: string, on: boolean) => void
+  /** An orchestrator goes on alone in the same chat; its workers stop for good. */
+  'chats:leaveTeam': (id: string) => void
   'limits:get': () => Record<string, RateLimit>
   'limits:refresh': () => void
 
@@ -327,6 +331,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:get': 's',
   'chats:send': 's s s[]?',
   'chats:image': 's u8 png|jpeg|gif|webp',
+  'chats:file': 's s u8',
   'chats:pastes': 's',
   'chats:openImage': 's',
   'chats:out': 's',
@@ -346,6 +351,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:plan': 's o',
   'chats:team': 's s s?',
   'chats:pause': 's b',
+  'chats:leaveTeam': 's',
   'limits:get': '',
   'limits:refresh': '',
   'look:detect': '',

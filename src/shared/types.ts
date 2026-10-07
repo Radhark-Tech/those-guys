@@ -9,14 +9,20 @@ export const FILES = 'files'
 export const SOUNDS = { Ping: 'Ping', Beep: 'Morse', Ding: 'Glass', 'Low bass': 'Basso' } as const
 export type Sound = keyof typeof SOUNDS
 
-/** Surface palettes: light ones show by day, dark ones by night; accents stay per mode. The first of each is the default. */
+/** Surface palettes: light ones show by day, dark ones by night; accents stay per mode. The first of each is the default.
+ * Light ones are plain greys and whites (no tints); a saved name that's gone falls back to the default. */
 export type Surfaces = Record<'chrome' | 'bg' | 'pane' | 'raised' | 'sunk' | 'line' | 'line2' | 'text' | 'muted' | 'faint' | 'term', string>
 export const LIGHT_THEMES = {
-  cream: { chrome: '#ECEAE5', bg: '#F6F5F1', pane: '#FBFAF7', raised: '#F1EFEA', sunk: '#F9F8F4', line: '#E4E1DA', line2: '#D2CEC5', text: '#1D1C1A', muted: '#625F59', faint: '#98948C', term: '#2D2C29' },
-  stone: { chrome: '#E2E1DE', bg: '#E9E8E6', pane: '#F1F0EE', raised: '#E3E2DF', sunk: '#EEEDEB', line: '#DDDBD7', line2: '#C9C7C2', text: '#1D1C1A', muted: '#66645F', faint: '#9A9892', term: '#2D2C29' },
+  porcelain: { chrome: '#EDEDED', bg: '#F5F5F5', pane: '#FFFFFF', raised: '#F0F0F0', sunk: '#FAFAFA', line: '#E5E5E5', line2: '#D1D1D1', text: '#171717', muted: '#5E5E5E', faint: '#969696', term: '#262626' },
   paper: { chrome: '#ECEEF1', bg: '#F6F7F9', pane: '#FFFFFF', raised: '#EEF0F3', sunk: '#FAFBFC', line: '#E2E5EA', line2: '#CBD0D8', text: '#1A1D23', muted: '#5C6370', faint: '#949AA5', term: '#2A2E35' },
-  sage: { chrome: '#E4E9E1', bg: '#EFF3EC', pane: '#F7FAF5', raised: '#E7ECE3', sunk: '#F4F7F1', line: '#DBE1D5', line2: '#C3CBBC', text: '#1B1F1A', muted: '#5B6458', faint: '#939B8E', term: '#2A2F28' },
-  rose: { chrome: '#EFE5E4', bg: '#F8F1F0', pane: '#FCF8F7', raised: '#F2E8E7', sunk: '#FAF5F4', line: '#E8DCDA', line2: '#D7C5C3', text: '#221A1A', muted: '#6A5B5A', faint: '#A08F8D', term: '#2F2626' },
+  snow: { chrome: '#E8EAEC', bg: '#F3F4F5', pane: '#FDFDFD', raised: '#ECEEF0', sunk: '#F8F9FA', line: '#E3E5E7', line2: '#CDD0D3', text: '#1A1B1D', muted: '#5D6064', faint: '#95989C', term: '#2A2C2F' },
+  pearl: { chrome: '#E4E4E4', bg: '#FAFAFA', pane: '#FFFFFF', raised: '#F2F2F2', sunk: '#FCFCFC', line: '#EBEBEB', line2: '#D6D6D6', text: '#1F1F1F', muted: '#666666', faint: '#A0A0A0', term: '#2E2E2E' },
+  cloud: { chrome: '#E6E6E6', bg: '#EEEEEE', pane: '#F7F7F7', raised: '#E9E9E9', sunk: '#F3F3F3', line: '#E0E0E0', line2: '#CCCCCC', text: '#2E2E2E', muted: '#6B6B6B', faint: '#9C9C9C', term: '#383838' },
+  fog: { chrome: '#E3E3E3', bg: '#EBEBEB', pane: '#F4F4F4', raised: '#E6E6E6', sunk: '#F0F0F0', line: '#DCDCDC', line2: '#C8C8C8', text: '#1C1C1C', muted: '#616161', faint: '#959595', term: '#2B2B2B' },
+  silver: { chrome: '#DADADA', bg: '#E4E4E4', pane: '#FFFFFF', raised: '#EBEBEB', sunk: '#F7F7F7', line: '#D6D6D6', line2: '#BDBDBD', text: '#141414', muted: '#545454', faint: '#8A8A8A', term: '#222222' },
+  newsprint: { chrome: '#DCDCDC', bg: '#E6E6E6', pane: '#EFEFEF', raised: '#E1E1E1', sunk: '#EBEBEB', line: '#D4D4D4', line2: '#BEBEBE', text: '#111111', muted: '#4D4D4D', faint: '#808080', term: '#1A1A1A' },
+  ash: { chrome: '#D0D0D0', bg: '#D9D9D9', pane: '#E3E3E3', raised: '#D4D4D4', sunk: '#DEDEDE', line: '#CACACA', line2: '#B3B3B3', text: '#141414', muted: '#4F4F4F', faint: '#7D7D7D', term: '#222222' },
+  contrast: { chrome: '#F2F2F2', bg: '#FFFFFF', pane: '#FFFFFF', raised: '#F2F2F2', sunk: '#FFFFFF', line: '#D4D4D4', line2: '#A3A3A3', text: '#000000', muted: '#404040', faint: '#737373', term: '#111111' },
 } satisfies Record<string, Surfaces>
 export const DARK_THEMES = {
   indigo: { chrome: '#181A2C', bg: '#151626', pane: '#1C1E31', raised: '#272A44', sunk: '#11121F', line: '#2C2F48', line2: '#3E4263', text: '#F1EFFA', muted: '#AEADC8', faint: '#72739A', term: '#D8D6EA' },
@@ -24,6 +30,11 @@ export const DARK_THEMES = {
   nord: { chrome: '#2A2F3A', bg: '#252A33', pane: '#2E3440', raised: '#3B4252', sunk: '#20242C', line: '#373D49', line2: '#4C566A', text: '#ECEFF4', muted: '#C0C8D6', faint: '#7B8598', term: '#D8DEE9' },
   forest: { chrome: '#161D19', bg: '#121815', pane: '#19211C', raised: '#243029', sunk: '#0D120F', line: '#26312A', line2: '#37473D', text: '#E8F0EA', muted: '#A6B8AC', faint: '#6B7F72', term: '#D3E0D7' },
   mocha: { chrome: '#181825', bg: '#11111B', pane: '#1E1E2E', raised: '#313244', sunk: '#0B0B12', line: '#2A2B3C', line2: '#45475A', text: '#CDD6F4', muted: '#A6ADC8', faint: '#6C7086', term: '#BAC2DE' },
+  onyx: { chrome: '#0A0A0A', bg: '#000000', pane: '#0D0D0D', raised: '#1C1C1C', sunk: '#000000', line: '#1F1F1F', line2: '#333333', text: '#F2F2F2', muted: '#A3A3A3', faint: '#6B6B6B', term: '#DADADA' },
+  slate: { chrome: '#1B2027', bg: '#171B21', pane: '#1F242C', raised: '#2A313B', sunk: '#12151A', line: '#2A3038', line2: '#3C4450', text: '#E6EAF0', muted: '#A9B1BD', faint: '#6F7885', term: '#D0D6DE' },
+  charcoal: { chrome: '#1F1E1D', bg: '#1A1918', pane: '#232221', raised: '#2F2D2B', sunk: '#141312', line: '#2E2C2A', line2: '#43403D', text: '#EDEBE8', muted: '#B0ACA6', faint: '#78746E', term: '#D9D5CF' },
+  dusk: { chrome: '#1E1A2B', bg: '#191624', pane: '#221E31', raised: '#2E2942', sunk: '#13111C', line: '#2D2840', line2: '#423B5C', text: '#EEEAF8', muted: '#B4ADCB', faint: '#7A7394', term: '#D9D3EC' },
+  espresso: { chrome: '#1E1916', bg: '#191512', pane: '#231D19', raised: '#302823', sunk: '#13100E', line: '#2F2722', line2: '#463B33', text: '#F1E9E2', muted: '#BCAFA4', faint: '#85776C', term: '#DED2C7' },
 } satisfies Record<string, Surfaces>
 export type LightTheme = keyof typeof LIGHT_THEMES
 export type DarkTheme = keyof typeof DARK_THEMES
@@ -103,7 +114,7 @@ export type AgentEvent =
   | { t: 'question_done'; reqId: string; answers: Record<string, string> | null } // null = dismissed
   | { t: 'plan'; reqId: string; plan: string }
   | { t: 'plan_done'; reqId: string; reply: PlanReply }
-  | { t: 'notice'; text: string; update?: Provider } // update: offers to update that agent's CLI
+  | { t: 'notice'; text: string; update?: Provider; team?: boolean } // update: offers to update that agent's CLI; team: the team was left here
   | { t: 'turn_end'; ctx?: number; costUsd?: number }
   | { t: 'error'; text: string }
 
@@ -155,6 +166,8 @@ export interface ChatMeta {
   dirs?: string[]
   /** An orchestrator: its team as it was when started, each role's chat, the chat whose plan it took (`from`), paused by Stop now. */
   team?: { id: string; name: string; instructions: string; workers: Worker[]; chats: Record<string, string>; from?: string; paused?: boolean }
+  /** A former orchestrator that went on alone: its team's name and each role's chat, read only now. */
+  pastTeam?: { name: string; chats: Record<string, string> }
   /** A team worker: the orchestrator chat it works for, and its role there. Only the orchestrator talks to it. */
   lead?: { chatId: string; role: string }
 }

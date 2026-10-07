@@ -6,9 +6,12 @@ import { confirmDlg, openMenu } from '../ui'
 import type { Paste } from '../../../shared/types'
 import { t, dateLocale } from '../../../shared/i18n'
 
-/** One row: a pasted image (file = <projectId>/<name>) or a file agents saved in .those-guys/out (file = its name). */
+/** One row: a pasted image (file = <projectId>/<name>), a dropped file (<projectId>/<8 hex>/<name>) or a file agents saved in .those-guys/out (file = its name). */
 type Item = { file: string; name: string; ts: number; size: number; out: boolean; sent?: Paste['sent'] }
 type Folder = 'all' | 'pasted' | 'out'
+type Layout = 'list' | 'small' | 'medium'
+const LAYOUT_KEY = 'tg.artifacts.layout'
+const ext = (name: string) => (/\.([^./]+)$/.exec(name)?.[1] ?? '').toLowerCase()
 const IMG = /\.(png|jpe?g|gif|webp|svg)$/i
 const TEXT = /\.(txt|md|markdown|mdx|json|jsonl|csv|tsv|ya?ml|toml|xml|[cm]?[jt]sx?|py|rb|go|rs|sh|sql|log|ini|env|diff|patch|css)$/i
 
@@ -29,7 +32,11 @@ const ICON = {
   trash: <path d="M4 7h16M10 11v6m4-6v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />,
   code: <path d="m8 9-4 3 4 3m8-6 4 3-4 3" />,
   doc: <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6" />,
+  list: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />,
+  small: <path d="M4 4h4v4H4zM10 4h4v4h-4zM16 4h4v4h-4zM4 10h4v4H4zM10 10h4v4h-4zM16 10h4v4h-4zM4 16h4v4H4zM10 16h4v4h-4zM16 16h4v4h-4z" />,
+  medium: <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />,
 }
+const LAYOUTS: [Layout, string][] = [['list', t('List')], ['small', t('Small icons')], ['medium', t('Medium icons')]]
 const Svg = ({ d }: { d: keyof typeof ICON }) => <svg className="g" viewBox="0 0 24 24">{ICON[d]}</svg>
 
 /** Images pasted into this project's chats (.those-guys/pastes) and files agents saved (.those-guys/out), as a file list with a preview. */
@@ -37,6 +44,9 @@ export function ArtifactsView({ pid }: { pid: string }) {
   const [items, setItems] = useState<Item[] | null>(null)
   const [folder, setFolder] = useState<Folder>('all')
   const [q, setQ] = useState('')
+  const [kind, setKind] = useState('') // file extension; '' = every type
+  const [layout, setLayoutState] = useState<Layout>(() => (localStorage.getItem(LAYOUT_KEY) as Layout | null) ?? 'list')
+  const setLayout = (l: Layout) => { localStorage.setItem(LAYOUT_KEY, l); setLayoutState(l) }
   const [sel, setSel] = useState<string | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const load = () => Promise.all([call('chats:pastes', pid), call('chats:out', pid)]).then(([ps, os]) =>
@@ -53,16 +63,16 @@ export function ArtifactsView({ pid }: { pid: string }) {
   if (!items) return <div className="view welcome" />
   const root = `${get().projects.find((p) => p.id === pid)?.path}/.those-guys`
   const dir = `${root}/out`
-  const path = (i: Item) => `${root}/${i.out ? 'out' : 'pastes'}/${i.name}`
+  const path = (i: Item) => i.out ? `${root}/out/${i.name}` : `${root}/pastes/${i.file.slice(pid.length + 1)}`
   const outs = items.filter((i) => i.out).length
   const ql = q.trim().toLowerCase()
-  const shown = items.filter((i) => (folder === 'all' || i.out === (folder === 'out'))
+  const exts = [...items.reduce((m, i) => m.set(ext(i.name), (m.get(ext(i.name)) ?? 0) + 1), new Map<string, number>())].sort(([a], [b]) => a.localeCompare(b))
+  const shown = items.filter((i) => (folder === 'all' || i.out === (folder === 'out')) && (!kind || ext(i.name) === kind)
     && (!ql || [i.name, i.sent?.title, i.sent?.text].some((s) => s?.toLowerCase().includes(ql))))
   const cur = shown.find((i) => i.file === sel) ?? null
 
   const src = (i: Item) => i.out ? `tg-asset://out/${pid}/${encodeURIComponent(i.file)}` : `tg-asset://img/${i.file}`
-  const open = (i: Item) => !i.out ? call('chats:openImage', i.file)
-    : TEXT.test(i.name) ? openInCode(pid, path(i)) : call('chats:openOut', pid, i.file)
+  const open = (i: Item) => TEXT.test(i.name) ? openInCode(pid, path(i)) : !i.out ? call('chats:openImage', i.file) : call('chats:openOut', pid, i.file)
   const copy = (i: Item) => call('chats:artifact', pid, i.file, 'copy').then(() => toast(IMG.test(i.name) && !/\.svg$/i.test(i.name) ? t('Copied image') : TEXT.test(i.name) || /\.(html?|svg)$/i.test(i.name) ? t('Copied contents') : t('Copied path')))
   const reveal = (i: Item) => call('chats:artifact', pid, i.file, 'reveal')
   const trash = (i: Item) => {
@@ -75,7 +85,7 @@ export function ArtifactsView({ pid }: { pid: string }) {
     setSel(i.file)
     openMenu(e.clientX, e.clientY, [
       { label: t('Open'), onClick: () => open(i) },
-      ...(i.out ? [{ label: t('Open in Code'), onClick: () => openInCode(pid, path(i)) }] : []),
+      ...(i.out || TEXT.test(i.name) ? [{ label: t('Open in Code'), onClick: () => openInCode(pid, path(i)) }] : []),
       ...(i.sent ? [{ label: t('Open the chat'), onClick: () => revealChat(pid, i.sent!.chatId) }] : []),
       { label: t('Copy'), onClick: () => copy(i) },
       { label: t('Copy path'), onClick: () => navigator.clipboard.writeText(path(i)).then(() => toast(t('Copied path'))) },
@@ -107,18 +117,25 @@ export function ArtifactsView({ pid }: { pid: string }) {
     <div className="view arts">
       <div className="tbar">
         <b>{t('Artifacts')}</b><small>{items.length - outs === 1 ? t('1 pasted') : t('{n} pasted', { n: items.length - outs })} · {outs === 1 ? t('1 saved') : t('{n} saved', { n: outs })} · .those-guys</small>
+        <select className="atype" aria-label={t('File type')} value={kind} onChange={(e) => setKind(e.target.value)}>
+          <option value="">{t('All types')}</option>
+          {exts.map(([x, n]) => <option key={x} value={x}>{x ? `.${x}` : t('No extension')} ({n})</option>)}
+        </select>
         <input className="afilter" placeholder={t('Filter by name or chat')} value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="seg alayout" role="radiogroup" aria-label={t('View')}>
+          {LAYOUTS.map(([l, label]) => <button key={l} role="radio" aria-checked={layout === l} title={label} aria-label={label} onClick={() => setLayout(l)}><Svg d={l} /></button>)}
+        </div>
         <button className="btn" title={dir} onClick={() => call('chats:openOutDir', pid)}>{t('Open in {app}', { app: OS.files })}</button>
         <button className="btn" title={dir} onClick={() => navigator.clipboard.writeText(dir).then(() => toast(t('Copied path')))}>{t('Copy path')}</button>
       </div>
-      {!items.length ? <div className="welcome"><p>{t('Images you paste into a chat, and files agents save to .those-guys/out, show up here.')}</p></div> : (
+      {!items.length ? <div className="welcome"><p>{t('Images and files you paste or drop into a chat, and files agents save to .those-guys/out, show up here.')}</p></div> : (
         <div className="abody">
           <nav className="aside">
             {folders.map(([f, label, n]) => (
               <button key={f} aria-current={folder === f} onClick={() => setFolder(f)}>{label}<span>{n}</span></button>
             ))}
           </nav>
-          <div className="alist" ref={list} tabIndex={0} onKeyDown={keys}>
+          <div className={`alist${layout === 'list' ? '' : ` grid ${layout}`}`} ref={list} tabIndex={0} onKeyDown={keys}>
             {!shown.length && <p className="aempty">{t('Nothing matches.')}</p>}
             {shown.map((i) => {
               const g = group(i.ts)
@@ -127,7 +144,7 @@ export function ArtifactsView({ pid }: { pid: string }) {
                 head && <h6 key={`h/${g}`}>{GROUP[g]}</h6>,
                 <div key={i.file} data-f={i.file} className="arow" aria-selected={i.file === sel}
                   onClick={() => setSel(i.file)} onDoubleClick={() => open(i)} onContextMenu={(e) => menu(e, i)}>
-                  <span className="athumb">{IMG.test(i.name) ? <img src={src(i)} alt="" loading="lazy" /> : <Svg d={TEXT.test(i.name) ? 'doc' : 'code'} />}</span>
+                  <span className="athumb">{IMG.test(i.name) ? <img src={src(i)} alt="" loading="lazy" /> : <>{<Svg d={TEXT.test(i.name) ? 'doc' : 'code'} />}{layout !== 'list' && ext(i.name) && <i>.{ext(i.name)}</i>}</>}</span>
                   <span className="aname" title={i.name}>{i.name}</span>
                   <small>{when(i.ts)}</small>
                   <small className="asize">{bytes(i.size)}</small>

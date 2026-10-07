@@ -1,8 +1,8 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, ClipboardItem, nativeImage, Notification, powerSaveBlocker, nativeTheme, type MenuItemConstructorOptions } from 'electron'
 import { pathToFileURL } from 'node:url'
-import { join, basename, dirname, normalize } from 'node:path'
+import { join, basename, dirname, normalize, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { FILES, type Project } from '../shared/types'
@@ -22,6 +22,7 @@ import * as workflows from './workflows'
 import * as teams from './teams'
 import * as crew from './crew'
 import * as meetings from './meetings'
+import { watchSnapKeys } from './snap'
 import * as slack from './slack'
 import * as sync from './sync'
 import * as wsl from './wsl'
@@ -277,7 +278,13 @@ function registerIpc() {
     if (path.startsWith(projectPath(projectId))) shell.showItemInFolder(normalize(path))
   })
   handle('fs:browse', async (_e, projectId, path) => {
-    if (/\.html?$/i.test(path)) void shell.openPath(await inside(projectPath(projectId), path))
+    if (!/\.html?$/i.test(path)) return
+    const root = projectPath(projectId)
+    let file = await inside(root, path)
+    // agents often name a file they saved for the user by its name alone: it's in .those-guys/out
+    if (!existsSync(file)) file = await inside(root, join(root, '.those-guys', 'out', relative(root, file)))
+    const err = await shell.openPath(file)
+    if (err) throw new Error(err)
   })
   handle('fs:watch', (e, projectId: string) => watchProject(e.sender, projectId, projectPath(projectId)))
   handle('git:head', (_e, projectId: string, path: string) => headText(projectPath(projectId), path))
@@ -353,9 +360,10 @@ function registerIpc() {
   handle('chats:get', (_e, id) => chats.getChat(id))
   handle('chats:send', (_e, id, text, images) => chats.sendSafe(id, text, images))
   handle('chats:image', (_e, projectId, data, ext) => chats.saveImage(projectId, data, ext))
+  handle('chats:file', (_e, projectId, name, data) => chats.saveFile(projectId, name, data))
   handle('chats:pastes', (_e, projectId) => chats.pastes(projectId))
   handle('chats:openImage', (_e, name) => {
-    const p = chats.imagePath(name)
+    const p = chats.pastePath(name)
     if (p) void shell.openPath(p)
   })
   handle('chats:out', (_e, projectId) => chats.outFiles(projectId))
@@ -368,7 +376,7 @@ function registerIpc() {
     const p = chats.artifactPath(projectId, name)
     if (!p) return
     if (op === 'reveal') return shell.showItemInFolder(p)
-    if (op === 'trash') return shell.trashItem(p)
+    if (op === 'trash') return shell.trashItem(chats.droppedPath(name) ? dirname(p) : p) // a dropped file goes with its folder
     if (/\.(png|jpe?g|gif|webp)$/i.test(p)) return clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(nativeImage.createFromPath(p).toPNG())], { type: 'image/png' }) })])
     return clipboard.writeText(/\.(txt|md|json|csv|ya?ml|html?|css|[jt]sx?|py|sh|sql|log|svg|xml)$/i.test(p) ? await readFile(p, 'utf8') : p)
   })
@@ -385,6 +393,7 @@ function registerIpc() {
   handle('chats:plan', (_e, reqId, reply) => chats.answerAsk(reqId, PlanReplySchema.parse(reply)))
   handle('chats:team', (_e, projectId, teamId, from) => teams.startTeam(projectId, teamId, from))
   handle('chats:pause', (_e, id, on) => chats.pauseTeam(id, on))
+  handle('chats:leaveTeam', (_e, id) => chats.leaveTeam(id))
   handle('limits:get', () => chats.getLimits())
   handle('limits:refresh', () => chats.refreshLimits())
 
@@ -588,7 +597,7 @@ app.whenReady().then(() => {
     const u = new URL(req.url)
     const rel = decodeURIComponent(u.pathname.slice(1))
     const [pid, ...name] = rel.split('/')
-    const file = u.host === 'look' ? look.lookAssetPath(rel) : u.host === 'img' ? chats.imagePath(rel) : u.host === 'out' ? chats.outPath(pid, name.join('/')) : null
+    const file = u.host === 'look' ? look.lookAssetPath(rel) : u.host === 'img' ? chats.pastePath(rel) : u.host === 'out' ? chats.outPath(pid, name.join('/')) : null
     return file ? net.fetch(pathToFileURL(file).toString()) : new Response('not found', { status: 404 })
   })
   projects = load<Project[]>('projects.json', []).map((p) => ({ ...p, path: slash(p.path) }))
@@ -614,6 +623,7 @@ app.whenReady().then(() => {
   teams.watchTeams()
   workflows.startScheduler()
   meetings.watchMic()
+  watchSnapKeys()
   // Fresh model lists from the CLIs, then say which workflows lost their model; again daily, with whether the CLIs are behind.
   accounts.onAccountsChanged(() => chats.send('accounts:changed', null))
   const models = () => accounts.refreshModels().then(workflows.checkModels).catch((err) => log('models', String(err)))

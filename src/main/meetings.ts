@@ -18,7 +18,7 @@ import { dateLocale, t } from '../shared/i18n'
 export const meetingsDir = () => join(home(), 'meetings')
 const dirOf = (id: string) => join(meetingsDir(), id)
 /** The recorder: resources/meetingd/main.swift, built into out/meetingd (dev) or Contents/Resources (packaged). */
-const helper = () => (app.isPackaged ? join(process.resourcesPath, 'meetingd') : join(import.meta.dirname, '../meetingd/meetingd'))
+export const helper = () => (app.isPackaged ? join(process.resourcesPath, 'meetingd') : join(import.meta.dirname, '../meetingd/meetingd'))
 
 const readMeta = (id: string): Meeting => JSON.parse(readFileSync(join(dirOf(id), 'meeting.json'), 'utf8'))
 function writeMeta(m: Meeting) {
