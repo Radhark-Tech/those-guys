@@ -8,6 +8,9 @@ import { t } from '../../../shared/i18n'
 
 type Status = { line: number; col: number; sel: number; lang: string }
 
+// Each file's scroll and cursor, kept here so they outlive the Code view while you're in a session.
+const views = new Map<string, monaco.editor.ICodeEditorViewState | null>()
+
 /**
  * One VS Code editor for the whole Code tab; switching tabs swaps its model and restores that file's
  * scroll and cursor. Diff tabs use a second, lazily created diff editor.
@@ -17,7 +20,6 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
   const diffHost = useRef<HTMLDivElement>(null)
   const ed = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const diff = useRef<monaco.editor.IStandaloneDiffEditor | null>(null)
-  const views = useRef(new Map<string, monaco.editor.ICodeEditorViewState | null>())
   const shown = useRef<string | null>(null)
   const temps = useRef<monaco.editor.ITextModel[]>([]) // the diff's read-only sides; the editable side is the file's own model
   const [ready, setReady] = useState(false)
@@ -41,6 +43,7 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
       setOpenEditor(async (modelRef, options) => {
         const path = slash(modelRef.object.textEditorModel.uri.fsPath)
         const ref = adoptRef(pid, path, modelRef as any)
+        if (shown.current) views.set(shown.current, e.saveViewState())
         e.setModel(ref.object.textEditorModel)
         shown.current = path
         const sel = (options as any)?.selection
@@ -51,6 +54,7 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
     })
     return () => {
       disposed = true
+      if (shown.current && ed.current) views.set(shown.current, ed.current.saveViewState())
       ed.current?.dispose()
       diff.current?.dispose()
       temps.current.forEach((m) => m.dispose())
@@ -71,9 +75,9 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
     if (tab.kind === 'file' && ref) {
       const model = ref.object.textEditorModel
       if (e.getModel() !== model) {
-        if (shown.current) views.current.set(shown.current, e.saveViewState())
+        if (shown.current) views.set(shown.current, e.saveViewState())
         e.setModel(model)
-        const v = views.current.get(tab.path)
+        const v = views.get(tab.path)
         if (v) e.restoreViewState(v)
       }
       shown.current = tab.path
