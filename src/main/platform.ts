@@ -17,12 +17,19 @@ export function which(bin: string): string | null {
 /**
  * PATH as a new terminal gets it (the login shell's; on Windows the registry's), ahead of this process's own.
  * At launch from Finder/Dock (launchd's bare PATH), and when a CLI installed while the app runs isn't found.
+ * gh's token env vars come along too: exported in a shell profile, gh logs in with them and won't `gh auth login`.
  */
 export function freshPath() {
   try {
-    const fresh = isWin
-      ? execFileSync('powershell.exe', ['-NoProfile', '-Command', "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')"], { encoding: 'utf8', timeout: 10_000, windowsHide: true })
-      : execFileSync(process.env.SHELL || '/bin/zsh', ['-ilc', 'printf %s "$PATH"'], { encoding: 'utf8', timeout: 5000 })
+    let fresh: string
+    if (isWin) fresh = execFileSync('powershell.exe', ['-NoProfile', '-Command', "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')"], { encoding: 'utf8', timeout: 10_000, windowsHide: true })
+    else {
+      const out = execFileSync(process.env.SHELL || '/bin/zsh', ['-ilc', 'printf "\\0%s\\0%s\\0%s" "$GH_TOKEN" "$GITHUB_TOKEN" "$PATH"'], { encoding: 'utf8', timeout: 5000 }).split('\0')
+      const [ghToken, githubToken, path] = out.slice(-3) // the last ones: a profile may print before
+      fresh = path ?? ''
+      if (ghToken && !process.env.GH_TOKEN) process.env.GH_TOKEN = ghToken
+      if (githubToken && !process.env.GITHUB_TOKEN) process.env.GITHUB_TOKEN = githubToken
+    }
     process.env.PATH = [...new Set([...fresh.trim().split(delimiter), ...(process.env.PATH ?? '').split(delimiter)].filter(Boolean))].join(delimiter)
   } catch {}
 }
