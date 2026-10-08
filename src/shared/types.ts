@@ -242,7 +242,7 @@ export interface PrDetail {
 export interface ReviewGuide {
   headSha: string // the commit it was written for; newer commits make it stale
   overview: string
-  steps: { title: string; text: string[]; files: string[]; checks: { title?: string; claim: string; file: string; line?: number }[] }[]
+  steps: { title: string; text: string[]; files: string[]; checks: { title?: string; claim: string; file: string; line?: number }[]; preview?: string }[] // claim: what to do and what to see; preview: HTML of the UI it changes
   flow?: { title?: string; before: string[]; after: { name: string; mark?: 'added' | 'changed'; step?: number }[] }
   tests: { run?: string[]; manual: string[]; agent: string }
 }

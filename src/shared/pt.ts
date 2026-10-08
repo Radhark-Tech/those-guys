@@ -1108,6 +1108,7 @@ export const PT: Record<string, string> = {
   'Not checked out yet. Writing the guide or testing checks it out.': 'Ainda sem checkout. Escrever o guia ou testar faz o checkout.',
   'Reviewed': 'Revisado',
   'Spot-check': 'Verificação',
+  "The agent's mock-up from the code, not the running app": 'Montada pelo agente a partir do código, não é o app rodando',
   'Notes for this step. They go into your review.': 'Notas para este passo. Elas vão para a sua revisão.',
   'Before / after': 'Antes / depois',
   'Before': 'Antes',

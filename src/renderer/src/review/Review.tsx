@@ -30,12 +30,20 @@ const Lines = createContext<{
 } | null>(null)
 const LOOK = 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5'
 const CHAT = 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z'
+const SCREEN = 'M3 4h18v12H3zM8 20h8M12 16v4'
 const MODEL_KEY = 'tg.prModel'
 const CHECK = 'M5 12.5l4.5 4.5L19 7.5'
 const Ic = ({ d }: { d: string }) => <svg className="ico" viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>
 const pad = (n: number) => String(n).padStart(2, '0')
-/** `code` in the agent's text, as code. */
-const inline = (s: string): ReactNode[] => s.split('`').map((x, i) => (i % 2 ? <code key={i}>{x}</code> : x))
+/** The guide's text: `code`, and [links](https://…) the agent built to things outside the diff (they open in the browser). */
+const TOKEN = /(\[[^\]]+\]\(https?:\/\/[^\s)]+\)|`[^`]+`)/
+const inline = (s: string): ReactNode[] => s.split(TOKEN).map((x, i) => {
+  if (!(i % 2)) return x
+  if (x[0] === '`') return <code key={i}>{x.slice(1, -1)}</code>
+  const [, label, url] = x.match(/^\[(.+)\]\((.+)\)$/)!
+  return <a key={i} href={url} target="_blank" rel="noreferrer" title={url}>{inline(label)}</a>
+})
+const plain = (s: string) => s.replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, '$1').replace(/`/g, '')
 const split = (path: string) => [path.slice(path.lastIndexOf('/') + 1), path.slice(0, path.lastIndexOf('/') + 1)] as const
 const Nums = ({ a, d }: { a: number; d: number }) => <span className="rnums">{a > 0 && <span className="pl">+{a}</span>}{d > 0 && <span className="mi">−{d}</span>}</span>
 const stepsDone = (g: ReviewGuide | undefined, s: ReviewState) => g?.steps.filter((_, i) => s.done[`s${i}`]).length ?? 0
@@ -291,7 +299,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
             {repo} #{number}
             {d && <> · {d.author} · <code>{d.head}</code> {t('into')} <code>{d.base}</code> · <Nums a={d.additions} d={d.deletions} /></>}
             {d && d.checks.length > 0 && (
-              <span className={`ci ${failing ? 'fail' : running ? 'run' : 'pass'}`}> · {failing ? t('Checks: {n} failing', { n: failing }) : running ? t('Checks: {n} running', { n: running }) : <><Ic d={CHECK} />{t('Checks pass')}</>}</span>
+              <span className={`ci ${failing ? 'fail' : running ? 'run' : 'pass'}`}>{failing ? t('Checks: {n} failing', { n: failing }) : running ? t('Checks: {n} running', { n: running }) : <><Ic d={CHECK} />{t('Checks pass')}</>}</span>
             )}
           </small>
         </div>
@@ -443,8 +451,8 @@ function Guide({ g, st, files, tick, note, go, jump }: { g: ReviewGuide; st: Rev
                   <h6>{t('In the diff')} <small>{t('{n} spot-checks', { n: s.checks.length })}</small></h6>
                   <div className="jl">
                     {s.checks.map((c, j) => (
-                      <button key={j} title={`${c.claim.replace(/`/g, '')}\n${c.file}${c.line ? `:${c.line}` : ''}`} onClick={() => go(c.file, c.line, `rs-${i}`)}>
-                        <Ic d={LOOK} /><span>{c.title ?? c.claim.replace(/`/g, '')}</span><small>{c.line}</small>
+                      <button key={j} title={`${plain(c.claim)}\n${c.file}${c.line ? `:${c.line}` : ''}`} onClick={() => go(c.file, c.line, `rs-${i}`)}>
+                        <Ic d={LOOK} /><span>{c.title ?? plain(c.claim)}</span><small>{c.line}</small>
                       </button>
                     ))}
                   </div>
@@ -456,7 +464,16 @@ function Guide({ g, st, files, tick, note, go, jump }: { g: ReviewGuide; st: Rev
                 {!done && its.length > 0 && <small>{t('Marks its files reviewed too')}</small>}
               </div>
             </div>
-            <div>{its.map((f) => <FileDiff key={f.path} f={f} done={!!st.done[fileKey(f)]} onTick={(on) => tick(fileKey(f), on)} focus={jump === f.path} only={s.checks} />)}</div>
+            <div>
+              {s.preview && (
+                <figure className="rprev">
+                  <figcaption><Ic d={SCREEN} /><b>{t('Preview')}</b><small>{t("The agent's mock-up from the code, not the running app")}</small></figcaption>
+                  {/* no scripts, no same origin: the PR's HTML can't reach the app */}
+                  <iframe sandbox="" srcDoc={s.preview} title={t('Preview')} />
+                </figure>
+              )}
+              {its.map((f) => <FileDiff key={f.path} f={f} done={!!st.done[fileKey(f)]} onTick={(on) => tick(fileKey(f), on)} focus={jump === f.path} only={s.checks} />)}
+            </div>
           </section>
         )
       })}

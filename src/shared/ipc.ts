@@ -554,6 +554,7 @@ export const ReviewGuideSchema = z.object({
     text: z.array(z.string()).min(1).max(4),
     files: z.array(z.string()),
     checks: z.array(z.object({ title: absent(z.string().trim().max(80)), claim: z.string().trim().min(1), file: z.string(), line: absent(z.number().int().positive()) })).default([]),
+    preview: absent(z.string().trim()),
   })).min(1).max(15),
   flow: absent(z.object({
     title: z.string().optional(),
