@@ -140,6 +140,34 @@ const inline = (text: string): ReactNode[] =>
     return rich(p, `${i}-`)
   })
 
+/** A markdown table row's cells: `| a | b |` → a, b. */
+const cells = (l: string) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim())
+const isRow = (l?: string) => !!l?.trim().startsWith('|')
+const SEP = /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-*:?\s*$/ // |---|:--:|
+/** Agent text with its markdown tables (a header row, a |---| line, rows) as tables; the rest as terminal text. */
+export const prose = (text: string): ReactNode[] => {
+  const lines = text.split('\n')
+  const out: ReactNode[] = []
+  let from = 0
+  const flush = (to: number) => to > from && out.push(<Fragment key={out.length}>{inline(lines.slice(from, to).join('\n'))}</Fragment>)
+  for (let i = 0; i < lines.length; i++) {
+    if (!isRow(lines[i]) || !SEP.test(lines[i + 1] ?? '')) continue
+    let j = i + 2
+    while (isRow(lines[j])) j++
+    flush(i)
+    out.push(
+      <table key={out.length} className="mdt">
+        <thead><tr>{cells(lines[i]).map((c, n) => <th key={n}>{inline(c)}</th>)}</tr></thead>
+        <tbody>{lines.slice(i + 2, j).map((l, r) => <tr key={r}>{cells(l).map((c, n) => <td key={n}>{inline(c)}</td>)}</tr>)}</tbody>
+      </table>,
+    )
+    from = j
+    i = j - 1
+  }
+  flush(lines.length)
+  return out
+}
+
 /** A plan's markdown, terminal-style: headings bold, bullets and `code`/**bold** inline. */
 export const md = (text: string): ReactNode[] =>
   text.split('\n').map((l, i) => {
@@ -190,7 +218,7 @@ const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model 
         const cmd = /^\/\S+ isn't available in this environment\.?$/.test(e.text.trim()) && asked.startsWith('/') ? terminalCmd(accountId, asked) : ''
         out.push(
           <div key={k} style={at}>
-            <span className="bl">●</span> {inline(e.text)}
+            <span className="bl">●</span> {prose(e.text)}
             {cmd && <div><button className="btn go fix" onClick={() => addPane(pid, 'shell', { cmd, name: asked.split(/\s/)[0] })}>{t('Run in terminal')}</button> <span className="res">{t('opens Claude Code in a shell pane')}</span></div>}
           </div>
         )

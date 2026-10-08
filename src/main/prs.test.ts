@@ -16,7 +16,7 @@ const gh = vi.hoisted(() => vi.fn())
 vi.mock('./sync', () => ({ gh, ghRaw: gh }))
 vi.mock('./log', () => ({ log: () => {} }))
 import { runClaude } from './agents/claude'
-import { base, buildGuide, checkOf, checkout, cleanup, getPr, getState, guidePrompt, mark, mergePrs, parseGuide, projectFor, setProjects, submitReview, testChat } from './prs'
+import { base, buildGuide, checkOf, checkout, cleanup, getPr, getState, guidePrompt, mark, mergePrs, parseGuide, projectFor, setProjects, submitReview, testChat, testPrompt } from './prs'
 
 const found = (repo: string, number: number, updatedAt: string) => ({ number, title: `t${number}`, repository: { nameWithOwner: repo }, author: { login: 'ana' }, updatedAt, url: '', isDraft: false })
 
@@ -41,6 +41,8 @@ describe('prs', () => {
     const g = parseGuide('Here:\n```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":["a.ts"]}],"tests":{"manual":[],"agent":"run"}}\n```', 'sha1')
     expect(g).toMatchObject({ headSha: 'sha1', overview: 'o', steps: [{ title: 'A', checks: [] }] })
     expect(() => parseGuide('no json here', 's')).toThrow(/no json here/)
+    // the slip seen live, twice: "agent" closed out of "tests", then a stray brace
+    expect(parseGuide('```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":[]}],"tests":{"manual":[]},"agent":"a"}}\n```', 's').tests.agent).toBe('a')
     expect(() => parseGuide('```json\n{"overview":"o","steps":[{"text":["x"],"files":[]}],"tests":{"manual":[],"agent":""}}\n```', 's')).toThrow()
   })
   it('checks each PR out at its own commit, also two at once, from a remote not named origin', async () => {
@@ -109,6 +111,31 @@ describe('prs', () => {
     expect(readFileSync(join(dirs[0], 'f'), 'utf8')).toBe('newer')
     expect(g.headSha).toBe(git(dirs[0], 'rev-parse', 'HEAD'))
   }, 30_000)
+  it('tests alone with a report, or together waiting for the user; both keep evidence for the PR', () => {
+    const d = { number: 12, title: 't', repo: 'a/x', head: 'h', base: 'main', body: '' } as Parameters<typeof testPrompt>[0]
+    const g = { headSha: 's', overview: 'o', steps: [], tests: { manual: ['sign in'], agent: 'run it' } }
+    const alone = testPrompt(d, g, 'alone'), together = testPrompt(d, g, 'together')
+    for (const p of [alone, together]) expect(p).toMatch(/pr-12-test\//)
+    expect(alone).toMatch(/run it[\s\S]*1\. sign in[\s\S]*table/)
+    expect(together).toMatch(/wait for the user[\s\S]*1\. sign in/)
+    expect(together).not.toMatch(/run it/)
+  })
+  it('gives a reply that is no guide one more turn in its session to fix it', async () => {
+    const { dirs, git } = await fixture()
+    const head = git(dirs[0], 'rev-parse', 'HEAD')
+    gh.mockReset()
+    gh.mockImplementation(async (...a: string[]) => (a[1] === 'diff' ? 'diff --git a/f b/f'
+      : JSON.stringify({ title: 't', author: { login: 'a' }, url: '', body: '', baseRefName: 'main', headRefName: 'pr1', headRefOid: head, additions: 1, deletions: 0, files: [], statusCheckRollup: [] })))
+    const asked: { resume?: string; prompt: string }[] = []
+    vi.mocked(runClaude).mockReset().mockImplementation(async (o) => {
+      asked.push(o)
+      o.onSession('s1')
+      o.emit({ t: 'text', text: o.resume ? '```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":[]}],"tests":{"manual":[],"agent":"a"}}\n```' : '```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":[]}],"tests":{"manual":[]}\n```' })
+    })
+    expect((await buildGuide('acme/app', 1, { accountId: 'a', model: 'm', effort: 'high' })).tests.agent).toBe('a')
+    expect(asked[1]).toMatchObject({ resume: 's1', prompt: expect.stringMatching(/JSON/) })
+    expect(() => parseGuide('```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":[]}],"tests":{"manual":[]}}\n```', 's')).toThrow(/at tests\.agent/)
+  }, 30_000)
   it("pins the review to the commit you saw, and won't approve one that moved on", async () => {
     fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
     const seen = 'a'.repeat(40)
@@ -141,7 +168,7 @@ describe('prs', () => {
     expect(getState('acme/app', 1).drafts).toEqual([])
   })
   it("tells an agent in WSL its Linux paths", () => {
-    const d = { repo: 'acme/app', number: 1, title: 't', author: 'a', url: '', draft: false, createdAt: 0, comments: [], body: '', base: 'main', head: 'x', headSha: 's', additions: 0, deletions: 0, files: [], checks: [] }
+    const d = { repo: 'acme/app', number: 1, title: 't', author: 'a', url: '', draft: false, createdAt: 0, comments: [], body: '', base: 'main', head: 'x', headSha: 's', additions: 0, deletions: 0, files: [], checks: [], commits: [] }
     const prompt = guidePrompt(d, 'C:/Users/me/those-guys/reviews/acme/app/pr-1.diff', '//wsl.localhost/Ubuntu/home/me/those-guys/reviews/acme/app/pr-1')
     expect(prompt).toContain('/mnt/c/Users/me/those-guys/reviews/acme/app/pr-1.diff')
     expect(prompt).toContain('(/home/me/those-guys/reviews/acme/app/pr-1)')

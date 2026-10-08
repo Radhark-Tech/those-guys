@@ -5,7 +5,8 @@
 import { shell } from 'electron'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { LineComment, ModelChoice, Pr, PrDetail, Project, ReviewEvent, ReviewGuide, ReviewState } from '../shared/types'
+import { z } from 'zod'
+import type { LineComment, ModelChoice, Pr, PrDetail, Project, ReviewEvent, ReviewGuide, ReviewState, TestMode } from '../shared/types'
 import { ReviewGuideSchema } from '../shared/ipc'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
@@ -137,7 +138,7 @@ export async function getPr(repo: string, n: number): Promise<PrDetail> {
   const p = await projectFor(repo)
   const dir = await treeDir(p, repo, n)
   const [d, comments] = await Promise.all([
-    gh('pr', 'view', String(n), '--repo', repo, '--json', 'number,title,body,author,url,isDraft,createdAt,baseRefName,headRefName,headRefOid,additions,deletions,files,statusCheckRollup').then(JSON.parse),
+    gh('pr', 'view', String(n), '--repo', repo, '--json', 'number,title,body,author,url,isDraft,createdAt,baseRefName,headRefName,headRefOid,additions,deletions,files,statusCheckRollup,commits').then(JSON.parse),
     lineComments(repo, n),
   ])
   // branch mode: checked out while the project is on the PR's branch. ponytail: gh names a fork's branch differently
@@ -149,6 +150,7 @@ export async function getPr(repo: string, n: number): Promise<PrDetail> {
     base: d.baseRefName, head: d.headRefName, headSha: d.headRefOid, additions: d.additions, deletions: d.deletions,
     files: (d.files ?? []).map((f: { path: string; additions: number; deletions: number }) => ({ path: f.path, additions: f.additions, deletions: f.deletions })),
     checks: (d.statusCheckRollup ?? []).map(checkOf),
+    commits: (d.commits ?? []).map((c: { oid: string }) => c.oid),
     comments,
     ...(p ? { projectId: p.id } : {}),
     ...(checkout ? { checkout } : {}),
@@ -283,29 +285,44 @@ export function guidePrompt(d: PrDetail, diffFile: string, cwd: string) {
     `The full diff is in ${pathFor(cwd, diffFile)}: read it with Read, in parts if it's long. You're in the PR's checkout (${pathFor(cwd, cwd)}): read any file there for context with Read, Glob and Grep. Change nothing. Shell commands and tools outside the user's allowlist are declined here and nobody is asked, so read files directly instead. A declined call is not a reason to stop.`,
     '',
     'Write:',
-    '- "overview": 2 to 4 sentences: what the PR does and why, as the diff shows it, not as the description promises.',
-    '- "steps": 3 to 8 steps in the order a reviewer should read, from where the change starts to its leaves. Each has "title" (up to 8 words), "text" (two short paragraphs as two strings: what changed, then why it matters or what could go wrong; `code` in backticks), "files" (changed paths it covers, exactly as listed above; every changed file belongs to a step) and "checks": 1 to 3 things the reviewer does to confirm the step is right, each with a "title" (2 to 5 words naming it, like "Lock released on error"), a "claim" (one or two sentences that start with what to do: Confirm, Open, Compare, Search; then where to look, what they find when it\'s right and what breaks when it isn\'t, like "Confirm `unlock()` runs in the `finally` of `save()`: an early return there leaves the file locked for the next write"), its "file" and the "line" to look at in the new version of the file: a changed line, or an unchanged one the change depends on. Not advice: a thing to do and what to see. Put what looks wrong or risky in the checks.',
+    '- "purpose": the PR\'s main point in one plain sentence of up to 20 words, the way you\'d tell a teammate what it\'s for, like "Let people share links and files from other apps straight into a thread." No code.',
+    '- "overview": 2 to 4 sentences in plain words: what the PR does and why, as the diff shows it, not as the description promises.',
+    '- "steps": 3 to 8 steps in the order a reviewer should read, from where the change starts to its leaves. Each has "title" (up to 8 plain words), "text" (two short paragraphs as two strings, 1 to 3 sentences each, written for a person: what this part now does for the product or the system, then why it deserves a careful look. Plain words a non-author reads at a glance, like "iOS builds now create a signed share extension with its own access to the app group. A release names a provisioning profile for each signed bundle." No code: no backticks, function or variable names, file names, paths, flags, line numbers or diff sizes, and nothing about whitespace or formatting; the code sits next to it in the checks), "files" (changed paths it covers, exactly as listed above; every changed file belongs to a step) and "checks": the critical sections a person has to read and confirm themselves, as many as the step really has (one is fine, ten if there are ten), none for routine code. Each has a "title" (2 to 5 words naming it, like "Lock released on error"), a "claim" (one or two sentences that start with what to do: Confirm, Open, Compare, Search; then where to look, what they find when it\'s right and what breaks when it isn\'t, like "Confirm `unlock()` runs in the `finally` of `save()`: an early return there leaves the file locked for the next write"), its "file", the "line" the section starts at in the new version of the file (a changed line, or an unchanged one the change depends on) and "end", its last line: just the lines that matter, up to 15 (leave "end" out for one line). Next to the step the reviewer sees only these sections, not the whole diff. Not advice: a thing to do and what to see. Put what looks wrong or risky in the checks.',
     '  When what to look at lives outside this checkout (another repo, a module or package at a version, a tag or release, an API\'s docs, an issue), link straight to it in markdown in the claim or the text, like "Open [acme/lb@v1.1.0](https://github.com/acme/lb/tree/v1.1.0) and confirm its `path_matchers` take `route_rules`". Build links only from names the code, diff and description give; never a guessed URL.',
-    '- In a step that changes what a person sees (a component, page, styles, an email, a CLI\'s output), "preview": one self-contained HTML document that shows the changed UI as the PR leaves it, so the reviewer sees it before running anything. Use the real text, layout, colors and fonts, read from the code and its styles, and put the states the step touches side by side (empty, loading, error; before and after when it changes an existing look), each labelled. Inline CSS only: scripts don\'t run and nothing outside the document loads. Leave "preview" out on steps with nothing to see.',
+    '- In a step that changes what a person sees (a component, page, styles, an email, a CLI\'s output), "preview": one self-contained HTML document that shows the changed UI as the PR leaves it, so the reviewer sees it before running anything. Use the real text and layout, read from the code and its styles, colored only with these CSS variables, already set, which follow the reader\'s dark or light theme: --bg (page), --pane (cards), --raised, --text, --muted, --line, --accent, --ok, --warn, --err; and put the states the step touches side by side (empty, loading, error; before and after when it changes an existing look), each labelled. Inline CSS only: scripts don\'t run and nothing outside the document loads. It\'s a still picture the reader zooms and pans in the app, so draw no zoom buttons or other controls. Only the system-ui and ui-monospace fonts exist there, so name no other. Put text in HTML elements laid out with flex or grid, so it wraps and its box grows with it; use SVG for lines and arrows only, never for text longer than a few words, and keep labels clear of the boxes. Leave "preview" out on steps with nothing to see.',
+    '- "highlight": one self-contained HTML document showing the single most valuable thing the PR changes, so a reviewer gets it at a glance. When it changes what people see, a mock-up of that screen as the PR leaves it (before and after side by side when it changes an existing look), with the real text and layout. Otherwise a diagram of the new behavior in inline SVG or CSS boxes and arrows (what triggers what, where data goes, which states it moves through), labelled in plain words, with what the PR adds or changes marked. It shows in a box about 900 by 460 pixels: one view, no scrolling. Inline CSS only: scripts don\'t run and nothing outside the document loads. It\'s a still picture the reader zooms and pans in the app, so draw no zoom buttons or other controls. Only the system-ui and ui-monospace fonts exist there, so name no other. Put text in HTML elements laid out with flex or grid, so it wraps and its box grows with it; use SVG for lines and arrows only, never for text longer than a few words, and keep labels clear of the boxes. Color everything, a mock-up too, only with these CSS variables, already set, which follow the reader\'s dark or light theme: --bg (page), --pane (cards), --raised, --text, --muted, --line, --accent, --ok (added or good), --warn (changed), --err.',
     '- "flow": the main call chain before and after the change, for a diagram. "title" says what the chain does in a few words; "before" is the chain\'s names (function, class, handler, command) in call order; "after" is the chain with the PR in it: each item has "name", "mark" ("added" or "changed", left out when untouched) and "step" (the number of the step that covers it). Linear, up to 8 items each. Leave "flow" out when the PR has no call chain worth drawing (docs, config, renames).',
     '- "tests": "run" (the commands that start it, from the repo\'s own scripts, if it runs), "manual" (3 to 8 one-sentence steps a person follows to check the PR by hand: what to do and what to expect) and "agent" (one paragraph for a coding agent working alone in this checkout: how to build and run it, what to exercise, what to report).',
     '',
     'Reply with one JSON code block and nothing else:',
     '```json',
-    '{"overview": "...", "steps": [{"title": "...", "text": ["...", "..."], "files": ["src/a.ts"], "checks": [{"title": "...", "claim": "...", "file": "src/a.ts", "line": 42}]}], "flow": {"title": "...", "before": ["main()", "load()"], "after": [{"name": "main()"}, {"name": "parseArgs()", "mark": "added", "step": 1}, {"name": "load()", "mark": "changed", "step": 2}]}, "tests": {"run": ["npm install", "npm run dev"], "manual": ["..."], "agent": "..."}}',
+    '{"purpose": "...", "overview": "...", "steps": [{"title": "...", "text": ["...", "..."], "files": ["src/a.ts"], "checks": [{"title": "...", "claim": "...", "file": "src/a.ts", "line": 42, "end": 47}]}], "flow": {"title": "...", "before": ["main()", "load()"], "after": [{"name": "main()"}, {"name": "parseArgs()", "mark": "added", "step": 1}, {"name": "load()", "mark": "changed", "step": 2}]}, "highlight": "<!doctype html>...", "tests": {"run": ["npm install", "npm run dev"], "manual": ["..."], "agent": "..."}}',
     '```',
   ].join('\n')
 }
 
+/** JSON, ignoring what follows a whole value: the stray closing brace a long reply ends with. */
+function lenient(s: string) {
+  try {
+    return JSON.parse(s)
+  } catch (err) {
+    const at = /after JSON at position (\d+)/.exec(String(err))
+    if (!at) throw err
+    return JSON.parse(s.slice(0, +at[1]))
+  }
+}
 const why = (err: unknown) => (err instanceof Error ? err.message.split('\n')[0] : String(err))
 /** The last JSON block in the agent's reply, checked; the error carries the reply when it isn't a guide. */
 export function parseGuide(reply: string, headSha: string): ReviewGuide {
   const blocks = [...reply.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)]
   const raw = blocks.at(-1)?.[1] ?? reply.slice(reply.indexOf('{'), reply.lastIndexOf('}') + 1)
   try {
-    return { headSha, ...ReviewGuideSchema.parse(JSON.parse(raw)) }
+    const g = lenient(raw)
+    if (g?.agent !== undefined && g.tests && g.tests.agent === undefined) g.tests.agent = g.agent // "agent" closed out of "tests", as agents keep writing it
+    return { headSha, ...ReviewGuideSchema.parse(g) }
   } catch (err) {
-    throw new Error(`${t("The agent's reply wasn't a review guide ({error}):", { error: why(err) })}\n\n${reply.trim().slice(0, 1500)}`)
+    const cause = err instanceof z.ZodError ? z.prettifyError(err).replace(/\s*\n\s*/g, ' ') : why(err) // which field, not "["
+    throw new Error(`${t("The agent's reply wasn't a review guide ({error}):", { error: cause })}\n\n${reply.trim().slice(0, 1500)}`, { cause })
   }
 }
 
@@ -335,6 +352,7 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice): P
     const signal = AbortSignal.timeout(15 * 60_000)
     let reply = ''
     let failed = ''
+    let session = ''
     const o: RunOptions = {
       account,
       model: resolveModel(account, model.model).model,
@@ -348,16 +366,24 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice): P
         if (e.t === 'text') reply += e.text + '\n'
         if (e.t === 'error') failed = e.text
       },
-      onSession: () => {},
+      onSession: (id) => (session = id),
       onRateLimit: () => {},
       askPermission: async () => 'deny',
       askQuestions: async () => null,
       askPlan: async () => ({ feedback: 'No plan needed. Reply with the JSON block only.' }),
     }
-    reading.add(cwd)
-    await (account.provider === 'claude' ? runClaude(o) : runCodex(o)).finally(() => reading.delete(cwd))
-    if (!reply.trim()) throw new Error(failed || (signal.aborted ? t('The agent took too long.') : t('The agent sent no reply.')))
-    const guide = parseGuide(reply, d.headSha)
+    const run = async (x: RunOptions) => {
+      reply = ''
+      reading.add(cwd)
+      await (account.provider === 'claude' ? runClaude(x) : runCodex(x)).finally(() => reading.delete(cwd))
+      if (!reply.trim()) throw new Error(failed || (signal.aborted ? t('The agent took too long.') : t('The agent sent no reply.')))
+      return parseGuide(reply, d.headSha)
+    }
+    // a slip in a long JSON (a stray brace, a field in the wrong object) gets one more turn in the same session to fix it
+    const guide = await run(o).catch((err: Error) => {
+      if (!err.cause || !session || signal.aborted) throw err // only a reply that didn't parse
+      return run({ ...o, resume: session, prompt: `Your JSON isn't a valid guide: ${err.cause}. Reply with the whole guide again as one corrected JSON code block and nothing else.` })
+    })
     const s = getState(repo, n)
     putState(repo, n, { ...s, guide, done: Object.fromEntries(Object.entries(s.done).filter(([x]) => x.startsWith('f:'))) })
     return guide
@@ -369,20 +395,30 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice): P
 
 /* ---------- testing it: a chat in the checkout ---------- */
 
-function testPrompt(d: PrDetail, g?: ReviewGuide) {
+/** together: the user says what to check, the agent does it; alone: it runs the plan and reports. Both keep evidence. */
+export function testPrompt(d: PrDetail, g: ReviewGuide | undefined, mode: TestMode) {
+  const evidence = `Keep evidence in the Artifacts folder under pr-${d.number}-test/: a screenshot of what you saw (screencapture on macOS, or a headless browser for a web page) and the log or command output that proves a result, each named after its check, like 01-sign-in.png and 01-sign-in.log.`
+  const manual = g?.tests.manual.map((m, i) => `${i + 1}. ${m}`) ?? []
+  if (mode === 'together') return [
+    `Test PR #${d.number} "${d.title}" (${d.repo}) together with the user, in this folder, its checkout (${d.head} into ${d.base}).`,
+    '',
+    "First get it ready to try: install and build it, start it if it runs, and say how to reach it. Then wait for the user: they say what to check, you do it and say plainly whether it passed. " + evidence + " Don't change the PR's code.",
+    ...(manual.length ? ['', 'Their test plan, for reference:', ...manual] : []),
+  ].join('\n')
   return [
     `Test PR #${d.number} "${d.title}" (${d.repo}) in this folder, its checkout (${d.head} into ${d.base}).`,
     '',
     ...(g
-      ? [g.tests.agent, ...(g.tests.run?.length ? ['', 'To run it:', ...g.tests.run.map((c) => `  ${c}`)] : []), '', 'Steps a person would check by hand:', ...g.tests.manual.map((m, i) => `${i + 1}. ${m}`)]
+      ? [g.tests.agent, ...(g.tests.run?.length ? ['', 'To run it:', ...g.tests.run.map((c) => `  ${c}`)] : []), '', 'Steps a person would check by hand:', ...manual]
       : ['Work out how to build and run it from the repo (README, package.json, Makefile...), then exercise what the PR changes. Its description:', d.body.trim() || '(none)']),
     '',
-    "Build and run it here, use it the way a user would, and report what passed, what failed with how to reproduce, and what the PR promises that you couldn't check. Don't change the PR's code.",
+    `Build and run it here and use it the way a user would. ${evidence}`,
+    "End with a table of each check: passed, failed or couldn't check, and its evidence files. Then what failed with how to reproduce, and what the PR promises that you couldn't check. Don't change the PR's code.",
   ].join('\n')
 }
 
 /** A chat in the PR's checkout (out of the Sessions sidebar) that builds, runs and tests it; returns its id. */
-export async function testChat(repo: string, n: number, model: ModelChoice): Promise<string> {
+export async function testChat(repo: string, n: number, model: ModelChoice, mode: TestMode = 'alone'): Promise<string> {
   const account = getAccount(model.accountId)
   if (!account) throw new Error(t('That agent account is gone. Pick another.'))
   const p = await projectFor(repo)
@@ -393,7 +429,7 @@ export async function testChat(repo: string, n: number, model: ModelChoice): Pro
   const s = getState(repo, n)
   const meta = createChat(p.id, { ...model, model: resolveModel(account, model.model).model }, 'auto', { title: `Test · PR #${n}`, cwd, pr: { repo, number: n } })
   putState(repo, n, { ...s, testChatId: meta.id })
-  sendSafe(meta.id, testPrompt(d, s.guide))
+  sendSafe(meta.id, testPrompt(d, s.guide, mode))
   return meta.id
 }
 

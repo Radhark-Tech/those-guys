@@ -233,6 +233,7 @@ export interface PrDetail {
   deletions: number
   files: { path: string; additions: number; deletions: number }[]
   checks: { name: string; state: 'pass' | 'fail' | 'pending' }[]
+  commits: string[] // their shas, oldest first
   comments: (LineComment & { id: number; author: string; at: number })[] // on GitHub, on lines of this diff
   projectId?: string
   checkout?: string // the folder it's checked out in, when it is
@@ -241,8 +242,10 @@ export interface PrDetail {
 /** What the agent writes from the PR's diff and checkout: how to read it, what to confirm by looking, how to test it. */
 export interface ReviewGuide {
   headSha: string // the commit it was written for; newer commits make it stale
+  purpose?: string // the PR's point in one plain sentence, shown big atop the guide
   overview: string
-  steps: { title: string; text: string[]; files: string[]; checks: { title?: string; claim: string; file: string; line?: number }[]; preview?: string }[] // claim: what to do and what to see; preview: HTML of the UI it changes
+  steps: { title: string; text: string[]; files: string[]; checks: { title?: string; claim: string; file: string; line?: number; end?: number }[]; preview?: string }[] // claim: what to do and what to see; line..end: the section to read; preview: HTML of the UI it changes
+  highlight?: string // HTML: a mock-up or diagram of the PR's most valuable change
   flow?: { title?: string; before: string[]; after: { name: string; mark?: 'added' | 'changed'; step?: number }[] }
   tests: { run?: string[]; manual: string[]; agent: string }
 }
@@ -259,6 +262,8 @@ export interface ReviewState {
   drafts?: (LineComment & { sha: string })[] // line comments waiting for the review, each on the diff of its commit
 }
 export type ReviewEvent = 'approve' | 'request-changes' | 'comment'
+/** How a PR is tested: with the user saying what to check, or by the agent alone. */
+export type TestMode = 'together' | 'alone'
 
 /** One transcript line as written to transcript.md; `ms` is the time since the meeting started. */
 export function transcriptLine(who: 'me' | 'them', ms: number, text: string): string {

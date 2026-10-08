@@ -1,4 +1,4 @@
-import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { useApp, acct, acctLogo, modelLabel, defaultModel, effortLabel, toast, ago } from '../state/store'
@@ -10,13 +10,13 @@ import { ChatPane } from '../panes/ChatPane'
 import { Loader } from '../panes/AgentMark'
 import { FileIcon } from '../look'
 import { stored, keep } from '../meetings/Meetings'
-import { parseDiff, findFile, fileKey, reviewBody, withLines, type DiffFile, type DiffLine } from './diff'
-import type { LineComment, ModelChoice, Pr, PrDetail, ReviewEvent, ReviewGuide, ReviewState } from '../../../shared/types'
+import { parseDiff, findFile, fileKey, reviewBody, withLines, excerpt, zoomAt, type DiffFile, type DiffLine, type View } from './diff'
+import type { LineComment, ModelChoice, Pr, PrDetail, ReviewEvent, ReviewGuide, ReviewState, TestMode } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
 
 type Tab = 'overview' | 'guide' | 'diff' | 'test'
 type Tick = (key: string, on: boolean) => void
-type Go = (path: string, line?: number, within?: string) => void // within: the id of the part of the tab to look in first
+type Go = (path: string, line?: number, within?: string) => void // within: the id of the part of the tab to look in first, or 'diff' for the Diff tab
 type Drafts = NonNullable<ReviewState['drafts']>
 type Side = LineComment['side']
 type Check = ReviewGuide['steps'][number]['checks'][number]
@@ -31,10 +31,20 @@ const Lines = createContext<{
 const LOOK = 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5'
 const CHAT = 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z'
 const SCREEN = 'M3 4h18v12H3zM8 20h8M12 16v4'
+/** The colours a themed sketch is drawn with, dark or light. */
+const PALETTE = {
+  dark: '--bg:#0b0c0f;--pane:#15171c;--raised:#1d2027;--text:#e8e9ee;--muted:#9a9fab;--line:#2a2e37;--accent:#8b97ff;--ok:#4cc38a;--warn:#e3a33b;--err:#ef6461',
+  light: '--bg:#f6f7f9;--pane:#ffffff;--raised:#f0f1f4;--text:#17181c;--muted:#5d6270;--line:#e3e5ea;--accent:#4f5bd5;--ok:#1f9d63;--warn:#b7791f;--err:#d64545',
+}
+const EXPAND = 'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7'
+const CLOSE = 'M6 6l12 12M18 6L6 18'
 const MODEL_KEY = 'tg.prModel'
 const CHECK = 'M5 12.5l4.5 4.5L19 7.5'
 const Ic = ({ d }: { d: string }) => <svg className="ico" viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>
 const pad = (n: number) => String(n).padStart(2, '0')
+/** A spot-check's section, line..end (capped: an agent's end can run far). */
+const last = (c: Check) => Math.min(Math.max(c.end ?? 0, c.line ?? 0), (c.line ?? 0) + 40)
+const span = (c: Check) => (c.line ? Array.from({ length: last(c) - c.line + 1 }, (_, i) => c.line! + i) : [])
 /** The guide's text: `code`, and [links](https://…) the agent built to things outside the diff (they open in the browser). */
 const TOKEN = /(\[[^\]]+\]\(https?:\/\/[^\s)]+\)|`[^`]+`)/
 const inline = (s: string): ReactNode[] => s.split(TOKEN).map((x, i) => {
@@ -43,6 +53,8 @@ const inline = (s: string): ReactNode[] => s.split(TOKEN).map((x, i) => {
   const [, label, url] = x.match(/^\[(.+)\]\((.+)\)$/)!
   return <a key={i} href={url} target="_blank" rel="noreferrer" title={url}>{inline(label)}</a>
 })
+/** The guide's prose for people: links kept, code shown as words, never as code. */
+const prose = (s: string) => inline(s.replace(/`/g, ''))
 const plain = (s: string) => s.replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, '$1').replace(/`/g, '')
 const split = (path: string) => [path.slice(path.lastIndexOf('/') + 1), path.slice(0, path.lastIndexOf('/') + 1)] as const
 const Nums = ({ a, d }: { a: number; d: number }) => <span className="rnums">{a > 0 && <span className="pl">+{a}</span>}{d > 0 && <span className="mi">−{d}</span>}</span>
@@ -208,7 +220,6 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     call('prs:mark', repo, number, patch).catch((e) => toast(errText(e)))
   }
   const tick: Tick = (k, on) => save({ done: { [k]: on } })
-  const note = (title: string, text: string) => (now.current?.notes[title] ?? '') !== text && save({ notes: { [title]: text } })
   const act = async (what: NonNullable<typeof busy>, f: () => Promise<unknown>) => {
     setBusy(what)
     setErr('')
@@ -222,8 +233,8 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
   }
   const withModel = (f: (m: ModelChoice) => Promise<unknown>) => (model ? f(model) : toast(t('Pick an agent first.')))
   const writeGuide = () => withModel((m) => act('guide', async () => (await call('prs:guide', repo, number, m), setTab('guide'))))
-  const test = () => withModel((m) => act('test', async () => {
-    const id = await call('prs:testChat', repo, number, m)
+  const test = (mode: TestMode) => withModel((m) => act('test', async () => {
+    const id = await call('prs:testChat', repo, number, m, mode)
     setSt((s) => s && (now.current = { ...s, testChatId: id }))
     setTab('test')
     void load() // checked out at its latest commit
@@ -231,13 +242,14 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
   const checkout = () => act('checkout', async () => (await call('prs:checkout', repo, number), await load()))
   const cleanup = () => act('cleanup', async () => (await call('prs:cleanup', repo, number), await load()))
 
-  /** To a file, or a line in it: in this tab when it shows the file, else in Diff. */
+  /** To a file, or a line in it: in this tab when it shows the file (one the PR doesn't change shows only in its step), else in Diff. */
   const go: Go = (path, line, within) => {
     const f = files && findFile(files, path)
-    if (!f) return toast(t('{path} isn’t in this PR’s diff.', { path }))
-    const here = [...(body.current?.querySelectorAll<HTMLElement>('[data-path]') ?? [])].some((e) => e.dataset.path === f.path)
+    const p = f?.path ?? path
+    const here = within !== 'diff' && [...(body.current?.querySelectorAll<HTMLElement>('[data-path]') ?? [])].some((e) => e.dataset.path === p)
+    if (!f && !here) return toast(t('{path} isn’t in this PR’s diff.', { path }))
     if (!here) setTab('diff')
-    setJump({ path: f.path, line, old: f.status === 'deleted', within: here ? within : undefined, at: Date.now() })
+    setJump({ path: p, line, old: f?.status === 'deleted', within: here ? within : undefined, at: Date.now() })
   }
   useEffect(() => {
     if (!jump) return
@@ -271,6 +283,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
   const g = st?.guide
   const behind = !!(d?.checkoutSha && d.checkoutSha !== d.headSha) // the PR moved on since it was checked out
   const stale = !!(g && d && g.headSha !== d.headSha)
+  const since = stale ? d!.commits.length - 1 - d!.commits.indexOf(g!.headSha) : 0 // the guide's commit isn't there after a force-push: no count
   const filesDone = (files ?? []).filter((f) => st?.done[fileKey(f)]).length
   const project = projects.find((p) => p.id === d?.projectId)
   const failing = d?.checks.filter((c) => c.state === 'fail').length ?? 0
@@ -280,7 +293,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     const s = now.current ?? { done: {}, notes: {} }
     if (!d) return
     const n = (s.drafts ?? []).filter((c) => c.sha === d.headSha).length
-    popAt(el, <SubmitPop repo={repo} number={number} sha={d.headSha} body={reviewBody(s.guide, s, d.headSha)} comments={n} onSent={() => void load()}
+    popAt(el, <SubmitPop repo={repo} number={number} sha={d.headSha} body={reviewBody(s, d.headSha)} comments={n} onSent={() => void load()}
       summary={[g && t('{done} of {n} steps', { done: stepsDone(g, s), n: g.steps.length }), files && t('{done} of {n} files', { done: filesDone, n: files.length }), openChecks(g, s) > 0 && t('Spot-checks open: {n}', { n: openChecks(g, s) }), n > 0 && t('Line comments: {n}', { n })].filter((x): x is string => !!x)} />)
   }
   const reading = <div className="rempty"><div className="spin" /><b>{t('{model} is reading the PR', { model: model ? modelLabel(model) : t('The agent') })}</b><p>{t('In its checkout. Usually a few minutes; you can leave and come back.')}</p></div>
@@ -304,6 +317,13 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
           </small>
         </div>
         <ModelButton model={model} setModel={setModel} />
+        {g && !writing && (
+          <button className={`ib${stale ? ' stale' : ''}`} disabled={!d?.projectId || !!busy} onClick={writeGuide}
+            title={stale ? `${t('New commits since this guide was written')}: ${g.headSha.slice(0, 7)} → ${d!.headSha.slice(0, 7)}` : t('With the agent picked, at the PR’s latest commit. Steps start over; reviewed files stay.')}>
+            <Ic d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />{t('Rewrite the guide')}
+            {stale && <small className="cnt">{since === 1 ? t('1 new commit') : since > 1 ? t('{n} new commits', { n: since }) : t('PR changed')}</small>}
+          </button>
+        )}
         <button className="ib" onClick={() => window.open(d?.url ?? pr?.url ?? `https://github.com/${repo}/pull/${number}`)}><Ic d="M15 3h6v6M10 14L21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />GitHub</button>
         {d?.projectId && (d.checkout
           ? <button className={`ib${behind ? ' behind' : ''}`} disabled={!!busy} title={d.checkout} onClick={(e) => checkoutMenu(e.currentTarget)}><Ic d="M6 3.5v12M18 9a6 6 0 0 1-6 6H8.5M6 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" />{busy === 'checkout' ? t('Checking out…') : behind ? t('Checkout is behind') : t('Checked out')}</button>
@@ -324,9 +344,6 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
       {d && !d.projectId && (
         <div className="wban warn"><span>{t('{repo} isn’t open here. Open its folder to check the PR out, write a guide and test it.', { repo })}</span><button className="btn" onClick={addProject}>{t('Open a folder…')}</button></div>
       )}
-      {stale && !writing && (
-        <div className="wban warn"><span>{t('New commits since this guide was written')} <small>{g!.headSha.slice(0, 7)} → {d!.headSha.slice(0, 7)}</small></span><button className="btn" onClick={writeGuide}>{t('Rewrite the guide')}</button></div>
-      )}
       {err && <pre className="werr rerr">{err}</pre>}
       <Lines.Provider value={lines || null}>
       <div className="rbody" ref={body}>
@@ -338,7 +355,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
           writing ? (
             reading
           ) : g ? (
-            <Guide g={g} st={st} files={files} tick={tick} note={note} go={go} jump={jump?.path} />
+            <Guide g={g} st={st} files={files} tick={tick} go={go} jump={jump?.path} />
           ) : (
             <div className="rempty">
               <b>{t('No guide yet')}</b>
@@ -349,7 +366,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
         ) : tab === 'diff' ? (
           <DiffTab files={files} st={st} tick={tick} go={go} jump={jump?.path} />
         ) : (
-          <TestTab g={g} st={st} tick={tick} canRun={!!d.projectId && !busy} busy={busy === 'test'} run={test} />
+          <TestTab g={g} st={st} tick={tick} pid={d.projectId} number={number} canRun={!!d.projectId && !busy} busy={busy === 'test'} model={model} setModel={setModel} run={test} />
         )}
       </div>
       </Lines.Provider>
@@ -416,34 +433,43 @@ function FileRow({ f, done, onClick }: { f: DiffFile; done: boolean; onClick: ()
   )
 }
 
-function Guide({ g, st, files, tick, note, go, jump }: { g: ReviewGuide; st: ReviewState; files: DiffFile[]; tick: Tick; note: (title: string, text: string) => void; go: Go; jump?: string }) {
+function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewState; files: DiffFile[]; tick: Tick; go: Go; jump?: string }) {
   const toStep = (i: number) => document.getElementById(`rs-${i}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  // a spot-check's file the PR doesn't change (a config the change relies on): shown in its step around the line
+  const unchanged = useMemo(() => new Map(g.steps.flatMap((s) => s.checks).filter((c) => !findFile(files, c.file))
+    .map((c): [string, DiffFile] => [c.file, { path: c.file, status: 'modified', binary: false, additions: 0, deletions: 0, hunks: [], version: '' }])), [g, files])
+  const [code, setCode] = useState<Record<number, boolean>>({}) // a step with a preview shows its spot-checks instead
   return (
     <>
+      {g.purpose && <section className="rpur"><h6>{t('Purpose of the PR')}</h6><blockquote className="rpurpose">{prose(g.purpose)}</blockquote></section>}
       <section className="rov">
         <div>
           <h2>{t('Overview')}</h2>
-          <p>{inline(g.overview)}</p>
+          <p>{prose(g.overview)}</p>
           <ol className="rtoc">
             {g.steps.map((s, i) => <li key={i} className={st.done[`s${i}`] ? 'done' : ''}><button onClick={() => toStep(i)}>{s.title}</button>{st.done[`s${i}`] && <Ic d={CHECK} />}</li>)}
           </ol>
         </div>
-        {g.flow ? <Flow f={g.flow} toStep={toStep} /> : <div />}
+        <div className="rviz">
+          {g.flow && <Flow f={g.flow} toStep={toStep} />}
+          {g.highlight && <Sketch className="hl" html={g.highlight} title={t('The main change')} note={t("The agent's sketch from the code, not the running app")} themed />}
+        </div>
       </section>
       {g.steps.map((s, i) => {
         const done = !!st.done[`s${i}`]
         const its = s.files.flatMap((p) => findFile(files, p) ?? [])
+        const spotted = [...new Set(s.checks.map((c) => findFile(files, c.file) ?? unchanged.get(c.file)!))] // the files its spot-checks are in
         const finish = () => (tick(`s${i}`, !done), !done && its.forEach((f) => tick(fileKey(f), true))) // undoing leaves the files as they are
         return (
           <section key={i} id={`rs-${i}`} className={`rstep${done ? ' done' : ''}`}>
             <div className="rtext">
               <h3>{s.title}</h3>
               <div className="rsn"><span>{pad(i + 1)} / {pad(g.steps.length)}</span>{done && <span className="dchip"><Ic d={CHECK} />{t('Done::step')}</span>}</div>
-              {s.text.map((p, j) => <p key={j}>{inline(p)}</p>)}
+              {s.text.map((p, j) => <p key={j}>{prose(p)}</p>)}
               {its.length > 0 && (
                 <>
                   <h6>{t('Files')}</h6>
-                  <div className="rfiles">{its.map((f) => <FileRow key={f.path} f={f} done={!!st.done[fileKey(f)]} onClick={() => go(f.path, undefined, `rs-${i}`)} />)}</div>
+                  <div className="rfiles">{its.map((f) => <FileRow key={f.path} f={f} done={!!st.done[fileKey(f)]} onClick={() => go(f.path, undefined, 'diff')} />)}</div>
                 </>
               )}
               {s.checks.length > 0 && (
@@ -451,33 +477,129 @@ function Guide({ g, st, files, tick, note, go, jump }: { g: ReviewGuide; st: Rev
                   <h6>{t('In the diff')} <small>{t('{n} spot-checks', { n: s.checks.length })}</small></h6>
                   <div className="jl">
                     {s.checks.map((c, j) => (
-                      <button key={j} title={`${plain(c.claim)}\n${c.file}${c.line ? `:${c.line}` : ''}`} onClick={() => go(c.file, c.line, `rs-${i}`)}>
+                      <button key={j} title={`${plain(c.claim)}\n${c.file}${c.line ? `:${c.line}` : ''}`} onClick={() => (setCode((x) => ({ ...x, [i]: true })), go(c.file, c.line, `rs-${i}`))}>
                         <Ic d={LOOK} /><span>{c.title ?? plain(c.claim)}</span><small>{c.line}</small>
                       </button>
                     ))}
                   </div>
                 </>
               )}
-              <textarea className="rnote" placeholder={t('Notes for this step. They go into your review.')} defaultValue={st.notes[s.title] ?? ''} onBlur={(e) => note(s.title, e.target.value)} />
               <div className="dfoot">
                 <button className={`dbtn${done ? ' on' : ''}`} title={done ? t('Click again to undo') : undefined} onClick={finish}><Ic d={CHECK} />{done ? t('Step done') : t('Done::step')}</button>
                 {!done && its.length > 0 && <small>{t('Marks its files reviewed too')}</small>}
               </div>
             </div>
             <div>
-              {s.preview && (
-                <figure className="rprev">
-                  <figcaption><Ic d={SCREEN} /><b>{t('Preview')}</b><small>{t("The agent's mock-up from the code, not the running app")}</small></figcaption>
-                  {/* no scripts, no same origin: the PR's HTML can't reach the app */}
-                  <iframe sandbox="" srcDoc={s.preview} title={t('Preview')} />
-                </figure>
+              {s.preview && spotted.length > 0 && (
+                <div className="rtabs rview" role="tablist">
+                  <button role="tab" aria-selected={!code[i]} onClick={() => setCode((x) => ({ ...x, [i]: false }))}><Ic d={SCREEN} />{t('Preview')}</button>
+                  <button role="tab" aria-selected={!!code[i]} onClick={() => setCode((x) => ({ ...x, [i]: true }))}><Ic d={LOOK} />{t('{n} spot-checks', { n: s.checks.length })}</button>
+                </div>
               )}
-              {its.map((f) => <FileDiff key={f.path} f={f} done={!!st.done[fileKey(f)]} onTick={(on) => tick(fileKey(f), on)} focus={jump === f.path} only={s.checks} />)}
+              {s.preview && !code[i] && <Sketch html={s.preview} title={t('Preview')} note={t("The agent's mock-up from the code, not the running app")} themed />}
+              {/* only the sections its spot-checks point at; the whole files are in Diff. Kept while the preview shows, so a spot-check finds them */}
+              <div hidden={!!s.preview && !code[i]}>
+                {spotted.map((f) => <FileDiff key={f.path} f={f} {...(files.includes(f) ? { done: !!st.done[fileKey(f)], onTick: (on: boolean) => tick(fileKey(f), on) } : {})} focus={jump === f.path} only={s.checks} excerpt />)}
+              </div>
             </div>
           </section>
         )
       })}
     </>
+  )
+}
+
+/**
+ * An agent's HTML (a step's preview, the main change) in a frame with no scripts and no same origin, so it can't reach the
+ * app; it opens large over the page. `themed`: drawn with PALETTE's variables, dark or light, starting from the app's.
+ */
+function Sketch({ html, title, note, themed, className = '' }: { html: string; title: string; note: string; themed?: boolean; className?: string }) {
+  const [dark, setDark] = useState(() => getComputedStyle(document.documentElement).colorScheme.includes('dark'))
+  const [big, setBig] = useState(false)
+  useEffect(() => {
+    if (!big) return
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setBig(false)
+    addEventListener('keydown', esc)
+    return () => removeEventListener('keydown', esc)
+  }, [big])
+  const doc = themed ? `<style>:root{color-scheme:${dark ? 'dark' : 'light'};${PALETTE[dark ? 'dark' : 'light']}}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif}</style>${html}` : html
+  const frame = (large: boolean) => (
+    <figure className={`rprev ${className}`} {...(large ? { role: 'dialog', 'aria-modal': true, 'aria-label': title } : {})}>
+      <figcaption>
+        <Ic d={SCREEN} /><b>{title}</b><small>{note}</small><span className="grow" />
+        {themed && (
+          <div className="seg" role="radiogroup" aria-label={t('Theme')}>
+            {([[true, t('Dark')], [false, t('Light')]] as const).map(([v, label]) => <button key={label} role="radio" aria-checked={dark === v} onClick={() => setDark(v)}>{label}</button>)}
+          </div>
+        )}
+        <button className="pa" title={large ? t('Close') : t('Expand')} aria-label={large ? t('Close') : t('Expand')} onClick={() => setBig(!large)}><Ic d={large ? CLOSE : EXPAND} /></button>
+      </figcaption>
+      <Board wheelPans={large}>
+        {/* ponytail: a sketch with its own fixed colours (written before the variables) is inverted for dark */}
+        <iframe sandbox="" srcDoc={doc} title={title} style={themed && dark && !html.includes('var(--') ? { filter: 'invert(1) hue-rotate(180deg)' } : undefined} />
+      </Board>
+    </figure>
+  )
+  return (
+    <>
+      {frame(false)}
+      {big && <div className="rbig" onMouseDown={(e) => e.target === e.currentTarget && setBig(false)}>{frame(true)}</div>}
+    </>
+  )
+}
+
+/**
+ * Zoom and pan like a whiteboard: pinch or ⌘-scroll zooms at the pointer, dragging pans (scrolling too, when `wheelPans`:
+ * inline, scrolling moves the page), and − % + sit in the corner, the % going back to 100. Keys + − 0 once it's clicked.
+ */
+function Board({ children, wheelPans }: { children: ReactNode; wheelPans: boolean }) {
+  const [v, setV] = useState<View>({ x: 0, y: 0, k: 1 })
+  const [grab, setGrab] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const zoom = (f: number) => setV((o) => zoomAt(o, o.k * f, box.current!.clientWidth / 2, box.current!.clientHeight / 2))
+  const reset = () => setV({ x: 0, y: 0, k: 1 })
+  useEffect(() => {
+    const el = box.current!
+    const wheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) { // a trackpad pinch comes as ctrl + scroll
+        e.preventDefault()
+        const r = el.getBoundingClientRect()
+        setV((o) => zoomAt(o, o.k * Math.exp(-e.deltaY / 100), e.clientX - r.left, e.clientY - r.top))
+      } else if (wheelPans) {
+        e.preventDefault()
+        setV((o) => ({ ...o, x: o.x - e.deltaX, y: o.y - e.deltaY }))
+      }
+    }
+    el.addEventListener('wheel', wheel, { passive: false }) // passive listeners can't stop the page scrolling
+    return () => el.removeEventListener('wheel', wheel)
+  }, [wheelPans])
+  const drag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button > 1) return
+    const el = e.currentTarget
+    const from = { x: e.clientX - v.x, y: e.clientY - v.y }
+    el.setPointerCapture(e.pointerId)
+    setGrab(true)
+    el.onpointermove = (m) => setV((o) => ({ ...o, x: m.clientX - from.x, y: m.clientY - from.y }))
+    el.onpointerup = () => ((el.onpointermove = el.onpointerup = null), setGrab(false))
+  }
+  const key = (e: ReactKeyboardEvent) => {
+    if (e.key === '+' || e.key === '=') zoom(1.25)
+    else if (e.key === '-') zoom(1 / 1.25)
+    else if (e.key === '0') reset()
+    else return
+    e.preventDefault()
+  }
+  return (
+    <div className="board" ref={box} tabIndex={0} onKeyDown={key}>
+      <div className="bview" style={{ transform: `translate(${v.x}px, ${v.y}px) scale(${v.k})` }}>{children}</div>
+      {/* over the frame, which would keep the scrolls and drags to itself */}
+      <div className={`bshield${grab ? ' grab' : ''}`} onPointerDown={drag} />
+      <div className="bzoom">
+        <button aria-label={t('Zoom out')} title={t('Zoom out')} onClick={() => zoom(1 / 1.25)}><Ic d="M5 12h14" /></button>
+        <button title={t('Back to 100%')} onClick={reset}>{Math.round(v.k * 100)}%</button>
+        <button aria-label={t('Zoom in')} title={t('Zoom in')} onClick={() => zoom(1.25)}><Ic d="M12 5v14M5 12h14" /></button>
+      </div>
+    </div>
   )
 }
 
@@ -533,10 +655,14 @@ function useColors(f: DiffFile, on: boolean): (string[] | null)[] | null {
 
 const STATUS = () => ({ added: t('added'), deleted: t('deleted'), renamed: t('renamed'), modified: '' })
 /** A file's hunks, unified, with both sides' line numbers; long ones start folded. ponytail: no virtualization */
-/** `only`: the spot-checks to show (a guide step's), else all the guide's in this file. */
-function FileDiff({ f: raw, done, onTick, focus, only }: { f: DiffFile; done: boolean; onTick: (on: boolean) => void; focus?: boolean; only?: Check[] }) {
+/**
+ * `only`: the spot-checks to show (a guide step's), else all the guide's in this file. No `onTick`: a file the PR doesn't
+ * change, so no Reviewed tick and no comments (GitHub takes them only on the PR's files). `excerpt`: only the checks'
+ * sections, with 2 lines around each.
+ */
+function FileDiff({ f: raw, done, onTick, focus, only, excerpt: cut }: { f: DiffFile; done?: boolean; onTick?: (on: boolean) => void; focus?: boolean; only?: Check[]; excerpt?: boolean }) {
   const size = raw.hunks.reduce((n, h) => n + h.lines.length, 0)
-  const [open, setOpen] = useState(size <= 400)
+  const [open, setOpen] = useState(cut || size <= 400)
   useEffect(() => void (focus && setOpen(true)), [focus])
   const cm = useContext(Lines)
   // the guide's spot-checks in this file, under their lines: the new side, or the old one of a deleted file
@@ -544,7 +670,7 @@ function FileDiff({ f: raw, done, onTick, focus, only }: { f: DiffFile; done: bo
   const checks = (only ?? cm?.checks ?? []).filter((c) => findFile([raw], c.file))
   const shown = (x: DiffFile) => new Set(x.hunks.flatMap((h) => h.lines.map(at)))
   const inRaw = shown(raw)
-  const missing = raw.status !== 'deleted' && !raw.binary && checks.some((c) => c.line && !inRaw.has(c.line)) // on lines the diff doesn't show
+  const missing = raw.status !== 'deleted' && !raw.binary && checks.some((c) => span(c).some((l) => !inRaw.has(l))) // on lines the diff doesn't show
   const [text, setText] = useState<{ of: DiffFile; text: string } | null>(null)
   useEffect(() => {
     if (!missing || !open || !cm || text?.of === raw) return
@@ -552,9 +678,13 @@ function FileDiff({ f: raw, done, onTick, focus, only }: { f: DiffFile; done: bo
     cm.fileAt(raw.path).then((x) => live && setText({ of: raw, text: x }), () => live && setText({ of: raw, text: '' }))
     return () => void (live = false)
   }, [missing, open, raw])
-  const f = useMemo(() => (text?.of === raw ? withLines(raw, checks.flatMap((c) => c.line ?? []), text.text) : raw), [text, raw])
+  const f = useMemo(() => {
+    const x = text?.of === raw ? withLines(raw, checks.flatMap(span), text.text) : raw
+    return cut ? excerpt(x, checks.flatMap((c): [number, number][] => (c.line ? [[c.line - 2, last(c) + 2]] : []))) : x
+  }, [text, raw, cut])
   const inF = f === raw ? inRaw : shown(f)
-  const loose = checks.filter((c) => !c.line || (!inF.has(c.line) && (!missing || text?.of === raw))) // no line, or one past the file's end
+  const loading = missing && text?.of !== raw
+  const loose = checks.filter((c) => !c.line || (!inF.has(c.line) && !loading)) // no line, or one past the file's end
   const html = useColors(f, open)
   const [name, dir] = split(f.path)
   const note = (c: Check, unchanged: boolean, line?: number) => (
@@ -564,7 +694,7 @@ function FileDiff({ f: raw, done, onTick, focus, only }: { f: DiffFile; done: bo
         <b>{c.title ?? t('Spot-check')}</b>
         <small>{[c.title && t('spot-check'), unchanged && t('unchanged line'), !line && c.line && `${t('line')} ${c.line}`].filter(Boolean).join(' · ')}</small>
         <span className="grow" />
-        {cm && line && <button className="btn ghost sm" onClick={() => setForm({ side: 'RIGHT', line })}><Ic d={CHAT} />{t('Comment')}</button>}
+        {cm && onTick && line && <button className="btn ghost sm" onClick={() => setForm({ side: 'RIGHT', line })}><Ic d={CHAT} />{t('Comment')}</button>}
       </header>
       <p>{inline(c.claim)}</p>
     </div>
@@ -573,7 +703,7 @@ function FileDiff({ f: raw, done, onTick, focus, only }: { f: DiffFile; done: bo
   const on = (c: LineComment, side: Side, line: number) => c.path === f.path && c.side === side && c.line === line
   /** Under a line: its comments on GitHub, yours waiting for the review, and the box to write one. */
   const thread = (side: Side, line?: number) => {
-    if (!cm || !line) return null
+    if (!cm || !onTick || !line) return null
     const posted = cm.posted.filter((c) => on(c, side, line))
     const mine = cm.drafts.flatMap((c, i) => (c.sha === cm.sha && on(c, side, line) ? [{ c, i }] : []))
     const here = form && form.side === side && form.line === line ? form : null
@@ -604,10 +734,10 @@ function FileDiff({ f: raw, done, onTick, focus, only }: { f: DiffFile; done: bo
         <FileIcon name={name} /><b>{name}</b><span className="dir" title={f.path}>{dir}</span><span className="grow" />
         {f.status !== 'modified' && <span className="st">{STATUS()[f.status]}</span>}
         <Nums a={f.additions} d={f.deletions} />
-        <label><input type="checkbox" checked={done} onChange={(e) => onTick(e.target.checked)} /> {t('Reviewed')}</label>
+        {onTick ? <label><input type="checkbox" checked={done} onChange={(e) => onTick(e.target.checked)} /> {t('Reviewed')}</label> : <span className="st">{t('unchanged')}</span>}
       </div>
       {open && loose.length > 0 && <div className="gloose">{loose.map((c, i) => <Fragment key={i}>{note(c, false)}</Fragment>)}</div>}
-      {open && (f.binary || !f.hunks.length ? (
+      {open && !(loading && !f.hunks.length) && (f.binary || !f.hunks.length ? (
         <p className="dnote">{f.binary ? t('A binary file.') : f.status === 'renamed' ? t('Renamed from {from}, unchanged.', { from: f.from ?? '' }) : t('Nothing to show.')}</p>
       ) : (
         <div className="dscroll">
@@ -615,21 +745,22 @@ function FileDiff({ f: raw, done, onTick, focus, only }: { f: DiffFile; done: bo
             <tbody>
               {f.hunks.map((h, hi) => {
                 const prev = f.hunks[hi - 1]
-                const gap = h.oldStart - (prev ? prev.oldStart + prev.oldCount : 1)
+                const gap = cut ? 0 : h.oldStart - (prev ? prev.oldStart + prev.oldCount : 1) // an excerpt skips changed lines too
                 return (
                   <Fragment key={hi}>
-                    {(gap > 0 || h.header) && <tr className="fold"><td colSpan={4}>{gap > 0 && t('{n} unmodified lines', { n: gap })}{h.header && <code>{h.header}</code>}</td></tr>}
+                    {(gap > 0 || h.header || (cut && hi > 0)) && <tr className="fold"><td colSpan={4}>{gap > 0 && t('{n} unmodified lines', { n: gap })}{h.header && <code>{h.header}</code>}</td></tr>}
                     {h.lines.map((l, li) => {
                       const [side, line] = l.k === '-' ? (['LEFT', l.old] as const) : (['RIGHT', l.new] as const) // a removed line is on the old side
-                      const spots = checks.filter((c) => c.line && c.line === at(l))
+                      const p = at(l)
+                      const spots = checks.filter((c) => c.line && last(c) === p) // under the section's last line, like GitHub's multi-line comments
                       return (
                         <Fragment key={li}>
-                          <tr className={[l.k === '+' ? 'add' : l.k === '-' ? 'del' : '', spots.length ? 'hl' : ''].join(' ').trim() || undefined} data-ln={l.new} data-old={l.old}>
+                          <tr className={[l.k === '+' ? 'add' : l.k === '-' ? 'del' : '', p && checks.some((c) => c.line && p >= c.line && p <= last(c)) ? 'hl' : ''].join(' ').trim() || undefined} data-ln={l.new} data-old={l.old}>
                             <td className="no">{l.old}</td>
                             <td className="no">{l.new}</td>
                             <td className="sg">
                               {l.k === ' ' ? '' : l.k}
-                              {cm && line && <button className="addc" title={t('Comment on this line')} aria-label={t('Comment on this line')} onClick={() => setForm({ side, line })}><Ic d="M12 5v14M5 12h14" /></button>}
+                              {cm && onTick && line && <button className="addc" title={t('Comment on this line')} aria-label={t('Comment on this line')} onClick={() => setForm({ side, line })}><Ic d="M12 5v14M5 12h14" /></button>}
                             </td>
                             {html?.[hi] ? <td className="cd" dangerouslySetInnerHTML={{ __html: html[hi]![li] }} /> : <td className="cd">{l.text}</td>}
                           </tr>
@@ -717,13 +848,29 @@ function DiffTab({ files, st, tick, go, jump }: { files: DiffFile[]; st: ReviewS
   )
 }
 
-function TestTab({ g, st, tick, canRun, busy, run }: { g?: ReviewGuide; st: ReviewState; tick: Tick; canRun: boolean; busy: boolean; run: () => void }) {
+const PIC = /\.(png|jpe?g|gif|webp)$/i
+/** The plan to check by hand, the test chat, and what it kept as evidence; testing starts from the slide-over at the top. */
+function TestTab({ g, st, tick, pid, number, canRun, busy, model, setModel, run }: {
+  g?: ReviewGuide; st: ReviewState; tick: Tick; pid?: string; number: number; canRun: boolean; busy: boolean
+  model: ModelChoice | null; setModel: (m: ModelChoice) => void; run: (mode: TestMode) => void
+}) {
   const id = st.testChatId
   const chat = useApp((s) => (id ? s.chats[id] : undefined))
   useEffect(() => void (id && loadChat(id)), [id])
   const manual = g?.tests.manual ?? []
+  const [drawer, setDrawer] = useState(false)
+  // screenshots and logs the agent keeps under pr-N-test/ in Artifacts; again when a turn ends
+  const [evidence, setEvidence] = useState<string[]>([])
+  useEffect(() => {
+    if (pid) call('chats:out', pid).then((fs) => setEvidence(fs.map((f) => f.name).filter((x) => x.startsWith(`pr-${number}-test/`))), () => {})
+  }, [pid, number, id, chat?.busy])
+  const open = (name: string) => pid && call('chats:openOut', pid, name)
   return (
     <div className="rtest">
+      <div className="rtbar">
+        <div><b>{t('Test')}</b><small>{chat?.busy ? t('The test chat is working.') : chat ? t('Tested in a chat with {model}.', { model: modelLabel(chat.meta.model) }) : t('Builds and runs the PR in its checkout. It doesn’t change the PR’s code or push.')}</small></div>
+        <button className="ib go" style={{ ['--c' as any]: 'var(--claude)' }} disabled={!canRun || !!chat?.busy} title={chat?.busy ? t('The test chat is still working.') : undefined} onClick={() => setDrawer(true)}><Ic d="M7 5l12 7-12 7z" />{busy ? t('Checking out…') : id ? t('Test again') : t('Test with an agent')}</button>
+      </div>
       <div className="rplan">
         <h2>{t('Test plan')}</h2>
         {g ? (
@@ -737,11 +884,19 @@ function TestTab({ g, st, tick, canRun, busy, run }: { g?: ReviewGuide; st: Revi
         ) : (
           <p>{t('The guide comes with a test plan. An agent can test the PR without one.')}</p>
         )}
-        <h6>{t('With an agent')}</h6>
-        <p>{t('It builds and runs the PR in its checkout, uses it the way a user would, and reports what passed and what failed. It doesn’t change the PR’s code or push.')}</p>
-        <div className="rrow">
-          <button className="ib go" style={{ ['--c' as any]: 'var(--claude)' }} disabled={!canRun || !!chat?.busy} title={chat?.busy ? t('The test chat is still working.') : undefined} onClick={run}><Ic d="M7 5l12 7-12 7z" />{busy ? t('Checking out…') : id ? t('Test again') : t('Test with an agent')}</button>
-        </div>
+        {evidence.length > 0 && (
+          <>
+            <h6>{t('Evidence')} <small>{evidence.length}</small></h6>
+            <div className="revid">
+              {evidence.map((f) => {
+                const name = f.slice(f.indexOf('/') + 1)
+                return PIC.test(f)
+                  ? <button key={f} className="pic" title={name} onClick={() => open(f)}><img src={`tg-asset://out/${pid}/${encodeURIComponent(f)}`} alt={name} /><span>{name}</span></button>
+                  : <button key={f} className="doc" title={name} onClick={() => open(f)}><FileIcon name={name} /><span>{name}</span></button>
+              })}
+            </div>
+          </>
+        )}
       </div>
       {id && chat ? (
         <section className="pane focus wrun">
@@ -751,6 +906,43 @@ function TestTab({ g, st, tick, canRun, busy, run }: { g?: ReviewGuide; st: Revi
       ) : (
         <div className="rempty"><p>{t('The test chat shows here.')}</p></div>
       )}
+      {drawer && <TestDrawer model={model} setModel={setModel} canRun={canRun} onClose={() => setDrawer(false)} run={run} />}
+    </div>
+  )
+}
+
+/** Slides in from the right: the agent, and whether you test together or it tests alone. */
+function TestDrawer({ model, setModel, canRun, run, onClose }: { model: ModelChoice | null; setModel: (m: ModelChoice) => void; canRun: boolean; run: (mode: TestMode) => void; onClose: () => void }) {
+  const [mode, setMode] = useState<TestMode>('alone')
+  const box = useRef<HTMLElement>(null)
+  useEffect(() => {
+    box.current?.focus()
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    addEventListener('keydown', esc)
+    return () => removeEventListener('keydown', esc)
+  }, [])
+  const MODES: [TestMode, string, string, string][] = [
+    ['alone', t('Agent tests alone'), t('It runs the test plan by itself and comes back with a report: what passed and what failed, with screenshots and logs as evidence.'), 'M7 5l12 7-12 7z'],
+    ['together', t('Test together'), t('A chat in the checkout where you lead: it gets the PR running, then checks what you ask and keeps screenshots and logs of it.'), CHAT],
+  ]
+  return (
+    <div className="rdrawer" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <aside ref={box} role="dialog" aria-modal="true" aria-label={t('Test with an agent')} tabIndex={-1}>
+        <header><b>{t('Test with an agent')}</b><button className="pa" aria-label={t('Close')} onClick={onClose}><Ic d="M6 6l12 12M18 6L6 18" /></button></header>
+        <p>{t('In the PR’s checkout. It doesn’t change the PR’s code or push.')}</p>
+        <h6>{t('Agent')}</h6>
+        <ModelButton model={model} setModel={setModel} />
+        <h6>{t('How')}</h6>
+        <div className="tmodes" role="radiogroup">
+          {MODES.map(([k, label, text, icon]) => (
+            <button key={k} role="radio" aria-checked={mode === k} onClick={() => setMode(k)}><Ic d={icon} /><span><b>{label}</b><small>{text}</small></span></button>
+          ))}
+        </div>
+        <footer>
+          <button className="btn ghost" onClick={onClose}>{t('Cancel')}</button>
+          <button className="btn go" disabled={!canRun || !model} onClick={() => (run(mode), onClose())}>{t('Start testing')}</button>
+        </footer>
+      </aside>
     </div>
   )
 }

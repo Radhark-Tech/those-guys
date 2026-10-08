@@ -1,4 +1,4 @@
-import type { ReviewGuide, ReviewState } from '../../../shared/types'
+import type { ReviewState } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
 
 export interface DiffLine { k: ' ' | '+' | '-'; old?: number; new?: number; text: string }
@@ -102,6 +102,39 @@ export function withLines(f: DiffFile, lines: number[], text: string, around = 3
   return { ...f, hunks: [...f.hunks, ...extra].sort((x, y) => x.newStart - y.newStart) }
 }
 
+/**
+ * Only the lines of `f` inside `ranges` (new side; old side for a deleted file), as hunks of their own: the sections the
+ * spot-checks point at. A removed line goes with the line after it.
+ */
+export function excerpt(f: DiffFile, ranges: [number, number][]): DiffFile {
+  const hunks: DiffHunk[] = []
+  for (const h of f.hunks) {
+    let o = h.oldStart
+    let n = h.newStart
+    let run: DiffHunk | undefined
+    for (const l of h.lines) {
+      const p = f.status === 'deleted' ? o : n
+      if (!ranges.some(([a, b]) => p >= a && p <= b)) run = undefined
+      else {
+        if (!run) hunks.push((run = { oldStart: o, oldCount: 0, newStart: n, header: h.header, lines: [] }))
+        run.lines.push(l)
+        if (l.k !== '+') run.oldCount++
+      }
+      if (l.k !== '+') o++
+      if (l.k !== '-') n++
+    }
+  }
+  return { ...f, hunks }
+}
+
+/** A whiteboard's view: shifted by x, y and scaled by k. */
+export type View = { x: number; y: number; k: number }
+/** Zoomed to `k` (10% to 800%) around the point cx, cy of the board, which stays where it is under the pointer. */
+export function zoomAt(v: View, k: number, cx: number, cy: number): View {
+  const n = Math.min(8, Math.max(0.1, k))
+  return { k: n, x: cx - ((cx - v.x) * n) / v.k, y: cy - ((cy - v.y) * n) / v.k }
+}
+
 /** A file's Reviewed tick: its path (and a rename's source) and its version, so new changes to it come back unreviewed. */
 export const fileKey = (f: DiffFile) => `f:${f.from ? `${f.from}→` : ''}${f.path}@${f.version}`
 
@@ -110,16 +143,10 @@ export const findFile = (files: DiffFile[], path: string) =>
   files.find((f) => f.path === path) ?? files.find((f) => f.path.endsWith(`/${path.replace(/^\.?\//, '')}`))
 
 /**
- * The review's body to start from: your notes, the spot-checks of steps you didn't finish, the manual tests you didn't do, and
- * line comments drafted on an older commit than `sha` (their lines may be gone, so they can't go on lines).
+ * The review's body to start from: only line comments drafted on an older commit than `sha` (their lines may be gone, so they
+ * can't go on lines). Empty otherwise: an approval can be just that.
  */
-export function reviewBody(g: ReviewGuide | undefined, s: ReviewState, sha = ''): string {
-  const notes = Object.entries(s.notes).filter(([, v]) => v.trim()).map(([title, v]) => `**${title}**\n${v.trim()}`)
-  const open = g?.steps.flatMap((st, i) => (s.done[`s${i}`] ? [] : st.checks.map((c) => `- ${c.claim} (${c.file}${c.line ? `:${c.line}` : ''})`))) ?? []
-  const tests = g?.tests.manual.flatMap((m, i) => (s.done[`t${i}`] ? [] : [`- ${m}`])) ?? []
+export function reviewBody(s: ReviewState, sha = ''): string {
   const old = (s.drafts ?? []).filter((c) => c.sha !== sha).map((c) => `**${c.path}:${c.line}** (${c.sha.slice(0, 7)})\n${c.body.trim()}`)
-  return [[t('## Notes'), notes.join('\n\n')], [t('## Not confirmed'), open.join('\n')], [t('## Manual tests not done'), tests.join('\n')], [t('## Comments on an older commit'), old.join('\n\n')]]
-    .filter(([, b]) => b)
-    .map(([head, b]) => `${head}\n${b}`)
-    .join('\n\n')
+  return old.length ? `${t('## Comments on an older commit')}\n${old.join('\n\n')}` : ''
 }

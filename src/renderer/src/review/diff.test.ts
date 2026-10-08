@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseDiff, findFile, fileKey, reviewBody, unquote, withLines } from './diff'
-import type { ReviewGuide } from '../../../shared/types'
+import { parseDiff, findFile, fileKey, reviewBody, unquote, withLines, excerpt, zoomAt } from './diff'
 
 const DIFF = `diff --git a/src/a.ts b/src/a.ts
 index 1111111..2222222 100644
@@ -123,24 +122,31 @@ describe('withLines', () => {
   })
 })
 
-describe('reviewBody', () => {
-  const g: ReviewGuide = {
-    headSha: 'abc',
-    overview: 'o',
-    steps: [{ title: 'Upload', text: ['x'], files: ['a.ts'], checks: [{ claim: 'retries once', file: 'a.ts', line: 3 }, { claim: 'saves last', file: 'a.ts' }] }],
-    tests: { manual: ['sign in', 'sync'], agent: 'run it' },
-  }
-  it('starts from notes, the spot-checks of unfinished steps and undone manual tests', () => {
-    expect(reviewBody(g, { done: { t0: true }, notes: { Upload: ' never resets ', Other: ' ' } })).toBe(
-      '## Notes\n**Upload**\nnever resets\n\n## Not confirmed\n- retries once (a.ts:3)\n- saves last (a.ts)\n\n## Manual tests not done\n- sync',
-    )
+describe('excerpt', () => {
+  const f = parseDiff('diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,8 +1,8 @@ fn\n n1\n n2\n-o3\n+n3\n n4\n n5\n n6\n-o7\n+n7\n n8\n')[0]
+  const rows = (x: typeof f) => x.hunks.map((h) => `${h.oldStart},${h.oldCount} ${h.newStart}: ` + h.lines.map((l) => `${l.k.trim()}${l.old ?? ''}/${l.new ?? ''}`).join(' '))
+  it('keeps only the lines in the ranges, a removed line with the one after it', () => {
+    expect(rows(excerpt(f, [[3, 3], [7, 8]]))).toEqual(['3,1 3: -3/ +/3', '7,2 7: -7/ +/7 8/8'])
+    expect(excerpt(f, [[3, 3]]).hunks[0].header).toBe('fn')
   })
-  it('is empty when everything is done and nothing noted', () => {
-    expect(reviewBody(g, { done: { s0: true, t0: true, t1: true }, notes: {} })).toBe('')
+})
+
+describe('zoomAt', () => {
+  it('keeps the point under the pointer still, within 10% and 800%', () => {
+    const v = zoomAt({ x: 0, y: 0, k: 1 }, 2, 100, 50)
+    expect(v).toEqual({ k: 2, x: -100, y: -50 }) // what was at 100,50 is still at 100,50
+    expect(zoomAt(v, 100, 0, 0).k).toBe(8)
+    expect(zoomAt(v, 0, 0, 0).k).toBe(0.1)
+  })
+})
+
+describe('reviewBody', () => {
+  it('starts empty: nothing about unfinished steps, manual tests or old step notes', () => {
+    expect(reviewBody({ done: { t0: true }, notes: { Upload: 'never resets' } })).toBe('')
   })
   it('keeps line comments drafted on an older commit as text; the ones on this commit go on their lines', () => {
     const drafts = [{ path: 'a.ts', line: 3, side: 'RIGHT' as const, body: 'now ', sha: 'new1' }, { path: 'a.ts', line: 9, side: 'LEFT' as const, body: 'gone?', sha: 'old2345678' }]
-    expect(reviewBody(g, { done: { s0: true, t0: true, t1: true }, notes: {}, drafts }, 'new1')).toBe('## Comments on an older commit\n**a.ts:9** (old2345)\ngone?')
+    expect(reviewBody({ done: { s0: true, t0: true, t1: true }, notes: {}, drafts }, 'new1')).toBe('## Comments on an older commit\n**a.ts:9** (old2345)\ngone?')
   })
 })
 
