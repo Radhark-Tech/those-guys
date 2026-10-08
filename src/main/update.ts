@@ -61,13 +61,16 @@ mv "$1" "$2.old" && { mv "$2" "$1" || mv "$2.old" "$1"; }; rm -rf "$2.old"; open
   app.quit()
 }
 
+let offered = '' // the release already offered this run: Later means until the next launch or a newer release
 // ponytail: goes through the user's `gh` login since the repo is private; no gh or no login = no prompt.
+/** At launch and hourly while open (index.ts). */
 export async function checkForUpdate(): Promise<void> {
   if (!app.isPackaged) return
   try {
     const { stdout } = await run('gh', ['api', `repos/${REPO}/releases/latest`, '--jq', '[.tag_name, .html_url, ([.assets[].name] | join("/"))] | @tsv'], { timeout: 15000 })
     const [tag, url, assets = ''] = stdout.trim().split('\t')
-    if (!tag || !isNewer(app.getVersion(), tag) || !assets.split('/').some((a) => a.endsWith(ASSET))) return
+    if (!tag || tag === offered || !isNewer(app.getVersion(), tag) || !assets.split('/').some((a) => a.endsWith(ASSET))) return
+    offered = tag
     const { response } = await dialog.showMessageBox({
       type: 'info',
       message: t('Those guys {version} is available', { version: tag.replace(/^v/, '') }),

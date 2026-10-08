@@ -639,6 +639,7 @@ app.whenReady().then(() => {
   // remotes first: a repo's synced chats are matched by them
   void Promise.all(projects.map(readRemote)).then(workflows.upgradeRecipes).finally(() => sync.syncNow())
   void checkForUpdate()
+  setInterval(() => void checkForUpdate(), 3600_000).unref()
   workflows.watchRecipes()
   teams.watchTeams()
   workflows.startScheduler()
