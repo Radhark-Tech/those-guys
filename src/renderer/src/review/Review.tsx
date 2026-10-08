@@ -736,17 +736,18 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: 
   const shown = (x: DiffFile) => new Set(x.hunks.flatMap((h) => h.lines.map(at)))
   const inRaw = shown(raw)
   const missing = raw.status !== 'deleted' && !raw.binary && checks.some((c) => span(c).some((l) => !inRaw.has(l))) // on lines the diff doesn't show
+  const [more, setMore] = useState<number[]>([]) // unmodified lines (new side) the reader unfolded
   const [text, setText] = useState<{ of: DiffFile; text: string } | null>(null)
   useEffect(() => {
-    if (!missing || !open || !cm || text?.of === raw) return
+    if (!(missing || more.length) || !open || !cm || text?.of === raw) return
     let live = true
     cm.fileAt(raw.path).then((x) => live && setText({ of: raw, text: x }), () => live && setText({ of: raw, text: '' }))
     return () => void (live = false)
-  }, [missing, open, raw])
+  }, [missing, more.length > 0, open, raw])
   const f = useMemo(() => {
-    const x = text?.of === raw ? withLines(raw, checks.flatMap(span), text.text) : raw
+    const x = text?.of === raw ? withLines(raw, [...checks.flatMap(span), ...more], text.text) : raw
     return cut ? excerpt(x, checks.flatMap((c): [number, number][] => (c.line ? [[c.line - 2, last(c) + 2]] : []))) : x
-  }, [text, raw, cut])
+  }, [text, raw, cut, more])
   const inF = f === raw ? inRaw : shown(f)
   const loading = missing && text?.of !== raw
   const loose = checks.filter((c) => !c.line || (!inF.has(c.line) && !loading)) // no line, or one past the file's end
@@ -814,7 +815,14 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: 
                 const gap = cut ? 0 : h.oldStart - (prev ? prev.oldStart + prev.oldCount : 1) // an excerpt skips changed lines too
                 return (
                   <Fragment key={hi}>
-                    {(gap > 0 || h.header || (cut && hi > 0)) && <tr className="fold"><td colSpan={4}>{gap > 0 && t('{n} unmodified lines', { n: gap })}{h.header && <code>{h.header}</code>}</td></tr>}
+                    {(gap > 0 || (cut && (h.header || hi > 0))) && (
+                      <tr className="fold">
+                        <td colSpan={4}>
+                          {gap > 0 && (cm ? <button onClick={() => setMore((m) => [...m, ...Array.from({ length: gap }, (_, i) => h.newStart - gap + i)])}>{t('{n} unmodified lines', { n: gap })}</button> : t('{n} unmodified lines', { n: gap }))}
+                          {h.header && <code>{h.header}</code>}
+                        </td>
+                      </tr>
+                    )}
                     {h.lines.map((l, li) => {
                       const [side, line] = l.k === '-' ? (['LEFT', l.old] as const) : (['RIGHT', l.new] as const) // a removed line is on the old side
                       const p = at(l)

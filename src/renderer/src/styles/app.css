@@ -1211,6 +1211,7 @@ table.dt tr.del { background:color-mix(in srgb, var(--err) 8%, transparent) } ta
 table.dt tr.at { background:color-mix(in srgb, var(--warn) 20%, transparent); box-shadow:inset 3px 0 var(--warn) }
 table.dt tr.fold td { color:var(--faint); font:11.5px/1 var(--sans); background:var(--sunk); padding:7px 14px; border-block:1px solid var(--line) }
 table.dt tr.fold td code { margin-left:10px; background:none; color:var(--muted) }
+table.dt tr.fold button:hover { color:var(--accent) }
 table.dt tr.fold:first-child td { border-top:0 }
 /* line comments, as on GitHub: + on a line's gutter, the thread under it */
 table.dt td.sg { position:relative }
