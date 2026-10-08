@@ -1,0 +1,143 @@
+import { describe, it, expect } from 'vitest'
+import { parseDiff, findFile, fileKey, reviewBody, unquote } from './diff'
+import type { ReviewGuide } from '../../../shared/types'
+
+const DIFF = `diff --git a/src/a.ts b/src/a.ts
+index 1111111..2222222 100644
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -10,3 +10,4 @@ export function a() {
+ const x = 1
+--- a removed line that looks like a header
++++ an added line that looks like a header
++const y = 2
+ return x
+\\ No newline at end of file
+@@ -40,2 +41,2 @@
+-old()
++renamed()
+ end
+diff --git a/src/new.ts b/src/new.ts
+new file mode 100644
+index 0000000..3333333
+--- /dev/null
++++ b/src/new.ts
+@@ -0,0 +1,2 @@
++export const n = 1
++
+diff --git a/old name.ts b/new name.ts
+similarity index 100%
+rename from old name.ts
+rename to new name.ts
+diff --git a/logo.png b/logo.png
+Binary files a/logo.png and b/logo.png differ
+`
+
+describe('parseDiff', () => {
+  const files = parseDiff(DIFF)
+  it('reads files, their status and counts', () => {
+    expect(files.map((f) => [f.path, f.status, f.additions, f.deletions, f.binary])).toEqual([
+      ['src/a.ts', 'modified', 3, 2, false],
+      ['src/new.ts', 'added', 2, 0, false],
+      ['new name.ts', 'renamed', 0, 0, false],
+      ['logo.png', 'modified', 0, 0, true],
+    ])
+    expect(files[2].from).toBe('old name.ts')
+  })
+  it('numbers both sides, and keeps header-looking lines inside a hunk as content', () => {
+    const [h1, h2] = files[0].hunks
+    expect(h1.header).toBe('export function a() {')
+    expect(h1.lines.map((l) => [l.k, l.old, l.new, l.text])).toEqual([
+      [' ', 10, 10, 'const x = 1'],
+      ['-', 11, undefined, '-- a removed line that looks like a header'],
+      ['+', undefined, 11, '++ an added line that looks like a header'],
+      ['+', undefined, 12, 'const y = 2'],
+      [' ', 12, 13, 'return x'],
+    ])
+    expect(h2.lines.map((l) => [l.k, l.old, l.new])).toEqual([['-', 40, undefined], ['+', undefined, 41], [' ', 41, 42]])
+    expect(files[1].hunks[0].lines.map((l) => l.new)).toEqual([1, 2])
+  })
+  it('ties a file\'s Reviewed tick to its content: a new version is unreviewed', () => {
+    const again = parseDiff(DIFF.replace('index 1111111..2222222', 'index 1111111..3333333'))
+    expect(fileKey(files[0])).not.toBe(fileKey(again[0]))
+    expect(fileKey(files[1])).toBe(fileKey(again[1]))
+    expect(fileKey(files[0])).toMatch(/^f:src\/a\.ts@/)
+  })
+  it('finds a file by the path the agent wrote', () => {
+    expect(findFile(files, 'src/a.ts')?.path).toBe('src/a.ts')
+    expect(findFile(files, 'a.ts')?.path).toBe('src/a.ts')
+    expect(findFile(files, 'b.ts')).toBeUndefined()
+  })
+})
+
+describe('parseDiff paths', () => {
+  // as git writes them: non-ASCII in octal C quotes, a quote escaped, a trailing tab after a name with a space
+  const QUOTED = [
+    'diff --git "a/src/a\\303\\247\\303\\243o.ts" "b/src/a\\303\\247\\303\\243o.ts"',
+    'index 7898192..c1827f0 100644',
+    '--- "a/src/a\\303\\247\\303\\243o.ts"',
+    '+++ "b/src/a\\303\\247\\303\\243o.ts"',
+    '@@ -1 +1 @@',
+    '-a',
+    '+a2',
+    'diff --git a/src/two words.ts "b/src/new \\"name\\".ts"',
+    'similarity index 100%',
+    'rename from src/two words.ts',
+    'rename to "src/new \\"name\\".ts"',
+    'diff --git a/two words.ts b/two words.ts',
+    'index 6178079..f2ad6c7 100644',
+    '--- a/two words.ts\t',
+    '+++ b/two words.ts\t',
+    '@@ -1 +1 @@',
+    '-b',
+    '+c',
+    '',
+  ].join('\n')
+  it('reads quoted and spaced names as the files they are', () => {
+    const files = parseDiff(QUOTED)
+    expect(files.map((f) => [f.path, f.from, f.status])).toEqual([
+      ['src/ação.ts', undefined, 'modified'],
+      ['src/new "name".ts', 'src/two words.ts', 'renamed'],
+      ['two words.ts', undefined, 'modified'],
+    ])
+    expect(findFile(files, 'src/ação.ts')?.hunks[0].lines.map((l) => l.text)).toEqual(['a', 'a2'])
+  })
+  it('unquotes C-style escapes, and leaves bare names alone', () => {
+    expect(unquote('"a\\tb\\\\c\\"d"')).toBe('a\tb\\c"d')
+    expect(unquote('"🙂 \\303\\247"')).toBe('🙂 ç')
+    expect(unquote('plain name.ts')).toBe('plain name.ts')
+  })
+})
+
+describe('reviewBody', () => {
+  const g: ReviewGuide = {
+    headSha: 'abc',
+    overview: 'o',
+    steps: [{ title: 'Upload', text: ['x'], files: ['a.ts'], checks: [{ claim: 'retries once', file: 'a.ts', line: 3 }, { claim: 'saves last', file: 'a.ts' }] }],
+    tests: { manual: ['sign in', 'sync'], agent: 'run it' },
+  }
+  it('starts from notes, open spot-checks and undone manual tests', () => {
+    expect(reviewBody(g, { done: { 'c0.1': true, t0: true }, notes: { Upload: ' never resets ', Other: ' ' } })).toBe(
+      '## Notes\n**Upload**\nnever resets\n\n## Not confirmed\n- retries once (a.ts:3)\n\n## Manual tests not done\n- sync',
+    )
+  })
+  it('is empty when everything is done and nothing noted', () => {
+    expect(reviewBody(g, { done: { 'c0.0': true, 'c0.1': true, t0: true, t1: true }, notes: {} })).toBe('')
+  })
+})
+
+describe('repro: diff bugs', () => {
+  it('#3 a deleted file whose path contains " b/" keeps its whole path', () => {
+    const [f] = parseDiff('diff --git a/x b/y.txt b/x b/y.txt\ndeleted file mode 100644\nindex 1111111..0000000\n--- a/x b/y.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n')
+    expect(f.path).toBe('x b/y.txt')
+  })
+  it('#3 same for a binary file with no +++ line', () => {
+    const [f] = parseDiff('diff --git a/x b/y.bin b/x b/y.bin\nindex 1111111..2222222 100644\nBinary files a/x b/y.bin and b/x b/y.bin differ\n')
+    expect(f.path).toBe('x b/y.bin')
+  })
+  it('#7 two pure renames to the same path from different sources get different keys', () => {
+    const a = parseDiff('diff --git a/one.ts b/new.ts\nsimilarity index 100%\nrename from one.ts\nrename to new.ts\n')[0]
+    const b = parseDiff('diff --git a/two.ts b/new.ts\nsimilarity index 100%\nrename from two.ts\nrename to new.ts\n')[0]
+    expect(fileKey(a)).not.toBe(fileKey(b))
+  })
+})

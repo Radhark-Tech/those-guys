@@ -6,7 +6,7 @@
 // don't find a repo around them. ponytail: git only; another backend (a bucket, a drive) would move this same folder.
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { hostname } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -154,7 +154,7 @@ function exportChats() {
   const byId = new Map(projects().map((p) => [p.id, p]))
   for (const m of chats.allChats()) {
     const key = m.meetingId && !m.projectId ? MEETINGS : byId.get(m.projectId)?.remote
-    if (!key || chats.isBusy(m.id) || !existsSync(chats.chatLogFile(m.id))) continue
+    if (!key || m.pr || chats.isBusy(m.id) || !existsSync(chats.chatLogFile(m.id))) continue // a PR's test chat works in this computer's checkout
     const dir = join(home(), 'chats', ...key.split('/'))
     const log = join(dir, `${m.id}.jsonl`)
     // logs only grow (a fork rewrites them whole, at another size), so an unchanged size is an unchanged log
@@ -225,7 +225,12 @@ async function ensureRepo(url: string) {
   if (cur !== url) await git('remote', cur ? 'set-url' : 'add', 'origin', url)
   // never convert line endings: a log must stay byte-identical for decide()
   writeIfChanged(join(home(), '.gitattributes'), '* -text\n')
-  if (!existsSync(join(home(), '.gitignore'))) writeFileSync(join(home(), '.gitignore'), 'workspaces/\n*.tmp\n.DS_Store\nThumbs.db\n')
+  const ignore = join(home(), '.gitignore')
+  if (!existsSync(ignore)) writeFileSync(ignore, 'workspaces/\nreviews/\n*.tmp\n.DS_Store\nThumbs.db\n')
+  else {
+    const had = readOr(ignore) ?? ''
+    if (!/^reviews\/$/m.test(had)) appendFileSync(ignore, `${had && !had.endsWith('\n') ? '\n' : ''}reviews/\n`) // PR checkouts (Review): this computer's only
+  }
 }
 
 async function commit(msg: string) {
@@ -307,11 +312,20 @@ export const syncLater = () => {
 
 /* ---------- setup ---------- */
 
-/** gh, also when installed after the app started: not on PATH, PATH is read again. */
-const gh = (...args: string[]) => {
+/**
+ * gh's output as it printed it, also when installed after the app started: not on PATH, PATH is read again. It fails
+ * with what gh said and its code, never execFile's error: that one quotes the command, a review's text and all.
+ */
+export const ghRaw = (...args: string[]) => {
   if (!which('gh')) freshPath()
-  return run('gh', args, { timeout: 60_000, windowsHide: true }).then((r) => r.stdout.trim())
+  return run('gh', args, { timeout: 60_000, maxBuffer: 64 << 20, windowsHide: true }).then( // a PR's diff can be big
+    (r) => r.stdout,
+    (e) => {
+      throw Object.assign(new Error(String(e?.stderr ?? '').trim() || t('The GitHub CLI failed.')), { code: e?.code, stderr: e?.stderr })
+    },
+  )
 }
+export const gh = (...args: string[]) => ghRaw(...args).then((s) => s.trim())
 /** Whether sync with GitHub can go: gh installed, then logged in. */
 export const ghStatus = () => gh('auth', 'status').then(() => 'ready' as const, (e) => (e?.code === 'ENOENT' ? 'missing' as const : 'login' as const))
 

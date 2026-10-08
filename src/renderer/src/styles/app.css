@@ -1028,3 +1028,155 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .org .kid:first-child::after { left:50% }
 .org .kid:last-child::after { right:50% }
 .org .kid:only-child::after { display:none }
+
+/* ---------- review: GitHub PRs asked of you, with a guide, the diff and a test chat ---------- */
+.sess.draft .nm { color:var(--faint) }
+.sess.pr .nm::first-letter, .rmain .stitle b::first-letter { text-transform:none } /* PR titles as written: feat:, chore: */
+.rmain .agent { flex:none }
+.sscroll .sgroup .sh em { margin-left:auto; font-style:normal; letter-spacing:0; text-transform:none; color:var(--faint); font-size:10.5px }
+.rgh { display:flex; flex-direction:column; align-items:flex-start; gap:6px; text-align:left; padding:16px 10px; line-height:1.5 }
+.rgh .btn { margin-top:6px }
+.rmain { display:flex; flex-direction:column; min-height:0; min-width:0 }
+.rmain > .tbar { padding:10px 12px }
+.rmain .stitle small code { font-size:11px; padding:0 5px; color:var(--muted) }
+.rmain .ci { display:inline-flex; align-items:center; gap:4px; color:var(--ok) } .rmain .ci.fail { color:var(--err) } .rmain .ci.run { color:var(--warn) }
+.rmain .ci .ico, .rmain .ib .ico { color:inherit; width:13px; height:13px }
+.rmain .ib .ico { stroke:var(--c) } .rmain .ib.go .ico { stroke:currentColor }
+.rnums { display:inline-flex; gap:6px; font-variant-numeric:tabular-nums; flex:none }
+.pl { color:var(--ok) } .mi { color:var(--err) } .wn { color:var(--warn) }
+.rtabs { display:flex; align-items:center; gap:4px; padding:0 12px 10px }
+.rtabs button { padding:5px 14px; border-radius:7px; color:var(--muted); font-size:13px }
+.rtabs button:hover { color:var(--text) }
+.rtabs button[aria-selected="true"] { background:var(--pane); color:var(--text); box-shadow:0 0 0 1px var(--line), var(--lift) }
+.rtabs button small { color:var(--faint); margin-left:5px }
+.prog { margin-left:auto; display:flex; align-items:center; gap:10px; font-size:11.5px; color:var(--faint); white-space:nowrap }
+.prog i { width:90px; height:4px; border-radius:2px; background:var(--line2); overflow:hidden; display:block }
+.prog i::after { content:""; display:block; height:100%; width:var(--v); background:var(--ok) }
+.rerr { margin:0 12px 10px; max-height:160px }
+.rbody { flex:1; min-height:0; overflow:auto; border-top:1px solid var(--line); padding:0 28px 40px }
+.rbody:has(> .rdiff, > .rtest) { display:flex; padding:0; overflow:hidden }
+.rempty { min-height:260px; height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:10px; color:var(--muted) }
+.rempty b { color:var(--text); font-size:15px }
+.rempty p { margin:0; max-width:440px; font-size:12.5px; line-height:1.6 }
+.rempty .spin { width:22px; height:22px; border-radius:50%; border:2px solid var(--claude); border-right-color:transparent; animation:spin .9s linear infinite }
+.rrow { display:flex; gap:8px; align-items:center; margin-top:10px }
+.rbody h6 { margin:18px 0 6px; font-size:10.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); font-weight:600 }
+.rbody h6 small { letter-spacing:0; text-transform:none; margin-left:6px }
+/* overview */
+.rovw { display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:32px; padding:24px 0 8px; align-items:start }
+.rmd { font-size:13.5px; line-height:1.65; min-width:0; overflow-wrap:anywhere }
+.rmd h1, .rmd h2, .rmd h3 { font-size:15px; margin:18px 0 6px } .rmd > :first-child { margin-top:0 }
+.rmd p { margin:0 0 10px } .rmd ul, .rmd ol { margin:0 0 10px; padding-left:22px }
+.rmd pre code { background:none; padding:0 }
+.rmd img { max-width:100% } .rmd a { color:var(--tunnel) } .rmd pre { background:var(--pane); border:1px solid var(--line); border-radius:7px; padding:8px 10px; overflow:auto }
+.rside { display:flex; flex-direction:column; gap:12px }
+.rcard { border:1px solid var(--line); border-radius:10px; background:var(--pane); padding:12px 14px }
+.rcard h6 { margin:0 0 8px }
+.rcard .ln { display:flex; align-items:center; gap:8px; font-size:12.5px; padding:3px 0 }
+.rcard .ln .ico { width:13px; height:13px; stroke-width:2.4 } .rcard .ln.pass .ico { color:var(--ok) } .rcard .ln.fail .ico { color:var(--err) }
+.rcard code { display:block; font-size:11.5px; padding:6px 8px; margin-bottom:6px; overflow-wrap:anywhere }
+.rcard p { margin:0 0 8px; font-size:12.5px; color:var(--muted) }
+.racts { display:flex; gap:6px; flex-wrap:wrap }
+.rcard p.rwarn { color:var(--warn) }
+.rmain .ib.behind { color:var(--warn) } .rmain .ib.behind .ico { stroke:var(--warn) }
+.rfg h4 { font-size:14px; margin:26px 0 10px; font-weight:600 } .rfg h4 small { color:var(--faint); font-weight:400; margin-left:6px }
+.fgrid { display:grid; grid-template-columns:1fr 1fr; column-gap:48px }
+.frw { display:flex; align-items:center; gap:8px; padding:4px 8px; margin:0 -8px; border-radius:6px; font-size:13px; min-width:0; text-align:left; width:calc(100% + 16px) }
+.frw:hover { background:var(--pane) }
+.frw b { font-weight:500; white-space:nowrap } .frw.rv b { color:var(--muted) }
+.frw .dir { color:var(--faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; font-size:12.5px; flex:1 }
+.frw .rnums { font-size:12px }
+.frw .ok { width:14px; flex:none; color:var(--ok) } .frw .ok .ico { color:var(--ok); stroke-width:2.4; width:13px; height:13px }
+/* guide */
+.rov, .rstep { display:grid; grid-template-columns:minmax(300px, .85fr) minmax(0, 1.4fr); gap:32px; align-items:start }
+.rov { padding:24px 0 30px }
+.rov h2 { font-size:19px; margin:0 0 10px }
+.rov p, .rtext p { font-size:13.5px; line-height:1.65; margin:0 0 12px }
+.rtoc { margin:0; padding:0 0 0 20px; display:flex; flex-direction:column; gap:6px; font-size:13.5px }
+.rtoc li { padding-left:4px }
+.rtoc button:hover { text-decoration:underline; text-underline-offset:2px }
+.rtoc li.done button { color:var(--muted) }
+.rtoc .ico { display:inline; color:var(--ok); vertical-align:-2px; margin-left:6px; stroke-width:2.4 }
+.rflow { border:1px solid var(--line); border-radius:10px; background:var(--pane); padding:12px 16px 16px; min-width:0 }
+.rflow header { display:flex; align-items:center; gap:8px }
+.rflow header b { font-size:13.5px; font-weight:600 }
+.rflow > small { display:block; color:var(--faint); font-size:12px; margin-top:2px }
+.frow { display:flex; align-items:center; flex-wrap:wrap; gap:8px 0; margin-top:12px }
+.frow > .fl { width:64px; flex:none; font-size:10.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint) }
+.fchip { display:inline-flex; align-items:center; gap:7px; font:12px/1 var(--mono); padding:7px 10px; border:1px solid var(--line); border-radius:7px; background:var(--sunk); white-space:nowrap }
+.fchip i { font-style:normal; font-weight:700 }
+.fchip button { font-size:10.5px; color:var(--faint); border:1px solid var(--line); border-radius:4px; padding:1px 4px; background:var(--pane) }
+.fchip button:hover { color:var(--text); border-color:var(--line2) }
+.fchip.add { border-color:color-mix(in srgb, var(--ok) 45%, var(--line)); box-shadow:inset 3px 0 var(--ok); background:color-mix(in srgb, var(--ok) 6%, var(--pane)) } .fchip.add i { color:var(--ok) }
+.fchip.chg { border-color:color-mix(in srgb, var(--warn) 45%, var(--line)); box-shadow:inset 3px 0 var(--warn); background:color-mix(in srgb, var(--warn) 6%, var(--pane)) } .fchip.chg i { color:var(--warn) }
+.fa { width:26px; height:10px; flex:none; stroke:var(--faint); fill:none; stroke-width:1.4; stroke-linecap:round; stroke-linejoin:round }
+.rstep { padding:30px 0; border-top:1px solid var(--line); scroll-margin-top:8px }
+.rtext { position:sticky; top:16px; min-width:0 }
+.rtext h3 { font-size:19px; margin:0 0 6px; font-weight:650 }
+.rstep.done .rtext h3 { color:var(--muted) }
+.rsn { display:flex; align-items:center; gap:14px; color:var(--faint); margin-bottom:14px; font-variant-numeric:tabular-nums }
+.rsn label, .dhead label, .rdtop label { display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--muted); font-size:12.5px }
+.rbody input[type=checkbox] { accent-color:var(--ok); margin:0; flex:none; cursor:pointer }
+.rck { display:flex; flex-direction:column; gap:2px }
+.rck label { display:flex; align-items:flex-start; gap:9px; padding:5px 8px; margin:0 -8px; border-radius:6px; cursor:pointer; font-size:13px; line-height:1.5 }
+.rck label:hover { background:var(--pane) }
+.rck input { margin-top:4px !important }
+.rck label:has(input:checked) > span { color:var(--muted) }
+.fref { font:11.5px var(--mono); color:var(--tunnel); margin-left:6px; overflow-wrap:anywhere; text-align:left }
+.fref:hover { text-decoration:underline }
+.rfiles { display:flex; flex-direction:column; gap:1px }
+.rnote { width:100%; margin-top:16px; min-height:64px; resize:vertical; border:1px solid var(--line); border-radius:8px; background:var(--pane); padding:9px 11px; font-size:13px; line-height:1.5; outline:none; field-sizing:content; max-height:240px }
+.rnote:focus { border-color:var(--line2) }
+.rnote::placeholder { color:var(--faint) }
+/* a file's diff */
+.dcard { border:1px solid var(--line); border-radius:10px; background:var(--pane); margin-bottom:14px; min-width:0 }
+.dhead { display:flex; align-items:center; gap:8px; padding:6px 12px 6px 6px; font-size:12.5px; min-width:0; border-radius:10px }
+.dcard.open .dhead { border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--pane); z-index:1; border-radius:10px 10px 0 0 }
+.dhead b { font-weight:600; white-space:nowrap }
+.dhead .dir { color:var(--faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.dhead .st { color:var(--faint); font-size:11.5px }
+.dhead label { margin-left:6px }
+.dnote { margin:0; padding:10px 14px; color:var(--faint); font-size:12.5px }
+.dscroll { overflow-x:auto; border-radius:0 0 10px 10px }
+table.dt { width:max-content; min-width:100%; border-collapse:collapse; font:11.5px/1.75 var(--mono); color:var(--term) }
+table.dt td { padding:0; vertical-align:top }
+table.dt td.no { width:44px; min-width:44px; text-align:right; color:var(--faint); padding-right:10px; user-select:none; font-variant-numeric:tabular-nums }
+table.dt td.sg { width:18px; min-width:18px; color:var(--faint); user-select:none }
+table.dt td.cd { white-space:pre; padding-right:16px }
+table.dt tr.add { background:color-mix(in srgb, var(--ok) 9%, transparent) } table.dt tr.add td.sg { color:var(--ok) }
+table.dt tr.del { background:color-mix(in srgb, var(--err) 8%, transparent) } table.dt tr.del td.sg { color:var(--err) }
+table.dt tr.at { background:color-mix(in srgb, var(--warn) 20%, transparent); box-shadow:inset 3px 0 var(--warn) }
+table.dt tr.fold td { color:var(--faint); font:11.5px/1 var(--sans); background:var(--sunk); padding:7px 14px; border-block:1px solid var(--line) }
+table.dt tr.fold td code { margin-left:10px; background:none; color:var(--muted) }
+table.dt tr.fold:first-child td { border-top:0 }
+/* diff tab */
+.rdiff { display:grid; grid-template-columns:280px minmax(0,1fr); min-height:0; flex:1 }
+.rdiff nav { overflow:auto; border-right:1px solid var(--line); padding:10px 10px 20px; background:var(--sunk) }
+.rdtop { display:flex; align-items:center; gap:8px; padding:2px 4px 8px; font-size:12px; color:var(--muted) }
+.rdtop label { margin-left:auto }
+.dl { display:flex; align-items:center; gap:7px; padding:3px 6px; border-radius:6px; font-size:12.5px; min-width:0 }
+.dl:hover { background:var(--pane) }
+.dl[aria-selected="true"] { background:color-mix(in srgb, var(--tunnel) 16%, var(--pane)) }
+.dl button { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left }
+.dl button b { font-weight:500 } .dl button .dir { color:var(--faint); font-size:11.5px }
+.dl.rv button b { color:var(--faint) }
+.dl .rnums { font-size:11px }
+.rdcards { overflow:auto; padding:14px 20px 40px; min-width:0 }
+/* test tab */
+.rtest { display:grid; grid-template-columns:minmax(300px, .8fr) minmax(0, 1.25fr); gap:24px; padding:20px 28px; flex:1; min-height:0 }
+.rplan { overflow:auto; min-height:0; padding-right:6px }
+.rplan h2 { font-size:19px; margin:0 0 8px }
+.rplan > p { font-size:13px; color:var(--muted); margin:0 0 10px; line-height:1.6 }
+.rcmd { margin:0; font:12px/1.7 var(--mono); background:var(--pane); border:1px solid var(--line); border-radius:8px; padding:8px 12px; color:var(--term); white-space:pre-wrap }
+.rt { display:flex; align-items:flex-start; gap:9px; padding:6px 8px; margin:0 -8px; border-radius:6px; font-size:13px; line-height:1.5; cursor:pointer }
+.rt:hover { background:var(--pane) } .rt input { margin-top:4px !important }
+.rt:has(input:checked) span { color:var(--muted); text-decoration:line-through; text-decoration-color:var(--faint) }
+.rtest .pane { min-height:0 }
+.rtest > .rempty { border:1px dashed var(--line2); border-radius:9px; min-height:0 }
+/* submit */
+.rsub { width:480px; padding:16px; display:flex; flex-direction:column; gap:12px }
+.rsub > b { font-size:14px } .rsub > small { color:var(--faint); font-size:12px; margin-top:-8px }
+.rsub textarea { height:300px; resize:vertical; border:1px solid var(--line); border-radius:8px; background:var(--sunk); padding:10px 12px; font:12px/1.6 var(--mono); color:var(--text); outline:none }
+.rsub textarea:focus { border-color:var(--line2) }
+.rsub .sum { font-size:12px; color:var(--muted) }
+.rsub .racts { justify-content:flex-end; gap:8px; flex-wrap:nowrap }

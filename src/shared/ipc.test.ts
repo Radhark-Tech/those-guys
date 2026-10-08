@@ -14,6 +14,10 @@ describe('ipc argument check', () => {
     expect(badArgs(ARGS['projects:list'], ['extra'])).toMatch(/at most 0/)
     expect(badArgs(ARGS['meetings:start'], ['Sync', 'pt-BR'])).toBeNull()
     expect(badArgs(ARGS['meetings:start'], ['Sync', 'fr-FR'])).toMatch(/argument 2/)
+    expect(badArgs(ARGS['prs:review'], ['acme/portal', 3, 'request-changes', 'fix it', 'abc'])).toBeNull()
+    expect(badArgs(ARGS['prs:review'], ['acme/portal', '3', 'approve', '', 'abc'])).toMatch(/argument 2/)
+    expect(badArgs(ARGS['prs:review'], ['acme/portal', 3, 'merge', '', 'abc'])).toMatch(/argument 3/)
+    expect(badArgs(ARGS['prs:review'], ['acme/portal', 3, 'approve', ''])).toMatch(/argument 5/)
   })
 })
 
@@ -27,5 +31,7 @@ describe('nested payloads', () => {
     expect(PrefsPatchSchema.safeParse({ theme: 'dark' }).success).toBe(true)
     expect(PrefsPatchSchema.safeParse({ theme: 'neon' }).success).toBe(false)
     expect(PrefsPatchSchema.safeParse({ extra: 1 }).success).toBe(false)
+    expect(PrefsPatchSchema.safeParse({ reviewCheckout: 'branch' }).success).toBe(true)
+    expect(PrefsPatchSchema.safeParse({ reviewCheckout: 'copy' }).success).toBe(false)
   })
 })

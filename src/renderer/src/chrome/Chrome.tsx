@@ -190,6 +190,7 @@ export function Rail() {
         {rec && <span className={rec === 'recording' ? 'led rec' : 'led busy rec'} style={{ ['--sc' as any]: 'var(--rec)' }} />}
         <small>{rec === 'recording' ? t('Recording') : t('Meetings')}</small>
       </button>
+      {nv('review', t('Review'), '--ok', '⌘7')}
       <button className="nv theme" style={tint('--dev')} title={kbd(t('Theme · ⌥⌘T flips light/dark'))} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right + 6, r.top, themeMenu(icons)) }}>
         <RailIcon name="theme" set={icons} />
         <small>{t('Theme')}</small>

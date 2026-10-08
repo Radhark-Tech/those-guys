@@ -1,0 +1,400 @@
+// Review: the open GitHub PRs the user is asked to review or is assigned, all through the gh CLI. Each one can be checked
+// out (a worktree of its project, or the project's own branch), read with a guide an agent writes from that checkout,
+// tested by an agent there, and reviewed back on GitHub.
+// ~/those-guys/reviews/<owner>/<repo>/: pr-N.json (the guide, ticks and notes), pr-N.diff (for the agent), pr-N/ (the worktree).
+import { shell } from 'electron'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import type { ModelChoice, Pr, PrDetail, Project, ReviewEvent, ReviewGuide, ReviewState } from '../shared/types'
+import { ReviewGuideSchema } from '../shared/ipc'
+import { getAccount } from './accounts'
+import { resolveModel } from './agents/models'
+import { runClaude, type RunOptions } from './agents/claude'
+import { runCodex } from './agents/codex'
+import { allChats, createChat, isBusy, send, sendSafe } from './chats'
+import { gitStatus, remoteKey } from './git'
+import { getPrefs } from './look'
+import { execIn, freshPath, pathFor, samePath, which, wslOf } from './platform'
+import { replaceFile } from './store'
+import { gh, ghRaw } from './sync'
+import { home } from './workflows'
+import { unc } from './wsl'
+import { t } from '../shared/i18n'
+
+export const reviewsDir = () => join(home(), 'reviews')
+/** Where a PR's review lives; + '.json', + '.diff', or the worktree itself. repo and n come from the renderer: only their real shape. */
+export function base(repo: string, n: number): string {
+  const parts = repo.split('/')
+  if (parts.length !== 2 || parts.some((x) => !/^[\w.-]+$/.test(x) || /^\.+$/.test(x)) || !Number.isInteger(n) || n <= 0) throw new Error(t('Not a pull request: {repo}#{n}', { repo, n }))
+  return join(reviewsDir(), ...parts, `pr-${n}`)
+}
+const key = (repo: string, n: number) => `${repo}#${n}`
+const homes = new Map<string, string>() // a WSL distro's Linux home
+/**
+ * Where a PR's worktree goes: beside its review. A project inside WSL gets it in that Linux's ~/those-guys/reviews
+ * instead: its git writes Linux paths into the worktree, which nothing on the Windows side could follow.
+ */
+async function treeDir(p: Project | undefined, repo: string, n: number): Promise<string> {
+  const dir = base(repo, n)
+  const w = p && wslOf(p.path)
+  if (!w) return dir
+  if (!homes.has(w.distro)) homes.set(w.distro, (await execIn('sh', ['-c', 'printf %s "$HOME"'], { cwd: p.path })).stdout)
+  return unc(w.distro, `${homes.get(w.distro)}/those-guys/reviews/${repo}/pr-${n}`)
+}
+
+// Set by index.ts: the projects, with their remotes.
+let projects: () => Project[] = () => []
+export const setProjects = (f: typeof projects) => (projects = f)
+/** owner/repo of a remote key; an SSH alias host (github-work) still matches. ponytail: GitHub Enterprise hosts match by owner/repo too */
+const ownerRepo = (k?: string | null) => k?.split('/').slice(1).join('/')
+/** The open project whose remote is this GitHub repo: its origin, else any remote (a fork's upstream). */
+export async function projectFor(repo: string): Promise<Project | undefined> {
+  const want = ownerRepo(remoteKey(`https://github.com/${repo}`))
+  if (!want) return undefined
+  const open = projects().filter((p) => !p.closed)
+  const fast = open.find((p) => ownerRepo(p.remote) === want)
+  if (fast) return fast
+  const has = await Promise.all(open.map(async (p) => (await remotesOf(p)).some((r) => ownerRepo(remoteKey(r.url)) === want)))
+  return open.find((_, i) => has[i])
+}
+
+/* ---------- what's saved per PR ---------- */
+
+export function getState(repo: string, n: number): ReviewState {
+  try {
+    return { done: {}, notes: {}, ...JSON.parse(readFileSync(base(repo, n) + '.json', 'utf8')) }
+  } catch {
+    return { done: {}, notes: {} }
+  }
+}
+function putState(repo: string, n: number, s: ReviewState): ReviewState {
+  const f = base(repo, n) + '.json'
+  mkdirSync(dirname(f), { recursive: true })
+  writeFileSync(f + '.tmp', JSON.stringify(s, null, 2))
+  replaceFile(f + '.tmp', f)
+  return s
+}
+/** Ticks and notes, merged into what's saved. */
+export function mark(repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string> }): ReviewState {
+  const s = getState(repo, n)
+  return putState(repo, n, { ...s, done: { ...s.done, ...patch.done }, notes: { ...s.notes, ...patch.notes } })
+}
+
+/* ---------- the list ---------- */
+
+type Found = { number: number; title: string; repository: { nameWithOwner: string }; author: { login: string }; updatedAt: string; url: string; isDraft: boolean }
+/** The two searches as one list: a PR in both is asked of you and assigned to you. Newest first. */
+export function mergePrs(asked: Found[], assigned: Found[]): Pr[] {
+  const out = new Map<string, Pr>()
+  for (const [list, role] of [[asked, 'reviewer'], [assigned, 'assignee']] as const)
+    for (const f of list) {
+      const k = key(f.repository.nameWithOwner, f.number)
+      const p = out.get(k) ?? { repo: f.repository.nameWithOwner, number: f.number, title: f.title, author: f.author.login, url: f.url, updatedAt: Date.parse(f.updatedAt), draft: f.isDraft, reviewer: false, assignee: false }
+      out.set(k, { ...p, [role]: true })
+    }
+  return [...out.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+const writing = new Set<string>() // PRs whose guide an agent is writing
+const changed = () => send('prs:changed', null)
+
+export async function listPrs(): Promise<Pr[]> {
+  const search = async (who: string) => JSON.parse(await gh('search', 'prs', who, '--state=open', '--limit=100', '--json=number,title,repository,author,updatedAt,url,isDraft')) as Found[]
+  const [asked, assigned] = await Promise.all([search('--review-requested=@me'), search('--assignee=@me')])
+  const prs = mergePrs(asked, assigned)
+  const ids = new Map(await Promise.all([...new Set(prs.map((p) => p.repo))].map(async (r) => [r, (await projectFor(r))?.id] as const)))
+  return prs.map((p) => {
+    const s = getState(p.repo, p.number)
+    const projectId = ids.get(p.repo)
+    return {
+      ...p,
+      ...(projectId ? { projectId } : {}),
+      ...(s.guide ? { guide: { steps: s.guide.steps.length, done: s.guide.steps.filter((_, i) => s.done[`s${i}`]).length } } : {}),
+      ...(writing.has(key(p.repo, p.number)) ? { writing: true } : {}),
+    }
+  })
+}
+
+/* ---------- one PR ---------- */
+
+type Check = { name?: string; context?: string; conclusion?: string; state?: string; status?: string }
+/** A check run or a commit status as passed, failed or still going. */
+export const checkOf = (c: Check): PrDetail['checks'][number] => {
+  const s = String(c.conclusion || c.state || c.status || '').toUpperCase()
+  return { name: c.name ?? c.context ?? '?', state: /SUCCESS|NEUTRAL|SKIPPED/.test(s) ? 'pass' : /FAIL|ERROR|CANCELLED|TIMED_OUT|ACTION_REQUIRED/.test(s) ? 'fail' : 'pending' }
+}
+
+export async function getPr(repo: string, n: number): Promise<PrDetail> {
+  const p = await projectFor(repo)
+  const dir = await treeDir(p, repo, n)
+  const d = JSON.parse(await gh('pr', 'view', String(n), '--repo', repo, '--json', 'number,title,body,author,url,isDraft,baseRefName,headRefName,headRefOid,additions,deletions,files,statusCheckRollup'))
+  // branch mode: checked out while the project is on the PR's branch. ponytail: gh names a fork's branch differently
+  const onBranch = p && getPrefs().reviewCheckout === 'branch' && (await gitStatus(p.path))?.branch === d.headRefName
+  const checkout = existsSync(join(dir, '.git')) ? dir : onBranch ? p.path : undefined
+  const checkoutSha = checkout && (await gitIn(checkout, 'rev-parse', 'HEAD').catch(() => null))?.stdout.trim() // may be behind headSha
+  return {
+    repo, number: n, title: d.title, author: d.author?.login ?? '', url: d.url, draft: !!d.isDraft, body: d.body ?? '',
+    base: d.baseRefName, head: d.headRefName, headSha: d.headRefOid, additions: d.additions, deletions: d.deletions,
+    files: (d.files ?? []).map((f: { path: string; additions: number; deletions: number }) => ({ path: f.path, additions: f.additions, deletions: f.deletions })),
+    checks: (d.statusCheckRollup ?? []).map(checkOf),
+    ...(p ? { projectId: p.id } : {}),
+    ...(checkout ? { checkout } : {}),
+    ...(checkoutSha ? { checkoutSha } : {}),
+  }
+}
+
+/** The PR's unified diff; a copy goes beside its review, where the guide's agent reads it. */
+export async function getDiff(repo: string, n: number): Promise<string> {
+  const f = base(repo, n) + '.diff'
+  const diff = await ghRaw('pr', 'diff', String(n), '--repo', repo) // untrimmed: a last line may be only spaces
+  mkdirSync(dirname(f), { recursive: true })
+  writeFileSync(f, diff)
+  return diff
+}
+
+/**
+ * The PR's details and diff from one moment: its head is read again after the diff, and it all starts over when a
+ * push landed in between, so the diff shown (and reviewed) is the commit it's labelled with.
+ */
+export async function snapshot(repo: string, n: number): Promise<PrDetail & { diff: string }> {
+  for (let i = 0; i < 3; i++) {
+    const d = await getPr(repo, n)
+    const diff = await getDiff(repo, n)
+    if (JSON.parse(await gh('pr', 'view', String(n), '--repo', repo, '--json', 'headRefOid')).headRefOid === d.headSha) return { ...d, diff }
+  }
+  throw new Error(t('The PR keeps changing. Try again in a minute.'))
+}
+
+/** gh in a project folder (a WSL project uses its own), also when installed after the app started. */
+const ghIn = (cwd: string, ...args: string[]) => {
+  if (!which('gh')) freshPath()
+  return execIn('gh', args, { cwd, timeout: 120_000 })
+}
+const gitIn = (cwd: string, ...args: string[]) => execIn('git', args, { cwd, timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+
+let queue: Promise<unknown> = Promise.resolve()
+/** One checkout or cleanup at a time: two at once race over the repo's refs and worktree list. */
+const serial = <T,>(f: () => Promise<T>): Promise<T> => {
+  const r = queue.then(f)
+  queue = r.catch(() => {})
+  return r
+}
+const reading = new Set<string>() // checkouts a guide's agent is reading right now
+/**
+ * An agent working in this folder: a guide's, a PR's test chat, or (for the project folder, in branch mode) any of
+ * the project's chats. Nothing may move or remove the files under it.
+ */
+const busyIn = (dir: string, p?: Project) =>
+  reading.has(dir) || allChats().some((m) => isBusy(m.id) && (m.cwd ? samePath(m.cwd, dir) : !!p && m.projectId === p.id && samePath(p.path, dir)))
+const BUSY = () => t('An agent is still working in this checkout. Let it finish or stop it first.')
+
+/** The PR's own ref in its project: FETCH_HEAD is shared with every other fetch there. */
+const prRef = (n: number) => `refs/those-guys/pr/${n}`
+/** The project's remotes, URLs as configured, before insteadOf. */
+const remotesOf = async (p: Project) =>
+  [...(await gitIn(p.path, 'config', '--get-regexp', '^remote\\..*\\.url$').catch(() => ({ stdout: '' }))).stdout.matchAll(/^remote\.(.+)\.url (.+)$/gm)].map(([, name, url]) => ({ name, url }))
+/** The project's remote for this GitHub repo, whatever it's named (origin, upstream...). */
+async function remoteOf(p: Project, repo: string): Promise<string> {
+  const want = ownerRepo(remoteKey(`https://github.com/${repo}`))
+  const r = (await remotesOf(p)).find((x) => ownerRepo(remoteKey(x.url)) === want)
+  if (r) return r.name
+  throw new Error(t('{name} has no git remote for {repo}.', { name: p.name, repo }))
+}
+
+/**
+ * Check the PR out at its latest commit; the folder and the commit. By default a detached worktree of its project in
+ * ~/those-guys/reviews, so the user's own folder and branch stay as they are; in branch mode, gh pr checkout in the project.
+ */
+const checkoutAt = (repo: string, n: number): Promise<{ dir: string; sha: string }> => serial(async () => {
+  const p = await projectFor(repo)
+  if (!p) throw new Error(t('Open {repo} as a project first.', { repo }))
+  if (getPrefs().reviewCheckout === 'branch') {
+    if (busyIn(p.path, p)) throw new Error(t('An agent is working in {name}. Let it finish, or check PRs out in a separate folder (Profile → App).', { name: p.name }))
+    if ((await gitStatus(p.path))?.dirty) throw new Error(t('{name} has uncommitted changes. Commit or stash them first, or check PRs out in a separate folder (Profile → App).', { name: p.name }))
+    await ghIn(p.path, 'pr', 'checkout', String(n), '--repo', repo)
+    const sha = (await gitIn(p.path, 'rev-parse', 'HEAD')).stdout.trim()
+    // gh leaves a local branch with commits of its own as it is, and so do we: they're the user's
+    if (sha !== JSON.parse(await gh('pr', 'view', String(n), '--repo', repo, '--json', 'headRefOid')).headRefOid)
+      throw new Error(t("{branch} in {name} isn't at the PR's latest commit. Push or reset it, or check PRs out in a separate folder (Profile → App).", { branch: (await gitIn(p.path, 'rev-parse', '--abbrev-ref', 'HEAD')).stdout.trim(), name: p.name }))
+    return { dir: p.path, sha }
+  }
+  const dir = await treeDir(p, repo, n)
+  if (busyIn(dir)) throw new Error(BUSY())
+  await gitIn(p.path, 'fetch', '--quiet', await remoteOf(p, repo), `+refs/pull/${n}/head:${prRef(n)}`) // + : a force-pushed PR too
+  const sha = (await gitIn(p.path, 'rev-parse', prRef(n))).stdout.trim()
+  if (existsSync(join(dir, '.git'))) await gitIn(dir, 'checkout', '--quiet', '--detach', sha) // new commits since; git refuses over local changes
+  else {
+    await gitIn(p.path, 'worktree', 'prune') // one removed by hand
+    await gitIn(p.path, 'worktree', 'add', '--quiet', '--detach', pathFor(p.path, dir), sha) // git makes the folders
+  }
+  return { dir, sha }
+})
+export const checkout = (repo: string, n: number) => checkoutAt(repo, n).then((c) => c.dir)
+
+/**
+ * Remove the PR's worktree, what was built in it (ignored files) and its ref; its guide, ticks and notes stay.
+ * Never with work in it: git keeps a worktree with changes or new files, and a running test keeps its own.
+ */
+export const cleanup = (repo: string, n: number) => serial(async () => {
+  const p = await projectFor(repo)
+  if (!p) throw new Error(t('Open {repo} as a project first.', { repo }))
+  const dir = await treeDir(p, repo, n)
+  if (busyIn(dir)) throw new Error(BUSY())
+  if (existsSync(dir)) await gitIn(p.path, 'worktree', 'remove', pathFor(p.path, dir)).catch(() => {
+    throw new Error(t('The checkout has changes or new files, so it stays. Commit, move or delete them first: {dir}', { dir }))
+  })
+  await gitIn(p.path, 'update-ref', '-d', prRef(n)).catch(() => {})
+})
+
+export async function reveal(repo: string, n: number) {
+  const p = await projectFor(repo)
+  const dir = await treeDir(p, repo, n)
+  void shell.openPath(existsSync(dir) ? dir : (p?.path ?? (existsSync(dirname(base(repo, n))) ? dirname(base(repo, n)) : reviewsDir())))
+}
+
+/* ---------- the guide: one read-only turn on the picked agent ---------- */
+
+export function guidePrompt(d: PrDetail, diffFile: string, cwd: string) {
+  const files = d.files.slice(0, 200).map((f) => `- ${f.path} (+${f.additions} -${f.deletions})`)
+  if (d.files.length > 200) files.push(`- and ${d.files.length - 200} more`)
+  return [
+    `You're writing a review guide for a GitHub pull request in the app "those guys". A reviewer reads it before the diff: what changed, in what order to read it, what to confirm by looking, and how to test it.`,
+    '',
+    `The PR: ${d.repo} #${d.number} "${d.title}" by ${d.author}, ${d.head} into ${d.base}, +${d.additions} -${d.deletions} in ${d.files.length} files.`,
+    'Its description:',
+    d.body.trim() || '(none)',
+    '',
+    'Files changed:',
+    ...files,
+    '',
+    `The full diff is in ${pathFor(cwd, diffFile)}: read it with Read, in parts if it's long. You're in the PR's checkout (${pathFor(cwd, cwd)}): read any file there for context with Read, Glob and Grep. Change nothing. Shell commands and tools outside the user's allowlist are declined here and nobody is asked, so read files directly instead. A declined call is not a reason to stop.`,
+    '',
+    'Write:',
+    '- "overview": 2 to 4 sentences: what the PR does and why, as the diff shows it, not as the description promises.',
+    '- "steps": 3 to 8 steps in the order a reviewer should read, from where the change starts to its leaves. Each has "title" (up to 8 words), "text" (two short paragraphs as two strings: what changed, then why it matters or what could go wrong; `code` in backticks), "files" (changed paths it covers, exactly as listed above; every changed file belongs to a step) and "checks": 1 to 3 specific claims the reviewer should confirm by looking, each with its "file" and the new-side "line" in the diff where to look. A claim is a fact to verify ("the lock is released on the error path"), not advice. Put what looks wrong or risky in the checks.',
+    '- "flow": the main call chain before and after the change, for a diagram. "title" says what the chain does in a few words; "before" is the chain\'s names (function, class, handler, command) in call order; "after" is the chain with the PR in it: each item has "name", "mark" ("added" or "changed", left out when untouched) and "step" (the number of the step that covers it). Linear, up to 8 items each. Leave "flow" out when the PR has no call chain worth drawing (docs, config, renames).',
+    '- "tests": "run" (the commands that start it, from the repo\'s own scripts, if it runs), "manual" (3 to 8 one-sentence steps a person follows to check the PR by hand: what to do and what to expect) and "agent" (one paragraph for a coding agent working alone in this checkout: how to build and run it, what to exercise, what to report).',
+    '',
+    'Reply with one JSON code block and nothing else:',
+    '```json',
+    '{"overview": "...", "steps": [{"title": "...", "text": ["...", "..."], "files": ["src/a.ts"], "checks": [{"claim": "...", "file": "src/a.ts", "line": 42}]}], "flow": {"title": "...", "before": ["main()", "load()"], "after": [{"name": "main()"}, {"name": "parseArgs()", "mark": "added", "step": 1}, {"name": "load()", "mark": "changed", "step": 2}]}, "tests": {"run": ["npm install", "npm run dev"], "manual": ["..."], "agent": "..."}}',
+    '```',
+  ].join('\n')
+}
+
+const why = (err: unknown) => (err instanceof Error ? err.message.split('\n')[0] : String(err))
+/** The last JSON block in the agent's reply, checked; the error carries the reply when it isn't a guide. */
+export function parseGuide(reply: string, headSha: string): ReviewGuide {
+  const blocks = [...reply.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)]
+  const raw = blocks.at(-1)?.[1] ?? reply.slice(reply.indexOf('{'), reply.lastIndexOf('}') + 1)
+  try {
+    return { headSha, ...ReviewGuideSchema.parse(JSON.parse(raw)) }
+  } catch (err) {
+    throw new Error(`${t("The agent's reply wasn't a review guide ({error}):", { error: why(err) })}\n\n${reply.trim().slice(0, 1500)}`)
+  }
+}
+
+/**
+ * Check the PR out, then one read-only turn on the picked agent there; it may read anything but change nothing, and
+ * whatever it asks for is declined. A rewrite starts the step, spot-check and test ticks over; file ticks and notes stay.
+ * ponytail: the reply is parsed from a fenced JSON block, like the workflow builder.
+ */
+export async function buildGuide(repo: string, n: number, model: ModelChoice): Promise<ReviewGuide> {
+  const account = getAccount(model.accountId)
+  if (!account) throw new Error(t('That agent account is gone. Pick another.'))
+  const k = key(repo, n)
+  if (writing.has(k)) throw new Error(t('An agent is already writing this guide.'))
+  writing.add(k)
+  changed()
+  try {
+    // the checkout, the diff and the guide all at one commit: a push in between checks out again
+    let at = await checkoutAt(repo, n)
+    let d = await snapshot(repo, n)
+    for (let i = 0; d.headSha !== at.sha; i++) {
+      if (i === 2) throw new Error(t('The PR keeps changing. Try again in a minute.'))
+      at = await checkoutAt(repo, n)
+      d = await snapshot(repo, n)
+    }
+    const cwd = at.dir
+    const diffFile = base(repo, n) + '.diff'
+    const signal = AbortSignal.timeout(15 * 60_000)
+    let reply = ''
+    let failed = ''
+    const o: RunOptions = {
+      account,
+      model: resolveModel(account, model.model).model,
+      effort: model.effort,
+      mode: 'review',
+      cwd,
+      dirs: [dirname(diffFile)], // the diff, beside the checkout
+      prompt: guidePrompt(d, diffFile, cwd),
+      signal,
+      emit: (e) => {
+        if (e.t === 'text') reply += e.text + '\n'
+        if (e.t === 'error') failed = e.text
+      },
+      onSession: () => {},
+      onRateLimit: () => {},
+      askPermission: async () => 'deny',
+      askQuestions: async () => null,
+      askPlan: async () => ({ feedback: 'No plan needed. Reply with the JSON block only.' }),
+    }
+    reading.add(cwd)
+    await (account.provider === 'claude' ? runClaude(o) : runCodex(o)).finally(() => reading.delete(cwd))
+    if (!reply.trim()) throw new Error(failed || (signal.aborted ? t('The agent took too long.') : t('The agent sent no reply.')))
+    const guide = parseGuide(reply, d.headSha)
+    const s = getState(repo, n)
+    putState(repo, n, { ...s, guide, done: Object.fromEntries(Object.entries(s.done).filter(([x]) => x.startsWith('f:'))) })
+    return guide
+  } finally {
+    writing.delete(k)
+    changed()
+  }
+}
+
+/* ---------- testing it: a chat in the checkout ---------- */
+
+function testPrompt(d: PrDetail, g?: ReviewGuide) {
+  return [
+    `Test PR #${d.number} "${d.title}" (${d.repo}) in this folder, its checkout (${d.head} into ${d.base}).`,
+    '',
+    ...(g
+      ? [g.tests.agent, ...(g.tests.run?.length ? ['', 'To run it:', ...g.tests.run.map((c) => `  ${c}`)] : []), '', 'Steps a person would check by hand:', ...g.tests.manual.map((m, i) => `${i + 1}. ${m}`)]
+      : ['Work out how to build and run it from the repo (README, package.json, Makefile...), then exercise what the PR changes. Its description:', d.body.trim() || '(none)']),
+    '',
+    "Build and run it here, use it the way a user would, and report what passed, what failed with how to reproduce, and what the PR promises that you couldn't check. Don't change the PR's code.",
+  ].join('\n')
+}
+
+/** A chat in the PR's checkout (out of the Sessions sidebar) that builds, runs and tests it; returns its id. */
+export async function testChat(repo: string, n: number, model: ModelChoice): Promise<string> {
+  const account = getAccount(model.accountId)
+  if (!account) throw new Error(t('That agent account is gone. Pick another.'))
+  const p = await projectFor(repo)
+  if (!p) throw new Error(t('Open {repo} as a project first.', { repo }))
+  if (busyIn(getPrefs().reviewCheckout === 'branch' ? p.path : await treeDir(p, repo, n), p)) throw new Error(t('The last test chat is still working. Stop it or let it finish first.'))
+  const cwd = await checkout(repo, n)
+  const d = await getPr(repo, n)
+  const s = getState(repo, n)
+  const meta = createChat(p.id, { ...model, model: resolveModel(account, model.model).model }, 'auto', { title: `Test · PR #${n}`, cwd, pr: { repo, number: n } })
+  putState(repo, n, { ...s, testChatId: meta.id })
+  sendSafe(meta.id, testPrompt(d, s.guide))
+  return meta.id
+}
+
+/* ---------- the review, sent to GitHub ---------- */
+
+const EVENTS: Record<ReviewEvent, string> = { approve: 'APPROVE', 'request-changes': 'REQUEST_CHANGES', comment: 'COMMENT' }
+/**
+ * The review, on the commit the user was shown (`sha`), so it never covers commits pushed after. An approval of a
+ * commit that's no longer the PR's head is refused: there's code in it nobody looked at. gh pr review can't pin one.
+ */
+export async function submitReview(repo: string, n: number, event: ReviewEvent, body: string, sha: string) {
+  base(repo, n)
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(t('Not a commit: {sha}', { sha }))
+  if (event !== 'approve' && !body.trim()) throw new Error(t('Write what to change, or your comment, first.'))
+  const head = JSON.parse(await gh('pr', 'view', String(n), '--repo', repo, '--json', 'headRefOid')).headRefOid
+  if (event === 'approve' && head !== sha) throw new Error(t('New commits came in after you opened this PR ({sha} is its head now). Reload it and look at them before approving.', { sha: String(head).slice(0, 7) }))
+  await gh('api', '--method', 'POST', `repos/${repo}/pulls/${n}/reviews`, '-f', `commit_id=${sha}`, '-f', `event=${EVENTS[event]}`, ...(body.trim() ? ['-f', `body=${body.trim()}`] : []))
+  putState(repo, n, { ...getState(repo, n), submitted: { at: Date.now(), event } })
+}

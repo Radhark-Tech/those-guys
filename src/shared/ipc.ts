@@ -1,6 +1,6 @@
 // The one contract between renderer and main: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, ChatMeta, Outdated, Meeting, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Provider, RateLimit, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import type { Account, ChatMeta, Outdated, Meeting, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t } from './i18n'
 import type { Detected, Look, Prefs } from '../main/look'
@@ -245,6 +245,27 @@ export interface Calls {
   'meetings:delete': (id: string) => void
   'meetings:reveal': (id: string) => void
 
+  /** Open PRs on GitHub where you're asked to review or assigned, newest first (gh). */
+  'prs:list': () => Pr[]
+  /** One PR: its description, files, checks, where it's checked out, and its unified diff, all at one commit (headSha). */
+  'prs:get': (repo: string, n: number) => PrDetail & { diff: string }
+  /** Check it out: a worktree in ~/those-guys/reviews, or the project's branch (Profile → App); returns the folder. */
+  'prs:checkout': (repo: string, n: number) => string
+  /** Remove its worktree; the guide and your ticks stay. */
+  'prs:cleanup': (repo: string, n: number) => void
+  /** Its guide, and what you ticked and noted. */
+  'prs:state': (repo: string, n: number) => ReviewState
+  /** Tick or untick (`done`) and note: merged into what's saved. */
+  'prs:mark': (repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string> }) => ReviewState
+  /** The picked agent reads the PR in its checkout and writes the guide. */
+  'prs:guide': (repo: string, n: number, model: ModelChoice) => ReviewGuide
+  /** A chat that builds, runs and tests the PR in its checkout; returns its id. */
+  'prs:testChat': (repo: string, n: number, model: ModelChoice) => string
+  /** Send your review to GitHub, on the commit you were shown; an approval of a commit that's no longer its head is refused. */
+  'prs:review': (repo: string, n: number, event: ReviewEvent, body: string, sha: string) => void
+  /** Show its checkout (or the reviews folder) in Finder. */
+  'prs:reveal': (repo: string, n: number) => void
+
   /** Files opened from Finder since the last ask, now readable by the editor. */
   'files:take': () => string[]
   /** Files with unsaved edits, so quitting can offer to save them. */
@@ -408,6 +429,16 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:summarize': 's o',
   'meetings:delete': 's',
   'meetings:reveal': 's',
+  'prs:list': '',
+  'prs:get': 's n',
+  'prs:checkout': 's n',
+  'prs:cleanup': 's n',
+  'prs:state': 's n',
+  'prs:mark': 's n o',
+  'prs:guide': 's n o',
+  'prs:testChat': 's n o',
+  'prs:review': 's n approve|request-changes|comment s s',
+  'prs:reveal': 's n',
   'files:take': '',
   'code:dirty': 's[]',
   'mcp:reply': 's o',
@@ -460,6 +491,7 @@ export const PrefsPatchSchema = z.object({
   wslAsked: z.boolean(),
   installAsked: z.array(z.enum(['claude', 'codex'])),
   updateAsked: z.object({ claude: z.string(), codex: z.string() }).partial().strict(),
+  reviewCheckout: z.enum(['worktree', 'branch']),
 }).partial().strict()
 
 const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'plan', 'review'] as const
@@ -505,3 +537,23 @@ export const TeamDraftSchema = z.object({
   instructions: z.string(),
   note: z.string().optional(),
 })
+
+/** Left out, or null as agents often write it: either way absent. */
+const absent = <T extends z.ZodType>(s: T) => z.preprocess((v) => v ?? undefined, s.optional())
+/** What the agent replies with for a review guide; main adds the commit it was written for. */
+export const ReviewGuideSchema = z.object({
+  overview: z.string().trim().min(1),
+  steps: z.array(z.object({
+    title: z.string().trim().min(1).max(160),
+    text: z.array(z.string()).min(1).max(4),
+    files: z.array(z.string()),
+    checks: z.array(z.object({ claim: z.string().trim().min(1), file: z.string(), line: absent(z.number().int().positive()) })).default([]),
+  })).min(1).max(15),
+  flow: absent(z.object({
+    title: z.string().optional(),
+    before: z.array(z.string()),
+    after: z.array(z.object({ name: z.string().min(1), mark: absent(z.enum(['added', 'changed'])), step: absent(z.number().int().positive()) })).min(1),
+  })),
+  tests: z.object({ run: z.array(z.string()).optional(), manual: z.array(z.string()), agent: z.string() }),
+})
+export const ReviewMarkSchema = z.object({ done: z.record(z.string(), z.boolean()).optional(), notes: z.record(z.string(), z.string()).optional() }).strict()

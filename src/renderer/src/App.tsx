@@ -12,6 +12,7 @@ import { ArtifactsView } from './chrome/Artifacts'
 import { Onboarding, Profile, loadProfile, WslPrompt, InstallPrompt, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
 import { WorkflowsView } from './workflows/Workflows'
 import { MeetingsView } from './meetings/Meetings'
+import { ReviewView } from './review/Review'
 import { FILES } from '../../shared/types'
 import { t } from '../../shared/i18n'
 
@@ -58,7 +59,7 @@ function useShortcuts() {
       if (!mod(e)) return
       if (e.altKey && e.code === 'KeyT') { e.preventDefault(); toggleDark(); return } // e.code: ⌥ turns e.key into †
       const k = e.key.toLowerCase()
-      const views = { '1': 'sessions', '2': 'code', '3': 'skills', '4': 'artifacts', '5': 'workflows', '6': 'meetings' } as const
+      const views = { '1': 'sessions', '2': 'code', '3': 'skills', '4': 'artifacts', '5': 'workflows', '6': 'meetings', '7': 'review' } as const
       if (k in views) { e.preventDefault(); set({ view: views[k as keyof typeof views] }); return }
       const pid = get().active
       if (!pid) return
@@ -116,6 +117,8 @@ export function App() {
         <WorkflowsView />
       ) : view === 'meetings' ? (
         <MeetingsView />
+      ) : view === 'review' ? (
+        <ReviewView />
       ) : view === 'files' ? (
         <Code pid={FILES} />
       ) : active && hasWs ? (

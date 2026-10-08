@@ -170,6 +170,8 @@ export interface ChatMeta {
   pastTeam?: { name: string; chats: Record<string, string> }
   /** A team worker: the orchestrator chat it works for, and its role there. Only the orchestrator talks to it. */
   lead?: { chatId: string; role: string }
+  /** Tests a GitHub PR in its checkout (Review): kept out of the Sessions sidebar, opened from the PR's Test tab. */
+  pr?: { repo: string; number: number }
 }
 
 /** A recorded meeting: ~/those-guys/meetings/<id>/ holds meeting.json, transcript.md and (once summarized) summary.md. */
@@ -196,6 +198,62 @@ export type MeetingEvent = 'meeting-transcript' | 'meeting-summary'
 /** Input devices by Core Audio uid; `default` is the system default input's uid. */
 export type MicList = { default: string | null; list: { uid: string; name: string }[] }
 export type MeetingState = { id: string; status: 'installing' | 'recording' | 'stopping' | 'stopped' | 'error'; error?: string }
+
+/** An open GitHub PR where the user is asked to review or is assigned (main/prs.ts, through gh). */
+export interface Pr {
+  repo: string // owner/name
+  number: number
+  title: string
+  author: string
+  url: string
+  updatedAt: number
+  draft: boolean
+  reviewer: boolean // asked to review
+  assignee: boolean
+  projectId?: string // the open project whose remote is this repo
+  guide?: { steps: number; done: number } // once a guide is written: its steps, and how many are ticked
+  writing?: boolean // an agent is writing its guide right now
+}
+/** A PR opened in Review: what gh says about it, and where it's checked out. */
+export interface PrDetail {
+  repo: string
+  number: number
+  title: string
+  author: string
+  url: string
+  draft: boolean
+  body: string
+  base: string
+  head: string
+  headSha: string
+  additions: number
+  deletions: number
+  files: { path: string; additions: number; deletions: number }[]
+  checks: { name: string; state: 'pass' | 'fail' | 'pending' }[]
+  projectId?: string
+  checkout?: string // the folder it's checked out in, when it is
+  checkoutSha?: string // the commit there, which can be behind headSha
+}
+/** What the agent writes from the PR's diff and checkout: how to read it, what to confirm by looking, how to test it. */
+export interface ReviewGuide {
+  headSha: string // the commit it was written for; newer commits make it stale
+  overview: string
+  steps: { title: string; text: string[]; files: string[]; checks: { claim: string; file: string; line?: number }[] }[]
+  flow?: { title?: string; before: string[]; after: { name: string; mark?: 'added' | 'changed'; step?: number }[] }
+  tests: { run?: string[]; manual: string[]; agent: string }
+}
+/**
+ * ~/those-guys/reviews/<owner>/<repo>/pr-N.json. `done` keys: s<i> a step, c<i>.<j> a spot-check, t<i> a manual test,
+ * f:<path> a file. Notes are per step title, so a rewritten guide keeps them.
+ */
+export interface ReviewState {
+  guide?: ReviewGuide
+  done: Record<string, boolean>
+  notes: Record<string, string>
+  testChatId?: string
+  submitted?: { at: number; event: string }
+}
+export type ReviewEvent = 'approve' | 'request-changes' | 'comment'
 
 /** One transcript line as written to transcript.md; `ms` is the time since the meeting started. */
 export function transcriptLine(who: 'me' | 'them', ms: number, text: string): string {

@@ -14,14 +14,14 @@ const LANG_KEY = 'tg.meetLang'
 const MODEL_KEY = 'tg.meetModel'
 const MIC_KEY = 'tg.meetMic'
 const GROUP_KEY = 'tg.meetByLabel' // the list grouped by label instead of by date
-const stored = <T,>(k: string): T | null => {
+export const stored = <T,>(k: string): T | null => {
   try {
     return JSON.parse(localStorage.getItem(k) ?? 'null')
   } catch {
     return null
   }
 }
-const keep = (k: string, v: unknown) => {
+export const keep = (k: string, v: unknown) => {
   try {
     localStorage.setItem(k, JSON.stringify(v))
   } catch {}

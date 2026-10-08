@@ -258,6 +258,7 @@ export interface Prefs {
   installAsked?: ('claude' | 'codex')[] // agents whose install offer (another computer has them) was answered
   updateAsked?: { claude?: string; codex?: string } // per agent, the version whose update offer was answered
   seenVersion?: string // the version whose release notes were shown; set by main/update.ts, not prefs:set
+  reviewCheckout?: 'worktree' | 'branch' // how Review checks a PR out; unset = a worktree in ~/those-guys/reviews
 }
 export const getPrefs = () => load<Prefs>('prefs.json', {})
 export const setPrefs = (patch: Record<string, unknown>) => save('prefs.json', { ...getPrefs(), ...patch })

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { call, errText, mod, kbd } from '../api'
-import { toast } from '../state/store'
+import { ago, toast } from '../state/store'
 import { refreshGit } from '../state/actions'
 import { confirmDlg } from '../ui'
 import { FileIcon } from '../look'
@@ -24,12 +24,6 @@ const Btn = ({ i, title, onClick }: { i: keyof typeof ICON; title: string; onCli
   </button>
 )
 
-const UNITS = [[31536000, t('y')], [2592000, t('mo')], [604800, t('w')], [86400, t('d')], [3600, t('h')], [60, t('m')]] as const
-const ago = (ms: number) => {
-  const s = (Date.now() - ms) / 1000
-  for (const [n, u] of UNITS) if (s >= n) return `${Math.floor(s / n)}${u}`
-  return t('now')
-}
 
 // the message you were writing survives switching panels
 const drafts = new Map<string, string>()

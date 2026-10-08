@@ -294,6 +294,13 @@ function AppSettings() {
   return (
     <div className="tgls">
       <Toggle on={!!p.awake} set={(v) => setPref({ awake: v })} label={isWin ? t('Keep the PC awake') : t('Keep Mac awake')} hint={t('While the app is open. Closing the lid still sleeps unless an external display is connected.')} />
+      <label className="tgl">
+        <span>{t('Reviewing a PR checks it out')}<small>{t('A separate folder leaves your working copy alone. Switching runs gh pr checkout in the project.')}</small></span>
+        <select value={p.reviewCheckout ?? 'worktree'} onChange={(e) => setPref({ reviewCheckout: e.target.value as 'worktree' | 'branch' })}>
+          <option value="worktree">{t('In a separate folder (git worktree)')}</option>
+          <option value="branch">{t('By switching the project’s branch')}</option>
+        </select>
+      </label>
       {isWin && (
         <>
           <Toggle on={!!p.mcp} set={(v) => setPref({ mcp: v })} label={t('Let agents control this app')} hint={t('Claude Code in a terminal can open projects, chats and panes here.')} />

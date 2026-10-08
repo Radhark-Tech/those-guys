@@ -80,12 +80,12 @@ const cmdHeld = (on: boolean) => document.documentElement.classList.toggle('cmd-
 addEventListener('keydown', (e) => cmdHeld(isWin ? e.ctrlKey : e.metaKey))
 addEventListener('keyup', (e) => cmdHeld(isWin ? e.ctrlKey : e.metaKey))
 addEventListener('blur', () => cmdHeld(false))
-/** A file link's path, resolved against its chat's project, and line. */
+/** A file link's path, resolved against its chat's folder (a PR checkout, a run's folder) or else its project, and line. */
 function fileLink(a: HTMLAnchorElement) {
   const f = a.dataset.file && /^(.*?)(?::(\d+)(?::\d+)?|#L(\d+)\S*)?$/.exec(a.dataset.file)
   const pid = (a.closest('[data-pid]') as HTMLElement | null)?.dataset.pid
   if (!f || !pid) return null
-  const root = get().projects.find((p) => p.id === pid)?.path ?? ''
+  const root = (a.closest('[data-root]') as HTMLElement | null)?.dataset.root ?? get().projects.find((p) => p.id === pid)?.path ?? ''
   // an agent in WSL writes its Linux paths (/home/me/x): on Windows they're under the distro's //wsl.localhost/<name>
   const wsl = /^\/\/wsl(?:\.localhost|\$)\/[^/]+/i.exec(root)?.[0]
   const path = slash(f[1])
@@ -149,6 +149,7 @@ export const md = (text: string): ReactNode[] =>
 
 // memo: the composer re-renders its pane on every keystroke; the history only changes with its entries
 const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice }) {
+  const cwd = useApp((s) => s.chats[chatId]?.meta.cwd) // where its relative file links point
   const ref = useRef<HTMLDivElement>(null)
   const first = entries.findIndex((e) => e.t !== 'switch') // model switches alone don't count as a conversation
   const stick = useRef(true)
@@ -266,7 +267,7 @@ const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model 
   })
 
   return (
-    <div className="tui" data-pid={pid} ref={ref} onScroll={(ev) => { const t = ev.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40 }}>
+    <div className="tui" data-pid={pid} data-root={cwd} ref={ref} onScroll={(ev) => { const t = ev.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40 }}>
       {first < 0 && (
         <div className="empty">
           <span className="pet" style={{ color: `var(${acctColor(model.accountId)})` }}><AgentPet provider={acct(model.accountId)?.account.provider} /></span>
@@ -455,14 +456,21 @@ function PlanChoice({ reqId, chatId, pid, plan }: { reqId: string; chatId: strin
   const reply = (r: PlanReply) => call('chats:plan', reqId, r)
   const cur = useApp((s) => s.chats[chatId]?.meta.model)
   const inProject = useApp((s) => !!s.ws[pid]) // a meeting chat or a global run has no panes to open a team in
-  // every model but this one, grouped by account; the effort carries over where the model has it
+  // every model and effort but this chat's own, grouped by account; picking a model opens its efforts, the carried-over one marked
   const handOff = (el: Element) => menuAt(el, get().accounts.flatMap(({ account: a, models }) => [
     { heading: acctName(a.id) },
-    ...models.filter((m) => !(a.id === cur?.accountId && m.id === cur?.model)).map((m) => ({
-      icon: acctIcon(a.id),
-      label: m.label,
-      onClick: () => reply({ implement: true, model: { accountId: a.id, model: m.id, effort: cur && m.efforts.includes(cur.effort) ? cur.effort : m.efforts.includes('high') ? 'high' : m.efforts.at(-1) ?? 'medium' } }),
-    })),
+    ...models.map((m) => {
+      const same = a.id === cur?.accountId && m.id === cur?.model
+      const efforts = same ? m.efforts.filter((e) => e !== cur.effort) : m.efforts
+      const def = cur && m.efforts.includes(cur.effort) ? cur.effort : m.efforts.includes('high') ? 'high' : m.efforts.at(-1) ?? 'medium'
+      const go = (effort: string) => reply({ implement: true, model: { accountId: a.id, model: m.id, effort } })
+      if (same && !efforts.length) return null
+      return {
+        icon: acctIcon(a.id),
+        label: m.label,
+        onClick: () => (efforts.length > 1 ? [{ heading: m.label }, ...efforts.map((e) => ({ label: e === def ? <b>{effortLabel(e)}</b> : effortLabel(e), onClick: () => go(e) }))] : go(efforts[0] ?? def)),
+      }
+    }).filter((x) => !!x),
   ]))
   // the planner stops; the team's orchestrator opens next to it with the plan
   const toTeam = (el: Element) => menuAt(el, teamMenu(pid, {
@@ -483,7 +491,7 @@ function PlanChoice({ reqId, chatId, pid, plan }: { reqId: string; chatId: strin
     }}>
       <div className="q">{t('Ready to implement?')}</div>
       <button className="opt" onClick={() => reply({ implement: true })}>{t('1. Yes, implement')}</button>
-      <button className="opt" onClick={(e) => handOff(e.currentTarget)}>{t('2. Yes, implement with…')} <span style={{ color: 'var(--faint)' }}>{t('(pick a model on any account)')}</span></button>
+      <button className="opt" onClick={(e) => handOff(e.currentTarget)}>{t('2. Yes, implement with…')} <span style={{ color: 'var(--faint)' }}>{t('(pick a model and effort on any account)')}</span></button>
       <button className="opt" disabled={!inProject} onClick={(e) => toTeam(e.currentTarget)}>{t('3. Yes, orchestrate with…')} <span style={{ color: 'var(--faint)' }}>{inProject ? t('(pick a team)') : t('(from a chat in a project)')}</span></button>
       <label className="orow">
         <input className="opt other" placeholder={t('4. No, keep planning. Tell Claude what to change…')} value={feedback} aria-label={t('What to change in the plan')}

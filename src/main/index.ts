@@ -6,11 +6,11 @@ import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { FILES, type Project } from '../shared/types'
-import { ARGS, badArgs, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
+import { ARGS, badArgs, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, ReviewMarkSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
 import { load, save } from './store'
 import * as pty from './pty'
 import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, isSha } from './git'
-import { inside, listDir, createPath, renamePath, trashPath, allFiles, search, replaceIn, headText, watchProject, unwatchProject, viaProvider, pStat, pReaddir, pRead, pWrite, pMkdir, pDelete, pRename } from './files'
+import { inside, insideAny, listDir, createPath, renamePath, trashPath, allFiles, search, replaceIn, headText, watchProject, unwatchProject, viaProvider, pStat, pReaddir, pRead, pWrite, pMkdir, pDelete, pRename } from './files'
 import * as lsp from './lsp'
 import * as look from './look'
 import * as accounts from './accounts'
@@ -22,6 +22,7 @@ import * as workflows from './workflows'
 import * as teams from './teams'
 import * as crew from './crew'
 import * as meetings from './meetings'
+import * as prs from './prs'
 import { watchSnapKeys } from './snap'
 import * as slack from './slack'
 import * as sync from './sync'
@@ -33,6 +34,8 @@ import { startLog, log, brief, logFile } from './log'
 import { freshPath, isWin, samePath, slash, wslOf } from './platform'
 import { getLang, langFor, setLang, t } from '../shared/i18n'
 
+/** The PR checkouts a test chat works in (Review): its links may open there, like a project's. */
+const checkouts = () => chats.allChats().flatMap((m) => (m.pr && m.cwd ? [m.cwd] : []))
 const COLORS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db']
 let projects: Project[] = []
 const projectPath = (id: string) => {
@@ -165,9 +168,9 @@ const handle = <K extends CallName>(name: K, fn: (e: Electron.IpcMainInvokeEvent
     }
   })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'meetings:mics', 'slack:status', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['prs:list', 'prs:state', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'meetings:mics', 'slack:status', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
-const PRIVATE = new Set<CallName>(['slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'fs:replace', 'git:commit', 'workflows:build', 'teams:build'])
+const PRIVATE = new Set<CallName>(['prs:mark', 'prs:review', 'slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'fs:replace', 'git:commit', 'workflows:build', 'teams:build'])
 
 // Imports run one at a time, so two at once can't bring in the same session twice.
 let queue: Promise<unknown> = Promise.resolve()
@@ -280,9 +283,10 @@ function registerIpc() {
   handle('fs:browse', async (_e, projectId, path) => {
     if (!/\.html?$/i.test(path)) return
     const root = projectPath(projectId)
-    let file = await inside(root, path)
+    let file = await insideAny([root, ...checkouts()], path) // a PR test chat's links point into its checkout
     // agents often name a file they saved for the user by its name alone: it's in .those-guys/out
     if (!existsSync(file)) file = await inside(root, join(root, '.those-guys', 'out', relative(root, file)))
+    if (!existsSync(file)) throw new Error(t('{name} doesn\'t exist yet', { name: basename(file) }))
     const err = await shell.openPath(file)
     if (err) throw new Error(err)
   })
@@ -307,7 +311,8 @@ function registerIpc() {
   handle('fs:replace', (_e, projectId, files, q, replacement, o) => replaceIn(projectPath(projectId), files, q, replacement, o))
 
   // the editor's file:// provider (VS Code services read and save through this)
-  const roots = () => [...projects.filter((p) => !p.closed).map((p) => p.path), ...looseFiles]
+  // ...and PR checkouts with a test chat in them (Review), so its links open there
+  const roots = () => [...projects.filter((p) => !p.closed).map((p) => p.path), ...looseFiles, ...checkouts()]
   handle('files:take', () => {
     const taken = pendingFiles
     pendingFiles = []
@@ -497,6 +502,18 @@ function registerIpc() {
   handle('meetings:delete', (_e, id) => meetings.deleteMeeting(id))
   handle('meetings:reveal', (_e, id) => meetings.revealMeeting(id))
 
+  // review: GitHub PRs asked of you, through gh (prs.ts); each read with an agent's guide and tested in its checkout
+  handle('prs:list', () => prs.listPrs())
+  handle('prs:get', (_e, repo, n) => prs.snapshot(repo, n))
+  handle('prs:checkout', (_e, repo, n) => prs.checkout(repo, n))
+  handle('prs:cleanup', (_e, repo, n) => prs.cleanup(repo, n))
+  handle('prs:state', (_e, repo, n) => prs.getState(repo, n))
+  handle('prs:mark', (_e, repo, n, patch) => prs.mark(repo, n, ReviewMarkSchema.parse(patch)))
+  handle('prs:guide', (_e, repo, n, model) => prs.buildGuide(repo, n, ModelChoiceSchema.parse(model)))
+  handle('prs:testChat', (_e, repo, n, model) => prs.testChat(repo, n, ModelChoiceSchema.parse(model)))
+  handle('prs:review', (_e, repo, n, event, body, sha) => prs.submitReview(repo, n, event, body, sha))
+  handle('prs:reveal', (_e, repo, n) => prs.reveal(repo, n))
+
   // the renderer's answer to an MCP tool that needed the pane layout
   handle('mcp:reply', (_e, reqId, r) => mcp.reply(reqId, r))
   handle('code:dirty', (_e, paths) => void (dirtyPaths = paths))
@@ -610,6 +627,7 @@ app.whenReady().then(() => {
     toPath: (key) => (projects.find((p) => p.remote === key && !p.closed) ?? projects.find((p) => p.remote === key))?.path,
   })
   sync.setProjects(() => projects)
+  prs.setProjects(() => projects)
   sync.onSettings((p) => (prefsChanged(p), chats.send('prefs:changed', p))) // another computer's
   chats.onTurnEnd(sync.syncLater)
   registerIpc()

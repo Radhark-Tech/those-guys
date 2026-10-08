@@ -211,7 +211,7 @@ export const update = (id: string, patch: Partial<ChatMeta>) => {
   send('chat:meta', all()[id])
 }
 
-export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId' | 'team' | 'lead'> = { title: 'New chat' }): ChatMeta {
+export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId' | 'team' | 'lead' | 'pr'> = { title: 'New chat' }): ChatMeta {
   const meta: ChatMeta = { id: randomUUID(), projectId, model, mode, ctx: 0, sessions: {}, ...extra }
   all()[meta.id] = meta
   persist()
@@ -388,7 +388,7 @@ function retitleSoon(id: string) {
 /** After the user's messages a fast model renames the chat to what they're after now, so a long back-and-forth isn't stuck with its first line. */
 async function retitle(id: string) {
   const meta = all()[id]
-  if (!meta || meta.titlePinned || meta.workflowId || meta.meetingId || meta.lead || naming.has(id)) return
+  if (!meta || meta.titlePinned || meta.workflowId || meta.meetingId || meta.lead || meta.pr || naming.has(id)) return
   const own = getAccount(meta.model.accountId)
   // ponytail: naming always uses a Claude account; Codex-only users keep the first-message title
   const account = own?.provider === 'claude' ? own : listAccounts().find((a) => a.provider === 'claude')
@@ -584,6 +584,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       meta.meetingId ? `This chat is about the meeting recorded in ${cwd}. Its transcript.md is appended live while the meeting is recorded: re-read it before every answer. summary.md is its summary once written.` : '',
       meta.team ? teamNote(meta) : '',
       meta.lead ? workerNote(meta) : '',
+      meta.pr ? `This chat tests GitHub PR #${meta.pr.number} of ${meta.pr.repo}, checked out in ${pathFor(cwd, cwd)}. Build, run and use it from there to check the PR does what it says, then report what passed, what failed with steps to reproduce, and what you couldn't check. Don't change the PR's code, commit or push; scratch files go in the Artifacts folder.` : '',
       meta.pastTeam ? `Earlier in this chat you led the team "${meta.pastTeam.name}"; that is over. You now work alone: make the changes yourself.` : '',
     ].filter(Boolean).join('\n'),
     // an orchestrator gets its team's tools and never edits; a worker can't ask the user anything

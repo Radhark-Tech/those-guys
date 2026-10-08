@@ -179,6 +179,22 @@ export function openMeeting(id: string, chatId?: string) {
   set({ view: 'meetings', meetSel: { id, chatId } })
 }
 
+/* ---------- review ---------- */
+
+/** The PRs asked of you, again from GitHub; a failure keeps the list there was. */
+export async function refreshPrs() {
+  try {
+    set({ prs: await call('prs:list') })
+  } catch (err) {
+    toast(errText(err))
+  }
+}
+
+/** Open a PR in Review, on one of its tabs. */
+export function openPr(repo: string, number: number, tab?: NonNullable<AppState['prSel']>['tab']) {
+  set({ view: 'review', prSel: { repo, number, tab } })
+}
+
 export async function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string) {
   try {
     const m = await call('meetings:start', title, lang, mic, label)
@@ -540,6 +556,7 @@ export async function revealChat(pid: string, chatId: string) {
   const meta = (get().chats[chatId] ?? (await call('chats:get', chatId)))?.meta
   if (meta?.workflowId) return openWorkflow(meta.workflowId, chatId)
   if (meta?.meetingId) return openMeeting(meta.meetingId, chatId)
+  if (meta?.pr) return openPr(meta.pr.repo, meta.pr.number, 'test')
   if (!pid) return
   if (get().active !== pid) await openProject(pid)
   set({ view: 'sessions' })
@@ -601,6 +618,7 @@ function onEvent(channel: string, payload: any) {
   else if (channel === 'teams:changed') refreshTeams()
   else if (channel === 'workflows:reveal') openWorkflow(payload.workflowId, payload.chatId)
   else if (channel === 'meetings:changed') refreshMeetings()
+  else if (channel === 'prs:changed') refreshPrs()
   else if (channel === 'meetings:open') openMeeting(payload.id)
   else if (channel === 'meetings:prompt') set({ view: 'meetings', meetSel: { id: 'new', title: payload.title || undefined } })
   else if (channel === 'meeting:state') {

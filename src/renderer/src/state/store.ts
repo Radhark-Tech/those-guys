@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
-import type { Account, ChatMeta, GitStatus, LogEntry, Meeting, MeetingState, ModelChoice, ModelInfo, Outdated, Project, RateLimit, Team, Workflow } from '../../../shared/types'
+import type { Account, ChatMeta, GitStatus, LogEntry, Meeting, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Team, Workflow } from '../../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
 import { t } from '../../../shared/i18n'
 
@@ -69,7 +69,7 @@ export interface AppState {
   ready: boolean
   projects: Project[]
   active: string | null
-  view: 'sessions' | 'code' | 'files' | 'skills' | 'artifacts' | 'workflows' | 'meetings'
+  view: 'sessions' | 'code' | 'files' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'review'
   /** Files opened from Finder have tabs open: the Files tab shows in the project strip. */
   files: boolean
   accounts: { account: Account; models: ModelInfo[]; default: string }[]
@@ -90,6 +90,9 @@ export interface AppState {
   meetLive: (MeetingState & { vol: { me: string; them: string }; lines: string[]; warn?: string }) | null
   /** Its audio meters, apart: they move four times a second and only the meters need to know. */
   meetLevel: { me: number; them: number }
+  /** Review: the open PRs asked of you (null until first loaded), and the one open with its tab. */
+  prs: Pr[] | null
+  prSel: { repo: string; number: number; tab?: 'overview' | 'guide' | 'diff' | 'test' } | null
   ws: Record<string, Workspace>
   chats: Record<string, ChatState>
   limits: Record<string, RateLimit>
@@ -120,6 +123,8 @@ export const useApp = create<AppState>(() => ({
   meetSel: { id: null },
   meetLive: null,
   meetLevel: { me: 0, them: 0 },
+  prs: null,
+  prSel: null,
   ws: {},
   chats: {},
   limits: {},
@@ -164,6 +169,14 @@ export const isDraft = (w: Workspace, s: Session) =>
   s.panes.every((sid) => w.panes[sid]?.kind === 'chat' && !get().chats[w.panes[sid].chatId ?? '']?.entries.some((e) => e.t === 'user'))
 export function updSession(pid: string, f: (s: Session) => Session) {
   updWs(pid, (w) => ({ ...w, sessions: w.sessions.map((s) => (s.id === w.cur ? f(s) : s)) }))
+}
+
+const UNITS = [[31536000, t('y')], [2592000, t('mo')], [604800, t('w')], [86400, t('d')], [3600, t('h')], [60, t('m')]] as const
+/** How long ago, short: 5m, 2h, 3d. */
+export const ago = (ms: number) => {
+  const s = (Date.now() - ms) / 1000
+  for (const [n, u] of UNITS) if (s >= n) return `${Math.floor(s / n)}${u}`
+  return t('now')
 }
 
 let tt: ReturnType<typeof setTimeout>
