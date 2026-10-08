@@ -2,8 +2,8 @@ import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useSta
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { useApp, acct, acctLogo, modelLabel, defaultModel, effortLabel, toast, ago } from '../state/store'
-import { refreshPrs, openPr, loadChat, addProject, prFilter, setPrFilter, type PrFilter } from '../state/actions'
-import { popAt, closePop, menuAt } from '../ui'
+import { refreshPrs, openPr, loadChat, addProject, prFilter, setPrFilter, followUpPr, type PrFilter } from '../state/actions'
+import { popAt, closePop, menuAt, confirmDlg } from '../ui'
 import { call, errText, isWin } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane } from '../panes/ChatPane'
@@ -427,7 +427,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
         ) : tab === 'diff' ? (
           <DiffTab files={files} st={st} tick={tick} go={go} jump={jump?.path} />
         ) : (
-          <TestTab g={g} st={st} tick={tick} pid={d.projectId} number={number} canRun={!!d.projectId && !busy} busy={busy === 'test'} model={model} setModel={setModel} run={test} />
+          <TestTab repo={repo} g={g} st={st} tick={tick} pid={d.projectId} number={number} canRun={!!d.projectId && !busy} busy={busy === 'test'} model={model} setModel={setModel} run={test} />
         )}
       </div>
       </Lines.Provider>
@@ -911,8 +911,8 @@ function DiffTab({ files, st, tick, go, jump }: { files: DiffFile[]; st: ReviewS
 
 const PIC = /\.(png|jpe?g|gif|webp)$/i
 /** The plan to check by hand, the test chat, and what it kept as evidence; testing starts from the slide-over at the top. */
-function TestTab({ g, st, tick, pid, number, canRun, busy, model, setModel, run }: {
-  g?: ReviewGuide; st: ReviewState; tick: Tick; pid?: string; number: number; canRun: boolean; busy: boolean
+function TestTab({ repo, g, st, tick, pid, number, canRun, busy, model, setModel, run }: {
+  repo: string; g?: ReviewGuide; st: ReviewState; tick: Tick; pid?: string; number: number; canRun: boolean; busy: boolean
   model: ModelChoice | null; setModel: (m: ModelChoice) => void; run: (mode: TestMode) => void
 }) {
   const id = st.testChatId
@@ -922,6 +922,7 @@ function TestTab({ g, st, tick, pid, number, canRun, busy, model, setModel, run 
   const [drawer, setDrawer] = useState(false)
   // screenshots and logs the agent keeps under pr-N-test/ in Artifacts; again when a turn ends
   const [evidence, setEvidence] = useState<string[]>([])
+  const project = useApp((s) => s.projects.find((p) => p.id === pid)?.name)
   useEffect(() => {
     if (pid) call('chats:out', pid).then((fs) => setEvidence(fs.map((f) => f.name).filter((x) => x.startsWith(`pr-${number}-test/`))), () => {})
   }, [pid, number, id, chat?.busy])
@@ -936,6 +937,12 @@ function TestTab({ g, st, tick, pid, number, canRun, busy, model, setModel, run 
         <h2>{t('Test plan')}</h2>
         {g ? (
           <>
+        {chat && !chat.busy && (
+          <button className="btn" title={t('Work on what the test found, on the PR’s branch in a worktree of its own')}
+            onClick={() => confirmDlg({ title: t('Check PR #{n} out and work on it in {name}?', { n: number, name: project ?? repo }), body: t('On a worktree of its own, so your folder and its changes stay as they are. A new session opens there with the test’s report and screenshots.'), yes: t('Follow up'), onYes: () => followUpPr(repo, number) })}>
+            <Ic d={CHAT} />{t('Follow up')}
+          </button>
+        )}
             {!!g.tests.run?.length && (<><h6>{t('Run it')}</h6><pre className="rcmd">{g.tests.run.join('\n')}</pre></>)}
             {manual.length > 0 && <h6>{t('By hand')} <small>{t('{done} of {n}', { done: manual.filter((_, i) => st.done[`t${i}`]).length, n: manual.length })}</small></h6>}
             {manual.map((m, i) => (

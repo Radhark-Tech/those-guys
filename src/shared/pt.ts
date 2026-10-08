@@ -1208,4 +1208,10 @@ export const PT: Record<string, string> = {
   "{branch} in {name} isn't at the PR's latest commit. Push or reset it, or check PRs out in a separate folder (Profile → App).": '{branch} em {name} não está no último commit do PR. Faça push ou reset dele, ou faça checkout dos PRs numa pasta separada (Perfil → App).',
   'The GitHub CLI failed.': 'O GitHub CLI falhou.',
   'New commits came in after you opened this PR ({sha} is its head now). Reload it and look at them before approving.': 'Chegaram commits novos depois que você abriu este PR ({sha} é o head agora). Recarregue e olhe para eles antes de aprovar.',
+  'Follow up': 'Continuar',
+  'Work on what the test found, on the PR’s branch in a worktree of its own': 'Trabalhar no que o teste encontrou, na branch do PR numa worktree própria',
+  'Check PR #{n} out and work on it in {name}?': 'Fazer checkout do PR #{n} e trabalhar nele em {name}?',
+  'On a worktree of its own, so your folder and its changes stay as they are. A new session opens there with the test’s report and screenshots.': 'Numa worktree própria, então tua pasta e as mudanças nela ficam como estão. Uma nova sessão abre com o relatório e os screenshots do teste.',
+  'Test the PR first.': 'Teste o PR primeiro.',
+  'Let’s work on this: PR #{n}, test report and evidence in {dir}': 'Vamos trabalhar nisso: PR #{n}, relatório do teste e evidências em {dir}',
 }

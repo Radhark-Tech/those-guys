@@ -245,6 +245,23 @@ export async function discussMeeting(m: Meeting) {
   set({ view: 'sessions' })
 }
 
+/** A new session in the PR's project, its chat in the PR's own worktree, with the test's report and screenshots in its composer. */
+export async function followUpPr(repo: string, n: number) {
+  try {
+    const { meta, imgs, dir } = await call('prs:followUp', repo, n)
+    const pid = meta.projectId
+    await openProject(pid)
+    set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
+    const { sid } = chatPane(pid, meta, meta.title)
+    const s: Session = { id: uid(), name: meta.title, panes: [sid], tree: L(sid), focus: sid }
+    updWs(pid, (w) => ({ ...w, sessions: [s, ...w.sessions], cur: s.id }))
+    drafts.set(meta.id, { text: t('Let’s work on this: PR #{n}, test report and evidence in {dir}', { n, dir }), imgs })
+    set({ view: 'sessions' })
+  } catch (err) {
+    toast(errText(err))
+  }
+}
+
 /** Run now; a workflow that can't run says why. */
 export async function runWorkflow(id: string, cwd?: string) {
   try {

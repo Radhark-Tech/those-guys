@@ -3,16 +3,16 @@
 // tested by an agent there, and reviewed back on GitHub.
 // ~/those-guys/reviews/<owner>/<repo>/: pr-N.json (the guide, ticks and notes), pr-N.diff (for the agent), pr-N/ (the worktree).
 import { shell } from 'electron'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import { searchWords, type LineComment, type ModelChoice, type Pr, type PrDetail, type Project, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../shared/types'
+import { searchWords, type LineComment, type ModelChoice, type Pr, type ChatMeta, type PrDetail, type Project, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../shared/types'
 import { ReviewGuideSchema } from '../shared/ipc'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
 import { runClaude, type RunOptions } from './agents/claude'
 import { runCodex } from './agents/codex'
-import { allChats, createChat, isBusy, send, sendSafe } from './chats'
+import { allChats, createChat, isBusy, logOf, outDirMade, send, sendSafe } from './chats'
 import { gitStatus, remoteKey } from './git'
 import { getPrefs } from './look'
 import { execIn, freshPath, pathFor, samePath, which, wslOf } from './platform'
@@ -476,6 +476,34 @@ export async function testChat(repo: string, n: number, model: ModelChoice, mode
 }
 
 /* ---------- the review, sent to GitHub ---------- */
+/**
+ * Work on what the test found, in a worktree of its own on the PR's branch (~/those-guys/reviews/<repo>/pr-N-work),
+ * so the user's folder and its changes stay as they are: a new chat there, the test chat's last word saved beside its
+ * evidence as report.md, and its screenshots to attach from where they are.
+ */
+export const followUp = (repo: string, n: number): Promise<{ meta: ChatMeta; imgs: string[]; dir: string }> => serial(async () => {
+  const p = await projectFor(repo)
+  if (!p) throw new Error(t('Open {repo} as a project first.', { repo }))
+  const test = allChats().find((m) => m.id === getState(repo, n).testChatId)
+  if (!test) throw new Error(t('Test the PR first.'))
+  const cwd = (await treeDir(p, repo, n)) + '-work'
+  // one there already is the user's work in progress: left as it is
+  if (!existsSync(join(cwd, '.git'))) {
+    await gitIn(p.path, 'fetch', '--quiet', await remoteOf(p, repo), `+refs/pull/${n}/head:${prRef(n)}`)
+    await gitIn(p.path, 'worktree', 'prune') // one removed by hand
+    await gitIn(p.path, 'worktree', 'add', '--quiet', '--detach', pathFor(p.path, cwd), prRef(n))
+    await ghIn(cwd, 'pr', 'checkout', String(n), '--repo', repo) // its branch, pushing to the PR (a fork's too)
+  }
+  const ev = `pr-${n}-test`
+  const dir = join(outDirMade(p.id), ev)
+  mkdirSync(dir, { recursive: true })
+  const report = logOf(test.id).findLast((e) => e.t === 'text')
+  if (report?.t === 'text') writeFileSync(join(dir, 'report.md'), report.text)
+  const imgs = readdirSync(dir).filter((f) => /\.(png|jpe?g|gif|webp)$/i.test(f)).map((f) => `${p.id}/out/${ev}/${f}`)
+  const meta = createChat(p.id, test.model, 'auto', { title: `PR #${n}`, cwd })
+  return { meta, imgs, dir }
+})
+
 
 const EVENTS: Record<ReviewEvent, string> = { approve: 'APPROVE', 'request-changes': 'REQUEST_CHANGES', comment: 'COMMENT' }
 const commit = (sha: string) => {

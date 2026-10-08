@@ -9,7 +9,7 @@ const runClaude = vi.hoisted(() => vi.fn(async (o: any) => o.emit({ t: 'turn_end
 const claudeOnce = vi.hoisted(() => vi.fn(async () => ''))
 vi.mock('./agents/claude', () => ({ runClaude, claudeOnce }))
 vi.mock('./agents/codex', () => ({ runCodex: vi.fn() }))
-import { answerPermission, artifactPath, attach, createChat, endChats, getChat, interrupt, outFiles, outPath, pauseTeam, runsOf, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
+import { answerPermission, artifactPath, attach, createChat, endChats, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
 
 describe('chat setup failure', () => {
   it('reports the error, never stays busy, and accepts a retry', async () => {
@@ -205,6 +205,9 @@ describe('app commands', () => {
     expect(outFiles('p').map((f) => f.name)).toEqual(['plll-9127/a.png'])
     expect(artifactPath('p', 'plll-9127/a.png')).toBe(join(dir, '.those-guys', 'out', 'plll-9127', 'a.png'))
     for (const bad of ['../x', 'a/../../x', '.hid/b.png', 'a//b', 'a\\b']) expect(outPath('p', bad)).toBeNull()
+    // a screenshot there attaches to a message where it is
+    expect(imagePath('p/out/plll-9127/a.png')).toBe(join(dir, '.those-guys', 'out', 'plll-9127', 'a.png'))
+    expect(imagePath('p/out/../x.png')).toBeNull()
   })
 })
 

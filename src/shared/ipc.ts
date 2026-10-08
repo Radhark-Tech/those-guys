@@ -261,6 +261,8 @@ export interface Calls {
   'prs:guide': (repo: string, n: number, model: ModelChoice) => ReviewGuide
   /** A chat that builds, runs and tests the PR in its checkout; returns its id. */
   'prs:testChat': (repo: string, n: number, model: ModelChoice, mode: TestMode) => string
+  /** A chat in a worktree of its own on the PR's branch, with the test's report and screenshots to start it with. */
+  'prs:followUp': (repo: string, n: number) => { meta: ChatMeta; imgs: string[]; dir: string }
   /** Send your review to GitHub, on the commit you were shown; an approval of a commit that's no longer its head is refused. */
   'prs:review': (repo: string, n: number, event: ReviewEvent, body: string, sha: string) => void
   /** A file of the PR at a commit, for the lines around a spot-check outside the diff. */
@@ -441,6 +443,7 @@ export const ARGS: { [K in CallName]: string } = {
   'prs:mark': 's n o',
   'prs:guide': 's n o',
   'prs:testChat': 's n o s',
+  'prs:followUp': 's n',
   'prs:review': 's n approve|request-changes|comment s s',
   'prs:comment': 's n s o',
   'prs:file': 's n s s',

@@ -511,6 +511,7 @@ function registerIpc() {
   handle('prs:mark', (_e, repo, n, patch) => prs.mark(repo, n, ReviewMarkSchema.parse(patch)))
   handle('prs:guide', (_e, repo, n, model) => prs.buildGuide(repo, n, ModelChoiceSchema.parse(model)))
   handle('prs:testChat', (_e, repo, n, model, mode) => prs.testChat(repo, n, ModelChoiceSchema.parse(model), mode === 'together' ? 'together' : 'alone'))
+  handle('prs:followUp', (_e, repo, n) => prs.followUp(repo, n))
   handle('prs:review', (_e, repo, n, event, body, sha) => prs.submitReview(repo, n, event, body, sha))
   handle('prs:comment', (_e, repo, n, sha, c) => prs.postComment(repo, n, sha, LineCommentSchema.parse(c)))
   handle('prs:file', (_e, repo, n, sha, path) => prs.fileAt(repo, n, sha, path))

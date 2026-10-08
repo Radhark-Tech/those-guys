@@ -94,6 +94,9 @@ const pastesDir = (projectId: string) => join(projectPathOf(projectId), '.those-
 const outDir = (projectId: string) => join(projectPathOf(projectId), '.those-guys', 'out')
 export const outDirMade = (projectId: string) => (mkdirSync(outDir(projectId), { recursive: true }), outDir(projectId))
 export function imagePath(name: string): string | null {
+  // an agent's screenshot in Artifacts, attached where it is: `<projectId>/out/<name>`
+  const o = /^([\w-]+)\/out\/(.+\.(?:png|jpe?g|gif|webp))$/i.exec(name)
+  if (o) return outPath(o[1], o[2])
   const m = /^(?:([\w-]+)\/)?([\w-]+\.(?:png|jpeg|gif|webp))$/.exec(name)
   if (!m) return null
   try {
