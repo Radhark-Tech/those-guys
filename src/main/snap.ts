@@ -66,8 +66,9 @@ async function shootWindow(dir: string, win: number) {
 
 async function snap(appId: string, win?: number) {
   const dir = await mkdtemp(join(tmpdir(), 'tg-snap-'))
-  const bar = quick.isOpen() // it's left out of screenshots (quick.ts), so it stays up
+  const bar = quick.isOpen() // left out of the shot, so it stays up
   const to = bar ? 'quick' : 'app'
+  quick.cloak(true)
   try {
     let hint: string | null = null
     if (appId === 'com.google.Chrome') {
@@ -89,6 +90,7 @@ async function snap(appId: string, win?: number) {
     log('snap', String(err?.message ?? err))
     send('chat:error', { text: t('Couldn’t take the screenshot. Allow Those guys in System Settings › Privacy & Security › Screen Recording.') })
   } finally {
+    quick.cloak(false)
     if (!bar) showApp()
     void rm(dir, { recursive: true, force: true })
   }

@@ -48,8 +48,6 @@ function create() {
   }))
   w.setAlwaysOnTop(true, 'floating')
   w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-  // left out of screenshots and screen sharing: the both-⌘ shot sees what's behind it, so it never hides (and flickers)
-  w.setContentProtection(true)
   attachQuick(w.webContents)
   w.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) void shell.openExternal(url)
@@ -82,6 +80,8 @@ function create() {
 
 export const contents = () => (win && !win.isDestroyed() ? win.webContents : null)
 export const isOpen = () => !!win && !win.isDestroyed() && win.isVisible()
+/** Left out of screenshots only while the both-⌘ shot runs: it sees what's behind the bar, which never hides (and flickers). */
+export const cloak = (on: boolean) => win?.setContentProtection(on)
 
 export function show() {
   if (!win) create()
