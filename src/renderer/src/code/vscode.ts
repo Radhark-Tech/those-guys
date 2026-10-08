@@ -125,10 +125,16 @@ function lookExtension(l: Look) {
   }
 }
 
+/** The imported theme while it's the app's mode, else ours: Review and Markdown paint its colors on the app's own surfaces. */
+const colorTheme = (look: Look | null) => {
+  const c = look?.colorTheme
+  return c && /dark|black/.test(c.uiTheme) === isDark() ? c.label : themeName(isDark())
+}
+
 function userConfig() {
   const look = useLook.getState().look
   return JSON.stringify({
-    'workbench.colorTheme': look?.colorTheme?.label ?? themeName(isDark()),
+    'workbench.colorTheme': colorTheme(look),
     'editor.fontFamily': "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
     'editor.fontSize': 12.5,
     'editor.lineHeight': 21,
@@ -202,7 +208,7 @@ export function initVscode(): Promise<void> {
     langsNow()
     ls.onDidChange(langsNow)
     // follow the app's light/dark switch
-    const sync = () => !useLook.getState().look?.colorTheme && updateUserConfiguration(JSON.stringify({ 'workbench.colorTheme': themeName(isDark()) }))
+    const sync = () => updateUserConfiguration(userConfig())
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', sync)
     new MutationObserver(sync).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-dark', 'data-light'] })
   })()

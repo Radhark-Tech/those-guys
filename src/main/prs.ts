@@ -3,9 +3,9 @@
 // tested by an agent there, and reviewed back on GitHub.
 // ~/those-guys/reviews/<owner>/<repo>/: pr-N.json (the guide, ticks and notes), pr-N.diff (for the agent), pr-N/ (the worktree).
 import { shell } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { ModelChoice, Pr, PrDetail, Project, ReviewEvent, ReviewGuide, ReviewState } from '../shared/types'
+import type { LineComment, ModelChoice, Pr, PrDetail, Project, ReviewEvent, ReviewGuide, ReviewState } from '../shared/types'
 import { ReviewGuideSchema } from '../shared/ipc'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
@@ -74,10 +74,10 @@ function putState(repo: string, n: number, s: ReviewState): ReviewState {
   replaceFile(f + '.tmp', f)
   return s
 }
-/** Ticks and notes, merged into what's saved. */
-export function mark(repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string> }): ReviewState {
+/** Ticks and notes, merged into what's saved; drafts replace the saved ones. */
+export function mark(repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: ReviewState['drafts'] }): ReviewState {
   const s = getState(repo, n)
-  return putState(repo, n, { ...s, done: { ...s.done, ...patch.done }, notes: { ...s.notes, ...patch.notes } })
+  return putState(repo, n, { ...s, done: { ...s.done, ...patch.done }, notes: { ...s.notes, ...patch.notes }, ...(patch.drafts ? { drafts: patch.drafts } : {}) })
 }
 
 /* ---------- the list ---------- */
@@ -124,19 +124,32 @@ export const checkOf = (c: Check): PrDetail['checks'][number] => {
   return { name: c.name ?? c.context ?? '?', state: /SUCCESS|NEUTRAL|SKIPPED/.test(s) ? 'pass' : /FAIL|ERROR|CANCELLED|TIMED_OUT|ACTION_REQUIRED/.test(s) ? 'fail' : 'pending' }
 }
 
+/** The PR's line comments on GitHub that sit on a line of its diff now (an outdated one has no line), oldest first. */
+async function lineComments(repo: string, n: number): Promise<PrDetail['comments']> {
+  const out = await gh('api', '--paginate', `repos/${repo}/pulls/${n}/comments`, '--jq', '.[] | select(.line != null) | {id, path, line, side, body, author: .user.login, at: .created_at}')
+  return out.split('\n').filter(Boolean).map((l) => {
+    const c = JSON.parse(l)
+    return { ...c, side: c.side === 'LEFT' ? 'LEFT' : 'RIGHT', at: Date.parse(c.at) }
+  })
+}
+
 export async function getPr(repo: string, n: number): Promise<PrDetail> {
   const p = await projectFor(repo)
   const dir = await treeDir(p, repo, n)
-  const d = JSON.parse(await gh('pr', 'view', String(n), '--repo', repo, '--json', 'number,title,body,author,url,isDraft,baseRefName,headRefName,headRefOid,additions,deletions,files,statusCheckRollup'))
+  const [d, comments] = await Promise.all([
+    gh('pr', 'view', String(n), '--repo', repo, '--json', 'number,title,body,author,url,isDraft,createdAt,baseRefName,headRefName,headRefOid,additions,deletions,files,statusCheckRollup').then(JSON.parse),
+    lineComments(repo, n),
+  ])
   // branch mode: checked out while the project is on the PR's branch. ponytail: gh names a fork's branch differently
   const onBranch = p && getPrefs().reviewCheckout === 'branch' && (await gitStatus(p.path))?.branch === d.headRefName
   const checkout = existsSync(join(dir, '.git')) ? dir : onBranch ? p.path : undefined
   const checkoutSha = checkout && (await gitIn(checkout, 'rev-parse', 'HEAD').catch(() => null))?.stdout.trim() // may be behind headSha
   return {
-    repo, number: n, title: d.title, author: d.author?.login ?? '', url: d.url, draft: !!d.isDraft, body: d.body ?? '',
+    repo, number: n, title: d.title, author: d.author?.login ?? '', url: d.url, draft: !!d.isDraft, createdAt: Date.parse(d.createdAt), body: d.body ?? '',
     base: d.baseRefName, head: d.headRefName, headSha: d.headRefOid, additions: d.additions, deletions: d.deletions,
     files: (d.files ?? []).map((f: { path: string; additions: number; deletions: number }) => ({ path: f.path, additions: f.additions, deletions: f.deletions })),
     checks: (d.statusCheckRollup ?? []).map(checkOf),
+    comments,
     ...(p ? { projectId: p.id } : {}),
     ...(checkout ? { checkout } : {}),
     ...(checkoutSha ? { checkoutSha } : {}),
@@ -271,13 +284,13 @@ export function guidePrompt(d: PrDetail, diffFile: string, cwd: string) {
     '',
     'Write:',
     '- "overview": 2 to 4 sentences: what the PR does and why, as the diff shows it, not as the description promises.',
-    '- "steps": 3 to 8 steps in the order a reviewer should read, from where the change starts to its leaves. Each has "title" (up to 8 words), "text" (two short paragraphs as two strings: what changed, then why it matters or what could go wrong; `code` in backticks), "files" (changed paths it covers, exactly as listed above; every changed file belongs to a step) and "checks": 1 to 3 specific claims the reviewer should confirm by looking, each with its "file" and the new-side "line" in the diff where to look. A claim is a fact to verify ("the lock is released on the error path"), not advice. Put what looks wrong or risky in the checks.',
+    '- "steps": 3 to 8 steps in the order a reviewer should read, from where the change starts to its leaves. Each has "title" (up to 8 words), "text" (two short paragraphs as two strings: what changed, then why it matters or what could go wrong; `code` in backticks), "files" (changed paths it covers, exactly as listed above; every changed file belongs to a step) and "checks": 1 to 3 specific claims the reviewer should confirm by looking, each with a "title" (2 to 5 words naming it, like "Lock released on error"), its "file" and the "line" to look at in the new version of the file: a changed line, or an unchanged one the change depends on. A claim is a fact to verify ("the lock is released on the error path"), not advice. Put what looks wrong or risky in the checks.',
     '- "flow": the main call chain before and after the change, for a diagram. "title" says what the chain does in a few words; "before" is the chain\'s names (function, class, handler, command) in call order; "after" is the chain with the PR in it: each item has "name", "mark" ("added" or "changed", left out when untouched) and "step" (the number of the step that covers it). Linear, up to 8 items each. Leave "flow" out when the PR has no call chain worth drawing (docs, config, renames).',
     '- "tests": "run" (the commands that start it, from the repo\'s own scripts, if it runs), "manual" (3 to 8 one-sentence steps a person follows to check the PR by hand: what to do and what to expect) and "agent" (one paragraph for a coding agent working alone in this checkout: how to build and run it, what to exercise, what to report).',
     '',
     'Reply with one JSON code block and nothing else:',
     '```json',
-    '{"overview": "...", "steps": [{"title": "...", "text": ["...", "..."], "files": ["src/a.ts"], "checks": [{"claim": "...", "file": "src/a.ts", "line": 42}]}], "flow": {"title": "...", "before": ["main()", "load()"], "after": [{"name": "main()"}, {"name": "parseArgs()", "mark": "added", "step": 1}, {"name": "load()", "mark": "changed", "step": 2}]}, "tests": {"run": ["npm install", "npm run dev"], "manual": ["..."], "agent": "..."}}',
+    '{"overview": "...", "steps": [{"title": "...", "text": ["...", "..."], "files": ["src/a.ts"], "checks": [{"title": "...", "claim": "...", "file": "src/a.ts", "line": 42}]}], "flow": {"title": "...", "before": ["main()", "load()"], "after": [{"name": "main()"}, {"name": "parseArgs()", "mark": "added", "step": 1}, {"name": "load()", "mark": "changed", "step": 2}]}, "tests": {"run": ["npm install", "npm run dev"], "manual": ["..."], "agent": "..."}}',
     '```',
   ].join('\n')
 }
@@ -385,16 +398,45 @@ export async function testChat(repo: string, n: number, model: ModelChoice): Pro
 /* ---------- the review, sent to GitHub ---------- */
 
 const EVENTS: Record<ReviewEvent, string> = { approve: 'APPROVE', 'request-changes': 'REQUEST_CHANGES', comment: 'COMMENT' }
+const commit = (sha: string) => {
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(t('Not a commit: {sha}', { sha }))
+}
 /**
- * The review, on the commit the user was shown (`sha`), so it never covers commits pushed after. An approval of a
+ * The review, on the commit the user was shown (`sha`), so it never covers commits pushed after, with the line
+ * comments drafted on that commit's diff (older ones are in the body the renderer started from). An approval of a
  * commit that's no longer the PR's head is refused: there's code in it nobody looked at. gh pr review can't pin one.
  */
 export async function submitReview(repo: string, n: number, event: ReviewEvent, body: string, sha: string) {
-  base(repo, n)
-  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(t('Not a commit: {sha}', { sha }))
-  if (event !== 'approve' && !body.trim()) throw new Error(t('Write what to change, or your comment, first.'))
+  const f = base(repo, n) + '.review.json'
+  commit(sha)
+  const drafts = (getState(repo, n).drafts ?? []).filter((c) => c.sha === sha)
+  if (event !== 'approve' && !body.trim() && !drafts.length) throw new Error(t('Write what to change, or your comment, first.'))
   const head = JSON.parse(await gh('pr', 'view', String(n), '--repo', repo, '--json', 'headRefOid')).headRefOid
   if (event === 'approve' && head !== sha) throw new Error(t('New commits came in after you opened this PR ({sha} is its head now). Reload it and look at them before approving.', { sha: String(head).slice(0, 7) }))
-  await gh('api', '--method', 'POST', `repos/${repo}/pulls/${n}/reviews`, '-f', `commit_id=${sha}`, '-f', `event=${EVENTS[event]}`, ...(body.trim() ? ['-f', `body=${body.trim()}`] : []))
-  putState(repo, n, { ...getState(repo, n), submitted: { at: Date.now(), event } })
+  const comments = drafts.map(({ path, line, side, body }) => ({ path, line, side, body }))
+  mkdirSync(dirname(f), { recursive: true })
+  writeFileSync(f, JSON.stringify({ commit_id: sha, event: EVENTS[event], ...(body.trim() ? { body: body.trim() } : {}), comments })) // an array of objects: too much for -f
+  try {
+    await gh('api', '--method', 'POST', `repos/${repo}/pulls/${n}/reviews`, '--input', f)
+  } finally {
+    rmSync(f, { force: true })
+  }
+  putState(repo, n, { ...getState(repo, n), drafts: [], submitted: { at: Date.now(), event } })
+}
+
+/** A file of the PR as it is at `sha`, as text: the lines around a spot-check the diff doesn't show. */
+export function fileAt(repo: string, n: number, sha: string, path: string): Promise<string> {
+  base(repo, n)
+  commit(sha)
+  const parts = path.split('/')
+  if (parts.some((x) => !x || x === '.' || x === '..')) throw new Error(t('Not a file in the PR: {path}', { path }))
+  return ghRaw('api', '-H', 'Accept: application/vnd.github.raw', `repos/${repo}/contents/${parts.map(encodeURIComponent).join('/')}?ref=${sha}`)
+}
+
+/** One line comment, posted now outside a review, on the commit the user was shown. */
+export async function postComment(repo: string, n: number, sha: string, c: LineComment) {
+  base(repo, n)
+  commit(sha)
+  if (!c.body.trim()) throw new Error(t('Write the comment first.'))
+  await gh('api', '--method', 'POST', `repos/${repo}/pulls/${n}/comments`, '-f', `body=${c.body.trim()}`, '-f', `commit_id=${sha}`, '-f', `path=${c.path}`, '-F', `line=${c.line}`, '-f', `side=${c.side}`)
 }

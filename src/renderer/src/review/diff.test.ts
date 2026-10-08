@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseDiff, findFile, fileKey, reviewBody, unquote } from './diff'
+import { parseDiff, findFile, fileKey, reviewBody, unquote, withLines } from './diff'
 import type { ReviewGuide } from '../../../shared/types'
 
 const DIFF = `diff --git a/src/a.ts b/src/a.ts
@@ -109,6 +109,20 @@ describe('parseDiff paths', () => {
   })
 })
 
+describe('withLines', () => {
+  // a.ts at the head: lines 1..20; the diff changes line 10 (one line added there)
+  const text = Array.from({ length: 20 }, (_, i) => `n${i + 1}`).join('\n') + '\n'
+  const f = parseDiff('diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -8,3 +8,4 @@\n n8\n n9\n+n10\n n11\n')[0]
+  const rows = (x: typeof f) => x.hunks.map((h) => h.lines.map((l) => `${l.k.trim()}${l.old ?? ''}/${l.new ?? ''}`).join(' '))
+  it('adds the lines around a line outside the diff, with both sides numbered', () => {
+    expect(rows(withLines(f, [2, 16], text, 1))).toEqual(['1/1 2/2 3/3', '8/8 9/9 +/10 10/11', '14/15 15/16 16/17'])
+  })
+  it('stops at a hunk, merges close lines, and leaves lines in the diff and past the end alone', () => {
+    expect(rows(withLines(f, [5, 6, 10, 99], text, 2)).slice(0, 2)).toEqual(['3/3 4/4 5/5 6/6 7/7', '8/8 9/9 +/10 10/11'])
+    expect(withLines(f, [10, 99], text)).toBe(f)
+  })
+})
+
 describe('reviewBody', () => {
   const g: ReviewGuide = {
     headSha: 'abc',
@@ -116,13 +130,17 @@ describe('reviewBody', () => {
     steps: [{ title: 'Upload', text: ['x'], files: ['a.ts'], checks: [{ claim: 'retries once', file: 'a.ts', line: 3 }, { claim: 'saves last', file: 'a.ts' }] }],
     tests: { manual: ['sign in', 'sync'], agent: 'run it' },
   }
-  it('starts from notes, open spot-checks and undone manual tests', () => {
-    expect(reviewBody(g, { done: { 'c0.1': true, t0: true }, notes: { Upload: ' never resets ', Other: ' ' } })).toBe(
-      '## Notes\n**Upload**\nnever resets\n\n## Not confirmed\n- retries once (a.ts:3)\n\n## Manual tests not done\n- sync',
+  it('starts from notes, the spot-checks of unfinished steps and undone manual tests', () => {
+    expect(reviewBody(g, { done: { t0: true }, notes: { Upload: ' never resets ', Other: ' ' } })).toBe(
+      '## Notes\n**Upload**\nnever resets\n\n## Not confirmed\n- retries once (a.ts:3)\n- saves last (a.ts)\n\n## Manual tests not done\n- sync',
     )
   })
   it('is empty when everything is done and nothing noted', () => {
-    expect(reviewBody(g, { done: { 'c0.0': true, 'c0.1': true, t0: true, t1: true }, notes: {} })).toBe('')
+    expect(reviewBody(g, { done: { s0: true, t0: true, t1: true }, notes: {} })).toBe('')
+  })
+  it('keeps line comments drafted on an older commit as text; the ones on this commit go on their lines', () => {
+    const drafts = [{ path: 'a.ts', line: 3, side: 'RIGHT' as const, body: 'now ', sha: 'new1' }, { path: 'a.ts', line: 9, side: 'LEFT' as const, body: 'gone?', sha: 'old2345678' }]
+    expect(reviewBody(g, { done: { s0: true, t0: true, t1: true }, notes: {}, drafts }, 'new1')).toBe('## Comments on an older commit\n**a.ts:9** (old2345)\ngone?')
   })
 })
 

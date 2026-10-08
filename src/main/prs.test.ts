@@ -16,7 +16,7 @@ const gh = vi.hoisted(() => vi.fn())
 vi.mock('./sync', () => ({ gh, ghRaw: gh }))
 vi.mock('./log', () => ({ log: () => {} }))
 import { runClaude } from './agents/claude'
-import { base, buildGuide, checkOf, checkout, cleanup, getPr, guidePrompt, mergePrs, parseGuide, projectFor, setProjects, submitReview, testChat } from './prs'
+import { base, buildGuide, checkOf, checkout, cleanup, getPr, getState, guidePrompt, mark, mergePrs, parseGuide, projectFor, setProjects, submitReview, testChat } from './prs'
 
 const found = (repo: string, number: number, updatedAt: string) => ({ number, title: `t${number}`, repository: { nameWithOwner: repo }, author: { login: 'ana' }, updatedAt, url: '', isDraft: false })
 
@@ -76,8 +76,10 @@ describe('prs', () => {
     const was = git(dirs[0], 'rev-parse', 'HEAD')
     const now = push(1, 'newer')
     gh.mockResolvedValueOnce(JSON.stringify({ title: 't', author: { login: 'a' }, url: '', body: '', baseRefName: 'main', headRefName: 'pr1', headRefOid: now, additions: 1, deletions: 0, files: [], statusCheckRollup: [] }))
+    gh.mockResolvedValueOnce('{"id":5,"path":"f","line":2,"side":"LEFT","body":"hm","author":"bo","at":"2026-10-01T00:00:00Z"}\n') // its line comments, one per line
     const d = await getPr('acme/app', 1)
     expect([d.checkout, d.checkoutSha, d.headSha]).toEqual([dirs[0], was, now])
+    expect(d.comments).toEqual([{ id: 5, path: 'f', line: 2, side: 'LEFT', body: 'hm', author: 'bo', at: Date.parse('2026-10-01T00:00:00Z') }])
   }, 30_000)
   it("won't switch the project's branch under an agent working there (branch mode)", async () => {
     const { proj, git } = await fixture()
@@ -111,14 +113,35 @@ describe('prs', () => {
     fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
     const seen = 'a'.repeat(40)
     gh.mockReset()
-    gh.mockImplementation(async (...a: string[]) => (a[0] === 'pr' ? JSON.stringify({ headRefOid: 'b'.repeat(40) }) : '{}'))
+    let sent: unknown
+    gh.mockImplementation(async (...a: string[]) => {
+      if (a[0] === 'pr') return JSON.stringify({ headRefOid: 'b'.repeat(40) })
+      if (a.includes('--input')) sent = [a[3], JSON.parse(readFileSync(a[a.indexOf('--input') + 1], 'utf8'))]
+      return '{}'
+    })
     await expect(submitReview('acme/app', 1, 'approve', '', seen)).rejects.toThrow(/new commits/i)
     expect(gh.mock.calls.some((c) => c[0] === 'api')).toBe(false)
     await submitReview('acme/app', 1, 'comment', 'hm', seen)
-    expect(gh.mock.calls.find((c) => c[0] === 'api')).toEqual(expect.arrayContaining(['POST', 'repos/acme/app/pulls/1/reviews', `commit_id=${seen}`, 'event=COMMENT', 'body=hm']))
+    expect(sent).toEqual(['repos/acme/app/pulls/1/reviews', { commit_id: seen, event: 'COMMENT', body: 'hm', comments: [] }])
+  })
+  it('sends the line comments drafted on that commit with the review, and clears the drafts', async () => {
+    fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
+    const seen = 'a'.repeat(40)
+    let sent: unknown
+    gh.mockReset()
+    gh.mockImplementation(async (...a: string[]) => {
+      if (a[0] === 'pr') return JSON.stringify({ headRefOid: seen })
+      sent = JSON.parse(readFileSync(a[a.indexOf('--input') + 1], 'utf8'))
+      return '{}'
+    })
+    mark('acme/app', 1, { drafts: [{ path: 'a.ts', line: 3, side: 'RIGHT', body: 'why?', sha: seen }, { path: 'a.ts', line: 9, side: 'LEFT', body: 'old', sha: 'c'.repeat(40) }] })
+    await expect(submitReview('acme/app', 1, 'request-changes', ' ', 'c'.repeat(39) + 'd')).rejects.toThrow(/write/i) // no body, no drafts on that commit
+    await submitReview('acme/app', 1, 'request-changes', ' ', seen)
+    expect(sent).toEqual({ commit_id: seen, event: 'REQUEST_CHANGES', comments: [{ path: 'a.ts', line: 3, side: 'RIGHT', body: 'why?' }] })
+    expect(getState('acme/app', 1).drafts).toEqual([])
   })
   it("tells an agent in WSL its Linux paths", () => {
-    const d = { repo: 'acme/app', number: 1, title: 't', author: 'a', url: '', draft: false, body: '', base: 'main', head: 'x', headSha: 's', additions: 0, deletions: 0, files: [], checks: [] }
+    const d = { repo: 'acme/app', number: 1, title: 't', author: 'a', url: '', draft: false, createdAt: 0, comments: [], body: '', base: 'main', head: 'x', headSha: 's', additions: 0, deletions: 0, files: [], checks: [] }
     const prompt = guidePrompt(d, 'C:/Users/me/those-guys/reviews/acme/app/pr-1.diff', '//wsl.localhost/Ubuntu/home/me/those-guys/reviews/acme/app/pr-1')
     expect(prompt).toContain('/mnt/c/Users/me/those-guys/reviews/acme/app/pr-1.diff')
     expect(prompt).toContain('(/home/me/those-guys/reviews/acme/app/pr-1)')

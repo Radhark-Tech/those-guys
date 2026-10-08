@@ -181,16 +181,16 @@ export function Rail() {
     <nav className="rail" aria-label={t('Views')}>
       {nv('sessions', t('Sessions'), '--claude', '⌘1')}
       {nv('code', t('Code'), '--codex', '⌘2')}
-      {nv('skills', 'Skills', '--gemini', '⌘3')}
-      {nv('artifacts', t('Artifacts'), '--brand', '⌘4')}
-      {nv('workflows', t('Workflows & teams'), '--tunnel', '⌘5')}
+      {nv('review', t('Review'), '--ok', '⌘3')}
+      {nv('skills', 'Skills', '--gemini', '⌘4')}
+      {nv('artifacts', t('Artifacts'), '--brand', '⌘5')}
+      {nv('workflows', t('Workflows & teams'), '--tunnel', '⌘6')}
       <hr className="rsep" />
-      <button className="nv" aria-current={view === 'meetings'} style={tint('--db')} onClick={() => (liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? t('Meetings · {status} ⌘6', { status: REC[rec] }) : t('Meetings ⌘6'))}>
+      <button className="nv" aria-current={view === 'meetings'} style={tint('--db')} onClick={() => (liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? t('Meetings · {status} ⌘7', { status: REC[rec] }) : t('Meetings ⌘7'))}>
         <RailIcon name="meetings" set={icons} />
         {rec && <span className={rec === 'recording' ? 'led rec' : 'led busy rec'} style={{ ['--sc' as any]: 'var(--rec)' }} />}
         <small>{rec === 'recording' ? t('Recording') : t('Meetings')}</small>
       </button>
-      {nv('review', t('Review'), '--ok', '⌘7')}
       <button className="nv theme" style={tint('--dev')} title={kbd(t('Theme · ⌥⌘T flips light/dark'))} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right + 6, r.top, themeMenu(icons)) }}>
         <RailIcon name="theme" set={icons} />
         <small>{t('Theme')}</small>

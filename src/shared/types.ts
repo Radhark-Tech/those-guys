@@ -214,6 +214,8 @@ export interface Pr {
   guide?: { steps: number; done: number } // once a guide is written: its steps, and how many are ticked
   writing?: boolean // an agent is writing its guide right now
 }
+/** A comment on a line of a PR's diff: the new side (RIGHT), or the old one (LEFT) for a removed line. */
+export interface LineComment { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string }
 /** A PR opened in Review: what gh says about it, and where it's checked out. */
 export interface PrDetail {
   repo: string
@@ -222,6 +224,7 @@ export interface PrDetail {
   author: string
   url: string
   draft: boolean
+  createdAt: number
   body: string
   base: string
   head: string
@@ -230,6 +233,7 @@ export interface PrDetail {
   deletions: number
   files: { path: string; additions: number; deletions: number }[]
   checks: { name: string; state: 'pass' | 'fail' | 'pending' }[]
+  comments: (LineComment & { id: number; author: string; at: number })[] // on GitHub, on lines of this diff
   projectId?: string
   checkout?: string // the folder it's checked out in, when it is
   checkoutSha?: string // the commit there, which can be behind headSha
@@ -238,12 +242,12 @@ export interface PrDetail {
 export interface ReviewGuide {
   headSha: string // the commit it was written for; newer commits make it stale
   overview: string
-  steps: { title: string; text: string[]; files: string[]; checks: { claim: string; file: string; line?: number }[] }[]
+  steps: { title: string; text: string[]; files: string[]; checks: { title?: string; claim: string; file: string; line?: number }[] }[]
   flow?: { title?: string; before: string[]; after: { name: string; mark?: 'added' | 'changed'; step?: number }[] }
   tests: { run?: string[]; manual: string[]; agent: string }
 }
 /**
- * ~/those-guys/reviews/<owner>/<repo>/pr-N.json. `done` keys: s<i> a step, c<i>.<j> a spot-check, t<i> a manual test,
+ * ~/those-guys/reviews/<owner>/<repo>/pr-N.json. `done` keys: s<i> a step (its spot-checks with it), t<i> a manual test,
  * f:<path> a file. Notes are per step title, so a rewritten guide keeps them.
  */
 export interface ReviewState {
@@ -252,6 +256,7 @@ export interface ReviewState {
   notes: Record<string, string>
   testChatId?: string
   submitted?: { at: number; event: string }
+  drafts?: (LineComment & { sha: string })[] // line comments waiting for the review, each on the diff of its commit
 }
 export type ReviewEvent = 'approve' | 'request-changes' | 'comment'
 

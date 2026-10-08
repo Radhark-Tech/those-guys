@@ -1,6 +1,6 @@
 // The one contract between renderer and main: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, ChatMeta, Outdated, Meeting, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import type { Account, ChatMeta, Outdated, Meeting, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t } from './i18n'
 import type { Detected, Look, Prefs } from '../main/look'
@@ -263,6 +263,10 @@ export interface Calls {
   'prs:testChat': (repo: string, n: number, model: ModelChoice) => string
   /** Send your review to GitHub, on the commit you were shown; an approval of a commit that's no longer its head is refused. */
   'prs:review': (repo: string, n: number, event: ReviewEvent, body: string, sha: string) => void
+  /** A file of the PR at a commit, for the lines around a spot-check outside the diff. */
+  'prs:file': (repo: string, n: number, sha: string, path: string) => string
+  /** One line comment, posted now outside a review. */
+  'prs:comment': (repo: string, n: number, sha: string, c: LineComment) => void
   /** Show its checkout (or the reviews folder) in Finder. */
   'prs:reveal': (repo: string, n: number) => void
 
@@ -438,6 +442,8 @@ export const ARGS: { [K in CallName]: string } = {
   'prs:guide': 's n o',
   'prs:testChat': 's n o',
   'prs:review': 's n approve|request-changes|comment s s',
+  'prs:comment': 's n s o',
+  'prs:file': 's n s s',
   'prs:reveal': 's n',
   'files:take': '',
   'code:dirty': 's[]',
@@ -547,7 +553,7 @@ export const ReviewGuideSchema = z.object({
     title: z.string().trim().min(1).max(160),
     text: z.array(z.string()).min(1).max(4),
     files: z.array(z.string()),
-    checks: z.array(z.object({ claim: z.string().trim().min(1), file: z.string(), line: absent(z.number().int().positive()) })).default([]),
+    checks: z.array(z.object({ title: absent(z.string().trim().max(80)), claim: z.string().trim().min(1), file: z.string(), line: absent(z.number().int().positive()) })).default([]),
   })).min(1).max(15),
   flow: absent(z.object({
     title: z.string().optional(),
@@ -556,4 +562,9 @@ export const ReviewGuideSchema = z.object({
   })),
   tests: z.object({ run: z.array(z.string()).optional(), manual: z.array(z.string()), agent: z.string() }),
 })
-export const ReviewMarkSchema = z.object({ done: z.record(z.string(), z.boolean()).optional(), notes: z.record(z.string(), z.string()).optional() }).strict()
+export const LineCommentSchema = z.object({ path: z.string().min(1), line: z.number().int().positive(), side: z.enum(['LEFT', 'RIGHT']), body: z.string() }).strict()
+export const ReviewMarkSchema = z.object({
+  done: z.record(z.string(), z.boolean()).optional(),
+  notes: z.record(z.string(), z.string()).optional(),
+  drafts: z.array(LineCommentSchema.extend({ sha: z.string() })).optional(),
+}).strict()

@@ -1037,14 +1037,21 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .rgh { display:flex; flex-direction:column; align-items:flex-start; gap:6px; text-align:left; padding:16px 10px; line-height:1.5 }
 .rgh .btn { margin-top:6px }
 .rmain { display:flex; flex-direction:column; min-height:0; min-width:0 }
-.rmain > .tbar { padding:10px 12px }
+.rmain > .tbar { padding:14px 16px; gap:10px }
+.rmain > .tbar > :not(.stitle) { flex:none }
+.rmain .stitle { flex:1; margin-right:14px }
+.rmain .stitle small { flex-wrap:wrap; row-gap:3px } /* wraps under the buttons' left edge instead of running beneath them */
+.rmain .ib small.cnt { min-width:18px; padding:0 5px; border-radius:9px; background:color-mix(in srgb, currentColor 18%, transparent); font-size:11px; font-weight:700; text-align:center }
+.sscroll > .loader { background:none; padding:40px 0 }
+.sscroll > .loader .guys { gap:10px } .sscroll > .loader .pet { width:34px } .sscroll > .loader p { font-size:12px }
+.rbody > .loader { height:100%; background:none }
 .rmain .stitle small code { font-size:11px; padding:0 5px; color:var(--muted) }
 .rmain .ci { display:inline-flex; align-items:center; gap:4px; color:var(--ok) } .rmain .ci.fail { color:var(--err) } .rmain .ci.run { color:var(--warn) }
 .rmain .ci .ico, .rmain .ib .ico { color:inherit; width:13px; height:13px }
 .rmain .ib .ico { stroke:var(--c) } .rmain .ib.go .ico { stroke:currentColor }
 .rnums { display:inline-flex; gap:6px; font-variant-numeric:tabular-nums; flex:none }
 .pl { color:var(--ok) } .mi { color:var(--err) } .wn { color:var(--warn) }
-.rtabs { display:flex; align-items:center; gap:4px; padding:0 12px 10px }
+.rtabs { display:flex; align-items:center; gap:4px; padding:0 16px 10px }
 .rtabs button { padding:5px 14px; border-radius:7px; color:var(--muted); font-size:13px }
 .rtabs button:hover { color:var(--text) }
 .rtabs button[aria-selected="true"] { background:var(--pane); color:var(--text); box-shadow:0 0 0 1px var(--line), var(--lift) }
@@ -1064,11 +1071,15 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .rbody h6 small { letter-spacing:0; text-transform:none; margin-left:6px }
 /* overview */
 .rovw { display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:32px; padding:24px 0 8px; align-items:start }
-.rmd { font-size:13.5px; line-height:1.65; min-width:0; overflow-wrap:anywhere }
-.rmd h1, .rmd h2, .rmd h3 { font-size:15px; margin:18px 0 6px } .rmd > :first-child { margin-top:0 }
-.rmd p { margin:0 0 10px } .rmd ul, .rmd ol { margin:0 0 10px; padding-left:22px }
-.rmd pre code { background:none; padding:0 }
-.rmd img { max-width:100% } .rmd a { color:var(--tunnel) } .rmd pre { background:var(--pane); border:1px solid var(--line); border-radius:7px; padding:8px 10px; overflow:auto }
+/* the PR's description as GitHub shows it: a comment by its author */
+.av { border-radius:50%; flex:none; background:var(--raised) }
+.rcomment { display:flex; gap:14px; align-items:flex-start; min-width:0 }
+.rcbox { --hd:color-mix(in srgb, var(--raised) 45%, var(--pane)); flex:1; min-width:0; position:relative; border:1px solid var(--line2); border-radius:8px; background:var(--pane) }
+.rcbox::before { content:''; position:absolute; left:-7px; top:14px; width:12px; height:12px; background:var(--hd); border:solid var(--line2); border-width:0 0 1px 1px; transform:rotate(45deg) }
+.rcbox > header { padding:10px 16px; background:var(--hd); border-bottom:1px solid var(--line2); border-radius:8px 8px 0 0; font-size:13px; color:var(--muted) }
+.rcbox > header b { color:var(--text); font-weight:600 }
+.rcbox > .mdbody { max-width:none; margin:0; padding:18px 22px 20px }
+.rcbox > .sempty { padding:18px 22px; margin:0 }
 .rside { display:flex; flex-direction:column; gap:12px }
 .rcard { border:1px solid var(--line); border-radius:10px; background:var(--pane); padding:12px 14px }
 .rcard h6 { margin:0 0 8px }
@@ -1115,15 +1126,33 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .rtext h3 { font-size:19px; margin:0 0 6px; font-weight:650 }
 .rstep.done .rtext h3 { color:var(--muted) }
 .rsn { display:flex; align-items:center; gap:14px; color:var(--faint); margin-bottom:14px; font-variant-numeric:tabular-nums }
-.rsn label, .dhead label, .rdtop label { display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--muted); font-size:12.5px }
+.dhead label, .rdtop label { display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--muted); font-size:12.5px }
 .rbody input[type=checkbox] { accent-color:var(--ok); margin:0; flex:none; cursor:pointer }
-.rck { display:flex; flex-direction:column; gap:2px }
-.rck label { display:flex; align-items:flex-start; gap:9px; padding:5px 8px; margin:0 -8px; border-radius:6px; cursor:pointer; font-size:13px; line-height:1.5 }
-.rck label:hover { background:var(--pane) }
-.rck input { margin-top:4px !important }
-.rck label:has(input:checked) > span { color:var(--muted) }
-.fref { font:11.5px var(--mono); color:var(--tunnel); margin-left:6px; overflow-wrap:anywhere; text-align:left }
-.fref:hover { text-decoration:underline }
+/* a step's spot-checks: a list to jump by, the checks themselves under their lines in the diff, one Done */
+.dchip { display:inline-flex; align-items:center; gap:5px; color:var(--ok); font-weight:600; font-size:12px }
+.dchip .ico { width:13px; height:13px; stroke-width:2.4; color:inherit }
+.jl { display:flex; flex-direction:column; gap:1px }
+.jl button { display:flex; align-items:center; gap:9px; padding:5px 8px; margin:0 -8px; border-radius:6px; text-align:left; font-size:13px; min-width:0 }
+.jl button:hover { background:var(--pane) }
+.jl button span { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.jl .ico { width:14px; height:14px; color:var(--warn); flex:none }
+.jl small { font:11.5px var(--mono); color:var(--tunnel); flex:none }
+.dfoot { display:flex; align-items:center; gap:12px; margin-top:20px }
+.dfoot small { color:var(--faint); font-size:12px }
+.dbtn { display:inline-flex; align-items:center; gap:8px; height:34px; padding:0 16px 0 13px; border-radius:8px; background:var(--text); color:var(--pane); font-weight:600; font-size:13px }
+.dbtn .ico { width:15px; height:15px; stroke-width:2.2; color:inherit }
+.dbtn.on { background:color-mix(in srgb, var(--ok) 14%, var(--pane)); color:var(--ok); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--ok) 45%, transparent) }
+table.dt tr.hl { background:color-mix(in srgb, var(--warn) 18%, transparent) } table.dt tr.hl td:first-child { box-shadow:inset 3px 0 var(--warn) }
+table.dt tr.gn td { font:13px/1.55 var(--sans); color:var(--text); white-space:normal; background:var(--sunk); border-block:1px solid var(--line) }
+table.dt tr.gn .gnote { position:sticky; left:0; margin:8px 14px 10px; width:min(660px, calc(100cqw - 28px)) } /* stays in view when the code scrolls sideways */
+.gnote { border:1px solid var(--line); border-left:3px solid var(--warn); border-radius:8px; background:var(--pane); box-shadow:var(--lift) }
+.gnote header { display:flex; align-items:center; gap:8px; padding:7px 8px 0 12px; font-size:12.5px }
+.gnote header > .ico { width:14px; height:14px; color:var(--warn); flex:none }
+.gnote header b { font-weight:600 } .gnote header small { color:var(--faint); font-size:11.5px }
+.gnote header .btn.sm { display:inline-flex; align-items:center; gap:5px; padding:3px 8px; font-size:12px }
+.gnote header .btn.sm .ico { width:13px; height:13px }
+.gnote p { margin:2px 0 0; padding:0 12px 10px; font-size:13px; line-height:1.6 }
+.gloose { display:flex; flex-direction:column; gap:8px; padding:10px 14px; border-bottom:1px solid var(--line); background:var(--sunk) }
 .rfiles { display:flex; flex-direction:column; gap:1px }
 .rnote { width:100%; margin-top:16px; min-height:64px; resize:vertical; border:1px solid var(--line); border-radius:8px; background:var(--pane); padding:9px 11px; font-size:13px; line-height:1.5; outline:none; field-sizing:content; max-height:240px }
 .rnote:focus { border-color:var(--line2) }
@@ -1149,6 +1178,24 @@ table.dt tr.at { background:color-mix(in srgb, var(--warn) 20%, transparent); bo
 table.dt tr.fold td { color:var(--faint); font:11.5px/1 var(--sans); background:var(--sunk); padding:7px 14px; border-block:1px solid var(--line) }
 table.dt tr.fold td code { margin-left:10px; background:none; color:var(--muted) }
 table.dt tr.fold:first-child td { border-top:0 }
+/* line comments, as on GitHub: + on a line's gutter, the thread under it */
+table.dt td.sg { position:relative }
+.addc { position:absolute; top:2px; left:-9px; width:18px; height:18px; border-radius:5px; display:none; place-items:center; background:var(--tunnel); color:#fff }
+.addc .ico { width:12px; height:12px; stroke:currentColor; stroke-width:2.6 }
+table.dt tr:hover .addc { display:grid } .addc:hover { filter:brightness(1.12) }
+.dscroll { container-type:inline-size }
+table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:normal; background:var(--sunk); border-block:1px solid var(--line) }
+.cthread { position:sticky; left:0; width:100cqw; box-sizing:border-box; padding:10px 14px; display:flex; flex-direction:column; gap:8px } /* stays in view when the code scrolls sideways */
+.cnote, .cform { max-width:760px; border:1px solid var(--line2); border-radius:8px; background:var(--pane) }
+.cnote header { display:flex; align-items:center; gap:8px; padding:7px 12px; border-bottom:1px solid var(--line); font-size:12.5px; color:var(--faint) }
+.cnote header b { color:var(--text); font-weight:600 }
+.cnote header .chip { font-size:10.5px; font-weight:600; padding:1px 7px; border-radius:4px; color:var(--warn); background:color-mix(in srgb, var(--warn) 14%, transparent) }
+.cnote header button { color:var(--muted); font-size:12px } .cnote header button:hover { color:var(--text) }
+.cnote .mdbody { max-width:none; margin:0; padding:10px 12px 2px; font-size:13px }
+.cform { padding:8px; display:flex; flex-direction:column; gap:8px }
+.cform textarea { min-height:84px; max-height:320px; resize:vertical; field-sizing:content; border:1px solid var(--line); border-radius:6px; background:var(--sunk); padding:8px 10px; font:13px/1.5 var(--sans); color:var(--text); outline:none }
+.cform textarea:focus { border-color:var(--tunnel) }
+.cform .racts { flex-wrap:nowrap; align-items:center }
 /* diff tab */
 .rdiff { display:grid; grid-template-columns:280px minmax(0,1fr); min-height:0; flex:1 }
 .rdiff nav { overflow:auto; border-right:1px solid var(--line); padding:10px 10px 20px; background:var(--sunk) }

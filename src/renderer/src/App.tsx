@@ -59,7 +59,7 @@ function useShortcuts() {
       if (!mod(e)) return
       if (e.altKey && e.code === 'KeyT') { e.preventDefault(); toggleDark(); return } // e.code: ⌥ turns e.key into †
       const k = e.key.toLowerCase()
-      const views = { '1': 'sessions', '2': 'code', '3': 'skills', '4': 'artifacts', '5': 'workflows', '6': 'meetings', '7': 'review' } as const
+      const views = { '1': 'sessions', '2': 'code', '3': 'review', '4': 'skills', '5': 'artifacts', '6': 'workflows', '7': 'meetings' } as const
       if (k in views) { e.preventDefault(); set({ view: views[k as keyof typeof views] }); return }
       const pid = get().active
       if (!pid) return
