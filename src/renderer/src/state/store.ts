@@ -69,7 +69,7 @@ export interface AppState {
   ready: boolean
   projects: Project[]
   active: string | null
-  view: 'sessions' | 'code' | 'files' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'review'
+  view: 'sessions' | 'code' | 'files' | 'quick' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'review'
   /** Files opened from Finder have tabs open: the Files tab shows in the project strip. */
   files: boolean
   accounts: { account: Account; models: ModelInfo[]; default: string }[]
@@ -94,6 +94,9 @@ export interface AppState {
   prs: Pr[] | null
   prSel: { repo: string; number: number; tab?: 'overview' | 'guide' | 'diff' | 'test' } | null
   ws: Record<string, Workspace>
+  /** The quick bar's chats (no project), newest first, and the one open in the Quick tab. */
+  quick: string[]
+  quickSel: string | null
   chats: Record<string, ChatState>
   limits: Record<string, RateLimit>
   git: Record<string, GitStatus | null>
@@ -126,6 +129,8 @@ export const useApp = create<AppState>(() => ({
   prs: null,
   prSel: null,
   ws: {},
+  quick: [],
+  quickSel: null,
   chats: {},
   limits: {},
   git: {},

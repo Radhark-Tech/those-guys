@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, Notification, shell, type WebContents } from 'electron'
-import { SOUNDS, isStage, type Sound } from '../shared/types'
+import { QUICK, SOUNDS, isStage, type Sound } from '../shared/types'
 import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, RateLimit, WorkflowRun } from '../shared/types'
 import { load, save, appendLine, readLines, dataDir, replaceFile } from './store'
 import { log } from './log'
@@ -46,16 +46,22 @@ const pendingPerms = new Map<string, (d: PermissionDecision) => void>()
 const asks = new Map<string, (reply: any) => void>() // questions and plans waiting on the user
 let limits: Record<string, RateLimit> = {}
 let wc: WebContents | null = null
+let quickWc: WebContents | null = null // the quick bar (quick.ts): it hears every event and takes the ones it shows
 
 export const attach = (w: WebContents) => {
   wc = w
   limits = load('limits.json', {})
 }
+export const attachQuick = (w: WebContents | null) => (quickWc = w)
+const live = (w: WebContents | null) => (w && !w.isDestroyed() ? w : null)
 export const send = (ch: string, payload: unknown) => {
   if (ch === 'chat:error') log('chat:error', JSON.stringify(payload))
-  return wc && !wc.isDestroyed() && wc.send('tg:event', ch, payload)
+  live(quickWc)?.send('tg:event', ch, payload)
+  return live(wc)?.send('tg:event', ch, payload)
 }
-/** The app's window (not the meeting pill floating beside it). */
+/** To one window only: the both-⌘ shot lands in one place. */
+export const sendTo = (to: 'app' | 'quick', ch: string, payload: unknown) => live(to === 'app' ? wc : quickWc)?.send('tg:event', ch, payload)
+/** The app's window (not the quick bar floating beside it). */
 export const appWindow = () => (wc && !wc.isDestroyed() ? BrowserWindow.fromWebContents(wc) : null)
 /** Bring the app's window to the front; false when there's none. */
 export function showApp(): boolean {
@@ -581,9 +587,10 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     prompt,
     instructions: [
       // a chat outside any project (global workflow runs, meeting chats) has no Artifacts folder
-      meta.projectId ? `Save files you download or produce for the user (images, docs, exports) in ${pathFor(cwd, outDir(meta.projectId))} — they show in the app's Artifacts view. When you hand the user such files, tell them they're in Artifacts.` : '',
+      meta.projectId && meta.projectId !== QUICK ? `Save files you download or produce for the user (images, docs, exports) in ${pathFor(cwd, outDir(meta.projectId))} — they show in the app's Artifacts view. When you hand the user such files, tell them they're in Artifacts.` : '',
       // an agent inside WSL has its own ~: the meetings are on the Windows side
       wslOf(cwd) ? MEETINGS_NOTE.replace('~/those-guys/meetings', pathFor(cwd, join(homedir(), 'those-guys', 'meetings'))) : MEETINGS_NOTE,
+      meta.projectId === QUICK ? 'The user asked this from a small floating bar, outside any project: answer briefly and to the point.' : '',
       meta.meetingId ? `This chat is about the meeting recorded in ${cwd}. Its transcript.md is appended live while the meeting is recorded: re-read it before every answer. summary.md is its summary once written.` : '',
       meta.team ? teamNote(meta) : '',
       meta.lead ? workerNote(meta) : '',

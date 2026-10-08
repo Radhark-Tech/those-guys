@@ -1,12 +1,12 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, ClipboardItem, nativeImage, Notification, powerSaveBlocker, nativeTheme, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, ClipboardItem, nativeImage, Notification, powerSaveBlocker, nativeTheme, systemPreferences, desktopCapturer, type MenuItemConstructorOptions } from 'electron'
 import { pathToFileURL } from 'node:url'
 import { join, basename, dirname, normalize, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { FILES, type Project } from '../shared/types'
-import { ARGS, badArgs, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, ReviewMarkSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
+import { FILES, QUICK, type Project } from '../shared/types'
+import { ARGS, badArgs, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, QuickSendSchema, ReviewMarkSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
 import { load, save } from './store'
 import * as pty from './pty'
 import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, isSha } from './git'
@@ -24,6 +24,7 @@ import * as crew from './crew'
 import * as meetings from './meetings'
 import * as prs from './prs'
 import { watchSnapKeys } from './snap'
+import * as quick from './quick'
 import * as slack from './slack'
 import * as sync from './sync'
 import * as wsl from './wsl'
@@ -40,6 +41,7 @@ const COLORS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db']
 let projects: Project[] = []
 const projectPath = (id: string) => {
   if (id === FILES) return homedir() // the Files space's terminal starts at home
+  if (id === QUICK) return (mkdirSync(join(workflows.home(), 'quick'), { recursive: true }), join(workflows.home(), 'quick'))
   const p = projects.find((x) => x.id === id)
   if (!p) throw new Error(t('Unknown project'))
   return p.path
@@ -156,9 +158,9 @@ const handle = <K extends CallName>(name: K, fn: (e: Electron.IpcMainInvokeEvent
   ipcMain.handle(`tg:${name}`, async (e, ...args) => {
     if (!QUIET.has(name)) log('call', `${name}(${PRIVATE.has(name) ? '…' : args.map(brief).join(', ')})`)
     try {
-      // Only the app's own top frame may call in: the bridge can run shells and write files.
+      // Only the app's own top frame (or the quick bar's) may call in: the bridge can run shells and write files.
       const f = e.senderFrame
-      if (e.sender !== mainWin?.webContents || !f || f.parent || !isAppUrl(f.url)) throw new Error(`tg:${name}: refused from ${f?.url ?? 'unknown frame'}`)
+      if ((e.sender !== mainWin?.webContents && e.sender !== quick.contents()) || !f || f.parent || !isAppUrl(f.url)) throw new Error(`tg:${name}: refused from ${f?.url ?? 'unknown frame'}`)
       const bad = badArgs(ARGS[name], args)
       if (bad) throw new Error(`tg:${name}: ${bad}`)
       return await fn(e, ...(args as Parameters<Calls[K]>))
@@ -168,9 +170,9 @@ const handle = <K extends CallName>(name: K, fn: (e: Electron.IpcMainInvokeEvent
     }
   })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'meetings:mics', 'slack:status', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'meetings:mics', 'slack:status', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
-const PRIVATE = new Set<CallName>(['prs:mark', 'prs:review', 'prs:comment', 'slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'fs:replace', 'git:commit', 'workflows:build', 'teams:build'])
+const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'fs:replace', 'git:commit', 'workflows:build', 'teams:build'])
 
 // Imports run one at a time, so two at once can't bring in the same session twice.
 let queue: Promise<unknown> = Promise.resolve()
@@ -312,7 +314,7 @@ function registerIpc() {
 
   // the editor's file:// provider (VS Code services read and save through this)
   // ...and PR checkouts with a test chat in them (Review), so its links open there
-  const roots = () => [...projects.filter((p) => !p.closed).map((p) => p.path), ...looseFiles, ...checkouts()]
+  const roots = () => [...projects.filter((p) => !p.closed).map((p) => p.path), ...looseFiles, ...checkouts(), join(workflows.home(), 'quick')]
   handle('files:take', () => {
     const taken = pendingFiles
     pendingFiles = []
@@ -361,7 +363,12 @@ function registerIpc() {
   handle('skills:trash', (_e, accountId, name) => skills.trashSkill(accountId, name))
 
   // chats
-  handle('chats:create', (_e, projectId, model, mode) => chats.createChat(projectId, ModelChoiceSchema.parse(model), mode))
+  handle('chats:create', (_e, projectId, model, mode) => {
+    const meta = chats.createChat(projectId, ModelChoiceSchema.parse(model), mode)
+    if (projectId === QUICK) chats.send('quick:changed', null)
+    return meta
+  })
+  handle('chats:quick', () => chats.allChats().filter((m) => m.projectId === QUICK))
   handle('chats:get', (_e, id) => chats.getChat(id))
   handle('chats:send', (_e, id, text, images) => chats.sendSafe(id, text, images))
   handle('chats:image', (_e, projectId, data, ext) => chats.saveImage(projectId, data, ext))
@@ -516,6 +523,25 @@ function registerIpc() {
   handle('prs:comment', (_e, repo, n, sha, c) => prs.postComment(repo, n, sha, LineCommentSchema.parse(c)))
   handle('prs:file', (_e, repo, n, sha, path) => prs.fileAt(repo, n, sha, path))
   handle('prs:reveal', (_e, repo, n) => prs.reveal(repo, n))
+
+  // the quick bar (quick.ts): its size, closing it, and what it hands to the app's window
+  handle('quick:size', (_e, h) => quick.fit(h))
+  handle('quick:hide', () => quick.hide())
+  handle('quick:send', (_e, p) => void (chats.showApp() && chats.sendTo('app', 'quick:send', QuickSendSchema.parse(p))))
+  // what agents (they run as this app) and the meeting recorder may use: Screen Recording, the mic
+  handle('perms:get', () => (process.platform === 'darwin' ? { screen: systemPreferences.getMediaAccessStatus('screen'), mic: systemPreferences.getMediaAccessStatus('microphone') } : { screen: 'granted', mic: 'granted' }))
+  handle('perms:ask', async (_e, which) => {
+    if (which === 'mic' && systemPreferences.getMediaAccessStatus('microphone') === 'not-determined') return void (await systemPreferences.askForMediaAccess('microphone'))
+    // asking once puts the app in Screen Recording's list, where the user turns it on
+    if (which === 'screen') await desktopCapturer.getSources({ types: ['screen'] }).catch(() => {})
+    if (systemPreferences.getMediaAccessStatus(which === 'mic' ? 'microphone' : 'screen') !== 'granted')
+      void shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?Privacy_${which === 'mic' ? 'Microphone' : 'ScreenCapture'}`)
+  })
+  handle('quick:app', (_e, kind, id) => {
+    if (!chats.showApp()) return
+    if (kind === 'meeting') chats.sendTo('app', 'meetings:open', { id })
+    else chats.sendTo('app', 'chat:reveal', { chatId: id, projectId: chats.getChat(id).meta?.projectId })
+  })
 
   // the renderer's answer to an MCP tool that needed the pane layout
   handle('mcp:reply', (_e, reqId, r) => mcp.reply(reqId, r))
@@ -710,6 +736,7 @@ app.on('before-quit', async (e) => {
     teams.stopTeams()
     crew.stopAll()
     meetings.stopAll()
+    quick.destroy()
     chats.stopAll()
     lsp.stopAllServers()
     mcp.stopMcp()

@@ -45,7 +45,7 @@ vi.mock('./workflows', async () => ({
   },
 }))
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
-vi.mock('./pill', () => ({ pillOn: vi.fn(), pillOff: vi.fn(), pillLevel: vi.fn() }))
+vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
 import { getMeeting, listMeetings, meetingChat, nameFrom, setLabel, startMeeting, stopMeeting, summarize, current } from './meetings'
 import { transcriptLine } from '../shared/types'

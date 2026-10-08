@@ -1,9 +1,10 @@
 import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react'
 import { mod } from './api'
-import { useApp, set, get, curSession } from './state/store'
+import { useApp, set, get, curSession, modelLabel, shown } from './state/store'
 import { addPane, addProject, closePane, newSession, openProject, toggleZoom } from './state/actions'
-import { ProjectTabs, Rail, SessionList, Toolbar, StatusBar, addPaneMenu, openEnv, toggleDark } from './chrome/Chrome'
+import { ProjectTabs, Rail, SessionList, QuickList, Toolbar, StatusBar, addPaneMenu, openEnv, toggleDark } from './chrome/Chrome'
 import { PaneTree } from './panes/PaneTree'
+import { ChatPane } from './panes/ChatPane'
 import { Overlays, menuAt } from './ui'
 import { LookPrompt } from './chrome/LookPrompt'
 import { Loader } from './panes/AgentMark'
@@ -13,7 +14,7 @@ import { Onboarding, Profile, loadProfile, WslPrompt, InstallPrompt, UpdatePromp
 import { WorkflowsView } from './workflows/Workflows'
 import { MeetingsView } from './meetings/Meetings'
 import { ReviewView } from './review/Review'
-import { FILES } from '../../shared/types'
+import { FILES, QUICK } from '../../shared/types'
 import { t } from '../../shared/i18n'
 
 // Preload the editor when idle; the loading animation shows only while it's actually loading.
@@ -89,6 +90,21 @@ function useShortcuts() {
   }, [])
 }
 
+/** A quick bar chat, open in the Quick tab. */
+function QuickChat({ chatId }: { chatId: string }) {
+  const chat = useApp((s) => s.chats[chatId])
+  if (!chat) return null
+  return (
+    <section className="pane focus wrun qchat">
+      <header className="ph">
+        <b>{shown(chat.meta.title)}</b>
+        <span className="pmeta">{t('Quick chat')} · {modelLabel(chat.meta.model)}</span>
+      </header>
+      <ChatPane pid={QUICK} chatId={chatId} focused />
+    </section>
+  )
+}
+
 const Code = ({ pid }: { pid: string }) => (
   <ViewBoundary>
     <Suspense fallback={<Loader label={t('those guys are setting up your editor')} />}>
@@ -102,6 +118,7 @@ export function App() {
   const active = useApp((s) => s.active)
   const view = useApp((s) => s.view)
   const hasWs = useApp((s) => !!(active && s.ws[active]))
+  const quickSel = useApp((s) => s.quickSel)
   useShortcuts()
   useEffect(() => {
     if (!ready) return
@@ -121,6 +138,11 @@ export function App() {
         <ReviewView />
       ) : view === 'files' ? (
         <Code pid={FILES} />
+      ) : view === 'quick' ? (
+        <div className="view sessions">
+          <QuickList />
+          {quickSel && <QuickChat chatId={quickSel} />}
+        </div>
       ) : active && hasWs ? (
         view === 'sessions' ? (
           <div className="view sessions">

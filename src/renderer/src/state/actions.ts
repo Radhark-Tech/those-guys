@@ -1,10 +1,11 @@
 import { call, errText } from '../api'
 import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, type AppState, type Pane, type Session } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
-import { FILES, LIGHT_THEMES, DARK_THEMES, type Provider, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
+import { FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type Provider, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
 import { disposeTerm } from '../panes/terms'
 import { loadLook } from '../look'
 import { answerMcp } from './mcp'
+import type { QuickSend } from '../../../shared/ipc'
 import { t } from '../../../shared/i18n'
 
 const SHELL_COLORS = ['--new', '--dev', '--tunnel', '--db', '--shell']
@@ -55,6 +56,7 @@ export async function boot() {
   if (!projects.find((p) => p.id === active)) active = projects[0]?.id ?? null
   set({ projects, accounts, limits, active, workflows, teams, ready: true })
   if (active) await openProject(active)
+  void refreshQuick()
   window.tg.on(onEvent)
   void call('agents:outdated').then((outdated) => set({ outdated })) // asks npm: not in the way of the window
   void takeFiles()
@@ -64,7 +66,8 @@ export async function boot() {
 }
 
 export async function openProject(pid: string) {
-  set({ active: pid, ...(get().view === 'files' ? { view: 'code' as const } : {}) })
+  const v = get().view
+  set({ active: pid, ...(v === 'files' ? { view: 'code' as const } : v === 'quick' ? { view: 'sessions' as const } : {}) })
   try {
     localStorage.setItem('tg.active', pid)
   } catch {}
@@ -420,18 +423,18 @@ export const replacePty = (pid: string, sid: number, ptyId: string) =>
 
 /* ---------- sessions ---------- */
 
-/** The default experience: a fresh chat; a shell only when there's no account to chat with. */
-async function freshTree(pid: string): Promise<{ panes: number[]; tree: Node | null; focus: number | null }> {
-  const p = (await makeChat(pid)) ?? (await makeShell(pid))
+/** The default experience: a fresh chat (a shell when asked, or when there's no account to chat with). */
+async function freshTree(pid: string, kind: Pane['kind'] = 'chat'): Promise<{ panes: number[]; tree: Node | null; focus: number | null }> {
+  const p = (kind === 'chat' && (await makeChat(pid))) || (await makeShell(pid))
   return { panes: [p.sid], tree: L(p.sid), focus: p.sid }
 }
 
-export async function newSession(pid: string) {
+export async function newSession(pid: string, kind: Pane['kind'] = 'chat') {
   const w = get().ws[pid]
   const cur = curSession(w)
-  if (cur && isDraft(w, cur)) return // already on a blank chat
+  if (cur && isDraft(w, cur) && kind === 'chat') return // already on a blank chat
   const id = uid()
-  const fresh = await freshTree(pid)
+  const fresh = await freshTree(pid, kind)
   const s: Session = { id, name: 'New session', ...fresh }
   updWs(pid, (w) => ({ ...w, sessions: [s, ...w.sessions], cur: id }))
 }
@@ -446,7 +449,7 @@ export function switchSession(pid: string, id: string) {
 }
 
 /** Close: kill the session's shells, stop its chats (kept on disk) and drop it from the sidebar. */
-export async function closeSession(pid: string, id: string) {
+export async function closeSession(pid: string, id: string, kind?: Pane['kind']) {
   const w = get().ws[pid]
   const s = w.sessions.find((x) => x.id === id)!
   const owned = s.panes.map((sid) => w.panes[sid]).filter(Boolean)
@@ -457,7 +460,7 @@ export async function closeSession(pid: string, id: string) {
     const sessions = w.sessions.filter((x) => x.id !== id)
     return { ...w, panes, sessions, cur: w.cur === id ? '' : w.cur }
   })
-  if (!curSession(get().ws[pid])) await newSession(pid) // a blank chat is the empty state
+  if (!curSession(get().ws[pid])) await newSession(pid, kind) // a blank chat is the empty state
 }
 
 async function endPanes(owned: Pane[]) {
@@ -466,14 +469,15 @@ async function endPanes(owned: Pane[]) {
   ptyIds.forEach(disposeTerm)
 }
 
-/** Done: kill the shells, stop the chats and keep the session in the sidebar with a ✓; a blank chat opens after. */
+/** Done: kill the shells, stop the chats and keep the session in the sidebar with a ✓; a blank one opens after, a shell if a shell was in use. */
 export async function finishSession(pid: string) {
   const w = get().ws[pid]
   const s = curSession(w)
   if (!s) return
+  const kind = w.panes[s.focus ?? s.panes[0]]?.kind ?? 'chat'
   const shells = s.panes.filter((sid) => w.panes[sid]?.kind === 'shell')
   const talked = s.panes.some((sid) => get().chats[w.panes[sid]?.chatId ?? '']?.entries.some((e) => e.t === 'user'))
-  if (!talked) return closeSession(pid, s.id) // nothing to come back to
+  if (!talked) return closeSession(pid, s.id, kind) // nothing to come back to
   await endPanes(s.panes.map((sid) => w.panes[sid]).filter(Boolean))
   updWs(pid, (w) => {
     const panes = { ...w.panes }
@@ -482,7 +486,7 @@ export async function finishSession(pid: string) {
     const left = s.panes.filter((sid) => !shells.includes(sid))
     return { ...w, panes, cur: '', sessions: w.sessions.map((x) => (x.id === s.id ? { ...x, done: true, seen: Date.now(), panes: left, tree, focus: leaves(tree)[0] ?? null } : x)) }
   })
-  await newSession(pid)
+  await newSession(pid, kind)
 }
 
 /* ---------- chats ---------- */
@@ -573,6 +577,7 @@ async function pollGit() {
 /** Bring a chat's pane on screen: its project, the Sessions view, its session, focused (and un-hide it if another pane is full size). */
 /** /memory, Artifacts: the file in the project's Code view. */
 export async function openInCode(pid: string, path: string, line?: number) {
+  if (pid === QUICK) pid = FILES // a quick chat has no project: its files open on their own
   if (pid === FILES) {
     // shown once the tab exists: the Files view closes itself when it has none
     await (await import('../code/codeStore')).openFile(pid, path, { line })
@@ -590,6 +595,7 @@ async function takeFiles() {
 
 export async function revealChat(pid: string, chatId: string) {
   const meta = (get().chats[chatId] ?? (await call('chats:get', chatId)))?.meta
+  if (meta?.projectId === QUICK) return openQuick(chatId)
   if (meta?.workflowId) return openWorkflow(meta.workflowId, chatId)
   if (meta?.meetingId) return openMeeting(meta.meetingId, chatId)
   if (meta?.pr) return openPr(meta.pr.repo, meta.pr.number, 'test')
@@ -604,9 +610,45 @@ export async function revealChat(pid: string, chatId: string) {
   updSession(pid, (x) => ({ ...x, focus: pane.sid, zoom: x.zoom === pane.sid ? x.zoom : undefined }))
 }
 
+/* ---------- the quick bar's chats ---------- */
+
+/** The Quick group in Sessions: the quick bar's chats with their logs, newest first. */
+export async function refreshQuick() {
+  const metas = await call('chats:quick')
+  await Promise.all(metas.map((m) => loadChat(m.id)))
+  const at = (id: string) => get().chats[id]?.entries.at(-1)?.ts ?? 0
+  set({ quick: metas.map((m) => m.id).sort((a, b) => at(b) - at(a)) })
+}
+
+/** The Quick tab, on this chat; none given: the one open there last, else the newest that isn't done. */
+export async function openQuick(chatId?: string) {
+  if (chatId) await loadChat(chatId)
+  if (chatId && !get().quick.includes(chatId)) await refreshQuick()
+  const { quick, chats, quickSel } = get()
+  const id = chatId ?? (quickSel && chats[quickSel] ? quickSel : quick.find((x) => !chats[x]?.meta.done) ?? quick[0] ?? null)
+  set({ view: 'quick', quickSel: id })
+}
+
+/** From the quick bar: into a running session, or a fresh session in the project on the bar's model. */
+async function quickSend(p: QuickSend) {
+  if (p.chatId) {
+    await revealChat(p.pid, p.chatId)
+    return void (get().chats[p.chatId]?.busy ? steer(p.chatId, p.text, p.images) : send(p.chatId, p.text, p.images))
+  }
+  if (!get().projects.some((x) => x.id === p.pid)) return toast(t('That project is closed.'))
+  await openProject(p.pid)
+  set({ view: 'sessions' })
+  await newSession(p.pid) // a blank chat, or the one already blank
+  const w = get().ws[p.pid]
+  const chatId = curSession(w)?.panes.map((sid) => w.panes[sid]?.chatId).find(Boolean)
+  if (!chatId) return toast(t('Couldn’t open a chat there.'))
+  if (p.model) setChatModel(p.pid, chatId, p.model)
+  send(chatId, p.text, p.images)
+}
+
 /* ---------- events from main ---------- */
 
-function onEvent(channel: string, payload: any) {
+export function onEvent(channel: string, payload: any) {
   const chats = get().chats
   if (channel === 'chat:entry') {
     const c = chats[payload.chatId]
@@ -654,6 +696,8 @@ function onEvent(channel: string, payload: any) {
   else if (channel === 'teams:changed') refreshTeams()
   else if (channel === 'workflows:reveal') openWorkflow(payload.workflowId, payload.chatId)
   else if (channel === 'meetings:changed') refreshMeetings()
+  else if (channel === 'quick:changed') void refreshQuick()
+  else if (channel === 'quick:send') void quickSend(payload)
   else if (channel === 'prs:changed') refreshPrs()
   else if (channel === 'meetings:open') openMeeting(payload.id)
   else if (channel === 'meetings:prompt') set({ view: 'meetings', meetSel: { id: 'new', title: payload.title || undefined } })

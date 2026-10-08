@@ -4,6 +4,8 @@ export type Provider = 'claude' | 'codex'
 
 /** The hidden space for files opened from Finder: Code tabs with no project around them. */
 export const FILES = 'files'
+/** Chats from the quick bar that belong to no project: they work in ~/those-guys/quick and list under Quick in Sessions. */
+export const QUICK = 'quick'
 
 /** Alert sounds offered in settings: label → macOS system sound name. */
 export const SOUNDS = { Ping: 'Ping', Beep: 'Morse', Ding: 'Glass', 'Low bass': 'Basso' } as const

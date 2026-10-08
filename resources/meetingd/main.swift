@@ -5,7 +5,9 @@
 //   meetingd mics                     {"t":"mics","default":uid,"list":[{"uid","name"}]}: the microphones
 //   meetingd watch                    {"t":"mic","on":bool} when the default mic starts/stops being used
 //   meetingd file <locale> <path>     transcribe an audio file (self-check of the speech pipeline)
-//   meetingd keys                     {"t":"snap","app":bundleId} when both ⌘ keys go down together (needs Input Monitoring)
+//   meetingd keys                     {"t":"snap","app":bundleId,"win":id} when both ⌘ keys go down together (win: the
+//                                     front app's front window, when it has one), {"t":"quick"} on a
+//                                     double tap of left ⌘ alone (needs Input Monitoring)
 //
 // Events: {"t":"status","s":"installing"|"recording"|"stopped"}, {"t":"seg","who":"me"|"them","text","final","at"},
 //         {"t":"level","me","them"} (peaks, 4×/s), {"t":"warn","text"}, {"t":"error","text"} (then exit 1), {"t":"mic","on"}.
@@ -361,17 +363,42 @@ func watch() -> Never {
 
 // Device-dependent bits of the flags: left ⌘ 0x08, right ⌘ 0x10.
 var bothCmd = false
+// A tap: left ⌘ down and up within 0.3s with nothing else held or typed; two taps within 0.45s are a double tap.
+var leftDown = false, leftAt = 0.0, leftClean = false, lastTap = 0.0
 var keyTap: CFMachPort?
+/// The app's frontmost window on the normal layer (not its menus or panels): what the both-⌘ shot takes.
+func frontWindow(_ pid: pid_t) -> Int? {
+  let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+  return list.first { ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }?[kCGWindowNumber as String] as? Int
+}
 func keys() -> Never {
   Thread { while readLine() != nil {}; exit(0) }.start() // the app went away
   if !CGPreflightListenEventAccess() { CGRequestListenEventAccess() }
+  let mask = CGEventMask(1 << CGEventType.flagsChanged.rawValue | 1 << CGEventType.keyDown.rawValue)
   keyTap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
-                             eventsOfInterest: CGEventMask(1 << CGEventType.flagsChanged.rawValue), callback: { _, type, ev, _ in
+                             eventsOfInterest: mask, callback: { _, type, ev, _ in
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput, let t = keyTap { CGEvent.tapEnable(tap: t, enable: true) }
+    if type == .keyDown { leftClean = false; lastTap = 0 } // ⌘C and the like, or typing between the taps
     if type == .flagsChanged {
-      let now = ev.flags.rawValue & 0x18 == 0x18
-      if now && !bothCmd { emit(["t": "snap", "app": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""]) }
+      let f = ev.flags.rawValue
+      let now = f & 0x18 == 0x18
+      if now && !bothCmd {
+        let app = NSWorkspace.shared.frontmostApplication
+        var snap: [String: Any] = ["t": "snap", "app": app?.bundleIdentifier ?? ""]
+        if let pid = app?.processIdentifier, let win = frontWindow(pid) { snap["win"] = win }
+        emit(snap)
+      }
       bothCmd = now
+      let others = f & 0x10 != 0 || !ev.flags.intersection([.maskShift, .maskControl, .maskAlternate, .maskSecondaryFn]).isEmpty
+      let t = ProcessInfo.processInfo.systemUptime
+      if f & 0x08 != 0 && !leftDown {
+        leftDown = true; leftAt = t; leftClean = !others
+      } else if f & 0x08 == 0 && leftDown {
+        leftDown = false
+        if leftClean && !others && t - leftAt < 0.3 {
+          if t - lastTap < 0.45 { emit(["t": "quick"]); lastTap = 0 } else { lastTap = t }
+        } else { lastTap = 0 }
+      } else if others { leftClean = false; lastTap = 0 }
     }
     return Unmanaged.passUnretained(ev)
   }, userInfo: nil)

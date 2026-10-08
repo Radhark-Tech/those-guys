@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { MEETING_LANGS, transcriptLine, type Meeting, type MeetingLang, type MeetingState, type MicList, type ModelChoice } from '../shared/types'
 import { createChat, getChat, markDone, send, sendMessage, setTitle, showApp } from './chats'
-import { pillLevel, pillOff, pillOn } from './pill'
+import * as quick from './quick'
 import { postCard, renderCard } from './slack'
 import { fireMeeting, home, slug } from './workflows'
 import { getPrefs } from './look'
@@ -68,8 +68,8 @@ export const current = (): MeetingState | null => cur && { id: cur.id, status: c
 function state(s: MeetingState) {
   if (cur?.id === s.id) cur.status = s.status
   send('meeting:state', s)
-  if (s.status === 'stopped' || s.status === 'error') pillOff()
-  else pillOn(() => showApp() && send('meetings:open', { id: s.id }))
+  if (s.status === 'stopped' || s.status === 'error') quick.meetingOff()
+  else quick.meetingOn()
 }
 
 /** The microphones, and the system default's uid; empty when the recorder isn't built. */
@@ -156,9 +156,7 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
       state({ id, status: ev.s })
     }
     else if (ev.t === 'level') {
-      const level = { me: Number(ev.me) || 0, them: Number(ev.them) || 0 }
-      send('meeting:level', { id, ...level })
-      pillLevel(level.me, level.them)
+      send('meeting:level', { id, me: Number(ev.me) || 0, them: Number(ev.them) || 0 })
     }
     else if (ev.t === 'warn') {
       log('meetingd', String(ev.text))
@@ -368,7 +366,6 @@ async function micOn() {
 
 /** On quit: the recording ends where it is (its transcript so far is kept), and the mic watcher goes. */
 export function stopAll() {
-  pillOff(true)
   if (cur) {
     update(cur.id, { endedAt: Date.now() })
     cur.proc.kill('SIGTERM')

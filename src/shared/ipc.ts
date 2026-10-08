@@ -105,6 +105,8 @@ export interface Calls {
 
   'chats:create': (projectId: string, model: ModelChoice, mode?: PermissionMode) => ChatMeta
   'chats:get': (id: string) => { meta: ChatMeta; entries: LogEntry[]; busy: boolean }
+  /** The quick bar's chats, outside any project (the Quick group in Sessions). */
+  'chats:quick': () => ChatMeta[]
   /** `images` are names from chats:image. */
   'chats:send': (id: string, text: string, images?: string[]) => void
   /** Save a pasted image in <repo>/.those-guys/pastes; returns its name, served at tg-asset://img/<name>. */
@@ -278,6 +280,14 @@ export interface Calls {
   'code:dirty': (paths: string[]) => void
   /** The renderer's answer to an MCP tool call that main forwarded as an `mcp:call` event. */
   'mcp:reply': (reqId: string, r: { value?: unknown; error?: string }) => void
+  /** The quick bar: its page's height, hiding it, a message for a project or session (the app's window sends it), and opening a chat or meeting in the app. */
+  'quick:size': (height: number) => void
+  'quick:hide': () => void
+  'quick:send': (p: QuickSend) => void
+  'quick:app': (kind: 'chat' | 'meeting', id: string) => void
+  /** macOS privacy: Screen Recording (agents' screenshots) and the mic (meetings); asking opens System Settings when the prompt can't. */
+  'perms:get': () => { screen: string; mic: string }
+  'perms:ask': (which: 'screen' | 'mic') => void
 }
 
 export type CallName = keyof Calls
@@ -451,6 +461,13 @@ export const ARGS: { [K in CallName]: string } = {
   'files:take': '',
   'code:dirty': 's[]',
   'mcp:reply': 's o',
+  'chats:quick': '',
+  'quick:size': 'n',
+  'quick:hide': '',
+  'quick:send': 'o',
+  'quick:app': 'chat|meeting s',
+  'perms:get': '',
+  'perms:ask': 'screen|mic',
 }
 
 const is: Record<string, (v: unknown) => boolean> = {
@@ -480,6 +497,9 @@ export function badArgs(spec: string, args: unknown[]): string | null {
 /* ---------- nested payloads: ARGS only checks "is an object", these check what's inside ---------- */
 
 export const ModelChoiceSchema = z.object({ accountId: z.string(), model: z.string(), effort: z.string() })
+/** From the quick bar: into a running session (`chatId`), or a new session in project `pid` on `model`. */
+export const QuickSendSchema = z.object({ pid: z.string(), chatId: z.string().optional(), text: z.string(), images: z.array(z.string()), model: ModelChoiceSchema.optional() }).strict()
+export type QuickSend = z.infer<typeof QuickSendSchema>
 export const PlanReplySchema = z.union([
   z.object({ implement: z.literal(true), model: ModelChoiceSchema.optional(), team: z.string().optional() }),
   z.object({ feedback: z.string() }),

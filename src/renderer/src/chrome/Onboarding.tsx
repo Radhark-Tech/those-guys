@@ -464,12 +464,20 @@ export function UpdatePrompt() {
   )
 }
 
+/**
+ * Media shipped in the app for the release notes (the repo is private: GitHub's copy wouldn't load here). An image whose
+ * URL ends in assets/news/<file> shows that file from this build.
+ */
+const NEWS = import.meta.glob<string>('../assets/news/*', { eager: true, query: '?url', import: 'default' })
+const shipped = (html: string) =>
+  html.replace(/(<img [^>]*src=")[^"]*\/assets\/news\/([\w.-]+)"/g, (m, pre: string, f: string) => (NEWS[`../assets/news/${f}`] ? `${pre}${NEWS[`../assets/news/${f}`]}"` : m))
+
 /** After an update: the release notes of every version since the one the user ran last. */
 export function WhatsNew() {
   const ready = useProfile((s) => s.prefs?.onboard === 'done' && !s.wslPending && !s.importing)
   const [html, setHtml] = useState('')
   useEffect(() => {
-    void window.tg.call('app:whatsNew').then((rs) => rs.length && setHtml(DOMPurify.sanitize(marked.parse(rs.map((r) => `#### ${r.tag.replace(/^v/, '')}\n\n${r.notes}`).join('\n\n'), { async: false }))))
+    void window.tg.call('app:whatsNew').then((rs) => rs.length && setHtml(shipped(DOMPurify.sanitize(marked.parse(rs.map((r) => `#### ${r.tag.replace(/^v/, '')}\n\n${r.notes}`).join('\n\n'), { async: false })))))
   }, [])
   if (!html || !ready) return null
   const close = () => setHtml('')

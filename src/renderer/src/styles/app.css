@@ -532,10 +532,12 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .dlg h3 { margin:0; font-size:17px }
 .dlg p { margin:0; color:var(--muted) }
 .dlg .acts { display:flex; flex-direction:row; align-items:center; justify-content:flex-end; gap:8px; padding:0; background:none; border:0 }
+.dlg.news { width:600px }
 .dlg.news .notes { max-height:50vh; overflow:auto; color:var(--muted) }
 .dlg.news h4 { margin:12px 0 4px; color:var(--text) }
 .dlg.news h4:first-child { margin-top:0 }
 .dlg.news ul { margin:0; padding-left:18px }
+.dlg.news img { display:block; max-width:100%; border-radius:8px; margin:8px 0 }
 .newproj code { flex:1; min-width:0; display:flex; white-space:nowrap; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:var(--sunk); color:var(--muted) }
 .newproj code span { overflow:hidden; text-overflow:ellipsis }
 .newproj code b { color:var(--text); font-weight:500 }
@@ -1285,3 +1287,6 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .rsub textarea:focus { border-color:var(--line2) }
 .rsub .sum { font-size:12px; color:var(--muted) }
 .rsub .racts { justify-content:flex-end; gap:8px; flex-wrap:nowrap }
+
+/* a quick bar chat, in the Quick tab */
+.sessions > .qchat { grid-row:1 / -1; margin:8px }

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useApp, set, curSession, isDraft, acctColor, acctIcon, acctName, modelLabel, shown, toast } from '../state/store'
-import { addProject, showProject, closeProject, openProject, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting } from '../state/actions'
+import { useApp, set, curSession, isDraft, acctColor, acctIcon, acctName, modelLabel, shown, toast, type ChatState } from '../state/store'
+import { addProject, showProject, closeProject, openProject, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick } from '../state/actions'
 import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem } from '../ui'
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Workflow } from '../../../shared/types'
 import { call, errText, kbd, OS } from '../api'
@@ -19,6 +19,12 @@ export function ProjectTabs() {
   const active = useApp((s) => s.active)
   const files = useApp((s) => s.files)
   const inFiles = useApp((s) => s.view === 'files')
+  const inQuick = useApp((s) => s.view === 'quick')
+  const hasQuick = useApp((s) => s.quick.some((id) => quickOpen(s.chats[id])))
+  // the last quick chat done: the tab goes, and so does its view
+  useEffect(() => {
+    if (inQuick && !hasQuick) set({ view: 'sessions' })
+  }, [inQuick, hasQuick])
   const strip = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
@@ -57,11 +63,17 @@ export function ProjectTabs() {
     strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
     const el = strip.current
     if (el) setOverflow(el.scrollWidth > el.clientWidth + 1)
-  }, [active, inFiles, projects.length])
+  }, [active, inFiles, inQuick, projects.length])
   return (
     <div className="top">
       <div className="lights" />
       <div className="ptabs" role="tablist" aria-label={t('Projects')} ref={strip}>
+        {hasQuick && (
+          <button className="ptab" role="tab" aria-selected={inQuick} style={{ ['--c' as any]: 'var(--brand)' }} onClick={() => openQuick()} title={t('From the quick bar (double-tap left ⌘)')}>
+            <i>{t('Quick chat')[0]}</i>
+            <b>{t('Quick chat')}</b>
+          </button>
+        )}
         {files && (
           <button className="ptab" role="tab" aria-selected={inFiles} style={{ ['--c' as any]: 'var(--dev)' }} onClick={() => set({ view: 'files' })} title={t('Files opened from {files}', { files: OS.files })}>
             <i>{t('Files')[0]}</i>
@@ -69,7 +81,7 @@ export function ProjectTabs() {
           </button>
         )}
         {projects.map((p) => (
-          <button key={p.id} data-pid={p.id} className={dragging === p.id ? 'ptab drag' : 'ptab'} role="tab" aria-selected={p.id === active && !inFiles} style={{ ['--c' as any]: `var(${p.color})` }} onClick={() => openProject(p.id)} title={`${p.name} · ${p.path}`}
+          <button key={p.id} data-pid={p.id} className={dragging === p.id ? 'ptab drag' : 'ptab'} role="tab" aria-selected={p.id === active && !inFiles && !inQuick} style={{ ['--c' as any]: `var(${p.color})` }} onClick={() => openProject(p.id)} title={`${p.name} · ${p.path}`}
             onDoubleClick={() => setEditing(p.id)}
             onContextMenu={(e) => { e.preventDefault(); menuAt(e.currentTarget, [{ label: t('Rename'), onClick: () => setEditing(p.id) }, { label: t('Reset name'), onClick: () => rename(p.id, '') }]) }}
             draggable={editing !== p.id} onDragStart={(e) => { dragPid = p.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); requestAnimationFrame(() => setDragging(p.id)) }}
@@ -366,6 +378,41 @@ export function SessionList({ pid }: { pid: string }) {
             localStorage.setItem('tg.showDone', e.target.checked ? '1' : '0')
           } catch {}
         }} /> {t('Show completed')}</label>
+      </div>
+    </nav>
+  )
+}
+
+/** A quick chat that keeps the Quick tab up: talked in and not done. */
+const quickOpen = (c?: ChatState) => !!c && !c.meta.done && c.entries.some((e) => e.t === 'user')
+
+/** The Quick tab's list: the quick bar's chats, open ones first, then done. */
+export function QuickList() {
+  const ids = useApp((s) => s.quick)
+  const chats = useApp((s) => s.chats)
+  const sel = useApp((s) => s.quickSel)
+  const rows = ids.flatMap((id) => {
+    const c = chats[id]
+    if (!c?.entries.some((e) => e.t === 'user')) return []
+    const last = c.entries.findLast((e) => e.t === 'user' || e.t === 'text')
+    return [{ c, needs: waitingOnUser(c.entries), working: c.busy, preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '' }]
+  })
+  const row = ({ c, needs, working, preview }: (typeof rows)[number]) => (
+    <button key={c.meta.id} className={`sess${c.meta.done ? ' done' : ''}`} aria-current={sel === c.meta.id} onClick={() => openQuick(c.meta.id)}>
+      {c.meta.done ? <span className="ck">✓</span> : <span className={`led on${working && !needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${needs ? '--warn' : working ? acctColor(c.meta.model.accountId) : '--ok'})` }} />}
+      <span className="nm">{shown(c.meta.title)}{preview && <em>{needs ? t('Waiting for your permission') : preview}</em>}</span>
+      {needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : working && <span className="chip" style={{ ['--cc' as any]: `var(${acctColor(c.meta.model.accountId)})` }}>{t('Working')}</span>}
+      {!c.meta.done && <span className="x" role="button" aria-label={t('Close')} title={t('Close')} onClick={(e) => { e.stopPropagation(); call('session:end', [], [c.meta.id]) }}>×</span>}
+    </button>
+  )
+  const done = rows.filter((r) => r.c.meta.done)
+  return (
+    <nav className="slist" aria-label={t('Quick chat')}>
+      <div className="shead"><b>{t('Quick chat')}</b></div>
+      <div className="sscroll">
+        {rows.filter((r) => !r.c.meta.done).map(row)}
+        {done.length > 0 && <div className="sh">{t('Done::header')}</div>}
+        {done.map(row)}
       </div>
     </nav>
   )

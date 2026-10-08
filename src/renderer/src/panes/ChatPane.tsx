@@ -21,7 +21,7 @@ function Elapsed({ since }: { since?: number }) {
   return since ? <>{Math.floor((now - since) / 60000)}m</> : null
 }
 /** Screen shots taken `y` CSS px apart, `vh` tall, into one page cut in slices: Claude shrinks very tall images past reading. */
-async function stitch(tiles: { png: Uint8Array; y: number }[], vh: number): Promise<Blob[]> {
+export async function stitch(tiles: { png: Uint8Array; y: number }[], vh: number): Promise<Blob[]> {
   const bits = await Promise.all(tiles.map((x) => createImageBitmap(new Blob([x.png as BlobPart], { type: 'image/png' }))))
   const k = bits[0].height / vh // pixels per CSS px (2 on Retina)
   const H = Math.round((tiles[tiles.length - 1].y + vh) * k)
@@ -176,7 +176,7 @@ export const md = (text: string): ReactNode[] =>
   })
 
 // memo: the composer re-renders its pane on every keystroke; the history only changes with its entries
-const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice }) {
+export const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice }) {
   const cwd = useApp((s) => s.chats[chatId]?.meta.cwd) // where its relative file links point
   const ref = useRef<HTMLDivElement>(null)
   const first = entries.findIndex((e) => e.t !== 'switch') // model switches alone don't count as a conversation
