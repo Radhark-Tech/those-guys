@@ -485,10 +485,10 @@ function Overview({ d, files, st, go, project, busy, checkout, cleanup }: { d: P
   )
 }
 
-function FileRow({ f, done, onClick }: { f: DiffFile; done: boolean; onClick: () => void }) {
+function FileRow({ f, done, on, onClick }: { f: DiffFile; done: boolean; on?: boolean; onClick: () => void }) {
   const [name, dir] = split(f.path)
   return (
-    <button className={`frw${done ? ' rv' : ''}`} title={f.path} onClick={onClick}>
+    <button className={`frw${done ? ' rv' : ''}${on ? ' on' : ''}`} title={f.path} aria-pressed={on} onClick={onClick}>
       <FileIcon name={name} /><b>{name}</b><span className="dir">{dir}</span><Nums a={f.additions} d={f.deletions} /><span className="ok">{done && <Ic d={CHECK} />}</span>
     </button>
   )
@@ -500,6 +500,7 @@ function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewSta
   const unchanged = useMemo(() => new Map(g.steps.flatMap((s) => s.checks).filter((c) => !findFile(files, c.file))
     .map((c): [string, DiffFile] => [c.file, { path: c.file, status: 'modified', binary: false, additions: 0, deletions: 0, hunks: [], version: '' }])), [g, files])
   const [code, setCode] = useState<Record<number, boolean>>({}) // a step with a preview shows its spot-checks instead
+  const [peek, setPeek] = useState<Record<number, string | undefined>>({}) // a step's file opened whole in its right column, over the rest
   return (
     <>
       {g.purpose && <section className="rpur"><h6>{t('Purpose of the PR')}</h6><blockquote className="rpurpose">{prose(g.purpose)}</blockquote></section>}
@@ -530,7 +531,7 @@ function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewSta
               {its.length > 0 && (
                 <>
                   <h6>{t('Files')}</h6>
-                  <div className="rfiles">{its.map((f) => <FileRow key={f.path} f={f} done={!!st.done[fileKey(f)]} onClick={() => go(f.path, undefined, 'diff')} />)}</div>
+                  <div className="rfiles">{its.map((f) => <FileRow key={f.path} f={f} done={!!st.done[fileKey(f)]} on={peek[i] === f.path} onClick={() => setPeek((x) => ({ ...x, [i]: x[i] === f.path ? undefined : f.path }))} />)}</div>
                 </>
               )}
               {s.checks.length > 0 && (
@@ -538,7 +539,7 @@ function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewSta
                   <h6>{t('In the diff')} <small>{t('{n} spot-checks', { n: s.checks.length })}</small></h6>
                   <div className="jl">
                     {s.checks.map((c, j) => (
-                      <button key={j} title={`${plain(c.claim)}\n${c.file}${c.line ? `:${c.line}` : ''}`} onClick={() => (setCode((x) => ({ ...x, [i]: true })), go(c.file, c.line, `rs-${i}`))}>
+                      <button key={j} title={`${plain(c.claim)}\n${c.file}${c.line ? `:${c.line}` : ''}`} onClick={() => (setCode((x) => ({ ...x, [i]: true })), setPeek((x) => ({ ...x, [i]: undefined })), go(c.file, c.line, `rs-${i}`))}>
                         <Ic d={LOOK} /><span>{c.title ?? plain(c.claim)}</span><small>{c.line}</small>
                       </button>
                     ))}
@@ -551,6 +552,8 @@ function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewSta
               </div>
             </div>
             <div>
+              {peek[i] && its.filter((f) => f.path === peek[i]).map((f) => <FileDiff key={f.path} f={f} done={!!st.done[fileKey(f)]} onTick={(on: boolean) => tick(fileKey(f), on)} onClose={() => setPeek((x) => ({ ...x, [i]: undefined }))} />)}
+              <div hidden={!!peek[i]}>
               {s.preview && spotted.length > 0 && (
                 <div className="rtabs rview" role="tablist">
                   <button role="tab" aria-selected={!code[i]} onClick={() => setCode((x) => ({ ...x, [i]: false }))}><Ic d={SCREEN} />{t('Preview')}</button>
@@ -561,6 +564,7 @@ function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewSta
               {/* only the sections its spot-checks point at; the whole files are in Diff. Kept while the preview shows, so a spot-check finds them */}
               <div hidden={!!s.preview && !code[i]}>
                 {spotted.map((f) => <FileDiff key={f.path} f={f} {...(files.includes(f) ? { done: !!st.done[fileKey(f)], onTick: (on: boolean) => tick(fileKey(f), on) } : {})} focus={jump === f.path} only={s.checks} excerpt />)}
+              </div>
               </div>
             </div>
           </section>
@@ -721,7 +725,7 @@ const STATUS = () => ({ added: t('added'), deleted: t('deleted'), renamed: t('re
  * change, so no Reviewed tick and no comments (GitHub takes them only on the PR's files). `excerpt`: only the checks'
  * sections, with 2 lines around each.
  */
-function FileDiff({ f: raw, done, onTick, focus, only, excerpt: cut }: { f: DiffFile; done?: boolean; onTick?: (on: boolean) => void; focus?: boolean; only?: Check[]; excerpt?: boolean }) {
+function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: { f: DiffFile; done?: boolean; onTick?: (on: boolean) => void; onClose?: () => void; focus?: boolean; only?: Check[]; excerpt?: boolean }) {
   const size = raw.hunks.reduce((n, h) => n + h.lines.length, 0)
   const [open, setOpen] = useState(cut || size <= 400)
   useEffect(() => void (focus && setOpen(true)), [focus])
@@ -796,6 +800,7 @@ function FileDiff({ f: raw, done, onTick, focus, only, excerpt: cut }: { f: Diff
         {f.status !== 'modified' && <span className="st">{STATUS()[f.status]}</span>}
         <Nums a={f.additions} d={f.deletions} />
         {onTick ? <label><input type="checkbox" checked={done} onChange={(e) => onTick(e.target.checked)} /> {t('Reviewed')}</label> : <span className="st">{t('unchanged')}</span>}
+        {onClose && <button className="pa" title={t('Close')} aria-label={t('Close')} onClick={onClose}><Ic d={CLOSE} /></button>}
       </div>
       {open && loose.length > 0 && <div className="gloose">{loose.map((c, i) => <Fragment key={i}>{note(c, false)}</Fragment>)}</div>}
       {open && !(loading && !f.hunks.length) && (f.binary || !f.hunks.length ? (
@@ -917,12 +922,12 @@ function TestTab({ repo, g, st, tick, pid, number, canRun, busy, model, setModel
 }) {
   const id = st.testChatId
   const chat = useApp((s) => (id ? s.chats[id] : undefined))
+  const project = useApp((s) => s.projects.find((p) => p.id === pid)?.name)
   useEffect(() => void (id && loadChat(id)), [id])
   const manual = g?.tests.manual ?? []
   const [drawer, setDrawer] = useState(false)
   // screenshots and logs the agent keeps under pr-N-test/ in Artifacts; again when a turn ends
   const [evidence, setEvidence] = useState<string[]>([])
-  const project = useApp((s) => s.projects.find((p) => p.id === pid)?.name)
   useEffect(() => {
     if (pid) call('chats:out', pid).then((fs) => setEvidence(fs.map((f) => f.name).filter((x) => x.startsWith(`pr-${number}-test/`))), () => {})
   }, [pid, number, id, chat?.busy])
@@ -932,17 +937,17 @@ function TestTab({ repo, g, st, tick, pid, number, canRun, busy, model, setModel
       <div className="rtbar">
         <div><b>{t('Test')}</b><small>{chat?.busy ? t('The test chat is working.') : chat ? t('Tested in a chat with {model}.', { model: modelLabel(chat.meta.model) }) : t('Builds and runs the PR in its checkout. It doesn’t change the PR’s code or push.')}</small></div>
         <button className="ib go" style={{ ['--c' as any]: 'var(--claude)' }} disabled={!canRun || !!chat?.busy} title={chat?.busy ? t('The test chat is still working.') : undefined} onClick={() => setDrawer(true)}><Ic d="M7 5l12 7-12 7z" />{busy ? t('Checking out…') : id ? t('Test again') : t('Test with an agent')}</button>
-      </div>
-      <div className="rplan">
-        <h2>{t('Test plan')}</h2>
-        {g ? (
-          <>
         {chat && !chat.busy && (
           <button className="btn" title={t('Work on what the test found, on the PR’s branch in a worktree of its own')}
             onClick={() => confirmDlg({ title: t('Check PR #{n} out and work on it in {name}?', { n: number, name: project ?? repo }), body: t('On a worktree of its own, so your folder and its changes stay as they are. A new session opens there with the test’s report and screenshots.'), yes: t('Follow up'), onYes: () => followUpPr(repo, number) })}>
             <Ic d={CHAT} />{t('Follow up')}
           </button>
         )}
+      </div>
+      <div className="rplan">
+        <h2>{t('Test plan')}</h2>
+        {g ? (
+          <>
             {!!g.tests.run?.length && (<><h6>{t('Run it')}</h6><pre className="rcmd">{g.tests.run.join('\n')}</pre></>)}
             {manual.length > 0 && <h6>{t('By hand')} <small>{t('{done} of {n}', { done: manual.filter((_, i) => st.done[`t${i}`]).length, n: manual.length })}</small></h6>}
             {manual.map((m, i) => (

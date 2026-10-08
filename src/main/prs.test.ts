@@ -124,7 +124,7 @@ describe('prs', () => {
     const d = { number: 12, title: 't', repo: 'a/x', head: 'h', base: 'main', body: '' } as Parameters<typeof testPrompt>[0]
     const g = { headSha: 's', overview: 'o', steps: [], tests: { manual: ['sign in'], agent: 'run it' } }
     const alone = testPrompt(d, g, 'alone'), together = testPrompt(d, g, 'together')
-    for (const p of [alone, together]) expect(p).toMatch(/pr-12-test\//)
+    for (const p of [alone, together]) expect(p).toMatch(/pr-12-test\/[\s\S]*Ask the user before mocking/)
     expect(alone).toMatch(/run it[\s\S]*1\. sign in[\s\S]*table/)
     expect(together).toMatch(/wait for the user[\s\S]*1\. sign in/)
     expect(together).not.toMatch(/run it/)

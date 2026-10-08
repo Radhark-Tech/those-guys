@@ -1107,7 +1107,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .rfg h4 { font-size:14px; margin:26px 0 10px; font-weight:600 } .rfg h4 small { color:var(--faint); font-weight:400; margin-left:6px }
 .fgrid { display:grid; grid-template-columns:1fr 1fr; column-gap:48px }
 .frw { display:flex; align-items:center; gap:8px; padding:4px 8px; margin:0 -8px; border-radius:6px; font-size:13px; min-width:0; text-align:left; width:calc(100% + 16px) }
-.frw:hover { background:var(--pane) }
+.frw:hover, .frw.on { background:var(--pane) }
 .frw b { font-weight:500; white-space:nowrap } .frw.rv b { color:var(--muted) }
 .frw .dir { color:var(--faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; font-size:12.5px; flex:1 }
 .frw .rnums { font-size:12px }

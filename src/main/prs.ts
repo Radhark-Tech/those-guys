@@ -440,11 +440,12 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice): P
 export function testPrompt(d: PrDetail, g: ReviewGuide | undefined, mode: TestMode) {
   const lang = `Write to the user in ${reviewLang()}.`
   const evidence = `Keep evidence in the Artifacts folder under pr-${d.number}-test/: a screenshot of what you saw (screencapture on macOS, or a headless browser for a web page) and the log or command output that proves a result, each named after its check, like 01-sign-in.png and 01-sign-in.log.`
+  const mock = "If a check needs a backend or API response you can't get here (a service that's down, needs credentials, or data in a shape you need, like several plans of different lengths), mocking that response is fine, in the app's network layer or with the browser's request interception, never in the PR's code. Ask the user before mocking, saying what you'd mock and why, and mark which checks ran on mocked data."
   const manual = g?.tests.manual.map((m, i) => `${i + 1}. ${m}`) ?? []
   if (mode === 'together') return [
     `Test PR #${d.number} "${d.title}" (${d.repo}) together with the user, in this folder, its checkout (${d.head} into ${d.base}).`,
     '',
-    "First get it ready to try: install and build it, start it if it runs, and say how to reach it. Then wait for the user: they say what to check, you do it and say plainly whether it passed. " + evidence + " Don't change the PR's code. " + lang,
+    "First get it ready to try: install and build it, start it if it runs, and say how to reach it. Then wait for the user: they say what to check, you do it and say plainly whether it passed. " + evidence + ' ' + mock + " Don't change the PR's code. " + lang,
     ...(manual.length ? ['', 'Their test plan, for reference:', ...manual] : []),
   ].join('\n')
   return [
@@ -454,7 +455,7 @@ export function testPrompt(d: PrDetail, g: ReviewGuide | undefined, mode: TestMo
       ? [g.tests.agent, ...(g.tests.run?.length ? ['', 'To run it:', ...g.tests.run.map((c) => `  ${c}`)] : []), '', 'Steps a person would check by hand:', ...manual]
       : ['Work out how to build and run it from the repo (README, package.json, Makefile...), then exercise what the PR changes. Its description:', d.body.trim() || '(none)']),
     '',
-    `Build and run it here and use it the way a user would. ${evidence}`,
+    `Build and run it here and use it the way a user would. ${evidence} ${mock}`,
     "End with a table of each check: passed, failed or couldn't check, and its evidence files. Then what failed with how to reproduce, and what the PR promises that you couldn't check. Don't change the PR's code. " + lang,
   ].join('\n')
 }
@@ -475,7 +476,6 @@ export async function testChat(repo: string, n: number, model: ModelChoice, mode
   return meta.id
 }
 
-/* ---------- the review, sent to GitHub ---------- */
 /**
  * Work on what the test found, in a worktree of its own on the PR's branch (~/those-guys/reviews/<repo>/pr-N-work),
  * so the user's folder and its changes stay as they are: a new chat there, the test chat's last word saved beside its
@@ -504,6 +504,7 @@ export const followUp = (repo: string, n: number): Promise<{ meta: ChatMeta; img
   return { meta, imgs, dir }
 })
 
+/* ---------- the review, sent to GitHub ---------- */
 
 const EVENTS: Record<ReviewEvent, string> = { approve: 'APPROVE', 'request-changes': 'REQUEST_CHANGES', comment: 'COMMENT' }
 const commit = (sha: string) => {
