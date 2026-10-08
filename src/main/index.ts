@@ -504,6 +504,7 @@ function registerIpc() {
   handle('slack:manifest', () => JSON.stringify(slack.MANIFEST, null, 2))
   handle('meetings:mics', () => meetings.listMics())
   handle('meetings:stop', () => meetings.stopMeeting())
+  handle('meetings:lang', (_e, lang) => meetings.setMeetingLang(lang))
   handle('meetings:chat', (_e, id, model, kind) => meetings.meetingChat(id, ModelChoiceSchema.parse(model), kind))
   handle('meetings:summarize', (_e, id, model) => meetings.summarize(id, ModelChoiceSchema.parse(model)))
   handle('meetings:delete', (_e, id) => meetings.deleteMeeting(id))

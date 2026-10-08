@@ -149,7 +149,6 @@ export const PT: Record<string, string> = {
   '{n} shells running': '{n} shells rodando',
   '1 shell running': '1 shell rodando',
   'Close session': 'Fechar sessão',
-  'Close and kill its shells': 'Fechar e encerrar os shells dela',
   'New session ⌘N': 'Nova sessão ⌘N',
   'Search sessions…': 'Buscar sessões…',
   'Done': 'Concluída',

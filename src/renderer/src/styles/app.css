@@ -280,6 +280,9 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .sess .ck { width:8px; font-size:11px; color:var(--new); text-align:center }
 .sess .x { color:var(--faint); padding:0 2px; opacity:0 }
 .sess:hover .x { opacity:1 }
+.sess .x.fin { display:grid; place-items:center; width:20px; height:20px; padding:0; border-radius:5px; color:var(--ok); background:color-mix(in srgb, var(--ok) 14%, transparent) }
+.sess .x.fin:hover { background:var(--ok); color:var(--pane) }
+.sess .x.fin .g { width:13px; height:13px; stroke-width:2.4 }
 
 .tiles { display:flex; padding:10px; min-height:0; min-width:0; overflow:hidden }
 .tiles > * { flex:1 1 0 }

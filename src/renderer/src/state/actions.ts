@@ -469,10 +469,10 @@ async function endPanes(owned: Pane[]) {
   ptyIds.forEach(disposeTerm)
 }
 
-/** Done: kill the shells, stop the chats and keep the session in the sidebar with a ✓; a blank one opens after, a shell if a shell was in use. */
-export async function finishSession(pid: string) {
+/** Done: kill the shells, stop the chats and keep the session in the sidebar with a ✓; done with the open one, a blank one opens after, a shell if a shell was in use. */
+export async function finishSession(pid: string, id = get().ws[pid].cur) {
   const w = get().ws[pid]
-  const s = curSession(w)
+  const s = w.sessions.find((x) => x.id === id)
   if (!s) return
   const kind = w.panes[s.focus ?? s.panes[0]]?.kind ?? 'chat'
   const shells = s.panes.filter((sid) => w.panes[sid]?.kind === 'shell')
@@ -484,9 +484,9 @@ export async function finishSession(pid: string) {
     shells.forEach((sid) => delete panes[sid])
     const tree = shells.reduce<Node | null>(without, s.tree)
     const left = s.panes.filter((sid) => !shells.includes(sid))
-    return { ...w, panes, cur: '', sessions: w.sessions.map((x) => (x.id === s.id ? { ...x, done: true, seen: Date.now(), panes: left, tree, focus: leaves(tree)[0] ?? null } : x)) }
+    return { ...w, panes, cur: w.cur === s.id ? '' : w.cur, sessions: w.sessions.map((x) => (x.id === s.id ? { ...x, done: true, seen: Date.now(), panes: left, tree, focus: leaves(tree)[0] ?? null } : x)) }
   })
-  await newSession(pid, kind)
+  if (!curSession(get().ws[pid])) await newSession(pid, kind)
 }
 
 /* ---------- chats ---------- */

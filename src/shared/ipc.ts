@@ -239,6 +239,8 @@ export interface Calls {
   /** The microphones a meeting can record from. */
   'meetings:mics': () => MicList
   'meetings:stop': () => void
+  /** Switch the meeting being recorded to another language, without stopping. */
+  'meetings:lang': (lang: MeetingLang) => void
   /** The meeting's live or summary chat (created on first use), working in its folder; returns its id. */
   'meetings:chat': (id: string, model: ModelChoice, kind: 'live' | 'summary') => string
   /** Start (or restart) the summary chat: the agent writes summary.md; returns the chat id. */
@@ -441,6 +443,7 @@ export const ARGS: { [K in CallName]: string } = {
   'slack:manifest': '',
   'meetings:mics': '',
   'meetings:stop': '',
+  'meetings:lang': 'pt-BR|en-US',
   'meetings:chat': 's o live|summary',
   'meetings:summarize': 's o',
   'meetings:delete': 's',

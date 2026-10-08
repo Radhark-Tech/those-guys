@@ -162,6 +162,10 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
       log('meetingd', String(ev.text))
       send('meeting:warn', { id, text: String(ev.text) })
     }
+    else if (ev.t === 'lang' && ev.lang in MEETING_LANGS) {
+      update(id, { lang: ev.lang })
+      changed()
+    }
     else if (ev.t === 'error' && cur?.id === id) cur.error = String(ev.text)
   })
   proc.stderr!.on('data', (d) => log('meetingd', String(d).trim()))
@@ -186,6 +190,11 @@ export function stopMeeting() {
   state({ id: c.id, status: 'stopping' })
   c.proc.stdin?.write('stop\n')
   setTimeout(() => c.proc.exitCode === null && c.proc.kill('SIGKILL'), 15_000).unref()
+}
+
+/** Mid-meeting: the recorder carries on in the new language, no gap (meeting.json follows once it has switched). */
+export function setMeetingLang(lang: MeetingLang) {
+  if (cur && cur.status !== 'stopping') cur.proc.stdin?.write(`lang ${lang}\n`)
 }
 
 /* ---------- chats about a meeting: ordinary chats that work in its folder, outside any project ---------- */

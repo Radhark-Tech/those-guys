@@ -3,7 +3,7 @@ import { useApp, get, set, acct, acctIcon, modelLabel, effortLabel, defaultModel
 import { onEvent, loadChat, send, steer, startMeeting, applyTheme, applyDark, applyLight } from '../state/actions'
 import { Transcript, stitch } from '../panes/ChatPane'
 import { call, errText, slash } from '../api'
-import { QUICK, type Meeting, type MeetingLang, type ModelChoice } from '../../../shared/types'
+import { QUICK, MEETING_LANGS, type Meeting, type MeetingLang, type ModelChoice } from '../../../shared/types'
 import { getLang, t } from '../../../shared/i18n'
 import '../styles/quick.css'
 
@@ -150,7 +150,7 @@ function AskBar({ model, pick, atts, setAtts }: { model: ModelChoice; pick: (m: 
   useFit(ref)
   const [text, setText] = useState('')
   const [target, setTarget] = useState<Target>({ kind: 'none' })
-  const [menu, setMenu] = useState<'where' | 'model' | null>(null)
+  const [menu, setMenu] = useState<'where' | 'model' | 'lang' | null>(null)
   const [sessions, setSessions] = useState<Running[] | null>(null)
   const [dragging, setDragging] = useState(false)
   const [sending, setSending] = useState(false)
@@ -279,6 +279,7 @@ function AskBar({ model, pick, atts, setAtts }: { model: ModelChoice; pick: (m: 
         </div>
       )}
       {menu === 'model' && <ModelMenu value={model} onPick={(m) => (pick(m), setMenu(null))} />}
+      {menu === 'lang' && <LangMenu value={meetLang()} onPick={(k) => (setMenu(null), void quickMeet(k))} />}
       {toast && <p className="qnote">{toast}</p>}
       {atts.length > 0 && (
         <div className="qthumbs">
@@ -308,7 +309,7 @@ function AskBar({ model, pick, atts, setAtts }: { model: ModelChoice; pick: (m: 
         </label>
         <span className="sep" />
         <button className={`qchip where${menu === 'where' ? ' on' : ''}`} onClick={openWhere}>{where}{CHEV}</button>
-        <button className="qchip record" title={t('Records now; sort it out later in Meetings')} onClick={quickMeet}><span className="recdot" />{t('Record meeting')}</button>
+        <button className={`qchip record${menu === 'lang' ? ' on' : ''}`} title={t('Records now; sort it out later in Meetings')} onClick={() => setMenu(menu === 'lang' ? null : 'lang')}><span className="recdot" />{t('Record meeting')}</button>
         <span className="grow grip" />
         <button className={`qchip${menu === 'model' ? ' on' : ''}`} onClick={() => setMenu(menu === 'model' ? null : 'model')} disabled={target.kind === 'session'}
           title={target.kind === 'session' ? t('A running session keeps its own model') : undefined}>
@@ -353,9 +354,25 @@ function Perms() {
   )
 }
 
-/** Untitled, in the language and on the mic last used for a meeting; named by its summary, sorted out in Meetings. */
-async function quickMeet() {
-  const lang = stored<MeetingLang>('tg.meetLang') ?? (getLang() === 'pt-BR' ? 'pt-BR' : 'en-US')
+const LANG_KEY = 'tg.meetLang'
+/** The language last picked for a meeting, here or in Meetings. */
+const meetLang = () => stored<MeetingLang>(LANG_KEY) ?? (getLang() === 'pt-BR' ? 'pt-BR' : 'en-US')
+const keepLang = (l: MeetingLang) => localStorage.setItem(LANG_KEY, JSON.stringify(l))
+
+/** The languages a meeting is transcribed in; picking one starts recording, or switches the one recording. */
+function LangMenu({ value, onPick }: { value?: MeetingLang; onPick: (l: MeetingLang) => void }) {
+  return (
+    <div className="qmenu">
+      <div className="qmh">{t('Language')}</div>
+      {(Object.keys(MEETING_LANGS) as MeetingLang[]).map((k) => (
+        <button key={k} className={`qmr${value === k ? ' on' : ''}`} onClick={() => (keepLang(k), onPick(k))}><span className="t">{MEETING_LANGS[k]}</span></button>
+      ))}
+    </div>
+  )
+}
+
+/** Untitled, in the picked language and on the mic last used for a meeting; named by its summary, sorted out in Meetings. */
+async function quickMeet(lang: MeetingLang) {
   const mic = stored<string>('tg.meetMic')
   const ok = mic && (await call('meetings:mics')).list.some((m) => m.uid === mic) ? mic : undefined
   await startMeeting('', lang, ok)
@@ -411,7 +428,8 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
   const [chatId, setChatId] = useState<string | null>(null)
   const chat = useApp((s) => (chatId ? s.chats[chatId] : undefined))
   const [text, setText] = useState('')
-  const [menu, setMenu] = useState(false)
+  const [menu, setMenu] = useState<'model' | 'lang' | null>(null)
+  const [lang, setLang] = useState<MeetingLang | null>(null) // switched here; else the meeting's
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     const i = setInterval(() => setNow(Date.now()), 1000)
@@ -425,7 +443,7 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
     }).catch(() => {})
   }, [live.id])
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && (menu ? setMenu(false) : hide())
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && (menu ? setMenu(null) : hide())
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
   }, [menu])
@@ -454,7 +472,7 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
   }
   const choose = (m: ModelChoice) => {
     pick(m)
-    setMenu(false)
+    setMenu(null)
     if (chatId) void call('chats:model', chatId, lowest(m))
   }
   const last = live.lines.at(-1)?.trim().match(SAID)
@@ -476,14 +494,20 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
       </header>
       {(status || said) && <p className="qsaid">{status ?? <><b>{said![0]}</b> {said![1]}</>}</p>}
       {talked && <Transcript pid={QUICK} chatId={chatId!} entries={chat!.entries} busy={chat!.busy} model={chat!.meta.model} />}
-      {menu && <ModelMenu value={model} onPick={choose} fixed={t('Questions about a meeting use the lowest effort, so answers come fast.')} />}
+      {menu === 'model' && <ModelMenu value={model} onPick={choose} fixed={t('Questions about a meeting use the lowest effort, so answers come fast.')} />}
+      {menu === 'lang' && <LangMenu value={lang ?? meta?.lang} onPick={(k) => (setLang(k), setMenu(null), void call('meetings:lang', k))} />}
       {toast && <p className="qnote">{toast}</p>}
       <textarea ref={ta} rows={1} value={text} placeholder={t('Ask about this meeting…')} onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), void ask())} />
       <div className="qtools">
         <button className="qstop" onClick={() => call('meetings:stop')} disabled={live.status === 'stopping'}>{STOP}{t('Stop recording')}</button>
+        {meta && (
+          <button className={`qchip${menu === 'lang' ? ' on' : ''}`} title={t('Language')} onClick={() => setMenu(menu === 'lang' ? null : 'lang')} disabled={live.status === 'stopping'}>
+            {MEETING_LANGS[lang ?? meta.lang]}{CHEV}
+          </button>
+        )}
         <span className="grow grip" />
-        <button className={`qchip${menu ? ' on' : ''}`} onClick={() => setMenu(!menu)}>
+        <button className={`qchip${menu === 'model' ? ' on' : ''}`} onClick={() => setMenu(menu === 'model' ? null : 'model')}>
           <span className="qmk">{acctIcon(q.accountId)}</span>{modelLabel(q)} · {effortLabel(q.effort).toLowerCase()}{CHEV}
         </button>
         {chat?.busy

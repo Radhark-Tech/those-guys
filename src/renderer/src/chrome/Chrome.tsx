@@ -135,6 +135,7 @@ export function ProjectTabs() {
   )
 }
 
+const CHECK = 'M5 12.5l4.5 4.5L19 7.5'
 const Stroke = ({ d }: { d: string }) => (
   <svg className="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
 )
@@ -347,7 +348,9 @@ export function SessionList({ pid }: { pid: string }) {
       <span className="nm">{shown(r.x.name)}{r.preview && <em>{r.needs ? t('Waiting for your permission') : r.preview}</em>}</span>
       {r.needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : r.working && <span className="chip" style={{ ['--cc' as any]: `var(${r.run})` }}>{t('Working')}</span>}
       {r.shells > 0 && <small title={r.shells > 1 ? t('{n} shells running', { n: r.shells }) : t('1 shell running')}>❯ {r.shells}</small>}
-      <span className="x" role="button" aria-label={t('Close session')} title={r.shells ? t('Close and kill its shells') : t('Close')} onClick={(e) => { e.stopPropagation(); closeSession(pid, r.x.id) }}>×</span>
+      {r.x.done
+        ? <span className="x" role="button" aria-label={t('Close session')} title={t('Close')} onClick={(e) => { e.stopPropagation(); closeSession(pid, r.x.id) }}>×</span>
+        : <span className="x fin" role="button" aria-label={t('Done::button')} title={t('Finish this session and stop its shells')} onClick={(e) => { e.stopPropagation(); finishSession(pid, r.x.id) }}><Stroke d={CHECK} /></span>}
     </button>
   )
   const open = visible.filter((r) => !r.x.done)
@@ -402,7 +405,7 @@ export function QuickList() {
       {c.meta.done ? <span className="ck">✓</span> : <span className={`led on${working && !needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${needs ? '--warn' : working ? acctColor(c.meta.model.accountId) : '--ok'})` }} />}
       <span className="nm">{shown(c.meta.title)}{preview && <em>{needs ? t('Waiting for your permission') : preview}</em>}</span>
       {needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : working && <span className="chip" style={{ ['--cc' as any]: `var(${acctColor(c.meta.model.accountId)})` }}>{t('Working')}</span>}
-      {!c.meta.done && <span className="x" role="button" aria-label={t('Close')} title={t('Close')} onClick={(e) => { e.stopPropagation(); call('session:end', [], [c.meta.id]) }}>×</span>}
+      {!c.meta.done && <span className="x fin" role="button" aria-label={t('Done::button')} title={t('Done::button')} onClick={(e) => { e.stopPropagation(); call('session:end', [], [c.meta.id]) }}><Stroke d={CHECK} /></span>}
     </button>
   )
   const done = rows.filter((r) => r.c.meta.done)
@@ -452,7 +455,7 @@ export function Toolbar({ pid }: { pid: string }) {
         <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="2" y="4" width="20" height="16" rx="3" /><path d="M7 10l3 2-3 2M13 15h4" /></svg>{t('New terminal')}
       </button>
       <button className="ib go" style={{ ['--c' as any]: 'var(--ok)' }} title={t('Finish this session and stop its shells')} onClick={() => askDone(pid)} disabled={!s || s.done}>
-        <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>{t('Done::button')}
+        <svg className="g" viewBox="0 0 24 24" aria-hidden><path d={CHECK} /></svg>{t('Done::button')}
       </button>
     </div>
   )
