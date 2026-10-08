@@ -24,13 +24,13 @@ const itemTool = (it: any): { name: string; summary: string } => {
 }
 const SILENT = new Set(['agentMessage', 'reasoning', 'userMessage', 'plan'])
 
-/** The chat's mode as Codex's own presets: Read Only asks before any write, Auto asks only to leave the sandbox. */
+/** The chat's mode as Codex's own presets: Read Only asks before any write, Auto lets Codex's auto-reviewer approve leaving the sandbox. */
 const POLICY: Record<PermissionMode, object> = {
   agent: {}, // the user's config.toml decides
   // these ask you, not the auto-reviewer a config.toml may name
   default: { sandbox: 'read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user' },
   acceptEdits: { sandbox: 'workspace-write', approvalPolicy: 'untrusted', approvalsReviewer: 'user' }, // edits run, commands outside Codex's trusted set ask
-  auto: { sandbox: 'workspace-write', approvalPolicy: 'on-request' },
+  auto: { sandbox: 'workspace-write', approvalPolicy: 'on-request', approvalsReviewer: 'auto_review' }, // leaving the sandbox goes to Codex's auto-reviewer, like Claude's auto
   plan: { sandbox: 'read-only', approvalPolicy: 'never' },
   review: { sandbox: 'read-only', approvalPolicy: 'never' },
 }
