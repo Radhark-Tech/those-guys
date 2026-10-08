@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { useApp, get, set, acct, acctIcon, modelLabel, effortLabel, defaultModel, parseWs, shown } from '../state/store'
+import { useApp, get, set, acctIcon, modelLabel, effortLabel, defaultModel, parseWs, shown, effortsOf, lowest } from '../state/store'
 import { onEvent, loadChat, send, steer, startMeeting, applyTheme, applyDark, applyLight } from '../state/actions'
 import { Transcript, stitch } from '../panes/ChatPane'
 import { call, errText, slash } from '../api'
@@ -28,7 +28,6 @@ const STOP = <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="7" y="7
 
 const CHAT_KEY = 'tg.quickChat'
 const MAX_DROP = 50 * 1024 * 1024
-const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 
 const stored = <T,>(k: string): T | null => {
   try {
@@ -37,14 +36,6 @@ const stored = <T,>(k: string): T | null => {
     return null
   }
 }
-
-/** A model's efforts; `default` follows the account's default model. */
-const effortsOf = (m: ModelChoice) => {
-  const a = acct(m.accountId)
-  return a?.models.find((x) => x.id === (m.model === 'default' ? a.default : m.model))?.efforts ?? []
-}
-/** The bar's questions: the same model, as little reasoning as it takes. */
-const lowest = (m: ModelChoice): ModelChoice => ({ ...m, effort: EFFORTS.find((e) => effortsOf(m).includes(e)) ?? m.effort })
 
 /** Something attached, kept as bytes until it's sent: where it's saved depends on where it goes. */
 type Att = { key: string; name: string; blob: Blob; img: boolean; path?: string; url?: string }

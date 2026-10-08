@@ -159,6 +159,13 @@ export const modelLabel = (m: ModelChoice): string => {
 // Effort levels are values (sent to the CLIs); only their labels are translated.
 const EFFORTS: Record<string, string> = { minimal: t('Minimal'), low: t('Low'), medium: t('Medium'), high: t('High'), xhigh: t('Xhigh'), max: t('Max') }
 export const effortLabel = (e: string) => EFFORTS[e] ?? e[0].toUpperCase() + e.slice(1)
+/** A model's efforts; `default` follows the account's default model. */
+export const effortsOf = (m: ModelChoice) => {
+  const a = acct(m.accountId)
+  return a?.models.find((x) => x.id === (m.model === 'default' ? a.default : m.model))?.efforts ?? []
+}
+/** The same model, as little reasoning as it takes: quick questions (the quick bar, a PR's Ask). */
+export const lowest = (m: ModelChoice): ModelChoice => ({ ...m, effort: Object.keys(EFFORTS).find((e) => effortsOf(m).includes(e)) ?? m.effort })
 // Names and notices stored in English (code compares them), as the user reads them.
 const STORED: Record<string, string> = { 'New chat': t('New chat'), 'New session': t('New session'), 'Untitled meeting': t('Untitled meeting'), 'Interrupted.': t('Interrupted.'), Personal: t('Personal') }
 export const shown = (s: string) => STORED[s] ?? s

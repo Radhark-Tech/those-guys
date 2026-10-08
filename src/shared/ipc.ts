@@ -267,6 +267,8 @@ export interface Calls {
   'prs:testChat': (repo: string, n: number, model: ModelChoice, mode: TestMode) => string
   /** A chat in a worktree of its own on the PR's branch, with the test's report and screenshots to start it with. */
   'prs:followUp': (repo: string, n: number) => { meta: ChatMeta; imgs: string[]; dir: string }
+  /** A read-only chat for questions about the PR (Review's Ask), in its checkout; the renderer sends the first one. */
+  'prs:ask': (repo: string, n: number, model: ModelChoice) => ChatMeta
   /** Send your review to GitHub, on the commit you were shown; an approval of a commit that's no longer its head is refused. */
   'prs:review': (repo: string, n: number, event: ReviewEvent, body: string, sha: string) => void
   /** A file of the PR at a commit, for the lines around a spot-check outside the diff. */
@@ -457,6 +459,7 @@ export const ARGS: { [K in CallName]: string } = {
   'prs:guide': 's n o',
   'prs:testChat': 's n o s',
   'prs:followUp': 's n',
+  'prs:ask': 's n o',
   'prs:review': 's n approve|request-changes|comment s s',
   'prs:comment': 's n s o',
   'prs:file': 's n s s',

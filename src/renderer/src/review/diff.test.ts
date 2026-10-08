@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseDiff, findFile, fileKey, reviewBody, unquote, withLines, excerpt, zoomAt } from './diff'
+import { parseDiff, findFile, fileKey, reviewBody, unquote, withLines, excerpt, zoomAt, askText, citedLine } from './diff'
 
 const DIFF = `diff --git a/src/a.ts b/src/a.ts
 index 1111111..2222222 100644
@@ -163,5 +163,20 @@ describe('repro: diff bugs', () => {
     const a = parseDiff('diff --git a/one.ts b/new.ts\nsimilarity index 100%\nrename from one.ts\nrename to new.ts\n')[0]
     const b = parseDiff('diff --git a/two.ts b/new.ts\nsimilarity index 100%\nrename from two.ts\nrename to new.ts\n')[0]
     expect(fileKey(a)).not.toBe(fileKey(b))
+  })
+})
+
+describe('ask', () => {
+  const files = parseDiff(DIFF)
+  it('quotes picked lines under the question', () => {
+    expect(askText('why?')).toBe('why?')
+    expect(askText('why?', { path: 'src/a.ts', from: 12, to: 13, text: '+const y = 2' })).toBe('why?\n\nAbout src/a.ts:12-13:\n```\n+const y = 2\n```')
+    expect(askText('ok?', { path: 'src/a.ts', from: 12, to: 12, text: 'x', note: 'spot-check' })).toContain('About src/a.ts:12 (spot-check):')
+  })
+  it('finds the first cited line a comment can go on', () => {
+    expect(citedLine('see a.ts:99, then a.ts:13', files)).toEqual({ path: 'src/a.ts', line: 13 }) // 99 isn't in the diff
+    expect(citedLine('[a](/home/me/pr-1/src/new.ts:1)', files, '/home/me/pr-1')).toEqual({ path: 'src/new.ts', line: 1 })
+    expect(citedLine('the old() at src/a.ts:40 is gone', files)).toBeNull() // a removed line: old side only
+    expect(citedLine('nothing cited', files)).toBeNull()
   })
 })

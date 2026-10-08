@@ -331,6 +331,7 @@ export function SessionList({ pid }: { pid: string }) {
     const busy = cs.find((c) => c.busy)
     return {
       x,
+      ask: cs.find((c) => c.meta.ask)?.meta.ask, // a PR's Ask chat
       shells: x.panes.filter((sid) => w.panes[sid]?.kind === 'shell').length,
       preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '',
       needs: all.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId)),
@@ -346,7 +347,8 @@ export function SessionList({ pid }: { pid: string }) {
     <button key={r.x.id} className={`sess${r.x.done ? ' done' : ''}${r.unread ? ' unread' : ''}`} aria-current={r.x.id === w.cur} onClick={() => switchSession(pid, r.x.id)}>
       {r.x.done ? <span className="ck">✓</span> : <span className={`led on${r.working && !r.needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${r.needs ? '--warn' : r.working ? r.run : '--ok'})` }} />}
       <span className="nm">{shown(r.x.name)}{r.preview && <em>{r.needs ? t('Waiting for your permission') : r.preview}</em>}</span>
-      {r.needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : r.working && <span className="chip" style={{ ['--cc' as any]: `var(${r.run})` }}>{t('Working')}</span>}
+      {r.needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : r.working ? <span className="chip" style={{ ['--cc' as any]: `var(${r.run})` }}>{t('Working')}</span>
+        : r.ask && <span className="chip" title={`${r.ask.repo} #${r.ask.number}`} style={{ ['--cc' as any]: r.x.done ? 'var(--faint)' : 'var(--ok)' }}>#{r.ask.number}</span>}
       {r.shells > 0 && <small title={r.shells > 1 ? t('{n} shells running', { n: r.shells }) : t('1 shell running')}>❯ {r.shells}</small>}
       {r.x.done
         ? <span className="x" role="button" aria-label={t('Close session')} title={t('Close')} onClick={(e) => { e.stopPropagation(); closeSession(pid, r.x.id) }}>×</span>

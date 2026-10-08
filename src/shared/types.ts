@@ -176,6 +176,8 @@ export interface ChatMeta {
   lead?: { chatId: string; role: string }
   /** Tests a GitHub PR in its checkout (Review): kept out of the Sessions sidebar, opened from the PR's Test tab. */
   pr?: { repo: string; number: number }
+  /** Questions about a GitHub PR, asked from its Review (Ask): a session of the PR's project, in its checkout when it has one. */
+  ask?: { repo: string; number: number }
 }
 
 /** A recorded meeting: ~/those-guys/meetings/<id>/ holds meeting.json, transcript.md and (once summarized) summary.md. */
@@ -262,6 +264,8 @@ export interface ReviewState {
   done: Record<string, boolean>
   notes: Record<string, string>
   testChatId?: string
+  /** Its Ask chats, oldest first: the last one is open in the PR until it's done. */
+  asks?: string[]
   submitted?: { at: number; event: string }
   drafts?: (LineComment & { sha: string })[] // line comments waiting for the review, each on the diff of its commit
 }

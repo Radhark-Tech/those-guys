@@ -457,6 +457,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .modes[data-stage=plan] { --m:var(--plan) }
 .modes .pill { position:absolute; top:2px; bottom:2px; left:2px; width:calc((100% - 4px) / 2); border-radius:5px; background:color-mix(in srgb, var(--m) 20%, var(--pane)); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--m) 55%, transparent); transition:transform .28s cubic-bezier(.3,1.4,.5,1), background-color .28s, box-shadow .28s }
 .modes[data-stage=plan] .pill { transform:translateX(100%) }
+.modes:not([data-stage]) .pill { opacity:0 } /* read only: neither */
 .modes button { position:relative; padding:4px 12px; border-radius:5px; color:var(--muted); font-size:12px; transition:color .2s }
 .modes button:hover { color:var(--text) }
 .modes button[aria-checked="true"] { color:var(--m); font-weight:600 }
@@ -1290,6 +1291,64 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .rsub textarea:focus { border-color:var(--line2) }
 .rsub .sum { font-size:12px; color:var(--muted) }
 .rsub .racts { justify-content:flex-end; gap:8px; flex-wrap:nowrap }
+
+/* Ask about the PR: a button at its bottom right, the chat card it opens over the PR, and Ask over picked diff lines */
+.rmain { position:relative }
+.rfab, .raskq { display:inline-flex; align-items:center; gap:8px; white-space:nowrap; font-weight:600; box-shadow:0 12px 28px -10px rgba(0,0,0,.5), 0 1px 3px rgba(0,0,0,.18) }
+.rfab { position:absolute; right:18px; bottom:18px; z-index:20; max-width:min(360px, calc(100% - 36px)); height:38px; padding:0 8px 0 13px; border-radius:19px; background:var(--text); color:var(--pane); font-size:12.5px }
+.rfab:hover { filter:brightness(1.1) }
+.rfab .rft { overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.rfab kbd, .raskq kbd { border:0; padding:2px 7px; border-radius:10px; font:10.5px var(--mono); background:color-mix(in srgb, var(--pane) 16%, transparent); color:color-mix(in srgb, var(--pane) 72%, transparent) }
+.rfab .rfl { position:relative; display:inline-flex; flex:none }
+.rfab .rfl.busy { animation:led-breathe 1.4s ease-in-out infinite } /* like a working session's dot */
+.rfab .rfl i { position:absolute; right:-3px; top:-3px; width:7px; height:7px; border-radius:50%; background:var(--ok); box-shadow:0 0 0 2px var(--text) }
+.rfab .lg svg, .rask .lg svg, .raskq .lg svg { width:16px; height:16px; display:block }
+.raskq { position:fixed; z-index:40; height:30px; padding:0 6px 0 10px; border-radius:15px; background:var(--text); color:var(--pane); font-size:12px }
+.rask { position:absolute; right:16px; bottom:16px; z-index:21; min-height:0; display:flex; flex-direction:column; background:var(--pane); border:1px solid var(--line2); border-radius:14px; box-shadow:var(--shadow); overflow:hidden }
+.rask .rsz { position:absolute; left:0; top:0; width:16px; height:16px; cursor:nwse-resize; z-index:2 }
+.rask > header { display:flex; align-items:center; gap:6px; height:40px; padding:0 6px 0 14px; border-bottom:1px solid var(--line); flex:none; font-size:12.5px }
+.rask > header b { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600 }
+.rask .qlink { display:inline-flex; align-items:center; gap:5px; height:26px; padding:0 8px; border-radius:6px; color:var(--codex); font-size:12px; white-space:nowrap; flex:none }
+.rask .qlink:hover { background:var(--raised) }
+.rask .qlink .ico { color:inherit; width:12px; height:12px }
+.rask > header .pa { width:26px; height:26px; border-radius:6px }
+.raskctx { display:flex; align-items:center; gap:6px; padding:6px 14px; font-size:11.5px; color:var(--faint); border-bottom:1px solid var(--line); background:var(--sunk); flex:none; white-space:nowrap; overflow:hidden }
+.raskctx .ico { width:12px; height:12px }
+.raskctx b { color:var(--muted); font-weight:600 } .raskctx span { overflow:hidden; text-overflow:ellipsis }
+.rask .tui { padding:12px 16px 14px }
+.raskempty { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; justify-content:flex-end; align-items:flex-start; gap:6px; padding:16px }
+.raskempty > p { margin:0 0 6px; color:var(--muted); font-size:12.5px; line-height:1.55 }
+.raskempty .sug { padding:6px 11px; border:1px solid var(--line2); border-radius:8px; font-size:12.5px; background:var(--pane); text-align:left }
+.raskempty .sug:hover:not(:disabled) { border-color:var(--faint) }
+.raskempty .earlier { align-self:stretch; margin-top:12px; padding-top:4px; border-top:1px solid var(--line) }
+.raskempty .earlier h6 { margin:8px 0 4px }
+.raskempty .erow { display:flex; align-items:center; gap:8px; width:100%; padding:5px 6px; border-radius:6px; font-size:12.5px; color:var(--muted); text-align:left }
+.raskempty .erow:hover { background:var(--raised); color:var(--text) }
+.raskempty .erow .ico { color:var(--ok); width:13px; height:13px; stroke-width:2.4 }
+.raskempty .erow span:not(.led) { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.raskempty .erow small { color:var(--faint); font-size:11px }
+.raskact { padding:0 16px 10px; flex:none }
+.raskact .btn { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; font-size:11.5px; color:var(--muted) }
+.raskact .btn .ico { width:12px; height:12px }
+.raskin { flex:none; border-top:1px solid var(--line) }
+.raskin textarea { display:block; width:100%; border:0; background:transparent; resize:none; padding:11px 16px 4px; font:13.5px/1.45 var(--sans); color:var(--text); outline:none; max-height:160px; field-sizing:content; min-height:44px }
+.raskin textarea::placeholder { color:var(--faint) }
+.raskqt { padding:10px 12px 0 }
+.raskt { display:flex; align-items:center; gap:2px; padding:4px 8px 8px }
+.rask .qchip { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 9px; border-radius:7px; color:var(--muted); font-size:12px; white-space:nowrap; min-width:0 }
+.rask .qchip b { color:var(--text); font-weight:600; overflow:hidden; text-overflow:ellipsis }
+.rask .qchip .ico { width:12px; height:12px }
+.rask .qchip .lg svg { width:14px; height:14px }
+.raskt .qchip:hover { background:var(--raised); color:var(--text) }
+.raskqt .qchip { max-width:100%; background:color-mix(in srgb, var(--codex) 12%, transparent); color:var(--codex) }
+.raskqt .qchip b, .raskqt .qchip .ico { color:inherit }
+.raskqt .qchip button { display:grid; place-items:center; width:16px; height:16px; border-radius:4px; margin-right:-4px; color:inherit }
+.raskqt .qchip button:hover { background:color-mix(in srgb, var(--codex) 18%, transparent) }
+.raskqt .qchip button .ico { width:10px; height:10px; stroke-width:2.4 }
+.rsend { width:30px; height:30px; border-radius:8px; display:grid; place-items:center; background:var(--claude); color:#fff; flex:none; margin-left:4px }
+.rsend:disabled { background:var(--raised); color:var(--faint) }
+.rsend .ico { color:inherit; width:15px; height:15px; stroke-width:2.2 }
+.rsend.stop i { width:10px; height:10px; border-radius:2px; background:currentColor }
 
 /* a quick bar chat, in the Quick tab */
 .sessions > .qchat { grid-row:1 / -1; margin:8px }

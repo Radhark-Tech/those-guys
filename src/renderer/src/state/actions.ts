@@ -265,6 +265,33 @@ export async function followUpPr(repo: string, n: number) {
   }
 }
 
+/**
+ * A PR's Ask chat as a session of its project, in the sidebar behind the one open there (or in the Quick tab when the
+ * repo isn't open here); again after the user closed its session.
+ */
+export async function keepInSessions(meta: ChatMeta) {
+  if (!get().chats[meta.id]) set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
+  const pid = meta.projectId
+  if (pid === QUICK) return refreshQuick()
+  await loadWs(pid)
+  if (Object.values(get().ws[pid]?.panes ?? {}).some((p) => p.chatId === meta.id)) return
+  const { sid } = chatPane(pid, meta, meta.title)
+  const s: Session = { id: uid(), name: meta.title, panes: [sid], tree: L(sid), focus: sid, done: meta.done }
+  updWs(pid, (w) => ({ ...w, sessions: [s, ...w.sessions] }))
+}
+
+/** Done from outside the sidebar: its session's ✓ (shells stopped, kept to pick up again), or the chat alone. */
+export async function finishChat(chatId: string) {
+  const meta = get().chats[chatId]?.meta
+  if (!meta) return
+  if (meta.projectId !== QUICK) await loadWs(meta.projectId) // its session may be in a project not opened since the app started
+  const w = get().ws[meta.projectId]
+  const pane = w && Object.values(w.panes).find((p) => p.chatId === chatId)
+  const s = pane && w.sessions.find((x) => x.panes.includes(pane.sid))
+  if (s && !s.done) return finishSession(meta.projectId, s.id)
+  await call('session:end', [], [chatId])
+}
+
 /** Run now; a workflow that can't run says why. */
 export async function runWorkflow(id: string, cwd?: string) {
   try {

@@ -64,8 +64,8 @@ async function pastPrompts(project?: string): Promise<string[]> {
   return [...new Set([...sent(), ...cli].filter((p) => !project || p.project === project).sort((x, y) => y.ts - x.ts).map((p) => p.text))]
 }
 
-/** Build or Plan; how Build edits (ask or auto-approve) lives in the model picker. */
-function ModeSwitch({ stage, onPick }: { stage: Stage; onPick: (s: Stage) => void }) {
+/** Build or Plan (neither while read only); how Build edits (ask or auto-approve) lives in the model picker. */
+function ModeSwitch({ stage, onPick }: { stage?: Stage; onPick: (s: Stage) => void }) {
   return (
     <div className="modes" role="radiogroup" aria-label={t('Mode')} data-stage={stage}>
       <span className="pill" />
@@ -100,6 +100,9 @@ addEventListener('click', (e) => {
   e.preventDefault()
   // file paths open on a plain click (in-app, nothing to misfire): HTML in the browser, the rest in Code
   const f = fileLink(a)
+  // a PR's Ask card takes a link into the PR's diff for itself (it cancels the event): it shows the line in Review
+  const card = a.closest('.rask')
+  if (f && card && !card.dispatchEvent(new CustomEvent('tg-file', { detail: f, cancelable: true }))) return
   if (f) void (HTML.test(f.path) ? browse(f.pid, f.path) : openInCode(f.pid, f.path, f.line))
   else if ((isWin ? e.ctrlKey : e.metaKey) && !a.dataset.file) window.open(a.href)
 }, true)
@@ -879,7 +882,8 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const lq = q?.toLowerCase() ?? ''
   const menu = q == null ? [] : cmds.filter((c) => c.name.toLowerCase().includes(lq)).sort((x, y) => Number(y.name.toLowerCase().startsWith(lq)) - Number(x.name.toLowerCase().startsWith(lq)))
   const stage: Stage = meta.mode === 'plan' ? 'plan' : 'build'
-  const setStage = (s: Stage) => s !== stage && call('chats:mode', chatId, s === 'build' ? meta.work ?? 'auto' : s)
+  const readOnly = meta.mode === 'review' // a PR's Ask chat: Build or Plan takes it on from there
+  const setStage = (s: Stage) => (s !== stage || readOnly) && call('chats:mode', chatId, s === 'build' ? meta.work ?? 'auto' : s)
   const sel = Math.min(pick, menu.length - 1)
   const choose = (c: SlashCommand, run: boolean) => {
     if (run && !c.argumentHint) submit(`/${c.name}`)
@@ -970,7 +974,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
         {stage === 'plan' && <div className="stars" aria-hidden />}
         {!text && (
           // a placeholder can't carry a gradient, so an overlay stands in for it
-          <div className="cph" aria-hidden>{team ? t('Give the team a task, or ask how it’s going') : PROMPT[stage]}</div>
+          <div className="cph" aria-hidden>{team ? t('Give the team a task, or ask how it’s going') : readOnly ? t('Read only: it answers and changes nothing. Pick Build to go on.') : PROMPT[stage]}</div>
         )}
         <textarea ref={ta} rows={1} value={text} aria-label={team ? t('Give the team a task, or ask how it’s going') : PROMPT[stage]}
           onChange={(e) => {
@@ -1009,7 +1013,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
             <span style={{ color: 'var(--faint)' }}>⌄</span>
           </button>
           <span className="vr" />
-          <ModeSwitch stage={stage} onPick={setStage} />
+          <ModeSwitch stage={readOnly ? undefined : stage} onPick={setStage} />
           <span className="grow" />
           {busy
             ? <button className={`interrupt${stopping ? ' stopping' : ''}`} onClick={stop} disabled={stopping} title={t('Stop (esc or ⌃C)')}>

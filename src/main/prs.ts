@@ -6,7 +6,7 @@ import { shell } from 'electron'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import { searchWords, type LineComment, type ModelChoice, type Pr, type ChatMeta, type PrDetail, type Project, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../shared/types'
+import { QUICK, searchWords, type LineComment, type ModelChoice, type Pr, type ChatMeta, type PrDetail, type Project, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../shared/types'
 import { ReviewGuideSchema } from '../shared/ipc'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
@@ -474,6 +474,26 @@ export async function testChat(repo: string, n: number, model: ModelChoice, mode
   putState(repo, n, { ...s, testChatId: meta.id })
   sendSafe(meta.id, testPrompt(d, s.guide, mode))
   return meta.id
+}
+
+/**
+ * A chat for the user's questions about the PR (Review's Ask), read only, in the project's sessions (the quick chats when
+ * the repo isn't open here). It works in the PR's checkout, made now unless that means switching the project's branch,
+ * with the PR's description (pr-N.md), diff and guide beside it; see chats.askNote.
+ */
+export async function askChat(repo: string, n: number, model: ModelChoice): Promise<ChatMeta> {
+  const account = getAccount(model.accountId)
+  if (!account) throw new Error(t('That agent account is gone. Pick another.'))
+  const p = await projectFor(repo)
+  const d = await getPr(repo, n)
+  const cwd = d.checkout ?? (p && getPrefs().reviewCheckout !== 'branch' ? await checkout(repo, n).catch(() => undefined) : undefined) // no checkout: it answers from the diff
+  await getDiff(repo, n)
+  writeFileSync(base(repo, n) + '.md', `# ${d.title}\n\n${repo} #${n} by ${d.author}, ${d.head} into ${d.base}, +${d.additions} -${d.deletions} in ${d.files.length} files.\n\n${d.body.trim() || '(no description)'}\n`)
+  const dir = dirname(base(repo, n))
+  const meta = createChat(p?.id ?? QUICK, { ...model, model: resolveModel(account, model.model).model }, 'review', { title: 'New chat', cwd: cwd ?? dir, dirs: [dir], ask: { repo, number: n } })
+  const s = getState(repo, n)
+  putState(repo, n, { ...s, asks: [...(s.asks ?? []), meta.id] })
+  return meta
 }
 
 /**

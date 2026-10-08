@@ -150,3 +150,22 @@ export function reviewBody(s: ReviewState, sha = ''): string {
   const old = (s.drafts ?? []).filter((c) => c.sha !== sha).map((c) => `**${c.path}:${c.line}** (${c.sha.slice(0, 7)})\n${c.body.trim()}`)
   return old.length ? `${t('## Comments on an older commit')}\n${old.join('\n\n')}` : ''
 }
+
+/** Lines of the PR a question is about (picked in a diff, or a spot-check's), with `note` saying what they are. */
+export interface Quote { path: string; from: number; to: number; text: string; note?: string }
+/** A question to a PR's Ask chat: the whole PR unless it quotes lines, which go under the question (the title comes from its start). */
+export const askText = (q: string, quote?: Quote) =>
+  !quote ? q : `${q}\n\nAbout ${quote.path}:${quote.from}${quote.to > quote.from ? `-${quote.to}` : ''}${quote.note ? ` (${quote.note})` : ''}:\n\`\`\`\n${quote.text}\n\`\`\``
+
+/**
+ * The first path:line an answer cites that's a line of the PR's diff on its new side, where a review comment can go.
+ * `root`: the chat's folder, taken off absolute paths (Codex cites those).
+ */
+export function citedLine(text: string, files: DiffFile[], root = ''): { path: string; line: number } | null {
+  for (const [, p, l] of text.matchAll(/([\w@./-]+\.\w+):(\d+)/g)) {
+    const f = findFile(files, root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : p)
+    const line = Number(l)
+    if (f && f.hunks.some((h) => h.lines.some((x) => x.k !== '-' && x.new === line))) return { path: f.path, line }
+  }
+  return null
+}

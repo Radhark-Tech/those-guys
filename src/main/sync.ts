@@ -154,7 +154,7 @@ function exportChats() {
   const byId = new Map(projects().map((p) => [p.id, p]))
   for (const m of chats.allChats()) {
     const key = m.meetingId && !m.projectId ? MEETINGS : byId.get(m.projectId)?.remote
-    if (!key || m.pr || chats.isBusy(m.id) || !existsSync(chats.chatLogFile(m.id))) continue // a PR's test chat works in this computer's checkout
+    if (!key || m.pr || m.ask || chats.isBusy(m.id) || !existsSync(chats.chatLogFile(m.id))) continue // a PR's test and Ask chats work in this computer's checkout
     const dir = join(home(), 'chats', ...key.split('/'))
     const log = join(dir, `${m.id}.jsonl`)
     // logs only grow (a fork rewrites them whole, at another size), so an unchanged size is an unchanged log

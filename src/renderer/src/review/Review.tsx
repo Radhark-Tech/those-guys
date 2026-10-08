@@ -10,7 +10,8 @@ import { ChatPane } from '../panes/ChatPane'
 import { Loader } from '../panes/AgentMark'
 import { FileIcon } from '../look'
 import { stored, keep } from '../meetings/Meetings'
-import { parseDiff, findFile, fileKey, reviewBody, withLines, excerpt, zoomAt, type DiffFile, type DiffLine, type View } from './diff'
+import { parseDiff, findFile, fileKey, reviewBody, withLines, excerpt, zoomAt, type DiffFile, type DiffLine, type Quote, type View } from './diff'
+import { Ask } from './Ask'
 import { searchWords, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
 
@@ -22,11 +23,11 @@ type Side = LineComment['side']
 type Check = ReviewGuide['steps'][number]['checks'][number]
 /**
  * What goes on a diff's lines: comments on GitHub, yours waiting for the review (on the diff at `sha`) and how to add
- * one, and the guide's spot-checks, with the file at `sha` for those on lines the diff doesn't show.
+ * one, and the guide's spot-checks, with the file at `sha` for those on lines the diff doesn't show, and asking about them.
  */
 const Lines = createContext<{
   posted: PrDetail['comments']; drafts: Drafts; sha: string; put: (f: (d: Drafts) => Drafts) => void; send: (c: LineComment) => Promise<void>
-  checks: Check[]; fileAt: (path: string) => Promise<string>
+  checks: Check[]; fileAt: (path: string) => Promise<string>; ask: (q: Quote) => void
 } | null>(null)
 const LOOK = 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5'
 const CHAT = 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z'
@@ -249,6 +250,8 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
   const [busy, setBusy] = useState<'guide' | 'checkout' | 'test' | 'cleanup' | null>(null)
   const [err, setErr] = useState('')
   const [jump, setJump] = useState<{ path: string; line?: number; old?: boolean; within?: string; at: number } | null>(null)
+  const [asking, setAsking] = useState(false) // the Ask card is open
+  const [quote, setQuote] = useState<Quote>() // the lines it's asked about
   const body = useRef<HTMLDivElement>(null)
   const writing = busy === 'guide' || !!pr?.writing
 
@@ -339,6 +342,14 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     send: async (c: LineComment) => (await call('prs:comment', repo, number, d.headSha, c), toast(t('Comment sent to GitHub')), await load()),
     checks: st.guide?.steps.flatMap((x) => x.checks) ?? [],
     fileAt: (path: string) => texts.get(path) ?? texts.set(path, call('prs:file', repo, number, d.headSha, path)).get(path)!,
+    ask: (q: Quote) => (setQuote(q), setAsking(true)),
+  }
+  /** An Ask answer as your pending comment on the line it cites, shown there to edit. */
+  const comment = (path: string, line: number, body: string) => {
+    if (!d) return
+    save({ drafts: [...(now.current?.drafts ?? []), { path, line, side: 'RIGHT', body, sha: d.headSha }] })
+    go(path, line, 'diff')
+    toast(t('Added to your review as a pending comment'))
   }
   const pending = (st?.drafts ?? []).filter((c) => c.sha === d?.headSha).length
   const g = st?.guide
@@ -431,6 +442,10 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
         )}
       </div>
       </Lines.Provider>
+      {d && st && files && tab && (
+        <Ask repo={repo} n={number} d={d} st={st} files={files} model={model} tab={tab} open={asking} setOpen={setAsking} quote={quote} setQuote={setQuote}
+          go={(path, line) => go(path, line)} comment={comment} />
+      )}
     </div>
   )
 }
@@ -753,6 +768,8 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: 
   const loose = checks.filter((c) => !c.line || (!inF.has(c.line) && !loading)) // no line, or one past the file's end
   const html = useColors(f, open)
   const [name, dir] = split(f.path)
+  /** The new side's lines a..b as the diff shows them, for a question about them. */
+  const codeOf = (a: number, b: number) => f.hunks.flatMap((h) => h.lines).filter((l) => l.k !== '-' && l.new! >= a && l.new! <= b).map((l) => l.k + l.text).join('\n')
   const note = (c: Check, unchanged: boolean, line?: number) => (
     <div className="gnote">
       <header>
@@ -760,6 +777,7 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: 
         <b>{c.title ?? t('Spot-check')}</b>
         <small>{[c.title && t('spot-check'), unchanged && t('unchanged line'), !line && c.line && `${t('line')} ${c.line}`].filter(Boolean).join(' · ')}</small>
         <span className="grow" />
+        {cm && c.line && <button className="btn ghost sm" title={t('Ask about this spot-check')} onClick={() => cm.ask({ path: f.path, from: c.line!, to: last(c), text: codeOf(c.line!, last(c)), note: `spot-check${c.title ? ` "${c.title}"` : ''}: ${plain(c.claim)}` })}><Ic d={LOOK} />{t('Ask')}</button>}
         {cm && onTick && line && <button className="btn ghost sm" onClick={() => setForm({ side: 'RIGHT', line })}><Ic d={CHAT} />{t('Comment')}</button>}
       </header>
       <p>{inline(c.claim)}</p>

@@ -35,8 +35,8 @@ import { startLog, log, brief, logFile } from './log'
 import { freshPath, isWin, samePath, slash, wslOf } from './platform'
 import { getLang, langFor, setLang, t } from '../shared/i18n'
 
-/** The PR checkouts a test chat works in (Review): its links may open there, like a project's. */
-const checkouts = () => chats.allChats().flatMap((m) => (m.pr && m.cwd ? [m.cwd] : []))
+/** The PR checkouts a test or Ask chat works in (Review): its links may open there, like a project's. */
+const checkouts = () => chats.allChats().flatMap((m) => ((m.pr || m.ask) && m.cwd ? [m.cwd] : []))
 const COLORS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db']
 let projects: Project[] = []
 const projectPath = (id: string) => {
@@ -520,6 +520,7 @@ function registerIpc() {
   handle('prs:guide', (_e, repo, n, model) => prs.buildGuide(repo, n, ModelChoiceSchema.parse(model)))
   handle('prs:testChat', (_e, repo, n, model, mode) => prs.testChat(repo, n, ModelChoiceSchema.parse(model), mode === 'together' ? 'together' : 'alone'))
   handle('prs:followUp', (_e, repo, n) => prs.followUp(repo, n))
+  handle('prs:ask', (_e, repo, n, model) => prs.askChat(repo, n, ModelChoiceSchema.parse(model)))
   handle('prs:review', (_e, repo, n, event, body, sha) => prs.submitReview(repo, n, event, body, sha))
   handle('prs:comment', (_e, repo, n, sha, c) => prs.postComment(repo, n, sha, LineCommentSchema.parse(c)))
   handle('prs:file', (_e, repo, n, sha, path) => prs.fileAt(repo, n, sha, path))

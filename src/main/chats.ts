@@ -220,7 +220,7 @@ export const update = (id: string, patch: Partial<ChatMeta>) => {
   send('chat:meta', all()[id])
 }
 
-export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId' | 'team' | 'lead' | 'pr'> = { title: 'New chat' }): ChatMeta {
+export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId' | 'team' | 'lead' | 'pr' | 'ask' | 'dirs'> = { title: 'New chat' }): ChatMeta {
   const meta: ChatMeta = { id: randomUUID(), projectId, model, mode, ctx: 0, sessions: {}, ...extra }
   all()[meta.id] = meta
   persist()
@@ -540,7 +540,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const sess = meta.sessions[account.id]
   // Resume the account's own session and tell it only what it missed; else seed a new session.
   const pack = opts.raw || direct ? '' : buildPack(before, sess ? sess.seenUpTo : 0)
-  const asked = meta.mode === 'review' && !direct ? `${REVIEW}\n\n${body}` : body
+  const asked = meta.mode === 'review' && !direct && !meta.ask ? `${REVIEW}\n\n${body}` : body // a question about a PR is answered, not reviewed
   const prompt = pack ? `${pack}\n\n---\n\n${asked}` : asked
 
   const ctrl = new AbortController()
@@ -595,6 +595,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       meta.team ? teamNote(meta) : '',
       meta.lead ? workerNote(meta) : '',
       meta.pr ? `This chat tests GitHub PR #${meta.pr.number} of ${meta.pr.repo}, checked out in ${pathFor(cwd, cwd)}. Build, run and use it from there to check the PR does what it says, then report what passed, what failed with steps to reproduce, and what you couldn't check. Don't change the PR's code, commit or push; scratch files go in the Artifacts folder.` : '',
+      meta.ask ? askNote(meta, cwd) : '',
       meta.pastTeam ? `Earlier in this chat you led the team "${meta.pastTeam.name}"; that is over. You now work alone: make the changes yourself.` : '',
     ].filter(Boolean).join('\n'),
     // an orchestrator gets its team's tools and never edits; a worker can't ask the user anything
@@ -751,6 +752,16 @@ function workerNote(m: ChatMeta) {
   const brief = team?.workers.find((w) => w.role === role || (w.many && role.startsWith(`${w.role} `)))?.brief
   return `You are the ${m.lead!.role} on the team "${team?.name ?? ''}" in the app "those guys".${brief ? ` ${brief}` : ''} Your messages come from the team's orchestrator, not the user. ` +
     "Do the work you're given, then end with a short report: what you changed and what you checked. If you need a decision, end your turn with the question; the orchestrator answers it. You can't ask the user yourself."
+}
+
+/** An Ask chat (Review): the PR's files beside its checkout (meta.dirs[0], see prs.askChat), and the whole PR as the context. */
+function askNote(m: ChatMeta, cwd: string) {
+  const { repo, number: n } = m.ask!
+  const dir = m.dirs?.[0] ?? cwd
+  return `This chat answers the user's questions about GitHub PR #${n} of ${repo} while they review it in the app. In ${pathFor(cwd, dir)}: pr-${n}.md has its title and description, pr-${n}.diff its full diff, and pr-${n}.json the review guide they read (steps and spot-checks) with their pending line comments. ` +
+    (resolve(cwd) === resolve(dir) ? "There's no checkout of it here: answer from the diff. " : `You're in its checkout (${pathFor(cwd, cwd)}): read the code around the change here. `) +
+    'A question is about the whole PR unless the user quotes lines. Read what you need first, then answer briefly, citing code as path:line from the repo root.' +
+    (m.mode === 'review' ? " Don't change any files, commit or push." : '')
 }
 
 let projectPathOf: (projectId: string) => string = () => process.cwd()
