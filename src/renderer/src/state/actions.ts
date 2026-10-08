@@ -181,12 +181,31 @@ export function openMeeting(id: string, chatId?: string) {
 
 /* ---------- review ---------- */
 
-/** The PRs asked of you, again from GitHub; a failure keeps the list there was. */
-export async function refreshPrs() {
+/** What Review lists: PRs asked of you or all in the repos open here, and a GitHub search. Kept on this computer. */
+export type PrFilter = { scope: 'mine' | 'repos'; q: string }
+const PR_FILTER = 'tg.prFilter'
+export function prFilter(): PrFilter {
   try {
-    set({ prs: await call('prs:list') })
+    return { scope: 'mine', q: '', ...JSON.parse(localStorage.getItem(PR_FILTER) ?? '{}') }
+  } catch {
+    return { scope: 'mine', q: '' }
+  }
+}
+export function setPrFilter(f: PrFilter) {
+  localStorage.setItem(PR_FILTER, JSON.stringify(f))
+  set({ prs: null })
+  void refreshPrs()
+}
+let prsAsked = 0
+/** The PRs for the filter, again from GitHub; a failure keeps the list there was, and only the latest ask lands. */
+export async function refreshPrs() {
+  const n = ++prsAsked
+  const f = prFilter()
+  try {
+    const prs = await call('prs:list', f.scope, f.q)
+    if (n === prsAsked) set({ prs })
   } catch (err) {
-    toast(errText(err))
+    if (n === prsAsked) (set((s) => ({ prs: s.prs ?? [] })), toast(errText(err)))
   }
 }
 

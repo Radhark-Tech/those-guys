@@ -1,5 +1,5 @@
 import type { DarkTheme, LightTheme, Sound } from '../shared/types'
-import { t, type LangPref } from '../shared/i18n'
+import { t, type Lang, type LangPref } from '../shared/i18n'
 import { readFile, readdir, mkdir, copyFile, writeFile, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join, dirname, resolve, relative, isAbsolute, basename } from 'node:path'
@@ -259,6 +259,7 @@ export interface Prefs {
   updateAsked?: { claude?: string; codex?: string } // per agent, the version whose update offer was answered
   seenVersion?: string // the version whose release notes were shown; set by main/update.ts, not prefs:set
   reviewCheckout?: 'worktree' | 'branch' // how Review checks a PR out; unset = a worktree in ~/those-guys/reviews
+  reviewLang?: Lang | 'app' // what Review's guide and test chat are written in; unset = the app's language
 }
 export const getPrefs = () => load<Prefs>('prefs.json', {})
 export const setPrefs = (patch: Record<string, unknown>) => save('prefs.json', { ...getPrefs(), ...patch })

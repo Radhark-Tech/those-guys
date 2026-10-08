@@ -16,7 +16,8 @@ const gh = vi.hoisted(() => vi.fn())
 vi.mock('./sync', () => ({ gh, ghRaw: gh }))
 vi.mock('./log', () => ({ log: () => {} }))
 import { runClaude } from './agents/claude'
-import { base, buildGuide, checkOf, checkout, cleanup, getPr, getState, guidePrompt, mark, mergePrs, parseGuide, projectFor, setProjects, submitReview, testChat, testPrompt } from './prs'
+import { searchWords } from '../shared/types'
+import { base, buildGuide, checkOf, checkout, cleanup, getPr, getState, guidePrompt, mark, mergePrs, parseGuide, repoBatches, projectFor, setProjects, submitReview, testChat, testPrompt } from './prs'
 
 const found = (repo: string, number: number, updatedAt: string) => ({ number, title: `t${number}`, repository: { nameWithOwner: repo }, author: { login: 'ana' }, updatedAt, url: '', isDraft: false })
 
@@ -36,6 +37,14 @@ describe('prs', () => {
     setProjects(() => [{ id: 'p1', path: '/a', name: 'a', color: '', remote: 'github-work/acme/portal' }, { id: 'p2', path: '/b', name: 'b', color: '', remote: 'github.com/acme/other', closed: true }])
     expect((await projectFor('Acme/Portal'))?.id).toBe('p1')
     expect(await projectFor('acme/other')).toBeUndefined()
+  })
+  it("filters with GitHub's search: words for gh, repos packed under the query limit", () => {
+    expect(searchWords('is:pr -author:dependabot[bot]  label:"needs review" draft:false')).toEqual(['is:pr', '-author:dependabot[bot]', 'label:"needs review"', 'draft:false'])
+    expect(searchWords('  ')).toEqual([])
+    expect(repoBatches(['a/aaaa', 'b/bbbb', 'c/cccc'], 25)).toEqual([['a/aaaa', 'b/bbbb'], ['c/cccc']])
+    expect(repoBatches([], 25)).toEqual([])
+    const f = { number: 1, title: 't', repository: { nameWithOwner: 'a/x' }, author: { login: 'me' }, updatedAt: '2026-01-01T00:00:00Z', url: '', isDraft: false }
+    expect(mergePrs([], [], [f])[0]).toMatchObject({ repo: 'a/x', reviewer: false, assignee: false })
   })
   it('takes the last JSON block as the guide, with the commit it was written for', () => {
     const g = parseGuide('Here:\n```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":["a.ts"]}],"tests":{"manual":[],"agent":"run"}}\n```', 'sha1')
@@ -173,6 +182,14 @@ describe('prs', () => {
     expect(prompt).toContain('/mnt/c/Users/me/those-guys/reviews/acme/app/pr-1.diff')
     expect(prompt).toContain('(/home/me/those-guys/reviews/acme/app/pr-1)')
     expect(prompt).not.toMatch(/wsl\.localhost|C:\//)
+  })
+  it("writes the guide in Review's language, else the app's", () => {
+    const d = { repo: 'acme/app', number: 1, title: 't', author: 'a', url: '', draft: false, createdAt: 0, comments: [], body: '', base: 'main', head: 'x', headSha: 's', additions: 0, deletions: 0, files: [], checks: [], commits: [] }
+    expect(guidePrompt(d, 'd', 'c')).toMatch(/text .* in English/)
+    fake.prefs = { ...fake.prefs, reviewLang: 'pt-BR' }
+    expect(guidePrompt(d, 'd', 'c')).toMatch(/text .* in Português \(Brasil\)/)
+    expect(testPrompt(d, undefined, 'alone')).toContain('Write to the user in Português (Brasil).')
+    fake.prefs = { ...fake.prefs, reviewLang: undefined }
   })
 })
 

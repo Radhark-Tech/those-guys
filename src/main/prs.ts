@@ -1,4 +1,4 @@
-// Review: the open GitHub PRs the user is asked to review or is assigned, all through the gh CLI. Each one can be checked
+// Review: the open GitHub PRs the user is asked to review or is assigned (or all in the repos open here), all through the gh CLI. Each one can be checked
 // out (a worktree of its project, or the project's own branch), read with a guide an agent writes from that checkout,
 // tested by an agent there, and reviewed back on GitHub.
 // ~/those-guys/reviews/<owner>/<repo>/: pr-N.json (the guide, ticks and notes), pr-N.diff (for the agent), pr-N/ (the worktree).
@@ -6,7 +6,7 @@ import { shell } from 'electron'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import type { LineComment, ModelChoice, Pr, PrDetail, Project, ReviewEvent, ReviewGuide, ReviewState, TestMode } from '../shared/types'
+import { searchWords, type LineComment, type ModelChoice, type Pr, type PrDetail, type Project, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../shared/types'
 import { ReviewGuideSchema } from '../shared/ipc'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
@@ -20,7 +20,7 @@ import { replaceFile } from './store'
 import { gh, ghRaw } from './sync'
 import { home } from './workflows'
 import { unc } from './wsl'
-import { t } from '../shared/i18n'
+import { LANGS, getLang, t } from '../shared/i18n'
 
 export const reviewsDir = () => join(home(), 'reviews')
 /** Where a PR's review lives; + '.json', + '.diff', or the worktree itself. repo and n come from the renderer: only their real shape. */
@@ -84,25 +84,61 @@ export function mark(repo: string, n: number, patch: { done?: Record<string, boo
 /* ---------- the list ---------- */
 
 type Found = { number: number; title: string; repository: { nameWithOwner: string }; author: { login: string }; updatedAt: string; url: string; isDraft: boolean }
-/** The two searches as one list: a PR in both is asked of you and assigned to you. Newest first. */
-export function mergePrs(asked: Found[], assigned: Found[]): Pr[] {
+/** The searches as one list: a PR in both is asked of you and assigned to you; `other` (the repos' own) is neither. Newest first. */
+export function mergePrs(asked: Found[], assigned: Found[], other: Found[] = []): Pr[] {
   const out = new Map<string, Pr>()
-  for (const [list, role] of [[asked, 'reviewer'], [assigned, 'assignee']] as const)
+  for (const [list, role] of [[asked, 'reviewer'], [assigned, 'assignee'], [other, null]] as const)
     for (const f of list) {
       const k = key(f.repository.nameWithOwner, f.number)
       const p = out.get(k) ?? { repo: f.repository.nameWithOwner, number: f.number, title: f.title, author: f.author.login, url: f.url, updatedAt: Date.parse(f.updatedAt), draft: f.isDraft, reviewer: false, assignee: false }
-      out.set(k, { ...p, [role]: true })
+      out.set(k, role ? { ...p, [role]: true } : p)
     }
   return [...out.values()].sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
+/** Repos packed into as few searches as fit `room` characters of "repo:owner/name " each (GitHub cuts a query at 256). */
+export function repoBatches(repos: string[], room: number): string[][] {
+  const out: string[][] = []
+  let len = Infinity
+  for (const r of repos) {
+    if (len + r.length + 6 > room) (out.push([]), (len = 0))
+    out.at(-1)!.push(r)
+    len += r.length + 6
+  }
+  return out
+}
+/** owner/repo of every open project on GitHub (an SSH alias host like github-work too). */
+const openRepos = () => [...new Set(projects().filter((p) => !p.closed && /github/i.test(p.remote?.split('/')[0] ?? '')).map((p) => ownerRepo(p.remote)!))]
+
 const writing = new Set<string>() // PRs whose guide an agent is writing
 const changed = () => send('prs:changed', null)
 
-export async function listPrs(): Promise<Pr[]> {
-  const search = async (who: string) => JSON.parse(await gh('search', 'prs', who, '--state=open', '--limit=100', '--json=number,title,repository,author,updatedAt,url,isDraft')) as Found[]
-  const [asked, assigned] = await Promise.all([search('--review-requested=@me'), search('--assignee=@me')])
-  const prs = mergePrs(asked, assigned)
+/**
+ * mine: the PRs asked of you or assigned; repos: every PR in the repos open here (yours too). q narrows either with
+ * GitHub's own search (-author:x, label:y, draft:false); open only, unless q says otherwise.
+ */
+export async function listPrs(scope: 'mine' | 'repos' = 'mine', q = ''): Promise<Pr[]> {
+  const words = searchWords(q)
+  const state = words.some((w) => /^(state|is):(open|closed|merged)$/i.test(w)) ? [] : ['--state=open']
+  // after --, a -author:x is GitHub's, not a flag of gh's
+  const search = async (...flags: string[]) =>
+    JSON.parse(await gh('search', 'prs', ...flags, ...state, '--limit=100', '--json=number,title,repository,author,updatedAt,url,isDraft', '--', ...words)) as Found[]
+  let prs: Pr[]
+  if (scope === 'mine') {
+    const [asked, assigned] = await Promise.all([search('--review-requested=@me'), search('--assignee=@me')])
+    prs = mergePrs(asked, assigned)
+  } else {
+    // a repo GitHub can't search (gone, no access) fails its whole batch: that batch goes again a repo at a time
+    const batch = (b: string[]) => search(...b.map((r) => `--repo=${r}`)).catch((err) =>
+      b.length === 1 ? Promise.reject(err) : Promise.allSettled(b.map((r) => search(`--repo=${r}`))).then((each) => {
+        if (each.every((x) => x.status === 'rejected')) throw err
+        return each.flatMap((x) => (x.status === 'fulfilled' ? x.value : []))
+      }))
+    const all = await Promise.allSettled(repoBatches(openRepos(), 240 - q.length).map(batch))
+    const bad = all.find((x) => x.status === 'rejected')
+    if (bad && all.every((x) => x.status === 'rejected')) throw bad.reason
+    prs = mergePrs([], [], all.flatMap((x) => (x.status === 'fulfilled' ? x.value : [])))
+  }
   const ids = new Map(await Promise.all([...new Set(prs.map((p) => p.repo))].map(async (r) => [r, (await projectFor(r))?.id] as const)))
   return prs.map((p) => {
     const s = getState(p.repo, p.number)
@@ -269,6 +305,9 @@ export async function reveal(repo: string, n: number) {
 
 /* ---------- the guide: one read-only turn on the picked agent ---------- */
 
+/** What the guide and the test chat are written in: Review's own pref, else the app's language. */
+const reviewLang = () => { const l = getPrefs().reviewLang; return LANGS[l && l !== 'app' ? l : getLang()] }
+
 export function guidePrompt(d: PrDetail, diffFile: string, cwd: string) {
   const files = d.files.slice(0, 200).map((f) => `- ${f.path} (+${f.additions} -${f.deletions})`)
   if (d.files.length > 200) files.push(`- and ${d.files.length - 200} more`)
@@ -293,6 +332,8 @@ export function guidePrompt(d: PrDetail, diffFile: string, cwd: string) {
     '- "highlight": one self-contained HTML document showing the single most valuable thing the PR changes, so a reviewer gets it at a glance. When it changes what people see, a mock-up of that screen as the PR leaves it (before and after side by side when it changes an existing look), with the real text and layout. Otherwise a diagram of the new behavior in inline SVG or CSS boxes and arrows (what triggers what, where data goes, which states it moves through), labelled in plain words, with what the PR adds or changes marked. It shows in a box about 900 by 460 pixels: one view, no scrolling. Inline CSS only: scripts don\'t run and nothing outside the document loads. It\'s a still picture the reader zooms and pans in the app, so draw no zoom buttons or other controls. Only the system-ui and ui-monospace fonts exist there, so name no other. Put text in HTML elements laid out with flex or grid, so it wraps and its box grows with it; use SVG for lines and arrows only, never for text longer than a few words, and keep labels clear of the boxes. Color everything, a mock-up too, only with these CSS variables, already set, which follow the reader\'s dark or light theme: --bg (page), --pane (cards), --raised, --text, --muted, --line, --accent, --ok (added or good), --warn (changed), --err.',
     '- "flow": the main call chain before and after the change, for a diagram. "title" says what the chain does in a few words; "before" is the chain\'s names (function, class, handler, command) in call order; "after" is the chain with the PR in it: each item has "name", "mark" ("added" or "changed", left out when untouched) and "step" (the number of the step that covers it). Linear, up to 8 items each. Leave "flow" out when the PR has no call chain worth drawing (docs, config, renames).',
     '- "tests": "run" (the commands that start it, from the repo\'s own scripts, if it runs), "manual" (3 to 8 one-sentence steps a person follows to check the PR by hand: what to do and what to expect) and "agent" (one paragraph for a coding agent working alone in this checkout: how to build and run it, what to exercise, what to report).',
+    '',
+    `Write all of the guide's text (purpose, overview, titles, paragraphs, checks, previews, highlight, tests) in ${reviewLang()}, though these instructions are in English. JSON keys, code, names, paths and commands stay as they are.`,
     '',
     'Reply with one JSON code block and nothing else:',
     '```json',
@@ -397,12 +438,13 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice): P
 
 /** together: the user says what to check, the agent does it; alone: it runs the plan and reports. Both keep evidence. */
 export function testPrompt(d: PrDetail, g: ReviewGuide | undefined, mode: TestMode) {
+  const lang = `Write to the user in ${reviewLang()}.`
   const evidence = `Keep evidence in the Artifacts folder under pr-${d.number}-test/: a screenshot of what you saw (screencapture on macOS, or a headless browser for a web page) and the log or command output that proves a result, each named after its check, like 01-sign-in.png and 01-sign-in.log.`
   const manual = g?.tests.manual.map((m, i) => `${i + 1}. ${m}`) ?? []
   if (mode === 'together') return [
     `Test PR #${d.number} "${d.title}" (${d.repo}) together with the user, in this folder, its checkout (${d.head} into ${d.base}).`,
     '',
-    "First get it ready to try: install and build it, start it if it runs, and say how to reach it. Then wait for the user: they say what to check, you do it and say plainly whether it passed. " + evidence + " Don't change the PR's code.",
+    "First get it ready to try: install and build it, start it if it runs, and say how to reach it. Then wait for the user: they say what to check, you do it and say plainly whether it passed. " + evidence + " Don't change the PR's code. " + lang,
     ...(manual.length ? ['', 'Their test plan, for reference:', ...manual] : []),
   ].join('\n')
   return [
@@ -413,7 +455,7 @@ export function testPrompt(d: PrDetail, g: ReviewGuide | undefined, mode: TestMo
       : ['Work out how to build and run it from the repo (README, package.json, Makefile...), then exercise what the PR changes. Its description:', d.body.trim() || '(none)']),
     '',
     `Build and run it here and use it the way a user would. ${evidence}`,
-    "End with a table of each check: passed, failed or couldn't check, and its evidence files. Then what failed with how to reproduce, and what the PR promises that you couldn't check. Don't change the PR's code.",
+    "End with a table of each check: passed, failed or couldn't check, and its evidence files. Then what failed with how to reproduce, and what the PR promises that you couldn't check. Don't change the PR's code. " + lang,
   ].join('\n')
 }
 

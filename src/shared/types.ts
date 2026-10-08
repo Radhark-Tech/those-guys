@@ -100,6 +100,8 @@ export interface Project {
 /** 'review' is read-only and asks the agent to review, not change, the code. */
 export type PermissionMode = 'agent' | 'default' | 'acceptEdits' | 'auto' | 'plan' | 'review'
 /** Plan and Review are stages, not ways of building: leaving them returns to the chat's `work` mode. */
+/** A GitHub search as the user typed it, in words; a "quoted phrase" stays one. */
+export const searchWords = (q: string): string[] => q.match(/(?:[^\s"]+|"[^"]*")+/g) ?? []
 export const isStage = (m: PermissionMode) => m === 'plan' || m === 'review'
 
 /** One normalized event stream for every agent CLI. */

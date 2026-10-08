@@ -503,7 +503,7 @@ function registerIpc() {
   handle('meetings:reveal', (_e, id) => meetings.revealMeeting(id))
 
   // review: GitHub PRs asked of you, through gh (prs.ts); each read with an agent's guide and tested in its checkout
-  handle('prs:list', () => prs.listPrs())
+  handle('prs:list', (_e, scope, q) => prs.listPrs(scope, q))
   handle('prs:get', (_e, repo, n) => prs.snapshot(repo, n))
   handle('prs:checkout', (_e, repo, n) => prs.checkout(repo, n))
   handle('prs:cleanup', (_e, repo, n) => prs.cleanup(repo, n))

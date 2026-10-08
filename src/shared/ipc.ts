@@ -246,7 +246,7 @@ export interface Calls {
   'meetings:reveal': (id: string) => void
 
   /** Open PRs on GitHub where you're asked to review or assigned, newest first (gh). */
-  'prs:list': () => Pr[]
+  'prs:list': (scope?: 'mine' | 'repos', q?: string) => Pr[]
   /** One PR: its description, files, checks, where it's checked out, and its unified diff, all at one commit (headSha). */
   'prs:get': (repo: string, n: number) => PrDetail & { diff: string }
   /** Check it out: a worktree in ~/those-guys/reviews, or the project's branch (Profile → App); returns the folder. */
@@ -433,7 +433,7 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:summarize': 's o',
   'meetings:delete': 's',
   'meetings:reveal': 's',
-  'prs:list': '',
+  'prs:list': 'mine|repos? s?',
   'prs:get': 's n',
   'prs:checkout': 's n',
   'prs:cleanup': 's n',
@@ -498,6 +498,7 @@ export const PrefsPatchSchema = z.object({
   installAsked: z.array(z.enum(['claude', 'codex'])),
   updateAsked: z.object({ claude: z.string(), codex: z.string() }).partial().strict(),
   reviewCheckout: z.enum(['worktree', 'branch']),
+  reviewLang: z.enum(['app', 'en', 'pt-BR']),
 }).partial().strict()
 
 const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'plan', 'review'] as const

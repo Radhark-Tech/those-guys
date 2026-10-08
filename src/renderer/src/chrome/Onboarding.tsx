@@ -7,7 +7,7 @@ import type { Prefs } from '../../../main/look'
 import type { FoundProject } from '../../../main/history'
 import type { Detected } from '../look'
 import { SOUNDS, type Sound, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../../shared/types'
-import { LANGS, dateLocale, t, type LangPref } from '../../../shared/i18n'
+import { LANGS, dateLocale, t, type Lang, type LangPref } from '../../../shared/i18n'
 import { AgentMark } from '../panes/AgentMark'
 import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts, updateAgent } from '../state/actions'
 import { toast, useApp } from '../state/store'
@@ -294,13 +294,6 @@ function AppSettings() {
   return (
     <div className="tgls">
       <Toggle on={!!p.awake} set={(v) => setPref({ awake: v })} label={isWin ? t('Keep the PC awake') : t('Keep Mac awake')} hint={t('While the app is open. Closing the lid still sleeps unless an external display is connected.')} />
-      <label className="tgl">
-        <span>{t('Reviewing a PR checks it out')}<small>{t('A separate folder leaves your working copy alone. Switching runs gh pr checkout in the project.')}</small></span>
-        <select value={p.reviewCheckout ?? 'worktree'} onChange={(e) => setPref({ reviewCheckout: e.target.value as 'worktree' | 'branch' })}>
-          <option value="worktree">{t('In a separate folder (git worktree)')}</option>
-          <option value="branch">{t('By switching the project’s branch')}</option>
-        </select>
-      </label>
       {isWin && (
         <>
           <Toggle on={!!p.mcp} set={(v) => setPref({ mcp: v })} label={t('Let agents control this app')} hint={t('Claude Code in a terminal can open projects, chats and panes here.')} />
@@ -310,6 +303,29 @@ function AppSettings() {
           </div>
         </>
       )}
+    </div>
+  )
+}
+
+/** How Review checks a PR out, and what its guide and test chat are written in. */
+function ReviewSettings() {
+  const p = useProfile((s) => s.prefs) ?? {}
+  return (
+    <div className="tgls">
+      <label className="tgl">
+        <span>{t('Reviewing a PR checks it out')}<small>{t('A separate folder leaves your working copy alone. Switching runs gh pr checkout in the project.')}</small></span>
+        <select value={p.reviewCheckout ?? 'worktree'} onChange={(e) => setPref({ reviewCheckout: e.target.value as 'worktree' | 'branch' })}>
+          <option value="worktree">{t('In a separate folder (git worktree)')}</option>
+          <option value="branch">{t('By switching the project’s branch')}</option>
+        </select>
+      </label>
+      <label className="tgl">
+        <span>{t('Review language')}<small>{t('The language guides and test chats are written in. A guide already written changes when you rewrite it.')}</small></span>
+        <select value={p.reviewLang ?? 'app'} onChange={(e) => setPref({ reviewLang: e.target.value as Lang | 'app' })}>
+          <option value="app">{t('Same as the app')}</option>
+          {Object.entries(LANGS).map(([k, name]) => <option key={k} value={k}>{name}</option>)}
+        </select>
+      </label>
     </div>
   )
 }
@@ -514,6 +530,10 @@ export function Profile() {
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></svg></span>App</h4>
           <AppSettings />
           <p className="mono">{t('Version {v}', { v: __APP_VERSION__ })}</p>
+        </section>
+        <section className="card">
+          <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><circle cx="6" cy="6" r="3" /><circle cx="18" cy="18" r="3" /><path d="M6 9v12" /><path d="M12 6h4a2 2 0 0 1 2 2v7" /><path d="M15 3l-3 3 3 3" /></svg></span>{t('Review')}</h4>
+          <ReviewSettings />
         </section>
         <section className="card">
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" /><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" /><path d="M21 3v5h-5M3 21v-5h5" /></svg></span>{t('Sync')}</h4>

@@ -246,6 +246,15 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .sfind { margin:0 10px; padding:7px 10px; border-radius:6px; border:1px solid var(--line); background:var(--pane); outline:none; font-size:12.5px }
 .sfind:focus { border-color:var(--brand) }
 .sfind::placeholder { color:var(--faint) }
+.rfilter { display:flex; flex-direction:column; gap:6px; padding:0 10px 10px }
+.rfilter > div:last-child { display:flex; gap:6px }
+.rfilter .sfind { flex:1; min-width:0; margin:0 }
+.rfilter > .seg { align-self:stretch } .rfilter > .seg button { flex:1 }
+.rfbtn { display:grid; place-items:center; width:30px; flex:none; border:1px solid var(--line); border-radius:6px; background:var(--pane); color:var(--muted) }
+.rfbtn:hover { color:var(--text); border-color:var(--faint) } .rfbtn[aria-pressed="true"] { color:var(--brand); border-color:var(--brand) }
+.rfbtn .ico { color:inherit }
+.rfmenu { min-width:280px; overflow:auto }
+.rfmenu button code { margin-left:auto; padding-left:12px; font-size:11px; color:var(--faint) }
 .sfilt { display:flex; gap:10px; padding:10px 14px 0; border-bottom:1px solid var(--line); overflow-x:auto; scrollbar-width:none }
 .sfilt button { padding:4px 0 7px; font-size:11.5px; color:var(--muted); white-space:nowrap; border-bottom:2px solid transparent }
 .sfilt button small { color:var(--faint) }

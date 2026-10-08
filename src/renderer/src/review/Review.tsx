@@ -2,7 +2,7 @@ import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useSta
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { useApp, acct, acctLogo, modelLabel, defaultModel, effortLabel, toast, ago } from '../state/store'
-import { refreshPrs, openPr, loadChat, addProject } from '../state/actions'
+import { refreshPrs, openPr, loadChat, addProject, prFilter, setPrFilter, type PrFilter } from '../state/actions'
 import { popAt, closePop, menuAt } from '../ui'
 import { call, errText, isWin } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
@@ -11,7 +11,7 @@ import { Loader } from '../panes/AgentMark'
 import { FileIcon } from '../look'
 import { stored, keep } from '../meetings/Meetings'
 import { parseDiff, findFile, fileKey, reviewBody, withLines, excerpt, zoomAt, type DiffFile, type DiffLine, type View } from './diff'
-import type { LineComment, ModelChoice, Pr, PrDetail, ReviewEvent, ReviewGuide, ReviewState, TestMode } from '../../../shared/types'
+import { searchWords, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
 
 type Tab = 'overview' | 'guide' | 'diff' | 'test'
@@ -74,12 +74,26 @@ const Avatar = ({ login, size }: { login: string; size: number }) => (
   <img className="av" src={`https://github.com/${encodeURIComponent(login)}.png?size=${size * 2}`} width={size} height={size} alt="" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
 )
 
-/** The PRs asked of you on the left, grouped by repo; the open one on the right. */
+/** The PRs asked of you (or all in the repos open here) on the left, filtered and grouped by repo; the open one on the right. */
 export function ReviewView() {
   const prs = useApp((s) => s.prs)
   const sel = useApp((s) => s.prSel)
   const projects = useApp((s) => s.projects)
   const [gh, setGh] = useState<'missing' | 'login' | 'ready' | null>(null)
+  const [f, setF] = useState(prFilter)
+  const [q, setQ] = useState(f.q) // the search as it's typed; it asks GitHub on Enter or on leaving the box
+  const filter = (patch: Partial<PrFilter>) => {
+    const now = prFilter() // the saved one: the filter menu calls this long after the render it came from
+    const next = { ...now, ...patch }
+    if (next.scope === now.scope && next.q === now.q) return
+    setF(next)
+    setPrFilter(next)
+  }
+  const pickFilters = (e: MouseEvent<HTMLButtonElement>) => {
+    const authors = new Set((prs ?? []).map((p) => p.author))
+    for (const w of searchWords(q)) if (w.startsWith('-author:') && w !== '-author:@me') authors.add(w.slice(8))
+    popAt(e.currentTarget, <FilterMenu q={q.trim()} authors={[...authors].sort((a, b) => a.localeCompare(b))} set={(x) => (setQ(x), filter({ q: x }))} />)
+  }
   const [loading, setLoading] = useState(false)
   const last = useRef(0)
   // on open, every 5 minutes while open, back in the window (at most once a minute), and with the button
@@ -126,6 +140,19 @@ export function ReviewView() {
           <b>{t('Review')}</b>
           <button className="pa" title={t('Refresh')} aria-label={t('Refresh')} disabled={loading} onClick={() => void load(true)}><Ic d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" /></button>
         </div>
+        {gh === 'ready' && (
+          <div className="rfilter">
+            <div className="seg" role="radiogroup" aria-label={t('Which PRs')}>
+              <button role="radio" aria-checked={f.scope === 'mine'} title={t('Asked to review or assigned to you')} onClick={() => filter({ scope: 'mine' })}>{t('For me')}</button>
+              <button role="radio" aria-checked={f.scope === 'repos'} title={t('Every open PR in the repos open here, yours too')} onClick={() => filter({ scope: 'repos' })}>{t('All::prs')}</button>
+            </div>
+            <div>
+              <input className="sfind" type="search" value={q} placeholder={t('GitHub filter: -author:dependabot[bot]')} aria-label={t('GitHub filter')} title={t('GitHub’s search syntax, like -author:dependabot[bot] label:bug draft:false. Enter applies it.')}
+                onChange={(e) => (setQ(e.target.value), !e.target.value && filter({ q: '' }))} onKeyDown={(e) => e.key === 'Enter' && filter({ q: q.trim() })} onBlur={() => filter({ q: q.trim() })} />
+              <button className="rfbtn" aria-pressed={!!f.q} title={t('Filters')} aria-label={t('Filters')} onClick={pickFilters}><Ic d="M3 4h18l-7 8.5V19l-4 2v-8.5z" /></button>
+            </div>
+          </div>
+        )}
         <div className="sscroll">
           {gh === 'missing' || gh === 'login' ? (
             <div className="sempty rgh">
@@ -142,10 +169,10 @@ export function ReviewView() {
               </div>
             ))
           )}
-          {gh === 'ready' && prs?.length === 0 && <p className="sempty">{t('Nothing waiting for your review.')}</p>}
+          {gh === 'ready' && prs?.length === 0 && <p className="sempty">{f.q ? t('No PR matches this filter.') : f.scope === 'repos' ? t('No open PRs in the repos open here.') : t('Nothing waiting for your review.')}</p>}
           {(gh === null || (gh === 'ready' && !prs)) && <Loader label={t('those guys are asking GitHub')} />}
         </div>
-        <div className="sfoot"><span>~/those-guys/reviews</span>{!!prs?.length && <small>{t('{n} waiting', { n: prs.length })}</small>}</div>
+        <div className="sfoot"><span>~/those-guys/reviews</span>{!!prs?.length && <small>{f.scope === 'repos' ? t('{n} open', { n: prs.length }) : t('{n} waiting', { n: prs.length })}</small>}</div>
       </nav>
       {sel ? (
         <Detail key={`${sel.repo}#${sel.number}`} repo={sel.repo} number={sel.number} first={sel.tab} />
@@ -156,6 +183,40 @@ export function ReviewView() {
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+/** GitHub search words to click instead of type, one group excluding its others; what's on is what's in the box. */
+const FILTERS: [string, [label: string, word: string][]][] = [
+  [t('Drafts'), [[t('Hide drafts'), 'draft:false'], [t('Only drafts'), 'draft:true']]],
+  [t('Author'), [[t('Mine'), 'author:@me'], [t('Not mine'), '-author:@me']]],
+  [t('Review'), [[t('Not reviewed yet'), 'review:none'], [t('Approved'), 'review:approved'], [t('Changes requested'), 'review:changes_requested']]],
+  [t('Checks'), [[t('Passing'), 'status:success'], [t('Failing'), 'status:failure'], [t('Pending'), 'status:pending']]],
+]
+function FilterMenu({ q, authors, set }: { q: string; authors: string[]; set: (q: string) => void }) {
+  const [now, setNow] = useState(q)
+  const words = searchWords(now)
+  const flip = (w: string, others: string[] = []) => {
+    const next = (words.includes(w) ? words.filter((x) => x !== w) : [...words.filter((x) => !others.includes(x)), w]).join(' ')
+    setNow(next)
+    set(next)
+  }
+  const item = (label: string, w: string, others?: string[]) => (
+    <button key={w} role="menuitemcheckbox" aria-checked={words.includes(w)} onClick={() => flip(w, others)}>
+      <i>{words.includes(w) && <svg className="g" viewBox="0 0 24 24" aria-hidden><path d={CHECK} /></svg>}</i>{label}<code>{w}</code>
+    </button>
+  )
+  return (
+    <div className="menu rfmenu" role="menu">
+      {FILTERS.map(([h, opts]) => (
+        <Fragment key={h}>
+          <span className="h">{h}</span>
+          {opts.map(([label, w]) => item(label, w, opts.map((o) => o[1])))}
+        </Fragment>
+      ))}
+      {!!authors.length && <span className="h">{t('Hide PRs by')}</span>}
+      {authors.map((a) => item(a, `-author:${a}`))}
     </div>
   )
 }
