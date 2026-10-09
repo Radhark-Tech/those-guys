@@ -48,7 +48,8 @@ function create() {
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false },
   }))
   w.setAlwaysOnTop(true, 'floating')
-  w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  // without skipTransformProcessType Electron hides the dock icon (app turns accessory: no open dot, no ⌘Tab)
+  w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
   attachQuick(w.webContents)
   w.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) void shell.openExternal(url)

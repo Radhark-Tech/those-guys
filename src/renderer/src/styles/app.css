@@ -605,14 +605,14 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .acts { display:flex; flex-direction:column; align-items:center; gap:4px; padding:8px 0; background:var(--pane); border-right:1px solid var(--line) }
 .acts .pa { width:32px; height:32px; font-size:14px; color:var(--muted) }
 .acts .pa[aria-pressed="true"] { color:var(--text); background:var(--raised) }
-.side { padding:4px 6px 12px }
+.side { padding:0 6px 12px } /* no top padding: rows would show through it above the sticky .sidehead */
 .sidehead { display:flex; align-items:center; gap:2px; font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); padding:6px 4px 6px 8px; position:sticky; top:0; background:var(--pane); z-index:1 }
 .sidehead .pa { width:22px; height:22px; font-size:12px }
 .fl-input { width:calc(100% - 24px); font-size:11.5px; padding:2px 6px; border:1px solid var(--brand); border-radius:3px; background:var(--sunk); outline:none }
 .rz { background:transparent; position:relative; z-index:2 }
 .rz-x { cursor:col-resize } .rz-y { cursor:row-resize }
 .rz:hover, .rz:active { background:var(--brand) }
-.editor { grid-template-rows:34px 26px minmax(0,1fr) 24px }
+.editor { grid-template-rows:34px 26px minmax(0,1fr) 24px; grid-template-columns:minmax(0,1fr) } /* an auto column grows to its widest nowrap row and spills over a narrow split side's rail */
 .etab.preview { font-style:italic }
 .etab .dk { color:var(--warn); font-style:normal }
 .etab .x { width:16px; text-align:center; border-radius:3px; opacity:0 }
@@ -625,7 +625,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .crumbs .dnote { margin-left:auto; font-family:var(--sans); color:var(--muted) }
 .crumbs .stale { margin-left:auto; display:flex; gap:8px; align-items:center; color:var(--warn); font-family:var(--sans) }
 .crumbs .stale button { padding:1px 8px; border-radius:4px; border:1px solid var(--line2); color:var(--text) }
-.efoot { display:flex; align-items:center; gap:14px; padding:0 14px; border-top:1px solid var(--line); font-size:10.5px; color:var(--faint); white-space:nowrap }
+.efoot { display:flex; align-items:center; gap:14px; padding:0 14px; border-top:1px solid var(--line); font-size:10.5px; color:var(--faint); white-space:nowrap; overflow:hidden }
 .efoot .dy { color:var(--warn) }
 .editor .empty .hints { display:flex; flex-direction:column; gap:10px; align-items:center; font-size:13px; color:var(--muted) }
 .bshell { border-top:0 }
@@ -1518,7 +1518,11 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .lane { position:relative; flex:1 1 0; min-width:0; min-height:0; overflow:hidden; display:grid; grid-template-columns:76px minmax(0,1fr); grid-template-rows:42px minmax(0,1fr) 26px; grid-template-areas:"top top" "rail body" "rail bar"; container:lane / inline-size }
 .lane:focus { outline:none }
 .lbody { grid-area:body; min-width:0; min-height:0; display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr) }
-.lanediv { flex:none; width:1px; background:var(--line) }
+.lanediv { flex:none; width:1px; background:var(--line); position:relative; z-index:6; cursor:col-resize; touch-action:none }
+.lanediv::after { content:""; position:absolute; inset:0 -3px } /* a wider grip than the 1px line */
+.lanediv:hover, .lanediv.drag { background:var(--brand); box-shadow:0 0 0 1px var(--brand) }
+/* dragged, the left side takes --l of the width (App.tsx) */
+.twins .lane { flex-grow:var(--l) } .twins .lane.mir { flex-grow:calc(1 - var(--l)) }
 .twins .lane:not(.focus)::after { content:""; position:absolute; inset:0; z-index:5; background:color-mix(in srgb, var(--bg) 14%, transparent); pointer-events:none }
 .twins .lane { grid-template-columns:48px minmax(0,1fr) }
 .twins .lane.mir { grid-template-columns:minmax(0,1fr) 48px; grid-template-areas:"top top" "body rail" "bar rail" }

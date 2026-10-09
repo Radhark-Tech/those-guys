@@ -1,4 +1,4 @@
-import { Component, Fragment, lazy, Suspense, useEffect, type ReactNode } from 'react'
+import { Component, Fragment, lazy, Suspense, useEffect, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { mod } from './api'
 import { useApp, set, get, curSession, modelLabel, shown, tabsOf, SideCtx, type Side } from './state/store'
 import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide } from './state/actions'
@@ -181,6 +181,20 @@ function Body({ side: { pid, view, pr } }: { side: Side }) {
   )
 }
 
+// the left side's share of a split's width, kept between 35% and 65% so neither side gets too narrow for its layout
+const SPLIT = 'tg.split'
+function resizeSides(e: PointerEvent<HTMLDivElement>) {
+  const el = e.currentTarget, app = el.parentElement!, r = app.getBoundingClientRect()
+  el.setPointerCapture(e.pointerId) // a terminal or frame under the pointer would keep the moves to itself
+  el.classList.add('drag')
+  el.onpointermove = (m) => {
+    const f = String(Math.min(0.65, Math.max(0.35, (m.clientX - r.left) / r.width)))
+    app.style.setProperty('--l', f) // straight to the DOM: re-rendering both sides on every move would stutter
+    localStorage.setItem(SPLIT, f)
+  }
+  el.onpointerup = () => ((el.onpointermove = el.onpointerup = null), el.classList.remove('drag'))
+}
+
 export function App() {
   const ready = useApp((s) => s.ready)
   const sides = useApp((s) => s.sides)
@@ -194,10 +208,11 @@ export function App() {
   if (!ready) return null
   return (
     // each side is the whole app: its strip, rail, view and status bar; in a split the right one is mirrored (its rail on the window's edge)
-    <div className={sides.length > 1 ? 'app twins' : 'app'}>
+    <div className={sides.length > 1 ? 'app twins' : 'app'} style={{ '--l': localStorage.getItem(SPLIT) ?? 0.5 } as CSSProperties}>
       {sides.map((s, i) => (
         <Fragment key={s.id}>
-          {i > 0 && <div className="lanediv" />}
+          {i > 0 && <div className="lanediv" role="separator" title={t('Drag to resize · double-click to even out')} onPointerDown={resizeSides}
+            onDoubleClick={(e) => (localStorage.removeItem(SPLIT), e.currentTarget.parentElement!.style.setProperty('--l', '0.5'))} />}
           <SideCtx.Provider value={i}>
             <section className={`lane${i === focus ? ' focus' : ''}${i > 0 ? ' mir' : ''}`} tabIndex={-1} onPointerDownCapture={() => focusSide(i)}>
               <ProjectTabs i={i} />
