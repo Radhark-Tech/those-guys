@@ -38,29 +38,29 @@ const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
 
 function chart(file, title, subtitle, keys) {
   const rows = keys.map((k) => metrics[k]);
-  const W = 760, left = 190, right = 150, rowH = 62, top = 74;
-  const H = top + rows.length * rowH + 18;
-  const barW = W - left - right;
+  const W = 760, left = 96, right = 120, rowH = 84, top = 76;
+  const H = top + rows.length * rowH + 10;
+  const barW = W - left - right - 90;
   let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="-apple-system, system-ui, 'Segoe UI', sans-serif">`;
   svg += `<rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" rx="14" fill="#fff" stroke="${colors.line}"/>`;
   svg += `<text x="24" y="34" font-size="17" font-weight="650" fill="${colors.ink}">${esc(title)}</text>`;
   svg += `<text x="24" y="54" font-size="12" fill="${colors.mute}">${esc(subtitle)}</text>`;
-  svg += `<g font-size="11" fill="${colors.mute}"><rect x="${W - 218}" y="24" width="10" height="10" rx="2" fill="${colors.electron}"/><text x="${W - 203}" y="33">Electron</text><rect x="${W - 138}" y="24" width="10" height="10" rx="2" fill="${colors.better}"/><text x="${W - 123}" y="33">Tauri (better)</text></g>`;
+  svg += `<g font-size="11" fill="${colors.mute}"><rect x="${W - 232}" y="24" width="10" height="10" rx="2" fill="${colors.electron}"/><text x="${W - 217}" y="33">Electron</text><rect x="${W - 156}" y="24" width="10" height="10" rx="2" fill="${colors.better}"/><text x="${W - 141}" y="33">Tauri (green: better)</text></g>`;
   rows.forEach((row, i) => {
     const y = top + i * rowH;
     const max = Math.max(row.e, row.t) || 1;
-    const better = row.t <= row.e;
     const delta = pct(row.e, row.t);
-    svg += `<text x="24" y="${y + 21}" font-size="13" font-weight="600" fill="${colors.ink}">${esc(row.label)}</text>`;
-    for (const [j, [name, value, color]] of [["Electron", row.e, colors.electron], ["Tauri", row.t, better ? colors.better : colors.worse]].entries()) {
-      const by = y + j * 23;
+    const verdict = Math.abs(delta) < 3 ? "same" : delta < 0 ? "better" : "worse";
+    const tint = { better: colors.better, worse: colors.worse, same: colors.mute }[verdict];
+    svg += `<text x="24" y="${y + 6}" font-size="13" font-weight="600" fill="${colors.ink}">${esc(row.label)}</text>`;
+    for (const [j, [name, value, color]] of [["Electron", row.e, colors.electron], ["Tauri", row.t, verdict === "worse" ? colors.worse : verdict === "same" ? colors.electron : colors.better]].entries()) {
+      const by = y + 16 + j * 26;
       const w = Math.max(3, (value / max) * barW);
-      svg += `<rect x="${left}" y="${by + 4}" width="${w.toFixed(1)}" height="16" rx="4" fill="${color}"/>`;
-      svg += `<text x="${left + w + 8}" y="${by + 17}" font-size="12" fill="${colors.ink}">${fmt(value, row.unit)}</text>`;
-      if (j === 0) svg += `<text x="${left - 8}" y="${by + 17}" font-size="11" text-anchor="end" fill="${colors.mute}">${name}</text>`;
-      else svg += `<text x="${left - 8}" y="${by + 17}" font-size="11" text-anchor="end" fill="${colors.mute}">${name}</text>`;
+      svg += `<text x="24" y="${by + 14}" font-size="11" fill="${colors.mute}">${name}</text>`;
+      svg += `<rect x="${left}" y="${by}" width="${w.toFixed(1)}" height="18" rx="4" fill="${color}"/>`;
+      svg += `<text x="${left + w + 8}" y="${by + 14}" font-size="12" fill="${colors.ink}">${fmt(value, row.unit)}</text>`;
     }
-    svg += `<text x="${W - 24}" y="${y + 29}" font-size="18" font-weight="700" text-anchor="end" fill="${better ? colors.better : colors.worse}">${delta > 0 ? "+" : delta < 0 ? "−" : ""}${Math.abs(delta)}%</text>`;
+    svg += `<text x="${W - 24}" y="${y + 52}" font-size="${verdict === "same" ? 14 : 20}" font-weight="700" text-anchor="end" fill="${tint}">${verdict === "same" ? "same" : `${delta > 0 ? "+" : "−"}${Math.abs(delta)}%`}</text>`;
   });
   svg += "</svg>\n";
   writeFileSync(join(out, file), svg);
