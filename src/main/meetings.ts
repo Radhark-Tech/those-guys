@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statS
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { MEETING_LANGS, transcriptLine, type Meeting, type MeetingLang, type MeetingState, type MicList, type ModelChoice } from '../shared/types'
+import { MEETING_LANGS, transcriptLine, type CalEvent, type Meeting, type MeetingLang, type MeetingState, type MicList, type ModelChoice } from '../shared/types'
 import { createChat, getChat, markDone, send, sendMessage, setTitle, showApp } from './chats'
 import * as quick from './quick'
 import { postCard, renderCard } from './slack'
@@ -91,7 +91,8 @@ export function listMics(): Promise<MicList> {
 /** `mic` is a device uid from listMics; none records the system default (with echo cancellation). */
 const cleanLabel = (s = '') => s.replace(/\s+/g, ' ').trim().slice(0, 40) || undefined
 
-export function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string): Meeting {
+/** `event`: the calendar event it's for, kept in meeting.json (who was invited, its call link, where its summary can go). */
+export function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: CalEvent): Meeting {
   if (cur) throw new Error(t('A meeting is already being recorded.'))
   if (process.platform !== 'darwin' || !existsSync(helper())) throw new Error(t("The recorder isn't built: run pnpm meetingd (needs macOS 26 and Xcode)."))
   title = title.replace(/\s+/g, ' ').trim().slice(0, 120)
@@ -103,13 +104,14 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
   let id = base
   for (let n = 2; existsSync(dirOf(id)); n++) id = `${base}-${n}`
   mkdirSync(dirOf(id), { recursive: true })
-  const meta: Meeting = { id, title, lang, startedAt: now.getTime(), chatIds: {}, ...(untitled ? { untitled } : {}), label: cleanLabel(label) }
+  const meta: Meeting = { id, title, lang, startedAt: now.getTime(), chatIds: {}, ...(untitled ? { untitled } : {}), label: cleanLabel(label), ...(event ? { event: { ...event, label: undefined } } : {}) }
   writeMeta(meta)
   const transcript = join(dirOf(id), 'transcript.md')
   writeFileSync(transcript, `# ${title}\n\n_${now.toLocaleString()} · ${MEETING_LANGS[lang]}_\n\n`)
 
   const proc = spawn(helper(), ['record', lang, ...(mic ? [mic] : [])], { stdio: ['pipe', 'pipe', 'pipe'] })
   cur = { id, proc, status: 'installing' }
+  quick.meetingOn() // now rather than on its first status: a calendar nudge hands its corner straight over
   let lines = 0
   let heard = Date.now() // last time anyone spoke; 5 quiet minutes suggest stopping, 10 stop
   let nudged = false
@@ -221,7 +223,7 @@ const userName = () => {
 const SUMMARY = (lang: MeetingLang, untitled?: boolean, me = userName()) =>
   (untitled ? `This meeting has no name yet: make the first line of summary.md "# " and a short name for it (3 to 6 words, in ${MEETING_LANGS[lang]}), nothing else on that line. ` : '') +
   `Read meeting.json and transcript.md in this folder: a meeting transcribed on-device (meeting.json says who it's for when labeled), so expect some misheard words (fix them from context). ` +
-  `**Me** is the user, ${me}; **Them** the other participants (use their names when the transcript says them). ` +
+  `**Me** is the user, ${me}; **Them** the other participants (use their names when the transcript says them; when meeting.json has an event, its attendees are who was invited). ` +
   `The summary gets shared (Slack, email), so never write "Me" or "Them" in it: write ${me} for the user, and the others' names or "the team". Write summary.md in this folder, in ${MEETING_LANGS[lang]}, with: ` +
   `a short overview, key points, decisions, action items (owner and due date when said) and open questions. ` +
   `Leave out what wasn't discussed. Then reply with just the action items.`
@@ -268,6 +270,12 @@ export function summarize(id: string, model: ModelChoice): string {
       fireMeeting('meeting-summary', dirOf(id))
     })
   return chatId
+}
+
+/** Its summary went into its calendar event's description just now. */
+export function markOnEvent(id: string) {
+  update(known(id), { onEvent: Date.now() })
+  changed()
 }
 
 export function setLabel(id: string, label: string) {

@@ -26,6 +26,7 @@ import * as prs from './prs'
 import { watchSnapKeys } from './snap'
 import * as quick from './quick'
 import * as slack from './slack'
+import * as gcal from './gcal'
 import * as sync from './sync'
 import * as wsl from './wsl'
 import { modelsFor } from './agents/models'
@@ -170,7 +171,7 @@ const handle = <K extends CallName>(name: K, fn: (e: Electron.IpcMainInvokeEvent
     }
   })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'meetings:mics', 'slack:status', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
 const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'fs:replace', 'git:commit', 'workflows:build', 'teams:build'])
 
@@ -493,7 +494,21 @@ function registerIpc() {
   handle('meetings:list', () => meetings.listMeetings())
   handle('meetings:get', (_e, id) => meetings.getMeeting(id))
   handle('meetings:current', () => meetings.current())
-  handle('meetings:start', (_e, title, lang, mic, label) => meetings.startMeeting(title, lang, mic, label))
+  handle('meetings:start', (_e, title, lang, mic, label, key) => {
+    const event = key ? gcal.eventFor(key) : undefined
+    const m = meetings.startMeeting(title, lang, mic, label ?? event?.label, event)
+    gcal.dismiss()
+    return m
+  })
+  handle('meetings:toEvent', (_e, id, next) => gcal.addToEvent(id, next))
+  // Google Calendar (gcal.ts): accounts signed in through the browser, their events in Meetings, the rail and the quick bar
+  handle('cal:get', () => gcal.get())
+  handle('cal:connect', () => gcal.connect())
+  handle('cal:remove', (_e, email) => gcal.remove(email))
+  handle('cal:toggle', (_e, email, id, on) => gcal.toggle(email, id, on))
+  handle('cal:refresh', () => gcal.refresh())
+  handle('cal:nudged', () => gcal.nudging())
+  handle('cal:dismiss', () => void gcal.dismiss())
   handle('meetings:label', (_e, id, label) => meetings.setLabel(id, label))
   handle('meetings:slack', (_e, id, channel, name) => meetings.toSlack(id, channel, name))
   handle('slack:status', () => slack.slackStatus())
@@ -664,7 +679,7 @@ app.whenReady().then(() => {
   registerIpc()
   if (look.getPrefs().mcp) mcp.startMcp(mcpDeps)
   if (look.getPrefs().awake) setAwake(true)
-  createWindow().on('focus', sync.syncSoon)
+  createWindow().on('focus', () => (sync.syncSoon(), gcal.refreshSoon()))
   // remotes first: a repo's synced chats are matched by them
   void Promise.all(projects.map(readRemote)).then(workflows.upgradeRecipes).finally(() => sync.syncNow())
   void checkForUpdate()
@@ -673,6 +688,7 @@ app.whenReady().then(() => {
   teams.watchTeams()
   workflows.startScheduler()
   meetings.watchMic()
+  gcal.start()
   watchSnapKeys()
   // Fresh model lists from the CLIs, then say which workflows lost their model; again daily, with whether the CLIs are behind.
   accounts.onAccountsChanged(() => chats.send('accounts:changed', null))

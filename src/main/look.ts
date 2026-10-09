@@ -260,6 +260,8 @@ export interface Prefs {
   seenVersion?: string // the version whose release notes were shown; set by main/update.ts, not prefs:set
   reviewCheckout?: 'worktree' | 'branch' // how Review checks a PR out; unset = a worktree in ~/those-guys/reviews
   reviewLang?: Lang | 'app' // what Review's guide and test chat are written in; unset = the app's language
+  calNudge?: boolean // a minute before a calendar meeting with a call link, the quick bar offers to record it; unset = on
+  calRail?: boolean // the next calendar meeting at the rail's bottom; unset = on
 }
 export const getPrefs = () => load<Prefs>('prefs.json', {})
 export const setPrefs = (patch: Record<string, unknown>) => save('prefs.json', { ...getPrefs(), ...patch })

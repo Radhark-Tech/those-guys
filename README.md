@@ -44,6 +44,8 @@ Download the `.dmg` from [Releases](https://github.com/Radhark-Tech/those-guys/r
 
 Build it yourself: `pnpm dist` → `dist/*.dmg`.
 
+Google Calendar in Meetings needs a Google OAuth client (type Desktop app, in the Google Cloud project with the Calendar API on): put its id and secret in `.env.local` as in `.env.example` before building. Without them, Meetings says Calendar isn't set up in that build.
+
 ## Install (Windows)
 
 Publishing a release runs `.github/workflows/windows.yml`, which builds the installer on Windows and attaches it to the release (`pnpm dist:win` builds it on a Windows machine). It isn't signed: SmartScreen asks first (**More info → Run anyway**).

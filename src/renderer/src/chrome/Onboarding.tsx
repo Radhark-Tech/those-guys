@@ -9,6 +9,7 @@ import type { Detected } from '../look'
 import { SOUNDS, type Sound, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../../shared/types'
 import { LANGS, dateLocale, t, type Lang, type LangPref } from '../../../shared/i18n'
 import { AgentMark } from '../panes/AgentMark'
+import { CalendarSettings } from '../meetings/Calendar'
 import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts, updateAgent } from '../state/actions'
 import { toast, useApp } from '../state/store'
 import { importEditorLook } from './LookPrompt'
@@ -35,6 +36,8 @@ export async function loadProfile() {
   })
 }
 export const useRailIcons = () => useProfile((s) => s.prefs?.railIcons) ?? 'pixel'
+/** The next calendar meeting at the rail's bottom; on unless turned off. */
+export const useCalRail = () => useProfile((s) => s.prefs?.calRail) !== false
 
 export function setPref(patch: Partial<Prefs>) {
   useProfile.setState((s) => ({ prefs: { ...s.prefs, ...patch } }))
@@ -330,6 +333,19 @@ function ReviewSettings() {
   )
 }
 
+/** Google accounts and calendars for Meetings, the nudge as a meeting starts, and the next meeting in the rail. */
+function CalendarPrefs() {
+  const p = useProfile((s) => s.prefs) ?? {}
+  return (
+    <CalendarSettings>
+      <div className="tgls">
+        <Toggle on={p.calNudge !== false} set={(v) => setPref({ calNudge: v })} label={t('Offer to record as a meeting starts')} hint={t('A minute before a meeting with a call link, the quick bar asks. Nothing records without a click.')} />
+        <Toggle on={p.calRail !== false} set={(v) => setPref({ calRail: v })} label={t('Show the next meeting in the rail')} />
+      </div>
+    </CalendarSettings>
+  )
+}
+
 /** Chats, workflows and meetings with the user's other computers, through a private git repo they own. */
 function SyncSettings() {
   const [st, setSt] = useState<SyncStatus | null>(null)
@@ -543,6 +559,12 @@ export function Profile() {
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><circle cx="6" cy="6" r="3" /><circle cx="18" cy="18" r="3" /><path d="M6 9v12" /><path d="M12 6h4a2 2 0 0 1 2 2v7" /><path d="M15 3l-3 3 3 3" /></svg></span>{t('Review')}</h4>
           <ReviewSettings />
         </section>
+        {!isWin && (
+          <section className="card">
+            <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /></svg></span>Google Calendar</h4>
+            <CalendarPrefs />
+          </section>
+        )}
         <section className="card">
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" /><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" /><path d="M21 3v5h-5M3 21v-5h5" /></svg></span>{t('Sync')}</h4>
           <SyncSettings />

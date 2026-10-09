@@ -855,6 +855,90 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .meter b { display:block; height:100%; background:var(--ok); transition:width .12s linear }
 .wfb .led { width:7px; height:7px }
 
+/* ---------- Meetings: Google Calendar (meetings/Calendar.tsx) ---------- */
+.chome { grid-column:2; min-width:0; min-height:0; overflow-y:auto; padding:22px 28px 28px; display:flex; flex-direction:column; gap:12px }
+.chead { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.chead h2 { margin:0 4px 0 0; font-size:19px; font-weight:650 }
+.cnav { display:flex; gap:2px }
+.cnav button { width:26px; height:26px; border-radius:6px; display:grid; place-items:center; color:var(--muted) }
+.cnav button:hover:not(:disabled) { background:var(--raised); color:var(--text) }
+.cnav button:disabled { opacity:.35 }
+.cnav .ico, .crec .ico { color:inherit }
+.btn.crec { background:var(--rec); border-color:var(--rec); color:#fff; font-weight:600 }
+.btn.crec:disabled { opacity:.5 }
+.chome .wban { margin:0 }
+.clist { border:1px solid var(--line); border-radius:12px; background:var(--pane); overflow:hidden }
+.cday { display:grid; grid-template-columns:104px minmax(0,1fr); border-top:1px solid var(--line) }
+.cday:first-child { border-top:0 }
+.cdd { padding:14px 0 14px 18px; display:flex; gap:8px; align-items:flex-start }
+.cdd big { font-size:25px; font-weight:300; line-height:1; font-variant-numeric:tabular-nums }
+.cdd span { display:flex; flex-direction:column; font-size:11px; line-height:1.3; color:var(--faint) }
+.cdd b { color:var(--text); font-weight:600; display:flex; align-items:center; gap:4px; text-transform:capitalize }
+.cdd b i { width:5px; height:5px; border-radius:50%; background:var(--rec) }
+.cevs { padding:6px 12px 6px 0; min-width:0 }
+.cev { display:flex; align-items:center; gap:10px; min-height:44px; padding:6px 8px 6px 12px; margin:4px 0; border-left:2px solid var(--cc); border-radius:0 7px 7px 0; cursor:pointer; outline:none }
+.cev:hover, .cev:focus-visible { background:var(--raised) }
+.cev .t { flex:1; min-width:0; display:flex; flex-direction:column }
+.cev .t b { font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.cev .t small { font-size:11.5px; color:var(--faint) }
+.cev .t small.soon { color:var(--ok); font-weight:500 }
+.cev .cppl { font-size:11.5px; color:var(--faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:200px }
+.cev .chint { display:none; align-items:center; gap:5px; font-size:12px; font-weight:600; color:var(--rec); white-space:nowrap }
+.cev .chint .ico { color:inherit }
+.cev:hover .chint, .cev:focus-visible .chint { display:inline-flex }
+.cev:hover .cppl, .cev:focus-visible .cppl { display:none }
+.cev .cok { display:inline-flex; align-items:center; gap:4px; font-size:11.5px; color:var(--faint); white-space:nowrap }
+.cev .cok .ico { color:var(--ok) }
+.cev .cjoin { width:26px; height:26px; border-radius:6px; display:grid; place-items:center; flex:none }
+.cev .cjoin .ico { color:var(--ok) }
+.cev .cjoin:hover { background:var(--line) }
+.cev.done .t b { color:var(--muted) }
+.cev.past { opacity:.5; cursor:default }
+.cev.past:hover { background:none }
+.cweek { display:grid; border:1px solid var(--line); border-radius:12px; background:var(--pane); overflow:hidden; font-size:11.5px }
+.cweek .whd { padding:8px 8px 6px; border-bottom:1px solid var(--line); border-left:1px solid var(--line); color:var(--faint); display:flex; gap:6px; align-items:baseline; text-transform:capitalize }
+.cweek .whd:first-child { border-left:0 }
+.cweek .whd big { font-size:17px; font-weight:300; color:var(--text) }
+.cweek .whd.today big { color:#fff; background:var(--rec); border-radius:50%; width:26px; height:26px; display:inline-grid; place-items:center; font-size:13px; font-weight:600 }
+.whrs { position:relative }
+.whrs span { position:absolute; right:6px; color:var(--faint); font:10px var(--mono); translate:0 -5px }
+.whrs span:first-child { translate:0 2px }
+.wcol { position:relative; border-left:1px solid var(--line); background:repeating-linear-gradient(to bottom, transparent 0 calc(var(--h) - 1px), var(--line) calc(var(--h) - 1px) var(--h)) }
+.wb { position:absolute; border-radius:6px; padding:2px 6px; background:color-mix(in srgb, var(--cc) 20%, var(--pane)); border-left:3px solid var(--cc); overflow:hidden; cursor:pointer; line-height:1.3 }
+.wb:hover { background:color-mix(in srgb, var(--cc) 30%, var(--pane)) }
+.wb b { display:flex; align-items:center; gap:3px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.wb b .ico { width:11px; height:11px; color:var(--ok) }
+.wb small { color:var(--muted) }
+.wb.done, .wb.past { opacity:.55 }
+.wb.past { cursor:default }
+.wb.live { outline:1.5px solid var(--rec); opacity:1 }
+.wnow { position:absolute; left:0; right:0; height:2px; background:var(--rec); z-index:1; pointer-events:none }
+.wnow::before { content:""; position:absolute; left:-4px; top:-3px; width:8px; height:8px; border-radius:50%; background:var(--rec) }
+.cfoot { display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--faint) }
+.cfoot span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.cwel { margin:22px auto 0; max-width:380px }
+.cwel .mrow { justify-content:center }
+.ccfg { display:flex; flex-direction:column; gap:12px }
+.cacct { display:flex; flex-direction:column; gap:6px; padding-bottom:10px; border-bottom:1px solid var(--line) }
+.cacct .bad { color:var(--err) }
+.ccal { display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer }
+.ccal i { width:10px; height:10px; border-radius:3px; flex:none }
+.cwarn { color:var(--warn) !important }
+.mevt { flex-basis:100%; display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:12px; color:var(--muted) }
+.mevt a { color:var(--codex); text-decoration:none }
+.mevt a:hover { text-decoration:underline }
+.mevt .mon { display:inline-flex; align-items:center; gap:4px; color:var(--ok); font-weight:500; margin-left:6px }
+.mevt .mon .ico { color:inherit }
+.nv.cnext { margin-top:auto; gap:1px; padding:6px 0 5px; font-size:10px; line-height:1.2; color:var(--muted) }
+.nv.cnext + .nv.theme { margin-top:0 }
+.nv.cnext b { font:600 10.5px var(--mono); color:var(--text) }
+.nv.cnext em { font-style:normal; font-weight:600; color:var(--warn) }
+.nv.cnext:hover { background:var(--raised) }
+.cdot { display:block; width:8px; height:8px; margin:0 auto; border-radius:50% }
+.cag { display:flex; align-items:center; gap:8px }
+.cag time { font:11.5px var(--mono); color:var(--faint); min-width:58px; white-space:nowrap; flex:none }
+.cag .ico { color:var(--ok) }
+
 /* ---------- Code: activity icons, search & replace, source control, image and Markdown views ---------- */
 .ic { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; flex:none }
 .acts .pa { position:relative }

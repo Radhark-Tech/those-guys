@@ -1,6 +1,6 @@
 // The one contract between renderer and main: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, ChatMeta, Outdated, Meeting, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import type { Account, CalEvent, GAccount, ChatMeta, Outdated, Meeting, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t } from './i18n'
 import type { Detected, Look, Prefs } from '../main/look'
@@ -220,8 +220,21 @@ export interface Calls {
   'meetings:get': (id: string) => { meta: Meeting; transcript: string; summary: string }
   /** The meeting being recorded right now, if any. */
   'meetings:current': () => MeetingState | null
-  /** Start recording system audio and the mic; the transcript streams as `meeting:segment` events. */
-  'meetings:start': (title: string, lang: MeetingLang, mic?: string, label?: string) => Meeting
+  /** Start recording system audio and the mic; the transcript streams as `meeting:segment` events. `event`: a calendar event's key. */
+  'meetings:start': (title: string, lang: MeetingLang, mic?: string, label?: string, event?: string) => Meeting
+  /** Add the summary (or just its action items) to the description of the calendar event it was recorded from. */
+  'meetings:toEvent': (id: string, next: boolean) => void
+  /** Google Calendar: the connected accounts and their events (main/gcal.ts). */
+  'cal:get': () => { configured: boolean; accounts: GAccount[]; events: CalEvent[] }
+  /** Sign a Google account in through the browser; resolves once it's connected and read. */
+  'cal:connect': () => GAccount[]
+  'cal:remove': (email: string) => void
+  /** Count a calendar's meetings or not. */
+  'cal:toggle': (email: string, calendarId: string, on: boolean) => void
+  'cal:refresh': () => void
+  /** The meeting the quick bar is offering to record now, if any; and turning that offer down. */
+  'cal:nudged': () => CalEvent | null
+  'cal:dismiss': () => void
   /** Post the meeting's card (its name) to a Slack channel or a person's DM, with its summary in the thread. */
   'meetings:slack': (id: string, channel: string, name: string) => { link?: string; image: boolean }
   /** The connected Slack workspace, or null. */
@@ -434,7 +447,15 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:list': '',
   'meetings:get': 's',
   'meetings:current': '',
-  'meetings:start': 's pt-BR|en-US s? s?',
+  'meetings:start': 's pt-BR|en-US s? s? s?',
+  'meetings:toEvent': 's b',
+  'cal:get': '',
+  'cal:connect': '',
+  'cal:remove': 's',
+  'cal:toggle': 's s b',
+  'cal:refresh': '',
+  'cal:nudged': '',
+  'cal:dismiss': '',
   'meetings:label': 's s',
   'meetings:slack': 's s s',
   'slack:status': '',
@@ -528,6 +549,8 @@ export const PrefsPatchSchema = z.object({
   updateAsked: z.object({ claude: z.string(), codex: z.string() }).partial().strict(),
   reviewCheckout: z.enum(['worktree', 'branch']),
   reviewLang: z.enum(['app', 'en', 'pt-BR']),
+  calNudge: z.boolean(),
+  calRail: z.boolean(),
 }).partial().strict()
 
 const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'plan', 'review'] as const

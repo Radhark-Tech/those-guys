@@ -1,12 +1,12 @@
 import { call, errText } from '../api'
 import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, type AppState, type Pane, type Session } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
-import { FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type Provider, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
+import { FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
 import { disposeTerm } from '../panes/terms'
 import { loadLook } from '../look'
 import { answerMcp } from './mcp'
 import type { QuickSend } from '../../../shared/ipc'
-import { t } from '../../../shared/i18n'
+import { getLang, t } from '../../../shared/i18n'
 
 const SHELL_COLORS = ['--new', '--dev', '--tunnel', '--db', '--shell']
 const uid = () => Math.random().toString(36).slice(2, 10)
@@ -57,6 +57,7 @@ export async function boot() {
   set({ projects, accounts, limits, active, workflows, teams, ready: true })
   if (active) await openProject(active)
   void refreshQuick()
+  void refreshCal()
   window.tg.on(onEvent)
   void call('agents:outdated').then((outdated) => set({ outdated })) // asks npm: not in the way of the window
   void takeFiles()
@@ -217,13 +218,44 @@ export function openPr(repo: string, number: number, tab?: NonNullable<AppState[
   set({ view: 'review', prSel: { repo, number, tab } })
 }
 
-export async function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string) {
+export async function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: string) {
   try {
-    const m = await call('meetings:start', title, lang, mic, label)
+    const m = await call('meetings:start', title, lang, mic, label, event)
     set({ meetLive: { id: m.id, status: 'installing', vol: { me: '', them: '' }, lines: [] }, meetLevel: { me: 0, them: 0 }, meetSel: { id: m.id } })
   } catch (err) {
     toast(errText(err))
   }
+}
+
+export async function refreshCal() {
+  set({ cal: await call('cal:get') })
+}
+
+/** The language and mic last used for a meeting (Meetings' form, the quick bar); a mic that's gone means the default. */
+async function lastSetup(): Promise<{ lang: MeetingLang; mic?: string }> {
+  const read = <T,>(k: string): T | null => {
+    try {
+      return JSON.parse(localStorage.getItem(k) ?? 'null')
+    } catch {
+      return null
+    }
+  }
+  const mic = read<string>('tg.meetMic')
+  const there = mic && (await call('meetings:mics')).list.some((m) => m.uid === mic)
+  return { lang: read<MeetingLang>('tg.meetLang') ?? (getLang() === 'pt-BR' ? 'pt-BR' : 'en-US'), mic: there ? mic : undefined }
+}
+
+/** Record a calendar meeting now: its name, guessed label and people come from the event; `join` opens its call too. */
+export async function recordEvent(ev: CalEvent, join = false) {
+  if (join && ev.meetUrl) window.open(ev.meetUrl)
+  const { lang, mic } = await lastSetup()
+  await startMeeting(ev.title, lang, mic, ev.label, ev.key)
+}
+
+/** Record one that's not on the calendar, right away: untitled (its summary names it), sorted out later in Meetings. */
+export async function quickMeeting() {
+  const { lang, mic } = await lastSetup()
+  await startMeeting('', lang, mic)
 }
 
 /** The meeting's live or summary chat (made on first use with the model given), opened beside it. */
@@ -722,7 +754,13 @@ export function onEvent(channel: string, payload: any) {
   else if (channel === 'workflows:changed') refreshWorkflows()
   else if (channel === 'teams:changed') refreshTeams()
   else if (channel === 'workflows:reveal') openWorkflow(payload.workflowId, payload.chatId)
-  else if (channel === 'meetings:changed') refreshMeetings()
+  else if (channel === 'meetings:changed') {
+    void refreshMeetings()
+    void refreshCal() // the labels guessed from them may change
+  }
+  else if (channel === 'cal:changed') void refreshCal()
+  else if (channel === 'cal:nudge') set({ calNudge: payload })
+  else if (channel === 'cal:home') set({ view: 'meetings', meetSel: { id: null } })
   else if (channel === 'quick:changed') void refreshQuick()
   else if (channel === 'quick:send') void quickSend(payload)
   else if (channel === 'prs:changed') refreshPrs()

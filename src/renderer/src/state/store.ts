@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
-import type { Account, ChatMeta, GitStatus, LogEntry, Meeting, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Team, Workflow } from '../../../shared/types'
+import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Team, Workflow } from '../../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
 import { t } from '../../../shared/i18n'
 
@@ -90,6 +90,10 @@ export interface AppState {
   meetLive: (MeetingState & { vol: { me: string; them: string }; lines: string[]; warn?: string }) | null
   /** Its audio meters, apart: they move four times a second and only the meters need to know. */
   meetLevel: { me: number; them: number }
+  /** Google Calendar (null until first read): the accounts, their events, and whether this build can sign in at all. */
+  cal: { configured: boolean; accounts: GAccount[]; events: CalEvent[] } | null
+  /** The quick bar's offer to record a calendar meeting that's starting. */
+  calNudge: CalEvent | null
   /** Review: the open PRs asked of you (null until first loaded), and the one open with its tab. */
   prs: Pr[] | null
   prSel: { repo: string; number: number; tab?: 'overview' | 'guide' | 'diff' | 'test' } | null
@@ -126,6 +130,8 @@ export const useApp = create<AppState>(() => ({
   meetSel: { id: null },
   meetLive: null,
   meetLevel: { me: 0, them: 0 },
+  cal: null,
+  calNudge: null,
   prs: null,
   prSel: null,
   ws: {},

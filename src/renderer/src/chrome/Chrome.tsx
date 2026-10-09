@@ -5,7 +5,8 @@ import { addProject, showProject, closeProject, openProject, newSession, switchS
 import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem } from '../ui'
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Workflow } from '../../../shared/types'
 import { call, errText, kbd, OS } from '../api'
-import { Avatar, setPref, pickPalette, useRailIcons } from './Onboarding'
+import { Avatar, setPref, pickPalette, useRailIcons, useCalRail } from './Onboarding'
+import { NextMeeting } from '../meetings/Calendar'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
 import { DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
 import { CHAT_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from '../panes/ChatPane'
@@ -183,6 +184,7 @@ export function Rail() {
   const rec = useApp((s) => s.meetLive?.status)
   const liveId = useApp((s) => s.meetLive?.id)
   const icons = useRailIcons()
+  const calRail = useCalRail()
   const tint = (c: string) => ({ ['--c' as any]: icons === 'solid' ? 'var(--text)' : `var(${c})` }) // Solid has no per-view colour
   const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, keys: string) => (
     <button className="nv" aria-current={view === v} style={tint(c)} onClick={() => set({ view: v })} title={kbd(`${label} ${keys}`)}>
@@ -204,6 +206,7 @@ export function Rail() {
         {rec && <span className={rec === 'recording' ? 'led rec' : 'led busy rec'} style={{ ['--sc' as any]: 'var(--rec)' }} />}
         <small>{rec === 'recording' ? t('Recording') : t('Meetings')}</small>
       </button>
+      {calRail && <NextMeeting />}
       <button className="nv theme" style={tint('--dev')} title={kbd(t('Theme · ⌥⌘T flips light/dark'))} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right + 6, r.top, themeMenu(icons)) }}>
         <RailIcon name="theme" set={icons} />
         <small>{t('Theme')}</small>

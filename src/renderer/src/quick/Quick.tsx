@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useApp, get, set, acctIcon, modelLabel, effortLabel, defaultModel, parseWs, shown, effortsOf, lowest } from '../state/store'
-import { onEvent, loadChat, send, steer, startMeeting, applyTheme, applyDark, applyLight } from '../state/actions'
+import { onEvent, loadChat, send, steer, startMeeting, recordEvent, applyTheme, applyDark, applyLight } from '../state/actions'
+import { CAL, VIDEO, hm, who } from '../meetings/Calendar'
 import { Transcript, stitch } from '../panes/ChatPane'
 import { call, errText, slash } from '../api'
-import { QUICK, MEETING_LANGS, type Meeting, type MeetingLang, type ModelChoice } from '../../../shared/types'
+import { QUICK, MEETING_LANGS, type CalEvent, type Meeting, type MeetingLang, type ModelChoice } from '../../../shared/types'
 import { getLang, t } from '../../../shared/i18n'
 import '../styles/quick.css'
 
@@ -88,6 +89,7 @@ const hide = () => void call('quick:hide')
 export function QuickBar() {
   const ready = useApp((s) => s.ready)
   const meeting = useApp((s) => s.meetLive)
+  const nudge = useApp((s) => s.calNudge)
   useApp((s) => s.accounts) // the model below is read once they're in
   // the model picked in the app, at its lowest effort; one picked here lasts until the bar is opened again
   const [picked, pick] = useState<ModelChoice | null>(null)
@@ -102,6 +104,7 @@ export function QuickBar() {
     void stitch(p.tiles, p.vh).then((parts) => setAtts((x) => [...x, ...parts.map((b, i) => toAtt(b, `screen-${i + 1}.png`))]))
   }), [])
   if (!ready) return null
+  if (nudge && !meeting) return <Nudge ev={nudge} /> // recording needs no model
   if (!model) return <Note text={t('Add a Claude or Codex account first: open the model picker in any chat.')} />
   return meeting
     ? <MeetingBar model={model} pick={pick} />
@@ -510,10 +513,41 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
   )
 }
 
+/* ---------- a calendar meeting starting: record it? ---------- */
+
+/** Main shows the bar in the screen's corner a minute before a meeting with a call link; nothing records without a click. */
+function Nudge({ ev }: { ev: CalEvent }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useFit(ref)
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const i = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(i)
+  }, [])
+  const left = ev.start - now
+  const no = () => void call('cal:dismiss')
+  return (
+    <div className="qb" ref={ref}>
+      <div className="qnudge">
+        <div className="qnh grip">{CAL}<span>{left > 0 ? t('Starts in {time}', { time: clock(left) }) : t('Started {time} ago', { time: clock(-left) })} · {hm(ev.start)} – {hm(ev.end)}</span></div>
+        <div className="qnt"><b>{ev.title}</b>{ev.label && <span className="qlabel">{shown(ev.label)}</span>}</div>
+        {!!ev.attendees.length && <p className="qnp">{who(ev)}</p>}
+        <div className="qna">
+          {ev.meetUrl && <button className="qjoin" onClick={() => void recordEvent(ev, true)}>{VIDEO}{t('Join & record')}</button>}
+          <button className="qchip on" onClick={() => void recordEvent(ev)}><span className="recdot" />{t('Record')}</button>
+          <span className="grow" />
+          <button className="qchip" onClick={no}>{t('Not this one')}</button>
+        </div>
+      </div>
+      <button className="qx" onClick={no} title={t('Close')} aria-label={t('Close')}>{X}</button>
+    </div>
+  )
+}
+
 /* ---------- boot: the parts of the app's state the bar shows ---------- */
 
 // what the bar listens to; the rest (reveals, workflows, sync…) is the app window's
-const EVENTS = new Set(['chat:entry', 'chat:meta', 'chat:busy', 'chat:reload', 'chat:error', 'accounts:changed', 'limits', 'meeting:state', 'meeting:level', 'meeting:warn', 'meeting:segment'])
+const EVENTS = new Set(['chat:entry', 'chat:meta', 'chat:busy', 'chat:reload', 'chat:error', 'accounts:changed', 'limits', 'meeting:state', 'meeting:level', 'meeting:warn', 'meeting:segment', 'cal:nudge'])
 
 async function look() {
   const prefs = await call('prefs:get')
@@ -524,8 +558,9 @@ async function look() {
 
 export async function bootQuick() {
   document.documentElement.classList.add('quick')
-  const [accounts, projects, live] = await Promise.all([call('accounts:list'), call('projects:list'), call('meetings:current'), look()])
+  const [accounts, projects, live, , calNudge] = await Promise.all([call('accounts:list'), call('projects:list'), call('meetings:current'), look(), call('cal:nudged')])
   if (live) set({ meetLive: { ...live, vol: { me: '', them: '' }, lines: [] } })
+  set({ calNudge })
   set({ accounts, projects, ready: true })
   window.tg.on((ch, p) => {
     if (EVENTS.has(ch)) onEvent(ch, p)

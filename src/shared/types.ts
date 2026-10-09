@@ -194,6 +194,37 @@ export interface Meeting {
   label?: string
   /** Where it was posted on Slack. */
   slack?: { channel: string; name: string; link?: string; at: number }[]
+  /** The Google Calendar event it was recorded from. */
+  event?: CalEvent
+  /** When its summary was last added to that event's description. */
+  onEvent?: number
+}
+/** A Google account connected for Calendar (main/gcal.ts), with its calendars and which ones count. */
+export interface GAccount {
+  email: string
+  calendars: { id: string; name: string; color: string; on: boolean }[]
+  /** Why it can't be read now (signed out, revoked…). */
+  error?: string
+}
+/** An event from a connected calendar: a timed one you haven't declined. */
+export interface CalEvent {
+  /** The same meeting read from two accounts (or calendars) is one: iCalUID and start. */
+  key: string
+  account: string
+  calendarId: string
+  id: string
+  title: string
+  start: number
+  end: number
+  color: string
+  /** The others invited (not you), without rooms. */
+  attendees: { name?: string; email: string }[]
+  meetUrl?: string
+  htmlLink?: string
+  /** You organize it, or guests may edit it: its description can take the summary. */
+  editable: boolean
+  /** Who it's for, guessed from past meetings and the guests' email domains. */
+  label?: string
 }
 /** A channel, or a person (`person`) to DM. */
 export type SlackChannel = { id: string; name: string; private: boolean; person?: boolean }

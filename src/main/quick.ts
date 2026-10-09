@@ -18,6 +18,7 @@ let win: BrowserWindow | null = null
 let spot: Spot | null = null
 let height = 132 // what the page last asked for
 let meeting: { wasOpen: boolean } | null = null
+let nudged: { wasOpen: boolean } | null = null // a calendar meeting is starting (gcal.ts)
 
 const fits = (r: Rectangle, s: Spot) => s.x >= r.x && s.x < r.x + r.width && s.bottom > r.y && s.bottom <= r.y + r.height
 /** Where it was left, else centered above the dock. */
@@ -37,7 +38,7 @@ function place() {
   spot ??= home()
   const wa = screen.getDisplayNearestPoint({ x: spot.x, y: spot.bottom - 1 }).workArea
   const h = Math.max(60, Math.min(height, Math.round(wa.height * 0.7)))
-  win.setBounds({ x: spot.x, y: Math.max(wa.y, spot.bottom - h), width: meeting ? MEET_W : W, height: h })
+  win.setBounds({ x: spot.x, y: Math.max(wa.y, spot.bottom - h), width: meeting || nudged ? MEET_W : W, height: h })
 }
 
 function create() {
@@ -68,7 +69,7 @@ function create() {
   w.on('moved', () => {
     const b = w.getBounds()
     spot = { x: b.x, bottom: b.y + b.height }
-    if (!meeting) save(SPOT, spot)
+    if (!meeting && !nudged) save(SPOT, spot)
   })
   w.on('closed', () => {
     win = null
@@ -83,11 +84,14 @@ export const isOpen = () => !!win && !win.isDestroyed() && win.isVisible()
 /** Left out of screenshots only while the both-⌘ shot runs: it sees what's behind the bar, which never hides (and flickers). */
 export const cloak = (on: boolean) => win?.setContentProtection(on)
 
-export function show() {
+/** `focus`: false for the calendar's nudge, which shows over what you're doing without taking the keyboard. */
+export function show(focus = true) {
   if (!win) create()
   place()
-  win!.show()
-  win!.focus()
+  if (focus) {
+    win!.show()
+    win!.focus()
+  } else win!.showInactive()
   send('quick:shown', null)
 }
 /** Hidden, never closed: the draft and the conversation are there next time; a meeting keeps recording. */
@@ -103,7 +107,8 @@ export function fit(h: number) {
 /** A meeting started: the bar moves to the screen's corner and shows it. Ended: back where it was, or away if it opened for it. */
 export function meetingOn() {
   if (meeting) return
-  meeting = { wasOpen: isOpen() }
+  meeting = { wasOpen: nudged ? nudged.wasOpen : isOpen() } // recorded from the nudge: as if it had opened for the meeting
+  nudged = null
   spot = corner()
   show()
 }
@@ -111,6 +116,23 @@ export function meetingOff() {
   if (!meeting) return
   const { wasOpen } = meeting
   meeting = null
+  spot = home()
+  if (!isOpen()) return
+  if (wasOpen) place()
+  else hide()
+}
+
+/** A calendar meeting is about to start: the bar shows it in the screen's corner, without taking the keyboard. Gone: back as it was. */
+export function nudgeOn() {
+  if (meeting || nudged) return
+  nudged = { wasOpen: isOpen() }
+  spot = corner()
+  show(false)
+}
+export function nudgeOff() {
+  if (!nudged) return
+  const { wasOpen } = nudged
+  nudged = null
   spot = home()
   if (!isOpen()) return
   if (wasOpen) place()

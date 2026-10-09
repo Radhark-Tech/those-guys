@@ -7,6 +7,7 @@ import { call, errText, isWin } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane, md } from '../panes/ChatPane'
 import { bubbles } from './bubbles'
+import { tint, ComingUp, CalendarSettings, EventLine, EventNotes } from './Calendar'
 import { MEETING_LANGS, type Meeting, type MeetingLang, type MicList, type ModelChoice, type SlackChannel } from '../../../shared/types'
 import { t, dateLocale, getLang } from '../../../shared/i18n'
 
@@ -41,9 +42,6 @@ const Meters = () => {
 }
 /* ---------- labels: who a meeting is for ---------- */
 
-const TINTS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db', '--new', '--shell']
-/** The same label always gets the same color. */
-const tint = (label?: string) => ({ ['--cc' as any]: `var(${label ? TINTS[[...label].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % TINTS.length] : '--faint'})` })
 /** Every label used so far, plus Personal. */
 const useLabels = () => useApp(useShallow((s) => [...new Set([...s.meetings.flatMap((m) => (m.label ? [m.label] : [])).sort((a, b) => a.localeCompare(b)), 'Personal'])]))
 /** "acme" typed again is the Acme already there (Personal also by its shown name). */
@@ -193,6 +191,7 @@ export function MeetingsView() {
   const list = useApp((s) => s.meetings)
   const sel = useApp((s) => s.meetSel)
   const liveId = useApp((s) => s.meetLive?.id)
+  const hasCal = useApp((s) => !!s.cal?.accounts.length) && !isWin
   useEffect(() => void refreshMeetings(), [])
   const cur = list.find((m) => m.id === sel.id)
   // By date: one list, newest first. By label: a group per label (A–Z, unlabeled last), newest first in each.
@@ -233,6 +232,8 @@ export function MeetingsView() {
         <Start key={sel.title ?? ''} title={sel.title} />
       ) : cur ? (
         <Detail key={cur.id} m={cur} />
+      ) : hasCal ? (
+        <ComingUp />
       ) : (
         <div className="welcome">
           <div>
@@ -242,6 +243,7 @@ export function MeetingsView() {
               <>
                 <p>{t('Record a meeting: what this Mac plays and what you say, transcribed on this Mac.')}<br />{t('Nothing joins the call, and the audio isn’t kept.')}</p>
                 <button className="btn go" onClick={() => (liveId ? openMeeting(liveId) : set({ meetSel: { id: 'new' } }))}>{liveId ? t('Open the recording') : t('Record a meeting')}</button>
+                <div className="cwel"><CalendarSettings /></div>
               </>
             )}
           </div>
@@ -391,8 +393,14 @@ function Detail({ m }: { m: Meeting }) {
           <button className="btn" disabled={!hasSummary} title={hasSummary ? t('Post its card and summary to a Slack channel') : t('Summarize it first: the summary goes in the Slack thread')}
             onClick={(e) => popAt(e.currentTarget, <SlackSend m={m} />)}>{t('Send to Slack')}</button>
         )}
+        {!live && m.event && (
+          <button className="btn" disabled={!hasSummary || !m.event.editable}
+            title={!m.event.editable ? t('Only the organizer can change this event, and its guests can’t edit it.') : hasSummary ? t('Add its summary to the calendar event') : t('Summarize it first')}
+            onClick={(e) => popAt(e.currentTarget, <EventNotes m={m} />)}>{t('Add to event')}</button>
+        )}
         <button className="btn" onClick={() => call('meetings:reveal', m.id)}>{t('Show folder')}</button>
         {!live && <button className="btn" onClick={del}>{t('Delete')}</button>}
+        {m.event && <EventLine m={m} />}
       </div>
       {live && (live.warn || live.status === 'installing') && (
         <div className="wban warn">{live.warn ?? t('Getting the {lang} speech model ready. The first time downloads it, which can take a minute.', { lang: MEETING_LANGS[m.lang] })}</div>
