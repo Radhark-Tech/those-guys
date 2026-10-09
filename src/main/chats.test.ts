@@ -225,6 +225,8 @@ describe('app commands', () => {
     mkdirSync(join(dir, '.those-guys', 'out', 'plll-9127', '.hid'), { recursive: true })
     writeFileSync(join(dir, '.those-guys', 'out', 'plll-9127', 'a.png'), 'x')
     writeFileSync(join(dir, '.those-guys', 'out', 'plll-9127', '.hid', 'b.png'), 'x')
+    mkdirSync(join(dir, '.those-guys', 'out', 'video', 'node_modules', 'gsap'), { recursive: true }) // an agent's project, installed
+    writeFileSync(join(dir, '.those-guys', 'out', 'video', 'node_modules', 'gsap', 'index.js'), 'x')
     expect(outFiles('p').map((f) => f.name)).toEqual(['plll-9127/a.png'])
     expect(artifactPath('p', 'plll-9127/a.png')).toBe(join(dir, '.those-guys', 'out', 'plll-9127', 'a.png'))
     for (const bad of ['../x', 'a/../../x', '.hid/b.png', 'a//b', 'a\\b']) expect(outPath('p', bad)).toBeNull()

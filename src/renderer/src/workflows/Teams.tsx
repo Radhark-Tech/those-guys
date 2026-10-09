@@ -12,13 +12,14 @@ import type { ModelChoice, PermissionMode, Team, TeamDraft, Worker } from '../..
 const G = ({ children }: { children: ReactNode }) => <svg className="g" viewBox="0 0 24 24" aria-hidden>{children}</svg>
 const Chevron = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
 
-/** Workflows | Teams, at the top of both lists: teams are global and never mixed into the workflow list. */
+/** Workflows | Teams | Ship, atop each list: teams are global and never mixed into the workflow list; Ship is per project. */
 export function WfTabs() {
   const tab = useApp((s) => s.wfTab)
   return (
     <div className="seg wtabs" role="radiogroup" aria-label={t('Workflows or teams')}>
       <button role="radio" aria-checked={tab === 'flows'} onClick={() => set({ wfTab: 'flows' })}>{t('Workflows')}</button>
       <button role="radio" aria-checked={tab === 'teams'} onClick={() => set({ wfTab: 'teams' })}>{t('Teams')}</button>
+      <button role="radio" aria-checked={tab === 'ship'} onClick={() => set({ wfTab: 'ship' })}>{t('Ship')}</button>
     </div>
   )
 }

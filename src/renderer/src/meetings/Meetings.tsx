@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
 import { useApp, set, acct, acctLogo, modelLabel, defaultModel, effortLabel, shown, toast } from '../state/store'
 import { openMeeting, refreshMeetings, startMeeting, meetingChat, discussMeeting, loadChat } from '../state/actions'
 import { popAt, closePop, confirmDlg, NewButton } from '../ui'
@@ -6,7 +6,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { call, errText, isWin, OS } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane, md } from '../panes/ChatPane'
-import { bubbles, lineAt } from './bubbles'
+import { bubbles, fromNotes, lineAt } from './bubbles'
 import { tint, ComingUp, CalendarSettings, EventLine, EventNotes } from './Calendar'
 import { Home, AskIcon, allMeetings, type Scope } from './Ask'
 import { MEETING_LANGS, SNAPSHOT_LINE, fold, type Meeting, type MeetingHit, type MeetingLang, type MicList, type ModelChoice, type SlackChannel } from '../../../shared/types'
@@ -16,6 +16,7 @@ const LANG_KEY = 'tg.meetLang'
 export const MODEL_KEY = 'tg.meetModel'
 const MIC_KEY = 'tg.meetMic'
 const GROUP_KEY = 'tg.meetByLabel' // the list grouped by label instead of by date
+const TX_KEY = 'tg.meetTx' // the transcript shown beside the notes
 export const stored = <T,>(k: string): T | null => {
   try {
     return JSON.parse(localStorage.getItem(k) ?? 'null')
@@ -214,7 +215,7 @@ function marked(text: string, q: string): ReactNode[] {
 /** The words searched in what `el` shows, marked with CSS highlights (React's DOM stays as it is), the `cur`th as the current one. */
 function highlight(el: HTMLElement | null, q: string, cur: number): Range[] {
   const ranges: Range[] = []
-  const walk = el && document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  const walk = el && document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (n) => (n.parentElement?.closest('textarea') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT))
   for (let n = walk?.nextNode(); n; n = walk!.nextNode())
     for (const [a, b] of matches(n.textContent ?? '', q)) {
       const r = new Range()
@@ -438,14 +439,46 @@ function Start({ title: initial }: { title?: string }) {
   )
 }
 
-/** summary.md, with the snapshots it placed shown next to what was said about them; a click opens one full size. */
-const summaryDoc = (id: string, text: string) =>
-  text.split('\n').map((l, i) => {
+/** summary.md, with the snapshots it placed shown next to what was said about them; a click opens one full size. `mine`: notes it enhanced, the agent's lines greyed. */
+const summaryDoc = (id: string, text: string, mine?: (line: string) => boolean) =>
+  text.replace(/^\s*#\s+.*\n+/, '').split('\n').map((l, i) => { // its name is already atop the page
     const s = SNAPSHOT_LINE.exec(l)
     return s
       ? <img key={i} className="mshot" src={`tg-asset://meet/${id}/${s[2]}`} alt={s[1]} title={`${s[1]}\n${t('Open in {app}', { app: OS.viewer })}`} onClick={() => call('meetings:openSnapshot', id, s[2])} />
-      : <Fragment key={i}>{md(l)}</Fragment>
+      : mine && !mine(l) ? <div key={i} className="mai">{md(l)}</div> : <Fragment key={i}>{md(l)}</Fragment>
   })
+
+/** Enter on a "- " line starts the next bullet; on an empty one, ends the list. */
+function bullet(e: KeyEvent<HTMLTextAreaElement>) {
+  const el = e.currentTarget
+  if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || el.selectionStart !== el.selectionEnd) return
+  const line = el.value.slice(el.value.lastIndexOf('\n', el.selectionStart - 1) + 1, el.selectionStart)
+  const b = /^(\s*[-*] )(.*)$/.exec(line)
+  if (!b) return
+  e.preventDefault()
+  if (b[2].trim()) return void document.execCommand('insertText', false, `\n${b[1]}`) // execCommand keeps ⌘Z working
+  el.setSelectionRange(el.selectionStart - line.length, el.selectionStart)
+  document.execCommand('delete')
+}
+
+/** What you type in the meeting, saved to notes.md as you go and when you leave it; Enhance makes the summary from it and the transcript. */
+function NotesPad({ id, text, live, onSaved }: { id: string; text: string; live: boolean; onSaved: (v: string) => void }) {
+  const unsaved = useRef<string | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const save = () => {
+    clearTimeout(timer.current)
+    const v = unsaved.current
+    if (v === null) return
+    unsaved.current = null
+    onSaved(v)
+    call('meetings:notes', id, v).catch((err) => toast(errText(err)))
+  }
+  useEffect(() => save, [])
+  return (
+    <textarea autoFocus={live} defaultValue={text} placeholder={t('Write notes…')} aria-label={t('My notes')} onKeyDown={bullet} onBlur={save}
+      onChange={(e) => { unsaved.current = e.target.value; clearTimeout(timer.current); timer.current = setTimeout(save, 400) }} />
+  )
+}
 
 function Detail({ m }: { m: Meeting }) {
   const live = useApp((s) => (s.meetLive?.id === m.id ? s.meetLive : null))
@@ -453,16 +486,24 @@ function Detail({ m }: { m: Meeting }) {
   const chat = useApp((s) => (sel.chatId ? s.chats[sel.chatId] : undefined))
   const summaryBusy = useApp((s) => !!(m.chatIds.summary && s.chats[m.chatIds.summary]?.busy))
   const project = useApp((s) => s.projects.find((p) => p.id === s.active))
-  const [doc, setDoc] = useState<{ transcript: string; summary: string; snapshots: string[] } | null>(null)
-  const [tab, setTab] = useState<'transcript' | 'summary'>(() => (sel.at || !m.chatIds.summary ? 'transcript' : 'summary'))
+  const [doc, setDoc] = useState<{ transcript: string; notes: string; summary: string; snapshots: string[] } | null>(null)
+  // Granola's way: your notes (or the summary that enhanced them) in front, the transcript beside when asked for
+  const [tab, setTab] = useState<'notes' | 'summary'>(() => (m.chatIds.summary && !live ? 'summary' : 'notes'))
+  const [tx, setTx] = useState(() => !!sel.at || stored<boolean>(TX_KEY) === true)
+  const showTx = (v: boolean) => { setTx(v); keep(TX_KEY, v) }
   const [model, setModel] = useState<ModelChoice | null>(() => {
     const k = stored<ModelChoice>(MODEL_KEY)
     return k && acct(k.accountId) ? k : defaultModel()
   })
 
   // read when opened, when the recording ends and when the summary chat goes idle; lines finished meanwhile stream in
+  const opened = useRef(false)
   useEffect(() => {
-    call('meetings:get', m.id).then(setDoc).catch((err) => toast(errText(err)))
+    call('meetings:get', m.id).then((d) => {
+      setDoc(d)
+      if (!opened.current && !live && !d.notes.trim() && !d.summary) setTx(true) // nothing written: the transcript is all there is
+      opened.current = true
+    }).catch((err) => toast(errText(err)))
   }, [m.id, live?.status, summaryBusy, m.chatIds.summary])
   useEffect(() => window.tg.on((ch, p) => {
     if (ch === 'meeting:snapshot' && p.id === m.id) setDoc((d) => d && !d.snapshots.includes(p.file) ? { ...d, snapshots: [...d.snapshots, p.file].sort() } : d)
@@ -475,7 +516,16 @@ function Detail({ m }: { m: Meeting }) {
     if (sel.chatId) void loadChat(sel.chatId)
   }, [sel.chatId])
   const hasSummary = !!doc?.summary
-  useEffect(() => setTab(hasSummary && !sel.at ? 'summary' : 'transcript'), [hasSummary])
+  const hasNotes = !!doc?.notes.trim()
+  const mine = useMemo(() => fromNotes(doc?.notes ?? ''), [doc?.notes])
+  useEffect(() => setTab(hasSummary ? 'summary' : 'notes'), [hasSummary])
+  // a summary just written (or changed in its chat) comes to the front
+  const wasBusy = useRef(summaryBusy)
+  useEffect(() => {
+    if (wasBusy.current && !summaryBusy) setTab('summary')
+    wasBusy.current = summaryBusy
+  }, [summaryBusy])
+  const showSummary = tab === 'summary' && hasSummary
 
   const vol = live?.vol
   const said = useMemo(() => bubbles(doc?.transcript ?? '', streamed, vol ?? { me: '', them: '' }), [doc?.transcript, streamed, vol])
@@ -484,31 +534,32 @@ function Detail({ m }: { m: Meeting }) {
   const stick = useRef(!!live)
   useLayoutEffect(() => {
     const el = scroller.current
-    if (el && stick.current && tab === 'transcript') el.scrollTop = el.scrollHeight
-  }, [doc, streamed, live?.vol.me, live?.vol.them, tab])
+    if (el && stick.current) el.scrollTop = el.scrollHeight
+  }, [doc, streamed, live?.vol.me, live?.vol.them, tx])
 
   // from the search: its words marked, ↑↓ going through them; from an Ask's citation: the line at that time
   const [find, setFind] = useState(sel.find ?? '')
   const [hit, setHit] = useState(0)
   const [count, setCount] = useState(0)
   const ranges = useRef<Range[]>([])
+  const panes = useRef<HTMLDivElement>(null)
   useEffect(() => {
     setFind(sel.find ?? '')
     setHit(0)
-    if (sel.at) setTab('transcript')
+    if (sel.at) setTx(true)
   }, [sel.find, sel.at])
   useLayoutEffect(() => {
-    ranges.current = highlight(scroller.current, find, hit)
+    ranges.current = highlight(panes.current, find, hit)
     setCount(ranges.current.length)
-  }, [find, hit, doc, tab, said])
+  }, [find, hit, doc, showSummary, tx, said])
   useEffect(() => () => void (CSS.highlights.delete('mfind'), CSS.highlights.delete('mfind-cur')), [])
-  // once the text is there: to the line asked for, else the first match (again when the other tab is picked)
+  // once the text is there: to the line asked for, else the first match (again when the transcript or the other tab is shown)
   const went = useRef('')
   useLayoutEffect(() => {
-    const key = `${tab}|${sel.find}|${sel.at}`
+    const key = `${showSummary}|${tx}|${sel.find}|${sel.at}`
     if (!doc || went.current === key || find !== (sel.find ?? '')) return // not before the new search has been marked
     went.current = key
-    const els = sel.at && tab === 'transcript' ? [...(scroller.current?.querySelectorAll<HTMLElement>('[data-at]') ?? [])] : []
+    const els = sel.at && tx ? [...(scroller.current?.querySelectorAll<HTMLElement>('[data-at]') ?? [])] : []
     const group = lineAt(els.map((b) => b.dataset.at!), sel.at ?? '').map((i) => els[i]) // a long line is several bubbles
     const line = group[0]
     if (line) {
@@ -522,7 +573,7 @@ function Detail({ m }: { m: Meeting }) {
     const i = Math.max(0, line ? ranges.current.findIndex((r) => group.some((b) => b.contains(r.startContainer))) : 0)
     setHit(i)
     if (!line) show(ranges.current[i])
-  }, [doc, tab, sel.find, sel.at, find])
+  }, [doc, showSummary, tx, sel.find, sel.at, find])
   const step = (d: number) => {
     const n = ranges.current.length
     if (!n) return
@@ -534,6 +585,7 @@ function Detail({ m }: { m: Meeting }) {
 
   const pick = (el: Element) => popAt(el, <ModelPicker latest value={model} onPick={(x) => { setModel(x); keep(MODEL_KEY, x) }} />)
   const withModel = (f: (x: ModelChoice) => void) => (model ? f(model) : toast(t('Pick an agent first.')))
+  const summarize = () => withModel((x) => meetingChat(m.id, x, 'summary', true)) // the notes were saved when the pad lost focus to this click
   const del = () => confirmDlg({
     title: t('Delete “{name}”?', { name: shown(m.title) }),
     body: t('Moves its folder (transcript and summary) to the Trash and stops its chats.'),
@@ -566,7 +618,7 @@ function Detail({ m }: { m: Meeting }) {
         <button className="btn" title={live ? t('Ask about what was said so far; the recording keeps going') : t('Ask about this meeting')} onClick={() => withModel((x) => meetingChat(m.id, x, 'live'))}>{t('Ask')}</button>
         {!live && (m.chatIds.summary
           ? <button className="btn" title={t('The chat that wrote the summary: ask it for changes')} onClick={() => withModel((x) => meetingChat(m.id, x, 'summary'))}>{t('Summary chat')}</button>
-          : <button className="btn" onClick={() => withModel((x) => meetingChat(m.id, x, 'summary', true))}>{t('Summarize')}</button>)}
+          : !hasNotes && <button className="btn" onClick={summarize}>{t('Summarize')}</button>)}
         {project && <button className="btn" title={t('A new chat in {project} about this meeting', { project: project.name })} onClick={() => discussMeeting(m)}>{t('Discuss in {project}', { project: project.name })}</button>}
         {!live && (
           <button className="btn" disabled={!hasSummary} title={hasSummary ? t('Post its card and summary to a Slack channel') : t('Summarize it first: the summary goes in the Slack thread')}
@@ -586,34 +638,51 @@ function Detail({ m }: { m: Meeting }) {
       )}
       <div className={`wbody mbody${side ? '' : ' solo'}`}>
         <div className="mdoc">
-          {(hasSummary || find) && (
-            <div className="mdrow">
-              {hasSummary && (
-                <div className="seg" role="radiogroup">
-                  <button role="radio" aria-checked={tab === 'summary'} onClick={() => setTab('summary')}>{t('Summary')}</button>
-                  <button role="radio" aria-checked={tab === 'transcript'} onClick={() => setTab('transcript')}>{t('Transcript')}</button>
-                </div>
-              )}
-              {find && (
-                <div className="mfindb">
-                  <Icon d={SEARCH} />
-                  <b>{find}</b>
-                  <span>{count ? t('{i} of {n}', { i: Math.min(hit, count - 1) + 1, n: count }) : t('Not in this tab')}</span>
-                  <button title={t('Previous')} aria-label={t('Previous')} onClick={() => step(-1)}><Icon d="M6 15l6-6 6 6" /></button>
-                  <button title={t('Next')} aria-label={t('Next')} onClick={() => step(1)}><Icon d="M6 9l6 6 6-6" /></button>
-                  <button title={t('Close')} aria-label={t('Close')} onClick={() => setFind('')}><Icon d="M18 6L6 18M6 6l12 12" /></button>
-                </div>
-              )}
-            </div>
-          )}
-          <div className={`mtx${tab === 'transcript' ? ' chat' : ''}`} ref={scroller}
-            onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48 }}>
-            {tab === 'summary' ? summaryDoc(m.id, doc?.summary ?? '') : said.length ? said.map((b, i) => (
-              <div key={i} className={`mb ${b.who}`} data-at={b.at || undefined}>
-                <small>{b.who === 'me' ? t('Me') : t('Them')}{b.at && ` · ${b.at.replace(/^00:/, '')}`}</small>
-                <p>{b.text}{b.vol && <span className="vol">{b.text ? ' ' : ''}{b.vol}</span>}</p>
+          <div className="mdrow">
+            {hasSummary && (
+              <div className="seg" role="radiogroup">
+                <button role="radio" aria-checked={showSummary} onClick={() => setTab('summary')}>{hasNotes ? t('Enhanced notes') : t('Summary')}</button>
+                <button role="radio" aria-checked={!showSummary} onClick={() => setTab('notes')}>{t('My notes')}</button>
               </div>
-            )) : <p className="sempty">{live ? t('Listening…') : t('Nothing was transcribed.')}</p>}
+            )}
+            <span className="grow" />
+            {find && (
+              <div className="mfindb">
+                <Icon d={SEARCH} />
+                <b>{find}</b>
+                <span>{count ? t('{i} of {n}', { i: Math.min(hit, count - 1) + 1, n: count }) : t('Not shown here')}</span>
+                <button title={t('Previous')} aria-label={t('Previous')} onClick={() => step(-1)}><Icon d="M6 15l6-6 6 6" /></button>
+                <button title={t('Next')} aria-label={t('Next')} onClick={() => step(1)}><Icon d="M6 9l6 6 6-6" /></button>
+                <button title={t('Close')} aria-label={t('Close')} onClick={() => setFind('')}><Icon d="M18 6L6 18M6 6l12 12" /></button>
+              </div>
+            )}
+            <button className="btn mtxb" aria-pressed={tx} title={tx ? t('Hide the transcript') : t('Show the transcript')} onClick={() => showTx(!tx)}>{t('Transcript')}</button>
+          </div>
+          <div className="mpanes" ref={panes}>
+            <div className="mpaper">
+              <div className="mphead">
+                <h3>{shown(m.title)}</h3>
+                <small>{new Date(m.startedAt).toLocaleDateString(dateLocale(), { weekday: 'long', month: 'long', day: 'numeric' })}{m.label && ` · ${shown(m.label)}`}</small>
+              </div>
+              {doc && (
+                <div className="mnotes" hidden={showSummary}>
+                  <NotesPad id={m.id} text={doc.notes} live={!!live} onSaved={(notes) => setDoc((d) => d && { ...d, notes })} />
+                  {!live && hasNotes && <button className="btn go" disabled={summaryBusy} onClick={summarize}>{summaryBusy ? t('Enhancing…') : t('Enhance notes')}</button>}
+                </div>
+              )}
+              {showSummary && <div className="msum">{summaryDoc(m.id, doc!.summary, mine)}</div>}
+            </div>
+            {tx && (
+              <div className="mtx chat mdrawer" ref={scroller}
+                onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48 }}>
+                {said.length ? said.map((b, i) => (
+                  <div key={i} className={`mb ${b.who}`} data-at={b.at || undefined}>
+                    <small>{b.who === 'me' ? t('Me') : t('Them')}{b.at && ` · ${b.at.replace(/^00:/, '')}`}</small>
+                    <p>{b.text}{b.vol && <span className="vol">{b.text ? ' ' : ''}{b.vol}</span>}</p>
+                  </div>
+                )) : <p className="sempty">{live ? t('Listening…') : t('Nothing was transcribed.')}</p>}
+              </div>
+            )}
           </div>
           {!!doc?.snapshots.length && (
             <div className="msnaps">

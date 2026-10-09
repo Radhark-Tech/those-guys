@@ -51,7 +51,7 @@ vi.mock('./workflows', async () => ({
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
-import { actionItems, askChat, brief, getMeeting, listMeetings, meetingChat, nameFrom, openItems, previous, saveSnapshot, searchMeetings, setLabel, snapshotPath, startMeeting, stopMeeting, summarize, current } from './meetings'
+import { actionItems, askChat, brief, getMeeting, listMeetings, meetingChat, nameFrom, openItems, previous, saveNotes, saveSnapshot, searchMeetings, setLabel, snapshotPath, startMeeting, stopMeeting, summarize, current } from './meetings'
 import { transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
 
@@ -170,11 +170,15 @@ describe('meeting chats', () => {
     await tick()
     expect(fake.messages[0]).toMatch(/summary\.md .* in English/)
     expect(fake.fired).toEqual([]) // the agent wrote nothing
+    expect(fake.messages[0]).not.toMatch(/notes\.md/)
+    saveNotes(m.id, '- pricing: annual only')
+    expect(getMeeting(m.id).notes).toBe('- pricing: annual only')
 
     fake.onSend = () => writeFileSync(join(dir, 'summary.md'), '# Plan') // this time the agent writes it
     const again = summarize(m.id, model)
     expect(again).toBe(sum)
     await tick()
+    expect(fake.messages[1]).toMatch(/notes enhanced: notes\.md .* exactly as written/) // the notes typed meanwhile lead it
     expect(fake.fired).toEqual([['meeting-summary', dir]])
   })
 

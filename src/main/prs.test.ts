@@ -17,7 +17,8 @@ vi.mock('./sync', () => ({ gh, ghRaw: gh }))
 vi.mock('./log', () => ({ log: () => {} }))
 import { runClaude } from './agents/claude'
 import { searchWords } from '../shared/types'
-import { base, buildGuide, checkOf, checkout, cleanup, getPr, getState, guidePrompt, mark, mergePrs, parseGuide, repoBatches, projectFor, setProjects, submitReview, testChat, testPrompt } from './prs'
+import { parseDiff } from '../renderer/src/review/diff'
+import { base, buildGuide, checkOf, checkout, cleanup, getDiff, getPr, getState, guidePrompt, mark, mergePrs, parseGuide, repoBatches, projectFor, setProjects, submitReview, testChat, testPrompt } from './prs'
 
 const found = (repo: string, number: number, updatedAt: string) => ({ number, title: `t${number}`, repository: { nameWithOwner: repo }, author: { login: 'ana' }, updatedAt, url: '', isDraft: false })
 
@@ -255,5 +256,31 @@ describe('repro: review bugs', () => {
     execFileSync('git', ['remote', 'add', 'upstream', 'https://github.com/acme/app'], { cwd: dir })
     setProjects(() => [{ id: 'p', path: dir, name: 'a', color: '', remote: 'github.com/me/app' }]) // origin = the fork; upstream = acme/app is only in .git/config
     expect((await projectFor('acme/app'))?.id).toBe('p')
+  })
+})
+
+describe('a PR over 300 files', () => {
+  it('gets its diff from the file list when GitHub won\'t send it whole', async () => {
+    fake.home = mkdtempSync(join(tmpdir(), 'tg-big-'))
+    const files = [
+      { filename: 'src/a.ts', status: 'modified', sha: 'abcdef1234', patch: '@@ -1,2 +1,2 @@\n-old\n+new\n same' },
+      { filename: 'src/new.ts', status: 'added', sha: '1234567890', patch: '@@ -0,0 +1 @@\n+x' },
+      { filename: 'b.ts', previous_filename: 'a old.ts', status: 'renamed', sha: '99' },
+      { filename: 'logo.png', status: 'modified', sha: '42' },
+    ]
+    gh.mockImplementation(async (...a: string[]) => {
+      if (a[0] === 'pr' && a[1] === 'diff') throw new Error('could not find pull request diff: HTTP 406: Sorry, the diff exceeded the maximum number of files (300).\nPullRequest.diff too_large')
+      if (a[0] === 'api' && a.includes('repos/o/r/pulls/7/files?per_page=100')) return files.map((f) => JSON.stringify(f)).join('\n')
+      throw new Error(`unexpected gh ${a.join(' ')}`)
+    })
+    const diff = await getDiff('o/r', 7)
+    expect(parseDiff(diff).map((f) => [f.path, f.from, f.status, f.additions, f.deletions])).toEqual([
+      ['src/a.ts', undefined, 'modified', 1, 1],
+      ['src/new.ts', undefined, 'added', 1, 0],
+      ['b.ts', 'a old.ts', 'renamed', 0, 0],
+      ['logo.png', undefined, 'modified', 0, 0],
+    ])
+    expect(readFileSync(base('o/r', 7) + '.diff', 'utf8')).toBe(diff) // the guide's agent reads the same
+    gh.mockReset()
   })
 })

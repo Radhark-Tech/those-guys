@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { FILES, QUICK, isPrPid, type Project } from '../shared/types'
-import { ARGS, badArgs, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, QuickSendSchema, ReviewMarkSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
+import { ARGS, badArgs, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, QuickSendSchema, ReviewMarkSchema, ShipFlowSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
 import { load, save } from './store'
 import { serve } from '../sidecar/rpc'
 import * as pty from './pty'
@@ -21,6 +21,7 @@ import * as mcp from './mcp'
 import * as history from './history'
 import * as workflows from './workflows'
 import * as teams from './teams'
+import * as ship from './ship'
 import * as crew from './crew'
 import * as meetings from './meetings'
 import * as prs from './prs'
@@ -153,7 +154,7 @@ const handle = <K extends CallName>(name: K, fn: (e: Page, ...args: Parameters<C
     }
   })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:notes', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
 const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'fs:replace', 'git:commit', 'workflows:build', 'teams:build'])
 
@@ -473,6 +474,11 @@ function registerIpc() {
   handle('teams:delete', (_e, id) => teams.deleteTeam(id))
   handle('teams:build', (_e, text, model, draft) => teams.buildTeam(text, ModelChoiceSchema.parse(model), draft && TeamDraftSchema.parse(draft)))
 
+  // ship: the session toolbar's button, its flow per project folder
+  handle('ship:start', (_e, chatId) => ship.ship(chatId))
+  handle('ship:get', (_e, projectId) => ship.getFlow(projectPath(projectId)))
+  handle('ship:save', (_e, projectId, flow) => ship.saveFlow(projectPath(projectId), flow && ShipFlowSchema.parse(flow)))
+
   // meetings: ~/those-guys/meetings, recorded by the meetingd helper, discussed in ordinary chats
   handle('meetings:list', () => meetings.listMeetings())
   handle('meetings:get', (_e, id) => meetings.getMeeting(id))
@@ -493,6 +499,7 @@ function registerIpc() {
   handle('cal:nudged', () => gcal.nudging())
   handle('cal:dismiss', () => void gcal.dismiss())
   handle('meetings:label', (_e, id, label) => meetings.setLabel(id, label))
+  handle('meetings:notes', (_e, id, text) => meetings.saveNotes(id, text))
   handle('meetings:slack', (_e, id, channel, name) => meetings.toSlack(id, channel, name))
   handle('slack:status', () => slack.slackStatus())
   handle('slack:connect', (_e, token) => slack.connectSlack(token))

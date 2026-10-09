@@ -1,22 +1,23 @@
 {
   "name": "those-guys",
-  "version": "0.26.0",
+  "version": "0.28.0",
   "private": true,
   "description": "A developer super app: terminal-native chats across your Claude and Codex accounts, your own shells, and the code, in one window.",
   "type": "module",
   "scripts": {
-    "dev": "bun scripts/meetingd.mjs && tauri dev",
+    "dev": "bun scripts/sync-version.mjs && bun scripts/meetingd.mjs && tauri dev",
     "dev:web": "vite",
     "build:web": "vite build",
     "build:sidecar": "bun scripts/build-sidecar.mjs",
     "build": "bun run build:web && bun run build:sidecar",
-    "dist": "bun scripts/bundle-tsc.mjs && bun scripts/bundle-claude.mjs && bun run build:sidecar && tauri build --config src-tauri/tauri.release.json",
+    "dist": "bun scripts/sync-version.mjs && bun scripts/bundle-tsc.mjs && bun scripts/bundle-claude.mjs && bun run build:sidecar && tauri build --config src-tauri/tauri.release.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun --bun x vitest run",
     "bench": "bun scripts/bench/report.mjs",
     "meetingd": "bun scripts/meetingd.mjs",
     "tauri": "tauri",
-    "dist:mac": "bun scripts/meetingd.mjs && bun scripts/bundle-tsc.mjs && bun scripts/bundle-claude.mjs && bun run build:sidecar && tauri build --config src-tauri/tauri.release.json --config src-tauri/tauri.release.macos.json"
+    "dist:mac": "bun scripts/sync-version.mjs && bun scripts/meetingd.mjs && bun scripts/bundle-tsc.mjs && bun scripts/bundle-claude.mjs && bun run build:sidecar && tauri build --config src-tauri/tauri.release.json --config src-tauri/tauri.release.macos.json",
+    "sync-version": "bun scripts/sync-version.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.289",

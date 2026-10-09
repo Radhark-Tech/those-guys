@@ -6,8 +6,7 @@ import type { MeetingEvent, ModelChoice, PermissionMode, Workflow, WorkflowDraft
 import { WorkflowDraftSchema, WorkflowSchema } from '../shared/ipc'
 import { getAccount, localAccountId } from './accounts'
 import { resolveModel } from './agents/models'
-import { runClaude, type RunOptions } from './agents/claude'
-import { runCodex } from './agents/codex'
+import { oneTurn } from './agents/turn'
 import { createChat, getChat, runsOf, send, sendMessage, showApp } from './chats'
 import { getPrefs } from './look'
 import { log } from './log'
@@ -386,36 +385,9 @@ export function parseDraft(reply: string): WorkflowDraft {
 }
 
 /**
- * One read-only turn on the picked agent, nothing saved: it may look around the project but can't change it,
- * and every question or permission it asks for is declined.
+ * One read-only turn on the picked agent (oneTurn) drafts it.
  * ponytail: the reply is parsed from a fenced JSON block; use the SDK's outputFormat / Codex's outputSchema if that proves flaky.
  */
 export async function buildWorkflow(text: string, model: ModelChoice, projectPath?: string, draft?: WorkflowDraft): Promise<WorkflowDraft> {
-  const account = getAccount(model.accountId)
-  if (!account) throw new Error(t('That agent account is gone. Pick another.'))
-  const signal = AbortSignal.timeout(5 * 60_000)
-  let reply = ''
-  let failed = ''
-  const o: RunOptions = {
-    account,
-    model: resolveModel(account, model.model).model,
-    effort: model.effort,
-    mode: 'review',
-    cwd: projectPath ?? home(),
-    prompt: builderPrompt(text, projectPath, draft),
-    signal,
-    emit: (e) => {
-      if (e.t === 'text') reply += e.text + '\n'
-      if (e.t === 'error') failed = e.text
-    },
-    onSession: () => {},
-    onRateLimit: () => {},
-    askPermission: async () => 'deny',
-    askQuestions: async () => null,
-    askPlan: async () => ({ feedback: 'No plan needed. Reply with the JSON block only.' }),
-  }
-  mkdirSync(o.cwd, { recursive: true })
-  await (account.provider === 'claude' ? runClaude(o) : runCodex(o))
-  if (!reply.trim()) throw new Error(failed || (signal.aborted ? t('The agent took too long.') : t('The agent sent no reply.')))
-  return parseDraft(reply)
+  return parseDraft(await oneTurn(model, projectPath ?? home(), builderPrompt(text, projectPath, draft)))
 }

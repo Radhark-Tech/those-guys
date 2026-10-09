@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { desktop, notify, Window, type Page } from '../sidecar/host'
 import { QUICK, SOUNDS, isStage, type Sound } from '../shared/types'
-import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, RateLimit, WorkflowRun } from '../shared/types'
+import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
 import { load, save, appendLine, readLines, dataDir, replaceFile } from './store'
 import { log } from './log'
 import { getAccount, listAccounts } from './accounts'
@@ -11,7 +11,7 @@ import { codexUsage, expandCodexSkill, runCodex } from './agents/codex'
 import { codexHome } from './agents/models'
 import { outdated, outdatedNow } from './agents/versions'
 import { homedir } from 'node:os'
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync, type Dirent } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { getPrefs } from './look'
@@ -165,18 +165,30 @@ export function pastes(projectId: string): Paste[] {
     })
     .sort((a, b) => b.ts - a.ts)
 }
-/** Every file in the out folder, subfolders included (agents group files per task), as `sub/name` paths. */
+/** What an agent's project in the out folder brings along (installed packages, caches): thousands of files that aren't artifacts. */
+const NOT_ARTIFACTS = new Set(['node_modules', '__pycache__', 'venv'])
+/** Every file in the out folder, subfolders included (agents group files per task), as `sub/name` paths. Hidden and NOT_ARTIFACTS folders aren't even read. */
 export function outFiles(projectId: string): { name: string; ts: number; size: number }[] {
-  let files: string[] = []
-  try {
-    files = readdirSync(outDir(projectId), { recursive: true }).map((f) => String(f).replaceAll('\\', '/'))
-  } catch {}
-  return files
-    .filter((f) => outPath(projectId, f))
-    .map((f) => ({ f, st: statSync(join(outDir(projectId), f)) }))
-    .filter(({ st }) => st.isFile())
-    .map(({ f, st }) => ({ name: f, ts: st.mtimeMs, size: st.size }))
-    .sort((a, b) => b.ts - a.ts)
+  const root = outDir(projectId)
+  const files: { name: string; ts: number; size: number }[] = []
+  const walk = (rel: string) => {
+    let ents: Dirent[] = []
+    try {
+      ents = readdirSync(join(root, rel), { withFileTypes: true })
+    } catch {}
+    for (const d of ents) {
+      if (d.name.startsWith('.') || d.name.includes('\\') || NOT_ARTIFACTS.has(d.name)) continue // what outPath wouldn't resolve
+      const name = rel ? `${rel}/${d.name}` : d.name
+      if (d.isDirectory()) walk(name)
+      else
+        try {
+          const st = statSync(join(root, name))
+          if (st.isFile()) files.push({ name, ts: st.mtimeMs, size: st.size })
+        } catch {}
+    }
+  }
+  walk('')
+  return files.sort((a, b) => b.ts - a.ts)
 }
 /** A file in a project's out folder, maybe in a subfolder; no `..` or hidden parts, so nothing outside it resolves. */
 export function outPath(projectId: string, name: string): string | null {
@@ -451,6 +463,75 @@ export function leaveTeam(id: string) {
   append(id, { t: 'notice', text: t('Left the team · continuing alone'), team: true, ts: Date.now() })
 }
 
+/** Show something a chat is waiting on; the user's reply (or `aborted` on stop) resolves it and is logged. */
+function askIn<T>(id: string, signal: AbortSignal, show: (reqId: string) => AgentEvent, reply: (reqId: string, v: T) => AgentEvent, aborted: T) {
+  return new Promise<T>((resolve) => {
+    const reqId = randomUUID()
+    const done = (v: T) => {
+      asks.delete(reqId)
+      resolve(v) // first: a failed log write must not leave the agent waiting
+      append(id, { ...reply(reqId, v), ts: Date.now() } as LogEntry)
+    }
+    asks.set(reqId, done)
+    signal.addEventListener('abort', () => asks.has(reqId) && done(aborted))
+    append(id, { ...show(reqId), ts: Date.now() } as LogEntry)
+  })
+}
+
+export interface Task {
+  cwd: string
+  meta: ChatMeta
+  signal: AbortSignal
+  say: (text: string) => void
+  /** One question in the chat's question box; the answer, or null when dismissed or stopped. */
+  ask: (q: Question) => Promise<string | null>
+  /** A command line in the chat, done or failed with its message. */
+  run: <T>(summary: string, f: () => Promise<T>) => Promise<T>
+}
+/**
+ * Work the app does in a chat (Ship): it holds the chat like a turn (busy, esc stops it, no message starts meanwhile),
+ * says what happens, asks in the question box and shows its commands. Resolves when it's over.
+ */
+export async function chatTask(id: string, f: (k: Task) => Promise<void>) {
+  const meta = all()[id]
+  if (!meta) return
+  if (running.has(id)) return send('chat:error', { chatId: id, text: t('Still working on the last message. Press esc to interrupt.') })
+  const ctrl = new AbortController()
+  const run = startRunning(id, ctrl)
+  const say = (text: string) => append(id, { t: 'notice', text, ts: Date.now() })
+  try {
+    if (meta.done) update(id, { done: false })
+    await f({
+      cwd: cwdOf(meta),
+      meta,
+      signal: ctrl.signal,
+      say,
+      ask: (q) => askIn<Record<string, string> | null>(id, ctrl.signal, (reqId) => ({ t: 'question', reqId, questions: [q] }), (reqId, answers) => ({ t: 'question_done', reqId, answers }), null).then((a) => a?.[q.question] ?? null),
+      run: async (summary, g) => {
+        const tid = randomUUID()
+        append(id, { t: 'tool_start', id: tid, name: 'Bash', summary, ts: Date.now() })
+        try {
+          const v = await g()
+          append(id, { t: 'tool_result', id: tid, ok: true, summary: '', ts: Date.now() })
+          return v
+        } catch (err: any) {
+          append(id, { t: 'tool_result', id: tid, ok: false, summary: String(err?.stderr || err?.message || err).trim().split('\n').slice(0, 6).join('\n'), ts: Date.now() })
+          throw err
+        }
+      },
+    })
+  } catch (err: any) {
+    if (!ctrl.signal.aborted) append(id, { t: 'error', text: String(err?.stderr || err?.message || err).trim(), ts: Date.now() })
+  } finally {
+    running.delete(id)
+    try {
+      if (ctrl.signal.aborted) say('Interrupted.')
+    } finally {
+      try { send('chat:busy', { chatId: id, busy: false }) } finally { run.finish() }
+    }
+  }
+}
+
 export function answerPermission(reqId: string, decision: PermissionDecision) {
   pendingPerms.get(reqId)?.(decision)
 }
@@ -562,19 +643,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     append(id, { ...e, ts: Date.now() } as LogEntry)
     if (e.t === 'turn_end' && e.ctx != null) update(id, { ctx: e.ctx })
   }
-  /** Show something the agent is waiting on; the user's reply (or `aborted` on stop) resolves it and is logged. */
-  const ask = <T,>(show: (reqId: string) => AgentEvent, reply: (reqId: string, v: T) => AgentEvent, aborted: T) =>
-    new Promise<T>((resolve) => {
-      const reqId = randomUUID()
-      const done = (v: T) => {
-        asks.delete(reqId)
-        resolve(v) // first: a failed log write must not leave the agent waiting
-        append(id, { ...reply(reqId, v), ts: Date.now() } as LogEntry)
-      }
-      asks.set(reqId, done)
-      ctrl.signal.addEventListener('abort', () => asks.has(reqId) && done(aborted))
-      append(id, { ...show(reqId), ts: Date.now() } as LogEntry)
-    })
+  const ask = <T,>(show: (reqId: string) => AgentEvent, reply: (reqId: string, v: T) => AgentEvent, aborted: T) => askIn(id, ctrl.signal, show, reply, aborted)
   const o: RunOptions = {
     account,
     model: meta.model.model,
@@ -589,7 +658,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       // an agent inside WSL has its own ~: the meetings are on the Windows side
       wslOf(cwd) ? MEETINGS_NOTE.replace('~/those-guys/meetings', pathFor(cwd, join(homedir(), 'those-guys', 'meetings'))) : MEETINGS_NOTE,
       meta.projectId === QUICK ? 'The user asked this from a small floating bar, outside any project: answer briefly and to the point.' : '',
-      meta.meetingId ? `This chat is about the meeting recorded in ${cwd}. Its transcript.md is appended live while the meeting is recorded: re-read it before every answer. summary.md is its summary once written. snapshots/ has pictures of screens shared in it, each named by when it was shown (hh-mm-ss, the transcript's clock).` : '',
+      meta.meetingId ? `This chat is about the meeting recorded in ${cwd}. Its transcript.md is appended live while the meeting is recorded: re-read it before every answer. notes.md has the notes the user typed in it, if any. summary.md is its summary once written. snapshots/ has pictures of screens shared in it, each named by when it was shown (hh-mm-ss, the transcript's clock).` : '',
       meta.team ? teamNote(meta) : '',
       meta.lead ? workerNote(meta) : '',
       meta.pr ? `This chat tests GitHub PR #${meta.pr.number} of ${meta.pr.repo}, checked out in ${pathFor(cwd, cwd)}. Build, run and use it from there to check the PR does what it says, then report what passed, what failed with steps to reproduce, and what you couldn't check. Don't change the PR's code, commit or push; scratch files go in the Artifacts folder.` : '',
@@ -721,7 +790,7 @@ export function commands(id: string) {
 /** Lets any chat find the user's meetings when they mention one ("the meeting earlier about this project"). */
 const MEETINGS_NOTE =
   "The user's recorded meetings are in ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/, each with meeting.json (title, label: the company it's for or Personal, language, start and end time), " +
-  'transcript.md (**Me** is the user, **Them** the other participants), snapshots/ (pictures of screens shared, named by time) and summary.md when summarized. When the user refers to a meeting (by topic, date or company), find it there (newest first) and read it.'
+  'transcript.md (**Me** is the user, **Them** the other participants), notes.md (the user\'s own notes, if they took any), snapshots/ (pictures of screens shared, named by time) and summary.md when summarized. When the user refers to a meeting (by topic, date or company), find it there (newest first) and read it.'
 
 /** What an orchestrator chat needs from crew.ts (set by index.ts; crew.ts imports this file). */
 type McpStdio = { command: string; args: string[]; env?: Record<string, string> }
