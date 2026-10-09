@@ -11,7 +11,7 @@ import { codexUsage, expandCodexSkill, runCodex } from './agents/codex'
 import { codexHome } from './agents/models'
 import { outdated, outdatedNow } from './agents/versions'
 import { homedir } from 'node:os'
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync, type Dirent } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { getPrefs } from './look'
@@ -165,18 +165,30 @@ export function pastes(projectId: string): Paste[] {
     })
     .sort((a, b) => b.ts - a.ts)
 }
-/** Every file in the out folder, subfolders included (agents group files per task), as `sub/name` paths. */
+/** What an agent's project in the out folder brings along (installed packages, caches): thousands of files that aren't artifacts. */
+const NOT_ARTIFACTS = new Set(['node_modules', '__pycache__', 'venv'])
+/** Every file in the out folder, subfolders included (agents group files per task), as `sub/name` paths. Hidden and NOT_ARTIFACTS folders aren't even read. */
 export function outFiles(projectId: string): { name: string; ts: number; size: number }[] {
-  let files: string[] = []
-  try {
-    files = readdirSync(outDir(projectId), { recursive: true }).map((f) => String(f).replaceAll('\\', '/'))
-  } catch {}
-  return files
-    .filter((f) => outPath(projectId, f))
-    .map((f) => ({ f, st: statSync(join(outDir(projectId), f)) }))
-    .filter(({ st }) => st.isFile())
-    .map(({ f, st }) => ({ name: f, ts: st.mtimeMs, size: st.size }))
-    .sort((a, b) => b.ts - a.ts)
+  const root = outDir(projectId)
+  const files: { name: string; ts: number; size: number }[] = []
+  const walk = (rel: string) => {
+    let ents: Dirent[] = []
+    try {
+      ents = readdirSync(join(root, rel), { withFileTypes: true })
+    } catch {}
+    for (const d of ents) {
+      if (d.name.startsWith('.') || d.name.includes('\\') || NOT_ARTIFACTS.has(d.name)) continue // what outPath wouldn't resolve
+      const name = rel ? `${rel}/${d.name}` : d.name
+      if (d.isDirectory()) walk(name)
+      else
+        try {
+          const st = statSync(join(root, name))
+          if (st.isFile()) files.push({ name, ts: st.mtimeMs, size: st.size })
+        } catch {}
+    }
+  }
+  walk('')
+  return files.sort((a, b) => b.ts - a.ts)
 }
 /** A file in a project's out folder, maybe in a subfolder; no `..` or hidden parts, so nothing outside it resolves. */
 export function outPath(projectId: string, name: string): string | null {

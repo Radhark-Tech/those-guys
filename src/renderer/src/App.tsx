@@ -182,7 +182,7 @@ function Body({ side: { pid, view, pr } }: { side: Side }) {
 }
 
 // the left side's share of a split's width, kept between 35% and 65% so neither side gets too narrow for its layout
-const SPLIT = 'tg.split'
+const SPLIT = 'tg.splitAt' // not tg.split: that's the sides themselves (actions.ts)
 function resizeSides(e: PointerEvent<HTMLDivElement>) {
   const el = e.currentTarget, app = el.parentElement!, r = app.getBoundingClientRect()
   el.setPointerCapture(e.pointerId) // a terminal or frame under the pointer would keep the moves to itself

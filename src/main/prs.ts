@@ -201,9 +201,29 @@ export async function getPr(repo: string, n: number): Promise<PrDetail> {
 export async function getDiff(repo: string, n: number): Promise<string> {
   const f = base(repo, n) + '.diff'
   const diff = await ghRaw('pr', 'diff', String(n), '--repo', repo) // untrimmed: a last line may be only spaces
+    .catch((err) => (/too_large|HTTP 406/.test(String(err?.message)) ? filesDiff(repo, n) : Promise.reject(err)))
   mkdirSync(dirname(f), { recursive: true })
   writeFileSync(f, diff)
   return diff
+}
+
+/**
+ * The diff of a PR too big for GitHub to send as one (over 300 files), rebuilt from its file list (up to 3000): each file's
+ * patch under git's headers. ponytail: a file GitHub sends no patch for (binary, or too big itself) shows without lines.
+ */
+async function filesDiff(repo: string, n: number): Promise<string> {
+  const out = await gh('api', '--paginate', `repos/${repo}/pulls/${n}/files?per_page=100`, '--jq', '.[] | {filename, previous_filename, status, sha, patch}')
+  return out.split('\n').filter(Boolean).map((l) => {
+    const x = JSON.parse(l)
+    const from = x.previous_filename ?? x.filename
+    return [
+      `diff --git a/${from} b/${x.filename}`,
+      ...(x.status === 'added' ? ['new file mode 100644'] : x.status === 'removed' ? ['deleted file mode 100644'] : []),
+      ...(x.status === 'renamed' ? [`rename from ${from}`, `rename to ${x.filename}`] : []),
+      `index 0000000..${String(x.sha ?? '').slice(0, 7)}`,
+      ...(x.patch ? [`--- ${x.status === 'added' ? '/dev/null' : `a/${from}`}`, `+++ ${x.status === 'removed' ? '/dev/null' : `b/${x.filename}`}`, x.patch] : []),
+    ].join('\n')
+  }).join('\n') + '\n'
 }
 
 /**
