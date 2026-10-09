@@ -35,9 +35,10 @@ export async function gitWebUrl(cwd: string): Promise<string | undefined> {
   return `https://${[(host ?? alias).replace(/^(alt)?ssh\./, ''), ...path].join('/')}`
 }
 
+/** The project folder's changes (not the rest of a repo it's a subfolder of), paths relative to it. */
 export async function gitStatus(cwd: string): Promise<GitStatus | null> {
   try {
-    const { stdout } = await run('git', ['status', '--porcelain=v2', '--branch', '--untracked-files=all'], { cwd })
+    const { stdout } = await run('git', ['status', '--porcelain=v2', '--branch', '--untracked-files=all', '--', '.'], { cwd })
     const st: GitStatus = { branch: '', ahead: 0, behind: 0, dirty: 0, files: [] }
     for (const line of stdout.split('\n')) {
       if (line.startsWith('# branch.head ')) st.branch = line.slice(14)
@@ -90,7 +91,7 @@ export const gitPull = (cwd: string) => tryGit(cwd, ['pull', '--ff-only'])
 /* ---------- Source Control panel ---------- */
 
 export interface Change {
-  path: string // relative to the repo
+  path: string // relative to the project folder
   code: string // M A D R C(onflict) U(ntracked), VS Code's letters
 }
 export interface Changes {
@@ -102,11 +103,14 @@ export interface Changes {
   unstaged: Change[]
 }
 
-/** Staged and unstaged changes, the way VS Code's Source Control lists them. Null when not a repo. */
+/** Where cwd sits in its repo ('backend/' for a project that's a repo's subfolder, '' at its top): -z status paths start at the top. */
+const prefix = async (cwd: string) => (await run('git', ['rev-parse', '--show-prefix'], { cwd })).stdout.trim()
+
+/** Staged and unstaged changes in the project folder, the way VS Code's Source Control lists them. Null when not a repo. */
 export async function gitChanges(cwd: string): Promise<Changes | null> {
-  let stdout: string
+  let stdout: string, pre: string
   try {
-    ;({ stdout } = await run('git', ['status', '--porcelain=v2', '--branch', '--untracked-files=all', '-z'], { cwd, maxBuffer: 64 * 1024 * 1024 }))
+    ;[{ stdout }, pre] = await Promise.all([run('git', ['status', '--porcelain=v2', '--branch', '--untracked-files=all', '-z', '--', '.'], { cwd, maxBuffer: 64 * 1024 * 1024 }), prefix(cwd)])
   } catch {
     return null
   }
@@ -124,12 +128,12 @@ export async function gitChanges(cwd: string): Promise<Changes | null> {
     } else if (r.startsWith('1 ') || r.startsWith('2 ')) {
       const parts = r.split(' ')
       const [x, y] = parts[1]
-      const path = parts.slice(r.startsWith('2 ') ? 9 : 8).join(' ')
+      const path = parts.slice(r.startsWith('2 ') ? 9 : 8).join(' ').slice(pre.length)
       if (r.startsWith('2 ')) i++ // -z puts a rename's old path in its own record
       if (x !== '.') c.staged.push({ path, code: letter(x) })
       if (y !== '.') c.unstaged.push({ path, code: letter(y) })
-    } else if (r.startsWith('u ')) c.unstaged.push({ path: r.split(' ').slice(10).join(' '), code: 'C' })
-    else if (r.startsWith('? ')) c.unstaged.push({ path: r.slice(2), code: 'U' })
+    } else if (r.startsWith('u ')) c.unstaged.push({ path: r.split(' ').slice(10).join(' ').slice(pre.length), code: 'C' })
+    else if (r.startsWith('? ')) c.unstaged.push({ path: r.slice(2 + pre.length), code: 'U' })
   }
   return c
 }
@@ -152,7 +156,7 @@ export const gitDiscard = (cwd: string, ps: string[]) => tryGit(cwd, ['restore',
 export async function gitCommit(cwd: string, message: string, all: boolean) {
   if (!message.trim()) return t('Write a commit message first.')
   if (all) {
-    const err = await tryGit(cwd, ['add', '-A'])
+    const err = await tryGit(cwd, ['add', '-A', '--', '.']) // what the panel lists
     if (err) return err
   }
   return tryGit(cwd, ['commit', '-q', '-m', message])
@@ -180,10 +184,10 @@ export async function gitLog(cwd: string, skip: number): Promise<Commit[]> {
 
 export const isSha = (s: string) => /^[0-9a-f]{7,40}$/.test(s)
 
-/** Files a commit touched, against its first parent. */
+/** Files a commit touched in the project folder, against its first parent. */
 export async function gitCommitFiles(cwd: string, sha: string): Promise<Change[]> {
   if (!isSha(sha)) throw new Error('Not a commit')
-  const { stdout } = await run('git', ['show', '--diff-merges=first-parent', '--name-status', '-z', '--format=', sha], { cwd, maxBuffer: 64 * 1024 * 1024 })
+  const { stdout } = await run('git', ['show', '--diff-merges=first-parent', '--relative', '--name-status', '-z', '--format=', sha], { cwd, maxBuffer: 64 * 1024 * 1024 })
   const f = stdout.replace(/^\0+/, '').split('\0')
   const out: Change[] = []
   for (let i = 0; i < f.length - 1; ) {

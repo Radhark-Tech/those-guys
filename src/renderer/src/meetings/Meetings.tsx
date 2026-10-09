@@ -1,15 +1,15 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp, set, acct, acctLogo, modelLabel, defaultModel, effortLabel, shown, toast } from '../state/store'
 import { openMeeting, refreshMeetings, startMeeting, meetingChat, discussMeeting, loadChat } from '../state/actions'
 import { popAt, closePop, confirmDlg, NewButton } from '../ui'
 import { useShallow } from 'zustand/react/shallow'
-import { call, errText, isWin } from '../api'
+import { call, errText, isWin, OS } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane, md } from '../panes/ChatPane'
 import { bubbles, lineAt } from './bubbles'
 import { tint, ComingUp, CalendarSettings, EventLine, EventNotes } from './Calendar'
 import { Home, AskIcon, allMeetings, type Scope } from './Ask'
-import { MEETING_LANGS, fold, type Meeting, type MeetingHit, type MeetingLang, type MicList, type ModelChoice, type SlackChannel } from '../../../shared/types'
+import { MEETING_LANGS, SNAPSHOT_LINE, fold, type Meeting, type MeetingHit, type MeetingLang, type MicList, type ModelChoice, type SlackChannel } from '../../../shared/types'
 import { t, dateLocale, getLang } from '../../../shared/i18n'
 
 const LANG_KEY = 'tg.meetLang'
@@ -438,13 +438,22 @@ function Start({ title: initial }: { title?: string }) {
   )
 }
 
+/** summary.md, with the snapshots it placed shown next to what was said about them; a click opens one full size. */
+const summaryDoc = (id: string, text: string) =>
+  text.split('\n').map((l, i) => {
+    const s = SNAPSHOT_LINE.exec(l)
+    return s
+      ? <img key={i} className="mshot" src={`tg-asset://meet/${id}/${s[2]}`} alt={s[1]} title={`${s[1]}\n${t('Open in {app}', { app: OS.viewer })}`} onClick={() => call('meetings:openSnapshot', id, s[2])} />
+      : <Fragment key={i}>{md(l)}</Fragment>
+  })
+
 function Detail({ m }: { m: Meeting }) {
   const live = useApp((s) => (s.meetLive?.id === m.id ? s.meetLive : null))
   const sel = useApp((s) => s.meetSel)
   const chat = useApp((s) => (sel.chatId ? s.chats[sel.chatId] : undefined))
   const summaryBusy = useApp((s) => !!(m.chatIds.summary && s.chats[m.chatIds.summary]?.busy))
   const project = useApp((s) => s.projects.find((p) => p.id === s.active))
-  const [doc, setDoc] = useState<{ transcript: string; summary: string } | null>(null)
+  const [doc, setDoc] = useState<{ transcript: string; summary: string; snapshots: string[] } | null>(null)
   const [tab, setTab] = useState<'transcript' | 'summary'>(() => (sel.at || !m.chatIds.summary ? 'transcript' : 'summary'))
   const [model, setModel] = useState<ModelChoice | null>(() => {
     const k = stored<ModelChoice>(MODEL_KEY)
@@ -455,6 +464,9 @@ function Detail({ m }: { m: Meeting }) {
   useEffect(() => {
     call('meetings:get', m.id).then(setDoc).catch((err) => toast(errText(err)))
   }, [m.id, live?.status, summaryBusy, m.chatIds.summary])
+  useEffect(() => window.tg.on((ch, p) => {
+    if (ch === 'meeting:snapshot' && p.id === m.id) setDoc((d) => d && !d.snapshots.includes(p.file) ? { ...d, snapshots: [...d.snapshots, p.file].sort() } : d)
+  }), [m.id])
   const [streamed, setStreamed] = useState<string[]>([]) // kept past the stop until the reread file has them
   useEffect(() => {
     if (live) setStreamed(live.lines)
@@ -596,13 +608,26 @@ function Detail({ m }: { m: Meeting }) {
           )}
           <div className={`mtx${tab === 'transcript' ? ' chat' : ''}`} ref={scroller}
             onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48 }}>
-            {tab === 'summary' ? md(doc?.summary ?? '') : said.length ? said.map((b, i) => (
+            {tab === 'summary' ? summaryDoc(m.id, doc?.summary ?? '') : said.length ? said.map((b, i) => (
               <div key={i} className={`mb ${b.who}`} data-at={b.at || undefined}>
                 <small>{b.who === 'me' ? t('Me') : t('Them')}{b.at && ` · ${b.at.replace(/^00:/, '')}`}</small>
                 <p>{b.text}{b.vol && <span className="vol">{b.text ? ' ' : ''}{b.vol}</span>}</p>
               </div>
             )) : <p className="sempty">{live ? t('Listening…') : t('Nothing was transcribed.')}</p>}
           </div>
+          {!!doc?.snapshots.length && (
+            <div className="msnaps">
+              {doc.snapshots.map((f) => {
+                const at = f.slice(0, 8).replace(/-/g, ':')
+                return (
+                  <figure key={f}>
+                    <img src={`tg-asset://meet/${m.id}/${f}`} alt={t('Shared screen at {at}', { at })} title={t('Open in {app}', { app: OS.viewer })} onClick={() => call('meetings:openSnapshot', m.id, f)} />
+                    <button title={t('What was said then')} onClick={() => openMeeting(m.id, sel.chatId ?? undefined, { at })}>{at.replace(/^00:/, '')}</button>
+                  </figure>
+                )
+              })}
+            </div>
+          )}
         </div>
         {side && (
           <section className="pane focus wrun">

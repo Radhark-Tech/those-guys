@@ -9,6 +9,10 @@
 //   meetingd keys                     {"t":"snap","app":bundleId,"win":id} when both ⌘ keys go down together (win: the
 //                                     front app's front window, when it has one), {"t":"quick"} on a
 //                                     double tap of left ⌘ alone (needs Input Monitoring)
+//   meetingd screens <dir> <started-ms> [--debug]
+//                                     until stdin EOF: every 3s, the call windows (Gather, Meet, Teams, Zoom); one showing
+//                                     a screen someone else shares that settled on something new goes into <dir> as
+//                                     <hh-mm-ss>.jpg, {"t":"shot","file"} (needs Screen Recording); --debug: {"t":"debug",…} per look
 //
 // Events: {"t":"status","s":"installing"|"recording"|"stopped"}, {"t":"seg","who":"me"|"them","text","final","at"},
 //         {"t":"level","me","them"} (peaks, 4×/s), {"t":"warn","text"}, {"t":"error","text"} (then exit 1), {"t":"mic","on"},
@@ -17,7 +21,9 @@ import AppKit
 import AVFoundation
 import CoreAudio
 import Foundation
+import ScreenCaptureKit
 import Speech
+import Vision
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let outLock = NSLock()
@@ -452,6 +458,163 @@ func keys() -> Never {
   exit(0)
 }
 
+/* ---------- screens: a picture of each new screen someone else shares in a call ---------- */
+
+/// Gather, Zoom and Teams by app; Meet, Teams and Gather in a browser by the window's title (its front tab's).
+func isCall(_ w: SCWindow) -> Bool {
+  // untitled: Gather's and Zoom's helper windows (its menus, toolbars)
+  guard w.windowLayer == 0, w.frame.width > 400, let title = w.title, !title.isEmpty, let app = w.owningApplication?.bundleIdentifier else { return false }
+  switch app {
+  case "com.gather.GatherV2", "com.microsoft.teams2": return true
+  case "us.zoom.xos": return !["Zoom", "Zoom Workplace"].contains(title) // not its home window
+  default: return title.hasPrefix("Meet - ") || title.hasPrefix("Meet – ") || title.contains("Microsoft Teams") || title.contains("Gather")
+  }
+}
+// Someone shares: a block of text at least 4 tenths of the window wide and 3 tall (a page, a board, a slide's bullets).
+// Measured on a 10×10 grid: a Gather share of Jira 7×7, a slide 4×5; its chat panel 2×4, live captions 7×2, name tags less.
+// Gather labels a share with an icon only; Meet's and Zoom's labels also catch a share with little text.
+let SHARING = ["(presentation)", "(apresentacao)", "is presenting", "esta apresentando", "you are viewing", "voce esta visualizando"]
+let MINE = ["you are presenting", "you're presenting", "voce esta apresentando"] // Meet and Zoom on your own share; Gather doesn't say
+// Picture distances (Vision feature prints): the same Jira board 3s apart ~0.08, camera tiles moving ~0.13, a bullet
+// added ~0.17, a scroll ~0.36, the next slide ~0.49. OCR words are too noisy on small text to compare frames with.
+let SAME: Float = 0.2, CHANGED: Float = 0.3
+let GAP = 15.0, MAX_SHOTS = 120 // ponytail: an hour of live demo hits the cap; dedupe when summarizing if that matters
+
+func fold(_ s: String) -> String { s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).replacingOccurrences(of: "’", with: "'") }
+func distance(_ a: VNFeaturePrintObservation?, _ b: VNFeaturePrintObservation?) -> Float {
+  var d = Float.infinity
+  if let a, let b { try? a.computeDistance(&d, to: b) }
+  return d
+}
+/// The biggest block of text, in tenths of the window from its top left: the bounds of the largest connected area of grid
+/// cells at least 8% covered by text.
+func textBlock(_ obs: [VNRecognizedTextObservation]) -> CGRect {
+  let N = 10
+  var cov = [Double](repeating: 0, count: N * N) // row-major, row 0 at the top
+  for o in obs {
+    let b = o.boundingBox // normalized, origin at the bottom left
+    for i in 0..<(N * N) {
+      let cell = CGRect(x: Double(i % N) / Double(N), y: 1 - Double(i / N + 1) / Double(N), width: 1 / Double(N), height: 1 / Double(N)).intersection(b)
+      if !cell.isNull { cov[i] += cell.width * cell.height * Double(N * N) }
+    }
+  }
+  var seen = Set<Int>(), best = CGRect.zero
+  for start in 0..<(N * N) where cov[start] >= 0.08 && !seen.contains(start) {
+    var todo = [start], cols = Set<Int>(), rows = Set<Int>()
+    seen.insert(start)
+    while let i = todo.popLast() {
+      cols.insert(i % N); rows.insert(i / N)
+      for dr in -1...1 { for dc in -1...1 {
+        let r = i / N + dr, c = i % N + dc
+        if r >= 0, r < N, c >= 0, c < N, cov[r * N + c] >= 0.08, seen.insert(r * N + c).inserted { todo.append(r * N + c) }
+      } }
+    }
+    let b = CGRect(x: cols.min()!, y: rows.min()!, width: cols.max()! - cols.min()! + 1, height: rows.max()! - rows.min()! + 1)
+    if b.width * b.height > best.width * best.height { best = b }
+  }
+  return best
+}
+
+/// Spans of 0..<n whose lines aren't `gap`.
+func runs(_ n: Int, _ gap: (Int) -> Bool) -> [Range<Int>] {
+  var out: [Range<Int>] = [], start: Int?
+  for i in 0...n {
+    if i < n && !gap(i) { start = start ?? i } else if let s = start { out.append(s..<i); start = nil }
+  }
+  return out
+}
+/// Just the shared screen, without the camera tiles and side panels around it. The call app lays them out on its stage,
+/// with solid lines of the stage's color between: the window is cut along those, columns first, keeping the piece with
+/// the most text. Rows only split at the stage's own color, so a dark page's own lines don't cut it. Nil: no cut found.
+func shareRect(_ img: CGImage, _ obs: [VNRecognizedTextObservation], _ block: CGRect) -> CGRect? {
+  let w = img.width / 2, h = img.height / 2
+  var px = [UInt8](repeating: 0, count: w * h) // gray, row 0 at the top
+  guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { return nil }
+  ctx.interpolationQuality = .none // a blend would smear the 4-pixel gutters
+  ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+  let boxes = obs.map { o in CGRect(x: o.boundingBox.minX * Double(w), y: (1 - o.boundingBox.maxY) * Double(h), width: o.boundingBox.width * Double(w), height: o.boundingBox.height * Double(h)) }
+  let text = { (r: CGRect) in boxes.reduce(0.0) { let i = $1.intersection(r); return $0 + (i.isNull ? 0 : i.width * i.height) } }
+  // columns are judged over the text block's height only: above and below it run the app's own bars
+  let ys = Int(block.minY / 10 * Double(h))..<min(h, Int(block.maxY / 10 * Double(h)))
+  guard !ys.isEmpty else { return nil }
+  // one solid dark gray along the whole line (`stage`: that gray)
+  func solid(_ vals: [UInt8], _ stage: UInt8?) -> Bool {
+    let lo = vals.min() ?? 0, hi = vals.max() ?? 255
+    return hi - lo <= 3 && (stage.map { abs(Int(hi) - Int($0)) <= 3 } ?? (hi < 70))
+  }
+  guard let col = runs(w, { x in solid(ys.map { px[$0 * w + x] }, nil) })
+    .max(by: { text(CGRect(x: $0.lowerBound, y: 0, width: $0.count, height: h)) < text(CGRect(x: $1.lowerBound, y: 0, width: $1.count, height: h)) })
+  else { return nil }
+  let stage: UInt8? = col.lowerBound > 0 ? px[ys.lowerBound * w + col.lowerBound - 1] : col.upperBound < w ? px[ys.lowerBound * w + col.upperBound] : nil
+  guard let row = runs(h, { y in solid(col.map { px[y * w + $0] }, stage) })
+    .max(by: { text(CGRect(x: col.lowerBound, y: $0.lowerBound, width: col.count, height: $0.count)) < text(CGRect(x: col.lowerBound, y: $1.lowerBound, width: col.count, height: $1.count)) })
+  else { return nil }
+  // a sliver isn't the share: keep the whole window then
+  guard col.count * 10 >= w * 3, row.count * 10 >= h * 2, col.count < w || row.count < h else { return nil }
+  return CGRect(x: col.lowerBound * 2, y: row.lowerBound * 2, width: col.count * 2, height: row.count * 2)
+}
+
+func screens(_ dir: String, _ startedAt: Double, _ debug: Bool) async -> Never {
+  Thread { while readLine() != nil {}; exit(0) }.start() // the recording ended, or the app went away
+  _ = CGMainDisplayID() // connects to the window server, which ScreenCaptureKit needs and a command-line tool lacks
+  var last: [CGWindowID: VNFeaturePrintObservation] = [:] // each call window's previous frame
+  var kept: [CGWindowID: VNFeaturePrintObservation] = [:] // and the last one kept
+  var keptAt = -GAP, shots = 0
+  while true {
+    let wins: [SCWindow]
+    do { wins = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false).windows.filter(isCall) }
+    catch { fail("Couldn't see the call's window: \(error.localizedDescription)") }
+    for w in wins where shots < MAX_SHOTS {
+      let filter = SCContentFilter(desktopIndependentWindow: w)
+      let cfg = SCStreamConfiguration()
+      cfg.width = Int(w.frame.width * CGFloat(filter.pointPixelScale))
+      cfg.height = Int(w.frame.height * CGFloat(filter.pointPixelScale))
+      cfg.showsCursor = false
+      guard let img = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) else { continue } // closed, minimized
+      let text = VNRecognizeTextRequest()
+      text.recognitionLevel = .fast
+      text.recognitionLanguages = ["pt-BR", "en-US"]
+      text.usesLanguageCorrection = false
+      let printReq = VNGenerateImageFeaturePrintRequest()
+      try? VNImageRequestHandler(cgImage: img).perform([text, printReq])
+      let obs = text.results ?? []
+      let all = fold(obs.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n"))
+      let mine = MINE.contains { all.contains($0) }
+      let label = SHARING.first { all.contains($0) }
+      let block = textBlock(obs)
+      let shared = !mine && (label != nil || (block.width >= 4 && block.height >= 3))
+      let f = printReq.results?.first
+      let prev = last[w.windowID], had = kept[w.windowID]
+      last[w.windowID] = f
+      // settled: no scrolling, animation or video since the last look; new: not what was kept from this window
+      let settled = prev != nil && distance(f, prev) < SAME
+      let new = had == nil || distance(f, had) > CHANGED
+      let now = ProcessInfo.processInfo.systemUptime
+      let keep = shared && settled && new && now - keptAt >= GAP
+      if debug {
+        emit(["t": "debug", "app": w.owningApplication?.bundleIdentifier ?? "", "title": w.title ?? "", "label": label ?? (mine ? "mine" : ""),
+              "block": [block.width, block.height], "shared": shared, "print": prev == nil ? -1 : Double(distance(f, prev)),
+              "vsKept": had == nil ? -1 : Double(distance(f, had)), "keep": keep, "lines": obs.count])
+      }
+      guard keep else { continue }
+      let crop = shareRect(img, obs, block)
+      if debug { emit(["t": "debug", "crop": crop.map { [$0.minX, $0.minY, $0.width, $0.height] } ?? [], "of": [img.width, img.height]]) }
+      guard let jpg = NSBitmapImageRep(cgImage: crop.flatMap { img.cropping(to: $0) } ?? img).representation(using: .jpeg, properties: [.compressionFactor: 0.55]) else { continue }
+      let s = max(0, Int((Date().timeIntervalSince1970 * 1000 - startedAt) / 1000))
+      let file = String(format: "%02d-%02d-%02d.jpg", s / 3600, s / 60 % 60, s % 60) // the transcript's clock
+      do {
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try jpg.write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
+      } catch { emit(["t": "warn", "text": "Couldn't save a snapshot: \(error.localizedDescription)"]); continue }
+      kept[w.windowID] = f
+      keptAt = now
+      shots += 1
+      emit(["t": "shot", "file": file])
+    }
+    try? await Task.sleep(for: .seconds(3))
+  }
+}
+
 let args = CommandLine.arguments
 if args.count > 1, args[1] == "keys" { keys() } // a run loop on the main thread, not a Task
 Task {
@@ -460,7 +623,8 @@ Task {
   case ("mics", _): listMics()
   case ("file", 4): await transcribeFile(args[2], args[3])
   case ("watch", _): watch()
-  default: fail("usage: meetingd record <pt-BR|en-US> [mic-uid] | mics | watch | keys | file <locale> <path>")
+  case ("screens", 4), ("screens", 5): await screens(args[2], Double(args[3]) ?? 0, args.count > 4 && args[4] == "--debug")
+  default: fail("usage: meetingd record <pt-BR|en-US> [mic-uid] | mics | watch | keys | file <locale> <path> | screens <dir> <started-ms> [--debug]")
   }
 }
 dispatchMain()

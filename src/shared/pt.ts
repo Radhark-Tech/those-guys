@@ -1373,4 +1373,10 @@ export const PT: Record<string, string> = {
   'Open the meeting there': 'Abrir a reunião nesse ponto',
   'Still open · {n}': 'Em aberto · {n}',
   'From last time · {n}': 'Da última vez · {n}',
+  'Shared screen at {at}': 'Tela compartilhada às {at}',
+  'What was said then': 'O que foi dito nesse momento',
+  'Snapshot saved to the meeting': 'Captura salva na reunião',
+  'Snapshot shared screens in meetings': 'Capturar telas compartilhadas nas reuniões',
+  'While recording, a picture of each new screen someone shares in Gather, Meet, Teams or Zoom goes into the meeting and its summary. Both ⌘ adds one by hand.': 'Durante a gravação, uma imagem de cada nova tela que alguém compartilha no Gather, Meet, Teams ou Zoom vai para a reunião e para o resumo. Os dois ⌘ capturam uma na hora.',
+  'Snapshots of shared screens need Screen Recording: allow Those guys in System Settings › Privacy & Security › Screen Recording, or turn them off in Settings.': 'As capturas de telas compartilhadas precisam de Gravação de Tela: permita o Those guys em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela, ou desative-as nos Ajustes.',
 }

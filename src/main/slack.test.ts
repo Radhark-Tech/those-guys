@@ -43,7 +43,7 @@ describe('slack', () => {
       'chat.postMessage': [{ ok: false, error: 'invalid_blocks' }, { ok: true, channel: 'C1', ts: '1.2', message: { blocks: [{ type: 'image' }] } }, { ok: true }],
       'chat.getPermalink': { ok: true, permalink: 'https://slack/p1' },
     })
-    const r = await postCard('C1', Buffer.from('png'), 'Kickoff', 'Thu · 30 min · Acme', '## Decisions\n- **Ship** Friday', '@Gabriel shared', 1)
+    const r = await postCard('C1', Buffer.from('png'), 'Kickoff', 'Thu · 30 min · Acme', '## Decisions\n- **Ship** Friday', '@Gabriel shared', [], 1)
     expect(r).toEqual({ channel: 'C1', ts: '1.2', link: 'https://slack/p1', image: true })
     expect(calls.map((c) => c.method)).toEqual(['files.getUploadURLExternal', 'UPLOAD', 'files.completeUploadExternal', 'chat.postMessage', 'chat.postMessage', 'chat.postMessage', 'chat.getPermalink'])
     expect(calls[0].auth).toBe('Bearer xoxb-1')
@@ -60,12 +60,31 @@ describe('slack', () => {
       'files.getUploadURLExternal': { ok: true, upload_url: 'https://upload.test/x', file_id: 'F1' },
       'chat.postMessage': [bad, bad, bad, bad, bad, { ok: true, channel: 'C1', ts: '9', message: { blocks: [] } }, bad, { ok: true }],
     })
-    const r = await postCard('C1', Buffer.from('png'), 'Kickoff', 'Thu', '## Decisions\n- **Ship**', '@G shared', 1)
+    const r = await postCard('C1', Buffer.from('png'), 'Kickoff', 'Thu', '## Decisions\n- **Ship**', '@G shared', [], 1)
     expect(r.image).toBe(false)
     expect(calls.at(-2)?.body).toEqual({ channel: 'C1', thread_ts: '9', text: '*Decisions*\n• *Ship*' })
     fakeSlack({ 'files.getUploadURLExternal': { ok: true, upload_url: 'https://upload.test/x', file_id: 'F1' }, 'chat.postMessage': { ok: false, error: 'not_in_channel' } })
-    await expect(postCard('G1', Buffer.from('png'), 'K', 'Thu', 'x', '@G shared', 1)).rejects.toThrow(/invite @Those guys/)
+    await expect(postCard('G1', Buffer.from('png'), 'K', 'Thu', 'x', '@G shared', [], 1)).rejects.toThrow(/invite @Those guys/)
     expect(mrkdwn('# A\n  * b')).toBe('*A*\n  • b')
+  })
+
+  it('puts the snapshots the summary placed in the thread where it put them, and leaves them out of plain text', async () => {
+    saved.v = { token: Buffer.from('enc:xoxb-1').toString('base64'), team: 'T' }
+    fakeSlack({
+      'files.getUploadURLExternal': [{ ok: true, upload_url: 'https://upload.test/c', file_id: 'FC' }, { ok: true, upload_url: 'https://upload.test/s', file_id: 'FS' }],
+      'chat.postMessage': [{ ok: true, channel: 'C1', ts: '1.2', message: { blocks: [{ type: 'image' }] } }, { ok: false, error: 'invalid_blocks' }, { ok: true }],
+    })
+    const summary = '## Board\n- Ana moved PLLL-9161\n![The sprint board](snapshots/00-03-20.jpg)\n\n## Next\n- Ship\n![gone](snapshots/00-09-00.jpg)'
+    await postCard('C1', Buffer.from('png'), 'Daily', 'Thu', summary, '@G shared', [{ file: '00-03-20.jpg', data: Buffer.from('jpg') }], 1)
+    expect(calls.filter((c) => c.method === 'files.getUploadURLExternal').map((c) => c.body.filename)).toEqual(['meeting.png', '00-03-20.jpg'])
+    const thread = calls.filter((c) => c.method === 'chat.postMessage').at(-1)!.body
+    expect(thread.blocks).toEqual([
+      { type: 'markdown', text: '## Board\n- Ana moved PLLL-9161' },
+      { type: 'image', slack_file: { id: 'FS' }, alt_text: 'The sprint board' },
+      { type: 'markdown', text: '## Next\n- Ship' }, // a snapshot that isn't there is just left out
+    ])
+    expect(thread.text).not.toContain('snapshots/')
+    expect(mrkdwn(summary)).toBe('*Board*\n• Ana moved PLLL-9161\n\n*Next*\n• Ship')
   })
 
   it('lists people to DM, without bots, Slackbot or deactivated accounts', async () => {

@@ -1,6 +1,7 @@
 import { BrowserWindow, safeStorage } from 'electron'
 import { load, save } from './store'
 import { t } from '../shared/i18n'
+import { SNAPSHOT_LINE, withoutSnapshots } from '../shared/types'
 
 /**
  * Posting meetings to Slack with the user's own Slack app ("Those guys", from MANIFEST) and its bot token:
@@ -100,46 +101,76 @@ export async function slackPeople() {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-/**
- * The message: `by` (who shared it), the card image with `title` as its text, then `thread` (markdown) as a reply.
- * The image is uploaded unshared and referenced from the message; Slack takes a moment to process it, so a
- * not-ready image is retried, and after that the message goes out without it rather than not at all.
- */
-export async function postCard(channel: string, card: Buffer, title: string, line: string, thread: string, by: string, wait = 1500) {
-  const up = await api('files.getUploadURLExternal', { filename: 'meeting.png', length: String(card.length), alt_txt: title }, { form: true })
-  const put = await fetch(up.upload_url, { method: 'POST', body: new Uint8Array(card) })
+/** An image uploaded unshared, for a message's blocks to show by its id. */
+async function upload(filename: string, data: Buffer, title: string) {
+  const up = await api('files.getUploadURLExternal', { filename, length: String(data.length), alt_txt: title }, { form: true })
+  const put = await fetch(up.upload_url, { method: 'POST', body: new Uint8Array(data) })
   if (!put.ok) throw new Error(`Slack upload: HTTP ${put.status}`)
   await api('files.completeUploadExternal', { files: [{ id: up.file_id, title }] }, { form: true })
+  return String(up.file_id)
+}
 
-  const text = `*${title}*\n${line}`
-  const shared = { type: 'context', elements: [{ type: 'mrkdwn', text: by }] }
-  const head = { type: 'section', text: { type: 'mrkdwn', text } }
-  const image = { type: 'image', slack_file: { id: up.file_id }, alt_text: title }
-  let parent: any
-  for (let i = 0; !parent; i++) {
+/** Slack takes a moment to process an uploaded image: a not-ready one is retried, then the message goes without its images rather than not at all. */
+async function postWithImages(params: Record<string, unknown>, blocks: any[], wait: number) {
+  const images = blocks.some((b) => b.type === 'image')
+  for (let i = 0; ; i++) {
     try {
-      parent = await api('chat.postMessage', { channel, text: title, blocks: i < 5 ? [shared, image, head] : [shared, head], unfurl_links: false })
+      return await api('chat.postMessage', { ...params, blocks: i < 5 ? blocks : blocks.filter((b) => b.type !== 'image') })
     } catch (err: any) {
-      if (err.slack !== 'invalid_blocks' || i >= 5) throw err
-      await sleep(wait) // the image isn't processed yet
+      if (err.slack !== 'invalid_blocks' || !images || i >= 5) throw err
+      await sleep(wait)
     }
   }
-  const md = thread.slice(0, 11_900) // the markdown block's limit
+}
+
+/** The summary as markdown blocks, its snapshot lines as image blocks in their place (`ids`: snapshot file → uploaded id). */
+function summaryBlocks(md: string, ids: Map<string, string>) {
+  const blocks: any[] = []
+  let text: string[] = []
+  const flush = () => {
+    if (text.join('').trim()) blocks.push({ type: 'markdown', text: text.join('\n').trim() })
+    text = []
+  }
+  for (const l of md.split('\n')) {
+    const s = SNAPSHOT_LINE.exec(l)
+    if (!s) text.push(l)
+    else if (ids.has(s[2])) {
+      flush()
+      blocks.push({ type: 'image', slack_file: { id: ids.get(s[2]) }, alt_text: s[1].trim() || s[2] })
+    }
+  }
+  flush()
+  return blocks
+}
+
+/**
+ * The message: `by` (who shared it), the card image with `title` as its text, then `thread` (markdown) as a reply, with
+ * the `shots` (snapshots) it places shown where it puts them. Images go up unshared and are referenced from the messages.
+ */
+export async function postCard(channel: string, card: Buffer, title: string, line: string, thread: string, by: string, shots: { file: string; data: Buffer }[] = [], wait = 1500) {
+  const cardId = await upload('meeting.png', card, title)
+  const ids = new Map<string, string>()
+  for (const s of shots.slice(0, 20)) ids.set(s.file, await upload(s.file, s.data, s.file)) // ponytail: 20 a summary; Slack allows 50 blocks a message
+
+  const shared = { type: 'context', elements: [{ type: 'mrkdwn', text: by }] }
+  const head = { type: 'section', text: { type: 'mrkdwn', text: `*${title}*\n${line}` } }
+  const parent = await postWithImages({ channel, text: title, unfurl_links: false }, [shared, { type: 'image', slack_file: { id: cardId }, alt_text: title }, head], wait)
+  const md = thread.slice(0, 11_900) // the markdown blocks' limit, together
   try {
-    await api('chat.postMessage', { channel: parent.channel, thread_ts: parent.ts, text: plain(md), blocks: [{ type: 'markdown', text: md }] })
+    await postWithImages({ channel: parent.channel, thread_ts: parent.ts, text: plain(md) }, summaryBlocks(md, ids), wait)
   } catch (err: any) {
     if (err.slack !== 'invalid_blocks') throw err
-    await api('chat.postMessage', { channel: parent.channel, thread_ts: parent.ts, text: mrkdwn(thread) })
+    await api('chat.postMessage', { channel: parent.channel, thread_ts: parent.ts, text: mrkdwn(thread) }) // a workspace without markdown blocks
   }
   const link = await api('chat.getPermalink', { channel: parent.channel, message_ts: parent.ts }, { form: true }).then((r) => String(r.permalink)).catch(() => undefined)
   return { channel: String(parent.channel), ts: String(parent.ts), link, image: !!parent.message?.blocks?.some((b: any) => b.type === 'image') }
 }
 
 /** The notification text: markdown without its marks. */
-const plain = (md: string) => md.replace(/^#+\s*/gm, '').replace(/\*\*(.+?)\*\*/g, '$1').slice(0, 3000)
+const plain = (md: string) => withoutSnapshots(md).replace(/^#+\s*/gm, '').replace(/\*\*(.+?)\*\*/g, '$1').slice(0, 3000)
 /** Slack's own mrkdwn, for workspaces without the markdown block. */
 export const mrkdwn = (md: string) =>
-  md.replace(/^#+\s*(.+)$/gm, '*$1*').replace(/\*\*(.+?)\*\*/g, '*$1*').replace(/^(\s*)[-*]\s+/gm, '$1• ').slice(0, 39_000)
+  withoutSnapshots(md).replace(/^#+\s*(.+)$/gm, '*$1*').replace(/\*\*(.+?)\*\*/g, '*$1*').replace(/^(\s*)[-*]\s+/gm, '$1• ').slice(0, 39_000)
 
 /* ---------- the card: a meeting's name on the app's colors, rendered offscreen ---------- */
 

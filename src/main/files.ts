@@ -177,7 +177,7 @@ export async function replaceIn(root: string, files: string[], query: string, re
 export async function headText(root: string, p: string, ref = 'HEAD'): Promise<string> {
   const rel = slash(relative(await realpath(root), await inside(root, p))) // git wants / even on Windows
   try {
-    const { stdout } = await run('git', ['show', `${ref}:${rel}`], { cwd: root, maxBuffer: 64 * 1024 * 1024 })
+    const { stdout } = await run('git', ['show', `${ref}:./${rel}`], { cwd: root, maxBuffer: 64 * 1024 * 1024 }) // ./ = from the project, which may be a repo's subfolder
     return stdout
   } catch {
     return ''

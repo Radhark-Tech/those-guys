@@ -217,7 +217,8 @@ export interface Calls {
 
   /** Every meeting in ~/those-guys/meetings, newest first. */
   'meetings:list': () => Meeting[]
-  'meetings:get': (id: string) => { meta: Meeting; transcript: string; summary: string }
+  /** `snapshots`: the screens shared in it, snapshots/<hh-mm-ss>.jpg, shown through tg-asset://meet/<id>/<file>. */
+  'meetings:get': (id: string) => { meta: Meeting; transcript: string; summary: string; snapshots: string[] }
   /** The meeting being recorded right now, if any. */
   'meetings:current': () => MeetingState | null
   /** Start recording system audio and the mic; the transcript streams as `meeting:segment` events. `event`: a calendar event's key. */
@@ -261,6 +262,8 @@ export interface Calls {
   /** Move the meeting folder to the Trash. */
   'meetings:delete': (id: string) => void
   'meetings:reveal': (id: string) => void
+  /** Open one of its snapshots in the image viewer. */
+  'meetings:openSnapshot': (id: string, file: string) => void
   /** Meetings whose name, label, guests, summary or transcript have the words, newest first. */
   'meetings:search': (q: string) => MeetingHit[]
   /** A read-only chat across the meetings `ids` (none = all), `scope` naming them; the first question goes through chats:send. */
@@ -479,6 +482,7 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:summarize': 's o',
   'meetings:delete': 's',
   'meetings:reveal': 's',
+  'meetings:openSnapshot': 's s',
   'meetings:search': 's',
   'meetings:ask': 's[] s o b?',
   'meetings:asks': '',
@@ -563,6 +567,7 @@ export const PrefsPatchSchema = z.object({
   reviewLang: z.enum(['app', 'en', 'pt-BR']),
   calNudge: z.boolean(),
   calRail: z.boolean(),
+  snapshots: z.boolean(),
 }).partial().strict()
 
 const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'plan', 'review'] as const

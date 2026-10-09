@@ -1,4 +1,4 @@
-import type { CalEvent, Meeting } from './types'
+import { withoutSnapshots, type CalEvent, type Meeting } from './types'
 import { t } from './i18n'
 
 /** Mail domains that say nothing about who a meeting is for. */
@@ -85,7 +85,7 @@ export function withNotes(description: string, notes: string): string {
 
 /** summary.md as plain text for a calendar description, without its title; `next`: only its action items, when it has them. */
 export function plainNotes(md: string, next = false): string {
-  let s = md.replace(/^\s*#\s+.*\n+/, '')
+  let s = withoutSnapshots(md).replace(/^\s*#\s+.*\n+/, '')
   const hit = next && s.split(/^(?=#{1,6}\s)/m).find((p) => /^#{1,6}\s*(action items|next steps|itens de a[çc][ãa]o|pr[óo]ximos passos|a[çc][õo]es)/i.test(p))
   if (hit) s = hit
   return s.replace(/^#{1,6}\s*(.+)$/gm, (_, h: string) => h.toUpperCase()).replace(/\*\*(.+?)\*\*/g, '$1').replace(/^(\s*)[*-]\s+/gm, '$1• ').trim()

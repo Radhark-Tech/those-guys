@@ -5,8 +5,12 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const fake = vi.hoisted(() => ({ home: '', procs: [] as any[], sent: [] as [string, any][], fired: [] as [string, string][], created: [] as any[], messages: [] as string[], titles: [] as [string, string][], firedAs: [] as string[], onSend: null as null | (() => void) }))
-vi.mock('electron', () => ({ app: { isPackaged: false }, shell: { trashItem: vi.fn() }, Notification: { isSupported: () => false }, BrowserWindow: { getAllWindows: () => [] } }))
+const fake = vi.hoisted(() => ({ home: '', procs: [] as any[], sent: [] as [string, any][], fired: [] as [string, string][], created: [] as any[], messages: [] as string[], titles: [] as [string, string][], firedAs: [] as string[], onSend: null as null | (() => void), screen: 'denied' }))
+vi.mock('electron', () => ({
+  app: { isPackaged: false }, shell: { trashItem: vi.fn() }, Notification: { isSupported: () => false }, BrowserWindow: { getAllWindows: () => [] },
+  systemPreferences: { getMediaAccessStatus: () => fake.screen }, // Screen Recording: not allowed unless a test says so
+  nativeImage: { createFromBuffer: (b: Buffer) => ({ toJPEG: () => Buffer.concat([Buffer.from('jpg:'), b]) }) },
+}))
 vi.mock('node:fs', async (orig) => {
   const fs = await orig<typeof import('node:fs')>()
   return { ...fs, existsSync: (p: string) => p.endsWith('meetingd/meetingd') || fs.existsSync(p) } // the helper "is built"
@@ -15,7 +19,7 @@ Object.defineProperty(process, 'platform', { value: 'darwin' }) // and this is a
 vi.mock('node:child_process', () => ({
   execFile: vi.fn(),
   spawn: vi.fn(() => {
-    const p = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), stdin: { write: vi.fn() }, kill: vi.fn(), exitCode: null })
+    const p = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), stdin: { write: vi.fn(), end: vi.fn() }, kill: vi.fn(), exitCode: null })
     fake.procs.push(p)
     return p
   }),
@@ -47,7 +51,7 @@ vi.mock('./workflows', async () => ({
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
-import { actionItems, askChat, brief, getMeeting, listMeetings, meetingChat, nameFrom, openItems, previous, searchMeetings, setLabel, startMeeting, stopMeeting, summarize, current } from './meetings'
+import { actionItems, askChat, brief, getMeeting, listMeetings, meetingChat, nameFrom, openItems, previous, saveSnapshot, searchMeetings, setLabel, snapshotPath, startMeeting, stopMeeting, summarize, current } from './meetings'
 import { transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
 
@@ -57,7 +61,7 @@ const tick = () => new Promise((r) => setTimeout(r, 5))
 
 beforeEach(() => {
   fake.home = mkdtempSync(join(tmpdir(), 'tg-meet-'))
-  Object.assign(fake, { procs: [], sent: [], fired: [], created: [], messages: [], titles: [], firedAs: [], onSend: null })
+  Object.assign(fake, { procs: [], sent: [], fired: [], created: [], messages: [], titles: [], firedAs: [], onSend: null, screen: 'denied' })
 })
 
 describe('transcript lines', () => {
@@ -114,6 +118,40 @@ describe('a recording', () => {
     fake.procs[0].emit('close', 1)
     expect(fake.sent).toContainEqual(['meeting:state', { id: m.id, status: 'error', error: 'No system audio.' }])
     expect(fake.fired).toEqual([])
+  })
+})
+
+describe('snapshots', () => {
+  it('watch the call while recording: its shots and both ⌘ ones are passed on, listed and served by name only', async () => {
+    fake.screen = 'granted'
+    const m = startMeeting('Demo', 'en-US')
+    const dir = join(fake.home, 'those-guys', 'meetings', m.id, 'snapshots')
+    const [rec, shots] = fake.procs
+    expect(vi.mocked(spawn).mock.lastCall?.[1]).toEqual(['screens', dir, String(m.startedAt)])
+    mkdirSync(dir)
+    writeFileSync(join(dir, '00-01-05.jpg'), '')
+    say(shots, { t: 'shot', file: '00-01-05.jpg' })
+    say(shots, { t: 'shot', file: '../meeting.json' })
+    await tick()
+    saveSnapshot(new Uint8Array([1]))
+    const sent = fake.sent.filter(([c]) => c === 'meeting:snapshot').map(([, s]) => s)
+    expect(sent).toEqual([{ id: m.id, file: '00-01-05.jpg' }, { id: m.id, file: expect.stringMatching(/^00-00-0\d\.jpg$/), manual: true }])
+    expect(getMeeting(m.id).snapshots).toEqual([sent[1].file, '00-01-05.jpg'])
+    expect(snapshotPath(m.id, '00-01-05.jpg')).toBe(join(dir, '00-01-05.jpg'))
+    expect(snapshotPath(m.id, '../meeting.json')).toBeNull()
+    expect(snapshotPath('../x', '00-01-05.jpg')).toBeNull()
+    rec.emit('close', 0)
+    expect(shots.stdin.end).toHaveBeenCalled()
+  })
+
+  it('need Screen Recording: none taken, and the recording says why', async () => {
+    const m = startMeeting('Demo', 'en-US')
+    expect(fake.procs).toHaveLength(1)
+    say(fake.procs[0], { t: 'status', s: 'recording' })
+    await tick()
+    expect(fake.sent).toContainEqual(['meeting:warn', { id: m.id, text: expect.stringMatching(/Screen Recording/) }])
+    fake.procs[0].emit('close', 0)
+    expect(getMeeting(m.id).snapshots).toEqual([])
   })
 })
 

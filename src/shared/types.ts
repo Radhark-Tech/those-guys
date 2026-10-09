@@ -329,10 +329,17 @@ export type ReviewEvent = 'approve' | 'request-changes' | 'comment'
 /** How a PR is tested: with the user saying what to check, or by the agent alone. */
 export type TestMode = 'together' | 'alone'
 
+/** hh:mm:ss, `ms` after the meeting started: the transcript's clock, and its snapshots' names (with - for :). */
+export const meetingClock = (ms: number) => new Date(Math.max(0, ms)).toISOString().slice(11, 19)
+
+/** A snapshot summary.md shows next to what was said about it, on its own line: ![what it shows](snapshots/hh-mm-ss.jpg). */
+export const SNAPSHOT_LINE = /^\s*!\[([^\]\n]*)\]\(snapshots\/(\d\d-\d\d-\d\d\.jpg)\)\s*$/
+/** summary.md without its snapshot lines, where only its text goes (search, calendar notes, plain-text Slack). */
+export const withoutSnapshots = (md: string) => md.split('\n').filter((l) => !SNAPSHOT_LINE.test(l)).join('\n').replace(/\n{3,}/g, '\n\n')
+
 /** One transcript line as written to transcript.md; `ms` is the time since the meeting started. */
 export function transcriptLine(who: 'me' | 'them', ms: number, text: string): string {
-  const stamp = new Date(Math.max(0, ms)).toISOString().slice(11, 19)
-  return `**${who === 'me' ? 'Me' : 'Them'}** [${stamp}]: ${text}\n\n`
+  return `**${who === 'me' ? 'Me' : 'Them'}** [${meetingClock(ms)}]: ${text}\n\n`
 }
 
 /**

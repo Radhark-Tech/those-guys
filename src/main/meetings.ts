@@ -1,10 +1,10 @@
-import { app, Notification, shell } from 'electron'
+import { app, nativeImage, Notification, shell, systemPreferences } from 'electron'
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { MEETING_LANGS, fold, transcriptLine, type ActionItem, type CalEvent, type ChatMeta, type Meeting, type MeetingBrief, type MeetingHit, type MeetingLang, type MeetingState, type MicList, type ModelChoice } from '../shared/types'
+import { MEETING_LANGS, SNAPSHOT_LINE, fold, meetingClock, transcriptLine, withoutSnapshots, type ActionItem, type CalEvent, type ChatMeta, type Meeting, type MeetingBrief, type MeetingHit, type MeetingLang, type MeetingState, type MicList, type ModelChoice } from '../shared/types'
 import { allChats, createChat, getChat, markDone, send, sendMessage, setTitle, showApp } from './chats'
 import * as quick from './quick'
 import { postCard, renderCard } from './slack'
@@ -15,7 +15,7 @@ import { replaceFile } from './store'
 import { dateLocale, t } from '../shared/i18n'
 import { PUBLIC } from '../shared/cal'
 
-/** ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/: meeting.json, transcript.md, summary.md, and actions.json (what's still open) once summarized. */
+/** ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/: meeting.json, transcript.md, snapshots/<hh-mm-ss>.jpg (screens shared in it), summary.md, and actions.json (what's still open) once summarized. */
 export const meetingsDir = () => join(home(), 'meetings')
 const dirOf = (id: string) => join(meetingsDir(), id)
 /** The recorder: resources/meetingd/main.swift, built into out/meetingd (dev) or Contents/Resources (packaged). */
@@ -58,11 +58,27 @@ export function listMeetings(): Meeting[] {
     .sort((a, b) => b.startedAt - a.startedAt)
 }
 
-export const getMeeting = (id: string) => ({ meta: readMeta(known(id)), transcript: read(id, 'transcript.md'), summary: read(id, 'summary.md') })
+const SNAP = /^\d\d-\d\d-\d\d\.jpg$/
+const snapshots = (id: string) => {
+  try {
+    return readdirSync(join(dirOf(id), 'snapshots')).filter((f) => SNAP.test(f)).sort()
+  } catch {
+    return []
+  }
+}
+export const getMeeting = (id: string) => ({ meta: readMeta(known(id)), transcript: read(id, 'transcript.md'), summary: read(id, 'summary.md'), snapshots: snapshots(id) })
+/** A snapshot's file, for the renderer to show; null when the name isn't one. */
+export function snapshotPath(id: string, file: string): string | null {
+  try {
+    return SNAP.test(file) ? join(dirOf(known(id)), 'snapshots', file) : null
+  } catch {
+    return null
+  }
+}
 
 /* ---------- recording: one meetingd process per meeting ---------- */
 
-let cur: { id: string; proc: ChildProcess; status: MeetingState['status']; error?: string } | null = null
+let cur: { id: string; proc: ChildProcess; shots?: ChildProcess; startedAt: number; status: MeetingState['status']; error?: string } | null = null
 /** The meeting being recorded, so a reloaded window picks it back up. */
 export const current = (): MeetingState | null => cur && { id: cur.id, status: cur.status }
 
@@ -111,7 +127,8 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
   writeFileSync(transcript, `# ${title}\n\n_${now.toLocaleString()} · ${MEETING_LANGS[lang]}_\n\n`)
 
   const proc = spawn(helper(), ['record', lang, ...(mic ? [mic] : [])], { stdio: ['pipe', 'pipe', 'pipe'] })
-  cur = { id, proc, status: 'installing' }
+  const shots = getPrefs().snapshots !== false && screenOk() ? watchScreens(id, meta.startedAt) : undefined
+  cur = { id, proc, shots, startedAt: meta.startedAt, status: 'installing' }
   quick.meetingOn() // now rather than on its first status: a calendar nudge hands its corner straight over
   let lines = 0
   let heard = Date.now() // last time anyone spoke; 5 quiet minutes suggest stopping, 10 stop
@@ -157,6 +174,8 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
     } else if (ev.t === 'status' && (ev.s === 'installing' || ev.s === 'recording')) {
       if (ev.s === 'recording') heard = Date.now()
       state({ id, status: ev.s })
+      // once the speech model's banner is gone, so this one shows
+      if (ev.s === 'recording' && getPrefs().snapshots !== false && !screenOk()) send('meeting:warn', { id, text: t('Snapshots of shared screens need Screen Recording: allow Those guys in System Settings › Privacy & Security › Screen Recording, or turn them off in Settings.') })
     }
     else if (ev.t === 'level') {
       send('meeting:level', { id, me: Number(ev.me) || 0, them: Number(ev.them) || 0 })
@@ -175,6 +194,7 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
   proc.on('error', (err) => log('meetingd', `spawn: ${err.message}`))
   proc.on('close', (code) => {
     clearInterval(quiet)
+    shots?.stdin?.end()
     const error = code ? (cur?.id === id && cur.error) || t('The recorder stopped unexpectedly (exit {code}).', { code }) : undefined
     if (cur?.id === id) cur = null
     if (existsSync(dirOf(id))) update(id, { endedAt: Date.now() })
@@ -184,6 +204,34 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
   })
   changed()
   return meta
+}
+
+const screenOk = () => systemPreferences.getMediaAccessStatus('screen') === 'granted'
+
+/** meetingd's `screens`: a picture of each new screen someone else shares in the call, while it records. */
+function watchScreens(id: string, startedAt: number) {
+  const p = spawn(helper(), ['screens', join(dirOf(id), 'snapshots'), String(startedAt)], { stdio: ['pipe', 'pipe', 'pipe'] })
+  createInterface({ input: p.stdout! }).on('line', (l) => {
+    try {
+      const ev = JSON.parse(l)
+      if (ev.t === 'shot' && SNAP.test(ev.file)) send('meeting:snapshot', { id, file: ev.file })
+      else if (ev.t === 'warn' || ev.t === 'error') log('meetingd', `screens: ${ev.text}`)
+    } catch {
+      log('meetingd', `screens: ${l}`)
+    }
+  })
+  p.stderr!.on('data', (d) => log('meetingd', `screens: ${String(d).trim()}`))
+  p.on('error', (err) => log('meetingd', `screens: ${err.message}`))
+  return p
+}
+
+/** Both ⌘ while recording: the shot goes into the meeting, as if it were shared. */
+export function saveSnapshot(png: Uint8Array) {
+  if (!cur) return
+  const file = `${meetingClock(Date.now() - cur.startedAt).replace(/:/g, '-')}.jpg`
+  mkdirSync(join(dirOf(cur.id), 'snapshots'), { recursive: true })
+  writeFileSync(join(dirOf(cur.id), 'snapshots', file), nativeImage.createFromBuffer(Buffer.from(png)).toJPEG(80))
+  send('meeting:snapshot', { id: cur.id, file, manual: true })
 }
 
 /** Ask the recorder to finish: it flushes what it was still hearing, then exits. */
@@ -229,6 +277,8 @@ const SUMMARY = (lang: MeetingLang, untitled?: boolean, earlier?: { title: strin
   `**Me** is the user, ${me}; **Them** the other participants (use their names when the transcript says them; when meeting.json has an event, its attendees are who was invited). ` +
   `The summary gets shared (Slack, email), so never write "Me" or "Them" in it: write ${me} for the user, and the others' names or "the team". Write summary.md in this folder, in ${MEETING_LANGS[lang]}, with: ` +
   `a short overview, key points, decisions, action items (owner and due date when said) and open questions. ` +
+  `If there's a snapshots folder, it has pictures of screens shared during the meeting, each named by when it was shown (hh-mm-ss, the transcript's clock): look at them and use what they show (slides, numbers, designs) where it helps. ` +
+  `Match each to what was being discussed when it was shown, and put the ones that show it in summary.md on their own line right after that point, as ![a few words on what it shows](snapshots/hh-mm-ss.jpg); leave out ones that add nothing. ` +
   `Leave out what wasn't discussed. ` +
   (earlier?.items.length
     ? `These were still open after the last related meeting ("${earlier.title}"):\n${earlier.items.map((i) => `- ${item(i)}`).join('\n')}\n` +
@@ -310,7 +360,13 @@ export async function toSlack(id: string, channel: string, name: string) {
   const card = await renderCard(meta.title, line)
   writeFileSync(join(dirOf(id), 'card.png'), card)
   const by = `@${getPrefs().name || userName()} ${meta.lang === 'pt-BR' ? 'compartilhou' : 'shared'}` // in the meeting's language, not the app's
-  const r = await postCard(channel, card, meta.title, line, summary.replace(/^\s*#\s+.*\n+/, ''), by) // the name is on the card
+  // the snapshots the summary placed go in the thread where it put them
+  const files = [...new Set(summary.split('\n').flatMap((l) => SNAPSHOT_LINE.exec(l)?.[2] ?? []))]
+  const shots = files.flatMap((file) => {
+    const f = snapshotPath(id, file)
+    return f && existsSync(f) ? [{ file, data: readFileSync(f) }] : []
+  })
+  const r = await postCard(channel, card, meta.title, line, summary.replace(/^\s*#\s+.*\n+/, ''), by, shots) // the name is on the card
   update(id, { slack: [...(readMeta(id).slack ?? []), { channel: r.channel, name, link: r.link, at: Date.now() }] })
   changed()
   return { link: r.link, image: r.image }
@@ -343,7 +399,7 @@ export function searchMeetings(q: string): MeetingHit[] {
   return listMeetings().flatMap((m) => {
     const name = fold([m.title, m.label, ...(m.event?.attendees.flatMap((a) => [a.name, a.email]) ?? [])].join(' '))
     const lines: Omit<MeetingHit, 'id' | 'n'>[] = [
-      ...read(m.id, 'summary.md').split('\n').map((l) => l.replace(/^\s*(?:#+|[-*]|\d+[.)])\s*/, '').replace(/\*\*/g, '').trim()).filter(Boolean).map((text) => ({ where: 'summary' as const, text })),
+      ...withoutSnapshots(read(m.id, 'summary.md')).split('\n').map((l) => l.replace(/^\s*(?:#+|[-*]|\d+[.)])\s*/, '').replace(/\*\*/g, '').trim()).filter(Boolean).map((text) => ({ where: 'summary' as const, text })),
       ...read(m.id, 'transcript.md').split('\n').flatMap((l) => {
         const x = TLINE.exec(l)
         return x ? [{ where: 'transcript' as const, text: x[2], at: x[1] }] : []
@@ -506,6 +562,7 @@ export function stopAll() {
   if (cur) {
     update(cur.id, { endedAt: Date.now() })
     cur.proc.kill('SIGTERM')
+    cur.shots?.kill()
     cur = null
   }
   const w = watcher

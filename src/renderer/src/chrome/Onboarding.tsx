@@ -297,6 +297,7 @@ function AppSettings() {
   return (
     <div className="tgls">
       <Toggle on={!!p.awake} set={(v) => setPref({ awake: v })} label={isWin ? t('Keep the PC awake') : t('Keep Mac awake')} hint={t('While the app is open. Closing the lid still sleeps unless an external display is connected.')} />
+      {!isWin && <Toggle on={p.snapshots !== false} set={(v) => setPref({ snapshots: v })} label={t('Snapshot shared screens in meetings')} hint={t('While recording, a picture of each new screen someone shares in Gather, Meet, Teams or Zoom goes into the meeting and its summary. Both ⌘ adds one by hand.')} />}
       {isWin && (
         <>
           <Toggle on={!!p.mcp} set={(v) => setPref({ mcp: v })} label={t('Let agents control this app')} hint={t('Claude Code in a terminal can open projects, chats and panes here.')} />

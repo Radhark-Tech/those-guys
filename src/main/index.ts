@@ -536,6 +536,10 @@ function registerIpc() {
   handle('meetings:summarize', (_e, id, model) => meetings.summarize(id, ModelChoiceSchema.parse(model)))
   handle('meetings:delete', (_e, id) => meetings.deleteMeeting(id))
   handle('meetings:reveal', (_e, id) => meetings.revealMeeting(id))
+  handle('meetings:openSnapshot', (_e, id, file) => {
+    const p = meetings.snapshotPath(id, file)
+    if (p) void shell.openPath(p)
+  })
   handle('meetings:search', (_e, q) => meetings.searchMeetings(q))
   handle('meetings:ask', (_e, ids, scope, model, all) => meetings.askChat(ids, scope, ModelChoiceSchema.parse(model), all))
   handle('meetings:asks', () => meetings.asks())
@@ -686,7 +690,7 @@ app.whenReady().then(() => {
     const u = new URL(req.url)
     const rel = decodeURIComponent(u.pathname.slice(1))
     const [pid, ...name] = rel.split('/')
-    const file = u.host === 'look' ? look.lookAssetPath(rel) : u.host === 'img' ? chats.pastePath(rel) : u.host === 'out' ? chats.outPath(pid, name.join('/')) : null
+    const file = u.host === 'look' ? look.lookAssetPath(rel) : u.host === 'img' ? chats.pastePath(rel) : u.host === 'out' ? chats.outPath(pid, name.join('/')) : u.host === 'meet' ? meetings.snapshotPath(pid, name.join('/')) : null
     const notFound = () => new Response('not found', { status: 404 })
     // a missing file (a deleted paste, a moved worktree) is a 404, not a rejected fetch Electron prints on every request
     return file ? net.fetch(pathToFileURL(file).toString()).catch(notFound) : notFound()

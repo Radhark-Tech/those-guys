@@ -103,6 +103,8 @@ export function QuickBar() {
     if (p.hint) set({ toast: p.hint })
     void stitch(p.tiles, p.vh).then((parts) => setAtts((x) => [...x, ...parts.map((b, i) => toAtt(b, `screen-${i + 1}.png`))]))
   }), [])
+  // both ⌘ while recording: the shot went into the meeting instead
+  useEffect(() => window.tg.on((ch, p) => void (ch === 'meeting:snapshot' && p.manual && set({ toast: t('Snapshot saved to the meeting') }))), [])
   if (!ready) return null
   if (nudge && !meeting) return <Nudge ev={nudge} /> // recording needs no model
   if (!model) return <Note text={t('Add a Claude or Codex account first: open the model picker in any chat.')} />

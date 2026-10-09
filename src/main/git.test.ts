@@ -1,9 +1,12 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mkdtempSync, writeFileSync, readFileSync, realpathSync, mkdirSync, renameSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, gitWebUrl } from './git'
+import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, gitWebUrl, gitStatus } from './git'
+import { headText } from './files'
+
+vi.mock('electron', () => ({ shell: {} }))
 
 const git = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } })
 
@@ -56,6 +59,22 @@ describe('source control', () => {
     expect(c.unstaged).toEqual([{ path: 'f', code: 'M' }])
     expect(await gitDiscard(r, ['f'])).toBeNull()
     expect(readFileSync(join(r, 'f'), 'utf8')).toBe('v2')
+  })
+
+  it('a project in a repo subfolder gets its own files, relative to it', async () => {
+    const sub = join(r, 'backend')
+    mkdirSync(sub)
+    writeFileSync(join(sub, 'README.md'), 'v1')
+    writeFileSync(join(r, 'top.txt'), 'x')
+    await gitCommit(r, 'init', true)
+    writeFileSync(join(sub, 'README.md'), 'v2')
+    writeFileSync(join(r, 'top.txt'), 'y')
+    expect((await gitChanges(sub))!.unstaged).toEqual([{ path: 'README.md', code: 'M' }])
+    expect((await gitStatus(sub))!.files).toEqual([{ path: 'README.md', code: 'M' }])
+    expect(await headText(sub, join(sub, 'README.md'))).toBe('v1')
+    expect(await gitCommitFiles(sub, (await gitLog(sub, 0))[0].sha)).toEqual([{ code: 'A', path: 'README.md' }])
+    expect(await gitCommit(sub, 'sub', true)).toBeNull() // commit all: only the project's
+    expect((await gitChanges(r))!.unstaged).toEqual([{ path: 'top.txt', code: 'M' }])
   })
 
   it('is null outside a repo, until initialized', async () => {

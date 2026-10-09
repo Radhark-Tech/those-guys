@@ -5,7 +5,7 @@ import { readFile, rm, mkdtemp } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { helper } from './meetings'
+import { current, helper, saveSnapshot } from './meetings'
 import { send, sendTo, showApp } from './chats'
 import * as quick from './quick'
 import { log } from './log'
@@ -13,7 +13,7 @@ import { t } from '../shared/i18n'
 
 /**
  * Both ⌘ keys together (ChatGPT-style): a shot of the window in front goes into the focused chat, or into the quick bar
- * while it's open. When Chrome is in front, the whole page instead: its tab scrolls one screen at a time, each shot is
+ * while it's open; while a meeting is recorded, into the meeting as a snapshot. When Chrome is in front, the whole page instead: its tab scrolls one screen at a time, each shot is
  * taken, and the chat stitches them. Double-tapping left ⌘ opens and closes the quick bar.
  */
 
@@ -68,8 +68,12 @@ async function snap(appId: string, win?: number) {
   const dir = await mkdtemp(join(tmpdir(), 'tg-snap-'))
   const bar = quick.isOpen() // left out of the shot, so it stays up
   const to = bar ? 'quick' : 'app'
+  const rec = current()?.status === 'recording'
   quick.cloak(true)
   try {
+    const b = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds
+    const under = { x: b.x, y: b.y, w: b.width, h: b.height } // the screen under the pointer, when no window is in front
+    if (rec) return saveSnapshot(win ? (await shootWindow(dir, win)).png : await shoot(dir, 0, under))
     let hint: string | null = null
     if (appId === 'com.google.Chrome') {
       try {
@@ -79,19 +83,17 @@ async function snap(appId: string, win?: number) {
         if (/JavaScript/i.test(err?.message ?? '')) hint = t('For the whole page, turn on View › Developer › Allow JavaScript from Apple Events in Chrome.')
       }
     }
-    const b = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds
     if (win) {
       const w = await shootWindow(dir, win)
       return sendTo(to, 'snap', { tiles: [{ png: w.png, y: 0 }], vh: w.h, hint })
     }
-    // no window in front (the desktop): the screen under the pointer
-    sendTo(to, 'snap', { tiles: [{ png: await shoot(dir, 0, { x: b.x, y: b.y, w: b.width, h: b.height }), y: 0 }], vh: b.height, hint })
+    sendTo(to, 'snap', { tiles: [{ png: await shoot(dir, 0, under), y: 0 }], vh: b.height, hint })
   } catch (err: any) {
     log('snap', String(err?.message ?? err))
     send('chat:error', { text: t('Couldn’t take the screenshot. Allow Those guys in System Settings › Privacy & Security › Screen Recording.') })
   } finally {
     quick.cloak(false)
-    if (!bar) showApp()
+    if (!bar && !rec) showApp() // not mid-call
     void rm(dir, { recursive: true, force: true })
   }
 }
