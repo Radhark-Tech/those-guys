@@ -117,30 +117,31 @@ export const screens = {
 // ---- secrets --------------------------------------------------------------------------------------------------------
 
 /**
- * Tokens kept on disk are sealed (AES-256-GCM) with a key that lives in the system keychain. Reading the keychain may wait
- * on a prompt, so it is not waited for at start: it loads in the background, retrying, and sealing waits for it.
+ * Tokens kept on disk are sealed (AES-256-GCM) with a key that lives in the system keychain. The keychain is asked the
+ * first time a token is sealed or read, never at start: someone who does not use Slack or Calendar is never asked, and a
+ * prompt that is declined fails that one use, which tries again the next time.
  */
 let key: Buffer | null = null
-let loaded!: () => void
-const ready = new Promise<void>((ok) => (loaded = ok))
-export function startSecrets() {
-  const attempt = () => host<string>('secret.key').then((k) => { key = Buffer.from(k, 'base64'); loaded() }, () => setTimeout(attempt, 15_000).unref())
-  void attempt()
-}
+let loading: Promise<Buffer> | null = null
+const keyOf = (): Promise<Buffer> =>
+  key ? Promise.resolve(key) : (loading ??= host<string>('secret.key').then(
+    (k) => (key = Buffer.from(k, 'base64')),
+    (error) => { loading = null; throw error },
+  ))
 export const secrets = {
   /** Whether the keychain answers (in `ms`), for a message that says why signing in cannot go on. */
-  available: (ms = 8_000) => Promise.race([ready.then(() => true), new Promise<boolean>((ok) => setTimeout(() => ok(false), ms).unref())]),
+  available: (ms = 60_000) => Promise.race([keyOf().then(() => true, () => false), new Promise<boolean>((ok) => setTimeout(() => ok(false), ms).unref())]),
   seal: async (text: string): Promise<string> => {
-    await ready
+    const k = await keyOf()
     const iv = randomBytes(12)
-    const cipher = createCipheriv('aes-256-gcm', key!, iv)
+    const cipher = createCipheriv('aes-256-gcm', k, iv)
     const body = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()])
     return Buffer.concat([iv, cipher.getAuthTag(), body]).toString('base64')
   },
   unseal: async (sealed: string): Promise<string> => {
-    await ready
+    const k = await keyOf()
     const data = Buffer.from(sealed, 'base64')
-    const decipher = createDecipheriv('aes-256-gcm', key!, data.subarray(0, 12))
+    const decipher = createDecipheriv('aes-256-gcm', k, data.subarray(0, 12))
     decipher.setAuthTag(data.subarray(12, 28))
     return Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString('utf8')
   },

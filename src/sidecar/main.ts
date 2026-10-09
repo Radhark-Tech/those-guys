@@ -19,11 +19,10 @@ if (process.argv[2] === '--relay') {
 
 listen()
 trace('listening')
-const { startSecrets, asset, closeRequested } = await import('./host')
+const { asset, closeRequested } = await import('./host')
 serve('asset', ({ url }: { url: string }) => asset(url))
 serve('window.close', ({ id }: { id: number }) => ({ close: closeRequested(id) }))
 trace('host loaded')
-startSecrets() // the keychain may wait on a prompt: not waited for here
 await import('../main/index')
 trace('app logic loaded')
 tell('sidecar.ready')
