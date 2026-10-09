@@ -1135,6 +1135,9 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .sess.draft .nm { color:var(--faint) }
 .sess.pr .nm::first-letter, .rmain .stitle b::first-letter { text-transform:none } /* PR titles as written: feat:, chore: */
 .rmain .agent { flex:none }
+.sscroll .sgroup button.sh { text-align:left }
+.sscroll .sgroup button.sh .ico { width:10px; height:10px; margin-left:-4px; color:var(--faint); transition:transform .12s }
+.sscroll .sgroup button.sh[aria-expanded="false"] .ico { transform:rotate(-90deg) }
 .sscroll .sgroup .sh em { margin-left:auto; font-style:normal; letter-spacing:0; text-transform:none; color:var(--faint); font-size:10.5px }
 .rgh { display:flex; flex-direction:column; align-items:flex-start; gap:6px; text-align:left; padding:16px 10px; line-height:1.5 }
 .rgh .btn { margin-top:6px }
@@ -1192,6 +1195,15 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .rcard p { margin:0 0 8px; font-size:12.5px; color:var(--muted) }
 .racts { display:flex; gap:6px; flex-wrap:wrap }
 .rcard p.rwarn { color:var(--warn) }
+/* Code beside: pressed while Code shows this PR; a line's button at the diff's right edge, its numbers click there too */
+.rmain .ib.press { background:color-mix(in srgb, var(--codex) 22%, var(--raised)); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--codex) 55%, transparent) }
+table.dt .go2 { position:absolute; top:2px; left:calc(100cqw - 94px); translate:-100% 0; height:19px; padding:0 7px; border-radius:5px; display:none; align-items:center; gap:4px; font:600 10.5px var(--sans); color:#fff; background:var(--codex); white-space:nowrap; z-index:1 }
+table.dt .go2 .ico { width:11px; height:11px; stroke:currentColor }
+table.dt tr:hover .go2 { display:inline-flex } table.dt tr:has(.go2) td.no { cursor:pointer }
+.skills.rsplit { grid-template-columns:minmax(0,1fr) } .skills.rsplit > .slist { display:none }
+.prsw { display:flex; align-items:center; gap:6px; padding:0 8px; height:24px; border-radius:6px; font-size:12px; color:var(--muted); white-space:nowrap; min-width:0; overflow:hidden }
+.prsw:hover:not(:disabled) { background:var(--raised); color:var(--text) } .prsw b { color:var(--text); font-weight:600 } .prsw span { overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.prsw .ico { width:11px; height:11px; flex:none }
 .rmain .ib.behind { color:var(--warn) } .rmain .ib.behind .ico { stroke:var(--warn) }
 .rmain .ib.stale { color:var(--warn); background:color-mix(in srgb, var(--warn) 14%, transparent); box-shadow:0 0 0 1px color-mix(in srgb, var(--warn) 50%, transparent) } .rmain .ib.stale .ico { stroke:var(--warn) }
 .rfg h4 { font-size:14px; margin:26px 0 10px; font-weight:600 } .rfg h4 small { color:var(--faint); font-weight:400; margin-left:6px }
@@ -1436,3 +1448,54 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 
 /* a quick bar chat, in the Quick tab */
 .sessions > .qchat { grid-row:1 / -1; margin:8px }
+
+/* ---------- split sides: the window's sides, each a project and its view ---------- */
+.lanes { display:flex; min-width:0; min-height:0 }
+.lanes.one, .lanes.one > .lane { display:contents } /* one side: the view sits in the window's grid */
+.lane { position:relative; flex:1 1 0; min-width:0; min-height:0; overflow:hidden; display:grid; grid-template-rows:auto minmax(0,1fr); container:lane / inline-size }
+.lane:not(.focus)::after { content:""; position:absolute; inset:0; z-index:5; background:color-mix(in srgb, var(--bg) 14%, transparent); pointer-events:none }
+.lanes:not(.one) .welcome { grid-column:auto }
+.lanediv { flex:none; width:1px; background:var(--line) }
+.lane:focus { outline:none }
+.laneh { display:flex; align-items:stretch; gap:2px; height:34px; padding:0 6px 0 10px; background:var(--chrome); border-bottom:1px solid var(--line); min-width:0; overflow:hidden }
+.lane.focus .laneh { box-shadow:inset 0 2px var(--pc) }
+.laneh .g { width:13px; height:13px; flex:none }
+.lchip { --c:var(--pc); display:flex; align-items:center; gap:7px; padding:0 8px 0 0; margin-right:4px; font-weight:650; font-size:12.5px; white-space:nowrap; font-family:ui-rounded, var(--sans); color:var(--muted) }
+.lane.focus .lchip { color:var(--text) }
+.lchip i { width:18px; height:18px; border-radius:4px; background:var(--pc); color:#fff; font-style:normal; font-size:10.5px; font-weight:700; display:grid; place-items:center }
+.lchip > .g:last-child:not(:first-child) { width:11px; height:11px; color:var(--faint) }
+.ltab { display:flex; align-items:center; gap:6px; padding:0 9px; font-size:12px; color:var(--muted); border-bottom:2px solid transparent; white-space:nowrap }
+.ltab:hover, .ltab[aria-selected="true"] { color:var(--text) }
+.ltab[aria-selected="true"] { border-bottom-color:var(--c) }
+.lpr { align-self:center; display:inline-flex; align-items:center; height:22px; padding:0 8px; margin-left:4px; border-radius:6px; font-size:11px; font-weight:600; color:var(--ok); background:color-mix(in srgb, var(--ok) 14%, transparent); white-space:nowrap }
+.lsess { align-self:center; display:flex; align-items:center; gap:5px; min-width:0; height:24px; margin-left:6px; padding:0 8px; border-radius:6px; color:var(--faint); font-size:12px }
+.lsess:hover { background:var(--raised) }
+.lsess b { font-weight:600; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.lsess b::first-letter { text-transform:uppercase }
+.lhb { align-self:center; flex:none; width:24px; height:24px; display:grid; place-items:center; border-radius:5px; color:var(--faint) }
+.lhb:hover, .lhb[aria-pressed="true"] { background:var(--raised); color:var(--text) }
+.sessions.nolist { grid-template-columns:minmax(0,1fr) }
+.sessions.nolist > * { grid-column:1 }
+/* a narrow side stacks its panes */
+@container lane (max-width:760px) {
+  .split.row { flex-direction:column }
+  .split.row > .gut { width:auto; height:10px; cursor:row-resize }
+  .split.row > .gut::after { inset:4px 0 }
+}
+/* the joined project tab of a split, like Chrome's split view: a half per side, the focused one with the colour bar */
+.ppair { position:relative; flex:0 1 auto; min-width:0; display:flex; align-items:flex-end; height:34px; border-radius:7px 7px 0 0; background:var(--chrome) }
+.ppair::before, .ppair::after { content:""; position:absolute; bottom:0; width:7px; height:7px; pointer-events:none }
+.ppair::before { left:-7px; background:radial-gradient(circle at 0 0, transparent 7px, var(--chrome) 7.5px) }
+.ppair::after { right:-7px; background:radial-gradient(circle at 100% 0, transparent 7px, var(--chrome) 7.5px) }
+.ppair .ptab { background:none }
+.ppair .ptab::before, .ppair .ptab::after { display:none }
+.ppair .ptab[aria-selected="true"] { background:linear-gradient(90deg, var(--claude), var(--dev), var(--gemini), var(--codex), var(--db)) top / 100% 2px no-repeat }
+.ppair .ptab:not([aria-selected="true"]) { color:var(--muted) }
+.ppair .ptab + .ptab::after { display:block; left:0; right:auto; top:9px; bottom:9px; width:1px; height:auto; background:var(--line2) }
+.ptab i.ri { background:none }
+.ptab i.ri .g { width:16px; height:16px }
+/* a project tab dragged onto the window's left or right half */
+.tabdrop { position:fixed; left:76px; top:42px; right:0; bottom:26px; z-index:30; display:flex }
+.tabdrop > div { flex:1; margin:8px; display:grid; place-items:center; border:2px dashed transparent; border-radius:10px }
+.tabdrop > .on { border-color:var(--brand); background:color-mix(in srgb, var(--brand) 12%, transparent) }
+.tabdrop span { padding:7px 12px; border-radius:8px; background:var(--pane); box-shadow:var(--shadow); font-weight:600; font-size:12.5px }

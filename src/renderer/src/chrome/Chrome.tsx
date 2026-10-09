@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useApp, set, curSession, isDraft, acctColor, acctIcon, acctName, modelLabel, shown, toast, type ChatState } from '../state/store'
-import { addProject, showProject, closeProject, openProject, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick } from '../state/actions'
+import { useApp, set, get, sideKey, curSession, isDraft, acctColor, acctIcon, acctName, modelLabel, shown, toast, type ChatState } from '../state/store'
+import { addProject, showProject, closeProject, openProject, splitSide, focusSide, newSession, switchSession, closeSession, finishSession, addPane, activeChat, send, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick } from '../state/actions'
 import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem } from '../ui'
-import type { LightTheme, DarkTheme, LogEntry, MeetingState, Workflow } from '../../../shared/types'
+import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../../shared/types'
+import { APPS, AppTab, type AppView } from './Sides'
 import { call, errText, kbd, OS } from '../api'
 import { Avatar, setPref, pickPalette, useRailIcons, useCalRail } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
@@ -22,6 +23,9 @@ export function ProjectTabs() {
   const inFiles = useApp((s) => s.view === 'files')
   const inQuick = useApp((s) => s.view === 'quick')
   const hasQuick = useApp((s) => s.quick.some((id) => quickOpen(s.chats[id])))
+  const sides = useApp((s) => s.sides)
+  const focus = useApp((s) => s.focus)
+  const split = sides.length > 1
   // the last quick chat done: the tab goes, and so does its view
   useEffect(() => {
     if (inQuick && !hasQuick) set({ view: 'sessions' })
@@ -31,6 +35,7 @@ export function ProjectTabs() {
   const [editing, setEditing] = useState<string | null>(null)
   const [dragging, setDragging] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  const [drop, setDrop] = useState<'left' | 'right' | null>(null)
   // Tab lefts captured right before a reorder, so the layout effect can slide each tab from where it was (FLIP).
   const lefts = useRef(new Map<string, number>())
   useLayoutEffect(() => {
@@ -65,51 +70,81 @@ export function ProjectTabs() {
     const el = strip.current
     if (el) setOverflow(el.scrollWidth > el.clientWidth + 1)
   }, [active, inFiles, inQuick, projects.length])
+  const tab = (p: Project, sel: boolean, open: () => void) => (
+    <button key={p.id} data-pid={p.id} className={dragging === p.id ? 'ptab drag' : 'ptab'} role="tab" aria-selected={sel} style={{ ['--c' as any]: `var(${p.color})` }} onClick={open} title={`${p.name} · ${p.path}`}
+      onDoubleClick={() => setEditing(p.id)}
+      onContextMenu={(e) => { e.preventDefault(); menuAt(e.currentTarget, [
+        { icon: <Stroke d={SPLIT} />, label: t('Open in split view'), disabled: !canSplit(p.id, 'sessions'), onClick: () => splitSide({ pid: p.id, view: 'sessions' }) },
+        { icon: <Stroke d={SPLIT} />, label: t('Split with this project’s Code'), kbd: '⌘\\', disabled: !canSplit(p.id, 'code'), onClick: () => splitSide({ pid: p.id, view: 'code' }) },
+        { sep: true },
+        { label: t('Rename'), onClick: () => setEditing(p.id) },
+        { label: t('Reset name'), onClick: () => rename(p.id, '') },
+      ]) }}
+      draggable={editing !== p.id} onDragStart={(e) => { dragPid = p.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); requestAnimationFrame(() => setDragging(p.id)) }}
+      onDragOver={(e) => {
+        if (!dragPid || dragPid === p.id) return
+        e.preventDefault()
+        const from = projects.findIndex((x) => x.id === dragPid), to = projects.findIndex((x) => x.id === p.id)
+        const r = e.currentTarget.getBoundingClientRect(), mid = r.left + r.width / 2
+        // Only past the midpoint, so tabs of different widths don't flip back and forth.
+        if (from < 0 || (from < to ? e.clientX < mid : e.clientX > mid)) return
+        strip.current!.querySelectorAll<HTMLElement>('[data-pid]').forEach((el) => lefts.current.set(el.dataset.pid!, el.getBoundingClientRect().left))
+        const next = [...projects]
+        next.splice(to, 0, next.splice(from, 1)[0])
+        set({ projects: next })
+      }}
+      onDrop={(e) => e.preventDefault()}
+      onDragEnd={() => { if (dragPid) call('projects:order', useApp.getState().projects.map((x) => x.id)); dragPid = null; setDragging(null) }}>
+      <i>{(p.name.match(/[a-z0-9]/i)?.[0] ?? '?').toUpperCase()}</i>
+      {editing === p.id ? (
+        <input autoFocus defaultValue={p.name} aria-label={t('Project name')} onFocus={(e) => e.currentTarget.select()} onClick={(e) => e.stopPropagation()}
+          onBlur={(e) => rename(p.id, e.currentTarget.value)}
+          onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setEditing(null) }}
+          onKeyUp={(e) => e.key === ' ' && e.preventDefault()} /> // inside the tab's button: Space's keyup would click it, opening the project and ending the rename
+      ) : <b>{p.name}</b>}
+      <span className="x" role="button" aria-label={t('Close {name}', { name: p.name })} onClick={(e) => { e.stopPropagation(); confirmDlg({ title: t('Close {name}?', { name: p.name }), body: t('Its shells are killed. Chats and layout are kept for when you open it again.'), yes: t('Close project'), onYes: () => closeProject(p.id) }) }}>×</span>
+    </button>
+  )
+  // In a split the sides' projects (and app views) join into one tab, where the first of them sits; a half focuses its side.
+  const halves: { key: string; i: number; p?: Project; app?: AppView }[] = []
+  if (split)
+    sides.forEach((x, i) => {
+      const app = x.view in APPS ? (x.view as AppView) : undefined
+      const h = halves.find((h) => h.key === (app ?? x.pid))
+      if (!h) halves.push({ key: app ?? x.pid ?? '', i, app, p: app ? undefined : projects.find((p) => p.id === x.pid) })
+      else if (i === focus) h.i = i
+    })
+  const pair = split && (
+    <div className="ppair" key="pair">
+      {halves.map((h) => (h.app ? <AppTab key={h.key} view={h.app} on={h.i === focus} onClick={() => focusSide(h.i)} /> : h.p && tab(h.p, h.i === focus, () => focusSide(h.i))))}
+    </div>
+  )
+  const at = projects.find((p) => halves.some((h) => h.p === p))
+  const dragName = projects.find((p) => p.id === dragging)?.name ?? ''
+  // Quick and Files already in a side: their tab focuses it
+  const toSide = (v: 'quick' | 'files', open: () => void) => {
+    const i = sides.findIndex((x) => x.view === v)
+    if (i >= 0) focusSide(i)
+    else open()
+  }
   return (
     <div className="top">
       <div className="lights" />
       <div className="ptabs" role="tablist" aria-label={t('Projects')} ref={strip}>
         {hasQuick && (
-          <button className="ptab" role="tab" aria-selected={inQuick} style={{ ['--c' as any]: 'var(--brand)' }} onClick={() => openQuick()} title={t('From the quick bar (double-tap left ⌘)')}>
+          <button className="ptab" role="tab" aria-selected={!split && inQuick} style={{ ['--c' as any]: 'var(--brand)' }} onClick={() => toSide('quick', openQuick)} title={t('From the quick bar (double-tap left ⌘)')}>
             <i>{t('Quick chat')[0]}</i>
             <b>{t('Quick chat')}</b>
           </button>
         )}
         {files && (
-          <button className="ptab" role="tab" aria-selected={inFiles} style={{ ['--c' as any]: 'var(--dev)' }} onClick={() => set({ view: 'files' })} title={t('Files opened from {files}', { files: OS.files })}>
+          <button className="ptab" role="tab" aria-selected={!split && inFiles} style={{ ['--c' as any]: 'var(--dev)' }} onClick={() => toSide('files', () => set({ view: 'files' }))} title={t('Files opened from {files}', { files: OS.files })}>
             <i>{t('Files')[0]}</i>
             <b>{t('Files')}</b>
           </button>
         )}
-        {projects.map((p) => (
-          <button key={p.id} data-pid={p.id} className={dragging === p.id ? 'ptab drag' : 'ptab'} role="tab" aria-selected={p.id === active && !inFiles && !inQuick} style={{ ['--c' as any]: `var(${p.color})` }} onClick={() => openProject(p.id)} title={`${p.name} · ${p.path}`}
-            onDoubleClick={() => setEditing(p.id)}
-            onContextMenu={(e) => { e.preventDefault(); menuAt(e.currentTarget, [{ label: t('Rename'), onClick: () => setEditing(p.id) }, { label: t('Reset name'), onClick: () => rename(p.id, '') }]) }}
-            draggable={editing !== p.id} onDragStart={(e) => { dragPid = p.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); requestAnimationFrame(() => setDragging(p.id)) }}
-            onDragOver={(e) => {
-              if (!dragPid || dragPid === p.id) return
-              e.preventDefault()
-              const from = projects.findIndex((x) => x.id === dragPid), to = projects.findIndex((x) => x.id === p.id)
-              const r = e.currentTarget.getBoundingClientRect(), mid = r.left + r.width / 2
-              // Only past the midpoint, so tabs of different widths don't flip back and forth.
-              if (from < 0 || (from < to ? e.clientX < mid : e.clientX > mid)) return
-              strip.current!.querySelectorAll<HTMLElement>('[data-pid]').forEach((el) => lefts.current.set(el.dataset.pid!, el.getBoundingClientRect().left))
-              const next = [...projects]
-              next.splice(to, 0, next.splice(from, 1)[0])
-              set({ projects: next })
-            }}
-            onDrop={(e) => e.preventDefault()}
-            onDragEnd={() => { if (dragPid) call('projects:order', useApp.getState().projects.map((x) => x.id)); dragPid = null; setDragging(null) }}>
-            <i>{(p.name.match(/[a-z0-9]/i)?.[0] ?? '?').toUpperCase()}</i>
-            {editing === p.id ? (
-              <input autoFocus defaultValue={p.name} aria-label={t('Project name')} onFocus={(e) => e.currentTarget.select()} onClick={(e) => e.stopPropagation()}
-                onBlur={(e) => rename(p.id, e.currentTarget.value)}
-                onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setEditing(null) }}
-                onKeyUp={(e) => e.key === ' ' && e.preventDefault()} /> // inside the tab's button: Space's keyup would click it, opening the project and ending the rename
-            ) : <b>{p.name}</b>}
-            <span className="x" role="button" aria-label={t('Close {name}', { name: p.name })} onClick={(e) => { e.stopPropagation(); confirmDlg({ title: t('Close {name}?', { name: p.name }), body: t('Its shells are killed. Chats and layout are kept for when you open it again.'), yes: t('Close project'), onYes: () => closeProject(p.id) }) }}>×</span>
-          </button>
-        ))}
+        {!at && pair}
+        {projects.map((p) => (p === at ? pair : halves.some((h) => h.p === p) ? null : tab(p, !split && p.id === active && !inFiles && !inQuick, () => openProject(p.id))))}
       </div>
       {overflow && (
         <button className="plist" title={t('All projects')} aria-label={t('All projects')} onClick={(e) => menuAt(e.currentTarget, [
@@ -132,9 +167,33 @@ export function ProjectTabs() {
       </button>
       <Avatar />
       {creating && <NewProject onClose={() => setCreating(false)} />}
+      {/* a tab dragged onto the window's left or right half opens there, as a side */}
+      {dragging && canSplit(dragging, 'sessions') && (
+        <div className="tabdrop">
+          {(['left', 'right'] as const).map((at) => (
+            <div key={at} className={drop === at ? 'on' : ''} onDragOver={(e) => { e.preventDefault(); setDrop(at) }} onDragLeave={() => setDrop(null)}
+              onDrop={(e) => {
+                e.preventDefault()
+                // the dragged tab moves into the joined tab and can miss its dragend: done with the drag first
+                const pid = dragPid
+                if (pid) call('projects:order', get().projects.map((x) => x.id)) // a reorder on the way here sticks
+                dragPid = null
+                setDragging(null)
+                setDrop(null)
+                if (pid) splitSide({ pid, view: 'sessions' }, at)
+              }}>
+              {drop === at && <span>{at === 'left' ? t('Drop to open {name} on the left', { name: dragName }) : t('Drop to open {name} on the right', { name: dragName })}</span>}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
+
+const SPLIT = 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM12 4v16'
+/** Room for one more side, and none showing this already. */
+const canSplit = (pid: string, view: 'sessions' | 'code') => get().sides.length < 3 && !get().sides.some((s) => sideKey(s) === sideKey({ pid, view }))
 
 const CHECK = 'M5 12.5l4.5 4.5L19 7.5'
 const Stroke = ({ d }: { d: string }) => (

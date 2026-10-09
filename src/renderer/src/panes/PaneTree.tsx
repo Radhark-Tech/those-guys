@@ -38,6 +38,7 @@ export function paneMenu(pid: string, sid: number | null): MenuItem[] {
 }
 
 let dragSid: number | null = null
+let dragPid: string | null = null // its project: another side's panes aren't this tree's
 
 /** Where a drop lands: the outer quarter of each edge splits that side; the middle swaps. */
 function dropZone(e: React.DragEvent): Side | 'swap' {
@@ -51,7 +52,7 @@ function dropZone(e: React.DragEvent): Side | 'swap' {
 
 function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSProperties }) {
   const pane = useApp((s) => s.ws[pid].panes[sid])
-  const focused = useApp((s) => curSession(s.ws[pid])?.focus === sid)
+  const focused = useApp((s) => s.active === pid && s.view === 'sessions' && curSession(s.ws[pid])?.focus === sid) // only in the focused side
   const chat = useApp((s) => (pane?.chatId ? s.chats[pane.chatId] : null))
   const solo = useApp((s) => curSession(s.ws[pid])?.panes.length === 1)
   const zoomed = useApp((s) => curSession(s.ws[pid])?.zoom === sid)
@@ -83,20 +84,20 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
         const copy: MenuItem[] = sel ? [{ icon: '⧉', label: t('Copy'), kbd: '⌘C', onClick: () => navigator.clipboard.writeText(sel) }, { sep: true }] : []
         openMenu(e.clientX, e.clientY, [...copy, ...paneMenu(pid, sid)])
       }}
-      onDragOver={(e) => { if (dragSid != null && dragSid !== sid) { e.preventDefault(); setDrop(dropZone(e)) } }}
+      onDragOver={(e) => { if (dragSid != null && dragPid === pid && dragSid !== sid) { e.preventDefault(); setDrop(dropZone(e)) } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node)) setDrop(null) }}
       onDrop={(e) => {
         e.preventDefault()
         setDrop(null)
-        if (dragSid == null || dragSid === sid) return
+        if (dragSid == null || dragPid !== pid || dragSid === sid) return
         const z = dropZone(e)
         if (z === 'swap') swapPanes(pid, dragSid, sid)
         else movePane(pid, dragSid, sid, z)
       }}
     >
       <header className="ph" draggable={!editing} title={t('Drag to move · double-click the title to rename')}
-        onDragStart={(e) => { dragSid = sid; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(sid)) }}
-        onDragEnd={() => (dragSid = null)}>
+        onDragStart={(e) => { dragSid = sid; dragPid = pid; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(sid)) }}
+        onDragEnd={() => (dragSid = dragPid = null)}>
         {pane.kind === 'shell' && <span className="ix" title={t('Change color')} onClick={() => recolorPane(pid, sid)}>❯</span>}
         {pane.kind === 'shell' && <span className="led on" />}
         {chat?.busy && <span className="led busy" />}
@@ -125,10 +126,10 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
 
 function SplitView({ pid, node, path, style }: { pid: string; node: Split; path: number[]; style?: CSSProperties }) {
   const ref = useRef<HTMLDivElement>(null)
-  const row = node.dir === 'row'
 
   const startDrag = (i: number, ev: React.PointerEvent) => {
     ev.preventDefault()
+    const row = getComputedStyle(ref.current!).flexDirection === 'row' // a narrow side stacks rows (app.css)
     const kids = [...ref.current!.children].filter((c) => !c.classList.contains('gut'))
     const A = kids[i - 1].getBoundingClientRect()
     const B = kids[i].getBoundingClientRect()

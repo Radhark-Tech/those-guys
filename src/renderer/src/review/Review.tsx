@@ -1,10 +1,10 @@
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
-import { useApp, acct, acctLogo, modelLabel, defaultModel, effortLabel, toast, ago } from '../state/store'
-import { refreshPrs, openPr, loadChat, addProject, prFilter, setPrFilter, followUpPr, type PrFilter } from '../state/actions'
+import { useApp, get, set, acct, acctLogo, modelLabel, defaultModel, effortLabel, toast, ago, type Side as WinSide } from '../state/store'
+import { refreshPrs, openPr, loadChat, addProject, prFilter, setPrFilter, followUpPr, splitSide, closeSide, type PrFilter } from '../state/actions'
 import { popAt, closePop, menuAt, confirmDlg } from '../ui'
-import { call, errText, isWin } from '../api'
+import { call, errText, isWin, mod, kbd } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane } from '../panes/ChatPane'
 import { Loader } from '../panes/AgentMark'
@@ -12,12 +12,12 @@ import { FileIcon } from '../look'
 import { stored, keep } from '../meetings/Meetings'
 import { parseDiff, findFile, fileKey, reviewBody, withLines, excerpt, zoomAt, type DiffFile, type DiffLine, type Quote, type View } from './diff'
 import { Ask } from './Ask'
-import { searchWords, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../../../shared/types'
+import { prPid, searchWords, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
 
 type Tab = 'overview' | 'guide' | 'diff' | 'test'
 type Tick = (key: string, on: boolean) => void
-type Go = (path: string, line?: number, within?: string) => void // within: the id of the part of the tab to look in first, or 'diff' for the Diff tab
+type Go = (path: string, line?: number, within?: string) => void // within: the id of the part of the tab to look in first, 'diff' for the Diff tab, or 'code' for Code when it's beside
 type Drafts = NonNullable<ReviewState['drafts']>
 type Side = LineComment['side']
 type Check = ReviewGuide['steps'][number]['checks'][number]
@@ -28,6 +28,7 @@ type Check = ReviewGuide['steps'][number]['checks'][number]
 const Lines = createContext<{
   posted: PrDetail['comments']; drafts: Drafts; sha: string; put: (f: (d: Drafts) => Drafts) => void; send: (c: LineComment) => Promise<void>
   checks: Check[]; fileAt: (path: string) => Promise<string>; ask: (q: Quote) => void
+  beside?: (path: string, line?: number) => void; inCode: boolean // Code beside, at a line; Code shows this PR already
 } | null>(null)
 const LOOK = 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5'
 const CHAT = 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z'
@@ -40,7 +41,9 @@ const PALETTE = {
 const EXPAND = 'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7'
 const CLOSE = 'M6 6l12 12M18 6L6 18'
 const MODEL_KEY = 'tg.prModel'
+const FOLD_KEY = 'tg.prFolded'
 const CHECK = 'M5 12.5l4.5 4.5L19 7.5'
+const SPLIT = 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM12 4v16'
 const Ic = ({ d }: { d: string }) => <svg className="ico" viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>
 const pad = (n: number) => String(n).padStart(2, '0')
 /** A spot-check's section, line..end (capped: an agent's end can run far). */
@@ -80,6 +83,7 @@ export function ReviewView() {
   const prs = useApp((s) => s.prs)
   const sel = useApp((s) => s.prSel)
   const projects = useApp((s) => s.projects)
+  const split = useApp((s) => s.sides.length > 1) // the PR list folds into the side header's switcher (ReviewSideHead)
   const [gh, setGh] = useState<'missing' | 'login' | 'ready' | null>(null)
   const [f, setF] = useState(prFilter)
   const [q, setQ] = useState(f.q) // the search as it's typed; it asks GitHub on Enter or on leaving the box
@@ -120,6 +124,19 @@ export function ReviewView() {
     for (const p of prs ?? []) m.set(p.repo, [...(m.get(p.repo) ?? []), p])
     return [...m]
   }, [prs])
+  const [folded, setFolded] = useState<Record<string, boolean>>(() => stored(FOLD_KEY) ?? {})
+  const fold = (next: Record<string, boolean>) => (setFolded(next), keep(FOLD_KEY, next))
+  // ⌥⌘[ folds every repo, ⌥⌘] opens them all, like VS Code's folding (e.code: ⌥ changes e.key)
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const all = ({ BracketLeft: true, BracketRight: false } as Record<string, boolean>)[e.code]
+      if (!mod(e) || !e.altKey || e.shiftKey || all === undefined) return
+      e.preventDefault()
+      fold(all ? Object.fromEntries(groups.map(([r]) => [r, true])) : {})
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [groups])
   const tint = (pid?: string) => {
     const c = projects.find((p) => p.id === pid)?.color
     return { ['--cc' as any]: c ? `var(${c})` : 'var(--faint)' }
@@ -135,7 +152,7 @@ export function ReviewView() {
     </button>
   )
   return (
-    <div className="view skills wf">
+    <div className={`view skills wf${split ? ' rsplit' : ''}`}>
       <nav className="slist" aria-label={t('Review')}>
         <div className="shead">
           <b>{t('Review')}</b>
@@ -145,7 +162,7 @@ export function ReviewView() {
           <div className="rfilter">
             <div className="seg" role="radiogroup" aria-label={t('Which PRs')}>
               <button role="radio" aria-checked={f.scope === 'mine'} title={t('Asked to review or assigned to you')} onClick={() => filter({ scope: 'mine' })}>{t('For me')}</button>
-              <button role="radio" aria-checked={f.scope === 'repos'} title={t('Every open PR in the repos open here, yours too')} onClick={() => filter({ scope: 'repos' })}>{t('All::prs')}</button>
+              <button role="radio" aria-checked={f.scope === 'repos'} title={t('Every open PR in the repos open here, yours too')} onClick={() => filter({ scope: 'repos' })}>{t('Opened here')}</button>
             </div>
             <div>
               <input className="sfind" type="search" value={q} placeholder={t('GitHub filter: -author:dependabot[bot]')} aria-label={t('GitHub filter')} title={t('GitHub’s search syntax, like -author:dependabot[bot] label:bug draft:false. Enter applies it.')}
@@ -165,8 +182,11 @@ export function ReviewView() {
           ) : (
             groups.map(([repo, list]) => (
               <div key={repo} className="sgroup">
-                <div className="sh" style={tint(list[0].projectId)} title={list[0].projectId ? undefined : t('Open its folder to check its PRs out')}>{repo} <small>{list.length}</small>{!list[0].projectId && <em>{t('not open here')}</em>}</div>
-                {list.map(row)}
+                <button className="sh" style={tint(list[0].projectId)} aria-expanded={!folded[repo]} onClick={() => fold({ ...folded, [repo]: !folded[repo] })}
+                  title={list[0].projectId ? kbd(t('Fold · ⌥⌘[ folds all, ⌥⌘] opens all')) : t('Open its folder to check its PRs out')}>
+                  <Ic d="M6 9l6 6 6-6" />{repo} <small>{list.length}</small>{!list[0].projectId && <em>{t('not open here')}</em>}
+                </button>
+                {!folded[repo] && list.map(row)}
               </div>
             ))
           )}
@@ -185,6 +205,18 @@ export function ReviewView() {
         </div>
       )}
     </div>
+  )
+}
+
+/** Review's side header when the window is split: the PR open, and a menu of the others to switch to. */
+export function ReviewSideHead() {
+  const prs = useApp((s) => s.prs)
+  const sel = useApp((s) => s.prSel)
+  const title = prs?.find((p) => p.repo === sel?.repo && p.number === sel.number)?.title
+  return (
+    <button className="prsw" disabled={!prs?.length} onClick={(e) => menuAt(e.currentTarget, (prs ?? []).map((p) => ({ label: `#${p.number} ${p.title}`, onClick: () => openPr(p.repo, p.number) })))}>
+      <b>{t('Review')}{sel && ` #${sel.number}`}</b>{title && <span>{title}</span>}<Ic d="M6 9l6 6 6-6" />
+    </button>
   )
 }
 
@@ -304,12 +336,56 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     void load() // checked out at its latest commit
   }))
   const checkout = () => act('checkout', async () => (await call('prs:checkout', repo, number), await load()))
-  const cleanup = () => act('cleanup', async () => (await call('prs:cleanup', repo, number), await load()))
+  const cleanup = () => act('cleanup', async () => {
+    const { refs, isDirty } = await import('../code/codeStore') // lazily: it brings Monaco
+    if (d?.checkout && [...refs.keys()].some((p) => p.startsWith(d.checkout + '/') && isDirty(p))) throw new Error(t('Code has unsaved edits in this checkout. Save or undo them first.'))
+    await call('prs:cleanup', repo, number)
+    const i = get().sides.findIndex((s) => s.pr?.repo === repo && s.pr.number === number)
+    if (i >= 0) closeSide(i)
+    await load()
+  })
 
-  /** To a file, or a line in it: in this tab when it shows the file (one the PR doesn't change shows only in its step), else in Diff. */
+  // Code beside: the PR's checkout in the window's Code side (a new one on the right), Review keeping the focus
+  const sides = useApp((s) => s.sides)
+  const code = sides.find((s) => s.view === 'code')
+  const branch = !!d?.checkout && d.checkout === projects.find((p) => p.id === d.projectId)?.path // reviews switch the project's branch
+  const inCode = !!code && (code.pr ? code.pr.repo === repo && code.pr.number === number : branch && code.pid === d?.projectId)
+  const live = useRef(true) // a checkout that ends after this PR closed leaves the sides alone
+  useEffect(() => () => void (live.current = false), [])
+  const toCode = async (dir: string, path?: string, line?: number) => {
+    const { openFile, setPrDir } = await import('../code/codeStore') // lazily: it brings Monaco
+    if (!live.current) return
+    const pid = d!.projectId!, here = dir === projects.find((p) => p.id === pid)?.path
+    const side: Omit<WinSide, 'id'> = here ? { pid, view: 'code' } : { pid, view: 'code', pr: { repo, number, dir } }
+    const codePid = here ? pid : prPid(repo, number)
+    if (!here) setPrDir(codePid, dir)
+    const { sides } = get(), c = sides.findIndex((s) => s.view === 'code' || s.view === 'files') // Files is the window's one editor too
+    const i = c >= 0 || sides.length < 3 ? c : sides.findLastIndex((s) => s.view !== 'review') // 3 sides already: Code takes the rightmost other
+    if (i >= 0) set({ sides: sides.map((s, j) => (j === i ? { ...side, id: s.id } : s)) })
+    else {
+      splitSide(side, 'right')
+      const r = get().sides.findIndex((s) => s.view === 'review')
+      if (r >= 0) set({ focus: r })
+    }
+    if (path) await openFile(codePid, `${dir}/${path}`, { line })
+  }
+  const beside = (path?: string, line?: number) => (d?.checkout ? void toCode(d.checkout, path, line)
+    : act('checkout', async () => (await toCode(await call('prs:checkout', repo, number), path, line), await load())))
+  // another PR opened while Code shows one: Code follows it to its checkout; in branch mode it stays
+  const followed = useRef(false)
+  useEffect(() => {
+    if (!d?.projectId || followed.current || !code?.pr || inCode) return
+    followed.current = true
+    if (d.checkout) void (!branch && toCode(d.checkout))
+    else void call('prefs:get').then((p) => void (p.reviewCheckout !== 'branch' && beside()))
+  }, [d])
+
+  /** To a file, or a line in it: in this tab when it shows the file (one the PR doesn't change shows only in its step), else in Diff; with Code beside, a line goes there. */
   const go: Go = (path, line, within) => {
     const f = files && findFile(files, path)
     const p = f?.path ?? path
+    if (inCode && (line || within === 'code') && within !== 'diff' && f?.status !== 'deleted') return beside(p, line)
+    if (within === 'code') within = undefined
     const here = within !== 'diff' && [...(body.current?.querySelectorAll<HTMLElement>('[data-path]') ?? [])].some((e) => e.dataset.path === p)
     if (!f && !here) return toast(t('{path} isn’t in this PR’s diff.', { path }))
     if (!here) setTab('diff')
@@ -343,6 +419,8 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     checks: st.guide?.steps.flatMap((x) => x.checks) ?? [],
     fileAt: (path: string) => texts.get(path) ?? texts.set(path, call('prs:file', repo, number, d.headSha, path)).get(path)!,
     ask: (q: Quote) => (setQuote(q), setAsking(true)),
+    beside: d.projectId ? beside : undefined,
+    inCode,
   }
   /** An Ask answer as your pending comment on the line it cites, shown there to edit. */
   const comment = (path: string, line: number, body: string) => {
@@ -400,6 +478,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
         {d?.projectId && (d.checkout
           ? <button className={`ib${behind ? ' behind' : ''}`} disabled={!!busy} title={d.checkout} onClick={(e) => checkoutMenu(e.currentTarget)}><Ic d="M6 3.5v12M18 9a6 6 0 0 1-6 6H8.5M6 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" />{busy === 'checkout' ? t('Checking out…') : behind ? t('Checkout is behind') : t('Checked out')}</button>
           : <button className="ib" disabled={!!busy} onClick={checkout}><Ic d="M6 3.5v12M18 9a6 6 0 0 1-6 6H8.5M6 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" />{busy === 'checkout' ? t('Checking out…') : t('Check out')}</button>)}
+        <button className={`ib${inCode ? ' press' : ''}`} style={{ ['--c' as any]: 'var(--codex)' }} disabled={!d?.projectId || !!busy} title={t('The PR’s checkout in Code, on the right')} onClick={() => beside()}><Ic d={SPLIT} />{t('Code beside')}</button>
         <button className="ib go" style={{ ['--c' as any]: 'var(--ok)' }} onClick={(e) => submit(e.currentTarget)}><Ic d={CHECK} />{t('Submit review')}{pending > 0 && <small className="cnt" title={t('Line comments waiting for the review')}>{pending}</small>}</button>
       </div>
       <div className="rtabs" role="tablist">
@@ -444,7 +523,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
       </Lines.Provider>
       {d && st && files && tab && (
         <Ask repo={repo} n={number} d={d} st={st} files={files} model={model} tab={tab} open={asking} setOpen={setAsking} quote={quote} setQuote={setQuote}
-          go={(path, line) => go(path, line)} comment={comment} />
+          go={(path, line) => go(path, line, 'code')} comment={comment} />
       )}
     </div>
   )
@@ -819,6 +898,7 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: 
         {f.status !== 'modified' && <span className="st">{STATUS()[f.status]}</span>}
         <Nums a={f.additions} d={f.deletions} />
         {onTick ? <label><input type="checkbox" checked={done} onChange={(e) => onTick(e.target.checked)} /> {t('Reviewed')}</label> : <span className="st">{t('unchanged')}</span>}
+        {cm?.beside && f.status !== 'deleted' && <button className="btn ghost sm" onClick={() => cm.beside!(f.path)}><Ic d={SPLIT} />{t('Open in Code')}</button>}
         {onClose && <button className="pa" title={t('Close')} aria-label={t('Close')} onClick={onClose}><Ic d={CLOSE} /></button>}
       </div>
       {open && loose.length > 0 && <div className="gloose">{loose.map((c, i) => <Fragment key={i}>{note(c, false)}</Fragment>)}</div>}
@@ -845,13 +925,15 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: 
                       const [side, line] = l.k === '-' ? (['LEFT', l.old] as const) : (['RIGHT', l.new] as const) // a removed line is on the old side
                       const p = at(l)
                       const spots = checks.filter((c) => c.line && last(c) === p) // under the section's last line, like GitHub's multi-line comments
+                      const toCode = cm?.beside && raw.status !== 'deleted' && l.k !== '-' ? () => cm.beside!(f.path, l.new) : undefined
                       return (
                         <Fragment key={li}>
                           <tr className={[l.k === '+' ? 'add' : l.k === '-' ? 'del' : '', p && checks.some((c) => c.line && p >= c.line && p <= last(c)) ? 'hl' : ''].join(' ').trim() || undefined} data-ln={l.new} data-old={l.old}>
-                            <td className="no">{l.old}</td>
-                            <td className="no">{l.new}</td>
+                            <td className="no" onClick={toCode}>{l.old}</td>
+                            <td className="no" onClick={toCode}>{l.new}</td>
                             <td className="sg">
                               {l.k === ' ' ? '' : l.k}
+                              {toCode && <button className="go2" onClick={toCode}><Ic d={SPLIT} />{cm!.inCode ? t('In Code') : t('Code beside')}</button>}
                               {cm && onTick && line && <button className="addc" title={t('Comment on this line')} aria-label={t('Comment on this line')} onClick={() => setForm({ side, line })}><Ic d="M12 5v14M5 12h14" /></button>}
                             </td>
                             {html?.[hi] ? <td className="cd" dangerouslySetInnerHTML={{ __html: html[hi]![li] }} /> : <td className="cd">{l.text}</td>}

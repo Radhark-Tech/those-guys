@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { FILES, QUICK, type Project } from '../shared/types'
+import { FILES, QUICK, isPrPid, type Project } from '../shared/types'
 import { ARGS, badArgs, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, QuickSendSchema, ReviewMarkSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
 import { load, save } from './store'
 import * as pty from './pty'
@@ -43,6 +43,12 @@ let projects: Project[] = []
 const projectPath = (id: string) => {
   if (id === FILES) return homedir() // the Files space's terminal starts at home
   if (id === QUICK) return (mkdirSync(join(workflows.home(), 'quick'), { recursive: true }), join(workflows.home(), 'quick'))
+  const pr = isPrPid(id) && id.match(/^pr:(.+)#(\d+)$/)
+  if (pr) { // a PR's checkout; after a restart, its default worktree
+    const dir = prs.prDirs.get(id) ?? prs.base(pr[1], Number(pr[2]))
+    if (!existsSync(join(dir, '.git'))) throw new Error(t('Unknown project'))
+    return (prs.prDirs.set(id, dir), dir)
+  }
   const p = projects.find((x) => x.id === id)
   if (!p) throw new Error(t('Unknown project'))
   return p.path
@@ -315,7 +321,7 @@ function registerIpc() {
 
   // the editor's file:// provider (VS Code services read and save through this)
   // ...and PR checkouts with a test chat in them (Review), so its links open there
-  const roots = () => [...projects.filter((p) => !p.closed).map((p) => p.path), ...looseFiles, ...checkouts(), join(workflows.home(), 'quick')]
+  const roots = () => [...projects.filter((p) => !p.closed).map((p) => p.path), ...looseFiles, ...checkouts(), ...prs.prDirs.values(), join(workflows.home(), 'quick')]
   handle('files:take', () => {
     const taken = pendingFiles
     pendingFiles = []
@@ -661,7 +667,9 @@ app.whenReady().then(() => {
     const rel = decodeURIComponent(u.pathname.slice(1))
     const [pid, ...name] = rel.split('/')
     const file = u.host === 'look' ? look.lookAssetPath(rel) : u.host === 'img' ? chats.pastePath(rel) : u.host === 'out' ? chats.outPath(pid, name.join('/')) : null
-    return file ? net.fetch(pathToFileURL(file).toString()) : new Response('not found', { status: 404 })
+    const notFound = () => new Response('not found', { status: 404 })
+    // a missing file (a deleted paste, a moved worktree) is a 404, not a rejected fetch Electron prints on every request
+    return file ? net.fetch(pathToFileURL(file).toString()).catch(notFound) : notFound()
   })
   projects = load<Project[]>('projects.json', []).map((p) => ({ ...p, path: slash(p.path) }))
   looseFiles = load<string[]>('loose-files.json', [])

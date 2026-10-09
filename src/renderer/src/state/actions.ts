@@ -1,5 +1,5 @@
 import { call, errText } from '../api'
-import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, type AppState, type Pane, type Session } from './store'
+import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, type AppState, type Pane, type Session, type Side as WinSide } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
 import { FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
 import { disposeTerm } from '../panes/terms'
@@ -50,12 +50,27 @@ export async function boot() {
   applyDark(prefs.darkTheme)
   applyLight(prefs.lightTheme)
   let active: string | null = null
+  let sides: WinSide[] = [], focus = 0
   try {
     active = localStorage.getItem('tg.active')
+    // the split comes back while two of its sides still have their project
+    const split = JSON.parse(localStorage.getItem('tg.split') ?? 'null')
+    const all: WinSide[] = split.sides.map((s: WinSide, i: number) => ({ ...s, id: s.id ?? i }))
+    sides = all.filter((s) => projects.some((p) => p.id === s.pid))
+    focus = Math.max(0, sides.indexOf(all[split.focus]))
   } catch {}
   if (!projects.find((p) => p.id === active)) active = projects[0]?.id ?? null
-  set({ projects, accounts, limits, active, workflows, teams, ready: true })
-  if (active) await openProject(active)
+  set({ projects, accounts, limits, active, workflows, teams, ready: true, ...(sides.length > 1 ? { sides, focus } : {}) })
+  if (sides.length > 1) {
+    for (const s of sides) await loadWs(s.pid!)
+    refreshGit()
+  } else if (active) await openProject(active)
+  useApp.subscribe((s, p) => {
+    if (s.sides !== p.sides || s.focus !== p.focus)
+      try {
+        localStorage.setItem('tg.split', JSON.stringify({ sides: s.sides, focus: s.focus }))
+      } catch {}
+  })
   void refreshQuick()
   void refreshCal()
   window.tg.on(onEvent)
@@ -67,13 +82,46 @@ export async function boot() {
 }
 
 export async function openProject(pid: string) {
-  const v = get().view
-  set({ active: pid, ...(v === 'files' ? { view: 'code' as const } : v === 'quick' ? { view: 'sessions' as const } : {}) })
+  const { view: v, sides, focus } = get()
+  const shows = (s: WinSide) => s.pid === pid && (s.view === 'sessions' || s.view === 'code' || s.view === 'artifacts')
+  const i = sides.findIndex(shows)
+  if (i >= 0 && !shows(sides[focus])) set({ focus: i }) // already in another side
+  else set({ active: pid, ...(v === 'files' ? { view: 'code' as const } : v === 'quick' ? { view: 'sessions' as const } : {}) })
   try {
     localStorage.setItem('tg.active', pid)
   } catch {}
   await loadWs(pid)
   refreshGit()
+}
+
+/* ---------- split sides ---------- */
+
+/** A new side at the window's left or right edge (3 at most), focused. */
+export function splitSide(side: Omit<WinSide, 'id'>, at: 'left' | 'right' = 'right') {
+  const { sides } = get()
+  if (sides.length >= 3) return
+  const s = { ...side, id: Math.max(...sides.map((x) => x.id)) + 1 }
+  set(at === 'left' ? { sides: [s, ...sides], focus: 0 } : { sides: [...sides, s], focus: sides.length })
+  if (side.pid) void loadWs(side.pid)
+  refreshGit()
+}
+
+/** The others fill the window. */
+export function closeSide(i: number) {
+  const { sides, focus } = get()
+  if (sides.length < 2) return
+  set({ sides: sides.filter((_, j) => j !== i), focus: focus > i || focus === sides.length - 1 ? focus - 1 : focus })
+  refreshGit()
+}
+
+export function focusSide(i: number) {
+  set({ focus: i })
+  refreshGit()
+}
+
+export function swapSides() {
+  const { sides, focus } = get()
+  if (sides.length === 2) set({ sides: [sides[1], sides[0]], focus: 1 - focus })
 }
 
 /** Bring a project's saved workspace into memory (a fresh session if it has none) without showing it. */
@@ -133,7 +181,10 @@ export async function closeProject(pid: string) {
   const projects = get().projects.filter((p) => p.id !== pid)
   const ws = { ...get().ws }
   delete ws[pid]
-  set({ projects, ws, active: get().active === pid ? projects[0]?.id ?? null : get().active })
+  // its sides close; the last one moves to the first project left
+  const { sides, focus } = get()
+  const left = sides.filter((s) => s.pid !== pid)
+  set({ projects, ws, sides: left.length ? left : [{ ...sides[focus], pid: projects[0]?.id ?? null }], focus: Math.max(0, left.indexOf(sides[focus])) })
   const next = get().active
   if (next) await openProject(next)
 }

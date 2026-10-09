@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { call, OS } from '../api'
 import { useApp, toast } from '../state/store'
 import { openMenu, confirmDlg } from '../ui'
-import { useCode, upd, openFile, bumpTree, rel, closeTab, pc, tabPath, renameFile } from './codeStore'
+import { useCode, upd, openFile, bumpTree, rel, closeTab, pc, tabPath, renameFile, projectOf } from './codeStore'
 import type { DirEntry } from '../../../shared/types'
 import { FileIcon } from '../look'
 import { t } from '../../../shared/i18n'
@@ -101,7 +101,7 @@ function Dir({ pid, dir, depth, edit, setEdit, badges }: { pid: string; dir: str
 }
 
 export function Explorer({ pid }: { pid: string }) {
-  const project = useApp((s) => s.projects.find((p) => p.id === pid))!
+  const project = useApp(() => projectOf(pid))!
   const git = useApp((s) => s.git[pid])
   const active = useCode((s) => s.byProject[pid]?.active)
   const changesOpen = useCode((s) => !!s.byProject[pid]?.changesOpen)

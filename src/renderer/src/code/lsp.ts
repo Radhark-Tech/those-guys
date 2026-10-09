@@ -2,7 +2,8 @@ import * as vscode from 'vscode'
 import { MonacoLanguageClient } from 'monaco-languageclient'
 import { CloseAction, ErrorAction } from 'vscode-languageclient/browser'
 import { AbstractMessageReader, AbstractMessageWriter, type DataCallback, type Message, type Disposable } from 'vscode-jsonrpc/browser'
-import { get as appGet, toast } from '../state/store'
+import { toast } from '../state/store'
+import { projectOf } from './codeStore'
 import { t } from '../../../shared/i18n'
 
 /* The language servers run in the main process; these relay their JSON-RPC over IPC. */
@@ -78,7 +79,7 @@ export async function ensureLanguageClient(projectId: string, languageId: string
 }
 
 async function start(projectId: string, serverId: string, key: string): Promise<TgLanguageClient | null> {
-  const project = appGet().projects.find((p) => p.id === projectId)
+  const project = projectOf(projectId)
   if (!project) return null
   const reader = new IpcReader()
   readers.set(key, reader)

@@ -65,11 +65,24 @@ export interface ChatState {
   queue?: { text: string; imgs: string[] }[] // sent one by one as the chat goes idle
 }
 
+/** A side of the window: a project (remembered under app-level views too) and its view; `pr`: Code on a PR's checkout. */
+export interface Side {
+  id: number // keeps the side's view mounted through project switches, swaps and closes
+  pid: string | null
+  view: AppState['view']
+  pr?: { repo: string; number: number; dir: string }
+  list?: boolean
+}
+
 export interface AppState {
   ready: boolean
   projects: Project[]
+  /** `active` and `view` mirror `sides[focus]`: see reconcile. */
   active: string | null
   view: 'sessions' | 'code' | 'files' | 'quick' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'review'
+  /** The window's sides (1 to 3), left to right, and the one the rail, the shortcuts and the status bar act on. */
+  sides: Side[]
+  focus: number
   /** Files opened from Finder have tabs open: the Files tab shows in the project strip. */
   files: boolean
   accounts: { account: Account; models: ModelInfo[]; default: string }[]
@@ -112,6 +125,8 @@ export const useApp = create<AppState>(() => ({
   projects: [],
   active: null,
   view: 'sessions',
+  sides: [{ id: 0, pid: null, view: 'sessions' }],
+  focus: 0,
   files: (() => {
     try {
       return !!JSON.parse(localStorage.getItem('tg.code.files') ?? '{}').tabs?.length
@@ -145,6 +160,34 @@ export const useApp = create<AppState>(() => ({
 
 /** Unsent composer text per chat; set one before its pane mounts to prefill it. */
 export const drafts = new Map<string, { text: string; imgs: string[] }>()
+
+// What a side shows, for keeping two sides from showing the same: one Code (Files too) per window, monaco assumes it.
+export const sideKey = (s: Pick<Side, 'pid' | 'view'>) => (s.view === 'sessions' || s.view === 'artifacts' ? `${s.pid}:${s.view}` : s.view === 'files' ? 'code' : s.view)
+
+/**
+ * A patch with `active`/`view` kept mirroring the focused side: one setting `sides`/`focus` sets them from it, one setting
+ * only `active`/`view` writes them into it (its PR dropped once it leaves Code or the project). Another side showing what it now shows closes.
+ */
+export function reconcile(prev: AppState, patch: Partial<AppState>): Partial<AppState> {
+  // a full-state update carries sides/focus along unchanged: only changed ones count
+  const moved = (patch.sides !== undefined && patch.sides !== prev.sides) || (patch.focus !== undefined && patch.focus !== prev.focus)
+  if (!moved && !('active' in patch || 'view' in patch)) return patch
+  let sides = patch.sides ?? prev.sides, focus = patch.focus ?? prev.focus
+  if (!moved) {
+    const f = sides[focus], pid = 'active' in patch ? patch.active! : f.pid, view = patch.view ?? f.view
+    sides = sides.map((s, i) => (i === focus ? { ...s, pid, view, pr: view === 'code' && pid === s.pid ? s.pr : undefined } : s))
+  }
+  const dup = sides.findIndex((s, i) => i !== focus && sideKey(s) === sideKey(sides[focus]))
+  if (dup >= 0) {
+    sides = sides.filter((_, i) => i !== dup)
+    if (dup < focus) focus--
+  }
+  return { ...patch, sides, focus, active: sides[focus].pid, view: sides[focus].view }
+}
+// every write goes through it, direct useApp.setState calls too
+const raw = useApp.setState
+useApp.setState = (p: AppState | Partial<AppState> | ((s: AppState) => AppState | Partial<AppState>), replace?: boolean) =>
+  raw((s) => reconcile(s, typeof p === 'function' ? p(s) : p), replace as false)
 
 export const get = useApp.getState
 export const set = useApp.setState

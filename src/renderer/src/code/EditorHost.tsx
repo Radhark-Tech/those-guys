@@ -4,9 +4,13 @@ import { initVscode, monaco, setOpenEditor } from './vscode'
 import { Loader } from '../panes/AgentMark'
 import { useCode, refs, adoptRef, openFile, clearReveal, type Tab } from './codeStore'
 import { ImageView, MdView } from './Viewers'
+import { get as appGet } from '../state/store'
 import { t } from '../../../shared/i18n'
 
 type Status = { line: number; col: number; sel: number; lang: string }
+
+/** Code is the focused side: moved from another one (Review's Code beside), it leaves the keyboard there. */
+const focused = () => appGet().view === 'code' || appGet().view === 'files'
 
 // Each file's scroll and cursor, kept here so they outlive the Code view while you're in a session.
 const views = new Map<string, monaco.editor.ICodeEditorViewState | null>()
@@ -81,7 +85,7 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
         if (v) e.restoreViewState(v)
       }
       shown.current = tab.path
-      e.focus()
+      if (focused()) e.focus()
     } else {
       let cancelled = false
       // working copy: HEAD against your file · commit: its parent against it, both read-only
@@ -112,7 +116,7 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
     if (e.getModel() !== refs.get(tab.path)?.object.textEditorModel) return
     e.setPosition({ lineNumber: reveal.line, column: reveal.col })
     e.revealLineInCenterIfOutsideViewport(reveal.line)
-    e.focus()
+    if (focused()) e.focus()
     clearReveal()
   }, [ready, reveal, tab?.key, models])
 

@@ -3,7 +3,7 @@ import { toast, get as appGet } from '../state/store'
 import { confirmDlg } from '../ui'
 import { initVscode, createModelReference, monaco, fsProvider } from './vscode'
 import { ensureLanguageClient } from './lsp'
-import { FILES } from '../../../shared/types'
+import { FILES, type Project } from '../../../shared/types'
 import { errText } from '../api'
 import { t } from '../../../shared/i18n'
 
@@ -116,12 +116,22 @@ export function upd(pid: string, f: (p: ProjectCode) => ProjectCode) {
   } catch {}
 }
 
+/** PR checkouts Code can open like projects, by pr: id (prPid); Review fills it from the PR's checkout. Kept as Projects so selectors get the same object. */
+export const prDirs = new Map<string, Project>()
+export function setPrDir(pid: string, dir: string) {
+  const [, repo, n] = pid.match(/^pr:(.+)#(\d+)$/)!
+  if (prDirs.get(pid)?.path !== dir) prDirs.set(pid, { id: pid, path: dir, name: t('{repo} · PR #{n} checkout', { repo: repo.split('/')[1], n }), color: '' })
+}
+/** A project, or a PR checkout opened as one. */
+export const projectOf = (pid: string) => prDirs.get(pid) ?? appGet().projects.find((p) => p.id === pid)
+export const pathOf = (pid: string) => projectOf(pid)?.path
+
 const tabKey = (kind: Tab['kind'], path: string, ref?: string) => (ref ? `${kind}:${ref}:${path}` : `${kind}:${path}`)
 export const rel = (pid: string, path: string) => {
-  const root = appGet().projects.find((p) => p.id === pid)?.path ?? ''
+  const root = pathOf(pid) ?? ''
   return path.startsWith(root + '/') ? path.slice(root.length + 1) : path
 }
-export const abs = (pid: string, relPath: string) => `${appGet().projects.find((p) => p.id === pid)?.path}/${relPath}`
+export const abs = (pid: string, relPath: string) => `${pathOf(pid)}/${relPath}`
 
 /* ---------- tabs ---------- */
 

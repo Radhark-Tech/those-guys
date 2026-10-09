@@ -6,7 +6,7 @@ import { shell } from 'electron'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import { QUICK, searchWords, type LineComment, type ModelChoice, type Pr, type ChatMeta, type PrDetail, type Project, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../shared/types'
+import { QUICK, prPid, searchWords, type LineComment, type ModelChoice, type Pr, type ChatMeta, type PrDetail, type Project, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../shared/types'
 import { ReviewGuideSchema } from '../shared/ipc'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
@@ -30,6 +30,8 @@ export function base(repo: string, n: number): string {
   return join(reviewsDir(), ...parts, `pr-${n}`)
 }
 const key = (repo: string, n: number) => `${repo}#${n}`
+/** The worktree of each PR checked out here, by its pr: id: Code opens it like a project (index.ts). */
+export const prDirs = new Map<string, string>()
 const homes = new Map<string, string>() // a WSL distro's Linux home
 /**
  * Where a PR's worktree goes: beside its review. A project inside WSL gets it in that Linux's ~/those-guys/reviews
@@ -180,6 +182,7 @@ export async function getPr(repo: string, n: number): Promise<PrDetail> {
   // branch mode: checked out while the project is on the PR's branch. ponytail: gh names a fork's branch differently
   const onBranch = p && getPrefs().reviewCheckout === 'branch' && (await gitStatus(p.path))?.branch === d.headRefName
   const checkout = existsSync(join(dir, '.git')) ? dir : onBranch ? p.path : undefined
+  if (checkout === dir) prDirs.set(prPid(repo, n), dir)
   const checkoutSha = checkout && (await gitIn(checkout, 'rev-parse', 'HEAD').catch(() => null))?.stdout.trim() // may be behind headSha
   return {
     repo, number: n, title: d.title, author: d.author?.login ?? '', url: d.url, draft: !!d.isDraft, createdAt: Date.parse(d.createdAt), body: d.body ?? '',
@@ -278,6 +281,7 @@ const checkoutAt = (repo: string, n: number): Promise<{ dir: string; sha: string
     await gitIn(p.path, 'worktree', 'prune') // one removed by hand
     await gitIn(p.path, 'worktree', 'add', '--quiet', '--detach', pathFor(p.path, dir), sha) // git makes the folders
   }
+  prDirs.set(prPid(repo, n), dir)
   return { dir, sha }
 })
 export const checkout = (repo: string, n: number) => checkoutAt(repo, n).then((c) => c.dir)

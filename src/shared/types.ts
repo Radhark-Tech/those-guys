@@ -6,6 +6,9 @@ export type Provider = 'claude' | 'codex'
 export const FILES = 'files'
 /** Chats from the quick bar that belong to no project: they work in ~/those-guys/quick and list under Quick in Sessions. */
 export const QUICK = 'quick'
+/** A PR's checkout opened in Code like a project: pr:owner/repo#12. */
+export const prPid = (repo: string, n: number) => `pr:${repo}#${n}`
+export const isPrPid = (id: string) => id.startsWith('pr:')
 
 /** Alert sounds offered in settings: label → macOS system sound name. */
 export const SOUNDS = { Ping: 'Ping', Beep: 'Morse', Ding: 'Glass', 'Low bass': 'Basso' } as const
