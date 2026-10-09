@@ -1,7 +1,7 @@
 import { call, errText } from '../api'
 import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, tabsOf, type AppState, type Pane, type Session, type Side as WinSide } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
-import { FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
+import { CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
 import { disposeTerm } from '../panes/terms'
 import { loadLook } from '../look'
 import { answerMcp } from './mcp'
@@ -205,10 +205,10 @@ export async function loadWs(pid: string) {
     const saved = parseWs(await call('ws:get', pid))
     const ws = saved?.sessions.length ? saved : { sessions: [], cur: '', nextSid: 1, panes: {} }
     set({ ws: { ...get().ws, [pid]: ws } })
-    if (!curSession(ws)) await newSession(pid)
+    if (!curSession(ws)) await newSession(pid, pid === CONSOLE ? 'shell' : 'chat') // the Console has terminals only
     // chats referenced by panes need their logs in memory
     await Promise.all(Object.values(get().ws[pid].panes).filter((p) => p.chatId).map((p) => loadChat(p.chatId!)))
-    void syncHistory(pid)
+    if (pid !== CONSOLE) void syncHistory(pid)
   }
 }
 

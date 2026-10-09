@@ -9,7 +9,7 @@ import { call, errText, kbd, OS } from '../api'
 import { Avatar, setPref, pickPalette, useRailIcons, useCalRail } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
-import { DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
+import { CONSOLE, DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
 import { CHAT_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from '../panes/ChatPane'
 import { dateLocale, t } from '../../../shared/i18n'
 
@@ -265,6 +265,7 @@ export function Rail({ i }: { i: number }) {
       {nv('skills', 'Skills', '--gemini', '⌘4')}
       {nv('artifacts', t('Artifacts'), '--brand', '⌘5')}
       {nv('workflows', t('Workflows & teams'), '--tunnel', '⌘6')}
+      {nv('console', t('Console'), '--dev', '⌘8')}
       <hr className="rsep" />
       <button className="nv" aria-current={view === 'meetings'} style={tint('--db')} onClick={() => (focusSide(i), liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? t('Meetings · {status} ⌘7', { status: REC[rec] }) : t('Meetings ⌘7'))}>
         <RailIcon name="meetings" set={icons} />
@@ -327,6 +328,8 @@ function themeMenu(icons: RailIconSet): MenuItem[] {
 }
 
 export function addPaneMenu(pid: string, nextTo?: number): MenuItem[] {
+  // The Console has no project to chat in: terminals only
+  if (pid === CONSOLE) return [{ icon: SHELL_ICON, label: t('Shell'), kbd: '⌘T', onClick: () => addPane(pid, 'shell', { nextTo }) }]
   return [
     { icon: CHAT_ICON, label: t('Chat'), onClick: () => addPane(pid, 'chat', { nextTo }) },
     { icon: SHELL_ICON, label: t('Shell'), kbd: '⌘T', onClick: () => addPane(pid, 'shell', { nextTo }) },

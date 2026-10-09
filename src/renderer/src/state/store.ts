@@ -3,6 +3,7 @@ import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
 import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Team, Workflow } from '../../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
+import { CONSOLE } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
 
 export interface Pane {
@@ -85,7 +86,7 @@ export interface AppState {
   projects: Project[]
   /** `active` and `view` mirror `sides[focus]`: see reconcile. */
   active: string | null
-  view: 'sessions' | 'code' | 'files' | 'quick' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'review'
+  view: 'sessions' | 'code' | 'files' | 'quick' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'review' | 'console'
   /** The window's sides (1 or 2), left to right, and the one the shortcuts act on (the last clicked). */
   sides: Side[]
   focus: number
@@ -187,10 +188,11 @@ const beside = (sides: Side[], focus: number, i: number) =>
 /** The session side `i` shows: its project's current one, or its own beside the focused side on the same project. */
 export const sideSid = (s: Pick<AppState, 'sides' | 'focus' | 'ws'>, i: number) => {
   const x = s.sides[i]
+  if (x?.view === 'console') return s.ws[CONSOLE]?.cur // the Console is one workspace of its own, whatever project the side remembers
   return x?.pid ? (beside(s.sides, s.focus, i) ? x.sid : s.ws[x.pid]?.cur) : undefined
 }
 export const sideSession = (s: Pick<AppState, 'sides' | 'focus' | 'ws'>, i: number): Session | undefined => {
-  const pid = s.sides[i]?.pid, id = sideSid(s, i)
+  const pid = s.sides[i]?.view === 'console' ? CONSOLE : s.sides[i]?.pid, id = sideSid(s, i)
   return pid ? s.ws[pid]?.sessions.find((x) => x.id === id) : undefined
 }
 

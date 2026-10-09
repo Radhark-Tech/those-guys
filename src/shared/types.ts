@@ -6,6 +6,8 @@ export type Provider = 'claude' | 'codex'
 export const FILES = 'files'
 /** Chats from the quick bar that belong to no project: they work in ~/those-guys/quick and list under Quick in Sessions. */
 export const QUICK = 'quick'
+/** The Console view's workspace: terminals in the home folder, no project needed. Like FILES and QUICK it is never a real project. */
+export const CONSOLE = 'console'
 /** A PR's checkout opened in Code like a project: pr:owner/repo#12. */
 export const prPid = (repo: string, n: number) => `pr:${repo}#${n}`
 export const isPrPid = (id: string) => id.startsWith('pr:')
