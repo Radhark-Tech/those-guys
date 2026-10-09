@@ -42,8 +42,8 @@ export function selectedQuote(): Quote | undefined {
 /**
  * Ask about the PR: a button at the bottom right of the PR (not on Test, which has its chat) that opens a small chat over
  * it, knowing the whole PR unless lines are quoted. One chat per PR at a time; it's a session of the PR's project from its
- * first message, so Open in Sessions just goes there, and × marks it done. ⌘J opens and hides it, with the selected
- * diff lines when there are some.
+ * first message, so Open in Sessions just goes there (out of read only, into Build), and × marks it done. ⌘J opens and
+ * hides it, with the selected diff lines when there are some.
  */
 export function Ask({ repo, n, d, st, files, model, tab, open, setOpen, quote, setQuote, go, comment }: {
   repo: string; n: number; d: PrDetail; st: ReviewState; files: DiffFile[]; model: ModelChoice | null; tab: string
@@ -167,6 +167,8 @@ export function Ask({ repo, n, d, st, files, model, tab, open, setOpen, quote, s
   }
   const toSessions = async () => {
     if (!chat) return
+    // leaving Review for Sessions takes it out of read only, into its Build mode
+    if (chat.meta.mode === 'review') await call('chats:mode', chat.meta.id, chat.meta.work ?? 'auto')
     await keepInSessions(chat.meta)
     setOpen(false)
     void revealChat(chat.meta.projectId, chat.meta.id)
