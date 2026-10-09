@@ -15,7 +15,7 @@ import { replaceFile } from './store'
 import { dateLocale, t } from '../shared/i18n'
 import { PUBLIC } from '../shared/cal'
 
-/** ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/: meeting.json, transcript.md, snapshots/<hh-mm-ss>.jpg (screens shared in it), summary.md, and actions.json (what's still open) once summarized. */
+/** ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/: meeting.json, transcript.md, notes.md (what the user typed), snapshots/<hh-mm-ss>.jpg (screens shared in it), summary.md, and actions.json (what's still open) once summarized. */
 export const meetingsDir = () => join(home(), 'meetings')
 const dirOf = (id: string) => join(meetingsDir(), id)
 /** The recorder: resources/meetingd/main.swift, built into out/meetingd (dev) or Contents/Resources (packaged). */
@@ -66,7 +66,13 @@ const snapshots = (id: string) => {
     return []
   }
 }
-export const getMeeting = (id: string) => ({ meta: readMeta(known(id)), transcript: read(id, 'transcript.md'), summary: read(id, 'summary.md'), snapshots: snapshots(id) })
+export const getMeeting = (id: string) => ({ meta: readMeta(known(id)), transcript: read(id, 'transcript.md'), notes: read(id, 'notes.md'), summary: read(id, 'summary.md'), snapshots: snapshots(id) })
+/** What the user types in the meeting, kept as they go; the summary enhances it. */
+export function saveNotes(id: string, text: string) {
+  const f = join(dirOf(known(id)), 'notes.md')
+  writeFileSync(f + '.tmp', text)
+  replaceFile(f + '.tmp', f)
+}
 /** A snapshot's file, for the renderer to show; null when the name isn't one. */
 export function snapshotPath(id: string, file: string): string | null {
   try {
@@ -271,12 +277,16 @@ const userName = () => {
 
 const item = (i: ActionItem) => [i.text, i.owner, i.due].filter(Boolean).join(' · ')
 /** `earlier`: what was still open after the last related meeting, for the summary to say what this one finished. */
-const SUMMARY = (lang: MeetingLang, untitled?: boolean, earlier?: { title: string; items: ActionItem[] }, me = userName()) =>
+/** `notes`: the user typed some (notes.md), so the summary is them enhanced, Granola-style. */
+const SUMMARY = (lang: MeetingLang, untitled?: boolean, earlier?: { title: string; items: ActionItem[] }, notes?: boolean, me = userName()) =>
   (untitled ? `This meeting has no name yet: make the first line of summary.md "# " and a short name for it (3 to 6 words, in ${MEETING_LANGS[lang]}), nothing else on that line. ` : '') +
   `Read meeting.json and transcript.md in this folder: a meeting transcribed on-device (meeting.json says who it's for when labeled), so expect some misheard words (fix them from context). ` +
   `**Me** is the user, ${me}; **Them** the other participants (use their names when the transcript says them; when meeting.json has an event, its attendees are who was invited). ` +
-  `The summary gets shared (Slack, email), so never write "Me" or "Them" in it: write ${me} for the user, and the others' names or "the team". Write summary.md in this folder, in ${MEETING_LANGS[lang]}, with: ` +
-  `a short overview, key points, decisions, action items (owner and due date when said) and open questions. ` +
+  `The summary gets shared (Slack, email), so never write "Me" or "Them" in it: write ${me} for the user, and the others' names or "the team". Write summary.md in this folder, in ${MEETING_LANGS[lang]}, ` +
+  (notes
+    ? `as ${me}'s notes enhanced: notes.md has what they typed during the meeting, which is what mattered to them. Keep every line of it exactly as written, in its order, with its headings and bullets, and under each add what the transcript says about it (details, numbers, who said what). ` +
+      `Then add what the notes missed: decisions, action items (owner and due date when said) and open questions. `
+    : `with: a short overview, key points, decisions, action items (owner and due date when said) and open questions. `) +
   `If there's a snapshots folder, it has pictures of screens shared during the meeting, each named by when it was shown (hh-mm-ss, the transcript's clock): look at them and use what they show (slides, numbers, designs) where it helps. ` +
   `Match each to what was being discussed when it was shown, and put the ones that show it in summary.md on their own line right after that point, as ![a few words on what it shows](snapshots/hh-mm-ss.jpg); leave out ones that add nothing. ` +
   `Leave out what wasn't discussed. ` +
@@ -322,7 +332,7 @@ export function summarize(id: string, model: ModelChoice): string {
   const before = mtime(file)
   const m = readMeta(id)
   const prev = previous(summarized().filter((x) => x.id !== id), about(m.event, m.label), m.startedAt)
-  void sendMessage(chatId, SUMMARY(m.lang, m.untitled, prev && { title: prev.title, items: openItems(prev.id).items }))
+  void sendMessage(chatId, SUMMARY(m.lang, m.untitled, prev && { title: prev.title, items: openItems(prev.id).items }, !!read(id, 'notes.md').trim()))
     .catch((err) => log('meetings', `summarize ${id}: ${err?.stack ?? err}`))
     .finally(() => {
       if (mtime(file) <= before) return

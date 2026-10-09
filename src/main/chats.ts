@@ -596,7 +596,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       // an agent inside WSL has its own ~: the meetings are on the Windows side
       wslOf(cwd) ? MEETINGS_NOTE.replace('~/those-guys/meetings', pathFor(cwd, join(homedir(), 'those-guys', 'meetings'))) : MEETINGS_NOTE,
       meta.projectId === QUICK ? 'The user asked this from a small floating bar, outside any project: answer briefly and to the point.' : '',
-      meta.meetingId ? `This chat is about the meeting recorded in ${cwd}. Its transcript.md is appended live while the meeting is recorded: re-read it before every answer. summary.md is its summary once written. snapshots/ has pictures of screens shared in it, each named by when it was shown (hh-mm-ss, the transcript's clock).` : '',
+      meta.meetingId ? `This chat is about the meeting recorded in ${cwd}. Its transcript.md is appended live while the meeting is recorded: re-read it before every answer. notes.md has the notes the user typed in it, if any. summary.md is its summary once written. snapshots/ has pictures of screens shared in it, each named by when it was shown (hh-mm-ss, the transcript's clock).` : '',
       meta.team ? teamNote(meta) : '',
       meta.lead ? workerNote(meta) : '',
       meta.pr ? `This chat tests GitHub PR #${meta.pr.number} of ${meta.pr.repo}, checked out in ${pathFor(cwd, cwd)}. Build, run and use it from there to check the PR does what it says, then report what passed, what failed with steps to reproduce, and what you couldn't check. Don't change the PR's code, commit or push; scratch files go in the Artifacts folder.` : '',
@@ -728,7 +728,7 @@ export function commands(id: string) {
 /** Lets any chat find the user's meetings when they mention one ("the meeting earlier about this project"). */
 const MEETINGS_NOTE =
   "The user's recorded meetings are in ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/, each with meeting.json (title, label: the company it's for or Personal, language, start and end time), " +
-  'transcript.md (**Me** is the user, **Them** the other participants), snapshots/ (pictures of screens shared, named by time) and summary.md when summarized. When the user refers to a meeting (by topic, date or company), find it there (newest first) and read it.'
+  'transcript.md (**Me** is the user, **Them** the other participants), notes.md (the user\'s own notes, if they took any), snapshots/ (pictures of screens shared, named by time) and summary.md when summarized. When the user refers to a meeting (by topic, date or company), find it there (newest first) and read it.'
 
 /** What an orchestrator chat needs from crew.ts (set by index.ts; crew.ts imports this file). */
 type McpStdio = { command: string; args: string[]; env?: Record<string, string> }

@@ -218,7 +218,7 @@ export interface Calls {
   /** Every meeting in ~/those-guys/meetings, newest first. */
   'meetings:list': () => Meeting[]
   /** `snapshots`: the screens shared in it, snapshots/<hh-mm-ss>.jpg, shown through tg-asset://meet/<id>/<file>. */
-  'meetings:get': (id: string) => { meta: Meeting; transcript: string; summary: string; snapshots: string[] }
+  'meetings:get': (id: string) => { meta: Meeting; transcript: string; notes: string; summary: string; snapshots: string[] }
   /** The meeting being recorded right now, if any. */
   'meetings:current': () => MeetingState | null
   /** Start recording system audio and the mic; the transcript streams as `meeting:segment` events. `event`: a calendar event's key. */
@@ -250,6 +250,8 @@ export interface Calls {
   'slack:manifest': () => string
   /** Set or clear ('') who the meeting is for. */
   'meetings:label': (id: string, label: string) => void
+  /** Save what the user typed in the meeting as its notes.md. */
+  'meetings:notes': (id: string, text: string) => void
   /** The microphones a meeting can record from. */
   'meetings:mics': () => MicList
   'meetings:stop': () => void
@@ -468,6 +470,7 @@ export const ARGS: { [K in CallName]: string } = {
   'cal:nudged': '',
   'cal:dismiss': '',
   'meetings:label': 's s',
+  'meetings:notes': 's s',
   'meetings:slack': 's s s',
   'slack:status': '',
   'slack:connect': 's',
