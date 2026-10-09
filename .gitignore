@@ -39,3 +39,8 @@ Thumbs.db
 
 # local artifacts
 .those-guys/
+
+# tauri
+src-tauri/target/
+src-tauri/binaries/
+src-tauri/gen/

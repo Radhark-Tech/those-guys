@@ -1,5 +1,4 @@
 import { BrowserWindow, nativeTheme, screen, shell, type Rectangle } from 'electron'
-import { join } from 'node:path'
 import { attachQuick, send } from './chats'
 import { load, save } from './store'
 
@@ -28,8 +27,8 @@ function home(): Spot {
   const wa = screen.getPrimaryDisplay().workArea
   return { x: wa.x + Math.round((wa.width - W) / 2), bottom: wa.y + wa.height - 24 }
 }
-function corner(): Spot {
-  const wa = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+async function corner(): Promise<Spot> {
+  const wa = screen.getDisplayNearestPoint(await screen.getCursorScreenPoint()).workArea
   return { x: wa.x + wa.width - MEET_W - 16, bottom: wa.y + wa.height - 16 }
 }
 
@@ -45,7 +44,6 @@ function create() {
   const w = (win = new BrowserWindow({
     type: 'panel', width: W, height, frame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
     skipTaskbar: true, alwaysOnTop: true, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#1C1E31' : '#FFFFFF',
-    webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false },
   }))
   w.setAlwaysOnTop(true, 'floating')
   // without skipTransformProcessType Electron hides the dock icon (app turns accessory: no open dot, no ⌘Tab)
@@ -61,7 +59,7 @@ function create() {
     if (i.type !== 'keyDown' || !i.meta || i.alt || i.control) return
     const wc = w.webContents
     const k = i.key.toLowerCase()
-    const act = { v: wc.paste, c: wc.copy, x: wc.cut, a: wc.selectAll, z: i.shift ? wc.redo : wc.undo }[k]
+    const act = ({ v: wc.paste, c: wc.copy, x: wc.cut, a: wc.selectAll, z: i.shift ? wc.redo : wc.undo } as Record<string, (() => void) | undefined>)[k]
     if (!act) return
     e.preventDefault()
     act.call(wc)
@@ -76,8 +74,7 @@ function create() {
     win = null
     attachQuick(null)
   })
-  if (process.env.ELECTRON_RENDERER_URL) void w.loadURL(`${process.env.ELECTRON_RENDERER_URL}#quick`)
-  else void w.loadFile(join(import.meta.dirname, '../renderer/index.html'), { hash: 'quick' })
+  void w.loadFile('', { hash: 'quick' }) // the same page as the app, which the hash makes the quick bar
 }
 
 export const contents = () => (win && !win.isDestroyed() ? win.webContents : null)
@@ -106,11 +103,11 @@ export function fit(h: number) {
 }
 
 /** A meeting started: the bar moves to the screen's corner and shows it. Ended: back where it was, or away if it opened for it. */
-export function meetingOn() {
+export async function meetingOn() {
   if (meeting) return
   meeting = { wasOpen: nudged ? nudged.wasOpen : isOpen() } // recorded from the nudge: as if it had opened for the meeting
   nudged = null
-  spot = corner()
+  spot = await corner()
   show()
 }
 export function meetingOff() {
@@ -124,10 +121,10 @@ export function meetingOff() {
 }
 
 /** A calendar meeting is about to start: the bar shows it in the screen's corner, without taking the keyboard. Gone: back as it was. */
-export function nudgeOn() {
+export async function nudgeOn() {
   if (meeting || nudged) return
   nudged = { wasOpen: isOpen() }
-  spot = corner()
+  spot = await corner()
   show(false)
 }
 export function nudgeOff() {

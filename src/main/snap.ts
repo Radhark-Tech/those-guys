@@ -71,7 +71,7 @@ async function snap(appId: string, win?: number) {
   const rec = current()?.status === 'recording'
   quick.cloak(true)
   try {
-    const b = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds
+    const b = screen.getDisplayNearestPoint(await screen.getCursorScreenPoint()).bounds
     const under = { x: b.x, y: b.y, w: b.width, h: b.height } // the screen under the pointer, when no window is in front
     if (rec) return saveSnapshot(win ? (await shootWindow(dir, win)).png : await shoot(dir, 0, under))
     let hint: string | null = null

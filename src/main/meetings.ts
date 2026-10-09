@@ -19,7 +19,7 @@ import { PUBLIC } from '../shared/cal'
 export const meetingsDir = () => join(home(), 'meetings')
 const dirOf = (id: string) => join(meetingsDir(), id)
 /** The recorder: resources/meetingd/main.swift, built into out/meetingd (dev) or Contents/Resources (packaged). */
-export const helper = () => (app.isPackaged ? join(process.resourcesPath, 'meetingd') : join(import.meta.dirname, '../meetingd/meetingd'))
+export const helper = () => (app.isPackaged ? join(process.resourcesPath, 'meetingd') : join(import.meta.dirname, '../../out/meetingd/meetingd'))
 
 const readMeta = (id: string): Meeting => JSON.parse(readFileSync(join(dirOf(id), 'meeting.json'), 'utf8'))
 function writeMeta(m: Meeting) {
@@ -226,11 +226,12 @@ function watchScreens(id: string, startedAt: number) {
 }
 
 /** Both ⌘ while recording: the shot goes into the meeting, as if it were shared. */
-export function saveSnapshot(png: Uint8Array) {
+export async function saveSnapshot(png: Uint8Array) {
   if (!cur) return
   const file = `${meetingClock(Date.now() - cur.startedAt).replace(/:/g, '-')}.jpg`
   mkdirSync(join(dirOf(cur.id), 'snapshots'), { recursive: true })
-  writeFileSync(join(dirOf(cur.id), 'snapshots', file), nativeImage.createFromBuffer(Buffer.from(png)).toJPEG(80))
+  writeFileSync(join(dirOf(cur.id), 'snapshots', file), await nativeImage.createFromBuffer(Buffer.from(png)).toJPEG(80))
+  if (!cur) return
   send('meeting:snapshot', { id: cur.id, file, manual: true })
 }
 

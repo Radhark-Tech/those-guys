@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, ClipboardItem, nativeImage, Notification, powerSaveBlocker, nativeTheme, systemPreferences, Tray, desktopCapturer, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, nativeImage, Notification, powerSaveBlocker, nativeTheme, systemPreferences, Tray, desktopCapturer, type MenuItemConstructorOptions } from 'electron'
 import { pathToFileURL } from 'node:url'
 import { join, basename, dirname, normalize, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import { FILES, QUICK, isPrPid, type Project } from '../shared/types'
 import { ARGS, badArgs, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, QuickSendSchema, ReviewMarkSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
 import { load, save } from './store'
+import { serve } from '../sidecar/rpc'
 import * as pty from './pty'
 import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, isSha } from './git'
 import { inside, insideAny, listDir, createPath, renamePath, trashPath, allFiles, search, replaceIn, headText, watchProject, unwatchProject, viaProvider, pStat, pReaddir, pRead, pWrite, pMkdir, pDelete, pRename } from './files'
@@ -110,11 +111,6 @@ app.on('open-file', (e, path) => {
 })
 
 let mainWin: BrowserWindow | null = null
-/** The app's own page: the dev server's origin, or exactly the built index.html (any query/hash). */
-const APP_PAGE = pathToFileURL(join(import.meta.dirname, '../renderer/index.html')).href
-const isAppUrl = (u: string) =>
-  process.env.ELECTRON_RENDERER_URL ? u.startsWith(new URL(process.env.ELECTRON_RENDERER_URL).origin + '/') : u.split(/[?#]/)[0] === APP_PAGE
-
 function createWindow() {
   const win = (mainWin = new BrowserWindow({
     width: 1480,
@@ -125,8 +121,6 @@ function createWindow() {
       ? { titleBarStyle: 'hidden' as const, titleBarOverlay: overlay() } // Windows' own buttons over the top bar's right end
       : { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 19 } }), // centered on the tab row (top bar's bottom 34px)
     backgroundColor: '#151626',
-    // Shells and agents stream while the window is in the background; throttled frames left panes half-painted.
-    webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false },
   }))
   chats.attach(win.webContents)
   // The renderer's own warnings, errors and crashes land in the debug log too.
@@ -152,16 +146,6 @@ function createWindow() {
     if (/^https?:/.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
-  // The window only ever shows the app; a link that would navigate it goes nowhere. location.reload() (a language change) comes here too: it goes on.
-  win.webContents.on('will-navigate', (e, url) => url !== win.webContents.getURL() && e.preventDefault())
-  // Reload with unsaved files (the renderer's beforeunload stopped it): let the user choose. Quitting already asked.
-  win.webContents.on('will-prevent-unload', (e) => {
-    if (quitting) return e.preventDefault()
-    const o = { type: 'warning' as const, buttons: [t('Discard and reload'), t('Cancel')], defaultId: 1, cancelId: 1, message: t('Reload with unsaved files?'), detail: t('Your edits are not saved.') }
-    if (dialog.showMessageBoxSync(win, o) === 0) e.preventDefault()
-  })
-  if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
-  else win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
   return win
 }
 
@@ -171,9 +155,8 @@ const handle = <K extends CallName>(name: K, fn: (e: Electron.IpcMainInvokeEvent
   ipcMain.handle(`tg:${name}`, async (e, ...args) => {
     if (!QUIET.has(name)) log('call', `${name}(${PRIVATE.has(name) ? '…' : args.map(brief).join(', ')})`)
     try {
-      // Only the app's own top frame (or the quick bar's) may call in: the bridge can run shells and write files.
-      const f = e.senderFrame
-      if ((e.sender !== mainWin?.webContents && e.sender !== quick.contents()) || !f || f.parent || !isAppUrl(f.url)) throw new Error(`tg:${name}: refused from ${f?.url ?? 'unknown frame'}`)
+      // Only the app's own windows may call in (the shell checks: a frame inside the page has no bridge): it can run shells and write files.
+      if (e.sender !== mainWin?.webContents && e.sender !== quick.contents()) throw new Error(`tg:${name}: refused from another window`)
       const bad = badArgs(ARGS[name], args)
       if (bad) throw new Error(`tg:${name}: ${bad}`)
       return await fn(e, ...(args as Parameters<Calls[K]>))
@@ -402,7 +385,7 @@ function registerIpc() {
     if (!p) return
     if (op === 'reveal') return shell.showItemInFolder(p)
     if (op === 'trash') return shell.trashItem(chats.droppedPath(name) ? dirname(p) : p) // a dropped file goes with its folder
-    if (/\.(png|jpe?g|gif|webp)$/i.test(p)) return clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(nativeImage.createFromPath(p).toPNG())], { type: 'image/png' }) })])
+    if (/\.(png|jpe?g|gif|webp)$/i.test(p)) return clipboard.writeImage(await nativeImage.createFromPath(p).toPNG())
     return clipboard.writeText(/\.(txt|md|json|csv|ya?ml|html?|css|[jt]sx?|py|sh|sql|log|svg|xml)$/i.test(p) ? await readFile(p, 'utf8') : p)
   })
   handle('chats:model', (_e, id, model) => chats.setModel(id, ModelChoiceSchema.parse(model)))
@@ -678,8 +661,8 @@ function applyLang() {
   setLang(langFor(look.getPrefs().lang, app.getPreferredSystemLanguages()[0] ?? app.getLocale()))
   setMenu()
 }
-// The preload asks before the renderer's modules load (sync: they translate as they're evaluated).
-ipcMain.on('tg-lang', (e) => void (e.returnValue = getLang()))
+// The page asks, before its modules load, which language to show (they translate as they are evaluated): see src/renderer/src/bridge.
+serve('boot', () => ({ lang: getLang() }))
 
 app.whenReady().then(() => {
   startLog()
@@ -744,8 +727,8 @@ app.on('window-all-closed', () => app.quit())
 let dirtyPaths: string[] = [] // editor files with unsaved edits, kept current by the renderer
 
 /** Before quitting with servers, working agents or unsaved files, say what happens and let the user back out. */
-function askToQuit(): 'quit' | 'save' | 'cancel' {
-  const servers = pty.busyShells()
+async function askToQuit(): Promise<'quit' | 'save' | 'cancel'> {
+  const servers = await pty.busyShells()
   const working = chats.workingCount()
   const unsaved = dirtyPaths.length
   const recording = meetings.current()
@@ -762,7 +745,7 @@ function askToQuit(): 'quit' | 'save' | 'cancel' {
   const buttons = unsaved ? [t('Save and quit'), t('Discard and quit'), t('Cancel')] : [t('Stop everything and quit'), t('Cancel')]
   const win = chats.appWindow()
   const o = { type: 'warning' as const, buttons, defaultId: 0, cancelId: buttons.length - 1, message: t('Quit those guys?'), detail }
-  const i = win?.isVisible() ? dialog.showMessageBoxSync(win, o) : dialog.showMessageBoxSync(o)
+  const { response: i } = win?.isVisible() ? await dialog.showMessageBox(win, o) : await dialog.showMessageBox(o)
   return i === buttons.length - 1 ? 'cancel' : unsaved && i === 0 ? 'save' : 'quit'
 }
 
@@ -774,11 +757,11 @@ app.on('before-quit', async (e) => {
   if (asking) return
   asking = true
   try {
-    const choice = askToQuit()
+    const choice = await askToQuit()
     if (choice === 'cancel') return
     const wc = mainWin && !mainWin.isDestroyed() ? mainWin.webContents : undefined
     if (choice === 'save' && !(await mcp.askRenderer(wc, 'app_save_all', {}).catch(() => false))) {
-      dialog.showMessageBoxSync({ type: 'error', message: t('Some files could not be saved'), detail: t('Nothing was closed. Save or discard them, then quit again.') })
+      await dialog.showMessageBox({ type: 'error', message: t('Some files could not be saved'), detail: t('Nothing was closed. Save or discard them, then quit again.') })
       return
     }
     await mcp.askRenderer(wc, 'app_flush', {}).catch(() => {}) // pending layout saves; best effort

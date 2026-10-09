@@ -133,7 +133,7 @@ describe('snapshots', () => {
     say(shots, { t: 'shot', file: '00-01-05.jpg' })
     say(shots, { t: 'shot', file: '../meeting.json' })
     await tick()
-    saveSnapshot(new Uint8Array([1]))
+    await saveSnapshot(new Uint8Array([1]))
     const sent = fake.sent.filter(([c]) => c === 'meeting:snapshot').map(([, s]) => s)
     expect(sent).toEqual([{ id: m.id, file: '00-01-05.jpg' }, { id: m.id, file: expect.stringMatching(/^00-00-0\d\.jpg$/), manual: true }])
     expect(getMeeting(m.id).snapshots).toEqual([sent[1].file, '00-01-05.jpg'])

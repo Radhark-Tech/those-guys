@@ -10,8 +10,22 @@
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["node"]
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "node"
+    ],
+    "paths": {
+      "electron": [
+        "./src/sidecar/electron-shim/index.ts"
+      ]
+    }
   },
-  "include": ["src", "electron.vite.config.ts"]
+  "include": [
+    "src",
+    "vite.config.ts"
+  ]
 }

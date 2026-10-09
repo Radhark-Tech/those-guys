@@ -15,7 +15,7 @@ export function startLog(): void {
   if (existsSync(file) && statSync(file).size > MAX) renameSync(file, file.replace(/\.log$/, '.old.log'))
   out = createWriteStream(file, { flags: 'a' })
   out.on('error', () => (out = null)) // a full disk must not take the app down
-  log('app', `start v${app.getVersion()} electron ${process.versions.electron} ${process.platform} ${process.arch}`)
+  log('app', `start v${app.getVersion()} tauri shell, bun ${process.versions.bun} ${process.platform} ${process.arch}`)
   process.on('uncaughtException', (e) => log('crash', e.stack ?? String(e)))
   process.on('unhandledRejection', (e) => log('crash', e instanceof Error ? (e.stack ?? e.message) : String(e)))
 }
