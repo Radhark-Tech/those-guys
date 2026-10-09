@@ -4,8 +4,9 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const root = new URL('..', import.meta.url).pathname
+const root = fileURLToPath(new URL('..', import.meta.url))
 const args = process.argv.slice(2)
 const hostTriple = execFileSync('rustc', ['-vV'], { encoding: 'utf8' }).match(/host: (\S+)/)?.[1]
 const target = args.includes('--target') ? args[args.indexOf('--target') + 1] : process.env.TAURI_ENV_TARGET_TRIPLE || hostTriple
