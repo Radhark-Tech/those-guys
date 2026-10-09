@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { bubbles, lineAt } from './bubbles'
+import { bubbles, fromNotes, lineAt } from './bubbles'
 
 const file = '# Sync\n\n_10/1/2026 · English_\n\n**Them** [00:00:05]: Good morning.\n\n**Them** [00:00:08]: Shall we start?\n\n'
 
@@ -32,5 +32,13 @@ describe('bug: timestamp navigation picks wrong bubble', () => {
     // Meetings.tsx scrolls to the first bubble of the cited time
     const picked = bs[lineAt(bs.map((b) => b.at), '00:31:12')[0]]
     expect(picked.text).toMatch(/refunds/)
+  })
+})
+
+describe('enhanced notes', () => {
+  it("tells the user's lines from the agent's, whatever markdown the agent put around them", () => {
+    const mine = fromNotes('Pricing\n- annual only\n\n- ask Ana re: SSO')!
+    expect(['## Pricing', '- **annual only**', '  - Ana prefers annual billing', '', '1. ask ana re: SSO'].map(mine)).toEqual([true, true, false, true, true])
+    expect(fromNotes(' \n')).toBeUndefined()
   })
 })

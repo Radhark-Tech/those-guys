@@ -11,6 +11,7 @@
   --mono:'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --sans:system-ui, -apple-system, ui-sans-serif, sans-serif;
   --shadow:0 24px 60px -24px rgba(40,30,80,.28);
+  --warm:#C9A574; --grain-a:.11; /* the meeting notes' paper: a hair of warmth, and how much grain */
 }
 /* Flipping light/dark: the new look wipes up from the bottom over a snapshot of the old (applyTheme). */
 ::view-transition-old(root), ::view-transition-new(root) { animation:none; mix-blend-mode:normal }
@@ -27,6 +28,7 @@
     --plan:#2DD4BF;
     --brand:#FF3D8B; --ok:#4ADE80; --warn:#FFC53D; --err:#FF5C7A; --rec:#FF5A5F;
     --shadow:0 30px 80px -24px #000;
+    --warm:#8A6F4C; --grain-a:.14;
   }
 }
 /* Other palettes (graphite, stone, nord…) come from the table in shared/types.ts; see paletteCss in state/actions.ts. */
@@ -40,6 +42,7 @@
   --plan:#2DD4BF;
   --brand:#FF3D8B; --ok:#4ADE80; --warn:#FFC53D; --err:#FF5C7A; --rec:#FF5A5F;
   --shadow:0 30px 80px -24px #000;
+  --warm:#8A6F4C; --grain-a:.14;
 }
 
 * { box-sizing:border-box }
@@ -60,9 +63,13 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .top { grid-area:top; display:flex; align-items:stretch; padding-top:8px; background:color-mix(in srgb, var(--chrome) var(--top-mix, 88%), #000); box-shadow:inset 0 -1px var(--line); -webkit-app-region:drag }
 .top > * { -webkit-app-region:no-drag }
 .top .lights { width:76px; flex:none; -webkit-app-region:drag }
-/* Windows: no traffic lights on the left; its caption buttons cover the right end (window controls overlay) */
+/* Windows: no traffic lights on the left; the page's own caption buttons (WinControls) sit at the right end */
 [data-platform=win32] .top .lights { width:12px }
-[data-platform=win32] .top { padding-right:calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) }
+.wincontrols { display:flex; align-self:stretch; margin-top:-8px; flex:none }
+.wincontrols button { width:46px; border:0; background:none; color:var(--text); display:grid; place-items:center; cursor:default }
+.wincontrols button:hover { background:color-mix(in srgb, var(--text) 12%, transparent) }
+.wincontrols button.close:hover { background:#e81123; color:#fff }
+.wincontrols svg { width:10px; height:10px }
 /* Tabs sit on a darker strip; the selected one is a folder tab in the chrome color that runs into the view below,
    with curved feet and the wordmark's colors along its top. Shrink like browser tabs. */
 .ptabs { display:flex; align-items:flex-end; gap:2px; padding:0 12px; min-width:0; overflow-x:auto; scrollbar-width:none }
@@ -240,6 +247,17 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .ib.go .g { stroke:currentColor }
 .ib.go:hover:not(:disabled) { filter:brightness(1.08) }
 .ib:disabled { opacity:.4 }
+/* Ship: just the sailboat; hover fills it pink and slides SHIP! out while the boat bobs. A dot while its questions are open. */
+.ib.ship { --c:var(--brand); position:relative; padding:0 7px; gap:0 }
+.ib.ship .g { width:15px; height:15px }
+.ib.ship .lbl { max-width:0; opacity:0; overflow:hidden; font-weight:800; letter-spacing:.06em; transition:max-width .22s cubic-bezier(.2, .8, .2, 1), opacity .15s, margin .22s }
+.ib.ship:is(:hover, :focus-visible):not(:disabled) { background:var(--c); color:var(--pane) }
+.ib.ship:is(:hover, :focus-visible):not(:disabled) .g { stroke:currentColor; animation:ship-bob .9s ease-in-out infinite }
+.ib.ship:is(:hover, :focus-visible):not(:disabled) .lbl { max-width:50px; opacity:1; margin-left:6px }
+.ib.ship.busy .g { animation:ship-bob .9s ease-in-out infinite }
+.ib.ship.busy::after { content:""; position:absolute; top:-2px; right:-2px; width:7px; height:7px; border-radius:50%; background:var(--c); box-shadow:0 0 0 2px var(--bg); animation:rec-pulse 1.2s infinite }
+@keyframes ship-bob { 50% { transform:translateY(-1.5px) rotate(-5deg) } }
+@media (prefers-reduced-motion: reduce) { .ib.ship .g, .ib.ship::after { animation:none !important } .ib.ship .lbl { transition:none } }
 .slist { grid-row:1/3; display:flex; flex-direction:column; min-height:0; background:var(--chrome); border-right:1px solid var(--line) }
 .shead { display:flex; align-items:center; justify-content:space-between; padding:12px 10px 10px 14px }
 .shead b { font-size:16px; font-weight:700 }
@@ -832,8 +850,27 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mb.me p { background:color-mix(in srgb, var(--db) 15%, var(--pane)); border:1px solid color-mix(in srgb, var(--db) 30%, transparent); border-bottom-right-radius:4px }
 .mb .vol { color:var(--muted) }
 .mtx .sempty { text-align:left; padding:0 }
+/* notes in front (Granola's way), the transcript beside when shown; in enhanced notes the agent's lines are grey, yours as typed */
+.mpanes { flex:1; min-height:0; display:flex; gap:8px }
+.mpanes .mtx { min-width:0 }
+.mtx.mdrawer { flex:0 1 420px }
+/* the notes and the summary that enhanced them: the panel with a paper grain under the text (SVG noise, overlay) and a hair of warmth */
+.mpaper { flex:1; min-width:0; position:relative; isolation:isolate; display:flex; flex-direction:column; border:1px solid var(--line); border-radius:9px; background:color-mix(in srgb, var(--pane) 97%, var(--warm)) }
+.mpaper::before { content:''; position:absolute; inset:0; z-index:-1; border-radius:inherit; pointer-events:none; mix-blend-mode:overlay; opacity:var(--grain-a);
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E") }
+.mphead { padding:26px 40px 0 }
+.mphead h3 { margin:0; font-size:22px; line-height:1.25; font-weight:600; letter-spacing:-.01em }
+.mphead small { display:block; margin-top:4px; font-size:12px; color:var(--faint) }
+.mnotes { flex:1; min-height:0; position:relative; display:flex }
+.mnotes textarea { flex:1; resize:none; border:0; background:none; color:var(--text); padding:16px 40px 56px; font:inherit; font-size:15.5px; line-height:1.75; outline:none; caret-color:var(--brand) }
+.mnotes textarea::placeholder { color:var(--faint) }
+.mnotes .btn { position:absolute; right:20px; bottom:18px }
+.msum { flex:1; min-height:0; overflow-y:auto; padding:16px 40px 56px; font-size:15.5px; line-height:1.75; white-space:pre-wrap; user-select:text }
+.msum .h { font-weight:700; margin-top:4px } .msum .h1, .msum .h2 { font-size:17px }
+.msum .mai { color:var(--faint); font-size:14.5px } /* the agent's lines; yours as typed */
+.mdrow .mtxb[aria-pressed="true"] { background:var(--raised); color:var(--text) }
 /* screens shared in the meeting, under the summary or transcript, and in the summary where it put them */
-.mtx .mshot { display:block; max-width:min(100%, 720px); max-height:420px; margin:6px 0 10px; border-radius:7px; border:1px solid var(--line2); cursor:zoom-in }
+.msum .mshot { display:block; max-width:min(100%, 720px); max-height:420px; margin:6px 0 10px; border-radius:7px; border:1px solid var(--line2); cursor:zoom-in }
 .msnaps { flex:none; display:flex; gap:8px; overflow-x:auto; padding-bottom:2px }
 .msnaps figure { flex:none; margin:0; display:flex; flex-direction:column; gap:2px }
 .msnaps img { display:block; width:128px; height:80px; object-fit:cover; object-position:top left; border-radius:7px; border:1px solid var(--line2); cursor:pointer }
@@ -1164,6 +1201,34 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .sess .tbadge { --c:var(--tunnel); display:grid; place-items:center; width:20px; height:20px; border-radius:5px; color:var(--c); background:color-mix(in srgb, var(--c) 14%, transparent); flex:none }
 .sess .tbadge .g { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
 .wbody.wteam { grid-template-columns:minmax(0, 900px) }
+/* Workflows → Ship: one card per question, Draft dashed in the Ship pink */
+.wmain:has(.wship) { grid-template-rows:auto auto minmax(0,1fr) }
+.sintro { padding:0 12px 10px; max-width:760px }
+.wbody.wship { grid-template-columns:minmax(0, 760px) }
+.wship .wform { gap:10px; padding-bottom:20px }
+.scard { border:1px solid var(--line); border-radius:9px; background:var(--pane); padding:10px 12px; display:flex; flex-direction:column; gap:7px }
+.scard[aria-current="true"] { border-color:color-mix(in srgb, var(--brand) 55%, var(--line)) }
+.scard .crow { display:flex; align-items:center; gap:8px; min-width:0 }
+.scard .crow small { color:var(--faint); font-size:11.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.scard .num { width:20px; height:20px; border-radius:5px; background:var(--raised); color:var(--muted); display:grid; place-items:center; font-size:11px; font-weight:700; flex:none }
+.scard .num .g, .scard .ic .g, .sadd .g { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+.scard .hdr { width:150px; border:1px solid transparent; border-radius:5px; background:none; padding:2px 6px; font-weight:650; font-size:13px; outline:none }
+.scard .hdr:hover, .scard .hdr:focus { border-color:var(--line2) }
+.scard .qt, .scard textarea { width:100%; border:1px solid var(--line); border-radius:6px; background:var(--sunk); padding:6px 9px; font-size:12.5px; outline:none; resize:vertical }
+.scard .qt { font-family:var(--mono); font-size:12px }
+.scard .qt:focus, .scard textarea:focus { border-color:var(--brand) }
+.scard .vars { display:flex; flex-wrap:wrap; gap:4px; align-items:center; font-size:11px; color:var(--faint) }
+.scard .vars button { font-family:var(--mono); font-size:11px; padding:0 6px; border-radius:4px; background:var(--raised); color:var(--muted) }
+.scard .vars button:hover { color:var(--text) }
+.scard .vars button.drafted { color:var(--brand); background:color-mix(in srgb, var(--brand) 12%, transparent) }
+.scard .ansr { display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:12px; color:var(--muted) }
+.scard select { border:1px solid var(--line2); border-radius:6px; background:var(--pane); padding:2px 6px; font-size:12px }
+.scard .ic { width:24px; height:24px; border-radius:5px; display:grid; place-items:center; color:var(--faint) }
+.scard .ic:hover:not(:disabled) { background:var(--raised); color:var(--text) }
+.scard .swarn { color:var(--warn); font-size:11.5px }
+.scard.draft { border-style:dashed; border-color:color-mix(in srgb, var(--brand) 45%, var(--line2)); background:color-mix(in srgb, var(--brand) 4%, var(--pane)) }
+.scard.draft .crow b, .scard.draft .num { color:var(--brand) }
+.sadd { align-self:flex-start; display:inline-flex; align-items:center; gap:6px }
 .wbt { display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600; color:var(--text) }
 .wbt .g { width:14px; height:14px; fill:none; stroke:var(--brand); stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
 .wbody.wteam.tpls { grid-template-columns:minmax(0, 900px) minmax(240px, 320px) }

@@ -5,12 +5,14 @@ import { useApp, set, get, curSession, isDraft, acctColor, acctIcon, acctName, s
 import { addProject, showProject, closeProject, openProject, splitProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick } from '../state/actions'
 import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem } from '../ui'
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../../shared/types'
-import { call, errText, kbd, OS } from '../api'
-import { Avatar, setPref, pickPalette, useRailIcons, useCalRail } from './Onboarding'
+import { call, errText, isWin, kbd, OS } from '../api'
+import { WinControls } from './WinControls'
+import { Avatar, setPref, pickPalette, useRailIcons, useCalRail, useConsole } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
 import { CONSOLE, DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
 import { CHAT_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from '../panes/ChatPane'
+import { leaves } from '../panes/tree'
 import { dateLocale, t } from '../../../shared/i18n'
 
 // The project tab being dragged and the side it's from, for every side's strip: tabs reorder live as it passes their
@@ -132,8 +134,8 @@ export function ProjectTabs({ i }: { i: number }) {
   // where a dragged tab can drop: with one side, either half (a new side there); split, the other side, strip included
   const zones: ('left' | 'right')[] = !drag.pid ? [] : !split ? ['left', 'right'] : drag.from !== i ? [i === 0 ? 'left' : 'right'] : []
   return (
-    <div className="top">
-      {i === 0 && <div className="lights" />}
+    <div className="top" data-tauri-drag-region>
+      {i === 0 && <div className="lights" data-tauri-drag-region />}
       <div className="ptabs" role="tablist" aria-label={t('Projects')} ref={strip}>
         {hasQuick && (
           <button className="ptab" role="tab" aria-selected={inQuick} style={{ ['--c' as any]: 'var(--brand)' }} onClick={here(openQuick)} title={t('From the quick bar (double-tap left ⌘)')}>
@@ -169,6 +171,7 @@ export function ProjectTabs({ i }: { i: number }) {
         <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
       </button>
       {i === n - 1 && <Avatar />}
+      {isWin && i === n - 1 && <WinControls />}
       {creating && <NewProject onClose={() => setCreating(false)} />}
       {/* a tab dragged onto the window's left or right half opens there as a side; split, onto the other side it moves there */}
       {zones.length > 0 && (
@@ -250,6 +253,8 @@ export function Rail({ i }: { i: number }) {
   const liveId = useApp((s) => s.meetLive?.id)
   const icons = useRailIcons()
   const calRail = useCalRail()
+  const consoleOn = useConsole()
+  useEffect(() => { if (view === 'console' && !consoleOn) set({ view: 'sessions' }) }, [view, consoleOn]) // turned off while open
   const tint = (c: string) => ({ ['--c' as any]: icons === 'solid' ? 'var(--text)' : `var(${c})` }) // Solid has no per-view colour
   const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, keys: string) => (
     <button className="nv" aria-current={view === v} style={tint(c)} onClick={() => (focusSide(i), set({ view: v }))} title={kbd(`${label} ${keys}`)}>
@@ -265,7 +270,7 @@ export function Rail({ i }: { i: number }) {
       {nv('skills', 'Skills', '--gemini', '⌘4')}
       {nv('artifacts', t('Artifacts'), '--brand', '⌘5')}
       {nv('workflows', t('Workflows & teams'), '--tunnel', '⌘6')}
-      {nv('console', t('Console'), '--dev', '⌘8')}
+      {consoleOn && nv('console', t('Console'), '--dev', '⌘8')}
       <hr className="rsep" />
       <button className="nv" aria-current={view === 'meetings'} style={tint('--db')} onClick={() => (focusSide(i), liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? t('Meetings · {status} ⌘7', { status: REC[rec] }) : t('Meetings ⌘7'))}>
         <RailIcon name="meetings" set={icons} />
@@ -506,6 +511,31 @@ const waitingOnUser = (entries: LogEntry[]) => {
   return entries.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId))
 }
 
+const SAILBOAT = 'M22 18H2a4 4 0 0 0 4 4h12a4 4 0 0 0 4-4zM21 14 10 2 3 14h18zM10 2v16'
+/** Sessions whose Ship questions are open (the button shows a dot). */
+const useShipping = create<Record<string, true>>(() => ({}))
+
+/** Ship from a session: its focused chat, else its first one, else a new chat pane, asks the project's Ship questions. */
+async function shipFrom(pid: string, id: string) {
+  const w = get().ws[pid]
+  const s = w?.sessions.find((x) => x.id === id)
+  if (!s || useShipping.getState()[id]) return
+  const focused = s.focus != null ? w.panes[s.focus]?.chatId : undefined
+  const chatId = focused ?? leaves(s.tree).map((sid) => w.panes[sid]?.chatId).find(Boolean) ?? (await addPane(pid, 'chat'))?.chatId
+  if (!chatId) return
+  useShipping.setState({ [id]: true })
+  try {
+    await call('ship:start', chatId)
+  } catch (err) {
+    toast(errText(err))
+  } finally {
+    useShipping.setState((x) => {
+      const { [id]: _, ...rest } = x
+      return rest
+    }, true)
+  }
+}
+
 export function Toolbar({ pid }: { pid: string }) {
   const side = useContext(SideCtx)
   const s = useApp((st) => sideSession(st, side))
@@ -515,6 +545,8 @@ export function Toolbar({ pid }: { pid: string }) {
     return [cs.filter((c) => waitingOnUser(c.entries)).length, busy.length, busy[0] ? acctColor(busy[0].meta.model.accountId) : '--claude'] as const
   }))
   const shells = useApp((st) => s?.panes.filter((sid) => st.ws[pid].panes[sid]?.kind === 'shell').length ?? 0)
+  const repo = useApp((st) => st.git[pid]) !== null // unknown (not polled yet) counts as one
+  const shipping = useShipping((x) => !!s && !!x[s.id])
   const status = s?.done ? t('Done')
     : [
       needs && (needs === 1 ? t('One pane needs your attention') : t('{n} panes need your attention', { n: needs })),
@@ -533,6 +565,9 @@ export function Toolbar({ pid }: { pid: string }) {
       <span className="grow" />
       <button className="ib addp" style={{ ['--c' as any]: 'var(--tunnel)' }} title={kbd(t('Add a chat, shell or team ⌘T'))} onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="2" y="4" width="20" height="16" rx="3" /><path d="M7 10l3 2-3 2M13 15h4" /></svg>{t('New terminal')}
+      </button>
+      <button className={`ib ship${shipping ? ' busy' : ''}`} aria-label={t('Ship')} title={repo ? undefined : t('Not a git repo')} onClick={() => s && shipFrom(pid, s.id)} disabled={!s || s.done || !repo}>
+        <svg className="g" viewBox="0 0 24 24" aria-hidden><path d={SAILBOAT} /></svg><span className="lbl">{t('SHIP!')}</span>
       </button>
       <button className="ib go" style={{ ['--c' as any]: 'var(--ok)' }} title={t('Finish this session and stop its shells')} onClick={() => askDone(pid)} disabled={!s || s.done}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><path d={CHECK} /></svg>{t('Done::button')}

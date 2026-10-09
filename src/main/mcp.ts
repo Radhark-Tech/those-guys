@@ -1,13 +1,13 @@
 // Lets an outside agent (Claude Code in a terminal) drive the app over MCP.
 // Main listens on a Unix socket in userData; the client connects through `nc -U`, so there's no bridge to ship.
-// Windows has no `nc -U`: a named pipe, and the app's own exe running as plain Node relays stdio to it.
+// Windows has no `nc -U`: a named pipe, and the sidecar's own exe (`--relay <pipe>`, see sidecar/main.ts) relays stdio to it.
 // Answering permission prompts is deliberately not a tool: an agent must never approve another agent's actions.
 // Turning control off drops every connected client; a tool call already running finishes, nothing new starts.
 import { createServer, type Server, type Socket } from 'node:net'
 import { chmodSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import type { WebContents } from 'electron'
+import type { Page } from '../sidecar/host'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
@@ -21,32 +21,31 @@ import { shq } from '../shared/os'
 
 // one pipe per data folder, so a second instance (TG_USER_DATA) doesn't collide
 export const socketPath = () => (isWin ? `\\\\.\\pipe\\those-guys-${createHash('sha1').update(dataDir()).digest('hex').slice(0, 12)}` : join(dataDir(), 'mcp.sock'))
-const RELAY = 'const s=require(`net`).connect(process.argv[1]);process.stdin.pipe(s).pipe(process.stdout)'
-/** How an agent CLI starts a stdio MCP client for a socket (a named pipe on Windows) here: nc, or the app's own exe as plain Node. */
+/** How an agent CLI starts a stdio MCP client for a socket (a named pipe on Windows) here: nc, or the sidecar's own exe as a relay. */
 export const stdioFor = (path: string): { command: string; args: string[]; env?: Record<string, string> } =>
-  isWin ? { command: process.execPath, args: ['-e', RELAY, path], env: { ELECTRON_RUN_AS_NODE: '1' } } : { command: 'nc', args: ['-U', path] }
+  isWin ? { command: process.execPath, args: ['--relay', path] } : { command: 'nc', args: ['-U', path] }
 export const setupCommand = () =>
   isWin
-    ? `claude mcp add those-guys -e ELECTRON_RUN_AS_NODE=1 -- ${[process.execPath, '-e', RELAY, socketPath()].map((a) => shq(a, true)).join(' ')}`
+    ? `claude mcp add those-guys -- ${[process.execPath, '--relay', socketPath()].map((a) => shq(a, true)).join(' ')}`
     : `claude mcp add those-guys -- nc -U ${JSON.stringify(socketPath())}`
 
 interface Deps {
   projects: () => Project[]
   openPath: (path: string) => Project
-  window: () => WebContents | undefined
+  window: () => Page | undefined
 }
 
 /* ---------- renderer round trip: the pane layout lives there, so layout tools run its own actions ---------- */
 
 const waiting = new Map<string, { ok: (v: unknown) => void; fail: (e: Error) => void }>()
 
-export function askRenderer(wc: WebContents | undefined, name: string, args: object): Promise<any> {
-  if (!wc || wc.isDestroyed()) return Promise.reject(new Error('The app window is closed. Open it and try again.'))
+export function askRenderer(wc: Page | undefined, name: string, args: object): Promise<any> {
+  if (!wc || wc.destroyed) return Promise.reject(new Error('The app window is closed. Open it and try again.'))
   const reqId = randomUUID()
   return new Promise((ok, fail) => {
     const t = setTimeout(() => (waiting.delete(reqId), fail(new Error(`${name} timed out in the app window`))), 30_000)
     waiting.set(reqId, { ok: (v) => (clearTimeout(t), ok(v)), fail: (e) => (clearTimeout(t), fail(e)) })
-    wc.send('tg:event', 'mcp:call', { reqId, name, args })
+    wc.send('mcp:call', { reqId, name, args })
   })
 }
 

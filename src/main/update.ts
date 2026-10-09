@@ -1,4 +1,4 @@
-import { app, dialog, shell } from 'electron'
+import { app, desktop, dialog } from '../sidecar/host'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, readdir } from 'node:fs/promises'
@@ -19,14 +19,20 @@ export function isNewer(a: string, b: string): boolean {
 
 const run = promisify(execFile)
 const isWin = process.platform === 'win32'
-/** This platform's download in a release: the dmg, or the Windows installer (uploaded by CI a few minutes after). */
-const ASSET = isWin ? '.exe' : '.dmg'
+/**
+ * This platform's download in a release: `Those guys_0.27.0_aarch64.dmg`, or the Windows installer
+ * `Those guys_0.27.0_x64-setup.exe` (uploaded by CI a few minutes after). Releases named any other way (older builds
+ * of the app, other architectures) are not offered: an update must be of the kind of build that is running.
+ */
+export const releaseAsset = (name: string, platform = process.platform, arch = process.arch) =>
+  platform === 'win32' ? /_x64-setup\.exe$/.test(name) : new RegExp(`_${arch === 'arm64' ? 'aarch64' : 'x64'}\\.dmg$`).test(name)
+const GLOB = isWin ? '*_x64-setup.exe' : `*_${process.arch === 'arm64' ? 'aarch64' : 'x64'}.dmg`
 
 // Windows: the installer waits for us to quit (the quit dialog can still cancel; it then runs on the next quit),
 // replaces the app and starts it again.
 async function installWin(tag: string): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'those-guys-update-'))
-  await run('gh', ['release', 'download', tag, '-R', REPO, '-p', '*.exe', '-D', dir], { timeout: 600000 })
+  await run('gh', ['release', 'download', tag, '-R', REPO, '-p', GLOB, '-D', dir], { timeout: 600000 })
   const exe = (await readdir(dir)).find((f) => f.endsWith('.exe'))
   if (!exe) throw new Error(t('no Windows installer in release {tag}', { tag }))
   const ps = `Wait-Process -Id ${process.pid} -ErrorAction SilentlyContinue; Start-Process -FilePath '${join(dir, exe).replace(/'/g, "''")}'`
@@ -39,7 +45,7 @@ async function installWin(tag: string): Promise<void> {
 // Permissions survive only if every build is signed with the same certificate (build.mac.identity).
 async function install(tag: string): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'those-guys-update-'))
-  await run('gh', ['release', 'download', tag, '-R', REPO, '-p', '*.dmg', '-D', dir], { timeout: 600000 })
+  await run('gh', ['release', 'download', tag, '-R', REPO, '-p', GLOB, '-D', dir], { timeout: 600000 })
   const dmg = (await readdir(dir)).find((f) => f.endsWith('.dmg'))
   if (!dmg) throw new Error(t('no .dmg in release {tag}', { tag }))
   const mnt = join(dir, 'mnt')
@@ -65,25 +71,23 @@ let offered = '' // the release already offered this run: Later means until the 
 // ponytail: goes through the user's `gh` login since the repo is private; no gh or no login = no prompt.
 /** At launch and hourly while open (index.ts). */
 export async function checkForUpdate(): Promise<void> {
-  if (!app.isPackaged) return
+  if (!app.packaged) return
   try {
     const { stdout } = await run('gh', ['api', `repos/${REPO}/releases/latest`, '--jq', '[.tag_name, .html_url, ([.assets[].name] | join("/"))] | @tsv'], { timeout: 15000 })
     const [tag, url, assets = ''] = stdout.trim().split('\t')
-    if (!tag || tag === offered || !isNewer(app.getVersion(), tag) || !assets.split('/').some((a) => a.endsWith(ASSET))) return
+    if (!tag || tag === offered || !isNewer(app.version, tag) || !assets.split('/').some((a) => releaseAsset(a))) return
     offered = tag
-    const { response } = await dialog.showMessageBox({
-      type: 'info',
-      message: t('Those guys {version} is available', { version: tag.replace(/^v/, '') }),
-      detail: t('You have {version}. Install it and restart?', { version: app.getVersion() }),
+    const response = await dialog.ask({
+      title: t('Those guys {version} is available', { version: tag.replace(/^v/, '') }),
+      detail: t('You have {version}. Install it and restart?', { version: app.version }),
       buttons: [t('Install and restart'), t('Later'), t('Open on GitHub')],
-      defaultId: 0,
-      cancelId: 1,
+      cancel: 1,
     })
-    if (response === 2) return void shell.openExternal(url)
+    if (response === 2) return void desktop.open(url)
     if (response !== 0) return
     await (isWin ? installWin : install)(tag).catch((err) => {
-      dialog.showMessageBox({ type: 'error', message: t('Update failed'), detail: String(err?.message ?? err), buttons: [t('Open on GitHub'), 'OK'] })
-        .then(({ response }) => { if (response === 0) void shell.openExternal(url) })
+      dialog.ask({ kind: 'error', title: t('Update failed'), detail: String(err?.message ?? err), buttons: [t('Open on GitHub'), 'OK'] })
+        .then((response) => { if (response === 0) void desktop.open(url) })
     })
   } catch {}
 }
@@ -96,9 +100,9 @@ export const releasesSince = (all: Release[], seen: string | undefined, cur: str
 
 /** Release notes since the version the user ran last, once per update. A fresh install records its version and shows none. */
 export async function whatsNew(): Promise<Release[]> {
-  if (!app.isPackaged) return []
+  if (!app.packaged) return []
   const { seenVersion, onboard } = getPrefs()
-  const cur = app.getVersion()
+  const cur = app.version
   if (seenVersion === cur) return []
   if (onboard !== 'done') return (setPrefs({ seenVersion: cur }), [])
   try {

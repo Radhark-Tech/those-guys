@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 const fake = vi.hoisted(() => ({ home: '', created: [] as any[] }))
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), homedir: () => fake.home }))
-vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] }, Notification: { isSupported: () => false }, shell: {} }))
+vi.mock('../sidecar/host', () => ({ Window: { all: () => [] }, notify: () => {}, desktop: {} }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => (id === 'gone' ? undefined : { id, provider: 'claude', label: 'a' }), localAccountId: (id: string) => id, accountsWithModels: () => [] }))
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 vi.mock('./log', () => ({ log: () => {} }))

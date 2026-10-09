@@ -1,6 +1,6 @@
 import { describe, it, expect, test, vi } from 'vitest'
 
-vi.mock('electron', () => ({ BrowserWindow: { fromWebContents: () => null }, Notification: { isSupported: () => false } }))
+vi.mock('../sidecar/host', () => ({ Window: { ofPage: () => null }, notify: () => {}, desktop: {} }))
 const store = vi.hoisted(() => ({ save: vi.fn(), appendLine: vi.fn() }))
 vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: store.save, appendLine: store.appendLine, readLines: () => [] }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => ({ id, provider: id === 'codex' ? 'codex' : 'claude', label: 'a' }) }))
@@ -29,7 +29,7 @@ test('Codex skill commands reach the agent and keep the original command in chat
   const calls = runCodex.mock.calls.length
   await sendMessage(chat.id, '/missing')
   expect(runCodex.mock.calls).toHaveLength(calls)
-  expect(wc.send).toHaveBeenCalledWith('tg:event', 'chat:error', expect.objectContaining({ text: expect.stringContaining('/help lists commands and skills') }))
+  expect(wc.send).toHaveBeenCalledWith('chat:error', expect.objectContaining({ text: expect.stringContaining('/help lists commands and skills') }))
   await sendMessage(chat.id, 'continue')
   expect(runCodex).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: expect.stringContaining('continue'), skill: undefined }))
 })
@@ -42,7 +42,7 @@ describe('chat setup failure', () => {
     setProjectResolver(() => { throw new Error('Unknown project') })
     await sendMessage(chat.id, 'hi')
     expect(workingCount()).toBe(0)
-    expect(wc.send).toHaveBeenCalledWith('tg:event', 'chat:error', { chatId: chat.id, text: 'Unknown project' })
+    expect(wc.send).toHaveBeenCalledWith('chat:error', { chatId: chat.id, text: 'Unknown project' })
 
     setProjectResolver(() => '/p')
     await sendMessage(chat.id, 'hi again')
@@ -60,7 +60,7 @@ describe('chat finalization failures', () => {
     store.appendLine.mockReset()
     return { wc, chat: createChat('p', { accountId: 'a1', model: 'm', effort: 'high' }) }
   }
-  const lastBusy = (wc: { send: ReturnType<typeof vi.fn> }) => wc.send.mock.calls.filter((c) => c[1] === 'chat:busy').at(-1)?.[2].busy
+  const lastBusy = (wc: { send: ReturnType<typeof vi.fn> }) => wc.send.mock.calls.filter((c) => c[0] === 'chat:busy').at(-1)?.[1].busy
 
   it('clears busy when logging the interruption fails', async () => {
     const { wc, chat } = setup()
@@ -91,7 +91,7 @@ describe('chat finalization failures', () => {
     runClaude.mockImplementationOnce(async (o: any) => { got = await o.askPermission('Bash', 'ls') })
     store.appendLine.mockImplementation((_f: string, e: any) => { if (e.t === 'permission_done') throw new Error('disk full') })
     const p = sendMessage(chat.id, 'hi')
-    const ask = await vi.waitFor(() => wc.send.mock.calls.find((c) => c[1] === 'chat:entry' && c[2].entry.t === 'permission')![2].entry)
+    const ask = await vi.waitFor(() => wc.send.mock.calls.find((c) => c[0] === 'chat:entry' && c[1].entry.t === 'permission')![1].entry)
     expect(() => answerPermission(ask.reqId, 'allow')).toThrow('disk full')
     await p
     expect(got).toBe('allow')
@@ -123,7 +123,7 @@ it('an idle Claude connection is not busy, reuses the next prompt, and restarts 
     expect(workingCount()).toBe(0)
     expect(runsOf('wf')[0].status).toBe('ok')
     expect(getChat(chat.id).meta.sessions.a1.seenUpTo).toBe(getChat(chat.id).entries.length)
-    expect(wc.send).toHaveBeenCalledWith('tg:event', 'workflows:changed', null)
+    expect(wc.send).toHaveBeenCalledWith('workflows:changed', null)
     const calls = runClaude.mock.calls.length
     await sendMessage(chat.id, 'follow up')
     expect(steer).toHaveBeenCalledWith('follow up', [])
@@ -225,6 +225,8 @@ describe('app commands', () => {
     mkdirSync(join(dir, '.those-guys', 'out', 'plll-9127', '.hid'), { recursive: true })
     writeFileSync(join(dir, '.those-guys', 'out', 'plll-9127', 'a.png'), 'x')
     writeFileSync(join(dir, '.those-guys', 'out', 'plll-9127', '.hid', 'b.png'), 'x')
+    mkdirSync(join(dir, '.those-guys', 'out', 'video', 'node_modules', 'gsap'), { recursive: true }) // an agent's project, installed
+    writeFileSync(join(dir, '.those-guys', 'out', 'video', 'node_modules', 'gsap', 'index.js'), 'x')
     expect(outFiles('p').map((f) => f.name)).toEqual(['plll-9127/a.png'])
     expect(artifactPath('p', 'plll-9127/a.png')).toBe(join(dir, '.those-guys', 'out', 'plll-9127', 'a.png'))
     for (const bad of ['../x', 'a/../../x', '.hid/b.png', 'a//b', 'a\\b']) expect(outPath('p', bad)).toBeNull()

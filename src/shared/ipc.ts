@@ -1,6 +1,6 @@
 // The one contract between renderer and main: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import type { Account, CalEvent, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t } from './i18n'
 import type { Detected, Look, Prefs } from '../main/look'
@@ -26,6 +26,7 @@ export interface Calls {
   'projects:rename': (id: string, name: string) => Project[]
   /** Save the tab order; ids are the open projects left to right. */
   'projects:order': (ids: string[]) => void
+  'log:renderer': (level: string, message: string) => void
   'ws:get': (projectId: string) => unknown
   'ws:set': (projectId: string, data: object) => void
   /** Stop everything a finished session owned: kill its shells, stop and close its chats. */
@@ -215,10 +216,17 @@ export interface Calls {
   /** The picked agent turns a sentence into a team; pass the current one to change it. */
   'teams:build': (text: string, model: ModelChoice, draft?: TeamDraft) => TeamDraft
 
+  /** The toolbar's Ship: its questions run in this chat; resolves once it's over. */
+  'ship:start': (chatId: string) => void
+  /** A project's Ship flow; the default one (saved: false) until it's saved. */
+  'ship:get': (projectId: string) => { flow: ShipFlow; saved: boolean }
+  /** Save a project's Ship flow; none goes back to the default. */
+  'ship:save': (projectId: string, flow?: ShipFlow) => void
+
   /** Every meeting in ~/those-guys/meetings, newest first. */
   'meetings:list': () => Meeting[]
   /** `snapshots`: the screens shared in it, snapshots/<hh-mm-ss>.jpg, shown through tg-asset://meet/<id>/<file>. */
-  'meetings:get': (id: string) => { meta: Meeting; transcript: string; summary: string; snapshots: string[] }
+  'meetings:get': (id: string) => { meta: Meeting; transcript: string; notes: string; summary: string; snapshots: string[] }
   /** The meeting being recorded right now, if any. */
   'meetings:current': () => MeetingState | null
   /** Start recording system audio and the mic; the transcript streams as `meeting:segment` events. `event`: a calendar event's key. */
@@ -250,6 +258,8 @@ export interface Calls {
   'slack:manifest': () => string
   /** Set or clear ('') who the meeting is for. */
   'meetings:label': (id: string, label: string) => void
+  /** Save what the user typed in the meeting as its notes.md. */
+  'meetings:notes': (id: string, text: string) => void
   /** The microphones a meeting can record from. */
   'meetings:mics': () => MicList
   'meetings:stop': () => void
@@ -333,6 +343,7 @@ export const ARGS: { [K in CallName]: string } = {
   'projects:close': 's',
   'projects:rename': 's s',
   'projects:order': 's[]',
+  'log:renderer': 's s',
   'ws:get': 's',
   'ws:set': 's o',
   'session:end': 's[] s[]',
@@ -455,6 +466,9 @@ export const ARGS: { [K in CallName]: string } = {
   'teams:save': 'o',
   'teams:delete': 's',
   'teams:build': 's o o?',
+  'ship:start': 's',
+  'ship:get': 's',
+  'ship:save': 's o?',
   'meetings:list': '',
   'meetings:get': 's',
   'meetings:current': '',
@@ -468,6 +482,7 @@ export const ARGS: { [K in CallName]: string } = {
   'cal:nudged': '',
   'cal:dismiss': '',
   'meetings:label': 's s',
+  'meetings:notes': 's s',
   'meetings:slack': 's s s',
   'slack:status': '',
   'slack:connect': 's',
@@ -568,6 +583,7 @@ export const PrefsPatchSchema = z.object({
   calNudge: z.boolean(),
   calRail: z.boolean(),
   snapshots: z.boolean(),
+  console: z.boolean(),
 }).partial().strict()
 
 const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'plan', 'review'] as const
@@ -605,6 +621,17 @@ export const TeamSchema = z.object({
   workers,
   instructions: z.string(),
 })
+export const ShipFlowSchema = z.object({
+  steps: z.array(z.object({
+    kind: z.enum(['ship', 'draft', 'pr', 'commit', 'body', 'isdraft', 'custom']),
+    header: z.string().trim().max(40),
+    question: z.string().trim().max(500),
+    no: z.enum(['stop', 'skip', 'redraft']),
+  }).strict()).max(20),
+  model: ModelChoiceSchema.optional(),
+  notes: z.string().max(4000),
+  draftPr: z.boolean(),
+}).strict()
 export const TeamDraftSchema = z.object({
   name: z.string().trim().min(1).max(120),
   model: ModelChoiceSchema,

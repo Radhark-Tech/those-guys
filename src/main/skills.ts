@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { shell } from 'electron'
+import { desktop } from '../sidecar/host'
 import type { Skill } from '../shared/types'
 import { getAccount } from './accounts'
 import { codexHome } from './agents/models'
@@ -31,4 +31,4 @@ export function listSkills(accountId: string): Skill[] {
 export const readSkill = (accountId: string, name: string) => readFileSync(join(dirOf(accountId, name), 'SKILL.md'), 'utf8')
 export const writeSkill = (accountId: string, name: string, text: string) => writeFileSync(join(dirOf(accountId, name), 'SKILL.md'), text)
 /** To the system trash, not rm: a deleted skill can still be dug back out. */
-export const trashSkill = (accountId: string, name: string) => shell.trashItem(dirOf(accountId, name))
+export const trashSkill = (accountId: string, name: string) => desktop.trash(dirOf(accountId, name))

@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const fake = vi.hoisted(() => ({ home: '', procs: [] as any[], sent: [] as [string, any][], fired: [] as [string, string][], created: [] as any[], messages: [] as string[], titles: [] as [string, string][], firedAs: [] as string[], onSend: null as null | (() => void), screen: 'denied' }))
-vi.mock('electron', () => ({
-  app: { isPackaged: false }, shell: { trashItem: vi.fn() }, Notification: { isSupported: () => false }, BrowserWindow: { getAllWindows: () => [] },
-  systemPreferences: { getMediaAccessStatus: () => fake.screen }, // Screen Recording: not allowed unless a test says so
-  nativeImage: { createFromBuffer: (b: Buffer) => ({ toJPEG: () => Buffer.concat([Buffer.from('jpg:'), b]) }) },
+vi.mock('../sidecar/host', () => ({
+  app: { packaged: false, resources: '' }, desktop: { trash: vi.fn() }, notify: () => {}, Window: { all: () => [] },
+  permissions: { status: () => fake.screen }, // Screen Recording: not allowed unless a test says so
+  image: { jpeg: async (b: Buffer) => Buffer.concat([Buffer.from('jpg:'), b]) },
 }))
 vi.mock('node:fs', async (orig) => {
   const fs = await orig<typeof import('node:fs')>()
@@ -51,7 +51,7 @@ vi.mock('./workflows', async () => ({
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
-import { actionItems, askChat, brief, getMeeting, listMeetings, meetingChat, nameFrom, openItems, previous, saveSnapshot, searchMeetings, setLabel, snapshotPath, startMeeting, stopMeeting, summarize, current } from './meetings'
+import { actionItems, askChat, brief, getMeeting, listMeetings, meetingChat, nameFrom, openItems, previous, saveNotes, saveSnapshot, searchMeetings, setLabel, snapshotPath, startMeeting, stopMeeting, summarize, current } from './meetings'
 import { transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
 
@@ -133,7 +133,7 @@ describe('snapshots', () => {
     say(shots, { t: 'shot', file: '00-01-05.jpg' })
     say(shots, { t: 'shot', file: '../meeting.json' })
     await tick()
-    saveSnapshot(new Uint8Array([1]))
+    await saveSnapshot(new Uint8Array([1]))
     const sent = fake.sent.filter(([c]) => c === 'meeting:snapshot').map(([, s]) => s)
     expect(sent).toEqual([{ id: m.id, file: '00-01-05.jpg' }, { id: m.id, file: expect.stringMatching(/^00-00-0\d\.jpg$/), manual: true }])
     expect(getMeeting(m.id).snapshots).toEqual([sent[1].file, '00-01-05.jpg'])
@@ -170,11 +170,15 @@ describe('meeting chats', () => {
     await tick()
     expect(fake.messages[0]).toMatch(/summary\.md .* in English/)
     expect(fake.fired).toEqual([]) // the agent wrote nothing
+    expect(fake.messages[0]).not.toMatch(/notes\.md/)
+    saveNotes(m.id, '- pricing: annual only')
+    expect(getMeeting(m.id).notes).toBe('- pricing: annual only')
 
     fake.onSend = () => writeFileSync(join(dir, 'summary.md'), '# Plan') // this time the agent writes it
     const again = summarize(m.id, model)
     expect(again).toBe(sum)
     await tick()
+    expect(fake.messages[1]).toMatch(/notes enhanced: notes\.md .* exactly as written/) // the notes typed meanwhile lead it
     expect(fake.fired).toEqual([['meeting-summary', dir]])
   })
 

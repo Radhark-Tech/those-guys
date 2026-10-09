@@ -10,7 +10,7 @@ import { LookPrompt } from './chrome/LookPrompt'
 import { Loader } from './panes/AgentMark'
 import { SkillsView } from './chrome/Skills'
 import { ArtifactsView } from './chrome/Artifacts'
-import { Onboarding, Profile, loadProfile, WslPrompt, InstallPrompt, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
+import { Onboarding, Profile, loadProfile, WslPrompt, InstallPrompt, consoleOn, useConsole, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
 import { WorkflowsView } from './workflows/Workflows'
 import { MeetingsView } from './meetings/Meetings'
 import { ReviewView } from './review/Review'
@@ -48,13 +48,14 @@ class ViewBoundary extends Component<{ children: ReactNode }, { err: Error | nul
 }
 
 function Welcome() {
+  const withConsole = useConsole()
   return (
     <div className="welcome">
       <div>
         <h1><span>t</span><span>h</span><span>o</span><span>s</span><span>e</span>&nbsp;guys</h1>
         <p>{t('Open a project folder to start. Your shells and chats live per project.')}</p>
         <button className="btn go" onClick={addProject}>{t('Open a folder…')}</button>
-        <button className="btn" style={{ marginLeft: 8 }} onClick={() => set({ view: 'console' })}>{t('Open the Console')}</button>
+        {withConsole && <button className="btn" style={{ marginLeft: 8 }} onClick={() => set({ view: 'console' })}>{t('Open the Console')}</button>}
       </div>
     </div>
   )
@@ -75,7 +76,7 @@ function useShortcuts() {
       if (e.altKey && e.code === 'KeyT') { e.preventDefault(); toggleDark(); return } // e.code: ⌥ turns e.key into †
       const k = e.key.toLowerCase()
       const views = { '1': 'sessions', '2': 'code', '3': 'review', '4': 'skills', '5': 'artifacts', '6': 'workflows', '7': 'meetings', '8': 'console' } as const
-      if (k in views) { e.preventDefault(); set({ view: views[k as keyof typeof views] }); return }
+      if (k in views && (k !== '8' || consoleOn())) { e.preventDefault(); set({ view: views[k as keyof typeof views] }); return }
       const inConsole = get().view === 'console' // the Console's panes answer the same keys, in its own workspace
       const pid = inConsole ? CONSOLE : get().active
       if (!pid) return
@@ -188,7 +189,7 @@ function Body({ side: { pid, view, pr } }: { side: Side }) {
 }
 
 // the left side's share of a split's width, kept between 35% and 65% so neither side gets too narrow for its layout
-const SPLIT = 'tg.split'
+const SPLIT = 'tg.splitAt' // not tg.split: that's the sides themselves (actions.ts)
 function resizeSides(e: PointerEvent<HTMLDivElement>) {
   const el = e.currentTarget, app = el.parentElement!, r = app.getBoundingClientRect()
   el.setPointerCapture(e.pointerId) // a terminal or frame under the pointer would keep the moves to itself

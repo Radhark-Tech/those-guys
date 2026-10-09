@@ -10,6 +10,7 @@ import { CLAUDE, contextWindowOf } from './models'
 import { inHost, pathFor, wslEnv, wslOf } from '../platform'
 import { lookupMiss } from './shell'
 import { t } from '../../shared/i18n'
+import { app } from '../../sidecar/host'
 
 export interface RunOptions {
   account: Account
@@ -102,10 +103,12 @@ export function inbox() {
   }
 }
 
-// Packaged, the SDK resolves its native binary inside app.asar, which can't be spawned (ENOTDIR); point it at the unpacked copy.
+// The SDK's native `claude`. Packaged, the sidecar is one compiled executable with no node_modules to resolve it from:
+// scripts/bundle-claude.mjs put it in the app's Resources/claude.
 export const claudeBin = (() => {
   const exe = process.platform === 'win32' ? 'claude.exe' : 'claude'
-  try { return createRequire(import.meta.url).resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/${exe}`).replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked') } catch { return undefined }
+  if (app.packaged) return join(app.resources, 'claude', exe)
+  try { return createRequire(import.meta.url).resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/${exe}`) } catch { return undefined }
 })()
 
 /** A project inside WSL runs that Linux's own claude (its login, its tools) in the project's Linux folder. */

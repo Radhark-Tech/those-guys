@@ -29,5 +29,5 @@ export const kbd = (s: string) => keysFor(s, isWin)
 export const mod = (e: { ctrlKey: boolean; metaKey: boolean; key: string; target: EventTarget | null }) =>
   isWin ? e.ctrlKey && !(/^[a-z]$/i.test(e.key) && !!(e.target as Element | null)?.closest?.('.xterm')) : e.metaKey
 
-/** An IPC rejection's own message, without Electron's "Error invoking remote method" prefix. */
-export const errText = (x: unknown) => String((x as Error)?.message ?? x).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+/** An IPC rejection's own message: the shell passes the handler's text through as it is. */
+export const errText = (x: unknown) => String((x as Error)?.message ?? x)

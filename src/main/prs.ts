@@ -2,7 +2,7 @@
 // out (a worktree of its project, or the project's own branch), read with a guide an agent writes from that checkout,
 // tested by an agent there, and reviewed back on GitHub.
 // ~/those-guys/reviews/<owner>/<repo>/: pr-N.json (the guide, ticks and notes), pr-N.diff (for the agent), pr-N/ (the worktree).
-import { shell } from 'electron'
+import { desktop } from '../sidecar/host'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
@@ -201,9 +201,29 @@ export async function getPr(repo: string, n: number): Promise<PrDetail> {
 export async function getDiff(repo: string, n: number): Promise<string> {
   const f = base(repo, n) + '.diff'
   const diff = await ghRaw('pr', 'diff', String(n), '--repo', repo) // untrimmed: a last line may be only spaces
+    .catch((err) => (/too_large|HTTP 406/.test(String(err?.message)) ? filesDiff(repo, n) : Promise.reject(err)))
   mkdirSync(dirname(f), { recursive: true })
   writeFileSync(f, diff)
   return diff
+}
+
+/**
+ * The diff of a PR too big for GitHub to send as one (over 300 files), rebuilt from its file list (up to 3000): each file's
+ * patch under git's headers. ponytail: a file GitHub sends no patch for (binary, or too big itself) shows without lines.
+ */
+async function filesDiff(repo: string, n: number): Promise<string> {
+  const out = await gh('api', '--paginate', `repos/${repo}/pulls/${n}/files?per_page=100`, '--jq', '.[] | {filename, previous_filename, status, sha, patch}')
+  return out.split('\n').filter(Boolean).map((l) => {
+    const x = JSON.parse(l)
+    const from = x.previous_filename ?? x.filename
+    return [
+      `diff --git a/${from} b/${x.filename}`,
+      ...(x.status === 'added' ? ['new file mode 100644'] : x.status === 'removed' ? ['deleted file mode 100644'] : []),
+      ...(x.status === 'renamed' ? [`rename from ${from}`, `rename to ${x.filename}`] : []),
+      `index 0000000..${String(x.sha ?? '').slice(0, 7)}`,
+      ...(x.patch ? [`--- ${x.status === 'added' ? '/dev/null' : `a/${from}`}`, `+++ ${x.status === 'removed' ? '/dev/null' : `b/${x.filename}`}`, x.patch] : []),
+    ].join('\n')
+  }).join('\n') + '\n'
 }
 
 /**
@@ -304,7 +324,7 @@ export const cleanup = (repo: string, n: number) => serial(async () => {
 export async function reveal(repo: string, n: number) {
   const p = await projectFor(repo)
   const dir = await treeDir(p, repo, n)
-  void shell.openPath(existsSync(dir) ? dir : (p?.path ?? (existsSync(dirname(base(repo, n))) ? dirname(base(repo, n)) : reviewsDir())))
+  void desktop.openPath(existsSync(dir) ? dir : (p?.path ?? (existsSync(dirname(base(repo, n))) ? dirname(base(repo, n)) : reviewsDir())))
 }
 
 /* ---------- the guide: one read-only turn on the picked agent ---------- */
@@ -346,14 +366,31 @@ export function guidePrompt(d: PrDetail, diffFile: string, cwd: string) {
   ].join('\n')
 }
 
-/** JSON, ignoring what follows a whole value: the stray closing brace a long reply ends with. */
+/** Where the first whole object or array in `s` ends, or -1: strings and escapes are skipped, so a brace inside text is not one. */
+function valueEnd(s: string): number {
+  let depth = 0
+  let inString = false
+  let started = false
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]
+    if (inString) {
+      if (c === '\\') i++
+      else if (c === '"') inString = false
+    } else if (c === '"') inString = true
+    else if (c === '{' || c === '[') (depth++, (started = true))
+    else if ((c === '}' || c === ']') && started && --depth === 0) return i + 1
+  }
+  return -1
+}
+/** JSON, ignoring what follows a whole value: the stray closing brace a long reply ends with. Found by scanning, not by an
+ * engine's error text (V8 says "after JSON at position N", JavaScriptCore does not). */
 function lenient(s: string) {
   try {
     return JSON.parse(s)
   } catch (err) {
-    const at = /after JSON at position (\d+)/.exec(String(err))
-    if (!at) throw err
-    return JSON.parse(s.slice(0, +at[1]))
+    const end = valueEnd(s)
+    if (end < 0 || end >= s.trimEnd().length) throw err // nothing follows a whole value: it is just wrong
+    return JSON.parse(s.slice(0, end))
   }
 }
 const why = (err: unknown) => (err instanceof Error ? err.message.split('\n')[0] : String(err))

@@ -383,6 +383,25 @@ export interface Worker {
 }
 
 /**
+ * One step of a project's Ship flow (the toolbar's Ship button): a yes/no question in the chat, or `draft`, where the
+ * chat's model drafts the PR name, commit message and description. `$branch`, `$base`, `$pr_name`, `$commit_message`
+ * and `$pr_body` in the question are filled in; `no` is what answering No does.
+ */
+export interface ShipStep {
+  kind: 'ship' | 'draft' | 'pr' | 'commit' | 'body' | 'isdraft' | 'custom'
+  header: string
+  question: string
+  no: 'stop' | 'skip' | 'redraft'
+}
+/** A project's Ship flow: its steps in order, the model that drafts (unset: the chat's own), notes for it, and draft PRs. */
+export interface ShipFlow {
+  steps: ShipStep[]
+  model?: ModelChoice
+  notes: string
+  draftPr: boolean
+}
+
+/**
  * A team is ~/those-guys/teams/<id>.md: an orchestrator (model, permission mode, instructions) and the workers it
  * hands work to. Teams are global: any project orchestrates with them. They are not workflows.
  */

@@ -1,8 +1,8 @@
-import { app } from 'electron'
+import { app } from '../sidecar/host'
 import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync, renameSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 
-export const dataDir = () => app.getPath('userData')
+export const dataDir = () => app.path('userData')
 
 export function load<T>(name: string, fallback: T): T {
   try {

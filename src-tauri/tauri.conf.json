@@ -1,0 +1,50 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Those guys",
+  "version": "0.28.0",
+  "identifier": "com.thoseguys.app",
+  "build": {
+    "beforeDevCommand": "bun run dev:web",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeBuildCommand": "bun run build:web",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "macOSPrivateApi": true,
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline' blob:; font-src 'self' data: blob: tg-asset: http://tg-asset.localhost; img-src 'self' data: blob: tg-asset: http://tg-asset.localhost https:; connect-src 'self' ipc: http://ipc.localhost data: blob: tg-asset: http://tg-asset.localhost ws://localhost:*; worker-src 'self' blob: data:",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline' blob:; font-src 'self' data: blob: tg-asset: http://tg-asset.localhost; img-src 'self' data: blob: tg-asset: http://tg-asset.localhost https:; connect-src 'self' ipc: http://ipc.localhost data: blob: tg-asset: http://tg-asset.localhost ws://localhost:* ws://127.0.0.1:* http://127.0.0.1:*; worker-src 'self' blob: data:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app",
+      "dmg",
+      "nsis"
+    ],
+    "category": "DeveloperTool",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../resources/tray": "tray"
+    },
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "entitlements": "Entitlements.plist",
+      "hardenedRuntime": false,
+      "signingIdentity": null
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  }
+}

@@ -1,0 +1,236 @@
+{
+  "electron": {
+    "runtime": "electron",
+    "host": {
+      "os": "darwin 25.0.0",
+      "cpu": "Apple M3",
+      "cores": 8,
+      "node": "v24.3.0",
+      "bun": "1.3.2",
+      "pnpm": null,
+      "rustc": "rustc 1.90.0 (1159e78c4 2025-09-14)",
+      "at": "2026-10-09T22:11:23.408Z"
+    },
+    "commit": null,
+    "install": {
+      "seconds": 17.791711083000003,
+      "electronBinaryBytes": 135266304,
+      "nodeModulesBytes": 987701248,
+      "storeBytes": 658698240,
+      "packages": 510,
+      "directDependencies": 53,
+      "directDevDependencies": 11
+    },
+    "build": {
+      "seconds": 2.331861333000001,
+      "outBytes": 40480768,
+      "rendererBytes": 40022016
+    },
+    "package": {
+      "seconds": 45.418782042,
+      "appBytes": 720023552,
+      "dmgBytes": 268884536,
+      "zipBytes": 269083146
+    },
+    "run": {
+      "samples": 5,
+      "idleSeconds": 30,
+      "readyMs": [
+        1172,
+        1229,
+        1266,
+        1179,
+        1325
+      ],
+      "medianReadyMs": 1229,
+      "footprintBytes": [
+        305551048,
+        295360200,
+        285202144,
+        313366216,
+        400381736
+      ],
+      "medianFootprintBytes": 305551048,
+      "medianRssBytes": 533413888,
+      "processes": [
+        {
+          "name": "meetingd",
+          "footprint": 2032000
+        },
+        {
+          "name": "meetingd",
+          "footprint": 3473864
+        },
+        {
+          "name": "Those guys Helper (Renderer)",
+          "footprint": 138855864
+        },
+        {
+          "name": "Those guys Helper",
+          "footprint": 7045912
+        },
+        {
+          "name": "Those guys Helper",
+          "footprint": 67961720
+        },
+        {
+          "name": "Those guys",
+          "footprint": 86181688
+        }
+      ]
+    }
+  },
+  "tauri": {
+    "runtime": "tauri",
+    "host": {
+      "os": "darwin 25.0.0",
+      "cpu": "Apple M3",
+      "cores": 8,
+      "node": "v24.3.0",
+      "bun": "1.3.2",
+      "pnpm": null,
+      "rustc": "rustc 1.90.0 (1159e78c4 2025-09-14)",
+      "at": "2026-10-09T22:54:09.828Z"
+    },
+    "install": {
+      "seconds": 3.0013909169999997,
+      "nodeModulesBytes": 493068288,
+      "storeBytes": 492326912,
+      "packages": 307,
+      "directDependencies": 53,
+      "directDevDependencies": 8
+    },
+    "build": {
+      "webSeconds": 2.731748375,
+      "rendererBytes": 26832896,
+      "sidecarSeconds": 0.3444698750000007,
+      "sidecarBytes": 62856672,
+      "seconds": 3.0762182500000006
+    },
+    "package": {
+      "seconds": 167.79101429199997,
+      "appBytes": 334868480,
+      "dmgBytes": 141784166,
+      "shellBytes": 14204512,
+      "sidecarBytes": 62856672
+    },
+    "run": {
+      "samples": 5,
+      "idleSeconds": 30,
+      "readyMs": [
+        3946,
+        1230,
+        1284,
+        1125,
+        1127
+      ],
+      "medianReadyMs": 1230,
+      "footprintBytes": [
+        146263136,
+        111348520,
+        115215192,
+        115936016,
+        117017384
+      ],
+      "medianFootprintBytes": 115936016,
+      "medianRssBytes": 273186816,
+      "processes": [
+        {
+          "name": "meetingd",
+          "footprint": 2015616
+        },
+        {
+          "name": "meetingd",
+          "footprint": 3473864
+        },
+        {
+          "name": "those-guys-sidecar",
+          "footprint": 86394056
+        },
+        {
+          "name": "those-guys",
+          "footprint": 54379600
+        }
+      ]
+    }
+  },
+  "summary": {
+    "appBytes": {
+      "label": "App on disk",
+      "unit": "MB",
+      "e": 720.023552,
+      "t": 334.86848,
+      "change": -53
+    },
+    "dmgBytes": {
+      "label": "Installer (.dmg)",
+      "unit": "MB",
+      "e": 268.884536,
+      "t": 141.784166,
+      "change": -47
+    },
+    "ready": {
+      "label": "Launch to first screen",
+      "unit": "ms",
+      "e": 1229,
+      "t": 1230,
+      "change": 0
+    },
+    "memory": {
+      "label": "Memory, idle (all processes)",
+      "unit": "MB",
+      "e": 305.551048,
+      "t": 115.936016,
+      "change": -62
+    },
+    "processes": {
+      "label": "Processes, idle",
+      "unit": "",
+      "e": 6,
+      "t": 4,
+      "change": -33
+    },
+    "nodeModules": {
+      "label": "node_modules",
+      "unit": "MB",
+      "e": 987.701248,
+      "t": 493.068288,
+      "change": -50
+    },
+    "installSeconds": {
+      "label": "Cold install",
+      "unit": "s",
+      "e": 17.791711083000003,
+      "t": 3.0013909169999997,
+      "change": -83
+    },
+    "packages": {
+      "label": "Installed packages",
+      "unit": "",
+      "e": 510,
+      "t": 307,
+      "change": -40
+    },
+    "directDeps": {
+      "label": "Direct dependencies",
+      "unit": "",
+      "e": 64,
+      "t": 61,
+      "change": -5
+    },
+    "buildSeconds": {
+      "label": "Build the app's code",
+      "unit": "s",
+      "e": 2.331861333000001,
+      "t": 3.0762182500000006,
+      "change": 32
+    },
+    "packageSeconds": {
+      "label": "Package (clean)",
+      "unit": "s",
+      "e": 45.418782042,
+      "t": 167.79101429199997,
+      "change": 269
+    }
+  }
+}

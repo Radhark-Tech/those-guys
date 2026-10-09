@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const dir = mkdtempSync(join(tmpdir(), 'tg-mcp-'))
-vi.mock('electron', () => ({}))
+vi.mock('../sidecar/host', () => ({}))
 vi.mock('./store', () => ({ dataDir: () => dir }))
 vi.mock('./pty', () => ({}))
 vi.mock('./chats', () => ({}))

@@ -39,3 +39,11 @@ export function bubbles(transcript: string, streamed: string[], vol: { me: strin
   }
   return out
 }
+
+/** A line without its markdown (heading, bullet, bold), for telling whose it is. */
+const plain = (l: string) => l.replace(/^\s*(?:#+|[-*+]|\d+[.)])?\s*/, '').replace(/\*\*/g, '').trim().toLowerCase()
+/** In notes enhanced into a summary: whether a line is one the user typed (kept as written) or the agent's; none when there are no notes. */
+export function fromNotes(notes: string): ((line: string) => boolean) | undefined {
+  const mine = new Set(notes.split('\n').map(plain).filter(Boolean))
+  return mine.size ? (l) => !plain(l) || mine.has(plain(l)) : undefined
+}

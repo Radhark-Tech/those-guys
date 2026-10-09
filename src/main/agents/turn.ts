@@ -1,0 +1,41 @@
+import { mkdirSync } from 'node:fs'
+import type { ModelChoice } from '../../shared/types'
+import { getAccount } from '../accounts'
+import { resolveModel } from './models'
+import { runClaude, type RunOptions } from './claude'
+import { runCodex } from './codex'
+import { t } from '../../shared/i18n'
+
+/**
+ * One read-only turn on the picked agent, nothing saved: it may look around `cwd` but can't change it, and every
+ * question or permission it asks for is declined. Its reply's text; stopped by `signal` or after 5 minutes.
+ */
+export async function oneTurn(model: ModelChoice, cwd: string, prompt: string, signal?: AbortSignal): Promise<string> {
+  const account = getAccount(model.accountId)
+  if (!account) throw new Error(t('That agent account is gone. Pick another.'))
+  const timeout = AbortSignal.timeout(5 * 60_000)
+  let reply = ''
+  let failed = ''
+  const o: RunOptions = {
+    account,
+    model: resolveModel(account, model.model).model,
+    effort: model.effort,
+    mode: 'review',
+    cwd,
+    prompt,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    emit: (e) => {
+      if (e.t === 'text') reply += e.text + '\n'
+      if (e.t === 'error') failed = e.text
+    },
+    onSession: () => {},
+    onRateLimit: () => {},
+    askPermission: async () => 'deny',
+    askQuestions: async () => null,
+    askPlan: async () => ({ feedback: 'No plan needed. Reply with the JSON block only.' }),
+  }
+  mkdirSync(cwd, { recursive: true })
+  await (account.provider === 'claude' ? runClaude(o) : runCodex(o))
+  if (!reply.trim()) throw new Error(failed || (timeout.aborted ? t('The agent took too long.') : t('The agent sent no reply.')))
+  return reply
+}

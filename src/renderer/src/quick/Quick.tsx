@@ -249,7 +249,7 @@ function AskBar({ model, pick, atts, setAtts }: { model: ModelChoice; pick: (m: 
       {talked && (
         <header className="qh">
           <span className="qmk">{acctIcon(chat!.meta.model.accountId)}</span>
-          <b className="grip">{shown(chat!.meta.title)}</b>
+          <b className="grip" data-tauri-drag-region>{shown(chat!.meta.title)}</b>
           <button className="qlink" onClick={() => call('quick:app', 'chat', chatId!)}>{OUT}{t('Open in app')}</button>
           <span className="qsp" />
         </header>
@@ -482,7 +482,7 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
     <div className="qb meet" ref={ref}>
       <header className="qh">
         <span className={`qrec${live.status === 'recording' ? ' on' : ''}`} />
-        <b className="grip">{shown(meta?.title ?? 'Untitled meeting')}</b>
+        <b className="grip" data-tauri-drag-region>{shown(meta?.title ?? 'Untitled meeting')}</b>
         <span className="qtime">{meta ? clock(now - meta.startedAt) : ''}</span>
         <span className="lv" title={t('Me · both · Them')}><i style={bar(level.me)} /><i style={bar(Math.max(level.me, level.them))} /><i style={bar(level.them)} /></span>
         <button className="qib" title={t('Open the meeting in the app')} aria-label={t('Open the meeting in the app')} onClick={() => call('quick:app', 'meeting', live.id)}>{OUT}</button>

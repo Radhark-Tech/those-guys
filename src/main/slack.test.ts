@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-vi.mock('electron', () => ({
-  BrowserWindow: class {},
-  safeStorage: { isEncryptionAvailable: () => true, encryptString: (s: string) => Buffer.from('enc:' + s), decryptString: (b: Buffer) => b.toString().replace(/^enc:/, '') },
+vi.mock('../sidecar/host', () => ({
+  secrets: { available: async () => true, seal: async (s: string) => Buffer.from('enc:' + s).toString('base64'), unseal: async (s: string) => Buffer.from(s, 'base64').toString().replace(/^enc:/, '') },
 }))
 const saved = vi.hoisted(() => ({ v: null as any }))
 vi.mock('./store', () => ({ load: (_n: string, f: unknown) => saved.v ?? f, save: (_n: string, v: unknown) => void (saved.v = v) }))
@@ -33,7 +32,7 @@ describe('slack', () => {
     fakeSlack({ 'auth.test': { ok: true, team: 'Radhark' } })
     expect(await connectSlack(' xoxb-123 ')).toEqual({ team: 'Radhark' })
     expect(saved.v.token).not.toContain('xoxb-123')
-    expect(slackStatus()).toEqual({ team: 'Radhark' })
+    expect(await slackStatus()).toEqual({ team: 'Radhark' })
   })
 
   it('posts the card, waits out an image Slack hasn’t processed, and threads the summary', async () => {

@@ -1,4 +1,5 @@
-import { BrowserWindow, safeStorage } from 'electron'
+import { secrets } from '../sidecar/host'
+import { host } from '../sidecar/rpc'
 import { load, save } from './store'
 import { t } from '../shared/i18n'
 import { SNAPSHOT_LINE, withoutSnapshots } from '../shared/types'
@@ -18,11 +19,11 @@ export const MANIFEST = {
 const API = () => process.env.TG_SLACK_API ?? 'https://slack.com/api' // a local fake Slack in tests
 type Saved = { token: string; team: string }
 
-function token(): string | null {
+async function token(): Promise<string | null> {
   const s = load<Saved | null>('slack.json', null)
   if (!s?.token) return null
   try {
-    return safeStorage.decryptString(Buffer.from(s.token, 'base64'))
+    return await secrets.unseal(s.token)
   } catch {
     return null
   }
@@ -44,7 +45,7 @@ const fail = (method: string, error: string) => new Error(why()[error] ?? t('Sla
 
 /** One Web API call. `form` for the methods that only take form fields; JSON otherwise. */
 async function api(method: string, params: Record<string, unknown>, opts: { form?: boolean; tok?: string } = {}): Promise<any> {
-  const tok = opts.tok ?? token()
+  const tok = opts.tok ?? (await token())
   if (!tok) throw new Error(t('Connect Slack first.'))
   const form = opts.form || method === 'conversations.list'
   const res = await fetch(`${API()}/${method}`, {
@@ -58,17 +59,17 @@ async function api(method: string, params: Record<string, unknown>, opts: { form
   return r
 }
 
-export const slackStatus = () => {
+export const slackStatus = async () => {
   const s = load<Saved | null>('slack.json', null)
-  return s?.token && token() ? { team: s.team } : null
+  return s?.token && (await token()) ? { team: s.team } : null
 }
 
 export async function connectSlack(raw: string) {
   const tok = raw.trim()
   if (!/^xoxb-/.test(tok)) throw new Error(t('That isn’t a bot token: copy the Bot User OAuth Token, it starts with xoxb-.'))
-  if (!safeStorage.isEncryptionAvailable()) throw new Error(t('macOS Keychain isn’t available to keep the token safe.'))
+  if (!(await secrets.available())) throw new Error(t('macOS Keychain isn’t available to keep the token safe.'))
   const r = await api('auth.test', {}, { tok })
-  save('slack.json', { token: safeStorage.encryptString(tok).toString('base64'), team: r.team } satisfies Saved)
+  save('slack.json', { token: await secrets.seal(tok), team: r.team } satisfies Saved)
   return { team: String(r.team) }
 }
 
@@ -172,29 +173,9 @@ const plain = (md: string) => withoutSnapshots(md).replace(/^#+\s*/gm, '').repla
 export const mrkdwn = (md: string) =>
   withoutSnapshots(md).replace(/^#+\s*(.+)$/gm, '*$1*').replace(/\*\*(.+?)\*\*/g, '*$1*').replace(/^(\s*)[-*]\s+/gm, '$1• ').slice(0, 39_000)
 
-/* ---------- the card: a meeting's name on the app's colors, rendered offscreen ---------- */
+/* ---------- the card: a meeting's name on the app's colors ---------- */
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
-
-export function cardHtml(title: string, meta: string) {
-  const brand = ['#FF7A45', '#FFC53D', '#2EE6C8', '#4F86FF', '#E879F9'].map((c, i) => `<span style="color:${c}">${'those'[i]}</span>`).join('')
-  return `<!doctype html><style>
-html,body{margin:0;width:1200px;height:500px;background:#0f1020;font-family:-apple-system,"SF Pro Display","Helvetica Neue",sans-serif}
-.c{position:absolute;inset:0;padding:56px 64px;box-sizing:border-box;background:linear-gradient(135deg,#1d1e2b 0%,#272a52 100%);display:flex;flex-direction:column;justify-content:space-between;color:#F1EFFA}
-.b{font:800 34px/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:-.04em}
-.t{font-size:64px;font-weight:650;line-height:1.08;letter-spacing:-.02em;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.m{font-size:28px;color:#AEADC8}
-</style><div class=c><div class=b>${brand} guys</div><div class=t>${esc(title)}</div><div class=m>${esc(meta)}</div></div>`
-}
-
-/** The card as a PNG, drawn by a hidden window. */
+/** The card as a PNG, drawn by the shell (the title on the app's gradient, the brand's five colors, the meeting's line below). */
 export async function renderCard(title: string, meta: string): Promise<Buffer> {
-  const win = new BrowserWindow({ show: false, width: 1200, height: 500, useContentSize: true, frame: false, webPreferences: { sandbox: true, contextIsolation: true, javascript: false, offscreen: true } })
-  try {
-    await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(cardHtml(title, meta)))
-    await sleep(150) // let the fonts settle
-    return (await win.webContents.capturePage()).toPNG()
-  } finally {
-    win.destroy()
-  }
+  return Buffer.from(await host<string>('card.render', { title, meta }), 'base64')
 }

@@ -1,7 +1,7 @@
 import { readdir, readFile, writeFile, realpath, mkdir, rename, stat, lstat } from 'node:fs/promises'
 import { watch, type FSWatcher } from 'node:fs'
 import { join, relative, isAbsolute, dirname, basename } from 'node:path'
-import { shell, type WebContents } from 'electron'
+import { desktop, type Page } from '../sidecar/host'
 import type { DirEntry } from '../shared/types'
 import { execIn, slash } from './platform'
 import { t } from '../shared/i18n'
@@ -66,7 +66,7 @@ export async function renamePath(root: string, from: string, to: string): Promis
 
 /** Delete goes to the macOS Trash, so it can be undone from Finder. */
 export async function trashPath(root: string, p: string): Promise<void> {
-  await shell.trashItem(await inside(root, p))
+  await desktop.trash(await inside(root, p))
 }
 
 /** Every file for quick open: git's view when it's a repo (respects .gitignore), else a walk. */
@@ -186,7 +186,7 @@ export async function headText(root: string, p: string, ref = 'HEAD'): Promise<s
 
 /** Tell the renderer which paths changed on disk (agents edit files too). */
 const watchers = new Map<string, FSWatcher>()
-export function watchProject(wc: WebContents, projectId: string, root: string) {
+export function watchProject(wc: Page, projectId: string, root: string) {
   if (watchers.has(projectId)) return
   let pending = new Set<string>()
   let t: ReturnType<typeof setTimeout> | undefined
@@ -196,7 +196,7 @@ export function watchProject(wc: WebContents, projectId: string, root: string) {
       pending.add(slash(join(root, name)))
       clearTimeout(t)
       t = setTimeout(() => {
-        if (!wc.isDestroyed()) wc.send('tg:event', 'fs:changed', { projectId, paths: [...pending] })
+        if (!wc.destroyed) wc.send('fs:changed', { projectId, paths: [...pending] })
         pending = new Set()
       }, 150)
     })
@@ -257,7 +257,7 @@ export async function pMkdir(roots: string[], p: string): Promise<void> {
   await mkdir(await insideAny(roots, p))
 }
 export async function pDelete(roots: string[], p: string): Promise<void> {
-  await shell.trashItem(await insideAny(roots, p))
+  await desktop.trash(await insideAny(roots, p))
 }
 export async function pRename(roots: string[], from: string, to: string): Promise<void> {
   await rename(await insideAny(roots, from), await insideAny(roots, to))

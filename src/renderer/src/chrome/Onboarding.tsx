@@ -37,6 +37,9 @@ export async function loadProfile() {
 }
 export const useRailIcons = () => useProfile((s) => s.prefs?.railIcons) ?? 'pixel'
 /** The next calendar meeting at the rail's bottom; on unless turned off. */
+/** The Console in the rail and on ⌘8; off until turned on in Settings. */
+export const useConsole = () => useProfile((s) => s.prefs?.console) === true
+export const consoleOn = () => useProfile.getState().prefs?.console === true
 export const useCalRail = () => useProfile((s) => s.prefs?.calRail) !== false
 
 export function setPref(patch: Partial<Prefs>) {
@@ -288,6 +291,15 @@ export function Onboarding() {
         )}
         {step === 'import' && <ImportStep onDone={finish} />}
       </div>
+    </div>
+  )
+}
+
+function ConsoleSetting() {
+  const on = useConsole()
+  return (
+    <div className="tgls">
+      <Toggle on={on} set={(v) => setPref({ console: v })} label={t('Show the Console')} hint={t('A sidebar item (⌘8) with terminals and split panes that need no project, opened in your home folder.')} />
     </div>
   )
 }
@@ -555,6 +567,10 @@ export function Profile() {
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></svg></span>App</h4>
           <AppSettings />
           <p className="mono">{t('Version {v}', { v: __APP_VERSION__ })}</p>
+        </section>
+        <section className="card">
+          <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><path d="M4 17l6-6-6-6" /><path d="M12 19h8" /></svg></span>{t('Console')}</h4>
+          <ConsoleSetting />
         </section>
         <section className="card">
           <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><circle cx="6" cy="6" r="3" /><circle cx="18" cy="18" r="3" /><path d="M6 9v12" /><path d="M12 6h4a2 2 0 0 1 2 2v7" /><path d="M15 3l-3 3 3 3" /></svg></span>{t('Review')}</h4>

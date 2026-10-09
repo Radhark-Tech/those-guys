@@ -1,4 +1,4 @@
-import { Notification, powerMonitor, safeStorage, shell } from 'electron'
+import { desktop, notify, power, secrets } from '../sidecar/host'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createHash, randomBytes } from 'node:crypto'
@@ -15,7 +15,7 @@ import { t } from '../shared/i18n'
 /**
  * Google Calendar for Meetings: what's coming up, a nudge when a meeting with a call link starts, and a meeting's summary
  * added to its event. Any number of Google accounts, each signed in through the browser (OAuth with PKCE and a loopback
- * redirect), its refresh token kept encrypted with the Keychain-backed safeStorage in <userData>/google.json. Read every
+ * redirect), its refresh token kept encrypted with a key in the system keychain, in <userData>/google.json. Read every
  * 5 minutes, on wake and when the window comes back; nothing leaves this Mac but the calls to Google.
  * The OAuth client (a Google "Desktop app" one) comes from .env.local at build time; without it the feature says so.
  */
@@ -30,8 +30,8 @@ const TOKEN = FAKE ? `${FAKE}/token` : 'https://oauth2.googleapis.com/token'
 const REVOKE = FAKE ? `${FAKE}/revoke` : 'https://oauth2.googleapis.com/revoke'
 const API = FAKE ? `${FAKE}/calendar/v3` : 'https://www.googleapis.com/calendar/v3'
 // a fake Google's tokens are fakes too: kept as they are, so tests never ask for the Keychain
-const seal = (s: string) => (FAKE ? s : safeStorage.encryptString(s).toString('base64'))
-const unseal = (s: string) => (FAKE ? s : safeStorage.decryptString(Buffer.from(s, 'base64')))
+const seal = async (s: string) => (FAKE ? s : secrets.seal(s))
+const unseal = async (s: string) => (FAKE ? s : secrets.unseal(s))
 
 /** An account as kept: its refresh token (encrypted) and the calendars switched on or off by hand. */
 type Saved = { email: string; token: string; on?: Record<string, boolean> }
@@ -56,7 +56,7 @@ async function tokenFor(email: string): Promise<string> {
   if (a && a.exp > Date.now() + 60_000) return a.token
   const s = saved().find((x) => x.email === email)
   if (!s) throw new Error(t('That Google account isn’t connected.'))
-  const r = await post(TOKEN, { client_id: ID!, client_secret: SECRET!, grant_type: 'refresh_token', refresh_token: unseal(s.token) })
+  const r = await post(TOKEN, { client_id: ID!, client_secret: SECRET!, grant_type: 'refresh_token', refresh_token: await unseal(s.token) })
   access.set(email, { token: r.access_token, exp: Date.now() + r.expires_in * 1000 })
   return r.access_token
 }
@@ -93,7 +93,7 @@ const page = (text: string) =>
 /** Sign a Google account in through the browser (another one, or the same again); its calendars are read right after. */
 export async function connect(): Promise<GAccount[]> {
   if (!configured()) throw new Error(t('Google Calendar isn’t set up in this build.'))
-  if (!FAKE && !safeStorage.isEncryptionAvailable()) throw new Error(t('macOS Keychain isn’t available to keep the sign-in safe.'))
+  if (!FAKE && !(await secrets.available())) throw new Error(t('macOS Keychain isn’t available to keep the sign-in safe.'))
   const verifier = randomBytes(32).toString('base64url')
   const state = randomBytes(16).toString('base64url')
   let redirect = ''
@@ -118,7 +118,7 @@ export async function connect(): Promise<GAccount[]> {
         code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
       })
       if (FAKE) void fetch(`${AUTH}?${q}`).catch(reject) // the fake signs in right away, no browser
-      else void shell.openExternal(`${AUTH}?${q}`)
+      else void desktop.open(`${AUTH}?${q}`)
     })
   })
   const r = await post(TOKEN, { code, client_id: ID!, client_secret: SECRET!, redirect_uri: redirect, grant_type: 'authorization_code', code_verifier: verifier })
@@ -128,7 +128,8 @@ export async function connect(): Promise<GAccount[]> {
   if (!email || !r.refresh_token) throw new Error(t('Google sign-in failed.'))
   const list = saved()
   const had = list.find((s) => s.email === email)
-  save(FILE, [...list.filter((s) => s.email !== email), { email, token: seal(r.refresh_token), ...(had?.on ? { on: had.on } : {}) }])
+  const sealed = await seal(r.refresh_token)
+  save(FILE, [...list.filter((s) => s.email !== email), { email, token: sealed, ...(had?.on ? { on: had.on } : {}) }])
   access.set(email, { token: r.access_token, exp: Date.now() + r.expires_in * 1000 })
   delete errors[email]
   await refresh()
@@ -144,7 +145,7 @@ export async function remove(email: string) {
   access.delete(email)
   events = events.filter((e) => e.account !== email)
   persist()
-  if (s) await post(REVOKE, { token: unseal(s.token) }).catch((err) => log('gcal', `revoke: ${err}`))
+  if (s) await post(REVOKE, { token: await unseal(s.token) }).catch((err) => log('gcal', `revoke: ${err}`))
 }
 
 /** Count a calendar's meetings or not. */
@@ -238,10 +239,7 @@ function check() {
   const ev = eventFor(e.key)!
   if (!quick.isOpen()) return setNudge(ev)
   // the quick bar is in use: a notification instead, so what's typed there stays
-  if (!Notification.isSupported()) return
-  const n = new Notification({ title: t('{title} starts soon', { title: ev.title }), body: t('Click to see it in Meetings and record it.') })
-  n.on('click', () => showApp() && send('cal:home', null))
-  n.show()
+  notify({ title: t('{title} starts soon', { title: ev.title }), body: t('Click to see it in Meetings and record it.') }, () => showApp() && send('cal:home', null))
 }
 
 /* ---------- the summary on the event ---------- */
@@ -271,6 +269,6 @@ export function start() {
   const again = () => saved().length && void refresh()
   again()
   setInterval(again, 5 * 60_000).unref()
-  powerMonitor.on('resume', again)
+  power.onResume(again)
 }
 export const refreshSoon = () => saved().length && Date.now() - readAt > 60_000 && void refresh()

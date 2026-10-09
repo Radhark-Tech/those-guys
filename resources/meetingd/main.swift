@@ -523,15 +523,24 @@ func runs(_ n: Int, _ gap: (Int) -> Bool) -> [Range<Int>] {
   }
   return out
 }
+/// The window in gray at half size, row 0 at the top: enough to see the call's layout, and what changed since the last look.
+struct Gray { var px: [UInt8]; let w: Int, h: Int }
+func gray(_ img: CGImage) -> Gray? {
+  var g = Gray(px: [UInt8](repeating: 0, count: img.width / 2 * (img.height / 2)), w: img.width / 2, h: img.height / 2)
+  let ok = g.px.withUnsafeMutableBytes { buf in
+    guard let ctx = CGContext(data: buf.baseAddress, width: g.w, height: g.h, bitsPerComponent: 8, bytesPerRow: g.w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { return false }
+    ctx.interpolationQuality = .none // a blend would smear the 4-pixel gutters
+    ctx.draw(img, in: CGRect(x: 0, y: 0, width: g.w, height: g.h))
+    return true
+  }
+  return ok ? g : nil
+}
 /// Just the shared screen, without the camera tiles and side panels around it. The call app lays them out on its stage,
 /// with solid lines of the stage's color between: the window is cut along those, columns first, keeping the piece with
 /// the most text. Rows only split at the stage's own color, so a dark page's own lines don't cut it. Nil: no cut found.
 func shareRect(_ img: CGImage, _ obs: [VNRecognizedTextObservation], _ block: CGRect) -> CGRect? {
-  let w = img.width / 2, h = img.height / 2
-  var px = [UInt8](repeating: 0, count: w * h) // gray, row 0 at the top
-  guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { return nil }
-  ctx.interpolationQuality = .none // a blend would smear the 4-pixel gutters
-  ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+  guard let g = gray(img) else { return nil }
+  let (px, w, h) = (g.px, g.w, g.h)
   let boxes = obs.map { o in CGRect(x: o.boundingBox.minX * Double(w), y: (1 - o.boundingBox.maxY) * Double(h), width: o.boundingBox.width * Double(w), height: o.boundingBox.height * Double(h)) }
   let text = { (r: CGRect) in boxes.reduce(0.0) { let i = $1.intersection(r); return $0 + (i.isNull ? 0 : i.width * i.height) } }
   // columns are judged over the text block's height only: above and below it run the app's own bars
@@ -554,11 +563,50 @@ func shareRect(_ img: CGImage, _ obs: [VNRecognizedTextObservation], _ block: CG
   return CGRect(x: col.lowerBound * 2, y: row.lowerBound * 2, width: col.count * 2, height: row.count * 2)
 }
 
+/// Gather's share of a whole screen, which only an icon tells and whose text is shrunk too small to read: a still picture
+/// boxed on the stage. Looked for between each two of the window's solid dark columns (the gutters between the call's
+/// tiles, and a dark page's own empty ones), widest first. In `g`'s pixels; nil: none.
+func onStage(_ g: Gray, _ prev: Gray?) -> CGRect? {
+  let ys = g.h / 4..<g.h * 3 / 4 // above and below run the app's own bars
+  let cuts = runs(g.w) { x in
+    let v = ys.map { g.px[$0 * g.w + x] }, lo = v.min() ?? 0, hi = v.max() ?? 255
+    return hi - lo <= 3 && hi < 70
+  }
+  // ponytail: every span between two cuts, ~0.1s a look on a dark page's many; prune if meetingd's CPU shows
+  let spans = cuts.indices.flatMap { i in cuts[i...].map { cuts[i].lowerBound..<$0.upperBound } }.filter { $0.count * 10 >= g.w * 3 }
+  return spans.sorted { $0.count > $1.count }.lazy.compactMap { boxed(g, $0, prev) }.first
+}
+/// The screen in columns `cols`, shrunk to fit the call's stage: between solid bands at least a twentieth of the window thick
+/// on two opposite sides (Gather letterboxes a share inside its tile; its map fills the stage, a page's blank lines are
+/// thinner), and 9 in 10 of its pixels the same as at the last look (camera tiles measured 1–86%, their noise never rests;
+/// a shared screen that settled 95–100%). Nil: not one.
+func boxed(_ g: Gray, _ cols: Range<Int>, _ prev: Gray?) -> CGRect? {
+  guard let prev, prev.w == g.w, prev.h == g.h else { return nil }
+  let flat = { (vals: [UInt8]) in Int(vals.max() ?? 0) - Int(vals.min() ?? 0) <= 3 }
+  var xs = cols, ys = 0..<g.h
+  let row = { (y: Int) in flat(xs.map { g.px[y * g.w + $0] }) }, col = { (x: Int) in flat(ys.map { g.px[$0 * g.w + x] }) }
+  // the longest stretch of `span` out of those bands (Gather's name tag and zoom slider sit in the one below), and whether
+  // it has one on both sides
+  func between(_ span: Range<Int>, _ n: Int, _ solid: (Int) -> Bool) -> (Range<Int>, Bool)? {
+    let bands = runs(n) { !solid($0) }.filter { $0.count * 20 >= n }
+    guard let mid = runs(n, { i in !span.contains(i) || bands.contains { $0.contains(i) } }).max(by: { $0.count < $1.count }) else { return nil }
+    return (mid, bands.contains { $0.upperBound == mid.lowerBound } && bands.contains { $0.lowerBound == mid.upperBound })
+  }
+  guard let (rows, letterbox) = between(ys, g.h, row) else { return nil }
+  ys = rows
+  guard let (inner, pillarbox) = between(xs, g.w, col) else { return nil }
+  xs = inner
+  guard letterbox || pillarbox, xs.count * 10 >= g.w * 3, ys.count * 10 >= g.h * 2 else { return nil }
+  let same = ys.reduce(0) { n, y in n + xs.filter { g.px[y * g.w + $0] == prev.px[y * g.w + $0] }.count }
+  return same * 10 >= xs.count * ys.count * 9 ? CGRect(x: xs.lowerBound, y: ys.lowerBound, width: xs.count, height: ys.count) : nil
+}
+
 func screens(_ dir: String, _ startedAt: Double, _ debug: Bool) async -> Never {
   Thread { while readLine() != nil {}; exit(0) }.start() // the recording ended, or the app went away
   _ = CGMainDisplayID() // connects to the window server, which ScreenCaptureKit needs and a command-line tool lacks
   var last: [CGWindowID: VNFeaturePrintObservation] = [:] // each call window's previous frame
   var kept: [CGWindowID: VNFeaturePrintObservation] = [:] // and the last one kept
+  var grays: [CGWindowID: Gray] = [:] // each call window's previous frame's pixels
   var keptAt = -GAP, shots = 0
   while true {
     let wins: [SCWindow]
@@ -582,7 +630,11 @@ func screens(_ dir: String, _ startedAt: Double, _ debug: Bool) async -> Never {
       let mine = MINE.contains { all.contains($0) }
       let label = SHARING.first { all.contains($0) }
       let block = textBlock(obs)
-      let shared = !mine && (label != nil || (block.width >= 4 && block.height >= 3))
+      let g = gray(img), was = grays[w.windowID]
+      grays[w.windowID] = g
+      let byText = label != nil || (block.width >= 4 && block.height >= 3)
+      let boxedIn = mine || byText ? nil : g.flatMap { onStage($0, was) }
+      let shared = !mine && (byText || boxedIn != nil)
       let f = printReq.results?.first
       let prev = last[w.windowID], had = kept[w.windowID]
       last[w.windowID] = f
@@ -594,10 +646,10 @@ func screens(_ dir: String, _ startedAt: Double, _ debug: Bool) async -> Never {
       if debug {
         emit(["t": "debug", "app": w.owningApplication?.bundleIdentifier ?? "", "title": w.title ?? "", "label": label ?? (mine ? "mine" : ""),
               "block": [block.width, block.height], "shared": shared, "print": prev == nil ? -1 : Double(distance(f, prev)),
-              "vsKept": had == nil ? -1 : Double(distance(f, had)), "keep": keep, "lines": obs.count])
+              "vsKept": had == nil ? -1 : Double(distance(f, had)), "keep": keep, "lines": obs.count, "onStage": boxedIn != nil])
       }
       guard keep else { continue }
-      let crop = shareRect(img, obs, block)
+      let crop = boxedIn?.applying(CGAffineTransform(scaleX: 2, y: 2)) ?? shareRect(img, obs, block)
       if debug { emit(["t": "debug", "crop": crop.map { [$0.minX, $0.minY, $0.width, $0.height] } ?? [], "of": [img.width, img.height]]) }
       guard let jpg = NSBitmapImageRep(cgImage: crop.flatMap { img.cropping(to: $0) } ?? img).representation(using: .jpeg, properties: [.compressionFactor: 0.55]) else { continue }
       let s = max(0, Int((Date().timeIntervalSince1970 * 1000 - startedAt) / 1000))
