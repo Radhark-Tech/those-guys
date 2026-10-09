@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { serve, tell } from '../rpc'
+import { onNotice, serve, tell } from '../rpc'
 
 /** The ids of the places the app asks for: the shell passes them in the environment (`TG_PATHS`, JSON). */
 const paths: Record<string, string> = { home: homedir(), temp: tmpdir(), ...JSON.parse(process.env.TG_PATHS ?? '{}') }
@@ -40,3 +40,8 @@ serve('app.quit', async () => {
   app.emit('before-quit', { preventDefault: () => (prevented = true) })
   return { prevented }
 })
+
+// Finder's "Open With" and a second launch, and the Dock icon clicked with no window
+onNotice('app.open-file', ({ path }: { path: string }) => app.emit('open-file', { preventDefault: () => {} }, path))
+onNotice('app.activate', () => app.emit('activate'))
+onNotice('app.second-instance', ({ argv }: { argv: string[] }) => app.emit('second-instance', {}, argv))

@@ -9,7 +9,7 @@ export class WebContents extends EventEmitter {
   get id() { return this.window.id }
   /** To the page: `window.tg.on` hears it. */
   send(channel: string, ...args: unknown[]) {
-    if (!this.window.isDestroyed()) tell('window.send', { id: this.window.id, channel, args })
+    if (!this.window.isDestroyed()) this.window._out('window.send', { id: this.window.id, channel, args })
   }
   isDestroyed() { return this.window.isDestroyed() }
   getURL() { return this.window.url }
@@ -18,12 +18,13 @@ export class WebContents extends EventEmitter {
   on(event: 'before-input-event', listener: (e: { preventDefault(): void }, input: { type: string; key: string; meta: boolean; alt: boolean; control: boolean; shift: boolean }) => void): this
   on(event: string, listener: (...args: any[]) => void): this
   on(event: string, listener: (...args: any[]) => void): this { return super.on(event, listener) }
-  paste() { tell('window.edit', { id: this.id, action: 'paste' }) }
-  copy() { tell('window.edit', { id: this.id, action: 'copy' }) }
-  cut() { tell('window.edit', { id: this.id, action: 'cut' }) }
-  selectAll() { tell('window.edit', { id: this.id, action: 'selectAll' }) }
-  undo() { tell('window.edit', { id: this.id, action: 'undo' }) }
-  redo() { tell('window.edit', { id: this.id, action: 'redo' }) }
+  private edit(action: string) { this.window._out('window.edit', { id: this.id, action }) }
+  paste() { this.edit('paste') }
+  copy() { this.edit('copy') }
+  cut() { this.edit('cut') }
+  selectAll() { this.edit('selectAll') }
+  undo() { this.edit('undo') }
+  redo() { this.edit('redo') }
   /** A picture of what the page shows (PNG). */
   async capturePage(): Promise<{ toPNG: () => Buffer }> {
     const png = Buffer.from(await host<string>('window.capture', { id: this.id }), 'base64')
@@ -48,17 +49,26 @@ export class BrowserWindow extends EventEmitter {
     this.state.visible = options.show !== false
     this.state.bounds = { x: options.x ?? 0, y: options.y ?? 0, width: options.width ?? 0, height: options.height ?? 0 }
     const { webPreferences: _ignored, ...plain } = options
-    tell('window.create', { id: this.id, options: plain })
+    // created on the next tick: a `loadFile(…, { hash })` made right after `new` is part of the creation
+    queueMicrotask(() => {
+      this.created = true
+      tell('window.create', { id: this.id, options: plain, hash: this.hash })
+      this.queue.splice(0).forEach((f) => f())
+    })
   }
+  private created = false
+  private hash = ''
+  private queue: (() => void)[] = []
+  _out(method: string, params: object) { if (this.created) tell(method, params); else this.queue.push(() => tell(method, params)) }
 
   static fromWebContents(wc: WebContents | null | undefined) { return wc && !wc.isDestroyed() ? wc.window : null }
   static getAllWindows() { return [...windows.values()].filter((w) => !w.isDestroyed()) }
 
   /** The page is the app's own; a hash picks the quick bar. */
   async loadURL(_url: string) {}
-  async loadFile(_path: string, options?: { hash?: string }) { if (options?.hash) tell('window.navigate', { id: this.id, hash: options.hash }) }
+  async loadFile(_path: string, options?: { hash?: string }) { if (options?.hash) this.hash = options.hash }
 
-  private call(method: string, ...args: unknown[]) { if (!this.gone) tell('window.call', { id: this.id, method, args }) }
+  private call(method: string, ...args: unknown[]) { if (!this.gone) this._out('window.call', { id: this.id, method, args }) }
   show() { this.state.visible = true; this.call('show') }
   showInactive() { this.state.visible = true; this.call('showInactive') }
   hide() { this.state.visible = false; this.call('hide') }
@@ -67,7 +77,7 @@ export class BrowserWindow extends EventEmitter {
   restore() { this.state.minimized = false; this.call('restore') }
   isMinimized() { return this.state.minimized }
   close() { this.call('close') }
-  destroy() { this.gone = true; windows.delete(this.id); tell('window.call', { id: this.id, method: 'destroy', args: [] }) }
+  destroy() { const was = this.gone; this.gone = true; windows.delete(this.id); if (!was) this._out('window.call', { id: this.id, method: 'destroy', args: [] }) }
   setFullScreen(on: boolean) { this.call('setFullScreen', on) }
   setBounds(bounds: Rectangle) { this.state.bounds = bounds; this.call('setBounds', bounds) }
   setAlwaysOnTop(on: boolean, level?: string) { this.call('setAlwaysOnTop', on, level) }

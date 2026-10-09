@@ -107,7 +107,16 @@ export const screen = {
  * ready). Not Electron's safeStorage format: a token saved by the old app is read as unreadable, and the person signs in again.
  */
 let key: Buffer | null = null
-export const initSecrets = async () => { key = Buffer.from(await host<string>('secret.key'), 'base64') }
+const loadKey = async () => { key = Buffer.from(await host<string>('secret.key'), 'base64') }
+/**
+ * The first read of the keychain may wait on a prompt (an unsigned build is asked about each time): the app starts without
+ * the key after a few seconds, and keeps asking in the background. Until it arrives, tokens read as not available.
+ */
+export const initSecrets = async () => {
+  const again = () => void loadKey().catch(() => setTimeout(again, 15_000).unref())
+  await Promise.race([loadKey(), new Promise((ok) => setTimeout(ok, 4_000))]).catch(again)
+  if (!key) again()
+}
 export const safeStorage = {
   isEncryptionAvailable: () => key !== null,
   encryptString: (text: string): Buffer => {
@@ -134,6 +143,11 @@ export const protocol = {
 /** The shell asks for a `tg-asset://` URL; the answer is the file or a 404. */
 export async function asset(url: string): Promise<{ status: number; type: string; body: string }> {
   if (!assetHandler) return { status: 404, type: 'text/plain', body: '' }
-  const res = await assetHandler({ url })
-  return { status: res.status, type: res.headers.get('content-type') ?? 'application/octet-stream', body: Buffer.from(await res.arrayBuffer()).toString('base64') }
+  try {
+    const res = await assetHandler({ url })
+    // bun reads a file: URL lazily, so a missing file shows up here, not in `fetch`
+    return { status: res.status, type: res.headers.get('content-type') ?? 'application/octet-stream', body: Buffer.from(await res.arrayBuffer()).toString('base64') }
+  } catch {
+    return { status: 404, type: 'text/plain', body: '' }
+  }
 }

@@ -132,8 +132,8 @@ export function ProjectTabs({ i }: { i: number }) {
   // where a dragged tab can drop: with one side, either half (a new side there); split, the other side, strip included
   const zones: ('left' | 'right')[] = !drag.pid ? [] : !split ? ['left', 'right'] : drag.from !== i ? [i === 0 ? 'left' : 'right'] : []
   return (
-    <div className="top">
-      {i === 0 && <div className="lights" />}
+    <div className="top" data-tauri-drag-region>
+      {i === 0 && <div className="lights" data-tauri-drag-region />}
       <div className="ptabs" role="tablist" aria-label={t('Projects')} ref={strip}>
         {hasQuick && (
           <button className="ptab" role="tab" aria-selected={inQuick} style={{ ['--c' as any]: 'var(--brand)' }} onClick={here(openQuick)} title={t('From the quick bar (double-tap left ⌘)')}>
