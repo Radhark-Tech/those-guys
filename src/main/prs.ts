@@ -346,14 +346,31 @@ export function guidePrompt(d: PrDetail, diffFile: string, cwd: string) {
   ].join('\n')
 }
 
-/** JSON, ignoring what follows a whole value: the stray closing brace a long reply ends with. */
+/** Where the first whole object or array in `s` ends, or -1: strings and escapes are skipped, so a brace inside text is not one. */
+function valueEnd(s: string): number {
+  let depth = 0
+  let inString = false
+  let started = false
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]
+    if (inString) {
+      if (c === '\\') i++
+      else if (c === '"') inString = false
+    } else if (c === '"') inString = true
+    else if (c === '{' || c === '[') (depth++, (started = true))
+    else if ((c === '}' || c === ']') && started && --depth === 0) return i + 1
+  }
+  return -1
+}
+/** JSON, ignoring what follows a whole value: the stray closing brace a long reply ends with. Found by scanning, not by an
+ * engine's error text (V8 says "after JSON at position N", JavaScriptCore does not). */
 function lenient(s: string) {
   try {
     return JSON.parse(s)
   } catch (err) {
-    const at = /after JSON at position (\d+)/.exec(String(err))
-    if (!at) throw err
-    return JSON.parse(s.slice(0, +at[1]))
+    const end = valueEnd(s)
+    if (end < 0 || end >= s.trimEnd().length) throw err // nothing follows a whole value: it is just wrong
+    return JSON.parse(s.slice(0, end))
   }
 }
 const why = (err: unknown) => (err instanceof Error ? err.message.split('\n')[0] : String(err))
