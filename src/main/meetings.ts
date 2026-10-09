@@ -13,6 +13,7 @@ import { getPrefs } from './look'
 import { log } from './log'
 import { replaceFile } from './store'
 import { dateLocale, t } from '../shared/i18n'
+import { PUBLIC } from '../shared/cal'
 
 /** ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/: meeting.json, transcript.md, summary.md, and actions.json (what's still open) once summarized. */
 export const meetingsDir = () => join(home(), 'meetings')
@@ -360,10 +361,10 @@ export function searchMeetings(q: string): MeetingHit[] {
 
 /* ---------- asking across meetings ---------- */
 
-/** A read-only chat over the meetings `ids` (all when none), outside any project like a meeting's own chats. */
-export function askChat(ids: string[], scope: string, model: ModelChoice): ChatMeta {
+/** A read-only chat over the meetings `ids` (`all`: every one instead), outside any project like a meeting's own chats. */
+export function askChat(ids: string[], scope: string, model: ModelChoice, all?: boolean): ChatMeta {
   mkdirSync(meetingsDir(), { recursive: true })
-  return createChat('', model, 'review', { title: 'New chat', cwd: meetingsDir(), meetingsAsk: { scope: scope.trim().slice(0, 80), ids: ids.map(known) } })
+  return createChat('', model, 'review', { title: 'New chat', cwd: meetingsDir(), meetingsAsk: { scope: scope.trim().slice(0, 80), ids: ids.map(known), ...(all ? { all: true as const } : {}) } })
 }
 export const asks = () => allChats().filter((c) => c.meetingsAsk).reverse()
 
@@ -371,8 +372,12 @@ export const asks = () => allChats().filter((c) => c.meetingsAsk).reverse()
 
 const summarized = () => listMeetings().filter((m) => existsSync(join(dirOf(m.id), 'summary.md')))
 const domain = (email: string) => email.slice(email.lastIndexOf('@') + 1).toLowerCase()
-/** Colleagues (your account's domain) are in too many meetings to tell them apart: only outside guests count. */
-const about = (ev?: CalEvent, label?: string) => ({ key: ev?.key, label: label ?? ev?.label, emails: ev?.attendees.map((a) => a.email).filter((e) => domain(e) !== domain(ev.account)) ?? [] })
+/** Colleagues (your account's domain) are in too many meetings to tell them apart: only outside guests count. A public mail domain (gmail.com) isn't a workplace: only the account itself is left out. */
+const about = (ev?: CalEvent, label?: string) => ({
+  key: ev?.key,
+  label: label ?? ev?.label,
+  emails: ev?.attendees.map((a) => a.email).filter((e) => (PUBLIC.has(domain(ev.account)) ? e.toLowerCase() !== ev.account.toLowerCase() : domain(e) !== domain(ev.account))) ?? [],
+})
 /** A recurring event's instances share their iCalUID: the key without its start. */
 const series = (key?: string) => key?.replace(/@\d+$/, '')
 

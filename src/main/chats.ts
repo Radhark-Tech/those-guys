@@ -528,6 +528,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     if (x == null && !s) return send('chat:error', { chatId: id, text: t('Codex has no {cmd} here. /help lists commands and skills. Custom prompts run as /prompts:<name>.', { cmd: text.trim().split(/\s/)[0] }) })
     body = x ?? s!.text
     skill = s?.skill
+    if (running.has(id)) return sendMessage(id, text, opts) // another message started a run while the skill was looked up: this one is told it's busy, or queued
   }
   // The CLI only parses a command at the very start of the prompt, so nothing may be packed in front of it.
   const direct = slash && account.provider === 'claude'
@@ -769,9 +770,11 @@ function askNote(m: ChatMeta, cwd: string) {
     (m.mode === 'review' ? " Don't change any files, commit or push." : '')
 }
 
-function meetingsNote({ ids }: NonNullable<ChatMeta['meetingsAsk']>) {
+function meetingsNote({ ids, scope, all }: NonNullable<ChatMeta['meetingsAsk']>) {
+  // chats asked before `all` existed: "All meetings" was an empty list
+  const every = all || (!ids.length && scope === t('All meetings'))
   return "This chat answers the user's questions across their recorded meetings, from the folders in this one: " +
-    (ids.length ? `only these meetings: ${ids.join(', ')}. ` : 'all of them. ') +
+    (every ? 'all of them. ' : ids.length ? `only these meetings: ${ids.join(', ')}. ` : `none: there are no meetings in this scope (${scope}), so say so instead of reading the others. `) +
     'Read summary.md first (meeting.json has the name, label, start time and guests), and transcript.md where you need what was said; its lines are "**Me** [hh:mm:ss]: …" (Me is the user). ' +
     'Answer briefly. After each point, cite where it was said as a markdown link, [Meeting name · 7 Oct · 31:12](meeting:<folder name>#00:31:12), with the time of the transcript line (leave out the # part when it is only in the summary). ' +
     "Don't change any files."

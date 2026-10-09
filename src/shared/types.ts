@@ -183,8 +183,8 @@ export interface ChatMeta {
   pr?: { repo: string; number: number }
   /** Questions about a GitHub PR, asked from its Review (Ask): a session of the PR's project, in its checkout when it has one. */
   ask?: { repo: string; number: number }
-  /** A question across recorded meetings (Meetings' Ask), read only in ~/those-guys/meetings: what it's about (All meetings, a label…) and the meetings it reads, none = all. */
-  meetingsAsk?: { scope: string; ids: string[] }
+  /** A question across recorded meetings (Meetings' Ask), read only in ~/those-guys/meetings: what it's about (All meetings, a label…) and the meetings it reads; `all`: every one, the new ones too (an empty `ids` otherwise is a scope with no meetings). */
+  meetingsAsk?: { scope: string; ids: string[]; all?: true }
 }
 
 /** A recorded meeting: ~/those-guys/meetings/<id>/ holds meeting.json, transcript.md and (once summarized) summary.md. */

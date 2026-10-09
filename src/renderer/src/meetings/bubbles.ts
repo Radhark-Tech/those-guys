@@ -2,6 +2,12 @@ export type Bubble = { who: 'me' | 'them'; at: string; text: string; vol?: strin
 
 const LINE = /^\*\*(Me|Them)\*\* \[(\d\d:\d\d:\d\d)\]: (.*)$/
 
+/** The indices of the items at the latest time at or before `at` (`ats`: their times): a long line is several bubbles with one time. */
+export function lineAt(ats: string[], at: string): number[] {
+  const t = ats.reduce((m, a) => (a && a <= at && a > m ? a : m), '')
+  return t ? ats.flatMap((a, i) => (a === t ? [i] : [])) : []
+}
+
 /**
  * The transcript as a conversation: transcript.md's lines plus the ones streamed since it was read (each once),
  * in time order, a speaker's consecutive sentences in one bubble until it holds a line or so (lines often end mid-sentence),

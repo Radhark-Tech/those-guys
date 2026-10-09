@@ -264,7 +264,7 @@ export interface Calls {
   /** Meetings whose name, label, guests, summary or transcript have the words, newest first. */
   'meetings:search': (q: string) => MeetingHit[]
   /** A read-only chat across the meetings `ids` (none = all), `scope` naming them; the first question goes through chats:send. */
-  'meetings:ask': (ids: string[], scope: string, model: ModelChoice) => ChatMeta
+  'meetings:ask': (ids: string[], scope: string, model: ModelChoice, all?: boolean) => ChatMeta
   /** Those chats, newest first. */
   'meetings:asks': () => ChatMeta[]
   /** What was still open after the last meeting related to a calendar event, for its nudge. */
@@ -480,7 +480,7 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:delete': 's',
   'meetings:reveal': 's',
   'meetings:search': 's',
-  'meetings:ask': 's[] s o',
+  'meetings:ask': 's[] s o b?',
   'meetings:asks': '',
   'meetings:brief': 's',
   'prs:list': 'mine|repos? s?',

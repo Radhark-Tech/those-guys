@@ -226,10 +226,17 @@ export function reconcile(prev: AppState, patch: Partial<AppState>): Partial<App
     const w = f.pid ? ws[f.pid] : undefined
     if (o >= 0 && w && w.cur === sides[o].sid && f.sid && f.sid !== w.cur && w.sessions.some((x) => x.id === f.sid)) ws = { ...ws, [f.pid!]: { ...w, cur: f.sid } }
   }
-  // sides on sessions remember theirs: the focused one and those not beside it follow their project's current session
+  // a side that was beside the focused one and no longer is (it left Sessions or the project) keeps its session: now the project's current
+  if (sides.length > 1) {
+    const kept = sides.find((s, i) => i !== focus && s.view === 'sessions' && s.sid && !beside(sides, focus, i) && ws[s.pid!]?.sessions.some((x) => x.id === s.sid) && prev.sides.some((p, j) => p.id === s.id && p.pid === s.pid && beside(prev.sides, prev.focus, j)))
+    if (kept && ws[kept.pid!].cur !== kept.sid) ws = { ...ws, [kept.pid!]: { ...ws[kept.pid!], cur: kept.sid! } }
+  }
+  // sides on sessions remember theirs: the focused one and those not beside it follow their project's current session; one beside keeps its own, if it still exists
   sides = remap(sides, (s, i) => {
-    const cur = s.pid ? ws[s.pid]?.cur : undefined
-    return s.view !== 'sessions' || !cur || s.sid === cur || beside(sides, focus, i) ? s : { ...s, sid: cur }
+    const w = s.pid ? ws[s.pid] : undefined, cur = w?.cur
+    if (s.view !== 'sessions' || !w || !cur) return s
+    if (!beside(sides, focus, i)) return s.sid === cur ? s : { ...s, sid: cur }
+    return w.sessions.some((x) => x.id === s.sid) ? s : { ...s, sid: w.sessions.find((x) => !x.done && x.id !== cur)?.id ?? cur }
   })
   return { ...patch, sides, focus, ...(ws !== (patch.ws ?? prev.ws) ? { ws } : {}), active: sides[focus].pid, view: sides[focus].view }
 }

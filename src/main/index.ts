@@ -537,7 +537,7 @@ function registerIpc() {
   handle('meetings:delete', (_e, id) => meetings.deleteMeeting(id))
   handle('meetings:reveal', (_e, id) => meetings.revealMeeting(id))
   handle('meetings:search', (_e, q) => meetings.searchMeetings(q))
-  handle('meetings:ask', (_e, ids, scope, model) => meetings.askChat(ids, scope, ModelChoiceSchema.parse(model)))
+  handle('meetings:ask', (_e, ids, scope, model, all) => meetings.askChat(ids, scope, ModelChoiceSchema.parse(model), all))
   handle('meetings:asks', () => meetings.asks())
   handle('meetings:brief', (_e, key) => {
     const ev = gcal.eventFor(key)

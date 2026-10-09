@@ -136,9 +136,10 @@ export async function moveTab(pid: string, from: number, at: 'left' | 'right') {
   if (st.sides.length < 2) {
     const rest = tabsOf(st, 0).filter((x) => x !== pid)
     if (!rest.length) return splitProject(pid, 0) // its only project: split it instead
-    if (st.sides[0].pid === pid) set({ active: rest[0] })
+    const left = st.sides[0].pid === pid ? rest[0] : st.sides[0].pid // what the old side keeps showing
+    if (st.sides[0].pid === pid) set({ active: left })
     splitSide({ pid, view: 'sessions' }, at, rest)
-    if (get().active) await loadWs(get().active!)
+    await loadWs(left!)
     return
   }
   const to = at === 'left' ? 0 : 1
@@ -185,7 +186,17 @@ function freshBeside(s: AppState) {
   if (freshing || f?.view !== 'sessions' || !cur) return
   if (!s.sides.some((x, i) => i !== s.focus && x.view === 'sessions' && x.pid === f.pid && x.sid === cur)) return
   freshing = true
-  void newSession(f.pid!, 'chat', true).finally(() => (freshing = false))
+  // the session is made later, when focus may have moved: it goes to the side that came to the project
+  const { id, pid } = f
+  void addSession(pid!)
+    .then((sid) => {
+      const { sides, focus, ws } = get()
+      const i = sides.findIndex((x) => x.id === id)
+      if (i < 0 || sides[i].pid !== pid || sides[i].view !== 'sessions') return
+      const other = i !== focus && sides[focus].view === 'sessions' && sides[focus].pid === pid // the focused side keeps the project's current
+      set({ sides: sides.map((x, k) => (k === i ? { ...x, sid } : x)), ...(other ? {} : { ws: { ...ws, [pid!]: { ...ws[pid!], cur: sid } } }) })
+    })
+    .finally(() => (freshing = false))
 }
 
 /** Bring a project's saved workspace into memory (a fresh session if it has none) without showing it. */
@@ -301,10 +312,10 @@ export function openMeeting(id: string | null, chatId?: string, to?: { find?: st
   set({ view: 'meetings', meetSel: { id, chatId, ...to } })
 }
 
-/** Ask the agent about some meetings (all when `ids` is empty): a new read-only chat, opened beside Meetings' home. */
-export async function askMeetings(ids: string[], scope: string, model: ModelChoice, text: string) {
+/** Ask the agent about some meetings (`all`: every one): a new read-only chat, opened beside Meetings' home. */
+export async function askMeetings(ids: string[], scope: string, model: ModelChoice, text: string, all?: boolean) {
   try {
-    const meta = await call('meetings:ask', ids, scope, model)
+    const meta = await call('meetings:ask', ids, scope, model, all)
     set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
     send(meta.id, text)
     openMeeting(null, meta.id)
@@ -758,11 +769,14 @@ export function activeChat(pid: string): string | null {
 /* ---------- git ---------- */
 
 export async function refreshGit() {
-  const pid = get().active
-  if (!pid) return
-  const st = await call('git:status', pid)
-  const prev = get().git[pid]
-  if (JSON.stringify(prev) !== JSON.stringify(st)) set({ git: { ...get().git, [pid]: st } })
+  // every side has its own status bar: each distinct project shown
+  const pids = [...new Set(get().sides.map((s) => s.pid).filter((p): p is string => !!p))]
+  const sts = await Promise.all(pids.map((pid) => call('git:status', pid)))
+  const git = { ...get().git }
+  pids.forEach((pid, i) => {
+    if (JSON.stringify(git[pid]) !== JSON.stringify(sts[i])) git[pid] = sts[i]
+  })
+  if (pids.some((pid) => git[pid] !== get().git[pid])) set({ git })
 }
 
 let polling = false

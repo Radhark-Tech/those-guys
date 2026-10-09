@@ -64,6 +64,9 @@ export function adoptRef(pid: string, path: string, ref: ModelRef) {
   return ref
 }
 
+/** Tabs showing a file across all projects: its model is shared, so it goes only with the last one. */
+const tabsOn = (path: string) => Object.values(get().byProject).reduce((n, p) => n + p.tabs.filter((t) => t.path === path).length, 0)
+
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i
 const MD = /\.(md|markdown|mdx)$/i
 export const isImage = (path: string) => IMAGE.test(path)
@@ -154,7 +157,7 @@ export async function openFile(pid: string, path: string, o: { preview?: boolean
       if (o.preview && pi >= 0) {
         const replaced = tabs[pi]
         tabs = tabs.map((t, i) => (i === pi ? tab : t))
-        if (!tabs.some((t) => t.path === replaced.path)) queueMicrotask(() => dropModel(replaced.path))
+        queueMicrotask(() => !tabsOn(replaced.path) && dropModel(replaced.path))
       } else {
         const ai = tabs.findIndex((t) => t.key === p.active)
         tabs = [...tabs.slice(0, ai + 1), tab, ...tabs.slice(ai + 1)]
@@ -212,7 +215,7 @@ export function closeTab(pid: string, key: string, force = false) {
   const p = pc(pid)
   const tab = p.tabs.find((x) => x.key === key)
   if (!tab) return
-  const stillOpen = p.tabs.some((x) => x.key !== key && x.path === tab.path)
+  const stillOpen = tabsOn(tab.path) > 1
   if (!force && !stillOpen && isDirty(tab.path)) {
     confirmDlg({ title: t('Discard changes to {name}?', { name: tab.path.split('/').pop()! }), body: t('Your edits are not saved.'), yes: t('Discard'), onYes: () => closeTab(pid, key, true) })
     return

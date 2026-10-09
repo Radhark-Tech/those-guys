@@ -263,3 +263,38 @@ describe('teams', () => {
     expect(getChat(w.id).meta.done).toBe(true)
   })
 })
+
+describe('bug: codex skill discovery races the busy check', () => {
+  it('a second message sent while a /skill is being looked up does not start a second run on the chat', async () => {
+    attach({ isDestroyed: () => false, send: vi.fn() } as any)
+    setProjectResolver(() => '/repo')
+    const chat = createChat('p', { accountId: 'codex', model: 'm', effort: 'low' })
+    let found!: (v: { text: string; skill: { name: string; path: string } }) => void
+    expandCodexSkill.mockImplementationOnce(() => new Promise((r) => (found = r)))
+    let release!: () => void
+    const hold = new Promise<void>((r) => (release = r))
+    runCodex.mockImplementation(async (o: any) => { await hold; o.emit({ t: 'turn_end' }) })
+    runCodex.mockClear()
+    const first = sendMessage(chat.id, '/plan-feature go') // waits on skill discovery
+    await new Promise((r) => setTimeout(r, 0))
+    const second = sendMessage(chat.id, 'hi') // starts a run that stays busy
+    await new Promise((r) => setTimeout(r, 0))
+    found({ text: '$plan-feature go', skill: { name: 'plan-feature', path: '/p/SKILL.md' } })
+    await new Promise((r) => setTimeout(r, 0))
+    const runs = runCodex.mock.calls.length
+    release()
+    await Promise.all([first, second])
+    runCodex.mockImplementation(async (o: any) => o.emit({ t: 'turn_end' }))
+    expect(runs).toBe(1)
+  })
+})
+
+describe('bug: empty restricted meetings Ask scope reads every meeting', () => {
+  it('a "Last 7 days" Ask that matched no meeting does not tell the agent to read all of them', async () => {
+    attach({ isDestroyed: () => false, send: vi.fn() } as any)
+    runClaude.mockClear()
+    const c = createChat('', { accountId: 'a1', model: 'm', effort: 'high' }, 'review', { title: 'New chat', cwd: '/m', meetingsAsk: { scope: 'Last 7 days', ids: [] } })
+    await sendMessage(c.id, 'what did we decide this week?')
+    expect(runClaude.mock.calls[0][0].instructions).not.toMatch(/all of them/)
+  })
+})

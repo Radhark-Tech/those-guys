@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { reconcile, tabsOf, sideSid, type AppState, type Side, type Workspace } from './store'
+import { reconcile, tabsOf, sideSid, sideSession, type AppState, type Side, type Workspace } from './store'
 
 const st = (sides: Omit<Side, 'id'>[], focus = 0, ws: Record<string, Workspace> = {}) =>
   ({ sides: sides.map((s, id) => ({ ...s, id })), focus, active: sides[focus].pid, view: sides[focus].view, ws }) as AppState
@@ -64,5 +64,22 @@ describe('split sides', () => {
     expect(tabsOf({ projects, sides: [{ id: 0, pid: 'a', view: 'sessions', tabs: ['a'] }] }, 0)).toEqual(['a', 'b', 'c'])
     const sides: Side[] = [{ id: 0, pid: 'a', view: 'sessions', tabs: ['a'] }, { id: 1, pid: 'b', view: 'sessions', tabs: ['b', 'gone'] }]
     expect([tabsOf({ projects, sides }, 0), tabsOf({ projects, sides }, 1)]).toEqual([['a', 'c'], ['b']])
+  })
+})
+
+describe('bug: split side session overwritten', () => {
+  it('a: one project on both sides (s1 | s2), the focused right side goes to Code: the left keeps s1', () => {
+    const prev = st([{ pid: 'a', view: 'sessions', sid: 's1' }, { pid: 'a', view: 'sessions', sid: 's2' }], 1, { a: wsOf('s2', 's1', 's2') })
+    const next = { ...prev, ...reconcile(prev, { view: 'code' }) } as AppState
+    expect(sideSid(next, 0)).toBe('s1')
+  })
+})
+
+describe('bug: background side sid points at deleted session', () => {
+  it('closing the session the other side shows moves that side to a session that exists', () => {
+    const prev = st([{ pid: 'a', view: 'sessions', sid: 's1' }, { pid: 'a', view: 'sessions', sid: 's2' }], 0, { a: wsOf('s1', 's1', 's2') })
+    // closeSession(a, s2) from the focused side: s2 leaves the sessions, cur stays s1
+    const next = { ...prev, ...reconcile(prev, { ws: { a: wsOf('s1', 's1') } }) } as AppState
+    expect(sideSession(next, 1)).toBeDefined()
   })
 })

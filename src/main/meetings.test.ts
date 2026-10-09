@@ -268,3 +268,11 @@ describe('briefs', () => {
     expect(fake.messages[1]).toMatch(/actions\.json/)
   })
 })
+
+describe('bug: personal-email guests never relate meetings', () => {
+  it('a guest on the same public email domain as the account (gmail.com) still relates two meetings', () => {
+    const mine = (key: string) => ({ ...ev(key, ['ana@gmail.com'], 'Personal'), account: 'me@gmail.com' })
+    put('ana-1', { title: 'Ana', startedAt: 500, label: 'Personal', event: mine('a1@500') }, { 'summary.md': '## Action items\n- **Ana:** send the photos' })
+    expect(brief({ ...mine('a2@1000'), start: 1000 })).toMatchObject({ id: 'ana-1' })
+  })
+})

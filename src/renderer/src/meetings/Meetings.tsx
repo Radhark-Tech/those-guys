@@ -6,7 +6,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { call, errText, isWin } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane, md } from '../panes/ChatPane'
-import { bubbles } from './bubbles'
+import { bubbles, lineAt } from './bubbles'
 import { tint, ComingUp, CalendarSettings, EventLine, EventNotes } from './Calendar'
 import { Home, AskIcon, allMeetings, type Scope } from './Ask'
 import { MEETING_LANGS, fold, type Meeting, type MeetingHit, type MeetingLang, type MicList, type ModelChoice, type SlackChannel } from '../../../shared/types'
@@ -245,31 +245,34 @@ export function MeetingsView() {
   const hasCal = useApp((s) => !!s.cal?.accounts.length) && !isWin
   useEffect(() => void refreshMeetings(), [])
   const cur = list.find((m) => m.id === sel.id)
-  // the search: every meeting's text, in main; ⌘F gets here unless another side has the focus
+  // the search: every meeting's text, in main; ⌘F gets here unless another side has the focus or it's in the chat beside (its find bar)
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<MeetingHit[] | null>(null)
   const findRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
     if (!q.trim()) return setHits(null)
-    const id = setTimeout(() => void call('meetings:search', q).then(setHits).catch((err) => toast(errText(err))), 150)
-    return () => clearTimeout(id)
+    let live = true // a reply to an earlier query must not land after the field was cleared or changed
+    const id = setTimeout(() => void call('meetings:search', q).then((h) => live && setHits(h)).catch((err) => live && toast(errText(err))), 150)
+    return () => { live = false; clearTimeout(id) }
   }, [q, list])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!(isWin ? e.ctrlKey : e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f' || useApp.getState().view !== 'meetings') return
+      if ((e.target as Element).closest?.('.pane')) return // the chat's own find bar
       e.preventDefault()
+      e.stopPropagation() // in capture: the chat pane listening on the window doesn't open its bar too
       findRef.current?.focus()
       findRef.current?.select()
     }
-    addEventListener('keydown', key)
-    return () => removeEventListener('keydown', key)
+    addEventListener('keydown', key, true)
+    return () => removeEventListener('keydown', key, true)
   }, [])
   // what the home's Ask reads: all meetings, or a label's or the search's, picked from here
   const [scope, setScope] = useState<Scope>(allMeetings)
   const askRef = useRef<HTMLTextAreaElement>(null)
   const askAbout = (s: Scope) => {
     setScope(s)
-    if (sel.id) set({ meetSel: { id: null, chatId: sel.chatId } })
+    if (sel.id) set({ meetSel: { id: null, chatId: sel.chatId && useApp.getState().chats[sel.chatId]?.meta.meetingsAsk ? sel.chatId : undefined } }) // an Ask chat stays beside; the meeting's own chat doesn't follow
     requestAnimationFrame(() => askRef.current?.focus())
   }
   // By date: one list, newest first. By label: a group per label (A–Z, unlabeled last), newest first in each.
@@ -491,9 +494,11 @@ function Detail({ m }: { m: Meeting }) {
   const went = useRef('')
   useLayoutEffect(() => {
     const key = `${tab}|${sel.find}|${sel.at}`
-    if (!doc || went.current === key) return
+    if (!doc || went.current === key || find !== (sel.find ?? '')) return // not before the new search has been marked
     went.current = key
-    const line = sel.at && tab === 'transcript' ? [...(scroller.current?.querySelectorAll<HTMLElement>('[data-at]') ?? [])].filter((b) => b.dataset.at! <= sel.at!).at(-1) : undefined
+    const els = sel.at && tab === 'transcript' ? [...(scroller.current?.querySelectorAll<HTMLElement>('[data-at]') ?? [])] : []
+    const group = lineAt(els.map((b) => b.dataset.at!), sel.at ?? '').map((i) => els[i]) // a long line is several bubbles
+    const line = group[0]
     if (line) {
       stick.current = false
       line.scrollIntoView({ block: 'center' })
@@ -502,10 +507,10 @@ function Detail({ m }: { m: Meeting }) {
       line.classList.add('mflash')
     }
     if (!find) return
-    const i = Math.max(0, line ? ranges.current.findIndex((r) => line.contains(r.startContainer)) : 0)
+    const i = Math.max(0, line ? ranges.current.findIndex((r) => group.some((b) => b.contains(r.startContainer))) : 0)
     setHit(i)
     if (!line) show(ranges.current[i])
-  }, [doc, tab, sel.find, sel.at])
+  }, [doc, tab, sel.find, sel.at, find])
   const step = (d: number) => {
     const n = ranges.current.length
     if (!n) return

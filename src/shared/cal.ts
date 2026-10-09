@@ -2,7 +2,7 @@ import type { CalEvent, Meeting } from './types'
 import { t } from './i18n'
 
 /** Mail domains that say nothing about who a meeting is for. */
-const PUBLIC = new Set(['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'icloud.com', 'me.com', 'yahoo.com', 'proton.me', 'protonmail.com'])
+export const PUBLIC = new Set(['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'icloud.com', 'me.com', 'yahoo.com', 'proton.me', 'protonmail.com'])
 const domain = (email: string) => email.split('@')[1]?.toLowerCase() ?? ''
 const CALL = /https:\/\/(?:meet\.google\.com|[\w.-]*zoom\.us|teams\.microsoft\.com|teams\.live\.com)\/[^\s"'<>)]+/
 

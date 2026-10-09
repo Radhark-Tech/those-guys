@@ -10,9 +10,9 @@ import { stored, keep, MODEL_KEY } from './Meetings'
 import type { ChatMeta, MeetingHit, ModelChoice } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
 
-/** Which meetings an Ask reads: none listed = all of them, the new ones too. */
-export type Scope = { name: string; ids: string[] }
-export const allMeetings = (): Scope => ({ name: t('All meetings'), ids: [] })
+/** Which meetings an Ask reads: `all` = every one, the new ones too; else the ids listed (maybe none). */
+export type Scope = { name: string; ids: string[]; all?: true }
+export const allMeetings = (): Scope => ({ name: t('All meetings'), ids: [], all: true })
 
 const Icon = ({ d }: { d: string }) => <svg className="ico" viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>
 const ASK = 'M5 5.5h14a1.5 1.5 0 011.5 1.5v8.5A1.5 1.5 0 0119 17h-7l-4.5 3.5V17H5a1.5 1.5 0 01-1.5-1.5V7A1.5 1.5 0 015 5.5z'
@@ -46,7 +46,7 @@ function AskBox({ scope, setScope, search, inputRef }: { scope: Scope; setScope:
     if (!q.trim() || busy) return
     if (!model) return toast(t('Pick an agent first.'))
     setBusy(true)
-    await askMeetings(scope.ids, scope.name, model, q.trim())
+    await askMeetings(scope.ids, scope.name, model, q.trim(), scope.all)
     setBusy(false)
     setText('')
   }

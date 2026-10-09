@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { bubbles } from './bubbles'
+import { bubbles, lineAt } from './bubbles'
 
 const file = '# Sync\n\n_10/1/2026 · English_\n\n**Them** [00:00:05]: Good morning.\n\n**Them** [00:00:08]: Shall we start?\n\n'
 
@@ -22,5 +22,15 @@ describe('transcript bubbles', () => {
   it('starts a bubble for whoever is talking now', () => {
     expect(bubbles(file, [], { me: '', them: 'and then' }).at(-1)).toEqual({ who: 'them', at: '00:00:05', text: 'Good morning. Shall we start?', vol: 'and then' })
     expect(bubbles('', [], { me: 'hi', them: '' })).toEqual([{ who: 'me', at: '', text: '', vol: 'hi' }])
+  })
+})
+
+describe('bug: timestamp navigation picks wrong bubble', () => {
+  it('one long line split into bubbles: the bubble Meetings.tsx scrolls to for its time holds the searched word', () => {
+    const line = '**Them** [00:31:12]: We agreed the refunds will be pro-rated for every annual plan starting next quarter. Then we moved on to hiring and the offsite.'
+    const bs = bubbles(`**Me** [00:30:00]: Hi.\n${line}`, [], { me: '', them: '' })
+    // Meetings.tsx scrolls to the first bubble of the cited time
+    const picked = bs[lineAt(bs.map((b) => b.at), '00:31:12')[0]]
+    expect(picked.text).toMatch(/refunds/)
   })
 })
