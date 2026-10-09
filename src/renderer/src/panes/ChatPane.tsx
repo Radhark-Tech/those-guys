@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useApp, get, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
-import { addPane, enqueue, loadChat, openInCode, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
+import { addPane, enqueue, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
 import { call, errText, isWin, slash, kbd, mod, OS } from '../api'
 import { popAt, closePop, menuAt, openMenu, type MenuItem } from '../ui'
 import { ModelPicker } from './ModelPicker'
@@ -98,6 +98,9 @@ addEventListener('click', (e) => {
   const a = (e.target as Element).closest?.('.tui a') as HTMLAnchorElement | null
   if (!a) return
   e.preventDefault()
+  // a meeting cited by an Ask across meetings: opened at the line, that chat kept beside it
+  const [mid, at] = a.dataset.meeting?.split('#') ?? []
+  if (mid) return openMeeting(mid, get().view === 'meetings' ? get().meetSel.chatId : undefined, { at })
   // file paths open on a plain click (in-app, nothing to misfire): HTML in the browser, the rest in Code
   const f = fileLink(a)
   // a PR's Ask card takes a link into the PR's diff for itself (it cancels the event): it shows the line in Review
@@ -138,6 +141,7 @@ const inline = (text: string): ReactNode[] =>
     if (p.startsWith('`') && p.endsWith('`')) return <code key={i}>{rich(p.slice(1, -1), `${i}-`)}</code>
     if (p.startsWith('**') && p.endsWith('**')) return <b key={i}>{rich(p.slice(2, -2), `${i}-`)}</b>
     const m = /^\[([^\]]+)\]\(([^\s)]+)\)$/.exec(p)
+    if (m && m[2].startsWith('meeting:')) return <a key={i} className="mcite" data-meeting={m[2].slice(8)} title={t('Open the meeting there')}>{m[1]}</a>
     // Codex cites files as [name](/abs/path:12)
     if (m) return /^https?:/.test(m[2]) ? <a key={i} href={m[2]} title={`${m[2]}\n${kbd(t('⌘-click to open'))}`}>{m[1]}</a> : <a key={i} data-file={m[2]} title={`${m[2]}\n${fileTitle(m[2])}`}>{m[1]}</a>
     return rich(p, `${i}-`)

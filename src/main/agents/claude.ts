@@ -22,6 +22,8 @@ export interface RunOptions {
   instructions?: string
   /** absolute paths of images attached to the prompt */
   images?: string[]
+  /** Codex's explicit skill invocation, resolved for this account and project. */
+  skill?: { name: string; path: string }
   resume?: string
   /** folders besides cwd it may read and edit */
   dirs?: string[]

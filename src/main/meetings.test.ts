@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -47,7 +47,7 @@ vi.mock('./workflows', async () => ({
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
-import { getMeeting, listMeetings, meetingChat, nameFrom, setLabel, startMeeting, stopMeeting, summarize, current } from './meetings'
+import { actionItems, askChat, brief, getMeeting, listMeetings, meetingChat, nameFrom, openItems, previous, searchMeetings, setLabel, startMeeting, stopMeeting, summarize, current } from './meetings'
 import { transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
 
@@ -177,5 +177,94 @@ describe('meeting chats', () => {
   it('refuse ids that are not meetings', () => {
     expect(() => meetingChat('../../etc', model, 'live')).toThrow(/gone/)
     expect(existsSync(join(fake.home, 'etc'))).toBe(false)
+  })
+})
+
+/** A recorded meeting as files, without recording it. */
+function put(id: string, meta: object, files: Record<string, string> = {}) {
+  const dir = join(fake.home, 'those-guys', 'meetings', id)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'meeting.json'), JSON.stringify({ id, title: id, lang: 'en-US', startedAt: 0, chatIds: {}, ...meta }))
+  for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, f), text)
+}
+const ev = (key: string, emails: string[] = [], label?: string) => ({ key, account: 'me@x.com', calendarId: 'c', id: 'e', title: 'Weekly', start: 1000, end: 2000, color: '', attendees: emails.map((email) => ({ email })), editable: false, label })
+
+describe('search', () => {
+  it('finds meetings with every word, accents aside, and shows the best line and where it is', () => {
+    put('a', { title: 'Pricing review', label: 'Acme', startedAt: 2 }, {
+      'summary.md': '# Pricing review\n\n## Decisions\n- **Ship** the new tiers.\n',
+      'transcript.md': '# Pricing review\n\n**Them** [00:31:12]: And they want refunds pro-rated, a decisão é deles.\n**Me** [00:31:20]: Refunds are doable.\n',
+    })
+    put('b', { title: 'CX sync', startedAt: 1, event: ev('x@1', ['ana@acme.com']) }, { 'transcript.md': '**Them** [00:01:00]: Nothing about money.\n' })
+    expect(searchMeetings('  ')).toEqual([])
+    expect(searchMeetings('REFUNDS')).toEqual([{ id: 'a', n: 2, where: 'transcript', at: '00:31:12', text: 'And they want refunds pro-rated, a decisão é deles.' }])
+    expect(searchMeetings('DECISAO')[0]).toMatchObject({ id: 'a', at: '00:31:12' }) // accents aside
+    put('d', { startedAt: 0 }, { 'summary.md': '- the new tiers', 'transcript.md': '**Me** [00:00:01]: the new tiers\n' })
+    expect(searchMeetings('tiers').map((h) => [h.id, h.where, h.text, h.n])).toEqual([['a', 'summary', 'Ship the new tiers.', 1], ['d', 'summary', 'the new tiers', 2]]) // the summary first
+    expect(searchMeetings('acme refunds pro')[0]).toMatchObject({ id: 'a', at: '00:31:12' }) // a word in the label counts
+    expect(searchMeetings('ana@acme')).toEqual([{ id: 'b', n: 0, where: 'name', text: '' }]) // a guest
+    expect(searchMeetings('refunds money')).toEqual([])
+    const long = 'x '.repeat(100) + 'needle ' + 'y '.repeat(100)
+    put('c', { startedAt: 3 }, { 'summary.md': long })
+    expect(searchMeetings('needle')[0].text).toMatch(/^…x x .*needle.*…$/)
+  })
+})
+
+describe('asking across meetings', () => {
+  it('is a read-only chat in the meetings folder over the meetings picked, and refuses ids that are not meetings', () => {
+    put('a', {})
+    const c = askChat(['a'], 'Acme', model)
+    expect(c).toMatchObject({ projectId: '', mode: 'review', cwd: join(fake.home, 'those-guys', 'meetings'), meetingsAsk: { scope: 'Acme', ids: ['a'] } })
+    expect(() => askChat(['../x'], 'All', model)).toThrow(/gone/)
+  })
+})
+
+describe('briefs', () => {
+  const ms = [
+    { id: 'old', startedAt: 1, label: 'Acme', event: ev('s1@google.com@1', ['ana@acme.com']) },
+    { id: 'series', startedAt: 2, event: ev('s1@google.com@2', ['bob@other.com']) },
+    { id: 'label', startedAt: 3, label: 'acme' },
+    { id: 'guest', startedAt: 4, event: ev('s9@4', ['ana@acme.com']) },
+    { id: 'personal', startedAt: 5, label: 'Personal' },
+  ] as any[]
+  it('relate to the same recurring event first, then the label (not Personal), then a guest in common, before the meeting only', () => {
+    expect(previous(ms, { key: 's1@google.com@9', label: 'Acme', emails: [] }, 10)?.id).toBe('series')
+    expect(previous(ms, { key: 'new@9', label: 'ACME', emails: ['ana@acme.com'] }, 10)?.id).toBe('label')
+    expect(previous(ms, { key: 'new@9', emails: ['Ana@acme.com'] }, 10)?.id).toBe('guest')
+    expect(previous(ms, { key: 'new@9', label: 'Personal', emails: [] }, 10)).toBeUndefined()
+    expect(previous(ms, { key: 's1@google.com@9', emails: [] }, 2)?.id).toBe('old')
+  })
+  it('read what is open from actions.json, else the summary’s action items', () => {
+    expect(actionItems('# X\n## Decisions\n- no\n## Action items\n- **Gabriel Panza:** Apply the override. Today.\n- **Team**: go through the PRs\n* Ana to send the deck\n\n## Open questions\n- why?')).toEqual([
+      { text: 'Apply the override. Today.', owner: 'Gabriel Panza' },
+      { text: 'go through the PRs', owner: 'Team' },
+      { text: 'Ana to send the deck' },
+    ])
+    expect(actionItems('## Próximos passos\n1. Revisar o PR')).toEqual([{ text: 'Revisar o PR' }])
+    expect(actionItems('## Overview\n- nothing to do')).toEqual([])
+    put('m', {}, { 'summary.md': '## Action items\n- **Ana:** deck', 'actions.json': JSON.stringify({ open: [{ text: ' Send tiers ', owner: 'Gabriel', due: '' }, { owner: 'no text' }] }) })
+    expect(openItems('m')).toEqual({ known: true, items: [{ text: 'Send tiers', owner: 'Gabriel', due: undefined }] })
+    put('n', {}, { 'summary.md': '## Action items\n- **Ana:** deck', 'actions.json': 'not json' })
+    expect(openItems('n')).toEqual({ known: false, items: [{ text: 'deck', owner: 'Ana' }] })
+  })
+  it('for an event: the last related summarized meeting and what was left open', () => {
+    put('weekly-1', { title: 'Weekly', startedAt: 500, event: ev('w@google.com@500') }, { 'summary.md': '## Action items\n- **Ana:** deck' })
+    put('weekly-2', { title: 'Weekly', startedAt: 800, event: ev('w@google.com@800') }) // not summarized
+    expect(brief({ ...ev('w@google.com@1000') })).toMatchObject({ id: 'weekly-1', title: 'Weekly', startedAt: 500, known: false, items: [{ text: 'deck', owner: 'Ana' }] })
+    expect(brief(ev('other@1000'))).toBeNull()
+    put('acme', { title: 'Acme', startedAt: 600, event: ev('a@600', ['bob@x.com', 'ana@acme.com']) }, { 'summary.md': '## Action items\n- send it' })
+    expect(brief(ev('other@1000', ['bob@x.com']))).toBeNull() // a colleague (your own domain) relates nothing
+    expect(brief(ev('other@1000', ['bob@x.com', 'ANA@acme.com']))).toMatchObject({ id: 'acme' })
+  })
+  it('the summary is told what was open after the last related meeting', async () => {
+    put('weekly-1', { title: 'Weekly 1', startedAt: 1, label: 'Acme' }, { 'summary.md': 's', 'actions.json': JSON.stringify({ open: [{ text: 'Send tiers', owner: 'Gabriel' }] }) })
+    put('weekly-2', { title: 'Weekly 2', startedAt: 2, label: 'Acme' })
+    summarize('weekly-2', model)
+    await tick()
+    expect(fake.messages[0]).toMatch(/still open after the last related meeting \("Weekly 1"\):\n- Send tiers · Gabriel\n[\s\S]*"From earlier"[\s\S]*actions\.json/)
+    summarize('weekly-1', model)
+    await tick()
+    expect(fake.messages[1]).not.toMatch(/From earlier/)
+    expect(fake.messages[1]).toMatch(/actions\.json/)
   })
 })

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp, set, acct, acctLogo, modelLabel, defaultModel, effortLabel, shown, toast } from '../state/store'
 import { openMeeting, refreshMeetings, startMeeting, meetingChat, discussMeeting, loadChat } from '../state/actions'
 import { popAt, closePop, confirmDlg, NewButton } from '../ui'
@@ -8,11 +8,12 @@ import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane, md } from '../panes/ChatPane'
 import { bubbles } from './bubbles'
 import { tint, ComingUp, CalendarSettings, EventLine, EventNotes } from './Calendar'
-import { MEETING_LANGS, type Meeting, type MeetingLang, type MicList, type ModelChoice, type SlackChannel } from '../../../shared/types'
+import { Home, AskIcon, allMeetings, type Scope } from './Ask'
+import { MEETING_LANGS, fold, type Meeting, type MeetingHit, type MeetingLang, type MicList, type ModelChoice, type SlackChannel } from '../../../shared/types'
 import { t, dateLocale, getLang } from '../../../shared/i18n'
 
 const LANG_KEY = 'tg.meetLang'
-const MODEL_KEY = 'tg.meetModel'
+export const MODEL_KEY = 'tg.meetModel'
 const MIC_KEY = 'tg.meetMic'
 const GROUP_KEY = 'tg.meetByLabel' // the list grouped by label instead of by date
 export const stored = <T,>(k: string): T | null => {
@@ -185,6 +186,56 @@ function SlackSend({ m }: { m: Meeting }) {
 }
 
 const Icon = ({ d }: { d: string }) => <svg className="ico" viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>
+const SEARCH = 'M11 4.5a6.5 6.5 0 110 13 6.5 6.5 0 010-13zM16 16l4.5 4.5'
+
+const words = (q: string) => fold(q).split(/\s+/).filter(Boolean)
+/** Where `q`'s words are in `text`, accents aside: [start, end] pairs, in order. */
+function matches(text: string, q: string): [number, number][] {
+  const ws = words(q)
+  const f = fold(text)
+  const out: [number, number][] = []
+  for (let i = 0; ws.length && i < f.length; ) {
+    const w = ws.find((x) => f.startsWith(x, i))
+    if (w) out.push([i, (i += w.length)])
+    else i++
+  }
+  return out
+}
+/** `text` with the words searched marked. */
+function marked(text: string, q: string): ReactNode[] {
+  const out: ReactNode[] = []
+  let from = 0
+  for (const [a, b] of matches(text, q)) {
+    out.push(text.slice(from, a), <mark key={a}>{text.slice(a, b)}</mark>)
+    from = b
+  }
+  return [...out, text.slice(from)]
+}
+/** The words searched in what `el` shows, marked with CSS highlights (React's DOM stays as it is), the `cur`th as the current one. */
+function highlight(el: HTMLElement | null, q: string, cur: number): Range[] {
+  const ranges: Range[] = []
+  const walk = el && document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  for (let n = walk?.nextNode(); n; n = walk!.nextNode())
+    for (const [a, b] of matches(n.textContent ?? '', q)) {
+      const r = new Range()
+      r.setStart(n, a)
+      r.setEnd(n, b)
+      ranges.push(r)
+    }
+  CSS.highlights.set('mfind', new Highlight(...ranges))
+  CSS.highlights.set('mfind-cur', new Highlight(...ranges.slice(cur, cur + 1)))
+  return ranges
+}
+const show = (r?: Range) => r?.startContainer.parentElement?.scrollIntoView({ block: 'center' })
+
+const SlackLogo = () => (
+  <svg viewBox="0 0 122.8 122.8" width="1em" height="1em" aria-hidden>
+    <path d="M25.8 77.6a12.9 12.9 0 1 1-12.9-12.9h12.9zm6.5 0a12.9 12.9 0 0 1 25.8 0v32.3a12.9 12.9 0 0 1-25.8 0z" fill="#E01E5A" />
+    <path d="M45.2 25.8a12.9 12.9 0 1 1 12.9-12.9v12.9zm0 6.5a12.9 12.9 0 0 1 0 25.8H12.9a12.9 12.9 0 0 1 0-25.8z" fill="#36C5F0" />
+    <path d="M97 45.2a12.9 12.9 0 1 1 12.9 12.9H97zm-6.5 0a12.9 12.9 0 0 1-25.8 0V12.9a12.9 12.9 0 0 1 25.8 0z" fill="#2EB67D" />
+    <path d="M77.6 97a12.9 12.9 0 1 1-12.9 12.9V97zm0-6.5a12.9 12.9 0 0 1 0-25.8h32.3a12.9 12.9 0 0 1 0 25.8z" fill="#ECB22E" />
+  </svg>
+)
 
 /** Recorded meetings, newest first; one opens with its transcript, its summary and a chat about it. */
 export function MeetingsView() {
@@ -194,6 +245,33 @@ export function MeetingsView() {
   const hasCal = useApp((s) => !!s.cal?.accounts.length) && !isWin
   useEffect(() => void refreshMeetings(), [])
   const cur = list.find((m) => m.id === sel.id)
+  // the search: every meeting's text, in main; ⌘F gets here unless another side has the focus
+  const [q, setQ] = useState('')
+  const [hits, setHits] = useState<MeetingHit[] | null>(null)
+  const findRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!q.trim()) return setHits(null)
+    const id = setTimeout(() => void call('meetings:search', q).then(setHits).catch((err) => toast(errText(err))), 150)
+    return () => clearTimeout(id)
+  }, [q, list])
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!(isWin ? e.ctrlKey : e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f' || useApp.getState().view !== 'meetings') return
+      e.preventDefault()
+      findRef.current?.focus()
+      findRef.current?.select()
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [])
+  // what the home's Ask reads: all meetings, or a label's or the search's, picked from here
+  const [scope, setScope] = useState<Scope>(allMeetings)
+  const askRef = useRef<HTMLTextAreaElement>(null)
+  const askAbout = (s: Scope) => {
+    setScope(s)
+    if (sel.id) set({ meetSel: { id: null, chatId: sel.chatId } })
+    requestAnimationFrame(() => askRef.current?.focus())
+  }
   // By date: one list, newest first. By label: a group per label (A–Z, unlabeled last), newest first in each.
   const [byLabel, setByLabel] = useState(() => stored<boolean>(GROUP_KEY) ?? false)
   const group = (v: boolean) => { setByLabel(v); keep(GROUP_KEY, v) }
@@ -207,6 +285,20 @@ export function MeetingsView() {
       {m.label && !byLabel && <span className="chip" style={tint(m.label)}>{shown(m.label)}</span>}
     </button>
   )
+  const hitRow = (h: MeetingHit) => {
+    const m = list.find((x) => x.id === h.id)
+    return m && (
+      <button key={h.id} className="sess mhit" aria-current={sel.id === h.id} onClick={() => openMeeting(h.id, undefined, { find: q, at: h.at })}>
+        <span className="mhtop">
+          <span className={`led ${m.chatIds.summary ? 'on' : 'off'}`} style={{ ['--sc' as any]: 'var(--db)' }} />
+          <span className="nm">{shown(m.title)}<em>{`${when(m.startedAt)}${length(m)}`}</em></span>
+          {m.label && <span className="chip" style={tint(m.label)}>{shown(m.label)}</span>}
+        </span>
+        {h.text && <span className="msnip"><small>{h.where === 'summary' ? t('Summary') : h.at?.replace(/^00:/, '')}</small>{marked(h.text, q)}</span>}
+        {h.n > 1 && <span className="mmore">{t('{n} more', { n: h.n - 1 })}</span>}
+      </button>
+    )
+  }
   return (
     <div className="view skills wf">
       <nav className="slist" aria-label={t('Meetings')}>
@@ -215,14 +307,39 @@ export function MeetingsView() {
           {!isWin && <NewButton title={t('Record a meeting')} onClick={() => set({ meetSel: { id: 'new' } })} />}
         </div>
         {list.length > 0 && (
+          <label className="msearch">
+            <Icon d={SEARCH} />
+            <input ref={findRef} value={q} placeholder={t('Search meetings')} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && (setQ(''), e.currentTarget.blur())} />
+            {q && <button title={t('Clear')} aria-label={t('Clear')} onClick={() => setQ('')}><Icon d="M18 6L6 18M6 6l12 12" /></button>}
+          </label>
+        )}
+        {list.length > 0 && !hits && (
           <div className="sfilt" role="tablist" aria-label={t('Group meetings')}>
             <button role="tab" aria-selected={!byLabel} onClick={() => group(false)}>{t('Date')}</button>
             <button role="tab" aria-selected={byLabel} onClick={() => group(true)}>{t('Label')}</button>
           </div>
         )}
         <div className="sscroll">
-          {groups.map(([label, ms]) => byLabel
-            ? <div key={label} className="sgroup"><div className="sh" style={tint(label || undefined)}>{label ? shown(label) : t('No label')} <small>{ms.length}</small></div>{ms.map(row)}</div>
+          {hits ? (
+            <>
+              <div className="sh">{hits.length ? t('{n} meetings', { n: hits.length }) : t('No meeting has that.')}</div>
+              {hits.map(hitRow)}
+              {hits.length > 0 && (
+                <button className="maskrow" onClick={() => askAbout({ name: `“${q.trim()}”`, ids: hits.map((h) => h.id) })}>
+                  <AskIcon />{hits.length === 1 ? t('Ask about this meeting') : t('Ask about these {n} meetings', { n: hits.length })}
+                </button>
+              )}
+            </>
+          ) : groups.map(([label, ms]) => byLabel
+            ? (
+              <div key={label} className="sgroup">
+                <div className="sh" style={tint(label || undefined)}>
+                  {label ? shown(label) : t('No label')} <small>{ms.length}</small>
+                  {label && <button className="mska" title={t('Ask about the meetings for {label}', { label: shown(label) })} onClick={() => askAbout({ name: shown(label), ids: ms.map((m) => m.id) })}><AskIcon />{t('Ask')}</button>}
+                </div>
+                {ms.map(row)}
+              </div>
+            )
             : ms.map(row))}
           {!list.length && <p className="sempty">{t('No meetings yet.')}</p>}
         </div>
@@ -232,9 +349,9 @@ export function MeetingsView() {
         <Start key={sel.title ?? ''} title={sel.title} />
       ) : cur ? (
         <Detail key={cur.id} m={cur} />
-      ) : hasCal ? (
-        <ComingUp />
       ) : (
+        <Home scope={scope} setScope={setScope} search={hits ? { q, hits } : undefined} inputRef={askRef}>
+        {hasCal ? <ComingUp /> : (
         <div className="welcome">
           <div>
             {isWin ? (
@@ -248,6 +365,8 @@ export function MeetingsView() {
             )}
           </div>
         </div>
+        )}
+        </Home>
       )}
     </div>
   )
@@ -323,7 +442,7 @@ function Detail({ m }: { m: Meeting }) {
   const summaryBusy = useApp((s) => !!(m.chatIds.summary && s.chats[m.chatIds.summary]?.busy))
   const project = useApp((s) => s.projects.find((p) => p.id === s.active))
   const [doc, setDoc] = useState<{ transcript: string; summary: string } | null>(null)
-  const [tab, setTab] = useState<'transcript' | 'summary'>('transcript')
+  const [tab, setTab] = useState<'transcript' | 'summary'>(() => (sel.at || !m.chatIds.summary ? 'transcript' : 'summary'))
   const [model, setModel] = useState<ModelChoice | null>(() => {
     const k = stored<ModelChoice>(MODEL_KEY)
     return k && acct(k.accountId) ? k : defaultModel()
@@ -341,7 +460,7 @@ function Detail({ m }: { m: Meeting }) {
     if (sel.chatId) void loadChat(sel.chatId)
   }, [sel.chatId])
   const hasSummary = !!doc?.summary
-  useEffect(() => setTab(hasSummary ? 'summary' : 'transcript'), [hasSummary])
+  useEffect(() => setTab(hasSummary && !sel.at ? 'summary' : 'transcript'), [hasSummary])
 
   const vol = live?.vol
   const said = useMemo(() => bubbles(doc?.transcript ?? '', streamed, vol ?? { me: '', them: '' }), [doc?.transcript, streamed, vol])
@@ -352,6 +471,49 @@ function Detail({ m }: { m: Meeting }) {
     const el = scroller.current
     if (el && stick.current && tab === 'transcript') el.scrollTop = el.scrollHeight
   }, [doc, streamed, live?.vol.me, live?.vol.them, tab])
+
+  // from the search: its words marked, ↑↓ going through them; from an Ask's citation: the line at that time
+  const [find, setFind] = useState(sel.find ?? '')
+  const [hit, setHit] = useState(0)
+  const [count, setCount] = useState(0)
+  const ranges = useRef<Range[]>([])
+  useEffect(() => {
+    setFind(sel.find ?? '')
+    setHit(0)
+    if (sel.at) setTab('transcript')
+  }, [sel.find, sel.at])
+  useLayoutEffect(() => {
+    ranges.current = highlight(scroller.current, find, hit)
+    setCount(ranges.current.length)
+  }, [find, hit, doc, tab, said])
+  useEffect(() => () => void (CSS.highlights.delete('mfind'), CSS.highlights.delete('mfind-cur')), [])
+  // once the text is there: to the line asked for, else the first match (again when the other tab is picked)
+  const went = useRef('')
+  useLayoutEffect(() => {
+    const key = `${tab}|${sel.find}|${sel.at}`
+    if (!doc || went.current === key) return
+    went.current = key
+    const line = sel.at && tab === 'transcript' ? [...(scroller.current?.querySelectorAll<HTMLElement>('[data-at]') ?? [])].filter((b) => b.dataset.at! <= sel.at!).at(-1) : undefined
+    if (line) {
+      stick.current = false
+      line.scrollIntoView({ block: 'center' })
+      line.classList.remove('mflash')
+      void line.offsetWidth // restarts the flash
+      line.classList.add('mflash')
+    }
+    if (!find) return
+    const i = Math.max(0, line ? ranges.current.findIndex((r) => line.contains(r.startContainer)) : 0)
+    setHit(i)
+    if (!line) show(ranges.current[i])
+  }, [doc, tab, sel.find, sel.at])
+  const step = (d: number) => {
+    const n = ranges.current.length
+    if (!n) return
+    const i = (hit + d + n) % n
+    stick.current = false
+    setHit(i)
+    show(ranges.current[i])
+  }
 
   const pick = (el: Element) => popAt(el, <ModelPicker latest value={model} onPick={(x) => { setModel(x); keep(MODEL_KEY, x) }} />)
   const withModel = (f: (x: ModelChoice) => void) => (model ? f(model) : toast(t('Pick an agent first.')))
@@ -391,7 +553,7 @@ function Detail({ m }: { m: Meeting }) {
         {project && <button className="btn" title={t('A new chat in {project} about this meeting', { project: project.name })} onClick={() => discussMeeting(m)}>{t('Discuss in {project}', { project: project.name })}</button>}
         {!live && (
           <button className="btn" disabled={!hasSummary} title={hasSummary ? t('Post its card and summary to a Slack channel') : t('Summarize it first: the summary goes in the Slack thread')}
-            onClick={(e) => popAt(e.currentTarget, <SlackSend m={m} />)}>{t('Send to Slack')}</button>
+            onClick={(e) => popAt(e.currentTarget, <SlackSend m={m} />)}><SlackLogo />{t('Send')}</button>
         )}
         {!live && m.event && (
           <button className="btn" disabled={!hasSummary || !m.event.editable}
@@ -407,16 +569,30 @@ function Detail({ m }: { m: Meeting }) {
       )}
       <div className={`wbody mbody${side ? '' : ' solo'}`}>
         <div className="mdoc">
-          {hasSummary && (
-            <div className="seg" role="radiogroup">
-              <button role="radio" aria-checked={tab === 'summary'} onClick={() => setTab('summary')}>{t('Summary')}</button>
-              <button role="radio" aria-checked={tab === 'transcript'} onClick={() => setTab('transcript')}>{t('Transcript')}</button>
+          {(hasSummary || find) && (
+            <div className="mdrow">
+              {hasSummary && (
+                <div className="seg" role="radiogroup">
+                  <button role="radio" aria-checked={tab === 'summary'} onClick={() => setTab('summary')}>{t('Summary')}</button>
+                  <button role="radio" aria-checked={tab === 'transcript'} onClick={() => setTab('transcript')}>{t('Transcript')}</button>
+                </div>
+              )}
+              {find && (
+                <div className="mfindb">
+                  <Icon d={SEARCH} />
+                  <b>{find}</b>
+                  <span>{count ? t('{i} of {n}', { i: Math.min(hit, count - 1) + 1, n: count }) : t('Not in this tab')}</span>
+                  <button title={t('Previous')} aria-label={t('Previous')} onClick={() => step(-1)}><Icon d="M6 15l6-6 6 6" /></button>
+                  <button title={t('Next')} aria-label={t('Next')} onClick={() => step(1)}><Icon d="M6 9l6 6 6-6" /></button>
+                  <button title={t('Close')} aria-label={t('Close')} onClick={() => setFind('')}><Icon d="M18 6L6 18M6 6l12 12" /></button>
+                </div>
+              )}
             </div>
           )}
           <div className={`mtx${tab === 'transcript' ? ' chat' : ''}`} ref={scroller}
             onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48 }}>
             {tab === 'summary' ? md(doc?.summary ?? '') : said.length ? said.map((b, i) => (
-              <div key={i} className={`mb ${b.who}`}>
+              <div key={i} className={`mb ${b.who}`} data-at={b.at || undefined}>
                 <small>{b.who === 'me' ? t('Me') : t('Them')}{b.at && ` · ${b.at.replace(/^00:/, '')}`}</small>
                 <p>{b.text}{b.vol && <span className="vol">{b.text ? ' ' : ''}{b.vol}</span>}</p>
               </div>

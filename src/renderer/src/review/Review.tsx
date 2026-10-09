@@ -83,7 +83,6 @@ export function ReviewView() {
   const prs = useApp((s) => s.prs)
   const sel = useApp((s) => s.prSel)
   const projects = useApp((s) => s.projects)
-  const split = useApp((s) => s.sides.length > 1) // the PR list folds into the side header's switcher (ReviewSideHead)
   const [gh, setGh] = useState<'missing' | 'login' | 'ready' | null>(null)
   const [f, setF] = useState(prFilter)
   const [q, setQ] = useState(f.q) // the search as it's typed; it asks GitHub on Enter or on leaving the box
@@ -152,7 +151,7 @@ export function ReviewView() {
     </button>
   )
   return (
-    <div className={`view skills wf${split ? ' rsplit' : ''}`}>
+    <div className="view skills wf">
       <nav className="slist" aria-label={t('Review')}>
         <div className="shead">
           <b>{t('Review')}</b>
@@ -205,18 +204,6 @@ export function ReviewView() {
         </div>
       )}
     </div>
-  )
-}
-
-/** Review's side header when the window is split: the PR open, and a menu of the others to switch to. */
-export function ReviewSideHead() {
-  const prs = useApp((s) => s.prs)
-  const sel = useApp((s) => s.prSel)
-  const title = prs?.find((p) => p.repo === sel?.repo && p.number === sel.number)?.title
-  return (
-    <button className="prsw" disabled={!prs?.length} onClick={(e) => menuAt(e.currentTarget, (prs ?? []).map((p) => ({ label: `#${p.number} ${p.title}`, onClick: () => openPr(p.repo, p.number) })))}>
-      <b>{t('Review')}{sel && ` #${sel.number}`}</b>{title && <span>{title}</span>}<Ic d="M6 9l6 6 6-6" />
-    </button>
   )
 }
 
@@ -359,9 +346,10 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     const side: Omit<WinSide, 'id'> = here ? { pid, view: 'code' } : { pid, view: 'code', pr: { repo, number, dir } }
     const codePid = here ? pid : prPid(repo, number)
     if (!here) setPrDir(codePid, dir)
-    const { sides } = get(), c = sides.findIndex((s) => s.view === 'code' || s.view === 'files') // Files is the window's one editor too
-    const i = c >= 0 || sides.length < 3 ? c : sides.findLastIndex((s) => s.view !== 'review') // 3 sides already: Code takes the rightmost other
-    if (i >= 0) set({ sides: sides.map((s, j) => (j === i ? { ...side, id: s.id } : s)) })
+    // a side on Code already, else the other side; with one side, a new one on the right
+    const { sides } = get(), c = sides.findIndex((s) => s.view === 'code' || s.view === 'files')
+    const i = c >= 0 ? c : sides.findIndex((s) => s.view !== 'review')
+    if (i >= 0) set({ sides: sides.map((s, j) => (j === i ? { ...s, ...side } : s)) })
     else {
       splitSide(side, 'right')
       const r = get().sides.findIndex((s) => s.view === 'review')

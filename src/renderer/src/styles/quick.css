@@ -101,4 +101,14 @@ html.quick body { background:var(--pane) }
 .qjoin { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 11px; border-radius:7px; background:var(--rec); color:#fff; font-size:12.5px; font-weight:600 }
 .qjoin .ico { color:inherit }
 .qna .grow { flex:1 }
+.qbrief { border-top:1px solid var(--line); margin:8px -14px 0; padding:8px 14px 0 }
+.qbh { display:flex; align-items:baseline; gap:6px; font-size:11px; color:var(--faint); margin-bottom:3px; min-width:0 }
+.qbh b { color:var(--warn); font-weight:600; text-transform:uppercase; letter-spacing:.08em; font-size:10px; white-space:nowrap }
+.qbh button { color:var(--faint); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.qbh button:hover { color:var(--text); text-decoration:underline }
+.qoi { display:flex; align-items:baseline; gap:8px; padding:2px 0; font-size:12.5px; line-height:1.4 }
+.qoi i { width:7px; height:7px; border-radius:50%; border:1.5px solid var(--warn); flex:none; translate:0 -1px }
+.qoi span { min-width:0; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.qoi small { color:var(--faint); font-size:11.5px }
+.qbmore { display:block; font-size:11.5px; color:var(--faint); padding-left:15px }
 

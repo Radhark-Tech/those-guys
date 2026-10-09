@@ -136,6 +136,10 @@
         {
           "from": "out/meetingd/meetingd",
           "to": "meetingd"
+        },
+        {
+          "from": "resources/tray",
+          "to": "tray"
         }
       ]
     },

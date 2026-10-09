@@ -211,7 +211,7 @@ export function refresh(): Promise<void> {
   })().finally(() => (reading = null)))
 }
 
-/* ---------- the nudge: a minute before a meeting with a call link ---------- */
+/* ---------- the nudge: 5 minutes before a meeting with a call link, time to read its brief ---------- */
 
 let nudge: CalEvent | null = null
 const nudged = new Set<string>()
@@ -231,7 +231,7 @@ function check() {
   const recording = !!meetings.current()
   if (nudge && (now >= nudge.end || recording)) setNudge(null)
   if (nudge || recording || getPrefs().calNudge === false) return
-  const e = events.find((x) => x.meetUrl && !nudged.has(x.key) && x.start - 60_000 <= now && now < Math.min(x.end, x.start + 5 * 60_000))
+  const e = events.find((x) => x.meetUrl && !nudged.has(x.key) && x.start - 5 * 60_000 <= now && now < Math.min(x.end, x.start + 5 * 60_000))
   if (!e) return
   nudged.add(e.key)
   if (meetings.listMeetings().some((m) => m.event?.key === e.key)) return // recorded already (a restart mid-meeting)
@@ -239,7 +239,7 @@ function check() {
   if (!quick.isOpen()) return setNudge(ev)
   // the quick bar is in use: a notification instead, so what's typed there stays
   if (!Notification.isSupported()) return
-  const n = new Notification({ title: t('{title} starts now', { title: ev.title }), body: t('Click to see it in Meetings and record it.') })
+  const n = new Notification({ title: t('{title} starts soon', { title: ev.title }), body: t('Click to see it in Meetings and record it.') })
   n.on('click', () => showApp() && send('cal:home', null))
   n.show()
 }

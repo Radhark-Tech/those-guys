@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { useApp, curSession, acctColor, modelLabel, shown } from '../state/store'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useApp, curSession, acctColor, modelLabel, shown, sideSession, sideSid, SideCtx } from '../state/store'
 import { addPane, closePane, focusPane, movePane, recolorPane, renamePane, setTree, swapPanes, toggleZoom } from '../state/actions'
 import { isLeaf, leaves, setSizes, type Node, type Side, type Split } from './tree'
 import { openMenu, type MenuItem } from '../ui'
@@ -52,10 +52,11 @@ function dropZone(e: React.DragEvent): Side | 'swap' {
 
 function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSProperties }) {
   const pane = useApp((s) => s.ws[pid].panes[sid])
-  const focused = useApp((s) => s.active === pid && s.view === 'sessions' && curSession(s.ws[pid])?.focus === sid) // only in the focused side
+  const side = useContext(SideCtx)
+  const focused = useApp((s) => s.focus === side && s.view === 'sessions' && sideSession(s, side)?.focus === sid) // only in the focused side
   const chat = useApp((s) => (pane?.chatId ? s.chats[pane.chatId] : null))
-  const solo = useApp((s) => curSession(s.ws[pid])?.panes.length === 1)
-  const zoomed = useApp((s) => curSession(s.ws[pid])?.zoom === sid)
+  const solo = useApp((s) => sideSession(s, side)?.panes.length === 1)
+  const zoomed = useApp((s) => sideSession(s, side)?.zoom === sid)
   const [drop, setDrop] = useState<Side | 'swap' | null>(null)
   const [editing, setEditing] = useState(false)
   if (!pane) return null
@@ -117,7 +118,9 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
         <button className="pa" title={kbd(t('Split right ⌘D'))} onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' })}>◫</button>
         <button className="pa" title={kbd(t('Split down ⌘⇧D'))} onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' })}>⊟</button>
         <button className="pa" title={kbd(zoomed ? t('Back to the layout ⌘⇧↩') : t('Full size ⌘⇧↩'))} aria-pressed={zoomed} onClick={() => toggleZoom(pid, sid)}>{zoomed ? '⤡' : '⤢'}</button>
-        <button className="pa" title={kbd(t('Close pane ⌘W'))} onClick={() => closePane(pid, sid)}>×</button>
+        <button className="pa fin" title={kbd(t('Close pane ⌘W'))} onClick={() => closePane(pid, sid)}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+        </button>
       </header>
       {pane.kind === 'shell' ? <ShellPane pid={pid} pane={pane} focused={focused} /> : <ChatPane pid={pid} chatId={pane.chatId!} focused={focused} />}
     </section>
@@ -201,8 +204,12 @@ function ZoomStrip({ pid, sids, zoom }: { pid: string; sids: number[]; zoom: num
 }
 
 export function PaneTree({ pid }: { pid: string }) {
-  const tree = useApp((s) => curSession(s.ws[pid])?.tree)
-  const zoom = useApp((s) => curSession(s.ws[pid])?.zoom)
+  const side = useContext(SideCtx)
+  const tree = useApp((s) => sideSession(s, side)?.tree)
+  const zoom = useApp((s) => sideSession(s, side)?.zoom)
+  // the session the other side shows, for a moment, until this side's own fresh one is made (actions.ts freshBeside)
+  const taken = useApp((s) => s.sides.some((x, j) => j !== side && x.view === 'sessions' && x.pid === pid && sideSid(s, j) === sideSid(s, side)) && s.focus === side)
+  if (taken) return <div className="tiles" />
   if (tree && zoom != null && leaves(tree).includes(zoom)) return <ZoomStrip pid={pid} sids={leaves(tree)} zoom={zoom} />
   return (
     <div className="tiles" onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, paneMenu(pid, null)) }}>

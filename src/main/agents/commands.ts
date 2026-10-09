@@ -4,6 +4,7 @@ import { query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { Account, SlashCommand } from '../../shared/types'
 import { codexHome } from './models'
 import { claudeBin } from './claude'
+import { codexSkills } from './codex'
 import { t } from '../../shared/i18n'
 
 // The app's own commands work on every agent. Functions: t() needs the app's language, set once the app is ready.
@@ -61,7 +62,12 @@ function codexPrompts(a: Account): (SlashCommand & { body: string })[] {
 // ponytail: listing Claude's commands spawns the CLI, so a folder's list is reused for a minute.
 const cache = new Map<string, { at: number; p: Promise<SlashCommand[]> }>()
 export function commandsFor(a: Account, cwd: string): Promise<SlashCommand[]> {
-  if (a.provider === 'codex') return Promise.resolve([...app(), codexStatus(), ...codexPrompts(a).map(({ body, ...c }) => c)])
+  if (a.provider === 'codex') {
+    const base = [...app(), codexStatus(), ...codexPrompts(a).map(({ body, ...c }) => c)]
+    return codexSkills(a, cwd)
+      .then((ss) => [...base, ...ss.filter((s) => !base.some((c) => c.name === s.name)).map(({ name, description }) => ({ name, description, argumentHint: '[prompt]' }))])
+      .catch(() => base)
+  }
   const key = `${a.id}:${cwd}`
   const hit = cache.get(key)
   if (hit && Date.now() - hit.at < 60_000) return hit.p

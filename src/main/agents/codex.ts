@@ -35,7 +35,11 @@ const POLICY: Record<PermissionMode, object> = {
   review: { sandbox: 'read-only', approvalPolicy: 'never' },
 }
 
-const inputOf = (text: string, images: string[] = []) => [...(text ? [{ type: 'text', text, text_elements: [] }] : []), ...images.map((path) => ({ type: 'localImage', path }))]
+const inputOf = (text: string, images: string[] = [], skill?: RunOptions['skill']) => [
+  ...(text ? [{ type: 'text', text, text_elements: [] }] : []),
+  ...images.map((path) => ({ type: 'localImage', path })),
+  ...(skill ? [{ type: 'skill', ...skill }] : []),
+]
 
 /**
  * `codex app-server` doesn't report rate limits per turn, but Codex logs them (what /status shows) in the thread's
@@ -101,8 +105,36 @@ export async function codexUsage(a: Account): Promise<RateLimit[]> {
 }
 const windowKind = (mins: number) => (mins === 300 ? 'five_hour' : mins === 10080 ? 'seven_day' : `${mins}m`)
 
+type CodexSkill = { name: string; description: string; path: string }
+const skillsCache = new Map<string, { at: number; p: Promise<CodexSkill[]> }>()
+/** Codex discovers account, project and plugin skills, including their enabled state and parsed descriptions. */
+export function codexSkills(a: Account, cwd: string): Promise<CodexSkill[]> {
+  const key = `${a.id}:${codexHome(a)}:${cwd}`
+  const hit = skillsCache.get(key)
+  if (hit && Date.now() - hit.at < 60_000) return hit.p
+  const p = appServerCall(a, 'skills/list', cwd, { cwds: [pathFor(cwd, cwd)] }).then((r) => {
+    const seen = new Set<string>()
+    return r.data.flatMap((d: any) => d.skills).filter((s: any) => {
+      if (!s.enabled || seen.has(s.name)) return false
+      seen.add(s.name)
+      return true
+    }).map((s: any) => ({ name: s.name, description: s.interface?.shortDescription || s.shortDescription || s.description, path: s.path }))
+  })
+  skillsCache.set(key, { at: Date.now(), p })
+  void p.catch(() => skillsCache.delete(key))
+  return p
+}
+
+/** The app's `/skill args` becomes Codex's explicit skill input, with the exact file chosen by its discovery. */
+export async function expandCodexSkill(a: Account, cwd: string, text: string): Promise<{ text: string; skill: NonNullable<RunOptions['skill']> } | null> {
+  const [, name, rest = ''] = text.trim().match(/^\/(\S+)\s*([\s\S]*)$/) ?? []
+  if (!name) return null
+  const s = (await codexSkills(a, cwd).catch(() => [])).find((s) => s.name === name)
+  return s ? { text: `$${s.name}${rest ? ' ' + rest : ''}`, skill: { name: s.name, path: s.path } } : null
+}
+
 /** One JSON-RPC request to a short-lived `codex app-server`. */
-function appServerCall(a: Account, method: string, cwd?: string): Promise<any> {
+function appServerCall(a: Account, method: string, cwd?: string, params: object = {}): Promise<any> {
   const child = spawnCodex(a, ['app-server'], cwd)
   child.stderr.resume() // unread, it would fill and stall the server
   child.stdin.on('error', () => {})
@@ -116,7 +148,7 @@ function appServerCall(a: Account, method: string, cwd?: string): Promise<any> {
     child.on('exit', () => reject(new Error('codex app-server exited')))
     setTimeout(() => reject(new Error(`codex ${method} timed out`)), 30_000).unref()
   })
-  for (const msg of [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'those-guys', version: '0' } } }, { method: 'initialized' }, { id: 2, method, params: {} }])
+  for (const msg of [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'those-guys', version: '0' } } }, { method: 'initialized' }, { id: 2, method, params }])
     child.stdin.write(JSON.stringify(msg) + '\n')
   return done.finally(() => killTree(child))
 }
@@ -141,7 +173,7 @@ export function runCodex(o: RunOptions): Promise<void> {
       ...(o.mcp.env ? [`env={${Object.entries(o.mcp.env).map(([k, v]) => `${k}=${toml(v)}`).join(',')}}`] : [])].flatMap((kv) => ['-c', `mcp_servers.crew.${kv}`])
     : []
   const child = spawnCodex(o.account, [...crew, 'app-server'], o.cwd)
-  const input = (text: string, images?: string[]) => inputOf(text, images?.map((p) => pathFor(o.cwd, p)))
+  const input = (text: string, images?: string[], skill?: RunOptions['skill']) => inputOf(text, images?.map((p) => pathFor(o.cwd, p)), skill)
   let stderr = ''
   child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-4000)))
   child.stdin.on('error', () => {}) // a write after the server exited must not crash main
@@ -180,7 +212,9 @@ export function runCodex(o: RunOptions): Promise<void> {
     steer: async (text, images) => {
       if (!turnId || !thread || over || o.signal.aborted) return false
       try {
-        await call('turn/steer', { threadId: thread, input: input(text, images), expectedTurnId: turnId })
+        const s = text.trimStart().startsWith('/') ? await expandCodexSkill(o.account, o.cwd, text) : null
+        if (!turnId || !thread || over || o.signal.aborted) return false
+        await call('turn/steer', { threadId: thread, input: input(s?.text ?? text, images, s?.skill), expectedTurnId: turnId })
         return true
       } catch {
         return false // the turn ended meanwhile, or can't be steered (review, compact)
@@ -188,9 +222,9 @@ export function runCodex(o: RunOptions): Promise<void> {
     },
   })
 
-  const turn = async (text: string, images?: string[]) => {
+  const turn = async (text: string, images?: string[], skill?: RunOptions['skill']) => {
     const collaborationMode = { mode: o.mode === 'plan' ? 'plan' : 'default', settings: { model: o.model, reasoning_effort: o.effort || null, developer_instructions: null } }
-    turnId = (await call('turn/start', { threadId: thread, input: input(text, images), effort: o.effort, collaborationMode })).turn.id
+    turnId = (await call('turn/start', { threadId: thread, input: input(text, images, skill), effort: o.effort, collaborationMode })).turn.id
   }
   const fail = (err: Error) => {
     if (!o.signal.aborted && !over) o.emit({ t: 'error', text: withHint(`Codex: ${err.message}`, o.cwd) })
@@ -282,7 +316,7 @@ export function runCodex(o: RunOptions): Promise<void> {
     write({ method: 'initialized' })
     const r = await call(o.resume ? 'thread/resume' : 'thread/start', o.resume ? { threadId: o.resume, ...settings, excludeTurns: true } : settings)
     o.onSession((thread = r.thread.id as string))
-    await turn(o.prompt, o.images)
+    await turn(o.prompt, o.images, o.skill)
   }
 
   return new Promise((resolve) => {

@@ -101,23 +101,24 @@ export async function slackPeople() {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /**
- * The message: the card image with `title` as its text, then `thread` (markdown) as a reply.
+ * The message: `by` (who shared it), the card image with `title` as its text, then `thread` (markdown) as a reply.
  * The image is uploaded unshared and referenced from the message; Slack takes a moment to process it, so a
  * not-ready image is retried, and after that the message goes out without it rather than not at all.
  */
-export async function postCard(channel: string, card: Buffer, title: string, line: string, thread: string, wait = 1500) {
+export async function postCard(channel: string, card: Buffer, title: string, line: string, thread: string, by: string, wait = 1500) {
   const up = await api('files.getUploadURLExternal', { filename: 'meeting.png', length: String(card.length), alt_txt: title }, { form: true })
   const put = await fetch(up.upload_url, { method: 'POST', body: new Uint8Array(card) })
   if (!put.ok) throw new Error(`Slack upload: HTTP ${put.status}`)
   await api('files.completeUploadExternal', { files: [{ id: up.file_id, title }] }, { form: true })
 
   const text = `*${title}*\n${line}`
-  const head = [{ type: 'section', text: { type: 'mrkdwn', text } }]
+  const shared = { type: 'context', elements: [{ type: 'mrkdwn', text: by }] }
+  const head = { type: 'section', text: { type: 'mrkdwn', text } }
   const image = { type: 'image', slack_file: { id: up.file_id }, alt_text: title }
   let parent: any
   for (let i = 0; !parent; i++) {
     try {
-      parent = await api('chat.postMessage', { channel, text: title, blocks: i < 5 ? [image, ...head] : head, unfurl_links: false })
+      parent = await api('chat.postMessage', { channel, text: title, blocks: i < 5 ? [shared, image, head] : [shared, head], unfurl_links: false })
     } catch (err: any) {
       if (err.slack !== 'invalid_blocks' || i >= 5) throw err
       await sleep(wait) // the image isn't processed yet

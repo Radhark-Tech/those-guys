@@ -1,8 +1,7 @@
 import { Component, Fragment, lazy, Suspense, useEffect, type ReactNode } from 'react'
 import { mod } from './api'
-import { useApp, set, get, curSession, modelLabel, shown, type Side } from './state/store'
-import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitSide, focusSide } from './state/actions'
-import { SideHead } from './chrome/Sides'
+import { useApp, set, get, curSession, modelLabel, shown, tabsOf, SideCtx, type Side } from './state/store'
+import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide } from './state/actions'
 import { ProjectTabs, Rail, SessionList, QuickList, Toolbar, StatusBar, addPaneMenu, openEnv, toggleDark } from './chrome/Chrome'
 import { PaneTree } from './panes/PaneTree'
 import { ChatPane } from './panes/ChatPane'
@@ -79,9 +78,9 @@ function useShortcuts() {
       if (!pid) return
       const w = get().ws[pid]
       const focus = curSession(w)?.focus ?? null
-      if (k === 'e' && !e.shiftKey) { e.preventDefault(); openEnv(pid, document.querySelector('.bar .envb')) }
+      if (k === 'e' && !e.shiftKey) { e.preventDefault(); openEnv(pid, document.querySelector('.lane.focus .bar .envb')) }
       else if (get().view !== 'sessions') return
-      else if (k === 't') { e.preventDefault(); const b = document.querySelector(get().sides.length > 1 ? '.lane.focus .ib.addp' : '.ib.addp'); if (b) menuAt(b, addPaneMenu(pid)) }
+      else if (k === 't') { e.preventDefault(); const b = document.querySelector('.lane.focus .ib.addp'); if (b) menuAt(b, addPaneMenu(pid)) }
       else if (k === 'n') { e.preventDefault(); newSession(pid) }
       else if (k === 'd' && focus != null) { e.preventDefault(); addPane(pid, w.panes[focus].kind, { nextTo: focus, dir: e.shiftKey ? 'col' : 'row' }) }
       else if (k === 'enter' && e.shiftKey && focus != null) { e.preventDefault(); toggleZoom(pid, focus) }
@@ -89,16 +88,13 @@ function useShortcuts() {
     }
     // Ctrl+Tab / Ctrl+Shift+Tab cycle project tabs, like Chrome. Capture phase so terminals and the editor don't eat it.
     const cycle = (e: KeyboardEvent) => {
-      const { sides, focus, active, view } = get()
-      // ⌘\ splits off the project's Code (or Sessions, from Code); again, back to one side
+      const { sides, focus, active } = get()
+      // ⌘\ splits the project: its Code beside its Sessions (Sessions beside the rest); again, back to one side
       if (mod(e) && e.key === '\\') {
         e.preventDefault()
         e.stopImmediatePropagation()
-        if (sides.length > 1) set({ sides: [sides[focus]], focus: 0 })
-        else if (active) {
-          splitSide({ pid: active, view: view === 'code' ? 'sessions' : 'code' })
-          focusLane()
-        }
+        if (sides.length > 1) set({ sides: [{ ...sides[focus], tabs: undefined }], focus: 0 })
+        else if (active) void splitProject(active).then(focusLane)
         return
       }
       // ⌘⌥← / ⌘⌥→ move between sides (with one side, Code's editor tabs have them)
@@ -113,10 +109,10 @@ function useShortcuts() {
       if (!e.ctrlKey || e.key !== 'Tab') return
       e.preventDefault()
       e.stopPropagation()
-      const { projects } = get()
-      if (projects.length < 2) return
-      const i = projects.findIndex((p) => p.id === active)
-      openProject(projects[(i + (e.shiftKey ? -1 : 1) + projects.length) % projects.length].id)
+      const ids = tabsOf(get(), focus) // the focused side's strip
+      if (ids.length < 2) return
+      const i = ids.indexOf(active ?? '')
+      openProject(ids[(i + (e.shiftKey ? -1 : 1) + ids.length) % ids.length])
     }
     addEventListener('keydown', key)
     addEventListener('keydown', cycle, true)
@@ -148,10 +144,9 @@ const Code = ({ pid, dir }: { pid: string; dir?: string }) => (
 )
 
 /** What a side shows: its project in its view, or an app-wide view. */
-function Body({ side: { pid, view, pr, list } }: { side: Side }) {
+function Body({ side: { pid, view, pr } }: { side: Side }) {
   const hasWs = useApp((s) => !!(pid && s.ws[pid]))
   const quickSel = useApp((s) => s.quickSel)
-  const split = useApp((s) => s.sides.length > 1)
   return view === 'workflows' ? (
     <WorkflowsView />
   ) : view === 'meetings' ? (
@@ -167,9 +162,8 @@ function Body({ side: { pid, view, pr, list } }: { side: Side }) {
     </div>
   ) : pid && hasWs ? (
     view === 'sessions' ? (
-      // in a split the list folds into the side's header, unless asked back
-      <div className={split && !list ? 'view sessions nolist' : 'view sessions'}>
-        {(!split || list) && <SessionList pid={pid} />}
+      <div className="view sessions">
+        <SessionList pid={pid} />
         <Toolbar pid={pid} />
         <PaneTree pid={pid} />
       </div>
@@ -199,22 +193,21 @@ export function App() {
   }, [ready])
   if (!ready) return null
   return (
-    <div className="app">
-      <ProjectTabs />
-      <Rail />
-      {/* one side: the lanes take no box, the view sits in the window's grid as before */}
-      <div className={sides.length > 1 ? 'lanes' : 'lanes one'}>
-        {sides.map((s, i) => (
-          <Fragment key={s.id}>
-            {i > 0 && <div className="lanediv" />}
-            <section className={i === focus ? 'lane focus' : 'lane'} tabIndex={-1} onPointerDownCapture={() => i !== focus && focusSide(i)}>
-              {sides.length > 1 && <SideHead i={i} />}
-              <Body side={s} />
+    // each side is the whole app: its strip, rail, view and status bar; in a split the right one is mirrored (its rail on the window's edge)
+    <div className={sides.length > 1 ? 'app twins' : 'app'}>
+      {sides.map((s, i) => (
+        <Fragment key={s.id}>
+          {i > 0 && <div className="lanediv" />}
+          <SideCtx.Provider value={i}>
+            <section className={`lane${i === focus ? ' focus' : ''}${i > 0 ? ' mir' : ''}`} tabIndex={-1} onPointerDownCapture={() => focusSide(i)}>
+              <ProjectTabs i={i} />
+              <Rail i={i} />
+              <div className="lbody"><Body side={s} /></div>
+              <StatusBar i={i} />
             </section>
-          </Fragment>
-        ))}
-      </div>
-      <StatusBar />
+          </SideCtx.Provider>
+        </Fragment>
+      ))}
       <Overlays />
       <LookPrompt />
       <WslPrompt />

@@ -1,6 +1,6 @@
 // The one contract between renderer and main: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, GAccount, ChatMeta, Outdated, Meeting, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import type { Account, CalEvent, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t } from './i18n'
 import type { Detected, Look, Prefs } from '../main/look'
@@ -261,6 +261,14 @@ export interface Calls {
   /** Move the meeting folder to the Trash. */
   'meetings:delete': (id: string) => void
   'meetings:reveal': (id: string) => void
+  /** Meetings whose name, label, guests, summary or transcript have the words, newest first. */
+  'meetings:search': (q: string) => MeetingHit[]
+  /** A read-only chat across the meetings `ids` (none = all), `scope` naming them; the first question goes through chats:send. */
+  'meetings:ask': (ids: string[], scope: string, model: ModelChoice) => ChatMeta
+  /** Those chats, newest first. */
+  'meetings:asks': () => ChatMeta[]
+  /** What was still open after the last meeting related to a calendar event, for its nudge. */
+  'meetings:brief': (key: string) => MeetingBrief | null
 
   /** Open PRs on GitHub where you're asked to review or assigned, newest first (gh). */
   'prs:list': (scope?: 'mine' | 'repos', q?: string) => Pr[]
@@ -471,6 +479,10 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:summarize': 's o',
   'meetings:delete': 's',
   'meetings:reveal': 's',
+  'meetings:search': 's',
+  'meetings:ask': 's[] s o',
+  'meetings:asks': '',
+  'meetings:brief': 's',
   'prs:list': 'mine|repos? s?',
   'prs:get': 's n',
   'prs:checkout': 's n',

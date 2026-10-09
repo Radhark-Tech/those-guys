@@ -105,6 +105,8 @@ export interface Project {
 /** 'review' is read-only and asks the agent to review, not change, the code. */
 export type PermissionMode = 'agent' | 'default' | 'acceptEdits' | 'auto' | 'plan' | 'review'
 /** Plan and Review are stages, not ways of building: leaving them returns to the chat's `work` mode. */
+/** Lowercase without accents, one character for one, so a match sits at the same place in the original (Meetings' search). */
+export const fold = (s: string) => s.replace(/[^\x00-\x7f]/g, (c) => c.normalize('NFD')[0]).toLowerCase()
 /** A GitHub search as the user typed it, in words; a "quoted phrase" stays one. */
 export const searchWords = (q: string): string[] => q.match(/(?:[^\s"]+|"[^"]*")+/g) ?? []
 export const isStage = (m: PermissionMode) => m === 'plan' || m === 'review'
@@ -181,6 +183,8 @@ export interface ChatMeta {
   pr?: { repo: string; number: number }
   /** Questions about a GitHub PR, asked from its Review (Ask): a session of the PR's project, in its checkout when it has one. */
   ask?: { repo: string; number: number }
+  /** A question across recorded meetings (Meetings' Ask), read only in ~/those-guys/meetings: what it's about (All meetings, a label…) and the meetings it reads, none = all. */
+  meetingsAsk?: { scope: string; ids: string[] }
 }
 
 /** A recorded meeting: ~/those-guys/meetings/<id>/ holds meeting.json, transcript.md and (once summarized) summary.md. */
@@ -201,6 +205,24 @@ export interface Meeting {
   event?: CalEvent
   /** When its summary was last added to that event's description. */
   onEvent?: number
+}
+/** A meeting found by Meetings' search: its first match (the name, a summary line, or a transcript line and its time) and how many it has. */
+export interface MeetingHit {
+  id: string
+  where: 'name' | 'summary' | 'transcript'
+  text: string
+  at?: string
+  n: number
+}
+/** An action item: from a summary's actions.json (written by the summary chat), or read off an older summary's action items. */
+export type ActionItem = { text: string; owner?: string; due?: string }
+/** Before a meeting: the last related one and what was still open after it (`known`: from its actions.json, so done ones are out). */
+export interface MeetingBrief {
+  id: string
+  title: string
+  startedAt: number
+  items: ActionItem[]
+  known: boolean
 }
 /** A Google account connected for Calendar (main/gcal.ts), with its calendars and which ones count. */
 export interface GAccount {

@@ -339,7 +339,7 @@ function CalendarPrefs() {
   return (
     <CalendarSettings>
       <div className="tgls">
-        <Toggle on={p.calNudge !== false} set={(v) => setPref({ calNudge: v })} label={t('Offer to record as a meeting starts')} hint={t('A minute before a meeting with a call link, the quick bar asks. Nothing records without a click.')} />
+        <Toggle on={p.calNudge !== false} set={(v) => setPref({ calNudge: v })} label={t('Offer to record as a meeting starts')} hint={t('5 minutes before a meeting with a call link, the quick bar asks, with what was still open after the last related meeting. Nothing records without a click.')} />
         <Toggle on={p.calRail !== false} set={(v) => setPref({ calRail: v })} label={t('Show the next meeting in the rail')} />
       </div>
     </CalendarSettings>

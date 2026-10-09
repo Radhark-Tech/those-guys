@@ -1,5 +1,5 @@
 import { call, errText } from '../api'
-import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, type AppState, type Pane, type Session, type Side as WinSide } from './store'
+import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, tabsOf, type AppState, type Pane, type Session, type Side as WinSide } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
 import { FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../../shared/types'
 import { disposeTerm } from '../panes/terms'
@@ -55,7 +55,7 @@ export async function boot() {
     active = localStorage.getItem('tg.active')
     // the split comes back while two of its sides still have their project
     const split = JSON.parse(localStorage.getItem('tg.split') ?? 'null')
-    const all: WinSide[] = split.sides.map((s: WinSide, i: number) => ({ ...s, id: s.id ?? i }))
+    const all: WinSide[] = split.sides.slice(0, 2).map((s: WinSide, i: number) => ({ ...s, id: s.id ?? i }))
     sides = all.filter((s) => projects.some((p) => p.id === s.pid))
     focus = Math.max(0, sides.indexOf(all[split.focus]))
   } catch {}
@@ -71,6 +71,7 @@ export async function boot() {
         localStorage.setItem('tg.split', JSON.stringify({ sides: s.sides, focus: s.focus }))
       } catch {}
   })
+  useApp.subscribe(freshBeside)
   void refreshQuick()
   void refreshCal()
   window.tg.on(onEvent)
@@ -81,12 +82,10 @@ export async function boot() {
   window.addEventListener('focus', () => (refreshGit(), get().active && syncHistory(get().active!)))
 }
 
+/** The project in the focused side (it joins that side's strip). */
 export async function openProject(pid: string) {
-  const { view: v, sides, focus } = get()
-  const shows = (s: WinSide) => s.pid === pid && (s.view === 'sessions' || s.view === 'code' || s.view === 'artifacts')
-  const i = sides.findIndex(shows)
-  if (i >= 0 && !shows(sides[focus])) set({ focus: i }) // already in another side
-  else set({ active: pid, ...(v === 'files' ? { view: 'code' as const } : v === 'quick' ? { view: 'sessions' as const } : {}) })
+  const v = get().view
+  set({ active: pid, ...(v === 'files' ? { view: 'code' as const } : v === 'quick' ? { view: 'sessions' as const } : {}) })
   try {
     localStorage.setItem('tg.active', pid)
   } catch {}
@@ -96,25 +95,79 @@ export async function openProject(pid: string) {
 
 /* ---------- split sides ---------- */
 
-/** A new side at the window's left or right edge (3 at most), focused. */
-export function splitSide(side: Omit<WinSide, 'id'>, at: 'left' | 'right' = 'right') {
+/**
+ * A second side at the window's left or right edge, focused. `rest`: the first side's projects (default all of them;
+ * a tab moved out leaves without it).
+ */
+export function splitSide(side: Omit<WinSide, 'id'>, at: 'left' | 'right' = 'right', rest?: string[]) {
   const { sides } = get()
-  if (sides.length >= 3) return
-  const s = { ...side, id: Math.max(...sides.map((x) => x.id)) + 1 }
-  set(at === 'left' ? { sides: [s, ...sides], focus: 0 } : { sides: [...sides, s], focus: sides.length })
+  if (sides.length > 1) return
+  const one = { ...sides[0], tabs: rest ?? tabsOf(get(), 0) }
+  const s = { tabs: side.pid ? [side.pid] : [], ...side, id: one.id + 1 }
+  set(at === 'left' ? { sides: [s, one], focus: 0 } : { sides: [one, s], focus: 1 })
   if (side.pid) void loadWs(side.pid)
   refreshGit()
 }
 
-/** The others fill the window. */
+const PROJECT_VIEWS: WinSide['view'][] = ['sessions', 'code', 'artifacts']
+
+/**
+ * The project on both sides (a middle-click on its tab, ⌘\, its tab menu): side `i` shows it, the other side opens it
+ * beside: Code beside Sessions, Sessions beside the rest. `view: 'sessions'` beside its sessions: another session of it.
+ */
+export async function splitProject(pid: string, i = get().focus, view?: 'sessions' | 'code') {
+  focusSide(i)
+  if (get().active !== pid) await openProject(pid)
+  if (!PROJECT_VIEWS.includes(get().view)) set({ view: 'sessions' })
+  const here = get().view
+  const v = view ?? (here === 'sessions' ? 'code' : 'sessions')
+  // beside its own sessions it needs another one: a fresh session, made without leaving this side's
+  const sid = v === 'sessions' && here === 'sessions' ? await addSession(pid) : undefined
+  const { sides } = get()
+  if (sides.length < 2) return splitSide({ pid, view: v, sid })
+  const j = 1 - i
+  set({ sides: sides.map((s, k) => (k === j ? { ...s, pid, view: v, pr: undefined, ...(sid ? { sid } : {}) } : s)), focus: j })
+  refreshGit()
+}
+
+/** A tab to the other side (dragged there, or its menu); with one side, into a new side at that edge. */
+export async function moveTab(pid: string, from: number, at: 'left' | 'right') {
+  const st = get()
+  if (st.sides.length < 2) {
+    const rest = tabsOf(st, 0).filter((x) => x !== pid)
+    if (!rest.length) return splitProject(pid, 0) // its only project: split it instead
+    if (st.sides[0].pid === pid) set({ active: rest[0] })
+    splitSide({ pid, view: 'sessions' }, at, rest)
+    if (get().active) await loadWs(get().active!)
+    return
+  }
+  const to = at === 'left' ? 0 : 1
+  if (to === from) return
+  const last = tabsOf(st, from).length === 1 // its side closes: what's left is side 0
+  dropTab(pid, from)
+  focusSide(last ? 0 : to)
+  await openProject(pid)
+}
+
+/** A tab out of one side's strip, the project staying open on the other side; the side closes with its last tab. */
+export function dropTab(pid: string, i: number) {
+  const st = get()
+  const tabs = tabsOf(st, i).filter((x) => x !== pid)
+  if (!tabs.length) return closeSide(i)
+  set({ sides: st.sides.map((s, j) => (j !== i ? s : { ...s, tabs, ...(s.pid === pid ? { pid: tabs[0], pr: undefined } : {}) })) })
+  if (get().sides[i].pid !== pid) void loadWs(get().sides[i].pid!)
+}
+
+/** The others fill the window; one side left shows every project in its strip again. */
 export function closeSide(i: number) {
   const { sides, focus } = get()
   if (sides.length < 2) return
-  set({ sides: sides.filter((_, j) => j !== i), focus: focus > i || focus === sides.length - 1 ? focus - 1 : focus })
+  set({ sides: sides.filter((_, j) => j !== i).map((s) => ({ ...s, tabs: undefined })), focus: focus > i || focus === sides.length - 1 ? focus - 1 : focus })
   refreshGit()
 }
 
 export function focusSide(i: number) {
+  if (i === get().focus) return
   set({ focus: i })
   refreshGit()
 }
@@ -122,6 +175,17 @@ export function focusSide(i: number) {
 export function swapSides() {
   const { sides, focus } = get()
   if (sides.length === 2) set({ sides: [sides[1], sides[0]], focus: 1 - focus })
+}
+
+// Two sides on one project's sessions showing the same one (the focused side just came to that project's sessions):
+// the focused side gets a fresh session of its own.
+let freshing = false
+function freshBeside(s: AppState) {
+  const f = s.sides[s.focus], cur = f?.pid ? s.ws[f.pid]?.cur : undefined
+  if (freshing || f?.view !== 'sessions' || !cur) return
+  if (!s.sides.some((x, i) => i !== s.focus && x.view === 'sessions' && x.pid === f.pid && x.sid === cur)) return
+  freshing = true
+  void newSession(f.pid!, 'chat', true).finally(() => (freshing = false))
 }
 
 /** Bring a project's saved workspace into memory (a fresh session if it has none) without showing it. */
@@ -181,12 +245,15 @@ export async function closeProject(pid: string) {
   const projects = get().projects.filter((p) => p.id !== pid)
   const ws = { ...get().ws }
   delete ws[pid]
-  // its sides close; the last one moves to the first project left
-  const { sides, focus } = get()
-  const left = sides.filter((s) => s.pid !== pid)
-  set({ projects, ws, sides: left.length ? left : [{ ...sides[focus], pid: projects[0]?.id ?? null }], focus: Math.max(0, left.indexOf(sides[focus])) })
-  const next = get().active
-  if (next) await openProject(next)
+  // a side showing it moves to the next project in its strip; a side with none left closes, the last one takes the first project
+  const st = get()
+  let sides = st.sides.map((s, i) => (s.pid !== pid ? s : { ...s, pid: tabsOf(st, i).find((x) => x !== pid) ?? null, pr: undefined, sid: undefined }))
+  const f = sides[st.focus]
+  if (sides.length > 1) sides = sides.filter((s) => s.pid)
+  if (!sides.length) sides = [{ ...f, pid: projects[0]?.id ?? null }]
+  set({ projects, ws, sides: sides.map((s) => (s.tabs ? { ...s, tabs: s.tabs.filter((x) => x !== pid) } : s)), focus: Math.max(0, sides.indexOf(f)) })
+  for (const s of get().sides) if (s.pid) await loadWs(s.pid)
+  refreshGit()
 }
 
 export async function refreshAccounts() {
@@ -228,10 +295,22 @@ export async function refreshMeetings() {
   set({ meetings: await call('meetings:list') })
 }
 
-/** Open a meeting in its view, with one of its chats beside it. */
-export function openMeeting(id: string, chatId?: string) {
+/** Open a meeting in its view, with one of its chats beside it, or at the words searched or a time in its transcript; no id: Meetings' home. */
+export function openMeeting(id: string | null, chatId?: string, to?: { find?: string; at?: string }) {
   if (chatId) void loadChat(chatId)
-  set({ view: 'meetings', meetSel: { id, chatId } })
+  set({ view: 'meetings', meetSel: { id, chatId, ...to } })
+}
+
+/** Ask the agent about some meetings (all when `ids` is empty): a new read-only chat, opened beside Meetings' home. */
+export async function askMeetings(ids: string[], scope: string, model: ModelChoice, text: string) {
+  try {
+    const meta = await call('meetings:ask', ids, scope, model)
+    set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
+    send(meta.id, text)
+    openMeeting(null, meta.id)
+  } catch (err) {
+    toast(errText(err))
+  }
 }
 
 /* ---------- review ---------- */
@@ -539,18 +618,29 @@ async function freshTree(pid: string, kind: Pane['kind'] = 'chat'): Promise<{ pa
   return { panes: [p.sid], tree: L(p.sid), focus: p.sid }
 }
 
-export async function newSession(pid: string, kind: Pane['kind'] = 'chat') {
+/** `force`: even from a blank chat (one the other side shows). */
+export async function newSession(pid: string, kind: Pane['kind'] = 'chat', force = false) {
   const w = get().ws[pid]
   const cur = curSession(w)
-  if (cur && isDraft(w, cur) && kind === 'chat') return // already on a blank chat
+  if (cur && isDraft(w, cur) && kind === 'chat' && !force) return // already on a blank chat
+  const id = await addSession(pid, kind)
+  updWs(pid, (w) => ({ ...w, cur: id }))
+}
+
+/** A new session of the project, without switching to it. */
+async function addSession(pid: string, kind: Pane['kind'] = 'chat') {
   const id = uid()
   const fresh = await freshTree(pid, kind)
   const s: Session = { id, name: 'New session', ...fresh }
-  updWs(pid, (w) => ({ ...w, sessions: [s, ...w.sessions], cur: id }))
+  updWs(pid, (w) => ({ ...w, sessions: [s, ...w.sessions] }))
+  return id
 }
 
 /** Both the session left and the one opened count as seen now, so neither shows as unread. A left draft is dropped. */
 export function switchSession(pid: string, id: string) {
+  const { sides, focus } = get()
+  const there = sides.findIndex((s, i) => i !== focus && s.view === 'sessions' && s.pid === pid && s.sid === id && sides[focus].pid === pid && sides[focus].view === 'sessions')
+  if (there >= 0) return focusSide(there) // a session shows once: it's open on the other side
   const w = get().ws[pid]
   const left = curSession(w)
   if (left?.id === id) return
@@ -708,6 +798,7 @@ export async function revealChat(pid: string, chatId: string) {
   if (meta?.projectId === QUICK) return openQuick(chatId)
   if (meta?.workflowId) return openWorkflow(meta.workflowId, chatId)
   if (meta?.meetingId) return openMeeting(meta.meetingId, chatId)
+  if (meta?.meetingsAsk) return openMeeting(null, chatId)
   if (meta?.pr) return openPr(meta.pr.repo, meta.pr.number, 'test')
   if (!pid) return
   if (get().active !== pid) await openProject(pid)

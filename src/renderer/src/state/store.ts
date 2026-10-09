@@ -1,4 +1,4 @@
-import { createElement } from 'react'
+import { createContext, createElement } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
 import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Team, Workflow } from '../../../shared/types'
@@ -65,14 +65,20 @@ export interface ChatState {
   queue?: { text: string; imgs: string[] }[] // sent one by one as the chat goes idle
 }
 
-/** A side of the window: a project (remembered under app-level views too) and its view; `pr`: Code on a PR's checkout. */
+/**
+ * A side of the window, the whole app for itself: a project (remembered under app-level views too) and its view;
+ * `pr`: Code on a PR's checkout. In a split, `tabs` are the projects in its own strip and `sid` the session it shows.
+ */
 export interface Side {
   id: number // keeps the side's view mounted through project switches, swaps and closes
   pid: string | null
   view: AppState['view']
   pr?: { repo: string; number: number; dir: string }
-  list?: boolean
+  tabs?: string[]
+  sid?: string
 }
+/** The side a component is in: its tabs, rail and status bar act there, its sessions view shows that side's session. */
+export const SideCtx = createContext(0)
 
 export interface AppState {
   ready: boolean
@@ -80,7 +86,7 @@ export interface AppState {
   /** `active` and `view` mirror `sides[focus]`: see reconcile. */
   active: string | null
   view: 'sessions' | 'code' | 'files' | 'quick' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'review'
-  /** The window's sides (1 to 3), left to right, and the one the rail, the shortcuts and the status bar act on. */
+  /** The window's sides (1 or 2), left to right, and the one the shortcuts act on (the last clicked). */
   sides: Side[]
   focus: number
   /** Files opened from Finder have tabs open: the Files tab shows in the project strip. */
@@ -98,7 +104,8 @@ export interface AppState {
   teamSel: string | 'new' | null
   meetings: Meeting[]
   /** The meeting open in its view ('new' = the start form, with a title from the "Meeting started?" prompt), and its chat beside it. */
-  meetSel: { id: string | 'new' | null; chatId?: string; title?: string }
+  /** `find`: words from the search to mark in it; `at`: a transcript time (hh:mm:ss) to show; no id with a chat: an Ask across meetings on the home. */
+  meetSel: { id: string | 'new' | null; chatId?: string; title?: string; find?: string; at?: string }
   /** The meeting being recorded: its status, what each side is saying right now, and the lines finished while this window watched. */
   meetLive: (MeetingState & { vol: { me: string; them: string }; lines: string[]; warn?: string }) | null
   /** Its audio meters, apart: they move four times a second and only the meters need to know. */
@@ -161,28 +168,70 @@ export const useApp = create<AppState>(() => ({
 /** Unsent composer text per chat; set one before its pane mounts to prefill it. */
 export const drafts = new Map<string, { text: string; imgs: string[] }>()
 
-// What a side shows, for keeping two sides from showing the same: one Code (Files too) per window, monaco assumes it.
-export const sideKey = (s: Pick<Side, 'pid' | 'view'>) => (s.view === 'sessions' || s.view === 'artifacts' ? `${s.pid}:${s.view}` : s.view === 'files' ? 'code' : s.view)
+// What a side shows, for keeping two sides from showing the same: an app-wide view (Review, Meetings…) is in one side at a time,
+// a project's Code and Artifacts too. Sessions never clash: two sides on one project's sessions each show their own.
+export const sideKey = (s: Pick<Side, 'pid' | 'view' | 'pr'>) =>
+  s.view === 'code' ? `${s.pid}:code${s.pr ? `#${s.pr.repo}#${s.pr.number}` : ''}` : s.view === 'artifacts' || s.view === 'sessions' ? `${s.pid}:${s.view}` : s.view
+
+/** The projects in a side's strip: all of them with one side; in a split its own, the first side also taking any no side has. */
+export const tabsOf = (s: Pick<AppState, 'projects' | 'sides'>, i: number): string[] => {
+  const ids = s.projects.map((p) => p.id)
+  if (s.sides.length < 2) return ids
+  const own = (s.sides[i]?.tabs ?? []).filter((id) => ids.includes(id))
+  return i === 0 ? [...own, ...ids.filter((id) => !s.sides.some((x) => x.tabs?.includes(id)))] : own
+}
+
+/** Side `i` is on the same project's sessions as the focused side: it keeps its own session (`sid`), the focused one has `cur`. */
+const beside = (sides: Side[], focus: number, i: number) =>
+  i !== focus && sides[i].view === 'sessions' && sides[focus]?.view === 'sessions' && !!sides[i].pid && sides[i].pid === sides[focus].pid
+/** The session side `i` shows: its project's current one, or its own beside the focused side on the same project. */
+export const sideSid = (s: Pick<AppState, 'sides' | 'focus' | 'ws'>, i: number) => {
+  const x = s.sides[i]
+  return x?.pid ? (beside(s.sides, s.focus, i) ? x.sid : s.ws[x.pid]?.cur) : undefined
+}
+export const sideSession = (s: Pick<AppState, 'sides' | 'focus' | 'ws'>, i: number): Session | undefined => {
+  const pid = s.sides[i]?.pid, id = sideSid(s, i)
+  return pid ? s.ws[pid]?.sessions.find((x) => x.id === id) : undefined
+}
+
+/** `xs` with `f` applied, the same array when nothing changed (subscribers compare by reference). */
+const remap = <T,>(xs: T[], f: (x: T, i: number) => T) => {
+  const ys = xs.map(f)
+  return ys.some((y, i) => y !== xs[i]) ? ys : xs
+}
 
 /**
  * A patch with `active`/`view` kept mirroring the focused side: one setting `sides`/`focus` sets them from it, one setting
- * only `active`/`view` writes them into it (its PR dropped once it leaves Code or the project). Another side showing what it now shows closes.
+ * only `active`/`view` writes them into it (its PR dropped once it leaves Code or the project). Then, what the focused side
+ * now shows another side gives up (back to its project's sessions), the focused side's project joins its strip, and the
+ * sessions follow: the focused side's is its project's `cur`, a side beside it on that project keeps its own.
  */
 export function reconcile(prev: AppState, patch: Partial<AppState>): Partial<AppState> {
-  // a full-state update carries sides/focus along unchanged: only changed ones count
+  // a full-state update carries sides/focus/ws along unchanged: only changed ones count
   const moved = (patch.sides !== undefined && patch.sides !== prev.sides) || (patch.focus !== undefined && patch.focus !== prev.focus)
-  if (!moved && !('active' in patch || 'view' in patch)) return patch
-  let sides = patch.sides ?? prev.sides, focus = patch.focus ?? prev.focus
-  if (!moved) {
+  const wsMoved = patch.ws !== undefined && patch.ws !== prev.ws
+  if (!moved && !wsMoved && !('active' in patch || 'view' in patch)) return patch
+  let sides = patch.sides ?? prev.sides, ws = patch.ws ?? prev.ws
+  const focus = Math.min(patch.focus ?? prev.focus, sides.length - 1)
+  if (!moved && ('active' in patch || 'view' in patch)) {
     const f = sides[focus], pid = 'active' in patch ? patch.active! : f.pid, view = patch.view ?? f.view
-    sides = sides.map((s, i) => (i === focus ? { ...s, pid, view, pr: view === 'code' && pid === s.pid ? s.pr : undefined } : s))
+    if (pid !== f.pid || view !== f.view) sides = sides.map((s, i) => (i === focus ? { ...s, pid, view, pr: view === 'code' && pid === s.pid ? s.pr : undefined } : s))
   }
-  const dup = sides.findIndex((s, i) => i !== focus && sideKey(s) === sideKey(sides[focus]))
-  if (dup >= 0) {
-    sides = sides.filter((_, i) => i !== dup)
-    if (dup < focus) focus--
+  const f = sides[focus]
+  if (sides.length > 1) {
+    sides = remap(sides, (s, i) => (i !== focus && f.view !== 'sessions' && sideKey(s) === sideKey(f) ? { ...s, view: 'sessions', pr: undefined } : s))
+    sides = remap(sides, (s) => (s.pid && !s.tabs?.includes(s.pid) ? { ...s, tabs: [...(s.tabs ?? []), s.pid] } : s))
+    // the focused side back on its own session, when the project's current one is the other side's
+    const o = sides.findIndex((_, i) => beside(sides, focus, i))
+    const w = f.pid ? ws[f.pid] : undefined
+    if (o >= 0 && w && w.cur === sides[o].sid && f.sid && f.sid !== w.cur && w.sessions.some((x) => x.id === f.sid)) ws = { ...ws, [f.pid!]: { ...w, cur: f.sid } }
   }
-  return { ...patch, sides, focus, active: sides[focus].pid, view: sides[focus].view }
+  // sides on sessions remember theirs: the focused one and those not beside it follow their project's current session
+  sides = remap(sides, (s, i) => {
+    const cur = s.pid ? ws[s.pid]?.cur : undefined
+    return s.view !== 'sessions' || !cur || s.sid === cur || beside(sides, focus, i) ? s : { ...s, sid: cur }
+  })
+  return { ...patch, sides, focus, ...(ws !== (patch.ws ?? prev.ws) ? { ws } : {}), active: sides[focus].pid, view: sides[focus].view }
 }
 // every write goes through it, direct useApp.setState calls too
 const raw = useApp.setState

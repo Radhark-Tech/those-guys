@@ -1,8 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { reconcile, type AppState, type Side } from './store'
+import { reconcile, tabsOf, sideSid, type AppState, type Side, type Workspace } from './store'
 
-const st = (sides: Omit<Side, 'id'>[], focus = 0) => ({ sides: sides.map((s, id) => ({ ...s, id })), focus, active: sides[focus].pid, view: sides[focus].view }) as AppState
+const st = (sides: Omit<Side, 'id'>[], focus = 0, ws: Record<string, Workspace> = {}) =>
+  ({ sides: sides.map((s, id) => ({ ...s, id })), focus, active: sides[focus].pid, view: sides[focus].view, ws }) as AppState
 const pr = { repo: 'o/r', number: 1, dir: '/tmp/r' }
+const sess = (id: string) => ({ id, name: id, panes: [], tree: null, focus: null })
+const wsOf = (cur: string, ...ids: string[]) => ({ sessions: ids.map(sess), cur, nextSid: 1, panes: {} }) as Workspace
 
 describe('split sides', () => {
   it('mirrors active/view from the focused side', () => {
@@ -10,9 +13,9 @@ describe('split sides', () => {
     expect(r).toMatchObject({ active: 'b', view: 'code' })
   })
 
-  it('writes active/view into the focused side', () => {
+  it('writes active/view into the focused side, its project joining its strip', () => {
     const r = reconcile(st([{ pid: 'a', view: 'sessions' }, { pid: 'b', view: 'code' }], 1), { active: 'c', view: 'review' })
-    expect(r.sides).toEqual([{ id: 0, pid: 'a', view: 'sessions' }, { id: 1, pid: 'c', view: 'review' }]) // same side, same id
+    expect(r.sides).toMatchObject([{ id: 0, pid: 'a', view: 'sessions' }, { id: 1, pid: 'c', view: 'review', tabs: ['c'] }]) // same side, same id
   })
 
   it('drops the PR once the side leaves Code', () => {
@@ -21,13 +24,27 @@ describe('split sides', () => {
     expect(reconcile(st([{ pid: 'a', view: 'code', pr }]), { view: 'sessions' }).sides![0].pr).toBeUndefined()
   })
 
-  it('closes the other side showing the same', () => {
-    let r = reconcile(st([{ pid: 'a', view: 'sessions' }, { pid: 'a', view: 'code' }], 1), { view: 'sessions' })
-    expect(r).toMatchObject({ sides: [{ pid: 'a', view: 'sessions' }], focus: 0 })
-    r = reconcile(st([{ pid: 'a', view: 'code' }, { pid: 'b', view: 'sessions' }], 1), { view: 'files' }) // one Code per window
-    expect(r).toMatchObject({ sides: [{ pid: 'b', view: 'files' }], focus: 0, view: 'files' })
-    r = reconcile(st([{ pid: 'a', view: 'sessions' }, { pid: 'b', view: 'code' }], 1), { view: 'sessions' }) // another project's
+  it('the other side gives up what the focused one now shows, back to its sessions', () => {
+    let r = reconcile(st([{ pid: 'a', view: 'review' }, { pid: 'b', view: 'sessions' }], 1), { view: 'review' }) // one Review
+    expect(r.sides).toMatchObject([{ pid: 'a', view: 'sessions' }, { pid: 'b', view: 'review' }])
+    r = reconcile(st([{ pid: 'a', view: 'code' }, { pid: 'b', view: 'sessions' }], 1), { active: 'a', view: 'code' }) // one Code per project
+    expect(r.sides).toMatchObject([{ pid: 'a', view: 'sessions' }, { pid: 'a', view: 'code' }])
+    r = reconcile(st([{ pid: 'a', view: 'code' }, { pid: 'b', view: 'sessions' }], 1), { view: 'code' }) // two projects' Code
+    expect(r.sides).toMatchObject([{ view: 'code' }, { view: 'code' }])
+    r = reconcile(st([{ pid: 'a', view: 'sessions' }, { pid: 'a', view: 'code' }], 1), { view: 'sessions' }) // one project's sessions on both
     expect(r.sides).toHaveLength(2)
+  })
+
+  it('two sides on one project: each its own session, the focused one is the project’s current', () => {
+    const prev = st([{ pid: 'a', view: 'sessions', sid: 's1' }, { pid: 'a', view: 'sessions', sid: 's2' }], 0, { a: wsOf('s1', 's1', 's2') })
+    const r = reconcile(prev, { focus: 1 })
+    expect(r.ws!.a.cur).toBe('s2')
+    expect(r.sides!.map((s) => s.sid)).toEqual(['s1', 's2'])
+    const next = { ...prev, ...r } as AppState
+    expect([sideSid(next, 0), sideSid(next, 1)]).toEqual(['s1', 's2'])
+    // switching sessions on the focused side moves only its own
+    const r2 = reconcile(next, { ws: { a: { ...next.ws.a, cur: 's3', sessions: [...next.ws.a.sessions, sess('s3')] } } })
+    expect(r2.sides!.map((s) => s.sid)).toEqual(['s1', 's3'])
   })
 
   it('a full-state update writes its view, not the sides it copied', () => {
@@ -40,5 +57,12 @@ describe('split sides', () => {
     expect(r).toMatchObject({ active: 'b', view: 'code', toast: 'x', focus: 0, sides: [{ pid: 'b', view: 'code' }] })
     const p = { toast: 'y' }
     expect(reconcile(st([{ pid: 'a', view: 'sessions' }]), p)).toBe(p)
+  })
+
+  it('strips: all projects with one side; split, each its own and the first side the rest', () => {
+    const projects = ['a', 'b', 'c'].map((id) => ({ id })) as AppState['projects']
+    expect(tabsOf({ projects, sides: [{ id: 0, pid: 'a', view: 'sessions', tabs: ['a'] }] }, 0)).toEqual(['a', 'b', 'c'])
+    const sides: Side[] = [{ id: 0, pid: 'a', view: 'sessions', tabs: ['a'] }, { id: 1, pid: 'b', view: 'sessions', tabs: ['b', 'gone'] }]
+    expect([tabsOf({ projects, sides }, 0), tabsOf({ projects, sides }, 1)]).toEqual([['a', 'c'], ['b']])
   })
 })

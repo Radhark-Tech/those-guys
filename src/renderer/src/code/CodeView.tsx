@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { useApp, toast } from '../state/store'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { useApp, toast, SideCtx } from '../state/store'
 import { call, mod, kbd, OS } from '../api'
 import { openMenu } from '../ui'
 import { EditorHost } from './EditorHost'
@@ -108,7 +108,9 @@ function Tabs({ pid }: { pid: string }) {
 
 export function CodeView({ pid }: { pid: string }) {
   const c = useCode((s) => s.byProject[pid])
-  const quick = useCode((s) => s.quickOpen)
+  const side = useContext(SideCtx)
+  const focused = useApp((s) => s.focus === side)
+  const quick = useCode((s) => s.quickOpen) && focused // ⌘P in the focused side's Code
   useEffect(() => {
     pc(pid) // load this project's saved tabs and layout
     if (pid !== FILES) call('fs:watch', pid)
@@ -131,11 +133,12 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
   const tab = c.tabs.find((t) => t.key === c.active) ?? null
   const [status, setStatus] = useState({ line: 1, col: 1, sel: 0, lang: '' })
   const start = useRef({ sideW: c.sideW, termH: c.termH })
+  const side = useContext(SideCtx)
 
   // shortcuts (capture, so the editor doesn't swallow them first)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!mod(e) || useApp.getState().view !== (loose ? 'files' : 'code')) return
+      if (!mod(e) || useApp.getState().view !== (loose ? 'files' : 'code') || useApp.getState().focus !== side) return // the focused side's Code only
       const k = e.key.toLowerCase()
       const cur = pc(pid)
       const act = cur.tabs.find((t) => t.key === cur.active)
@@ -161,7 +164,7 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
     }
     addEventListener('keydown', key, true)
     return () => removeEventListener('keydown', key, true)
-  }, [pid, loose])
+  }, [pid, loose, side])
 
   const gitCount = useApp((s) => s.git[pid]?.files.length ?? 0)
   const crumbs = tab ? rel(pid, tab.path).split('/') : []

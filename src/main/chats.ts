@@ -7,7 +7,7 @@ import { log } from './log'
 import { getAccount, listAccounts } from './accounts'
 import { buildPack, toTurns } from './agents/handoff'
 import { claudeMcp, claudeOnce, claudeUsage, runClaude, type Live, type RunOptions } from './agents/claude'
-import { codexUsage, runCodex } from './agents/codex'
+import { codexUsage, expandCodexSkill, runCodex } from './agents/codex'
 import { codexHome } from './agents/models'
 import { outdated, outdatedNow } from './agents/versions'
 import { homedir } from 'node:os'
@@ -220,7 +220,7 @@ export const update = (id: string, patch: Partial<ChatMeta>) => {
   send('chat:meta', all()[id])
 }
 
-export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId' | 'team' | 'lead' | 'pr' | 'ask' | 'dirs'> = { title: 'New chat' }): ChatMeta {
+export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId' | 'team' | 'lead' | 'pr' | 'ask' | 'dirs' | 'meetingsAsk'> = { title: 'New chat' }): ChatMeta {
   const meta: ChatMeta = { id: randomUUID(), projectId, model, mode, ctx: 0, sessions: {}, ...extra }
   all()[meta.id] = meta
   persist()
@@ -509,10 +509,10 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     return send('chat:error', { chatId: id, text: err?.message ?? String(err) })
   }
 
-  // Slash commands: /compact is the app's; Claude runs its own; Codex exec has none, so its custom prompts are expanded here.
+  // The app owns its commands; Claude runs its own; Codex prompts and skills are expanded here.
   const slash = !opts.raw && text.trimStart().startsWith('/')
-  if (slash && /^\/compact\b/.test(text.trim())) return compact(id)
-  if (slash && /^\/plan\b/.test(text.trim())) {
+  if (slash && /^\/compact(?:\s|$)/.test(text.trim())) return compact(id)
+  if (slash && /^\/plan(?:\s|$)/.test(text.trim())) {
     setMode(id, meta.mode === 'plan' ? meta.work ?? 'auto' : 'plan')
     return append(id, { t: 'notice', text: meta.mode === 'plan' ? t('Left plan mode.') : t('Plan mode: the agent plans and makes no edits. /plan again to leave.'), ts: Date.now() })
   }
@@ -520,11 +520,14 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const [, cmd, arg = ''] = text.trim().match(/^\/(help|memory|export|add-dir)(?:\s+([\s\S]*))?$/) ?? []
   if (slash && cmd) return appCommand(id, meta, account, cwd, cmd, arg.trim())
   let body = text
-  if (slash && account.provider === 'codex' && /^\/status\b/.test(text.trim())) return codexStatus(id, account)
+  let skill: RunOptions['skill']
+  if (slash && account.provider === 'codex' && /^\/status(?:\s|$)/.test(text.trim())) return codexStatus(id, account)
   if (slash && account.provider === 'codex') {
     const x = expandCodexPrompt(account, text)
-    if (x == null) return send('chat:error', { chatId: id, text: t('Codex has no {cmd} here. /status shows your usage. Custom prompts run as /prompts:<name>.', { cmd: text.trim().split(/\s/)[0] }) })
-    body = x
+    const s = x == null ? await expandCodexSkill(account, cwd, text) : null
+    if (x == null && !s) return send('chat:error', { chatId: id, text: t('Codex has no {cmd} here. /help lists commands and skills. Custom prompts run as /prompts:<name>.', { cmd: text.trim().split(/\s/)[0] }) })
+    body = x ?? s!.text
+    skill = s?.skill
   }
   // The CLI only parses a command at the very start of the prompt, so nothing may be packed in front of it.
   const direct = slash && account.provider === 'claude'
@@ -540,7 +543,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const sess = meta.sessions[account.id]
   // Resume the account's own session and tell it only what it missed; else seed a new session.
   const pack = opts.raw || direct ? '' : buildPack(before, sess ? sess.seenUpTo : 0)
-  const asked = meta.mode === 'review' && !direct && !meta.ask ? `${REVIEW}\n\n${body}` : body // a question about a PR is answered, not reviewed
+  const asked = meta.mode === 'review' && !direct && !meta.ask && !meta.meetingsAsk ? `${REVIEW}\n\n${body}` : body // a question about a PR or meetings is answered, not reviewed
   const prompt = pack ? `${pack}\n\n---\n\n${asked}` : asked
 
   const ctrl = new AbortController()
@@ -585,6 +588,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     mode: meta.mode,
     cwd,
     prompt,
+    skill,
     instructions: [
       // a chat outside any project (global workflow runs, meeting chats) has no Artifacts folder
       meta.projectId && meta.projectId !== QUICK ? `Save files you download or produce for the user (images, docs, exports) in ${pathFor(cwd, outDir(meta.projectId))} — they show in the app's Artifacts view. When you hand the user such files, tell them they're in Artifacts.` : '',
@@ -596,6 +600,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       meta.lead ? workerNote(meta) : '',
       meta.pr ? `This chat tests GitHub PR #${meta.pr.number} of ${meta.pr.repo}, checked out in ${pathFor(cwd, cwd)}. Build, run and use it from there to check the PR does what it says, then report what passed, what failed with steps to reproduce, and what you couldn't check. Don't change the PR's code, commit or push; scratch files go in the Artifacts folder.` : '',
       meta.ask ? askNote(meta, cwd) : '',
+      meta.meetingsAsk ? meetingsNote(meta.meetingsAsk) : '',
       meta.pastTeam ? `Earlier in this chat you led the team "${meta.pastTeam.name}"; that is over. You now work alone: make the changes yourself.` : '',
     ].filter(Boolean).join('\n'),
     // an orchestrator gets its team's tools and never edits; a worker can't ask the user anything
@@ -762,6 +767,14 @@ function askNote(m: ChatMeta, cwd: string) {
     (resolve(cwd) === resolve(dir) ? "There's no checkout of it here: answer from the diff. " : `You're in its checkout (${pathFor(cwd, cwd)}): read the code around the change here. `) +
     'A question is about the whole PR unless the user quotes lines. Read what you need first, then answer briefly, citing code as path:line from the repo root.' +
     (m.mode === 'review' ? " Don't change any files, commit or push." : '')
+}
+
+function meetingsNote({ ids }: NonNullable<ChatMeta['meetingsAsk']>) {
+  return "This chat answers the user's questions across their recorded meetings, from the folders in this one: " +
+    (ids.length ? `only these meetings: ${ids.join(', ')}. ` : 'all of them. ') +
+    'Read summary.md first (meeting.json has the name, label, start time and guests), and transcript.md where you need what was said; its lines are "**Me** [hh:mm:ss]: …" (Me is the user). ' +
+    'Answer briefly. After each point, cite where it was said as a markdown link, [Meeting name · 7 Oct · 31:12](meeting:<folder name>#00:31:12), with the time of the transcript line (leave out the # part when it is only in the summary). ' +
+    "Don't change any files."
 }
 
 let projectPathOf: (projectId: string) => string = () => process.cwd()

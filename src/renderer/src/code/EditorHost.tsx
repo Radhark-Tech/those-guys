@@ -1,16 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { call, slash, kbd } from '../api'
 import { initVscode, monaco, setOpenEditor } from './vscode'
 import { Loader } from '../panes/AgentMark'
 import { useCode, refs, adoptRef, openFile, clearReveal, type Tab } from './codeStore'
 import { ImageView, MdView } from './Viewers'
-import { get as appGet } from '../state/store'
+import { get as appGet, SideCtx } from '../state/store'
 import { t } from '../../../shared/i18n'
 
 type Status = { line: number; col: number; sel: number; lang: string }
 
 /** Code is the focused side: moved from another one (Review's Code beside), it leaves the keyboard there. */
-const focused = () => appGet().view === 'code' || appGet().view === 'files'
+const focused = (side: number) => appGet().focus === side && (appGet().view === 'code' || appGet().view === 'files')
 
 // Each file's scroll and cursor, kept here so they outlive the Code view while you're in a session.
 const views = new Map<string, monaco.editor.ICodeEditorViewState | null>()
@@ -29,6 +29,7 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
   const [ready, setReady] = useState(false)
   const models = useCode((s) => s.modelsRev) // re-run when a file's model finishes loading
   const reveal = useCode((s) => s.reveal)
+  const side = useContext(SideCtx)
 
   useEffect(() => {
     let disposed = false
@@ -43,8 +44,8 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
       }
       e.onDidChangeCursorSelection(report)
       e.onDidChangeModel(report)
-      // Go to definition, references and links into other files land in our tabs.
-      setOpenEditor(async (modelRef, options) => {
+      // Go to definition, references and links into other files land in our tabs (the last focused editor's, with Code on both sides).
+      const open: Parameters<typeof setOpenEditor>[0] = async (modelRef, options) => {
         const path = slash(modelRef.object.textEditorModel.uri.fsPath)
         const ref = adoptRef(pid, path, modelRef as any)
         if (shown.current) views.set(shown.current, e.saveViewState())
@@ -53,7 +54,9 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
         const sel = (options as any)?.selection
         await openFile(pid, path, { preview: true, line: sel?.startLineNumber, col: sel?.startColumn })
         return e
-      })
+      }
+      setOpenEditor(open)
+      e.onDidFocusEditorWidget(() => setOpenEditor(open))
       setReady(true)
     })
     return () => {
@@ -85,7 +88,7 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
         if (v) e.restoreViewState(v)
       }
       shown.current = tab.path
-      if (focused()) e.focus()
+      if (focused(side)) e.focus()
     } else {
       let cancelled = false
       // working copy: HEAD against your file · commit: its parent against it, both read-only
@@ -116,7 +119,7 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
     if (e.getModel() !== refs.get(tab.path)?.object.textEditorModel) return
     e.setPosition({ lineNumber: reveal.line, column: reveal.col })
     e.revealLineInCenterIfOutsideViewport(reveal.line)
-    if (focused()) e.focus()
+    if (focused(side)) e.focus()
     clearReveal()
   }, [ready, reveal, tab?.key, models])
 

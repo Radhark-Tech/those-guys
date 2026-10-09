@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, ClipboardItem, nativeImage, Notification, powerSaveBlocker, nativeTheme, systemPreferences, desktopCapturer, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, ClipboardItem, nativeImage, Notification, powerSaveBlocker, nativeTheme, systemPreferences, Tray, desktopCapturer, type MenuItemConstructorOptions } from 'electron'
 import { pathToFileURL } from 'node:url'
 import { join, basename, dirname, normalize, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -135,11 +135,17 @@ function createWindow() {
   })
   win.webContents.on('render-process-gone', (_e, d) => log('crash', `renderer gone: ${d.reason} (exit ${d.exitCode})`))
   win.webContents.on('unresponsive', () => log('crash', 'renderer unresponsive'))
-  // The red close button quits too; ask first, like ⌘Q.
+  // The red close button hides the window: the app keeps running (quick bar, calendar, schedules), back from the Dock or
+  // the menu bar icon; ⌘Q quits. Windows quits, asking first like ⌘Q.
   win.on('close', (e) => {
     if (quitting) return
     e.preventDefault()
-    app.quit()
+    if (isWin) return app.quit()
+    // hidden while full screen, its Space would stay behind, black
+    if (win.isFullScreen()) {
+      win.once('leave-full-screen', () => win.hide())
+      win.setFullScreen(false)
+    } else win.hide()
   })
   // Links the agents print open in the real browser, never inside the app window.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -530,6 +536,13 @@ function registerIpc() {
   handle('meetings:summarize', (_e, id, model) => meetings.summarize(id, ModelChoiceSchema.parse(model)))
   handle('meetings:delete', (_e, id) => meetings.deleteMeeting(id))
   handle('meetings:reveal', (_e, id) => meetings.revealMeeting(id))
+  handle('meetings:search', (_e, q) => meetings.searchMeetings(q))
+  handle('meetings:ask', (_e, ids, scope, model) => meetings.askChat(ids, scope, ModelChoiceSchema.parse(model)))
+  handle('meetings:asks', () => meetings.asks())
+  handle('meetings:brief', (_e, key) => {
+    const ev = gcal.eventFor(key)
+    return ev ? meetings.brief(ev) : null
+  })
 
   // review: GitHub PRs asked of you, through gh (prs.ts); each read with an agent's guide and tested in its checkout
   handle('prs:list', (_e, scope, q) => prs.listPrs(scope, q))
@@ -597,8 +610,15 @@ if (process.env.TG_USER_DATA) app.setPath('userData', process.env.TG_USER_DATA)
 /**
  * Our own menu: the default one binds ⌘W to close the window, which the app uses for tabs and panes.
  * No undo/redo items either, so ⌘Z reaches the editor and inputs instead of the native menu.
+ * On macOS, the menu bar icon too: the way back to a closed window.
  */
+let tray: Tray | null = null
 function setMenu() {
+  if (!isWin) {
+    tray ??= new Tray(app.isPackaged ? join(process.resourcesPath, 'tray/trayTemplate.png') : join(import.meta.dirname, '../../resources/tray/trayTemplate.png'))
+    tray.setToolTip('Those guys')
+    tray.setContextMenu(Menu.buildFromTemplate([{ label: t('Open those guys'), click: showWindow }, { type: 'separator' }, { label: t('Quit those guys'), click: () => app.quit() }]))
+  }
   // Windows shows no menu bar (the top bar is the title bar), only its shortcuts work, and Ctrl+C/Ctrl+R there
   // belong to terminals and the composer: no Edit menu or reload; the Agents and Help items are in Profile too.
   const mac: MenuItemConstructorOptions[] = [{ role: 'appMenu' }, { label: t('Edit'), submenu: [{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }]
@@ -708,11 +728,13 @@ app.whenReady().then(() => {
     void models()
     void pushOutdated()
   }, 24 * 3600_000).unref()
-  app.on('activate', () => !chats.appWindow() && createWindow())
+  app.on('activate', showWindow)
   nativeTheme.on('updated', tintOverlay)
 })
 
-// One window: closing it quits, so no dev server keeps running behind a closed window.
+const showWindow = () => void (chats.showApp() || createWindow())
+
+// The window only goes away while quitting (closing it hides it, or quits on Windows).
 app.on('window-all-closed', () => app.quit())
 
 let dirtyPaths: string[] = [] // editor files with unsaved edits, kept current by the renderer
@@ -736,7 +758,7 @@ function askToQuit(): 'quit' | 'save' | 'cancel' {
   const buttons = unsaved ? [t('Save and quit'), t('Discard and quit'), t('Cancel')] : [t('Stop everything and quit'), t('Cancel')]
   const win = chats.appWindow()
   const o = { type: 'warning' as const, buttons, defaultId: 0, cancelId: buttons.length - 1, message: t('Quit those guys?'), detail }
-  const i = win ? dialog.showMessageBoxSync(win, o) : dialog.showMessageBoxSync(o)
+  const i = win?.isVisible() ? dialog.showMessageBoxSync(win, o) : dialog.showMessageBoxSync(o)
   return i === buttons.length - 1 ? 'cancel' : unsaved && i === 0 ? 'save' : 'quit'
 }
 

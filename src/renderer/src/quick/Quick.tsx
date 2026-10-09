@@ -4,8 +4,8 @@ import { onEvent, loadChat, send, steer, startMeeting, recordEvent, applyTheme, 
 import { CAL, VIDEO, hm, who } from '../meetings/Calendar'
 import { Transcript, stitch } from '../panes/ChatPane'
 import { call, errText, slash } from '../api'
-import { QUICK, MEETING_LANGS, type CalEvent, type Meeting, type MeetingLang, type ModelChoice } from '../../../shared/types'
-import { getLang, t } from '../../../shared/i18n'
+import { QUICK, MEETING_LANGS, type CalEvent, type Meeting, type MeetingBrief, type MeetingLang, type ModelChoice } from '../../../shared/types'
+import { dateLocale, getLang, t } from '../../../shared/i18n'
 import '../styles/quick.css'
 
 /**
@@ -515,7 +515,7 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
 
 /* ---------- a calendar meeting starting: record it? ---------- */
 
-/** Main shows the bar in the screen's corner a minute before a meeting with a call link; nothing records without a click. */
+/** Main shows the bar in the screen's corner 5 minutes before a meeting with a call link, with what was left open last time; nothing records without a click. */
 function Nudge({ ev }: { ev: CalEvent }) {
   const ref = useRef<HTMLDivElement>(null)
   useFit(ref)
@@ -526,12 +526,29 @@ function Nudge({ ev }: { ev: CalEvent }) {
   }, [])
   const left = ev.start - now
   const no = () => void call('cal:dismiss')
+  // what was still open after the last meeting with these people (or this label, or this same recurring one)
+  const [brief, setBrief] = useState<MeetingBrief | null>(null)
+  useEffect(() => void call('meetings:brief', ev.key).then(setBrief).catch(() => {}), [ev.key])
   return (
     <div className="qb" ref={ref}>
       <div className="qnudge">
         <div className="qnh grip">{CAL}<span>{left > 0 ? t('Starts in {time}', { time: clock(left) }) : t('Started {time} ago', { time: clock(-left) })} · {hm(ev.start)} – {hm(ev.end)}</span></div>
         <div className="qnt"><b>{ev.title}</b>{ev.label && <span className="qlabel">{shown(ev.label)}</span>}</div>
         {!!ev.attendees.length && <p className="qnp">{who(ev)}</p>}
+        {brief && (
+          <div className="qbrief">
+            <div className="qbh">
+              <b>{brief.known ? t('Still open · {n}', { n: brief.items.length }) : t('From last time · {n}', { n: brief.items.length })}</b>
+              <button title={t('Open the meeting in the app')} onClick={() => call('quick:app', 'meeting', brief.id)}>
+                {brief.title}, {new Date(brief.startedAt).toLocaleDateString(dateLocale(), { weekday: 'short', day: 'numeric', month: 'short' })}
+              </button>
+            </div>
+            {brief.items.slice(0, 3).map((i, n) => (
+              <div key={n} className="qoi"><i /><span>{i.text}{(i.owner || i.due) && <small> · {[i.owner, i.due].filter(Boolean).join(', ')}</small>}</span></div>
+            ))}
+            {brief.items.length > 3 && <small className="qbmore">{t('{n} more', { n: brief.items.length - 3 })}</small>}
+          </div>
+        )}
         <div className="qna">
           {ev.meetUrl && <button className="qjoin" onClick={() => void recordEvent(ev, true)}>{VIDEO}{t('Join & record')}</button>}
           <button className="qchip on" onClick={() => void recordEvent(ev)}><span className="recdot" />{t('Record')}</button>
