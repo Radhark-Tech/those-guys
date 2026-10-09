@@ -115,7 +115,10 @@ where
     // tokio's process spawning needs the runtime, which setup (the main thread) is not in
     tauri::async_runtime::spawn(async move {
         let mut child = match command.spawn() {
-            Ok(child) => child,
+            Ok(child) => {
+                crate::trace("sidecar process started");
+                child
+            }
             Err(error) => return eprintln!("those-guys: não foi possível iniciar o sidecar: {error}"),
         };
         let started = std::time::Instant::now();
@@ -126,6 +129,9 @@ where
         while let Ok(Some(line)) = lines.next_line().await {
             let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
             let id = message.get("id").and_then(Value::as_u64);
+            if let Some(method) = message.get("method").and_then(Value::as_str) {
+                crate::trace(&format!("sidecar says {method}"));
+            }
             let method = message.get("method").and_then(Value::as_str).map(str::to_string);
             let params = message.get("params").cloned().unwrap_or(Value::Null);
             match (id, method) {

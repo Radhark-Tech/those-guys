@@ -13,6 +13,13 @@ fn list<'a>(params: &'a Value, key: &str) -> &'a [Value] {
     params.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
 }
 
+/// Runs `work` off the async runtime's threads: the keychain, the clipboard, the file manager and the system's permission
+/// checks can wait on the OS (a keychain prompt waits on the person), and a thread that waits is a thread that does not
+/// read the sidecar, which would hold the whole app up with it.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())
+}
+
 pub async fn handle(app: AppHandle, method: String, params: Value) -> Result<Value, String> {
     let state = app.state::<crate::Shared>();
     let ok = |()| Value::Null;
@@ -60,15 +67,31 @@ pub async fn handle(app: AppHandle, method: String, params: Value) -> Result<Val
             if !(url.starts_with("http:") || url.starts_with("https:") || url.starts_with("mailto:") || url.starts_with("x-apple.systempreferences:") || url.starts_with("ms-settings:")) {
                 return Err(format!("{url}: só links web e das configurações do sistema"));
             }
-            crate::native::open_external(url).map(ok)
+            let url = url.to_string();
+            blocking(move || crate::native::open_external(&url)).await?.map(ok)
         }
-        "shell.openPath" => crate::native::open_path(text(&params, "path")?).map(|_| json!("")),
-        "shell.showItemInFolder" => crate::native::reveal(text(&params, "path")?).map(ok),
-        "shell.trashItem" => crate::native::trash_item(text(&params, "path")?).map(ok),
+        "shell.openPath" => {
+            let path = text(&params, "path")?.to_string();
+            blocking(move || crate::native::open_path(&path)).await?.map(|_| json!(""))
+        }
+        "shell.showItemInFolder" => {
+            let path = text(&params, "path")?.to_string();
+            blocking(move || crate::native::reveal(&path)).await?.map(ok)
+        }
+        "shell.trashItem" => {
+            let path = text(&params, "path")?.to_string();
+            blocking(move || crate::native::trash_item(&path)).await?.map(ok)
+        }
         // clipboard, pictures, notifications
-        "clipboard.writeText" => crate::native::clipboard_text(text(&params, "text")?).map(ok),
-        "clipboard.writeImage" => crate::native::clipboard_image(text(&params, "png")?).map(ok),
-        "image.convert" => crate::native::convert_image(&params),
+        "clipboard.writeText" => {
+            let value = text(&params, "text")?.to_string();
+            blocking(move || crate::native::clipboard_text(&value)).await?.map(ok)
+        }
+        "clipboard.writeImage" => {
+            let png = text(&params, "png")?.to_string();
+            blocking(move || crate::native::clipboard_image(&png)).await?.map(ok)
+        }
+        "image.convert" => blocking(move || crate::native::convert_image(&params)).await?,
         "notify.show" => crate::native::notify(&app, &params).map(ok),
         "notify.close" => Ok(Value::Null),
         // the machine
@@ -80,10 +103,10 @@ pub async fn handle(app: AppHandle, method: String, params: Value) -> Result<Val
             state.awake.unblock(number(&params, "id")?);
             Ok(Value::Null)
         }
-        "perm.get" => Ok(crate::native::permissions()),
+        "perm.get" => blocking(crate::native::permissions).await,
         "perm.ask" => Ok(json!(crate::native::ask_permission(text(&params, "kind")?).await)),
         "screen.cursor" => Ok(crate::native::cursor(&app)),
-        "secret.key" => crate::native::secret_key(),
+        "secret.key" => blocking(crate::native::secret_key).await?,
         // shells
         "pty.create" => state.ptys.create(&app, &params).map(Value::String),
         "pty.write" => {

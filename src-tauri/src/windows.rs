@@ -96,7 +96,9 @@ pub fn create(app: &AppHandle, id: u64, options: &Value, hash: &str) -> Result<(
         }
     }
     let _ = quick;
+    crate::trace("window: building");
     let window = builder.build().map_err(|error| error.to_string())?;
+    crate::trace("window: built");
     let handle = app.clone();
     let was_full = std::sync::atomic::AtomicBool::new(false);
     window.on_window_event(move |event| match event {

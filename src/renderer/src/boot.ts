@@ -8,8 +8,12 @@ if (!('requestIdleCallback' in window)) {
   idle.cancelIdleCallback = (id) => window.clearTimeout(id)
 }
 
+const bench = !!(window as unknown as { __TG_BENCH__?: boolean }).__TG_BENCH__
+const mark = (what: string) => bench && window.tg?.call('log:renderer', 'bench', `${what} ${Math.round(performance.now())}ms`)
 await installBridge()
+mark('bridge')
 await import('./main')
+mark('app loaded')
 
 // Benchmarks (TG_BENCH=1 in the shell): say when the first screen of the app is drawn, the rail.
 if ((window as unknown as { __TG_BENCH__?: boolean }).__TG_BENCH__) {
@@ -17,6 +21,7 @@ if ((window as unknown as { __TG_BENCH__?: boolean }).__TG_BENCH__) {
   const poll = window.setInterval(() => {
     if (!document.querySelector('.rail .nv')) return
     window.clearInterval(poll)
+    mark('rail drawn')
     void invoke('bench_ready')
   }, 20)
 }

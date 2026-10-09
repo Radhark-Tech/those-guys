@@ -26,6 +26,16 @@ use std::{
 };
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindow};
 
+/// Where the start spends its time, on stderr (`TG_BENCH=1`): milliseconds since the process began.
+pub fn trace(what: &str) {
+    use std::sync::OnceLock;
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    let start = START.get_or_init(std::time::Instant::now);
+    if std::env::var_os("TG_BENCH").is_some() {
+        eprintln!("[tg-trace] {:>6} ms  {what}", start.elapsed().as_millis());
+    }
+}
+
 /// Everything the shell shares between its tasks and the commands the page calls.
 pub struct Shared {
     pub sidecar: Arc<rpc::Sidecar>,
@@ -108,6 +118,7 @@ fn open_external(url: String) -> Result<(), String> {
 }
 
 fn main() {
+    trace("main");
     let sidecar = rpc::Sidecar::new();
     let shared = Shared { sidecar: Arc::clone(&sidecar), ptys: pty::Ptys::default(), awake: native::Awake::default(), quitting: AtomicBool::new(false) };
 
@@ -128,6 +139,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![tg_boot, tg_call, open_external, bench_ready, dev::dev_result])
         .on_menu_event(|app, event| menus::click(app, &event))
         .setup(|app| {
+            trace("setup");
             let handle = app.handle().clone();
             let state = app.state::<Shared>();
             let resources = app.path().resource_dir().map(|d| d.display().to_string()).unwrap_or_default();
@@ -146,11 +158,14 @@ fn main() {
             #[cfg(debug_assertions)]
             dev::serve(handle.clone());
             rpc::spawn(&handle, &state.sidecar, env, host::handle)?;
+            trace("sidecar spawn requested");
             // the sidecar loads, then is told the app is up (it creates the window, the menu and the tray from there)
             let sidecar = Arc::clone(&state.sidecar);
             tauri::async_runtime::spawn(async move {
                 sidecar.when_up().await;
+                trace("sidecar is up: telling it the app is ready");
                 let _ = sidecar.request("app.ready", Value::Null).await;
+                trace("app.ready answered");
             });
             Ok(())
         })
