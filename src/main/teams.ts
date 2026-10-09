@@ -1,6 +1,6 @@
 // Teams: ~/those-guys/teams/<id>.md, an orchestrator and the workers it hands work to. Global (any project
 // orchestrates with them) and kept apart from workflows: same file format, its own folder, list and builder.
-import { shell } from 'electron'
+import { desktop } from '../sidecar/host'
 import { existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import type { ChatMeta, ModelChoice, Team, TeamDraft, Worker } from '../shared/types'
@@ -103,7 +103,7 @@ export function saveTeam(input: Team): Team {
 
 export async function deleteTeam(id: string) {
   // the id comes from the renderer and becomes a path: only one that's listed
-  if (listTeams().some((x) => x.id === id)) await shell.trashItem(teamFile(id))
+  if (listTeams().some((x) => x.id === id)) await desktop.trash(teamFile(id))
   changed()
 }
 

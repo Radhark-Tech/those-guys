@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, gitWebUrl, gitStatus } from './git'
 import { headText } from './files'
 
-vi.mock('electron', () => ({ shell: {} }))
+vi.mock('../sidecar/host', () => ({ desktop: {} }))
 
 const git = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } })
 

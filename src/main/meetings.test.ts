@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const fake = vi.hoisted(() => ({ home: '', procs: [] as any[], sent: [] as [string, any][], fired: [] as [string, string][], created: [] as any[], messages: [] as string[], titles: [] as [string, string][], firedAs: [] as string[], onSend: null as null | (() => void), screen: 'denied' }))
-vi.mock('electron', () => ({
-  app: { isPackaged: false }, shell: { trashItem: vi.fn() }, Notification: { isSupported: () => false }, BrowserWindow: { getAllWindows: () => [] },
-  systemPreferences: { getMediaAccessStatus: () => fake.screen }, // Screen Recording: not allowed unless a test says so
-  nativeImage: { createFromBuffer: (b: Buffer) => ({ toJPEG: () => Buffer.concat([Buffer.from('jpg:'), b]) }) },
+vi.mock('../sidecar/host', () => ({
+  app: { packaged: false, resources: '' }, desktop: { trash: vi.fn() }, notify: () => {}, Window: { all: () => [] },
+  permissions: { status: () => fake.screen }, // Screen Recording: not allowed unless a test says so
+  image: { jpeg: async (b: Buffer) => Buffer.concat([Buffer.from('jpg:'), b]) },
 }))
 vi.mock('node:fs', async (orig) => {
   const fs = await orig<typeof import('node:fs')>()

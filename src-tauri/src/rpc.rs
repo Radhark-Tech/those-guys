@@ -12,7 +12,7 @@ use std::{
         Arc, Mutex,
     },
 };
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, Command},
@@ -118,6 +118,7 @@ where
             Ok(child) => child,
             Err(error) => return eprintln!("those-guys: não foi possível iniciar o sidecar: {error}"),
         };
+        let started = std::time::Instant::now();
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else { return };
         *sidecar.child.lock().unwrap() = Some(child);
         *sidecar.stdin.lock().await = Some(stdin);
@@ -165,6 +166,21 @@ where
             let _ = tx.send(Err("o sidecar encerrou".into()));
         }
         eprintln!("those-guys: o sidecar encerrou");
+        if app.try_state::<crate::Shared>().is_some_and(|state| state.quitting.load(Ordering::SeqCst)) {
+            return;
+        }
+        // It went without being asked. After a good run the app starts over (the chats are on disk; what was running is lost
+        // either way); one that dies as it starts would only loop.
+        if started.elapsed() > std::time::Duration::from_secs(10) {
+            app.restart();
+        }
+        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+        let handle = app.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            handle.dialog().message("O componente interno do Those guys não conseguiu iniciar. Reinstale o app ou veja o log em ~/Library/Logs/Those guys.").title("Those guys").kind(MessageDialogKind::Error).blocking_show();
+        })
+        .await;
+        app.exit(1);
     });
     Ok(())
 }

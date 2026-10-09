@@ -4,7 +4,7 @@
 import { homedir } from 'node:os'
 import { host, onNotice } from '../sidecar/rpc'
 import { isWin, which, wslOf } from './platform'
-import type { WebContents } from 'electron'
+import type { Page } from '../sidecar/host'
 
 const live = new Map<string, string>() // shell id → the project it runs for; closing the project kills it
 /** PowerShell 7 when installed, else the one Windows ships. */
@@ -13,7 +13,7 @@ const winShell = () => (pwsh ??= which('pwsh.exe') ? 'pwsh.exe' : 'powershell.ex
 
 onNotice('pty.exit', ({ id }: { id: string }) => void live.delete(id))
 
-export async function createShell(wc: WebContents, owner: string, cwd: string, cmd?: string): Promise<string> {
+export async function createShell(wc: Page, owner: string, cwd: string, cmd?: string): Promise<string> {
   const w = wslOf(cwd)
   const shell = w ? 'wsl.exe' : isWin ? winShell() : process.env.SHELL || '/bin/zsh'
   // A command pane runs the command inside a login shell, and stays a shell after it exits.

@@ -10,3 +10,13 @@ if (!('requestIdleCallback' in window)) {
 
 await installBridge()
 await import('./main')
+
+// Benchmarks (TG_BENCH=1 in the shell): say when the first screen of the app is drawn, the rail.
+if ((window as unknown as { __TG_BENCH__?: boolean }).__TG_BENCH__) {
+  const { invoke } = await import('@tauri-apps/api/core')
+  const poll = window.setInterval(() => {
+    if (!document.querySelector('.rail .nv')) return
+    window.clearInterval(poll)
+    void invoke('bench_ready')
+  }, 20)
+}

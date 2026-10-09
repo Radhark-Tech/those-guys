@@ -1,9 +1,10 @@
 //! Those guys, as a Tauri app. This shell owns the windows, the menu and the tray, the PTYs and what only the OS can do;
-//! the rest of the app (what Electron's main process was) runs as a sidecar on bun and talks to it over `rpc`.
+//! the rest of the app (chats, agents, git, files, MCP, sync…) runs as a sidecar on bun and talks to it over `rpc`.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assets;
+mod card;
 mod dev;
 mod dialogs;
 mod host;
@@ -33,6 +34,18 @@ pub struct Shared {
     pub quitting: AtomicBool,
 }
 
+/// Someone asked to quit (⌘Q, the menu, the tray, an update): the app decides, and may ask the person first.
+pub fn request_quit(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let sidecar = Arc::clone(&app.state::<Shared>().sidecar);
+        match sidecar.request("app.quit", Value::Null).await {
+            Ok(answer) if answer.get("cancel").and_then(Value::as_bool).unwrap_or(false) => {}
+            _ => quit(&app, 0),
+        }
+    });
+}
+
 /// Exits for real: the sidecar is stopped, the shells hung up, and the app goes.
 pub fn quit(app: &AppHandle, code: i32) {
     if let Some(state) = app.try_state::<Shared>() {
@@ -49,7 +62,7 @@ pub fn zoom(window: &WebviewWindow, change: impl Fn(f64) -> f64) {
     let _ = window.set_zoom(*current);
 }
 
-/// The app's data and log folders, where Electron kept them (so the chats and settings of the Electron app are still here).
+/// The app's data and log folders (`~/Library/Application Support/Those guys` on macOS).
 fn paths() -> Value {
     let name = "Those guys";
     let data = dirs::data_dir().map(|d| d.join(name)).unwrap_or_else(|| PathBuf::from(".those-guys"));
@@ -75,7 +88,13 @@ async fn tg_boot(state: tauri::State<'_, Shared>) -> Result<Value, String> {
 async fn tg_call(window: WebviewWindow, state: tauri::State<'_, Shared>, name: String, args: Vec<Value>) -> Result<Value, String> {
     let id = windows::id_of(window.label())?;
     state.sidecar.when_up().await;
-    state.sidecar.request("ipc", json!({ "window": id, "channel": format!("tg:{name}"), "args": args })).await
+    state.sidecar.request("ipc", json!({ "window": id, "name": name, "args": args })).await
+}
+
+/// Benchmarking (`TG_BENCH=1`, see scripts/bench): the page says when its first screen is drawn, and this says so on stdout.
+#[tauri::command]
+fn bench_ready() {
+    println!("TG_BENCH_READY");
 }
 
 /// Links the page opens (`window.open`) go to the real browser.
@@ -106,7 +125,7 @@ fn main() {
         .manage(shared)
         .manage(menus::Checks::default())
         .register_asynchronous_uri_scheme_protocol("tg-asset", assets::handle)
-        .invoke_handler(tauri::generate_handler![tg_boot, tg_call, open_external, dev::dev_result])
+        .invoke_handler(tauri::generate_handler![tg_boot, tg_call, open_external, bench_ready, dev::dev_result])
         .on_menu_event(|app, event| menus::click(app, &event))
         .setup(|app| {
             let handle = app.handle().clone();
@@ -144,16 +163,9 @@ fn main() {
             if quitting {
                 return;
             }
-            // someone asked to quit (⌘Q, the menu, the last window closing): the app decides, it may ask first
+            // someone asked to quit (⌘Q, the menu, the last window closing)
             api.prevent_exit();
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                let sidecar = Arc::clone(&app.state::<Shared>().sidecar);
-                match sidecar.request("app.quit", Value::Null).await {
-                    Ok(answer) if answer.get("prevented").and_then(Value::as_bool).unwrap_or(false) => {}
-                    _ => quit(&app, 0),
-                }
-            });
+            request_quit(app);
         }
         RunEvent::Exit => {
             let state = app.state::<Shared>();

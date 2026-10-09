@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-vi.mock('electron', () => ({ app: {} }))
+vi.mock('../sidecar/host', () => ({ app: {} }))
 import { brief } from './log'
 
 test('brief keeps ids and flags, hides long text and contents', () => {

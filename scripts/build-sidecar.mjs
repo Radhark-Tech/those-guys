@@ -1,4 +1,4 @@
-// Compiles the sidecar (src/sidecar/main.ts: the app's old main process on bun, `electron` served by the shim) into one
+// Compiles the sidecar (src/sidecar/main.ts: the app's logic from src/main, on bun) into one
 // executable named the way Tauri's `externalBin` wants it: binaries/those-guys-sidecar-<target triple>.
 // Usage: bun scripts/build-sidecar.mjs [--target aarch64-apple-darwin|x86_64-apple-darwin|x86_64-pc-windows-msvc|…]
 import { execFileSync } from 'node:child_process'
@@ -21,7 +21,7 @@ if (!bunTarget) throw new Error(`no bun target for ${target}`)
 const out = join(root, 'src-tauri/binaries', `those-guys-sidecar-${target}${target.includes('windows') ? '.exe' : ''}`)
 mkdirSync(join(root, 'src-tauri/binaries'), { recursive: true })
 
-// What electron-vite inlined into the main bundle (the Google sign-in's client id and secret, from .env) goes in here.
+// The Google sign-in's client id and secret (MAIN_VITE_* in .env) are compiled into the sidecar.
 const env = { ...process.env }
 try {
   for (const line of readFileSync(join(root, '.env'), 'utf8').split('\n')) {

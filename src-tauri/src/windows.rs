@@ -74,6 +74,9 @@ pub fn create(app: &AppHandle, id: u64, options: &Value, hash: &str) -> Result<(
     if flag(options, "fullscreenable") == Some(false) {
         builder = builder.fullscreen(false);
     }
+    if std::env::var_os("TG_BENCH").is_some() {
+        builder = builder.initialization_script("window.__TG_BENCH__ = true");
+    }
     // the page keeps painting while the window is behind others: shells and agents stream into it
     builder = builder.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
     #[cfg(target_os = "macos")]
@@ -163,9 +166,9 @@ pub fn call(app: &AppHandle, id: u64, method: &str, args: &[Value]) -> Result<()
     result.map_err(|error| error.to_string())
 }
 
-/// What the page hears: `webContents.send(channel, …args)`.
-pub fn send(app: &AppHandle, id: u64, channel: &str, args: Value) -> Result<(), String> {
-    app.emit_to(label(id), channel, args).map_err(|error| error.to_string())
+/// What the page hears: `window.tg.on` gets `(channel, payload)`.
+pub fn send(app: &AppHandle, id: u64, channel: &str, payload: Value) -> Result<(), String> {
+    app.emit_to(label(id), "tg:event", json!([channel, payload])).map_err(|error| error.to_string())
 }
 
 /// The edit commands of a page, for a window whose app is not the active one.

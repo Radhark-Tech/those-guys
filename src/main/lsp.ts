@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { app, type WebContents } from 'electron'
+import { app, type Page } from '../sidecar/host'
 import { StreamMessageReader, StreamMessageWriter, type Message } from 'vscode-jsonrpc/node'
 import { isWin, killTree, viaShell, which, wslOf } from './platform'
 
@@ -20,7 +20,7 @@ export interface ServerSpec {
 const TSC = isWin ? 'tsc.exe' : 'tsc'
 const tsExe = () => {
   // packaged, scripts/bundle-tsc.mjs put it (and the lib.*.d.ts it reads beside itself) in Resources/tsc
-  if (app.isPackaged) return join(process.resourcesPath, 'tsc', TSC)
+  if (app.packaged) return join(app.resources, 'tsc', TSC)
   try {
     // the native binary lives in a per-platform package that typescript depends on
     const fromTs = createRequire(createRequire(import.meta.url).resolve('typescript/package.json'))
@@ -51,7 +51,7 @@ export function serverFor(language: string) {
 }
 
 /** Start (or reuse) a server for a project. Returns false when it isn't installed. */
-export function startServer(wc: WebContents, projectId: string, root: string, serverId: string): boolean {
+export function startServer(wc: Page, projectId: string, root: string, serverId: string): boolean {
   const key = `${projectId}:${serverId}`
   // A client asking again means the renderer reloaded; its new client must initialize a fresh server.
   if (running.has(key)) stopServer(key)
@@ -67,7 +67,7 @@ export function startServer(wc: WebContents, projectId: string, root: string, se
   const reader = new StreamMessageReader(proc.stdout!)
   const writer = new StreamMessageWriter(proc.stdin!)
   reader.listen((msg: Message) => {
-    if (!wc.isDestroyed()) wc.send('tg:event', 'lsp:msg', { key, msg })
+    if (!wc.destroyed) wc.send('lsp:msg', { key, msg })
   })
   proc.stderr?.on('data', () => {}) // servers log a lot to stderr; drain it so they never block
   // A restarted server's old process exits late; it must not unregister its replacement.
@@ -75,13 +75,13 @@ export function startServer(wc: WebContents, projectId: string, root: string, se
   proc.on('exit', (code) => {
     if (!mine()) return
     running.delete(key)
-    if (!wc.isDestroyed()) wc.send('tg:event', 'lsp:exit', { key, code })
+    if (!wc.destroyed) wc.send('lsp:exit', { key, code })
   })
   // e.g. the binary can't be spawned: the client must stop waiting for it
   proc.on('error', (err) => {
     if (!mine()) return
     running.delete(key)
-    if (!wc.isDestroyed()) wc.send('tg:event', 'lsp:exit', { key, code: null, error: err.message })
+    if (!wc.destroyed) wc.send('lsp:exit', { key, code: null, error: err.message })
   })
   running.set(key, { proc, writer })
   return true

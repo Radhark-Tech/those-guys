@@ -10,6 +10,7 @@ import { CLAUDE, contextWindowOf } from './models'
 import { inHost, pathFor, wslEnv, wslOf } from '../platform'
 import { lookupMiss } from './shell'
 import { t } from '../../shared/i18n'
+import { app } from '../../sidecar/host'
 
 export interface RunOptions {
   account: Account
@@ -106,7 +107,7 @@ export function inbox() {
 // scripts/bundle-claude.mjs put it in the app's Resources/claude.
 export const claudeBin = (() => {
   const exe = process.platform === 'win32' ? 'claude.exe' : 'claude'
-  if (process.env.TG_PACKAGED === '1' && process.resourcesPath) return join(process.resourcesPath, 'claude', exe)
+  if (app.packaged) return join(app.resources, 'claude', exe)
   try { return createRequire(import.meta.url).resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/${exe}`) } catch { return undefined }
 })()
 

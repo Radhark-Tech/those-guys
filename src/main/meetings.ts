@@ -1,4 +1,4 @@
-import { app, nativeImage, Notification, shell, systemPreferences } from 'electron'
+import { app, desktop, image, notify as systemNotify, permissions } from '../sidecar/host'
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
@@ -19,7 +19,7 @@ import { PUBLIC } from '../shared/cal'
 export const meetingsDir = () => join(home(), 'meetings')
 const dirOf = (id: string) => join(meetingsDir(), id)
 /** The recorder: resources/meetingd/main.swift, built into out/meetingd (dev) or Contents/Resources (packaged). */
-export const helper = () => (app.isPackaged ? join(process.resourcesPath, 'meetingd') : join(import.meta.dirname, '../../out/meetingd/meetingd'))
+export const helper = () => (app.packaged ? join(app.resources, 'meetingd') : join(import.meta.dirname, '../../out/meetingd/meetingd'))
 
 const readMeta = (id: string): Meeting => JSON.parse(readFileSync(join(dirOf(id), 'meeting.json'), 'utf8'))
 function writeMeta(m: Meeting) {
@@ -206,7 +206,7 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
   return meta
 }
 
-const screenOk = () => systemPreferences.getMediaAccessStatus('screen') === 'granted'
+const screenOk = () => permissions.status('screen') === 'granted'
 
 /** meetingd's `screens`: a picture of each new screen someone else shares in the call, while it records. */
 function watchScreens(id: string, startedAt: number) {
@@ -230,7 +230,7 @@ export async function saveSnapshot(png: Uint8Array) {
   if (!cur) return
   const file = `${meetingClock(Date.now() - cur.startedAt).replace(/:/g, '-')}.jpg`
   mkdirSync(join(dirOf(cur.id), 'snapshots'), { recursive: true })
-  writeFileSync(join(dirOf(cur.id), 'snapshots', file), await nativeImage.createFromBuffer(Buffer.from(png)).toJPEG(80))
+  writeFileSync(join(dirOf(cur.id), 'snapshots', file), await image.jpeg(Buffer.from(png), 80))
   if (!cur) return
   send('meeting:snapshot', { id: cur.id, file, manual: true })
 }
@@ -378,7 +378,7 @@ export async function deleteMeeting(id: string) {
   if (cur?.id === id) throw new Error(t('Stop the recording first.'))
   const m = readMeta(id)
   for (const c of Object.values(m.chatIds)) if (c) markDone(c)
-  await shell.trashItem(dirOf(id))
+  await desktop.trash(dirOf(id))
   changed()
 }
 
@@ -490,14 +490,13 @@ export function brief(ev: CalEvent): MeetingBrief | null {
   return m && open?.items.length ? { id: m.id, title: m.title, startedAt: m.startedAt, ...open } : null
 }
 
-export const revealMeeting = (id: string) => shell.showItemInFolder(join(dirOf(known(id)), 'transcript.md'))
+export const revealMeeting = (id: string) => desktop.reveal(join(dirOf(known(id)), 'transcript.md'))
 
 /* ---------- "Meeting started?": the mic went live while nothing is being recorded ---------- */
 
 let watcher: ChildProcess | null = null
 let restarts = 0
 let lastPrompt = 0
-const shown = new Set<Notification>() // held so the click handler survives
 
 export function watchMic() {
   if (process.platform !== 'darwin' || !existsSync(helper())) return
@@ -537,21 +536,11 @@ const chromeMeeting = () =>
     ),
   )
 
-function notify(title: string, body: string, onClick: () => void) {
-  if (!Notification.isSupported()) return
-  const n = new Notification({ title, body })
-  shown.add(n)
-  n.on('click', () => {
-    shown.delete(n)
-    onClick()
-  })
-  n.on('close', () => shown.delete(n))
-  n.show()
-}
+const notify = (title: string, body: string, onClick: () => void) => systemNotify({ title, body }, onClick)
 
 async function micOn() {
   // ponytail: any app using the mic (dictation, Siri) prompts too; match the Chrome tab only if that gets noisy
-  if (cur || Date.now() - lastPrompt < 5 * 60_000 || !Notification.isSupported() || getPrefs().notify === false) return
+  if (cur || Date.now() - lastPrompt < 5 * 60_000 || getPrefs().notify === false) return
   lastPrompt = Date.now()
   const title = await chromeMeeting()
   if (cur) return

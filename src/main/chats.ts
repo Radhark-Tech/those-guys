@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { BrowserWindow, Notification, shell, type WebContents } from 'electron'
+import { desktop, notify, Window, type Page } from '../sidecar/host'
 import { QUICK, SOUNDS, isStage, type Sound } from '../shared/types'
 import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, RateLimit, WorkflowRun } from '../shared/types'
 import { load, save, appendLine, readLines, dataDir, replaceFile } from './store'
@@ -45,29 +45,29 @@ const steers = new Map<string, Live['steer']>()
 const pendingPerms = new Map<string, (d: PermissionDecision) => void>()
 const asks = new Map<string, (reply: any) => void>() // questions and plans waiting on the user
 let limits: Record<string, RateLimit> = {}
-let wc: WebContents | null = null
-let quickWc: WebContents | null = null // the quick bar (quick.ts): it hears every event and takes the ones it shows
+let wc: Page | null = null
+let quickWc: Page | null = null // the quick bar (quick.ts): it hears every event and takes the ones it shows
 
-export const attach = (w: WebContents) => {
+export const attach = (w: Page) => {
   wc = w
   limits = load('limits.json', {})
 }
-export const attachQuick = (w: WebContents | null) => (quickWc = w)
-const live = (w: WebContents | null) => (w && !w.isDestroyed() ? w : null)
+export const attachQuick = (w: Page | null) => (quickWc = w)
+const live = (w: Page | null) => (w && !w.destroyed ? w : null)
 export const send = (ch: string, payload: unknown) => {
   if (ch === 'chat:error') log('chat:error', JSON.stringify(payload))
-  live(quickWc)?.send('tg:event', ch, payload)
-  return live(wc)?.send('tg:event', ch, payload)
+  live(quickWc)?.send(ch, payload)
+  return live(wc)?.send(ch, payload)
 }
 /** To one window only: the both-⌘ shot lands in one place. */
-export const sendTo = (to: 'app' | 'quick', ch: string, payload: unknown) => live(to === 'app' ? wc : quickWc)?.send('tg:event', ch, payload)
+export const sendTo = (to: 'app' | 'quick', ch: string, payload: unknown) => live(to === 'app' ? wc : quickWc)?.send(ch, payload)
 /** The app's window (not the quick bar floating beside it). */
-export const appWindow = () => (wc && !wc.isDestroyed() ? BrowserWindow.fromWebContents(wc) : null)
+export const appWindow = () => (wc && !wc.destroyed ? Window.ofPage(wc) : null)
 /** Bring the app's window to the front; false when there's none. */
 export function showApp(): boolean {
   const win = appWindow()
-  if (!win || win.isDestroyed()) return false
-  if (win.isMinimized()) win.restore()
+  if (!win || win.destroyed) return false
+  if (win.minimized) win.restore()
   win.show()
   win.focus()
   return true
@@ -196,22 +196,15 @@ const REVIEW = 'Review mode: review the code for this request (bugs, risks, simp
 /** macOS's own alert sounds; no audio files to ship. ponytail: silent on Windows, where the notification itself chimes */
 export const chime = (sound?: string) => process.platform === 'darwin' && execFile('afplay', [`/System/Library/Sounds/${SOUNDS[sound as Sound] ?? 'Ping'}.aiff`], () => {})
 
-// Held until clicked or closed: a notification that gets garbage-collected loses its click handler.
-const shown = new Set<Notification>()
 /** The agent is waiting on the user and the app isn't in front: a macOS notification that opens the pane. */
 function notifyNeeded(id: string, e: Extract<LogEntry, { t: 'permission' | 'question' | 'plan' }>) {
   const win = appWindow()
-  if (!win || (win.isFocused() && win.isVisible()) || !Notification.isSupported() || getPrefs().notify === false) return
+  if (!win || (win.focused && win.visible) || getPrefs().notify === false) return
   const meta = all()[id]
   const body = e.t === 'permission' ? (e.summary ? t('Wants to run {tool}: {summary}', { tool: e.tool, summary: e.summary }) : t('Wants to run {tool}', { tool: e.tool })) : e.t === 'question' ? e.questions[0]?.question ?? t('Has a question for you') : t('The plan is ready for your review')
-  const n = new Notification({ title: t('{title} needs you', { title: meta?.title ?? t('A chat') }), body: body.slice(0, 180) })
-  shown.add(n)
-  n.on('click', () => {
-    shown.delete(n)
+  notify({ title: t('{title} needs you', { title: meta?.title ?? t('A chat') }), body: body.slice(0, 180) }, () => {
     if (showApp()) send('chat:reveal', { chatId: id, projectId: meta?.projectId })
   })
-  n.on('close', () => shown.delete(n))
-  n.show()
 }
 
 export const update = (id: string, patch: Partial<ChatMeta>) => {
@@ -328,7 +321,7 @@ async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: str
     if (!existsSync(path)) writeFileSync(path, '')
     // the Code view only opens project files; the user's own memory opens in the default editor
     if (arg !== 'user' && meta.projectId) send('code:open', { projectId: meta.projectId, path })
-    else void shell.openPath(path)
+    else void desktop.openPath(path)
     return say(arg === 'user' ? t('Opened {path}.', { path }) : t('Opened {path}. Your memory for every project: /memory user ({user}).', { path, user }))
   }
   if (cmd === 'export') {
@@ -357,7 +350,7 @@ async function mcpCommand(id: string, account: Account, cwd: string) {
   const run = startRunning(id, ctrl)
   const say = (text: string) => append(id, { t: 'notice', text, ts: Date.now() })
   try {
-    await claudeMcp(account, cwd, ctrl.signal, say, (url) => void shell.openExternal(url))
+    await claudeMcp(account, cwd, ctrl.signal, say, (url) => void desktop.open(url))
   } catch (err: any) {
     if (!ctrl.signal.aborted) say(t('/mcp failed: {error}', { error: err?.message ?? String(err) }))
   } finally {

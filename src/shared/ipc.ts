@@ -26,6 +26,7 @@ export interface Calls {
   'projects:rename': (id: string, name: string) => Project[]
   /** Save the tab order; ids are the open projects left to right. */
   'projects:order': (ids: string[]) => void
+  'log:renderer': (level: string, message: string) => void
   'ws:get': (projectId: string) => unknown
   'ws:set': (projectId: string, data: object) => void
   /** Stop everything a finished session owned: kill its shells, stop and close its chats. */
@@ -333,6 +334,7 @@ export const ARGS: { [K in CallName]: string } = {
   'projects:close': 's',
   'projects:rename': 's s',
   'projects:order': 's[]',
+  'log:renderer': 's s',
   'ws:get': 's',
   'ws:set': 's o',
   'session:end': 's[] s[]',

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-vi.mock('electron', () => ({ app: {}, BrowserWindow: {}, Notification: {} }))
+vi.mock('../sidecar/host', () => ({ app: {}, Window: {}, notify: () => {}, desktop: {} }))
 import { parseClaude, parseCodex } from './history'
 
 const j = (o: object) => JSON.stringify(o)

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 const fake = vi.hoisted(() => ({ home: '/nowhere' }))
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), homedir: () => fake.home }))
-vi.mock('electron', () => ({ shell: {} }))
+vi.mock('../sidecar/host', () => ({ desktop: {} }))
 vi.mock('./accounts', () => ({ getAccount: () => undefined, listAccounts: () => [], localAccountId: (id: string) => id }))
 vi.mock('./agents/models', () => ({ resolveModel: () => ({}) }))
 vi.mock('./agents/claude', () => ({ runClaude: vi.fn() }))

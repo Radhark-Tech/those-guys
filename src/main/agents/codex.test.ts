@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream'
 import { codexSkills, expandCodexSkill, runCodex } from './codex'
 import type { Live, RunOptions } from './claude'
 
-vi.mock('electron', () => ({}))
+vi.mock('../../sidecar/host', () => ({}))
 vi.mock('node:child_process', async (original) => ({ ...await original<typeof import('node:child_process')>(), spawn: vi.fn() }))
 
 function server(result: (request: any) => unknown) {

@@ -1,3 +1,4 @@
+#![cfg_attr(not(debug_assertions), allow(dead_code))]
 //! Development only: `TG_DEV_PORT=9555` opens a local socket that runs a line of JavaScript in a window and answers with
 //! its result as JSON (`echo 'document.title' | nc 127.0.0.1 9555`), because WebKit's webview has no remote debugging port.
 

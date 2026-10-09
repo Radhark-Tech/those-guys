@@ -1,21 +1,21 @@
 // Debug log for beta testers: a background-written trail of what the user did and what broke,
 // at ~/Library/Logs/those-guys/debug.log (Help → Reveal Debug Log).
-import { app } from 'electron'
+import { app } from '../sidecar/host'
 import { createWriteStream, existsSync, mkdirSync, renameSync, statSync, type WriteStream } from 'node:fs'
 import { join } from 'node:path'
 
 const MAX = 5 * 1024 * 1024 // ponytail: one rotated file (debug.old.log), checked at launch only
 let out: WriteStream | null = null
 
-export const logFile = () => join(app.getPath('logs'), 'debug.log')
+export const logFile = () => join(app.path('logs'), 'debug.log')
 
 export function startLog(): void {
   const file = logFile()
-  mkdirSync(app.getPath('logs'), { recursive: true })
+  mkdirSync(app.path('logs'), { recursive: true })
   if (existsSync(file) && statSync(file).size > MAX) renameSync(file, file.replace(/\.log$/, '.old.log'))
   out = createWriteStream(file, { flags: 'a' })
   out.on('error', () => (out = null)) // a full disk must not take the app down
-  log('app', `start v${app.getVersion()} tauri shell, bun ${process.versions.bun} ${process.platform} ${process.arch}`)
+  log('app', `start v${app.version} tauri shell, bun ${process.versions.bun} ${process.platform} ${process.arch}`)
   process.on('uncaughtException', (e) => log('crash', e.stack ?? String(e)))
   process.on('unhandledRejection', (e) => log('crash', e instanceof Error ? (e.stack ?? e.message) : String(e)))
 }

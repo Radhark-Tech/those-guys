@@ -26,6 +26,7 @@ keepawake = "0.5"
 dirs = "6"
 opener = { version = "0.8", features = ["reveal"] }
 uuid = { version = "1", features = ["v4"] }
+fontdue = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

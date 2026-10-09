@@ -1,5 +1,5 @@
-// The app ships TypeScript's native compiler for its language server. It goes in as an extra resource, beside the
-// app.asar, since a binary inside the archive can't be spawned and electron-builder never packs .d.ts files (its lib.*.d.ts).
+// The app ships TypeScript's native compiler for its language server. It goes in as an app resource (out/tsc →
+// Resources/tsc) with the lib.*.d.ts files it reads beside itself.
 import { cpSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname } from 'node:path'

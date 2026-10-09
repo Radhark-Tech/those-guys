@@ -1,4 +1,4 @@
-import { screen } from 'electron'
+import { screens } from '../sidecar/host'
 import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile, rm, mkdtemp } from 'node:fs/promises'
@@ -71,7 +71,7 @@ async function snap(appId: string, win?: number) {
   const rec = current()?.status === 'recording'
   quick.cloak(true)
   try {
-    const b = screen.getDisplayNearestPoint(await screen.getCursorScreenPoint()).bounds
+    const b = screens.nearest(await screens.cursor()).bounds
     const under = { x: b.x, y: b.y, w: b.width, h: b.height } // the screen under the pointer, when no window is in front
     if (rec) return saveSnapshot(win ? (await shootWindow(dir, win)).png : await shoot(dir, 0, under))
     let hint: string | null = null

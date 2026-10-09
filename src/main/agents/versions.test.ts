@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-vi.mock('electron', () => ({}))
+vi.mock('../../sidecar/host', () => ({}))
 import { outdatedNow, updateCmd } from './versions'
 
 describe('updateCmd', () => {

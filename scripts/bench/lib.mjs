@@ -46,7 +46,9 @@ export function familyTool() {
  */
 export async function launch({ command, args = [], env = {}, isReady, idleSeconds = 30, family, timeoutMs = 90000 }) {
   const started = performance.now();
-  const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env }, detached: true });
+  // The app checks GitHub for a newer release at launch and, if the person says yes (or a dialog is left alone), replaces
+  // itself with it: a bad token keeps a benchmark from measuring a different build than the one in the folder.
+  const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GH_TOKEN: "bench-no-updates", GITHUB_TOKEN: "bench-no-updates", ...env }, detached: true });
   let output = "";
   child.stdout.on("data", (chunk) => { output += chunk; });
   child.stderr.on("data", (chunk) => { output += chunk; });

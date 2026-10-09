@@ -1,6 +1,6 @@
 // `window.tg`, the page's whole line to the rest of the app: call a `tg:` handler, hear `tg:event`, the OS, the UI
-// language, and a dropped file's path. It was Electron's preload; now it is the Rust shell (src-tauri) and, behind it,
-// the sidecar. Installed before any other module of the page loads (see ../boot.ts), because they read it as they load.
+// language, and a dropped file's path. Behind it are the Rust shell (src-tauri) and the sidecar. Installed before any other
+// module of the page loads (see ../boot.ts), because they read it as they load.
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
@@ -28,6 +28,15 @@ export async function installBridge() {
     if (url) void invoke('open_external', { url: String(url) }).catch(() => {})
     return null
   }
+
+  // The page's own warnings, errors and crashes go to the app's debug log, which a webview has no console window for.
+  const toLog = (level: string, ...parts: unknown[]) => void invoke('tg_call', { name: 'log:renderer', args: [level, parts.map((p) => (p instanceof Error ? (p.stack ?? p.message) : typeof p === 'string' ? p : JSON.stringify(p))).join(' ')] }).catch(() => {})
+  for (const level of ['warn', 'error'] as const) {
+    const original = console[level].bind(console)
+    console[level] = (...parts: unknown[]) => (original(...parts), toLog(level, ...parts))
+  }
+  window.addEventListener('error', (e) => toLog('error', e.message, `${e.filename}:${e.lineno}`))
+  window.addEventListener('unhandledrejection', (e) => toLog('error', 'unhandled rejection', e.reason))
 
   window.tg = {
     platform,

@@ -1,4 +1,4 @@
-//! What the sidecar may ask of the shell: one method name per thing it used to get from Electron.
+//! What the sidecar may ask of the shell: one method name per thing the app's logic needs from the OS.
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
@@ -31,10 +31,18 @@ pub async fn handle(app: AppHandle, method: String, params: Value) -> Result<Val
             rx.await.map_err(|e| e.to_string())?.map(ok)
         }
         "window.call" => crate::windows::call(&app, number(&params, "id")?, text(&params, "method")?, list(&params, "args")).map(ok),
-        "window.send" => crate::windows::send(&app, number(&params, "id")?, text(&params, "channel")?, params.get("args").cloned().unwrap_or(Value::Null)).map(ok),
+        "window.send" => crate::windows::send(&app, number(&params, "id")?, text(&params, "channel")?, params.get("payload").cloned().unwrap_or(Value::Null)).map(ok),
         "window.edit" => crate::windows::edit(&app, number(&params, "id")?, text(&params, "action")?).map(ok),
-        "window.capture" => Err("window.capture: a imagem de uma página ainda não é suportada".into()),
+        "card.render" => {
+            let (title, meta) = (text(&params, "title")?.to_string(), text(&params, "meta")?.to_string());
+            let png = tauri::async_runtime::spawn_blocking(move || crate::card::render(&title, &meta)).await.map_err(|e| e.to_string())??;
+            Ok(Value::String(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png)))
+        }
         // the app
+        "app.requestQuit" => {
+            crate::request_quit(&app);
+            Ok(Value::Null)
+        }
         "app.exit" => {
             crate::quit(&app, params.get("code").and_then(Value::as_i64).unwrap_or(0) as i32);
             Ok(Value::Null)

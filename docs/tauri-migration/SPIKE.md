@@ -11,4 +11,4 @@ Before migrating anything, each Node-only piece the main process depends on was 
 | `vitest` under bun (`bun --bun x vitest run`) | ✅ after one fix | 203/204 at first: `parseGuide`'s `lenient()` read V8's error text (`after JSON at position N`), which JavaScriptCore does not print. It now finds the end of the first whole value by scanning, on any engine. 37/37 files, 204/204 tests. |
 | `node-pty` 1.1.0 | ❌ | The addon loads and `fork` succeeds, but no `onData` and no `onExit` ever fire under bun (and `Bun.spawn({ terminal })` does not exist in 1.3.2). **PTYs move to Rust** (`portable-pty`, the crate HostApp's core already uses), behind the same `pty.ts` API. |
 
-Decision: the main process's logic keeps running as a **bun sidecar** (compiled), Rust owns the window, native APIs and the PTYs.
+Decision: the app's logic (`src/main`) runs as a **bun sidecar** (compiled); the Rust shell owns the windows, the OS's APIs and the PTYs.

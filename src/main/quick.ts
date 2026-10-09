@@ -1,4 +1,4 @@
-import { BrowserWindow, nativeTheme, screen, shell, type Rectangle } from 'electron'
+import { screens, theme, Window, type Rectangle } from '../sidecar/host'
 import { attachQuick, send } from './chats'
 import { load, save } from './store'
 
@@ -13,7 +13,7 @@ const MEET_W = 420 // in the screen's corner while a meeting records
 type Spot = { x: number; bottom: number } // its bottom edge stays put as it grows upward
 const SPOT = 'quick-spot.json'
 
-let win: BrowserWindow | null = null
+let win: Window | null = null
 let spot: Spot | null = null
 let height = 132 // what the page last asked for
 let meeting: { wasOpen: boolean } | null = null
@@ -23,50 +23,35 @@ const fits = (r: Rectangle, s: Spot) => s.x >= r.x && s.x < r.x + r.width && s.b
 /** Where it was left, else centered above the dock. */
 function home(): Spot {
   const saved = load<Spot | null>(SPOT, null)
-  if (saved && screen.getAllDisplays().some((d) => fits(d.workArea, saved))) return saved
-  const wa = screen.getPrimaryDisplay().workArea
+  if (saved && screens.all().some((d) => fits(d.workArea, saved))) return saved
+  const wa = screens.primary().workArea
   return { x: wa.x + Math.round((wa.width - W) / 2), bottom: wa.y + wa.height - 24 }
 }
 async function corner(): Promise<Spot> {
-  const wa = screen.getDisplayNearestPoint(await screen.getCursorScreenPoint()).workArea
+  const wa = screens.nearest(await screens.cursor()).workArea
   return { x: wa.x + wa.width - MEET_W - 16, bottom: wa.y + wa.height - 16 }
 }
 
 function place() {
-  if (!win || win.isDestroyed()) return
+  if (!win || win.destroyed) return
   spot ??= home()
-  const wa = screen.getDisplayNearestPoint({ x: spot.x, y: spot.bottom - 1 }).workArea
+  const wa = screens.nearest({ x: spot.x, y: spot.bottom - 1 }).workArea
   const h = Math.max(60, Math.min(height, Math.round(wa.height * 0.7)))
   win.setBounds({ x: spot.x, y: Math.max(wa.y, spot.bottom - h), width: meeting || nudged ? MEET_W : W, height: h })
 }
 
 function create() {
-  const w = (win = new BrowserWindow({
+  const w = (win = new Window({
     type: 'panel', width: W, height, frame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
-    skipTaskbar: true, alwaysOnTop: true, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#1C1E31' : '#FFFFFF',
+    skipTaskbar: true, alwaysOnTop: true, show: false, backgroundColor: theme.dark ? '#1C1E31' : '#FFFFFF',
   }))
-  w.setAlwaysOnTop(true, 'floating')
-  // without skipTransformProcessType Electron hides the dock icon (app turns accessory: no open dot, no ⌘Tab)
-  w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
-  attachQuick(w.webContents)
-  w.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) void shell.openExternal(url)
-    return { action: 'deny' }
-  })
-  w.webContents.on('will-navigate', (e) => e.preventDefault())
-  // The app isn't active while the panel types, so its Edit menu may not see ⌘V: the panel does these itself.
-  w.webContents.on('before-input-event', (e, i) => {
-    if (i.type !== 'keyDown' || !i.meta || i.alt || i.control) return
-    const wc = w.webContents
-    const k = i.key.toLowerCase()
-    const act = ({ v: wc.paste, c: wc.copy, x: wc.cut, a: wc.selectAll, z: i.shift ? wc.redo : wc.undo } as Record<string, (() => void) | undefined>)[k]
-    if (!act) return
-    e.preventDefault()
-    act.call(wc)
-  })
+  w.setAlwaysOnTop(true)
+  w.showOnAllWorkspaces(true)
+  w.showAs('quick') // the same page as the app, which the hash makes the quick bar
+  attachQuick(w.page)
   // dragged by the user: it opens there next time (a meeting's corner isn't kept)
   w.on('moved', () => {
-    const b = w.getBounds()
+    const b = w.bounds
     spot = { x: b.x, bottom: b.y + b.height }
     if (!meeting && !nudged) save(SPOT, spot)
   })
@@ -74,13 +59,12 @@ function create() {
     win = null
     attachQuick(null)
   })
-  void w.loadFile('', { hash: 'quick' }) // the same page as the app, which the hash makes the quick bar
 }
 
-export const contents = () => (win && !win.isDestroyed() ? win.webContents : null)
-export const isOpen = () => !!win && !win.isDestroyed() && win.isVisible()
+export const contents = () => (win && !win.destroyed ? win.page : null)
+export const isOpen = () => !!win && !win.destroyed && win.visible
 /** Left out of screenshots only while the both-⌘ shot runs: it sees what's behind the bar, which never hides (and flickers). */
-export const cloak = (on: boolean) => win?.setContentProtection(on)
+export const cloak = (on: boolean) => win?.hideFromCapture(on)
 
 /** `focus`: false for the calendar's nudge, which shows over what you're doing without taking the keyboard. */
 export function show(focus = true) {

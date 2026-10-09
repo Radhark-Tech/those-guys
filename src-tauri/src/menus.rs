@@ -20,7 +20,7 @@ fn focused(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     app.webview_windows().into_values().find(|window| window.is_focused().unwrap_or(false)).or_else(|| app.webview_windows().into_values().next())
 }
 
-/// Electron's accelerator spelling, as muda reads it.
+/// The template's accelerator spelling (`Command`, `CommandOrControl`, `Control`), as muda reads it.
 fn accelerator(text: &str) -> String {
     text.replace("CommandOrControl", "CmdOrCtrl").replace("Command", "Cmd").replace("Control", "Ctrl")
 }

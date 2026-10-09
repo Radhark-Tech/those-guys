@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, existsSync, readFil
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-vi.mock('electron', () => ({ shell: {} }))
+vi.mock('../sidecar/host', () => ({ desktop: {} }))
 const execFile = vi.hoisted(() => vi.fn())
 vi.mock('node:child_process', () => ({ execFile }))
 import { pWrite, search } from './files'

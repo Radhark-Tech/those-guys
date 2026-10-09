@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, nativeImage, Notification, powerSaveBlocker, nativeTheme, systemPreferences, Tray, desktopCapturer, type MenuItemConstructorOptions } from 'electron'
+import { app, Window, ipc, dialog, desktop, menu, tray, clipboard, image, notify, power, permissions, assets, type MenuItem, type Page } from '../sidecar/host'
 import { pathToFileURL } from 'node:url'
 import { join, basename, dirname, normalize, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -103,62 +103,49 @@ let looseFiles: string[] = [] // ponytail: grows with every file ever opened thi
 function openFile(path: string) {
   if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return
   pendingFiles.push(path)
-  if (app.isReady()) chats.send('files:open', null)
+  if (started) chats.send('files:open', null)
 }
-app.on('open-file', (e, path) => {
-  e.preventDefault()
-  openFile(path)
-})
+let started = false // the app is up: files opened before that wait for the page to take them
+app.on('open-file', openFile)
 
-let mainWin: BrowserWindow | null = null
+let mainWin: Window | null = null
 function createWindow() {
-  const win = (mainWin = new BrowserWindow({
+  const win = (mainWin = new Window({
     width: 1480,
     height: 920,
     minWidth: 900,
     minHeight: 560,
     ...(isWin
-      ? { titleBarStyle: 'hidden' as const, titleBarOverlay: overlay() } // Windows' own buttons over the top bar's right end
+      ? { titleBarStyle: 'hidden' as const } // the top bar is the title bar; the page draws the caption buttons
       : { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 19 } }), // centered on the tab row (top bar's bottom 34px)
     backgroundColor: '#151626',
   }))
-  chats.attach(win.webContents)
-  // The renderer's own warnings, errors and crashes land in the debug log too.
-  win.webContents.on('console-message', (e) => {
-    if (e.level === 'warning' || e.level === 'error') log(`renderer:${e.level}`, `${e.message} (${e.sourceId}:${e.lineNumber})`)
-  })
-  win.webContents.on('render-process-gone', (_e, d) => log('crash', `renderer gone: ${d.reason} (exit ${d.exitCode})`))
-  win.webContents.on('unresponsive', () => log('crash', 'renderer unresponsive'))
+  chats.attach(win.page)
   // The red close button hides the window: the app keeps running (quick bar, calendar, schedules), back from the Dock or
   // the menu bar icon; ⌘Q quits. Windows quits, asking first like ⌘Q.
-  win.on('close', (e) => {
-    if (quitting) return
-    e.preventDefault()
-    if (isWin) return app.quit()
+  win.onClose(() => {
+    if (quitting) return true
+    if (isWin) return void app.quit()
     // hidden while full screen, its Space would stay behind, black
-    if (win.isFullScreen()) {
+    if (win.fullScreen) {
       win.once('leave-full-screen', () => win.hide())
       win.setFullScreen(false)
     } else win.hide()
-  })
-  // Links the agents print open in the real browser, never inside the app window.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) shell.openExternal(url)
-    return { action: 'deny' }
+    return false
   })
   return win
 }
 
-/** Every renderer call is `tg:<name>`, typed by `Calls` and checked against `ARGS` before the handler runs. */
+/** Every renderer call is `tg.call(name, …)`, typed by `Calls` and checked against `ARGS` before the handler runs. `e` is the page that called. */
 type Result<K extends CallName> = ReturnType<Calls[K]> | Promise<ReturnType<Calls[K]>>
-const handle = <K extends CallName>(name: K, fn: (e: Electron.IpcMainInvokeEvent, ...args: Parameters<Calls[K]>) => Result<K>) =>
-  ipcMain.handle(`tg:${name}`, async (e, ...args) => {
+const handle = <K extends CallName>(name: K, fn: (e: Page, ...args: Parameters<Calls[K]>) => Result<K>) =>
+  ipc.handle(name, async (e: Page, ...args: unknown[]) => {
     if (!QUIET.has(name)) log('call', `${name}(${PRIVATE.has(name) ? '…' : args.map(brief).join(', ')})`)
     try {
       // Only the app's own windows may call in (the shell checks: a frame inside the page has no bridge): it can run shells and write files.
-      if (e.sender !== mainWin?.webContents && e.sender !== quick.contents()) throw new Error(`tg:${name}: refused from another window`)
+      if (e !== mainWin?.page && e !== quick.contents()) throw new Error(`${name}: refused from another window`)
       const bad = badArgs(ARGS[name], args)
-      if (bad) throw new Error(`tg:${name}: ${bad}`)
+      if (bad) throw new Error(`${name}: ${bad}`)
       return await fn(e, ...(args as Parameters<Calls[K]>))
     } catch (err) {
       log('error', `${name}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`)
@@ -166,7 +153,7 @@ const handle = <K extends CallName>(name: K, fn: (e: Electron.IpcMainInvokeEvent
     }
   })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
 const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'fs:replace', 'git:commit', 'workflows:build', 'teams:build'])
 
@@ -200,17 +187,16 @@ function registerIpc() {
   // projects
   // A project keeps its id for good: closing only marks it closed, so its saved layout and chats come back on reopen.
   handle('projects:list', () => projects.filter((p) => !p.closed))
-  handle('projects:open', async (e) => {
-    const win = BrowserWindow.fromWebContents(e.sender)!
-    const r = await dialog.showOpenDialog(win, { defaultPath: startDir(), properties: ['openDirectory', 'createDirectory'], message: t('Open a project folder') })
-    if (r.canceled || !r.filePaths[0]) return null
-    save('last-open-dir.json', dirname(r.filePaths[0]))
-    return openPath(r.filePaths[0])
+  handle('projects:open', async () => {
+    const dir = await dialog.folder({ start: startDir(), title: t('Open a project folder') })
+    if (!dir) return null
+    save('last-open-dir.json', dirname(dir))
+    return openPath(dir)
   })
   handle('projects:startDir', () => slash(startDir() ?? homedir()))
-  handle('projects:pickDir', async (e, from) => {
-    const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender)!, { defaultPath: from, properties: ['openDirectory', 'createDirectory'], message: t('Where should the project live?') })
-    return r.canceled || !r.filePaths[0] ? null : slash(r.filePaths[0])
+  handle('projects:pickDir', async (_e, from) => {
+    const dir = await dialog.folder({ start: from, title: t('Where should the project live?') })
+    return dir ? slash(dir) : null
   })
   handle('projects:create', (_e, parent, name) => {
     name = name.trim()
@@ -248,12 +234,14 @@ function registerIpc() {
     chats.endChats(chatIds)
   })
 
+  // The page's own warnings, errors and crashes land in the debug log too (src/renderer/src/bridge/tauri.ts).
+  handle('log:renderer', (_e, level, message) => log(`renderer:${level}`, message.slice(0, 2000)))
   // per-project workspace (sessions, pane tree) is owned by the renderer; main just stores it
   handle('ws:get', (_e, projectId: string) => load(`ws/${projectId.replace(/\W/g, '')}.json`, null))
   handle('ws:set', (_e, projectId, data) => save(`ws/${projectId.replace(/\W/g, '')}.json`, data))
 
   // shells
-  handle('pty:create', (e, projectId: string, cmd?: string) => pty.createShell(e.sender, projectId, projectPath(projectId), cmd))
+  handle('pty:create', (e, projectId: string, cmd?: string) => pty.createShell(e, projectId, projectPath(projectId), cmd))
   handle('pty:write', (_e, id: string, data: string) => pty.writeShell(id, data))
   handle('pty:resize', (_e, id: string, cols: number, rows: number) => pty.resizeShell(id, cols, rows))
   handle('pty:kill', (_e, id: string) => pty.killShell(id))
@@ -276,7 +264,7 @@ function registerIpc() {
   handle('fs:all', (_e, projectId: string) => allFiles(projectPath(projectId)))
   handle('fs:search', (_e, projectId: string, q: string, o) => search(projectPath(projectId), q, o ?? {}))
   handle('fs:reveal', (_e, projectId, path) => {
-    if (path.startsWith(projectPath(projectId))) shell.showItemInFolder(normalize(path))
+    if (path.startsWith(projectPath(projectId))) desktop.reveal(normalize(path))
   })
   handle('fs:browse', async (_e, projectId, path) => {
     if (!/\.html?$/i.test(path)) return
@@ -285,10 +273,10 @@ function registerIpc() {
     // agents often name a file they saved for the user by its name alone: it's in .those-guys/out
     if (!existsSync(file)) file = await inside(root, join(root, '.those-guys', 'out', relative(root, file)))
     if (!existsSync(file)) throw new Error(t('{name} doesn\'t exist yet', { name: basename(file) }))
-    const err = await shell.openPath(file)
+    const err = await desktop.openPath(file)
     if (err) throw new Error(err)
   })
-  handle('fs:watch', (e, projectId: string) => watchProject(e.sender, projectId, projectPath(projectId)))
+  handle('fs:watch', (e, projectId: string) => watchProject(e, projectId, projectPath(projectId)))
   handle('git:head', (_e, projectId: string, path: string) => headText(projectPath(projectId), path))
   handle('git:show', (_e, projectId, path, ref) => {
     if (!isSha(ref.replace(/\^$/, ''))) throw new Error('Not a commit')
@@ -328,7 +316,7 @@ function registerIpc() {
 
   // language servers
   handle('lsp:server', (_e, language: string) => lsp.serverFor(language)?.id ?? null)
-  handle('lsp:start', (e, projectId: string, serverId: string) => lsp.startServer(e.sender, projectId, projectPath(projectId), serverId))
+  handle('lsp:start', (e, projectId: string, serverId: string) => lsp.startServer(e, projectId, projectPath(projectId), serverId))
   handle('lsp:send', (_e, key, msg) => lsp.sendToServer(key, msg as Parameters<typeof lsp.sendToServer>[1]))
   handle('lsp:stop', (_e, key: string) => lsp.stopServer(key))
 
@@ -372,21 +360,21 @@ function registerIpc() {
   handle('chats:pastes', (_e, projectId) => chats.pastes(projectId))
   handle('chats:openImage', (_e, name) => {
     const p = chats.pastePath(name)
-    if (p) void shell.openPath(p)
+    if (p) void desktop.openPath(p)
   })
   handle('chats:out', (_e, projectId) => chats.outFiles(projectId))
   handle('chats:openOut', (_e, projectId, name) => {
     const p = chats.outPath(projectId, name)
-    if (p) void shell.openPath(p)
+    if (p) void desktop.openPath(p)
   })
-  handle('chats:openOutDir', (_e, projectId) => void shell.openPath(chats.outDirMade(projectId)))
+  handle('chats:openOutDir', (_e, projectId) => void desktop.openPath(chats.outDirMade(projectId)))
   handle('chats:artifact', async (_e, projectId, name, op) => {
     const p = chats.artifactPath(projectId, name)
     if (!p) return
-    if (op === 'reveal') return shell.showItemInFolder(p)
-    if (op === 'trash') return shell.trashItem(chats.droppedPath(name) ? dirname(p) : p) // a dropped file goes with its folder
-    if (/\.(png|jpe?g|gif|webp)$/i.test(p)) return clipboard.writeImage(await nativeImage.createFromPath(p).toPNG())
-    return clipboard.writeText(/\.(txt|md|json|csv|ya?ml|html?|css|[jt]sx?|py|sh|sql|log|svg|xml)$/i.test(p) ? await readFile(p, 'utf8') : p)
+    if (op === 'reveal') return desktop.reveal(p)
+    if (op === 'trash') return desktop.trash(chats.droppedPath(name) ? dirname(p) : p) // a dropped file goes with its folder
+    if (/\.(png|jpe?g|gif|webp)$/i.test(p)) return clipboard.image(await image.png(p))
+    return clipboard.text(/\.(txt|md|json|csv|ya?ml|html?|css|[jt]sx?|py|sh|sql|log|svg|xml)$/i.test(p) ? await readFile(p, 'utf8') : p)
   })
   handle('chats:model', (_e, id, model) => chats.setModel(id, ModelChoiceSchema.parse(model)))
   handle('chats:mode', (_e, id, mode) => chats.setMode(id, mode))
@@ -417,19 +405,19 @@ function registerIpc() {
     prefsChanged(p)
   })
   handle('notify:test', (_e, title) => {
-    if (Notification.isSupported()) new Notification({ title, body: t('This is how those guys tells you an agent needs you.') }).show()
+    notify({ title, body: t('This is how those guys tells you an agent needs you.') })
     chats.chime('Ding')
   })
   handle('sound:play', (_e, sound) => void chats.chime(sound))
   handle('app:mcpSetup', () => mcp.setupCommand())
-  handle('app:revealLog', () => shell.showItemInFolder(logFile()))
+  handle('app:revealLog', () => desktop.reveal(logFile()))
   handle('app:whatsNew', whatsNew)
-  // Straight to this app's row in Notifications (bundle id set by scripts/brand-electron.mjs).
-  handle('notify:settings', () => void shell.openExternal(isWin ? 'ms-settings:notifications' : 'x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.thoseguys.app'))
+  // Straight to this app's row in Notifications.
+  handle('notify:settings', () => void desktop.open(isWin ? 'ms-settings:notifications' : 'x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.thoseguys.app'))
 
   // past sessions from the CLIs' own history
   let found: history.FoundProject[] = []
-  handle('history:scan', async () => (found = await history.scan(chats.knownSessions(), new Set(projects.filter((p) => !p.closed).map((p) => p.path)), app.getPath('userData'), undefined, wsl.wslAccounts())))
+  handle('history:scan', async () => (found = await history.scan(chats.knownSessions(), new Set(projects.filter((p) => !p.closed).map((p) => p.path)), app.path('userData'), undefined, wsl.wslAccounts())))
   handle('history:prompts', () => history.prompts())
   handle('history:import', (_e, paths) => serial(async () => {
     const out = []
@@ -440,7 +428,7 @@ function registerIpc() {
   handle('history:sync', (_e, projectId) => serial(async () => {
     const p = projects.find((x) => x.id === projectId)
     if (!p) return []
-    const [f] = await history.scan(chats.knownSessions(), new Set(), app.getPath('userData'), p.path, wslOf(p.path) ? wsl.wslAccounts() : [])
+    const [f] = await history.scan(chats.knownSessions(), new Set(), app.path('userData'), p.path, wslOf(p.path) ? wsl.wslAccounts() : [])
     return [...(f ? (await importFound(f)).chats : []), ...sync.takeArrived(projectId)] // and those synced from other computers
   }))
   handle('sync:get', () => sync.syncStatus())
@@ -521,7 +509,7 @@ function registerIpc() {
   handle('meetings:reveal', (_e, id) => meetings.revealMeeting(id))
   handle('meetings:openSnapshot', (_e, id, file) => {
     const p = meetings.snapshotPath(id, file)
-    if (p) void shell.openPath(p)
+    if (p) void desktop.openPath(p)
   })
   handle('meetings:search', (_e, q) => meetings.searchMeetings(q))
   handle('meetings:ask', (_e, ids, scope, model, all) => meetings.askChat(ids, scope, ModelChoiceSchema.parse(model), all))
@@ -552,13 +540,14 @@ function registerIpc() {
   handle('quick:hide', () => quick.hide())
   handle('quick:send', (_e, p) => void (chats.showApp() && chats.sendTo('app', 'quick:send', QuickSendSchema.parse(p))))
   // what agents (they run as this app) and the meeting recorder may use: Screen Recording, the mic
-  handle('perms:get', () => (process.platform === 'darwin' ? { screen: systemPreferences.getMediaAccessStatus('screen'), mic: systemPreferences.getMediaAccessStatus('microphone') } : { screen: 'granted', mic: 'granted' }))
+  handle('perms:get', () => (process.platform === 'darwin' ? { screen: permissions.status('screen'), mic: permissions.status('microphone') } : { screen: 'granted', mic: 'granted' }))
   handle('perms:ask', async (_e, which) => {
-    if (which === 'mic' && systemPreferences.getMediaAccessStatus('microphone') === 'not-determined') return void (await systemPreferences.askForMediaAccess('microphone'))
-    // asking once puts the app in Screen Recording's list, where the user turns it on
-    if (which === 'screen') await desktopCapturer.getSources({ types: ['screen'] }).catch(() => {})
-    if (systemPreferences.getMediaAccessStatus(which === 'mic' ? 'microphone' : 'screen') !== 'granted')
-      void shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?Privacy_${which === 'mic' ? 'Microphone' : 'ScreenCapture'}`)
+    const kind = which === 'mic' ? 'microphone' : 'screen'
+    // asking once puts the app in the system's list (Screen Recording's, the mic's), where the user turns it on
+    if (which === 'mic' && permissions.status('microphone') === 'not-determined') return void (await permissions.ask('microphone'))
+    if (which === 'screen') await permissions.ask('screen')
+    if (permissions.status(kind) !== 'granted')
+      void desktop.open(`x-apple.systempreferences:com.apple.preference.security?Privacy_${which === 'mic' ? 'Microphone' : 'ScreenCapture'}`)
   })
   handle('quick:app', (_e, kind, id) => {
     if (!chats.showApp()) return
@@ -571,7 +560,7 @@ function registerIpc() {
   handle('code:dirty', (_e, paths) => void (dirtyPaths = paths))
 }
 
-const mcpDeps = { projects: () => projects, openPath, window: () => chats.appWindow()?.webContents }
+const mcpDeps = { projects: () => projects, openPath, window: () => chats.appWindow()?.page }
 function setAgentControl(on: boolean) {
   look.setPrefs({ mcp: on })
   if (on) mcp.startMcp(mcpDeps)
@@ -579,17 +568,15 @@ function setAgentControl(on: boolean) {
 }
 
 // Same assertion as herdr's `caffeinate -d`: no idle sleep, no App Nap. Released when the process exits.
-let awakeId: number | null = null
+let letGo: (() => void) | null = null
 function setAwake(on: boolean) {
-  if (on && awakeId === null) awakeId = powerSaveBlocker.start('prevent-display-sleep')
-  if (!on && awakeId !== null) {
-    powerSaveBlocker.stop(awakeId)
-    awakeId = null
+  if (on && !letGo) letGo = power.keepAwake()
+  if (!on && letGo) {
+    letGo()
+    letGo = null
   }
 }
 
-// tg-asset://look/<file> serves the imported theme and icon files, tg-asset://img/<name> pasted images, tg-asset://out/<pid>/<name> agent output (read-only, those folders only).
-protocol.registerSchemesAsPrivileged([{ scheme: 'tg-asset', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }])
 
 // Dev and tests can point the app at a throwaway data folder.
 if (process.env.TG_USER_DATA) app.setPath('userData', process.env.TG_USER_DATA)
@@ -599,84 +586,70 @@ if (process.env.TG_USER_DATA) app.setPath('userData', process.env.TG_USER_DATA)
  * No undo/redo items either, so ⌘Z reaches the editor and inputs instead of the native menu.
  * On macOS, the menu bar icon too: the way back to a closed window.
  */
-let tray: Tray | null = null
 function setMenu() {
   if (!isWin) {
-    tray ??= new Tray(app.isPackaged ? join(process.resourcesPath, 'tray/trayTemplate.png') : join(import.meta.dirname, '../../resources/tray/trayTemplate.png'))
-    tray.setToolTip('Those guys')
-    tray.setContextMenu(Menu.buildFromTemplate([{ label: t('Open those guys'), click: showWindow }, { type: 'separator' }, { label: t('Quit those guys'), click: () => app.quit() }]))
+    tray.set({
+      icon: app.packaged ? join(app.resources, 'tray/trayTemplate.png') : join(import.meta.dirname, '../../resources/tray/trayTemplate.png'),
+      tooltip: 'Those guys',
+      menu: [{ label: t('Open those guys'), click: showWindow }, { type: 'separator' }, { label: t('Quit those guys'), click: () => app.quit() }],
+    })
   }
   // Windows shows no menu bar (the top bar is the title bar), only its shortcuts work, and Ctrl+C/Ctrl+R there
   // belong to terminals and the composer: no Edit menu or reload; the Agents and Help items are in Profile too.
-  const mac: MenuItemConstructorOptions[] = [{ role: 'appMenu' }, { label: t('Edit'), submenu: [{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }]
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      ...(isWin ? [] : mac),
-      { label: t('View'), submenu: [...(isWin ? [] : [{ role: 'reload' } as const]), { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
-      {
-        label: t('Agents'),
-        submenu: [
-          { label: t('Let Agents Control This App'), type: 'checkbox', checked: !!look.getPrefs().mcp, click: (i) => setAgentControl(i.checked) },
-          { label: t('Copy Claude Code Setup Command'), click: () => clipboard.writeText(mcp.setupCommand()) },
-        ],
-      },
-      ...(isWin ? [] : [{ label: t('Window'), submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'close', accelerator: 'Cmd+Shift+W' }] } satisfies MenuItemConstructorOptions]),
-      { role: 'help', submenu: [{ label: t('Reveal Debug Log'), click: () => shell.showItemInFolder(logFile()) }] },
-    ])
-  )
+  const mac: MenuItem[] = [{ role: 'appMenu' }, { label: t('Edit'), submenu: [{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }]
+  menu.set([
+    ...(isWin ? [] : mac),
+    { label: t('View'), submenu: [...(isWin ? [] : [{ role: 'reload' }]), { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+    {
+      label: t('Agents'),
+      submenu: [
+        { label: t('Let Agents Control This App'), type: 'checkbox', checked: !!look.getPrefs().mcp, click: (checked) => setAgentControl(checked) },
+        { label: t('Copy Claude Code Setup Command'), click: () => clipboard.text(mcp.setupCommand()) },
+      ],
+    },
+    ...(isWin ? [] : [{ label: t('Window'), submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'close', accelerator: 'Cmd+Shift+W' }] } satisfies MenuItem]),
+    { role: 'help', submenu: [{ label: t('Reveal Debug Log'), click: () => desktop.reveal(logFile()) }] },
+  ])
 }
-
-/** Windows' caption buttons sit on the top bar, see-through, their glyphs in the theme's ink (42px: the top bar's height). */
-function overlay() {
-  const t = look.getPrefs().theme ?? 'system'
-  const dark = t === 'system' ? nativeTheme.shouldUseDarkColors : t === 'dark'
-  return { color: '#00000000', symbolColor: dark ? '#e9e7f3' : '#2b2a38', height: 42 }
-}
-const tintOverlay = () => isWin && mainWin && !mainWin.isDestroyed() && mainWin.setTitleBarOverlay(overlay())
 
 // Launched from Finder/Dock, the app gets launchd's bare PATH, so codex, git, rg and language servers aren't found:
 // take the PATH the user's login shell would have.
-if (app.isPackaged && !isWin) freshPath()
+if (app.packaged && !isWin) freshPath()
 
-// Windows: notifications are attributed to this id (the installer's shortcut carries the same one).
-if (isWin) app.setAppUserModelId('com.thoseguys.app')
-// Windows opens files (Open With, double-click) by starting the app with them: one app, files handed to it.
-if (isWin && !app.requestSingleInstanceLock()) app.exit()
-app.on('second-instance', (_e, argv) => {
+// Windows opens files (Open With, double-click) by starting the app with them: the shell keeps one app, and hands the files to it.
+app.on('second-instance', (argv: string[]) => {
   argv.slice(1).forEach(openFile)
   chats.showApp()
 })
-if (isWin && app.isPackaged) process.argv.slice(1).forEach(openFile)
+if (isWin && app.packaged) process.argv.slice(1).forEach(openFile)
 
 /** What a saved pref change does here; the renderer's side is its own (a language change reloads it). */
 function prefsChanged(p: Partial<look.Prefs>) {
   if (p.awake !== undefined) setAwake(p.awake)
   if (p.mcp !== undefined) setAgentControl(p.mcp)
-  if (p.theme !== undefined) tintOverlay()
   if (p.lang !== undefined) applyLang()
 }
 
 /** The UI language from the pref (or the OS's), for main's own texts and the menu. */
 function applyLang() {
-  setLang(langFor(look.getPrefs().lang, app.getPreferredSystemLanguages()[0] ?? app.getLocale()))
+  setLang(langFor(look.getPrefs().lang, app.locale))
   setMenu()
 }
 // The page asks, before its modules load, which language to show (they translate as they are evaluated): see src/renderer/src/bridge.
 serve('boot', () => ({ lang: getLang() }))
 
-app.whenReady().then(() => {
+app.ready().then(() => {
+  started = true
   startLog()
   applyLang()
-  // ponytail: unpackaged runs only; a packaged build takes resources/icon.icns from its packager config
-  if (!app.isPackaged) app.dock?.setIcon(join(import.meta.dirname, '../../resources/icon.png'))
-  protocol.handle('tg-asset', (req) => {
-    const u = new URL(req.url)
+  // tg-asset://look/<file> serves the imported theme and icon files, tg-asset://img/<name> pasted images, tg-asset://out/<pid>/<name> agent output, tg-asset://meet/<id>/<file> meeting snapshots (read-only, those folders only).
+  assets.serve((u) => {
     const rel = decodeURIComponent(u.pathname.slice(1))
     const [pid, ...name] = rel.split('/')
     const file = u.host === 'look' ? look.lookAssetPath(rel) : u.host === 'img' ? chats.pastePath(rel) : u.host === 'out' ? chats.outPath(pid, name.join('/')) : u.host === 'meet' ? meetings.snapshotPath(pid, name.join('/')) : null
     const notFound = () => new Response('not found', { status: 404 })
-    // a missing file (a deleted paste, a moved worktree) is a 404, not a rejected fetch Electron prints on every request
-    return file ? net.fetch(pathToFileURL(file).toString()).catch(notFound) : notFound()
+    // a missing file (a deleted paste, a moved worktree) is a 404
+    return file ? fetch(pathToFileURL(file).toString()).catch(notFound) : notFound()
   })
   projects = load<Project[]>('projects.json', []).map((p) => ({ ...p, path: slash(p.path) }))
   looseFiles = load<string[]>('loose-files.json', [])
@@ -716,13 +689,9 @@ app.whenReady().then(() => {
     void pushOutdated()
   }, 24 * 3600_000).unref()
   app.on('activate', showWindow)
-  nativeTheme.on('updated', tintOverlay)
 })
 
 const showWindow = () => void (chats.showApp() || createWindow())
-
-// The window only goes away while quitting (closing it hides it, or quits on Windows).
-app.on('window-all-closed', () => app.quit())
 
 let dirtyPaths: string[] = [] // editor files with unsaved edits, kept current by the renderer
 
@@ -743,26 +712,24 @@ async function askToQuit(): Promise<'quit' | 'save' | 'cancel'> {
     unsaved ? `${t('Not saved yet:')}\n${dirtyPaths.slice(0, 10).map((p) => `• ${basename(p)}`).join('\n')}${unsaved > 10 ? `\n${t('• and {n} more', { n: unsaved - 10 })}` : ''}` : '',
   ].filter(Boolean).join('\n\n')
   const buttons = unsaved ? [t('Save and quit'), t('Discard and quit'), t('Cancel')] : [t('Stop everything and quit'), t('Cancel')]
-  const win = chats.appWindow()
-  const o = { type: 'warning' as const, buttons, defaultId: 0, cancelId: buttons.length - 1, message: t('Quit those guys?'), detail }
-  const { response: i } = win?.isVisible() ? await dialog.showMessageBox(win, o) : await dialog.showMessageBox(o)
+  const i = await dialog.ask({ kind: 'warning', title: t('Quit those guys?'), detail, buttons, cancel: buttons.length - 1 })
   return i === buttons.length - 1 ? 'cancel' : unsaved && i === 0 ? 'save' : 'quit'
 }
 
 let quitting = false
 let asking = false // a second ⌘Q while saving must not open another dialog
-app.on('before-quit', async (e) => {
+/** Whatever asks to quit (⌘Q, the menu, an update, the last window) comes here first; `cancel` keeps the app up. */
+app.onQuit(async () => {
   if (quitting) return
-  e.preventDefault()
-  if (asking) return
+  if (asking) return 'cancel'
   asking = true
   try {
     const choice = await askToQuit()
-    if (choice === 'cancel') return
-    const wc = mainWin && !mainWin.isDestroyed() ? mainWin.webContents : undefined
+    if (choice === 'cancel') return 'cancel'
+    const wc = mainWin && !mainWin.destroyed ? mainWin.page : undefined
     if (choice === 'save' && !(await mcp.askRenderer(wc, 'app_save_all', {}).catch(() => false))) {
-      await dialog.showMessageBox({ type: 'error', message: t('Some files could not be saved'), detail: t('Nothing was closed. Save or discard them, then quit again.') })
-      return
+      await dialog.ask({ kind: 'error', title: t('Some files could not be saved'), detail: t('Nothing was closed. Save or discard them, then quit again.'), buttons: ['OK'] })
+      return 'cancel'
     }
     await mcp.askRenderer(wc, 'app_flush', {}).catch(() => {}) // pending layout saves; best effort
     await Promise.race([sync.syncNow(), new Promise((r) => setTimeout(r, 5000))]) // the last turns, to the other computers; best effort
@@ -775,7 +742,7 @@ app.on('before-quit', async (e) => {
     chats.stopAll()
     lsp.stopAllServers()
     mcp.stopMcp()
-    pty.killAll().finally(() => app.quit())
+    await pty.killAll()
   } finally {
     asking = false
   }

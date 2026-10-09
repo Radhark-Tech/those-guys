@@ -2,7 +2,7 @@
 // out (a worktree of its project, or the project's own branch), read with a guide an agent writes from that checkout,
 // tested by an agent there, and reviewed back on GitHub.
 // ~/those-guys/reviews/<owner>/<repo>/: pr-N.json (the guide, ticks and notes), pr-N.diff (for the agent), pr-N/ (the worktree).
-import { shell } from 'electron'
+import { desktop } from '../sidecar/host'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
@@ -304,7 +304,7 @@ export const cleanup = (repo: string, n: number) => serial(async () => {
 export async function reveal(repo: string, n: number) {
   const p = await projectFor(repo)
   const dir = await treeDir(p, repo, n)
-  void shell.openPath(existsSync(dir) ? dir : (p?.path ?? (existsSync(dirname(base(repo, n))) ? dirname(base(repo, n)) : reviewsDir())))
+  void desktop.openPath(existsSync(dir) ? dir : (p?.path ?? (existsSync(dirname(base(repo, n))) ? dirname(base(repo, n)) : reviewsDir())))
 }
 
 /* ---------- the guide: one read-only turn on the picked agent ---------- */

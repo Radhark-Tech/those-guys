@@ -5,7 +5,8 @@ import { useApp, set, get, curSession, isDraft, acctColor, acctIcon, acctName, s
 import { addProject, showProject, closeProject, openProject, splitProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick } from '../state/actions'
 import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem } from '../ui'
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../../shared/types'
-import { call, errText, kbd, OS } from '../api'
+import { call, errText, isWin, kbd, OS } from '../api'
+import { WinControls } from './WinControls'
 import { Avatar, setPref, pickPalette, useRailIcons, useCalRail } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
@@ -169,6 +170,7 @@ export function ProjectTabs({ i }: { i: number }) {
         <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
       </button>
       {i === n - 1 && <Avatar />}
+      {isWin && i === n - 1 && <WinControls />}
       {creating && <NewProject onClose={() => setCreating(false)} />}
       {/* a tab dragged onto the window's left or right half opens there as a side; split, onto the other side it moves there */}
       {zones.length > 0 && (

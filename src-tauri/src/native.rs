@@ -55,7 +55,7 @@ pub fn notify(app: &AppHandle, params: &Value) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let app = app.clone();
-        // Waits for the click on its own thread: Electron's notification said `click`, and the app comes to the front.
+        // Waits for the click on its own thread; the click is told to the app's logic, which brings the window up.
         std::thread::spawn(move || {
             let _ = mac_notification_sys::set_application("com.thoseguys.app");
             let mut notification = mac_notification_sys::Notification::new();
@@ -154,7 +154,7 @@ pub async fn ask_permission(kind: &str) -> bool {
 
 // ---- screens --------------------------------------------------------------------------------------------------------
 
-/// The screens in logical pixels, the way Electron's `screen` reports them.
+/// The screens in logical pixels.
 pub fn displays(app: &AppHandle) -> Value {
     let list = app.available_monitors().unwrap_or_default();
     let rect = |x: f64, y: f64, w: f64, h: f64| json!({ "x": x.round(), "y": y.round(), "width": w.round(), "height": h.round() });

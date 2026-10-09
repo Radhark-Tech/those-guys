@@ -60,9 +60,13 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .top { grid-area:top; display:flex; align-items:stretch; padding-top:8px; background:color-mix(in srgb, var(--chrome) var(--top-mix, 88%), #000); box-shadow:inset 0 -1px var(--line); -webkit-app-region:drag }
 .top > * { -webkit-app-region:no-drag }
 .top .lights { width:76px; flex:none; -webkit-app-region:drag }
-/* Windows: no traffic lights on the left; its caption buttons cover the right end (window controls overlay) */
+/* Windows: no traffic lights on the left; the page's own caption buttons (WinControls) sit at the right end */
 [data-platform=win32] .top .lights { width:12px }
-[data-platform=win32] .top { padding-right:calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) }
+.wincontrols { display:flex; align-self:stretch; margin-top:-8px; flex:none }
+.wincontrols button { width:46px; border:0; background:none; color:var(--text); display:grid; place-items:center; cursor:default }
+.wincontrols button:hover { background:color-mix(in srgb, var(--text) 12%, transparent) }
+.wincontrols button.close:hover { background:#e81123; color:#fff }
+.wincontrols svg { width:10px; height:10px }
 /* Tabs sit on a darker strip; the selected one is a folder tab in the chrome color that runs into the view below,
    with curved feet and the wordmark's colors along its top. Shrink like browser tabs. */
 .ptabs { display:flex; align-items:flex-end; gap:2px; padding:0 12px; min-width:0; overflow-x:auto; scrollbar-width:none }

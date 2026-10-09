@@ -7,7 +7,7 @@ import { createServer, type Server, type Socket } from 'node:net'
 import { chmodSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import type { WebContents } from 'electron'
+import type { Page } from '../sidecar/host'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
@@ -32,20 +32,20 @@ export const setupCommand = () =>
 interface Deps {
   projects: () => Project[]
   openPath: (path: string) => Project
-  window: () => WebContents | undefined
+  window: () => Page | undefined
 }
 
 /* ---------- renderer round trip: the pane layout lives there, so layout tools run its own actions ---------- */
 
 const waiting = new Map<string, { ok: (v: unknown) => void; fail: (e: Error) => void }>()
 
-export function askRenderer(wc: WebContents | undefined, name: string, args: object): Promise<any> {
-  if (!wc || wc.isDestroyed()) return Promise.reject(new Error('The app window is closed. Open it and try again.'))
+export function askRenderer(wc: Page | undefined, name: string, args: object): Promise<any> {
+  if (!wc || wc.destroyed) return Promise.reject(new Error('The app window is closed. Open it and try again.'))
   const reqId = randomUUID()
   return new Promise((ok, fail) => {
     const t = setTimeout(() => (waiting.delete(reqId), fail(new Error(`${name} timed out in the app window`))), 30_000)
     waiting.set(reqId, { ok: (v) => (clearTimeout(t), ok(v)), fail: (e) => (clearTimeout(t), fail(e)) })
-    wc.send('tg:event', 'mcp:call', { reqId, name, args })
+    wc.send('mcp:call', { reqId, name, args })
   })
 }
 
