@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, Notification, shell, type WebContents } from 'electron'
 import { QUICK, SOUNDS, isStage, type Sound } from '../shared/types'
-import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, RateLimit, WorkflowRun } from '../shared/types'
+import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
 import { load, save, appendLine, readLines, dataDir, replaceFile } from './store'
 import { log } from './log'
 import { getAccount, listAccounts } from './accounts'
@@ -470,6 +470,75 @@ export function leaveTeam(id: string) {
   append(id, { t: 'notice', text: t('Left the team · continuing alone'), team: true, ts: Date.now() })
 }
 
+/** Show something a chat is waiting on; the user's reply (or `aborted` on stop) resolves it and is logged. */
+function askIn<T>(id: string, signal: AbortSignal, show: (reqId: string) => AgentEvent, reply: (reqId: string, v: T) => AgentEvent, aborted: T) {
+  return new Promise<T>((resolve) => {
+    const reqId = randomUUID()
+    const done = (v: T) => {
+      asks.delete(reqId)
+      resolve(v) // first: a failed log write must not leave the agent waiting
+      append(id, { ...reply(reqId, v), ts: Date.now() } as LogEntry)
+    }
+    asks.set(reqId, done)
+    signal.addEventListener('abort', () => asks.has(reqId) && done(aborted))
+    append(id, { ...show(reqId), ts: Date.now() } as LogEntry)
+  })
+}
+
+export interface Task {
+  cwd: string
+  meta: ChatMeta
+  signal: AbortSignal
+  say: (text: string) => void
+  /** One question in the chat's question box; the answer, or null when dismissed or stopped. */
+  ask: (q: Question) => Promise<string | null>
+  /** A command line in the chat, done or failed with its message. */
+  run: <T>(summary: string, f: () => Promise<T>) => Promise<T>
+}
+/**
+ * Work the app does in a chat (Ship): it holds the chat like a turn (busy, esc stops it, no message starts meanwhile),
+ * says what happens, asks in the question box and shows its commands. Resolves when it's over.
+ */
+export async function chatTask(id: string, f: (k: Task) => Promise<void>) {
+  const meta = all()[id]
+  if (!meta) return
+  if (running.has(id)) return send('chat:error', { chatId: id, text: t('Still working on the last message. Press esc to interrupt.') })
+  const ctrl = new AbortController()
+  const run = startRunning(id, ctrl)
+  const say = (text: string) => append(id, { t: 'notice', text, ts: Date.now() })
+  try {
+    if (meta.done) update(id, { done: false })
+    await f({
+      cwd: cwdOf(meta),
+      meta,
+      signal: ctrl.signal,
+      say,
+      ask: (q) => askIn<Record<string, string> | null>(id, ctrl.signal, (reqId) => ({ t: 'question', reqId, questions: [q] }), (reqId, answers) => ({ t: 'question_done', reqId, answers }), null).then((a) => a?.[q.question] ?? null),
+      run: async (summary, g) => {
+        const tid = randomUUID()
+        append(id, { t: 'tool_start', id: tid, name: 'Bash', summary, ts: Date.now() })
+        try {
+          const v = await g()
+          append(id, { t: 'tool_result', id: tid, ok: true, summary: '', ts: Date.now() })
+          return v
+        } catch (err: any) {
+          append(id, { t: 'tool_result', id: tid, ok: false, summary: String(err?.stderr || err?.message || err).trim().split('\n').slice(0, 6).join('\n'), ts: Date.now() })
+          throw err
+        }
+      },
+    })
+  } catch (err: any) {
+    if (!ctrl.signal.aborted) append(id, { t: 'error', text: String(err?.stderr || err?.message || err).trim(), ts: Date.now() })
+  } finally {
+    running.delete(id)
+    try {
+      if (ctrl.signal.aborted) say('Interrupted.')
+    } finally {
+      try { send('chat:busy', { chatId: id, busy: false }) } finally { run.finish() }
+    }
+  }
+}
+
 export function answerPermission(reqId: string, decision: PermissionDecision) {
   pendingPerms.get(reqId)?.(decision)
 }
@@ -581,19 +650,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     append(id, { ...e, ts: Date.now() } as LogEntry)
     if (e.t === 'turn_end' && e.ctx != null) update(id, { ctx: e.ctx })
   }
-  /** Show something the agent is waiting on; the user's reply (or `aborted` on stop) resolves it and is logged. */
-  const ask = <T,>(show: (reqId: string) => AgentEvent, reply: (reqId: string, v: T) => AgentEvent, aborted: T) =>
-    new Promise<T>((resolve) => {
-      const reqId = randomUUID()
-      const done = (v: T) => {
-        asks.delete(reqId)
-        resolve(v) // first: a failed log write must not leave the agent waiting
-        append(id, { ...reply(reqId, v), ts: Date.now() } as LogEntry)
-      }
-      asks.set(reqId, done)
-      ctrl.signal.addEventListener('abort', () => asks.has(reqId) && done(aborted))
-      append(id, { ...show(reqId), ts: Date.now() } as LogEntry)
-    })
+  const ask = <T,>(show: (reqId: string) => AgentEvent, reply: (reqId: string, v: T) => AgentEvent, aborted: T) => askIn(id, ctrl.signal, show, reply, aborted)
   const o: RunOptions = {
     account,
     model: meta.model.model,

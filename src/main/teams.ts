@@ -7,8 +7,7 @@ import type { ChatMeta, ModelChoice, Team, TeamDraft, Worker } from '../shared/t
 import { TeamDraftSchema, TeamSchema } from '../shared/ipc'
 import { accountsWithModels, getAccount, localAccountId } from './accounts'
 import { resolveModel } from './agents/models'
-import { runClaude, type RunOptions } from './agents/claude'
-import { runCodex } from './agents/codex'
+import { oneTurn } from './agents/turn'
 import { createChat, getChat, send } from './chats'
 import { replaceFile } from './store'
 import { home, parseHeader, slug } from './workflows'
@@ -180,30 +179,7 @@ export function parseTeamDraft(reply: string): TeamDraft {
 export async function buildTeam(text: string, model: ModelChoice, draft?: TeamDraft): Promise<TeamDraft> {
   const account = getAccount(model.accountId)
   if (!account) throw new Error(t('That agent account is gone. Pick another.'))
-  const signal = AbortSignal.timeout(5 * 60_000)
-  let reply = ''
-  let failed = ''
-  const o: RunOptions = {
-    account,
-    model: resolveModel(account, model.model).model,
-    effort: model.effort,
-    mode: 'review',
-    cwd: home(),
-    prompt: builderPrompt(text, draft),
-    signal,
-    emit: (e) => {
-      if (e.t === 'text') reply += e.text + '\n'
-      if (e.t === 'error') failed = e.text
-    },
-    onSession: () => {},
-    onRateLimit: () => {},
-    askPermission: async () => 'deny',
-    askQuestions: async () => null,
-    askPlan: async () => ({ feedback: 'No plan needed. Reply with the JSON block only.' }),
-  }
-  mkdirSync(o.cwd, { recursive: true })
-  await (account.provider === 'claude' ? runClaude(o) : runCodex(o))
-  if (!reply.trim()) throw new Error(failed || (signal.aborted ? t('The agent took too long.') : t('The agent sent no reply.')))
+  const reply = await oneTurn(model, home(), builderPrompt(text, draft))
   const d = parseTeamDraft(reply)
   const known = (m: ModelChoice): ModelChoice => {
     const a = getAccount(m.accountId) ?? account

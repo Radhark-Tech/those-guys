@@ -1,6 +1,6 @@
 // The one contract between renderer and main: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import type { Account, CalEvent, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t } from './i18n'
 import type { Detected, Look, Prefs } from '../main/look'
@@ -214,6 +214,13 @@ export interface Calls {
   'teams:delete': (id: string) => void
   /** The picked agent turns a sentence into a team; pass the current one to change it. */
   'teams:build': (text: string, model: ModelChoice, draft?: TeamDraft) => TeamDraft
+
+  /** The toolbar's Ship: its questions run in this chat; resolves once it's over. */
+  'ship:start': (chatId: string) => void
+  /** A project's Ship flow; the default one (saved: false) until it's saved. */
+  'ship:get': (projectId: string) => { flow: ShipFlow; saved: boolean }
+  /** Save a project's Ship flow; none goes back to the default. */
+  'ship:save': (projectId: string, flow?: ShipFlow) => void
 
   /** Every meeting in ~/those-guys/meetings, newest first. */
   'meetings:list': () => Meeting[]
@@ -457,6 +464,9 @@ export const ARGS: { [K in CallName]: string } = {
   'teams:save': 'o',
   'teams:delete': 's',
   'teams:build': 's o o?',
+  'ship:start': 's',
+  'ship:get': 's',
+  'ship:save': 's o?',
   'meetings:list': '',
   'meetings:get': 's',
   'meetings:current': '',
@@ -608,6 +618,17 @@ export const TeamSchema = z.object({
   workers,
   instructions: z.string(),
 })
+export const ShipFlowSchema = z.object({
+  steps: z.array(z.object({
+    kind: z.enum(['ship', 'draft', 'pr', 'commit', 'body', 'isdraft', 'custom']),
+    header: z.string().trim().max(40),
+    question: z.string().trim().max(500),
+    no: z.enum(['stop', 'skip', 'redraft']),
+  }).strict()).max(20),
+  model: ModelChoiceSchema.optional(),
+  notes: z.string().max(4000),
+  draftPr: z.boolean(),
+}).strict()
 export const TeamDraftSchema = z.object({
   name: z.string().trim().min(1).max(120),
   model: ModelChoiceSchema,
