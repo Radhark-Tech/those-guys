@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { errText, isWin, OS } from '../api'
+import { canRecordMeetings, errText, isLinux, isWin, OS } from '../api'
 import { create } from 'zustand'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -157,7 +157,7 @@ function SyncStep({ fresh }: { fresh: () => void }) {
       <h1 className="hi"><span>t</span><span>h</span><span>o</span><span>s</span><span>e</span>&nbsp;guys</h1>
       <h3>{t('Sync with GitHub?')}</h3>
       <p>{t('Your name, settings, chats, workflows and meetings on all your computers, kept in a private repo on your GitHub. Set up on another computer already? It all comes right over.')}</p>
-      {gh === 'missing' && <p>{withEl(t("Needs the GitHub CLI: install it ({cmd} or cli.github.com), then run gh auth login. It's picked up when you're back here, no restart needed."), 'cmd', <span className="mono">{isWin ? 'winget install GitHub.cli' : 'brew install gh'}</span>)}</p>}
+      {gh === 'missing' && <p>{withEl(t("Needs the GitHub CLI: install it ({cmd} or cli.github.com), then run gh auth login. It's picked up when you're back here, no restart needed."), 'cmd', <span className="mono">{isWin ? 'winget install GitHub.cli' : isLinux ? 'sudo apt install gh' : 'brew install gh'}</span>)}</p>}
       {gh === 'login' && <p>{withEl(t("Sign in to GitHub first: run {cmd} in a terminal, then come back here."), 'cmd', <span className="mono">gh auth login</span>)}</p>}
       <div className="acts">
         <button className="btn ghost" onClick={fresh} disabled={busy}>{t('Start fresh')}</button>
@@ -307,8 +307,8 @@ function AppSettings() {
   const p = useProfile((s) => s.prefs) ?? {}
   return (
     <div className="tgls">
-      <Toggle on={!!p.awake} set={(v) => setPref({ awake: v })} label={isWin ? t('Keep the PC awake') : t('Keep Mac awake')} hint={t('While the app is open. Closing the lid still sleeps unless an external display is connected.')} />
-      {!isWin && <Toggle on={p.snapshots !== false} set={(v) => setPref({ snapshots: v })} label={t('Snapshot shared screens in meetings')} hint={t('While recording, a picture of each new screen someone shares in Gather, Meet, Teams or Zoom goes into the meeting and its summary. Both ⌘ adds one by hand.')} />}
+      <Toggle on={!!p.awake} set={(v) => setPref({ awake: v })} label={isWin ? t('Keep the PC awake') : isLinux ? t('Keep Linux awake') : t('Keep Mac awake')} hint={t('While the app is open. Closing the lid still sleeps unless an external display is connected.')} />
+      {canRecordMeetings && <Toggle on={p.snapshots !== false} set={(v) => setPref({ snapshots: v })} label={t('Snapshot shared screens in meetings')} hint={t('While recording, a picture of each new screen someone shares in Gather, Meet, Teams or Zoom goes into the meeting and its summary. Both ⌘ adds one by hand.')} />}
       {isWin && (
         <>
           <Toggle on={!!p.mcp} set={(v) => setPref({ mcp: v })} label={t('Let agents control this app')} hint={t('Claude Code in a terminal can open projects, chats and panes here.')} />

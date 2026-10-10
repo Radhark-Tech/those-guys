@@ -16,10 +16,16 @@ declare global {
 
 export const call = window.tg.call
 export const isWin = window.tg.platform === 'win32'
+export const isLinux = window.tg.platform === 'linux'
+export const canRecordMeetings = window.tg.platform === 'darwin'
 /** A path from the editor (VS Code's fsPath is `c:\\x` on Windows) as the rest of the app writes it: `C:/x`. */
 export const slash = (p: string) => slashPath(p, isWin)
 /** This OS's names in UI text. */
-export const OS = isWin ? { name: 'Windows', files: t('File Explorer'), machine: t('this PC'), viewer: t('Photos') } : { name: 'macOS', files: 'Finder', machine: t('this Mac'), viewer: t('Preview') }
+export const OS = isWin
+  ? { name: 'Windows', files: t('File Explorer'), machine: t('this PC'), viewer: t('Photos') }
+  : isLinux
+    ? { name: 'Linux', files: t('File manager'), machine: t('this computer'), viewer: t('Image viewer') }
+    : { name: 'macOS', files: 'Finder', machine: t('this Mac'), viewer: t('Preview') }
 /** Shortcut labels in this OS's spelling: ⌘W, or Ctrl+W on Windows. */
 export const kbd = (s: string) => keysFor(s, isWin)
 /**

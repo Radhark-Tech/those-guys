@@ -3,7 +3,7 @@ import { useApp, set, acct, acctLogo, modelLabel, defaultModel, effortLabel, sho
 import { openMeeting, refreshMeetings, startMeeting, meetingChat, discussMeeting, loadChat } from '../state/actions'
 import { popAt, closePop, confirmDlg, NewButton } from '../ui'
 import { useShallow } from 'zustand/react/shallow'
-import { call, errText, isWin, OS } from '../api'
+import { call, canRecordMeetings, errText, isWin, OS } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane, md } from '../panes/ChatPane'
 import { bubbles, fromNotes, lineAt } from './bubbles'
@@ -243,7 +243,7 @@ export function MeetingsView() {
   const list = useApp((s) => s.meetings)
   const sel = useApp((s) => s.meetSel)
   const liveId = useApp((s) => s.meetLive?.id)
-  const hasCal = useApp((s) => !!s.cal?.accounts.length) && !isWin
+  const hasCal = useApp((s) => !!s.cal?.accounts.length) && canRecordMeetings
   useEffect(() => void refreshMeetings(), [])
   const cur = list.find((m) => m.id === sel.id)
   // the search: every meeting's text, in main; ⌘F gets here unless another side has the focus or it's in the chat beside (its find bar)
@@ -308,7 +308,7 @@ export function MeetingsView() {
       <nav className="slist" aria-label={t('Meetings')}>
         <div className="shead">
           <b>{t('Meetings')}</b>
-          {!isWin && <NewButton title={t('Record a meeting')} onClick={() => set({ meetSel: { id: 'new' } })} />}
+          {canRecordMeetings && <NewButton title={t('Record a meeting')} onClick={() => set({ meetSel: { id: 'new' } })} />}
         </div>
         {list.length > 0 && (
           <label className="msearch">
@@ -358,7 +358,7 @@ export function MeetingsView() {
         {hasCal ? <ComingUp /> : (
         <div className="welcome">
           <div>
-            {isWin ? (
+            {!canRecordMeetings ? (
               <p>{t('Recording meetings needs the Mac app for now.')}<br />{t('Meetings recorded there show up here once Sync is on (Profile → Sync).')}</p>
             ) : (
               <>
@@ -431,7 +431,7 @@ function Start({ title: initial }: { title?: string }) {
             </select>
             <small>{picked ? t('Read straight from this mic, without echo cancellation: wear headphones if the others come out of the speakers.') : t('Follows the Mac’s input setting, with echo cancellation.')}</small>
           </label>
-          <div><button className="btn go" disabled={busy || !!liveId || isWin} title={isWin ? t('Recording needs the Mac app for now') : undefined} onClick={go}>{t('Start recording')}</button></div>
+          <div><button className="btn go" disabled={busy || !!liveId || !canRecordMeetings} title={!canRecordMeetings ? t('Recording needs the Mac app for now') : undefined} onClick={go}>{t('Start recording')}</button></div>
           <p className="mnote">{t('Records what this Mac plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.')}</p>
         </div>
       </div>

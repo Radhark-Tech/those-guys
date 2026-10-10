@@ -5,6 +5,9 @@ description = "Those guys: a workspace for coding agents, shells and an editor, 
 authors = ["Radhark"]
 edition = "2021"
 
+# This app is nested inside HostApp's Cargo workspace.
+[workspace]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

@@ -4,7 +4,7 @@ import { marked } from 'marked'
 import { useApp, get, set, acct, acctLogo, modelLabel, defaultModel, effortLabel, toast, ago, type Side as WinSide } from '../state/store'
 import { refreshPrs, openPr, loadChat, addProject, prFilter, setPrFilter, followUpPr, splitSide, closeSide, type PrFilter } from '../state/actions'
 import { popAt, closePop, menuAt, confirmDlg } from '../ui'
-import { call, errText, isWin, mod, kbd } from '../api'
+import { call, errText, isLinux, isWin, mod, kbd } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane } from '../panes/ChatPane'
 import { Loader } from '../panes/AgentMark'
@@ -174,7 +174,7 @@ export function ReviewView() {
           {gh === 'missing' || gh === 'login' ? (
             <div className="sempty rgh">
               {gh === 'missing' ? t('Reviewing needs the GitHub CLI. Install it, then log in:') : t('Log in to the GitHub CLI:')}
-              {gh === 'missing' && <code>{isWin ? 'winget install GitHub.cli' : 'brew install gh'}</code>}
+              {gh === 'missing' && <code>{isWin ? 'winget install GitHub.cli' : isLinux ? 'sudo apt install gh' : 'brew install gh'}</code>}
               <code>gh auth login</code>
               <button className="btn" onClick={() => void load(true)}>{t('Check again')}</button>
             </div>
