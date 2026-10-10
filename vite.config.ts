@@ -22,7 +22,7 @@ export default defineConfig({
   // VS Code's workers (editor, TextMate) are ES modules
   worker: { format: 'es' },
   build: {
-    outDir: fileURLToPath(new URL('./dist', import.meta.url)),
+    outDir: fileURLToPath(new URL('./dist-web', import.meta.url)),
     emptyOutDir: true,
     rollupOptions: {
       // @vscode/diff imports node:fs/promises only on a `process.versions.node` branch, which never runs in the renderer.
