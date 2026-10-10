@@ -15,8 +15,7 @@
   <a href="#build-from-source">Build from source</a>
 </p>
 
-<!-- TODO hero: 10-15s GIF, Sessions with a chat + shell tiled, switch model mid-chat, open Code beside. Save as docs/media/hero.gif -->
-> **Hero GIF goes here:** tiled chat + shell, model switch mid-chat, Code opened beside.
+![Sessions with a chat and a shell tiled, a model switch mid-chat, Code opened beside](docs/media/hero.gif)
 
 ---
 
@@ -34,13 +33,13 @@ Agent CLIs live in terminals. Terminals don't know about your other accounts, yo
 
 Terminal-native chats next to your own shells (`make dev`, `ngrok`, anything) in a free-form split layout, saved per project. A sidebar keeps every session, done ones included, to pick up later.
 
-> **Screenshot:** Sessions view, 3 panes (Claude chat, Codex chat, shell), sidebar with status dots.
+![Sessions](docs/media/sessions.png)
 
 ### One model picker, every account
 
 Models grouped by the account they belong to: several Claude and Codex logins side by side. Pick one and keep talking. The new model resumes with only the turns it missed.
 
-> **Screenshot:** model picker open, two Claude accounts + one Codex, effort levels.
+![Model picker](docs/media/model-picker.png)
 
 ### Split screen
 
@@ -58,42 +57,43 @@ Double-tap left ⌘ anywhere on your Mac. Ask a quick question, drop a screensho
 
 A VS Code–grade editor (Monaco) per project: file tree, search, diffs, your VS Code theme.
 
-> **Screenshot:** Code view, explorer + diff open.
+![Code](docs/media/code.png)
 
 ### Review
 
 Every PR waiting on you, across all repos. An agent writes a guided tour of the change, flags spot-checks right on the diff lines, and answers questions about the PR (⌘J). Comment and submit to GitHub without leaving the app.
 
-> **Screenshot:** Review Guide tab with amber spot-check callouts + Ask card open.
+![Review](docs/media/review.png)
 
 ### Teams
 
 One orchestrator, many workers. The orchestrator plans and validates, workers implement and review, copies spin up as needed. You only talk to the orchestrator.
 
-> **Screenshot:** orchestrator chat with team tree on the right, live worker card.
+![Teams](docs/media/teams.png)
 
 ### Workflows
 
 Automations that run on your Claude or Codex account: on demand, on a schedule, or after a meeting. Built by describing them in a sentence.
 
-> **Screenshot:** Workflows editor + a run.
+![Workflows](docs/media/workflows.png)
 
 ### Ship
 
 The pink sailboat beside Done. The chat's model drafts the PR name, commit message and description from the diff; you confirm, the app commits, pushes and opens the PR.
 
-<!-- TODO: short GIF, hover sailboat → SHIP! → drafted questions → PR link. docs/media/ship.gif -->
-> **GIF:** Ship flow, sailboat hover to opened PR.
+![Ship](docs/media/ship.gif)
 
 ### Meetings
 
 Granola-style notes for your calls, fully on device (macOS 26 speech, no tokens, audio never written). Type along the live transcript, hit **Enhance notes**, get summary and action items. Shared screens are captured automatically. Calendar nudges with a brief from past meetings, search and Ask across every meeting, Send to Slack.
 
-> **Screenshot:** a meeting with notes + transcript drawer + snapshots.
+![Meetings](docs/media/meetings.png)
 
 ### Sync
 
 Chats, workflows, meetings and settings follow you to your other computers through a private git repo you own.
+
+![Sync](docs/media/sync.png)
 
 ## Install
 
