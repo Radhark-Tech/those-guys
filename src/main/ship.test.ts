@@ -37,7 +37,7 @@ vi.mock('./chats', () => ({
       run: async (_s, g) => g(),
     }),
 }))
-import { ship, fill } from './ship'
+import { ship, fill, parseDraft } from './ship'
 
 const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' }
 const git = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, env }).toString().trim()
@@ -45,6 +45,11 @@ const git = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, env }
 describe('ship', () => {
   it('fills $vars and leaves unknown ones', () => {
     expect(fill('Ship $branch to $base? $nope', { branch: 'b', base: 'main' })).toBe('Ship b to main? $nope')
+  })
+
+  it('reads a draft whose description has its own ``` block', () => {
+    expect(parseDraft('Here:\n```json\n{"pr_name":"feat: x","pr_body":"a\\n```ts\\ncode\\n```\\nb"}\n```')).toEqual({ pr_name: 'feat: x', pr_body: 'a\n```ts\ncode\n```\nb' })
+    expect(() => parseDraft('nope')).toThrow(/wasn't a draft/)
   })
 
   it('on main: asks, redrafts a declined name, takes a typed commit message, branches off, commits, pushes and opens the PR', async () => {

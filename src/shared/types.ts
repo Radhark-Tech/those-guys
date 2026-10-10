@@ -119,7 +119,7 @@ export type AgentEvent =
   | { t: 'tool_result'; id: string; ok: boolean; summary: string }
   | { t: 'permission'; reqId: string; tool: string; summary: string; role?: string } // role: a team worker's, asked in its orchestrator's chat
   | { t: 'permission_done'; reqId: string; decision: PermissionDecision }
-  | { t: 'question'; reqId: string; questions: Question[] }
+  | { t: 'question'; reqId: string; questions: Question[]; ship?: boolean }
   | { t: 'question_done'; reqId: string; answers: Record<string, string> | null } // null = dismissed
   | { t: 'plan'; reqId: string; plan: string }
   | { t: 'plan_done'; reqId: string; reply: PlanReply }
