@@ -110,6 +110,8 @@ export const PT: Record<string, string> = {
   'Terminal {n}': 'Terminal {n}',
   'Open the Console': 'Abrir o Console',
   'Show the Console': 'Mostrar o Console',
+  'Hide the terminal list': 'Recolher a lista de terminais',
+  'Show the terminal list': 'Mostrar a lista de terminais',
   'A sidebar item (⌘8) with terminals and split panes that need no project, opened in your home folder.': 'Um item na barra lateral (⌘8) com terminais e painéis divididos que não precisam de projeto, abertos na sua pasta pessoal.',
   'Terminals in your home folder': 'Terminais na sua pasta pessoal',
   'Add a terminal ⌘T': 'Adicionar um terminal ⌘T',

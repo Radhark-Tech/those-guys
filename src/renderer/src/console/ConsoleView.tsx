@@ -1,4 +1,4 @@
-import { useContext, useEffect } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { useApp, curSession, shown, sideSession, SideCtx } from '../state/store'
 import { closeSession, loadWs, newSession, switchSession } from '../state/actions'
 import { addPaneMenu } from '../chrome/Chrome'
@@ -11,7 +11,17 @@ import { t } from '../../../shared/i18n'
 /** A session nobody renamed is "Terminal 1", "Terminal 2"… in the order they were made (the stored name is the generic default). */
 const label = (name: string, n: number) => (name === 'New session' ? t('Terminal {n}', { n }) : shown(name))
 
-function ConsoleList() {
+const PANEL = (
+  <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></svg>
+)
+
+/** The list starts folded, every time the Console opens: the terminals get the whole width until it's asked for. */
+function useListOpen() {
+  const [open, setOpen] = useState(false)
+  return [open, () => setOpen(!open)] as const
+}
+
+function ConsoleList({ fold }: { fold: () => void }) {
   const w = useApp((s) => s.ws[CONSOLE])
   const side = useContext(SideCtx)
   const here = useApp((s) => sideSession(s, side)?.id)
@@ -20,6 +30,8 @@ function ConsoleList() {
     <nav className="slist" aria-label={t('Console')}>
       <div className="shead">
         <b>{t('Console')}</b>
+        <span className="grow" />
+        <button className="ib sq" title={t('Hide the terminal list')} aria-label={t('Hide the terminal list')} onClick={fold}>{PANEL}</button>
         <NewButton title={kbd(t('New session ⌘N'))} onClick={() => newSession(CONSOLE, 'shell', true)} />
       </div>
       <div className="sscroll">
@@ -39,12 +51,13 @@ function ConsoleList() {
   )
 }
 
-function ConsoleBar() {
+function ConsoleBar({ listOpen, fold }: { listOpen: boolean; fold: () => void }) {
   const side = useContext(SideCtx)
   const s = useApp((st) => sideSession(st, side))
   const shells = s?.panes.length ?? 0
   return (
     <div className="tbar">
+      {!listOpen && <button className="ib sq" title={t('Show the terminal list')} aria-label={t('Show the terminal list')} onClick={fold}>{PANEL}</button>}
       <div className="stitle">
         <b>{t('Console')}</b>
         <small>
@@ -67,12 +80,13 @@ function ConsoleBar() {
  */
 export function ConsoleView() {
   const ready = useApp((s) => !!s.ws[CONSOLE] && !!curSession(s.ws[CONSOLE]))
+  const [listOpen, fold] = useListOpen()
   useEffect(() => { void loadWs(CONSOLE) }, [])
   if (!ready) return <div className="view sessions" />
   return (
-    <div className="view sessions">
-      <ConsoleList />
-      <ConsoleBar />
+    <div className={`view sessions${listOpen ? '' : ' folded'}`}>
+      {listOpen && <ConsoleList fold={fold} />}
+      <ConsoleBar listOpen={listOpen} fold={fold} />
       <PaneTree pid={CONSOLE} />
     </div>
   )
