@@ -4,6 +4,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { fromWire, toWire } from '../../../shared/wire'
 
 type Listener = (channel: string, payload: unknown) => void
 
@@ -12,7 +13,15 @@ export async function installBridge() {
   const listeners = new Set<Listener>()
   await listen<[string, unknown]>('tg:event', ({ payload }) => {
     const [channel, data] = payload
-    listeners.forEach((fn) => fn(channel, data))
+    const value = fromWire(data)
+    // each on its own, as ipcRenderer.on listeners were: one that throws does not starve the rest
+    listeners.forEach((fn) => {
+      try {
+        fn(channel, value)
+      } catch (err) {
+        console.error(`tg.on ${channel}:`, err)
+      }
+    })
   })
 
   // A dropped file arrives as a path in the shell's own drop event; the page's File has only a name. Match them by name.
@@ -30,7 +39,14 @@ export async function installBridge() {
   }
 
   // The page's own warnings, errors and crashes go to the app's debug log, which a webview has no console window for.
-  const toLog = (level: string, ...parts: unknown[]) => void invoke('tg_call', { name: 'log:renderer', args: [level, parts.map((p) => (p instanceof Error ? (p.stack ?? p.message) : typeof p === 'string' ? p : JSON.stringify(p))).join(' ')] }).catch(() => {})
+  const text = (p: unknown) => {
+    try {
+      return JSON.stringify(p)
+    } catch {
+      return String(p) // circular, BigInt
+    }
+  }
+  const toLog = (level: string, ...parts: unknown[]) => void invoke('tg_call', { name: 'log:renderer', args: [level, parts.map((p) => (p instanceof Error ? (p.stack ?? p.message) : typeof p === 'string' ? p : text(p))).join(' ')] }).catch(() => {})
   for (const level of ['warn', 'error'] as const) {
     const original = console[level].bind(console)
     console[level] = (...parts: unknown[]) => (original(...parts), toLog(level, ...parts))
@@ -42,10 +58,12 @@ export async function installBridge() {
     platform,
     lang: lang as Window['tg']['lang'],
     pathOf: (file: File) => dropped.get(file.name) ?? '',
-    call: ((name: string, ...args: unknown[]) => invoke('tg_call', { name, args })) as Window['tg']['call'],
+    call: ((name: string, ...args: unknown[]) => invoke('tg_call', { name, args: toWire(args) }).then(fromWire, (e) => Promise.reject(e instanceof Error ? e : new Error(String(e))))) as Window['tg']['call'],
+    // each `on` is its own subscription, even of the same function
     on: (cb: Listener) => {
-      listeners.add(cb)
-      return () => void listeners.delete(cb)
+      const own: Listener = (channel, payload) => cb(channel, payload)
+      listeners.add(own)
+      return () => void listeners.delete(own)
     },
   }
 }

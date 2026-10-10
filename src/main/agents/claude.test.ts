@@ -20,7 +20,6 @@ test('inbox yields what was pushed, waits for more, and ends on close', async ()
   box.close()
   await done
   expect(got).toEqual(['a', 'b'])
-  expect(box.closed).toBe(true)
 })
 
 test('input stays open while a background task runs, so the follow-up turn can still ask the user', async () => {

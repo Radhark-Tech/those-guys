@@ -149,6 +149,10 @@ impl Ptys {
     }
 
     pub fn resize(&self, id: &str, cols: u16, rows: u16) {
+        // as Electron's pty.ts: anything outside 1..=1000 leaves the size alone
+        if !(1..=1000).contains(&cols) || !(1..=1000).contains(&rows) {
+            return;
+        }
         if let Some(shell) = self.get(id) {
             let _ = shell.master.lock().unwrap().resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
         }
@@ -224,4 +228,171 @@ fn hang_up(shell: &Shell) {
         }
     }
     let _ = shell.child.lock().unwrap().kill();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    /// Feeds `chunks` through `drain_utf8` the way the reader thread does and joins what comes out.
+    fn feed(chunks: &[&[u8]]) -> (String, Vec<u8>) {
+        let (mut pending, mut out) = (Vec::new(), String::new());
+        for chunk in chunks {
+            pending.extend_from_slice(chunk);
+            out.push_str(&drain_utf8(&mut pending));
+        }
+        (out, pending)
+    }
+
+    #[test]
+    fn multibyte_char_split_at_every_boundary_arrives_intact() {
+        let text = "a é € 😀 z";
+        let bytes = text.as_bytes();
+        for cut in 0..=bytes.len() {
+            let (out, rest) = feed(&[&bytes[..cut], &bytes[cut..]]);
+            assert_eq!(out, text, "split at byte {cut}");
+            assert!(rest.is_empty(), "split at byte {cut}");
+        }
+    }
+
+    #[test]
+    fn text_before_a_split_char_is_sent_at_once() {
+        let mut pending = b"ok \xE2\x82".to_vec(); // "€" is E2 82 AC
+        assert_eq!(drain_utf8(&mut pending), "ok ");
+        assert_eq!(pending, b"\xE2\x82");
+    }
+
+    #[test]
+    fn invalid_bytes_become_one_replacement_char_each() {
+        assert_eq!(feed(&[b"f\xFFo"]).0, "f\u{FFFD}o");
+        assert_eq!(feed(&[b"\xFF\xFE"]).0, "\u{FFFD}\u{FFFD}");
+    }
+
+    #[test]
+    fn truncated_sequence_followed_by_ascii_is_one_replacement_char() {
+        // E2 82 is cut short by 'A': one U+FFFD for the whole broken sequence (maximal subpart), then the 'A'
+        let (out, rest) = feed(&[b"\xE2\x82A"]);
+        assert_eq!(out, "\u{FFFD}A");
+        assert!(rest.is_empty());
+    }
+
+    #[test]
+    fn invalid_byte_after_a_held_prefix_is_resolved_on_the_next_read() {
+        let (out, rest) = feed(&[b"x\xE2\x82", b"y"]);
+        assert_eq!(out, "x\u{FFFD}y");
+        assert!(rest.is_empty());
+    }
+
+    #[test]
+    fn mixed_valid_invalid_and_split_input_never_loses_valid_text() {
+        let (out, rest) = feed(&[b"a\xFF\xC3", b"\xA9b\xF0\x9F", b"\x98\x80c"]);
+        assert_eq!(out, "a\u{FFFD}éb😀c");
+        assert!(rest.is_empty());
+    }
+
+    // ---- real shells (unix): the Shell is built by hand, create() needs a live AppHandle ----
+
+    #[cfg(unix)]
+    fn spawn(ptys: &Ptys, program: &str, args: &[&str]) -> (String, Arc<Shell>, mpsc::Receiver<String>) {
+        let mut command = CommandBuilder::new(program);
+        command.args(args);
+        command.env_clear();
+        command.env("PATH", "/usr/bin:/bin");
+        let pair = native_pty_system().openpty(PtySize { rows: 30, cols: 100, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let child = pair.slave.spawn_command(command).unwrap();
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        let writer = pair.master.take_writer().unwrap();
+        let shell = Arc::new(Shell {
+            pid: child.process_id(),
+            master: Mutex::new(pair.master),
+            writer: Mutex::new(writer),
+            child: Mutex::new(child),
+            cmd: None,
+            buffer: Mutex::new(String::new()),
+        });
+        let id = "pty-test".to_string();
+        ptys.shells.lock().unwrap().insert(id.clone(), Arc::clone(&shell));
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut pending, mut chunk) = (Vec::new(), [0u8; 4096]);
+            while let Ok(n) = reader.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                pending.extend_from_slice(&chunk[..n]);
+                if tx.send(drain_utf8(&mut pending)).is_err() {
+                    break;
+                }
+            }
+        });
+        (id, shell, rx)
+    }
+
+    /// Reads until `needle` shows up in the output (or 5 s pass) and returns everything read.
+    #[cfg(unix)]
+    fn read_until(rx: &mpsc::Receiver<String>, needle: &str) -> String {
+        let (mut all, deadline) = (String::new(), std::time::Instant::now() + Duration::from_secs(5));
+        while !all.contains(needle) {
+            let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else { break };
+            match rx.recv_timeout(left) {
+                Ok(part) => all.push_str(&part),
+                Err(_) => break,
+            }
+        }
+        all
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resize_ignores_zero_and_absurd_sizes_like_electron() {
+        // old pty.ts: `ok = n => Number.isInteger(n) && n > 0 && n <= 1000`; anything else leaves the size alone.
+        // The sidecar's src/main/pty.ts still filters before `pty.resize`, so this only guards the Rust side on its own.
+        let ptys = Ptys::default();
+        let (id, _shell, rx) = spawn(&ptys, "/bin/sh", &[]);
+        for (cols, rows) in [(0u16, 0u16), (0, 24), (80, 0), (1001, 24), (80, 1001), (u16::MAX, u16::MAX)] {
+            ptys.resize(&id, cols, rows);
+            ptys.write(&id, "stty size; echo mark$((0+1))\n");
+            let out = read_until(&rx, "mark1\r\n");
+            assert!(out.contains("30 100"), "resize({cols}, {rows}) should be ignored, shell sees: {out:?}");
+        }
+        ptys.kill(&id);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kill_removes_the_shell_and_hangs_up_its_whole_group() {
+        let ptys = Ptys::default();
+        let (id, shell, rx) = spawn(&ptys, "/bin/sh", &["-c", "sleep 60 & echo child=$!; wait"]);
+        let out = read_until(&rx, "\n");
+        let child: i32 = out.split("child=").nth(1).and_then(|s| s.trim().split_whitespace().next()).and_then(|s| s.parse().ok()).expect(&out);
+        assert_eq!(unsafe { libc::kill(child, 0) }, 0, "grandchild should be running");
+        ptys.kill(&id);
+        assert!(ptys.get(&id).is_none());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let gone = |pid| unsafe { libc::kill(pid, 0) } != 0;
+        while std::time::Instant::now() < deadline && !(gone(child) && shell.child.lock().unwrap().try_wait().unwrap().is_some()) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(shell.child.lock().unwrap().try_wait().unwrap().is_some(), "shell still running");
+        assert!(gone(child), "background child of the shell survived the hang-up");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn busy_flags_a_foreground_job_but_not_a_prompt() {
+        let ptys = Ptys::default();
+        let (id, _shell, rx) = spawn(&ptys, "/bin/sh", &["-i"]);
+        ptys.write(&id, "echo rea$((0+1))dy\n");
+        read_until(&rx, "rea1dy\r\n");
+        assert!(ptys.busy(&[id.clone()]).is_empty(), "idle prompt flagged busy");
+        ptys.write(&id, "sleep 30\n");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while ptys.busy(&[id.clone()]).is_empty() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(ptys.busy(&[id.clone()]).len(), 1, "running `sleep` not flagged");
+        ptys.kill(&id);
+    }
 }

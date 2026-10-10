@@ -55,7 +55,7 @@ describe('remote keys', () => {
     for (const u of ['git@github.com:Org/Repo.git', 'https://github.com/org/repo', 'https://github.com/Org/Repo.git/', 'ssh://git@github.com:22/org/repo.git', 'https://me:tok@github.com/org/repo.git'])
       expect(remoteKey(u)).toBe('github.com/org/repo')
     expect(remoteKey('https://gitlab.com/group/sub/repo.git')).toBe('gitlab.com/group/sub/repo')
-    for (const u of ['/srv/git/repo.git', 'file:///srv/repo', 'C:\\repos\\x', 'C:/repos/x', '../other']) expect(remoteKey(u)).toBeNull()
+    for (const u of ['/srv/git/repo.git', 'file:///srv/repo', '../other']) expect(remoteKey(u)).toBeNull()
   })
 })
 

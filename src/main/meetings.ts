@@ -234,11 +234,12 @@ function watchScreens(id: string, startedAt: number) {
 /** Both ⌘ while recording: the shot goes into the meeting, as if it were shared. */
 export async function saveSnapshot(png: Uint8Array) {
   if (!cur) return
+  // the meeting it was taken in, even if that one stops (or another starts) while the shell converts it
+  const id = cur.id
   const file = `${meetingClock(Date.now() - cur.startedAt).replace(/:/g, '-')}.jpg`
-  mkdirSync(join(dirOf(cur.id), 'snapshots'), { recursive: true })
-  writeFileSync(join(dirOf(cur.id), 'snapshots', file), await image.jpeg(Buffer.from(png), 80))
-  if (!cur) return
-  send('meeting:snapshot', { id: cur.id, file, manual: true })
+  mkdirSync(join(dirOf(id), 'snapshots'), { recursive: true })
+  writeFileSync(join(dirOf(id), 'snapshots', file), await image.jpeg(Buffer.from(png), 80))
+  send('meeting:snapshot', { id, file, manual: true })
 }
 
 /** Ask the recorder to finish: it flushes what it was still hearing, then exits. */

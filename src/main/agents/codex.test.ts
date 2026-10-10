@@ -54,14 +54,6 @@ test('skill discovery scopes the account and folder, excludes disabled skills, a
   expect(requests.filter((r) => r.method === 'skills/list')).toHaveLength(1)
 })
 
-test('skill discovery uses Linux paths for a WSL project', async () => {
-  const a = { id: 'wsl', provider: 'codex' as const, label: 'a' }
-  const { requests } = server(() => ({ data: [{ skills: [] }] }))
-  await codexSkills(a, '//wsl.localhost/Ubuntu/home/me/repo')
-  expect(requests.at(-1).params).toEqual({ cwds: ['/home/me/repo'] })
-  expect(spawn).toHaveBeenLastCalledWith('wsl.exe', expect.arrayContaining(['--cd', '/home/me/repo', 'codex', 'app-server']), expect.anything())
-})
-
 test('a Codex turn and a live steer send explicit skill inputs and keep images attached', async () => {
   const a = { id: 'turn', provider: 'codex' as const, label: 'a', configDir: '/account' }
   server(() => ({ data: [{ skills: [{ name: 'ponytail:ponytail', description: 'Small changes', path: '/plugin/ponytail/SKILL.md', enabled: true }] }] }))

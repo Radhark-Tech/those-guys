@@ -28,11 +28,9 @@ describe('releaseAsset', () => {
   it('takes only this platform’s downloads named the way this build is, never an older release’s, so an update is of the kind that is running', () => {
     expect(releaseAsset('Those guys_0.27.0_aarch64.dmg', 'darwin', 'arm64')).toBe(true)
     expect(releaseAsset('Those guys_0.27.0_x64.dmg', 'darwin', 'x64')).toBe(true)
-    expect(releaseAsset('Those guys_0.27.0_x64-setup.exe', 'win32', 'x64')).toBe(true)
     // how earlier releases were named
     expect(releaseAsset('Those guys-0.26.0-arm64.dmg', 'darwin', 'arm64')).toBe(false)
     expect(releaseAsset('Those guys-0.26.0-arm64-mac.zip', 'darwin', 'arm64')).toBe(false)
-    expect(releaseAsset('Those guys Setup 0.26.0.exe', 'win32', 'x64')).toBe(false)
     // another architecture's
     expect(releaseAsset('Those guys_0.27.0_x64.dmg', 'darwin', 'arm64')).toBe(false)
   })

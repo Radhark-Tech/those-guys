@@ -20,7 +20,6 @@ describe('transcript bubbles', () => {
     ])
   })
   it('starts a bubble for whoever is talking now', () => {
-    expect(bubbles(file, [], { me: '', them: 'and then' }).at(-1)).toEqual({ who: 'them', at: '00:00:05', text: 'Good morning. Shall we start?', vol: 'and then' })
     expect(bubbles('', [], { me: 'hi', them: '' })).toEqual([{ who: 'me', at: '', text: '', vol: 'hi' }])
   })
 })

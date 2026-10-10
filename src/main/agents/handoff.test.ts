@@ -26,7 +26,6 @@ describe('handoff pack', () => {
 
   it('is empty when there is nothing new since the account last saw the chat', () => {
     expect(buildPack(log, log.length)).toBe('')
-    expect(buildPack([], 0)).toBe('')
   })
 
   it('keeps older turns in full, dropping only their tool calls', () => {

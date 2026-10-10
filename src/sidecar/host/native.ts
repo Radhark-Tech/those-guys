@@ -98,18 +98,20 @@ export const permissions = {
   /** The last answer the shell gave (kept fresh every few seconds): the callers are synchronous. */
   status: (kind: 'screen' | 'microphone'): Access => access[kind] ?? 'unknown',
   /** Asks once; the app then shows in the system's list, where the person turns it on. */
-  ask: async (kind: 'screen' | 'microphone') => { const ok = await host<boolean>('perm.ask', { kind }); void refreshAccess(); return ok },
+  ask: async (kind: 'screen' | 'microphone') => { const ok = await host<boolean>('perm.ask', { kind }); await refreshAccess(); return ok },
 }
 
 export interface Display { bounds: Rectangle; workArea: Rectangle }
 let displays: Display[] = JSON.parse(process.env.TG_DISPLAYS ?? '[]')
 onNotice('displays', (list: Display[]) => { displays = list })
-const inside = (r: Rectangle, p: { x: number; y: number }) => p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height
+/** How far `p` is from `r` (0 inside), squared. */
+const away = (r: Rectangle, p: { x: number; y: number }) => Math.max(r.x - p.x, 0, p.x - (r.x + r.width - 1)) ** 2 + Math.max(r.y - p.y, 0, p.y - (r.y + r.height - 1)) ** 2
 const fallback: Display = { bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 25, width: 1440, height: 875 } }
 export const screens = {
   all: () => (displays.length ? displays : [fallback]),
   primary: () => displays[0] ?? fallback,
-  nearest: (p: { x: number; y: number }) => displays.find((d) => inside(d.bounds, p)) ?? displays[0] ?? fallback,
+  /** The screen the point is on, else the closest one (as Electron's getDisplayNearestPoint). */
+  nearest: (p: { x: number; y: number }) => displays.reduce<Display | undefined>((a, d) => (!a || away(d.bounds, p) < away(a.bounds, p) ? d : a), undefined) ?? fallback,
   /** Where the pointer is now: asked, not remembered. */
   cursor: () => host<{ x: number; y: number }>('screen.cursor'),
 }

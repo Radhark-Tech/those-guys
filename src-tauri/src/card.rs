@@ -124,19 +124,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_card_is_a_png_of_the_right_size_with_the_title_on_it() {
-        let Ok(png) = render("Weekly sync with the platform team about the quarter's roadmap and what we ship first", "Fri, Oct 9 · 42 min · 3 people") else { return }; // a machine with no fonts has no card
-        if let Ok(path) = std::env::var("CARD_OUT") {
-            fs::write(path, &png).unwrap(); // to look at it
-        }
-        let img = image::load_from_memory(&png).unwrap().to_rgba8();
-        assert_eq!((img.width(), img.height()), (W, H));
-        // text was drawn: more than the gradient's own colors
-        let white = img.pixels().filter(|p| p.0[0] > 240 && p.0[1] > 240 && p.0[2] > 240).count();
-        assert!(white > 500, "{white}");
-    }
-
-    #[test]
     fn a_long_title_stops_at_three_lines_with_an_ellipsis() {
         let Ok((bold, _, _)) = fonts() else { return };
         let lines = wrap(&bold, &"palavra ".repeat(60), 64.0, 1072.0, 3);

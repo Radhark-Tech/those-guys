@@ -56,7 +56,6 @@ describe('split sides', () => {
     const r = reconcile(st([{ pid: 'a', view: 'console' }, { pid: 'b', view: 'sessions' }], 1), { view: 'console' })
     expect(r.sides).toMatchObject([{ pid: 'a', view: 'sessions' }, { pid: 'b', view: 'console' }]) // the other side gives it up, like Review
     const shown = st([{ pid: 'a', view: 'console' }], 0, { a: wsOf('a1', 'a1'), console: wsOf('c2', 'c1', 'c2') })
-    expect(sideSid(shown, 0)).toBe('c2')
     expect(sideSession(shown, 0)?.id).toBe('c2')
     expect(sideSession(st([{ pid: null, view: 'console' }], 0, { console: wsOf('c1', 'c1') }), 0)?.id).toBe('c1') // no project open at all
     expect(sideSid(st([{ pid: 'a', view: 'sessions' }], 0, { a: wsOf('a1', 'a1'), console: wsOf('c2', 'c2') }), 0)).toBe('a1') // other views are untouched

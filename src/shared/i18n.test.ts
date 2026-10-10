@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { dateLocale, langFor, setLang, t } from './i18n'
+import { langFor, setLang, t } from './i18n'
 import { PT } from './pt'
 
 // Every t('…') text in the files that import t, as the code spells it (only literals count: t(x) can't be checked).
@@ -33,7 +33,6 @@ describe('i18n', () => {
     setLang('pt-BR')
     expect(t('No such text {n}', { n: 2 })).toBe('No such text 2')
     expect(t('No such text::button')).toBe('No such text')
-    expect(dateLocale()).toBe('pt-BR')
     setLang('en')
   })
 })

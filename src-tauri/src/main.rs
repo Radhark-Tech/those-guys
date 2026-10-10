@@ -72,10 +72,11 @@ pub fn zoom(window: &WebviewWindow, change: impl Fn(f64) -> f64) {
     let _ = window.set_zoom(*current);
 }
 
-/// The app's data and log folders (`~/Library/Application Support/Those guys` on macOS).
+/// The app's data and log folders, where Electron kept them (package.json `name`): userData is `~/Library/Application Support/those-guys`,
+/// `%APPDATA%\those-guys` or `~/.config/those-guys`; logs are `~/Library/Logs/those-guys` on macOS, userData's `logs` elsewhere.
 fn paths() -> Value {
-    let name = "Those guys";
-    let data = dirs::data_dir().map(|d| d.join(name)).unwrap_or_else(|| PathBuf::from(".those-guys"));
+    let name = "those-guys";
+    let data = dirs::config_dir().map(|d| d.join(name)).unwrap_or_else(|| PathBuf::from(".those-guys"));
     let logs = if cfg!(target_os = "macos") { dirs::home_dir().map(|h| h.join("Library/Logs").join(name)) } else { Some(data.join("logs")) }.unwrap_or_else(|| data.join("logs"));
     json!({ "userData": data, "logs": logs })
 }
@@ -142,6 +143,7 @@ fn main() {
             trace("setup");
             let handle = app.handle().clone();
             let state = app.state::<Shared>();
+            let displays = native::displays(&handle);
             let resources = app.path().resource_dir().map(|d| d.display().to_string()).unwrap_or_default();
             let mut env: Vec<(String, String)> = vec![
                 ("TG_PATHS".into(), paths().to_string()),
@@ -149,7 +151,7 @@ fn main() {
                 ("TG_VERSION".into(), app.package_info().version.to_string()),
                 ("TG_RESOURCES".into(), resources),
                 ("TG_LOCALE".into(), std::env::var("LANG").ok().and_then(|l| l.split('.').next().map(|s| s.replace('_', "-"))).unwrap_or_else(|| "en-US".into())),
-                ("TG_DISPLAYS".into(), native::displays(&handle).to_string()),
+                ("TG_DISPLAYS".into(), displays.to_string()),
             ];
             if cfg!(debug_assertions) {
                 // the unpackaged app reads the resources beside the source
@@ -166,6 +168,17 @@ fn main() {
                 trace("sidecar is up: telling it the app is ready");
                 let _ = sidecar.request("app.ready", Value::Null).await;
                 trace("app.ready answered");
+                // screens plugged in, removed or rearranged: the sidecar places the quick bar from this list
+                // ponytail: polled, Tauri has no monitor-change event; use one if it gets it
+                let mut last = displays;
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    let now = native::displays(&handle);
+                    if now != last {
+                        sidecar.notify("displays", now.clone()).await;
+                        last = now;
+                    }
+                }
             });
             Ok(())
         })

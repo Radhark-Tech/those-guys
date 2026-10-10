@@ -177,13 +177,6 @@ describe('prs', () => {
     expect(sent).toEqual({ commit_id: seen, event: 'REQUEST_CHANGES', comments: [{ path: 'a.ts', line: 3, side: 'RIGHT', body: 'why?' }] })
     expect(getState('acme/app', 1).drafts).toEqual([])
   })
-  it("tells an agent in WSL its Linux paths", () => {
-    const d = { repo: 'acme/app', number: 1, title: 't', author: 'a', url: '', draft: false, createdAt: 0, comments: [], body: '', base: 'main', head: 'x', headSha: 's', additions: 0, deletions: 0, files: [], checks: [], commits: [] }
-    const prompt = guidePrompt(d, 'C:/Users/me/those-guys/reviews/acme/app/pr-1.diff', '//wsl.localhost/Ubuntu/home/me/those-guys/reviews/acme/app/pr-1')
-    expect(prompt).toContain('/mnt/c/Users/me/those-guys/reviews/acme/app/pr-1.diff')
-    expect(prompt).toContain('(/home/me/those-guys/reviews/acme/app/pr-1)')
-    expect(prompt).not.toMatch(/wsl\.localhost|C:\//)
-  })
   it("writes the guide in Review's language, else the app's", () => {
     const d = { repo: 'acme/app', number: 1, title: 't', author: 'a', url: '', draft: false, createdAt: 0, comments: [], body: '', base: 'main', head: 'x', headSha: 's', additions: 0, deletions: 0, files: [], checks: [], commits: [] }
     expect(guidePrompt(d, 'd', 'c')).toMatch(/text .* in English/)

@@ -31,13 +31,24 @@ class App extends EventEmitter {
   onQuit(handler: Quit) { this.quitting = handler }
 
   _up() { this.up = true; this.waiting.splice(0).forEach((f) => f()) }
-  async _quitRequested() { return (await this.quitting?.()) === 'cancel' }
+  /** A handler that fails (its dialog did) stays: the shell quits on any answer but cancel, over unsaved files. */
+  async _quitRequested() {
+    try {
+      return (await this.quitting?.()) === 'cancel'
+    } catch (err) {
+      console.error('quit:', err)
+      return true
+    }
+  }
 }
 export const app = new App()
 
 serve('app.ready', () => app._up())
 serve('app.quit', async () => ({ cancel: await app._quitRequested() }))
 // Finder's "Open With" and a second launch, and the Dock icon clicked with no window
-onNotice('app.open-file', ({ path }: { path: string }) => app.emit('open-file', path))
+// before the app logic listens (it is still loading), kept for it: Electron queued them too
+const early: string[] = []
+onNotice('app.open-file', ({ path }: { path: string }) => void (app.listenerCount('open-file') ? app.emit('open-file', path) : early.push(path)))
+app.on('newListener', (name) => name === 'open-file' && queueMicrotask(() => early.splice(0).forEach((p) => app.emit('open-file', p))))
 onNotice('app.activate', () => app.emit('activate'))
 onNotice('app.second-instance', ({ argv }: { argv: string[] }) => app.emit('second-instance', argv))

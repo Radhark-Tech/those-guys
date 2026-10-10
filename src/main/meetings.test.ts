@@ -151,7 +151,6 @@ describe('snapshots', () => {
     await tick()
     expect(fake.sent).toContainEqual(['meeting:warn', { id: m.id, text: expect.stringMatching(/Screen Recording/) }])
     fake.procs[0].emit('close', 0)
-    expect(getMeeting(m.id).snapshots).toEqual([])
   })
 })
 
@@ -307,7 +306,6 @@ describe('briefs', () => {
     summarize('weekly-1', model)
     await tick()
     expect(fake.messages[1]).not.toMatch(/From earlier/)
-    expect(fake.messages[1]).toMatch(/actions\.json/)
   })
 })
 

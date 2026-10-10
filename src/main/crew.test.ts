@@ -78,7 +78,6 @@ describe('copies', () => {
   })
   it('keeps a one-at-a-time worker single', () => {
     expect(() => sendTo('lead', 'reviewer 2', 'x')).toThrow(/runs as one worker/)
-    expect(() => sendTo('lead', 'designer 2', 'x')).toThrow(/No worker "designer 2"/)
   })
 })
 

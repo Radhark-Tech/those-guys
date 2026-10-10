@@ -1,10 +1,11 @@
 import { serve } from '../rpc'
 import { windowOf, type Page } from './window'
+import { fromWire, toWire } from '../../shared/wire'
 
 type Handler = (from: Page, ...args: any[]) => unknown
 
 /** The page's JSON turns an omitted optional argument into null (Electron kept it undefined); no call takes a null. */
-export const fromJson = (args: unknown[]) => args.map((a) => (a === null ? undefined : a))
+export const fromJson = (args: unknown[]) => args.map((a) => (a === null ? undefined : fromWire(a)))
 
 const handlers = new Map<string, Handler>()
 
@@ -18,5 +19,5 @@ serve('ipc', async ({ window, name, args }: { window: number; name: string; args
   if (!fn) throw new Error(`no handler for ${name}`)
   const win = windowOf(window)
   if (!win) throw new Error(`${name}: the window is gone`)
-  return fn(win.page, ...fromJson(args))
+  return toWire(await fn(win.page, ...fromJson(args)))
 })

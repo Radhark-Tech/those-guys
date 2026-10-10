@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { L, N, leaves, without, splitAt, addRight, swap, moveTo } from './tree'
+import { L, N, leaves, without, splitAt, swap, moveTo } from './tree'
 
 describe('pane tree', () => {
   it('splits a leaf into a row, and joins a same-direction parent as a sibling', () => {
@@ -20,12 +20,6 @@ describe('pane tree', () => {
     expect(without(t, 3)).toEqual(N('row', [L(1), L(2)], [1, 1]))
     expect(without(without(t, 3), 2)).toEqual(L(1))
     expect(without(L(1), 1)).toBeNull()
-  })
-
-  it('adds to the right as a new half of the screen', () => {
-    expect(addRight(N('row', [L(1), L(2)]), 3)).toEqual(N('row', [N('row', [L(1), L(2)]), L(3)]))
-    expect(addRight(N('col', [L(1), L(2)]), 3)).toEqual(N('row', [N('col', [L(1), L(2)]), L(3)]))
-    expect(addRight(null, 1)).toEqual(L(1))
   })
 
   it('drops a pane on a side of another, splitting it in half', () => {

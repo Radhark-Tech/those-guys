@@ -99,7 +99,21 @@ export function getTerm(ptyId: string): Entry {
     gl.onContextLoss(() => gl.dispose())
     term.loadAddon(gl)
   } catch {}
-  term.onData((d) => call('pty:write', ptyId, d))
+  // tg_call is async in the shell (a task per call): two writes in flight can land in either order. One at a time; what
+  // is typed meanwhile goes in the next one.
+  let unsent = ''
+  let writing = false
+  const flush = () => {
+    if (!unsent) return void (writing = false)
+    writing = true
+    const data = unsent
+    unsent = ''
+    void call('pty:write', ptyId, data).finally(flush)
+  }
+  term.onData((d) => {
+    unsent += d
+    if (!writing) flush()
+  })
   term.onSelectionChange(() => term.hasSelection() && navigator.clipboard.writeText(term.getSelection()))
   // Windows, like Windows Terminal: Ctrl+V pastes, Ctrl+C copies a selection (else it interrupts), Ctrl+Shift+C copies;
   // Ctrl+1…8 switch views. Returning false leaves the key to the browser (its paste event) and the app.

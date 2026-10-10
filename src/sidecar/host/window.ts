@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { host, onNotice, tell } from '../rpc'
+import { toWire } from '../../shared/wire'
 
 export interface Rectangle { x: number; y: number; width: number; height: number }
 
@@ -9,7 +10,7 @@ export class Page {
   get id() { return this.window.id }
   /** To the page: `window.tg.on` hears `(channel, payload)`. */
   send(channel: string, payload?: unknown) {
-    if (!this.window.destroyed) this.window._out('window.send', { id: this.window.id, channel, payload })
+    if (!this.window.destroyed) this.window._out('window.send', { id: this.window.id, channel, payload: toWire(payload) })
   }
   get destroyed() { return this.window.destroyed }
   /** The edit commands of the page (its text fields), for a window whose app is not the active one. */

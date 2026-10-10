@@ -28,7 +28,9 @@ function home(): Spot {
   return { x: wa.x + Math.round((wa.width - W) / 2), bottom: wa.y + wa.height - 24 }
 }
 async function corner(): Promise<Spot> {
-  const wa = screens.nearest(await screens.cursor()).workArea
+  // the shell may fail to answer (Electron's lookup could not): the primary screen's corner then
+  const at = await screens.cursor().catch(() => null)
+  const wa = (at ? screens.nearest(at) : screens.primary()).workArea
   return { x: wa.x + wa.width - MEET_W - 16, bottom: wa.y + wa.height - 16 }
 }
 
@@ -89,9 +91,11 @@ export function fit(h: number) {
 /** A meeting started: the bar moves to the screen's corner and shows it. Ended: back where it was, or away if it opened for it. */
 export async function meetingOn() {
   if (meeting) return
-  meeting = { wasOpen: nudged ? nudged.wasOpen : isOpen() } // recorded from the nudge: as if it had opened for the meeting
+  const m = (meeting = { wasOpen: nudged ? nudged.wasOpen : isOpen() }) // recorded from the nudge: as if it had opened for the meeting
   nudged = null
-  spot = await corner()
+  const at = await corner()
+  if (meeting !== m) return // ended while the pointer was looked up
+  spot = at
   show()
 }
 export function meetingOff() {
@@ -107,8 +111,10 @@ export function meetingOff() {
 /** A calendar meeting is about to start: the bar shows it in the screen's corner, without taking the keyboard. Gone: back as it was. */
 export async function nudgeOn() {
   if (meeting || nudged) return
-  nudged = { wasOpen: isOpen() }
-  spot = await corner()
+  const n = (nudged = { wasOpen: isOpen() })
+  const at = await corner()
+  if (nudged !== n) return // dismissed (or became the meeting) while the pointer was looked up
+  spot = at
   show(false)
 }
 export function nudgeOff() {

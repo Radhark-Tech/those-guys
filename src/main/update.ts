@@ -35,7 +35,7 @@ async function installWin(tag: string): Promise<void> {
   await run('gh', ['release', 'download', tag, '-R', REPO, '-p', GLOB, '-D', dir], { timeout: 600000 })
   const exe = (await readdir(dir)).find((f) => f.endsWith('.exe'))
   if (!exe) throw new Error(t('no Windows installer in release {tag}', { tag }))
-  const ps = `Wait-Process -Id ${process.pid} -ErrorAction SilentlyContinue; Start-Process -FilePath '${join(dir, exe).replace(/'/g, "''")}'`
+  const ps = `Wait-Process -Id ${process.ppid} -ErrorAction SilentlyContinue; Start-Process -FilePath '${join(dir, exe).replace(/'/g, "''")}'`
   spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
   app.quit()
 }
@@ -59,9 +59,9 @@ async function install(tag: string): Promise<void> {
     await run('hdiutil', ['detach', mnt, '-force']).catch(() => {})
   }
   const current = resolve(process.execPath, '../../..') // …/Those guys.app/Contents/MacOS/Those guys
-  // Waits for us to quit (the quit dialog can still cancel; the swap then happens on the next quit).
+  // Waits for the app to quit (the shell, our parent; the quit dialog can still cancel, the swap then happens on the next quit).
   // Moves the old bundle aside first and puts it back if the new one can't take its place.
-  const script = `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.2; done
+  const script = `while kill -0 ${process.ppid} 2>/dev/null; do sleep 0.2; done
 mv "$1" "$2.old" && { mv "$2" "$1" || mv "$2.old" "$1"; }; rm -rf "$2.old"; open "$1"`
   spawn('/bin/sh', ['-c', script, 'sh', current, next], { detached: true, stdio: 'ignore' }).unref()
   app.quit()

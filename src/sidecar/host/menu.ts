@@ -13,23 +13,25 @@ export interface MenuItem {
 }
 
 let nextItem = 1
-const clicks = new Map<number, (checked: boolean) => void>()
+type Clicks = Map<number, (checked: boolean) => void>
+// each menu's own: a replaced menu takes its callbacks with it, as Electron's did
+const clicks = { menu: new Map() as Clicks, tray: new Map() as Clicks }
 
 /** The template as the shell takes it: functions become ids it reports back. */
-function plain(items: MenuItem[]): object[] {
+function plain(items: MenuItem[], into: Clicks): object[] {
   return items.map((item) => {
     const id = nextItem++
-    if (item.click) clicks.set(id, item.click)
+    if (item.click) into.set(id, item.click)
     const { click: _click, submenu, ...rest } = item
-    return { id, ...rest, ...(submenu ? { submenu: plain(submenu) } : {}) }
+    return { id, ...rest, ...(submenu ? { submenu: plain(submenu, into) } : {}) }
   })
 }
 
-onNotice('menu.click', ({ id, checked }: { id: number; checked?: boolean }) => clicks.get(id)?.(!!checked))
+onNotice('menu.click', ({ id, checked }: { id: number; checked?: boolean }) => (clicks.menu.get(id) ?? clicks.tray.get(id))?.(!!checked))
 
 export const menu = {
   /** The application menu (the menu bar on macOS). */
-  set: (template: MenuItem[]) => void tell('menu.set', { template: plain(template) }),
+  set: (template: MenuItem[]) => void tell('menu.set', { template: plain(template, (clicks.menu = new Map())) }),
 }
 
 /** The icon in the menu bar or the system tray. */
@@ -37,6 +39,6 @@ export const tray = {
   set: (options: { icon?: string; tooltip?: string; menu?: MenuItem[] }) => {
     if (options.icon) tell('tray.create', { icon: options.icon })
     if (options.tooltip) tell('tray.tooltip', { text: options.tooltip })
-    if (options.menu) tell('tray.menu', { template: plain(options.menu) })
+    if (options.menu) tell('tray.menu', { template: plain(options.menu, (clicks.tray = new Map())) })
   },
 }

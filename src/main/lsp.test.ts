@@ -18,12 +18,12 @@ import { startServer, sendToServer } from './lsp'
 
 describe('language server restart', () => {
   it("an old server's late exit leaves its replacement registered", async () => {
-    const wc = { isDestroyed: () => false, send: vi.fn() }
+    const wc = { destroyed: false, send: vi.fn() }
     startServer(wc as any, 'p1', '/p', 'typescript')
     startServer(wc as any, 'p1', '/p', 'typescript')
     const [a, b] = procs
     a.emit('exit', 0)
-    expect(wc.send).not.toHaveBeenCalledWith('tg:event', 'lsp:exit', expect.anything())
+    expect(wc.send).not.toHaveBeenCalledWith('lsp:exit', expect.anything())
     let got = ''
     b.stdin.on('data', (d: Buffer) => (got += d))
     await sendToServer('p1:typescript', { jsonrpc: '2.0', method: 'ping' } as any)
