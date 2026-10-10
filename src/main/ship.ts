@@ -48,15 +48,17 @@ const ABOUT: Record<Field, string> = {
 /** `$name` → its value; unknown or not drafted yet, it stays as written. */
 export const fill = (s: string, vars: Record<string, string | undefined>) => s.replace(/\$(\w+)/g, (m, k: string) => vars[k] ?? m)
 
-/** The drafter's JSON (last fenced block, else the outermost braces): its string fields, trimmed. */
+/** The drafter's JSON (last fenced block, else the outermost braces, as a description with its own ``` cuts the block short): its string fields, trimmed. */
 export function parseDraft(reply: string): Partial<Record<Field, string>> {
-  const raw = [...reply.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)].at(-1)?.[1] ?? reply.slice(reply.indexOf('{'), reply.lastIndexOf('}') + 1)
+  const tries = [[...reply.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)].at(-1)?.[1], reply.slice(reply.indexOf('{'), reply.lastIndexOf('}') + 1)]
   let o: any
-  try {
-    o = JSON.parse(raw)
-  } catch {
-    throw new Error(`${t("The agent's reply wasn't a draft:")}\n\n${reply.trim().slice(0, 1500)}`)
+  for (const raw of tries) {
+    try {
+      o = JSON.parse(raw ?? '')
+      break
+    } catch {}
   }
+  if (!o) throw new Error(`${t("The agent's reply wasn't a draft:")}\n\n${reply.trim().slice(0, 1500)}`)
   const out: Partial<Record<Field, string>> = {}
   for (const k of ['pr_name', 'commit_message', 'pr_body'] as Field[]) if (typeof o?.[k] === 'string' && o[k].trim()) out[k] = o[k].trim()
   return out

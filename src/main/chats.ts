@@ -506,7 +506,7 @@ export async function chatTask(id: string, f: (k: Task) => Promise<void>) {
       meta,
       signal: ctrl.signal,
       say,
-      ask: (q) => askIn<Record<string, string> | null>(id, ctrl.signal, (reqId) => ({ t: 'question', reqId, questions: [q] }), (reqId, answers) => ({ t: 'question_done', reqId, answers }), null).then((a) => a?.[q.question] ?? null),
+      ask: (q) => askIn<Record<string, string> | null>(id, ctrl.signal, (reqId) => ({ t: 'question', reqId, questions: [q], ship: true }), (reqId, answers) => ({ t: 'question_done', reqId, answers }), null).then((a) => a?.[q.question] ?? null),
       run: async (summary, g) => {
         const tid = randomUUID()
         append(id, { t: 'tool_start', id: tid, name: 'Bash', summary, ts: Date.now() })

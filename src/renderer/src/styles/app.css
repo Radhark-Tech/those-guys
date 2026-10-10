@@ -398,6 +398,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tui .box .opt:hover::before, .tui .box .opt:focus-visible::before { content:"❯ "; color:var(--warn) }
 /* AskUserQuestion: the agent's color, the cursor follows focus (arrows move it, the mouse too). */
 .tui .ask { border-color:var(--ac, var(--warn)); gap:1px }
+.tui .ask.ship { --ac:var(--brand) } /* Ship's questions in its pink */
 .tui .ask .chip { font-size:10.5px; padding:0 6px; border-radius:3px; background:color-mix(in srgb, var(--ac, var(--warn)) 18%, transparent); color:var(--ac, var(--warn)); margin-right:8px }
 .tui .ask .step { color:var(--faint); font-size:11px }
 /* Several questions: one tab per header, Claude Code style; answered ones get a check. */

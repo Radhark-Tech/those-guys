@@ -251,7 +251,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         else if (e.role) out.push(<div key={k} className="res">  ⎿  {t('Allowed')} <b>{e.role}</b> · {e.tool}({e.summary})</div>)
         break
       case 'question': {
-        if (!replies.has(e.reqId)) { out.push(<Questions key={k} reqId={e.reqId} questions={e.questions} />); break }
+        if (!replies.has(e.reqId)) { out.push(<Questions key={k} reqId={e.reqId} questions={e.questions} ship={e.ship} />); break }
         const a = replies.get(e.reqId)
         out.push(
           <div key={k} style={at}>
@@ -415,7 +415,7 @@ function arrows(e: KeyboardEvent<HTMLElement>) {
 }
 
 /** Claude's AskUserQuestion, one question at a time; typing your own answer is always an option. */
-function Questions({ reqId, questions }: { reqId: string; questions: Question[] }) {
+function Questions({ reqId, questions, ship }: { reqId: string; questions: Question[]; ship?: boolean }) {
   const [step, setStep] = useState(0)
   const [answers, setAnswers] = useState<Record<string, string>>({})
   // Drafts are kept per question so hopping between steps doesn't wipe them.
@@ -445,7 +445,7 @@ function Questions({ reqId, questions }: { reqId: string; questions: Question[] 
   const toggle = (l: string) => setPicks((p) => ({ ...p, [q.question]: picked.includes(l) ? picked.filter((x) => x !== l) : [...picked, l] }))
 
   return (
-    <div className="box ask" ref={box} onKeyDown={(e) => {
+    <div className={ship ? 'box ask ship' : 'box ask'} ref={box} onKeyDown={(e) => {
       arrows(e)
       if (e.key === 'Escape') call('chats:answer', reqId)
       if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && questions.length > 1 && (e.target as HTMLElement).tagName === 'BUTTON') go(step + (e.key === 'ArrowRight' ? 1 : -1))
