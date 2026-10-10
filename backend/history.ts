@@ -1,0 +1,216 @@
+import { open, readFile, readdir, stat } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { join, basename, relative, isAbsolute } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import type { Account, LogEntry, Provider } from '../shared/types'
+import type { FoundProject, HistoryFound, PastPrompt } from '../shared/contracts'
+export type { FoundProject, HistoryFound, PastPrompt } from '../shared/contracts'
+import { listAccounts } from './accounts'
+import { titleOf } from './chats'
+import { samePath, slash, wslOf } from './platform'
+
+/**
+ * Past sessions from the CLIs themselves (~/.claude/projects, ~/.codex/sessions), offered once
+ * after onboarding so the user's projects and prompts show up here as done sessions to pick back up.
+ */
+
+type Found = HistoryFound
+export interface Parsed {
+  cwd: string
+  sessionId: string
+  title: string
+  model?: string
+  entries: LogEntry[]
+}
+
+const DAYS = 30
+const PER_PROJECT = 20
+const HEAD = 512 * 1024 // enough for cwd, id and first prompt; the whole file is read only on import
+
+const json = (l: string) => {
+  try {
+    return JSON.parse(l)
+  } catch {
+    return null // a torn line
+  }
+}
+// Hooks, slash commands and system reminders the CLIs log as user lines.
+const noise = (t: string) => !t.trim() || t.trimStart().startsWith('<') || t.startsWith('[Request interrupted')
+
+function turn(out: LogEntry[], accountId: string, model: string, ts: number) {
+  if (out.at(-1)?.t === 'user') out.push({ t: 'turn_start', accountId, model, ts })
+}
+function close(out: LogEntry[], ts: number) {
+  if (out.length && out.at(-1)!.t !== 'user' && out.at(-1)!.t !== 'turn_end') out.push({ t: 'turn_end', ts })
+}
+
+/** Claude Code's session log: user prompts and the assistant's text, no tool calls. */
+export function parseClaude(lines: string[], accountId: string): Parsed | null {
+  const out: LogEntry[] = []
+  let cwd = '', sessionId = '', model: string | undefined
+  for (const l of lines) {
+    const o = json(l)
+    if (!o || o.isSidechain || o.isMeta) continue
+    cwd ||= o.cwd ?? ''
+    sessionId ||= o.sessionId ?? ''
+    const ts = Date.parse(o.timestamp) || 0
+    const c = o.message?.content
+    const texts: string[] = typeof c === 'string' ? [c] : Array.isArray(c) ? c.filter((p: any) => p?.type === 'text').map((p: any) => p.text) : []
+    if (o.type === 'user') {
+      const t = texts.filter((x) => !noise(x)).join('\n')
+      if (!t) continue
+      close(out, ts)
+      out.push({ t: 'user', text: t, ts })
+    } else if (o.type === 'assistant') {
+      model = o.message?.model && o.message.model !== '<synthetic>' ? o.message.model : model
+      if (!out.length) continue // an answer with no prompt before it
+      for (const t of texts.filter((x) => x.trim())) {
+        turn(out, accountId, model ?? 'claude', ts)
+        out.push({ t: 'text', text: t, ts })
+      }
+    }
+  }
+  close(out, out.at(-1)?.ts ?? 0)
+  const first = out.find((e) => e.t === 'user')
+  if (!cwd || !sessionId || !first) return null
+  return { cwd, sessionId, model, title: titleOf(first.text), entries: out }
+}
+
+/** Codex's rollout file: the session_meta line, then user and agent messages as they completed. */
+export function parseCodex(lines: string[], accountId: string): Parsed | null {
+  const out: LogEntry[] = []
+  let cwd = '', sessionId = '', model: string | undefined
+  for (const l of lines) {
+    const o = json(l)
+    if (!o) continue
+    const p = o.payload ?? {}
+    const ts = Date.parse(o.timestamp) || 0
+    if (o.type === 'session_meta') ((cwd = p.cwd ?? ''), (sessionId = p.id ?? ''))
+    else if (o.type === 'turn_context') model = p.model ?? model
+    else if (o.type === 'event_msg') {
+      const item = p.type === 'item_completed' ? p.item : null
+      const text = (item?.content ?? []).map((x: any) => x?.text ?? '').join('\n') || p.message || ''
+      const who = item?.type === 'UserMessage' || p.type === 'user_message' ? 'user' : item?.type === 'AgentMessage' || p.type === 'agent_message' ? 'agent' : null
+      if (!who || noise(text)) continue
+      if (who === 'user') {
+        close(out, ts)
+        out.push({ t: 'user', text, ts })
+      } else if (out.length) {
+        turn(out, accountId, model ?? 'codex', ts)
+        out.push({ t: 'text', text, ts })
+      }
+    }
+  }
+  close(out, out.at(-1)?.ts ?? 0)
+  const first = out.find((e) => e.t === 'user')
+  if (!cwd || !sessionId || !first) return null
+  return { cwd, sessionId, model, title: titleOf(first.text), entries: out }
+}
+
+async function head(file: string): Promise<string[]> {
+  const f = await open(file, 'r')
+  try {
+    const buf = Buffer.alloc(HEAD)
+    const { bytesRead } = await f.read(buf, 0, HEAD, 0)
+    const lines = buf.subarray(0, bytesRead).toString('utf8').split('\n')
+    return bytesRead === HEAD ? lines.slice(0, -1) : lines // the last line may be cut
+  } finally {
+    await f.close()
+  }
+}
+
+const home = (a: Account) => a.configDir ?? join(homedir(), a.provider === 'claude' ? '.claude' : '.codex')
+
+/** Claude Code names a project's folder after its path with every non-alphanumeric turned into '-'. */
+export const claudeDir = (path: string) => path.replace(/[^a-zA-Z0-9]/g, '-')
+
+async function files(a: Account, only?: string): Promise<string[]> {
+  if (a.provider === 'claude') {
+    const root = join(home(a), 'projects')
+    if (!existsSync(root)) return []
+    const dirs = await readdir(root, { withFileTypes: true })
+    // a WSL home's Claude Code named the folder after its Linux path
+    const want = only && claudeDir(a.wsl ? (wslOf(only)?.linux ?? only) : only)
+    const all = await Promise.all(dirs.filter((d) => d.isDirectory() && (!want || d.name === want)).map(async (d) => (await readdir(join(root, d.name))).filter((f) => f.endsWith('.jsonl')).map((f) => join(root, d.name, f))))
+    return all.flat()
+  }
+  const root = join(home(a), 'sessions')
+  if (!existsSync(root)) return []
+  return (await readdir(root, { recursive: true })).filter((f) => /rollout-.*\.jsonl$/.test(basename(f))).map((f) => join(root, f))
+}
+
+/** Codex keeps the thread names it generated in session_index.jsonl. */
+async function codexNames(a: Account): Promise<Map<string, string>> {
+  const names = new Map<string, string>()
+  try {
+    for (const l of (await readFile(join(home(a), 'session_index.jsonl'), 'utf8')).split('\n')) {
+      const o = json(l)
+      if (o?.id && o.thread_name) names.set(o.id, o.thread_name)
+    }
+  } catch {}
+  return names
+}
+
+/** Files, by mtime, that offered nothing to import: unchanged since, they still don't (the seen set only grows). */
+const skipped = new Map<string, number>()
+
+// Sessions left behind by the app's old follow-up-suggestion runs; they aren't the user's.
+// ponytail: that feature is gone, drop this once those sessions age out of the 30-day window.
+const ours = (title: string) => title.startsWith('You just had this exchange with the user')
+const within = (dir: string, p: string) => {
+  const r = relative(dir, p)
+  return !r.startsWith('..') && !isAbsolute(r)
+}
+const scratch = (p: string) => [tmpdir(), '/tmp', '/private/tmp', '/private/var/folders'].some((t) => within(t, p))
+
+/**
+ * Projects with CLI sessions from the last 30 days. `seen` holds session ids the app already has
+ * (its own runs, or earlier imports), so those are left out. `only` limits it to one project folder.
+ */
+export async function scan(seen: Set<string>, knownPaths: Set<string>, userData: string, only?: string, more: Account[] = []): Promise<FoundProject[]> {
+  const since = Date.now() - DAYS * 864e5
+  const byPath = new Map<string, Found[]>()
+  for (const a of [...listAccounts(), ...more]) {
+    const names = a.provider === 'codex' ? await codexNames(a) : new Map<string, string>()
+    for (const file of await files(a, only)) {
+      const mtime = (await stat(file).catch(() => null))?.mtimeMs ?? 0
+      if (mtime < since || skipped.get(file) === mtime) continue
+      const p = (a.provider === 'claude' ? parseClaude : parseCodex)(await head(file).catch(() => []), a.id)
+      if (p) p.cwd = a.wsl && p.cwd.startsWith('/') ? `//wsl.localhost/${a.wsl}${p.cwd}` : slash(p.cwd) // a WSL session's folder, as Windows reaches it
+      if (!p || seen.has(p.sessionId) || ours(p.title) || scratch(p.cwd) || within(userData, p.cwd) || !existsSync(p.cwd)) {
+        skipped.set(file, mtime)
+        continue
+      }
+      if (only && !samePath(p.cwd, only)) continue
+      const title = names.has(p.sessionId) ? titleOf(names.get(p.sessionId)!) : p.title
+      byPath.set(p.cwd, [...(byPath.get(p.cwd) ?? []), { provider: a.provider, accountId: a.id, sessionId: p.sessionId, title, model: p.model, updatedAt: mtime, file }])
+    }
+  }
+  return [...byPath]
+    .map(([path, s]) => ({ path, name: basename(path), known: [...knownPaths].some((k) => samePath(k, path)), sessions: s.sort((x, y) => y.updatedAt - x.updatedAt).slice(0, PER_PROJECT) }))
+    .sort((x, y) => y.sessions[0].updatedAt - x.sessions[0].updatedAt)
+}
+
+/** The whole session, for importing. */
+export async function readSession(s: Found): Promise<Parsed | null> {
+  const lines = (await readFile(s.file, 'utf8')).split('\n')
+  return (s.provider === 'claude' ? parseClaude : parseCodex)(lines, s.accountId)
+}
+
+
+/** Every prompt typed into the CLIs (history.jsonl), newest first, for ↑ and ctrl+r in the composer. */
+export async function prompts(): Promise<PastPrompt[]> {
+  const dirs = new Map<string, Provider>([[join(homedir(), '.claude'), 'claude'], [join(homedir(), '.codex'), 'codex']])
+  for (const a of listAccounts()) dirs.set(home(a), a.provider)
+  const out: PastPrompt[] = []
+  for (const [dir, provider] of dirs) {
+    const lines = await readFile(join(dir, 'history.jsonl'), 'utf8').then((s) => s.split('\n'), () => [])
+    for (const l of lines) {
+      const o = json(l)
+      const text = provider === 'claude' ? o?.display : o?.text
+      if (typeof text !== 'string' || noise(text)) continue
+      out.push(provider === 'claude' ? { text, ts: o.timestamp ?? 0, project: o.project } : { text, ts: (o.ts ?? 0) * 1000 })
+    }
+  }
+  return out.sort((x, y) => y.ts - x.ts)
+}

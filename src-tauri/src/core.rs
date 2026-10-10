@@ -1,0 +1,2701 @@
+//! Small, synchronous handlers for the Tauri shell and local data plane.
+//! Agent and integration handlers remain in the Bun backend by design.
+
+use regex::Regex;
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const HIDDEN: [&str; 7] = [
+    ".git",
+    "node_modules",
+    ".DS_Store",
+    "out",
+    "dist",
+    ".next",
+    ".turbo",
+];
+
+pub fn project_root(data_dir: &Path, id: &str) -> Option<PathBuf> {
+    match id {
+        "files" => dirs::home_dir(),
+        "quick" => {
+            let path = dirs::home_dir()?.join("those-guys/quick");
+            let _ = fs::create_dir_all(&path);
+            Some(path)
+        }
+        _ if id.starts_with("pr:") => None,
+        _ => {
+            let projects = fs::read_to_string(data_dir.join("projects.json")).ok()?;
+            let projects: Vec<Value> = serde_json::from_str(&projects).ok()?;
+            projects
+                .into_iter()
+                .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
+                .and_then(|p| p.get("path").and_then(Value::as_str).map(PathBuf::from))
+                .filter(|path| {
+                    !(cfg!(windows) && path.to_string_lossy().starts_with(r"\\wsl.localhost\"))
+                })
+        }
+    }
+}
+
+fn projects(data_dir: &Path) -> Value {
+    visible_projects(load_projects(data_dir))
+}
+
+fn load_projects(data_dir: &Path) -> Vec<Value> {
+    fs::read_to_string(data_dir.join("projects.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok())
+        .unwrap_or_default()
+}
+
+fn visible_projects(projects: Vec<Value>) -> Value {
+    let projects = projects
+        .into_iter()
+        .filter(|project| {
+            !project
+                .get("closed")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        })
+        .map(|mut project| {
+            if let Some(path) = project.get("path").and_then(Value::as_str) {
+                project["path"] = json!(path.replace('\\', "/"));
+            }
+            project
+        })
+        .collect::<Vec<_>>();
+    json!(projects)
+}
+
+fn save_json(data_dir: &Path, name: &str, value: &Value) -> Result<(), String> {
+    fs::create_dir_all(data_dir).map_err(|error| error.to_string())?;
+    let file = data_dir.join(name);
+    let temp = file.with_extension("json.tmp");
+    fs::write(
+        &temp,
+        serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
+    fs::rename(temp, file).map_err(|error| error.to_string())
+}
+
+pub fn take_files(data_dir: &Path, files: &[String]) -> Result<Value, String> {
+    let mut saved = fs::read_to_string(data_dir.join("loose-files.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+        .unwrap_or_default();
+    for file in files {
+        if !saved.iter().any(|old| old == file) {
+            saved.push(file.clone());
+        }
+    }
+    save_json(data_dir, "loose-files.json", &json!(saved))?;
+    Ok(json!(files))
+}
+
+fn valid_pref(key: &str, value: &Value) -> bool {
+    match key {
+        "mcp" | "awake" | "notify" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
+        | "snapshots" => value.is_boolean(),
+        "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "sound" | "railIcons"
+        | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
+        "installAsked" => value.as_array().is_some_and(|values| {
+            values
+                .iter()
+                .all(|value| matches!(value.as_str(), Some("claude") | Some("codex")))
+        }),
+        "updateAsked" => value.as_object().is_some_and(|values| {
+            values
+                .keys()
+                .all(|key| matches!(key.as_str(), "claude" | "codex"))
+                && values.values().all(Value::is_string)
+        }),
+        _ => false,
+    }
+}
+
+pub fn set_prefs(data_dir: &Path, patch: &Value) -> Result<Value, String> {
+    let Some(patch) = patch.as_object() else {
+        return Err("prefs:set: patch inválido".into());
+    };
+    if patch.iter().any(|(key, value)| !valid_pref(key, value)) {
+        return Err("prefs:set: patch inválido".into());
+    }
+    let mut saved = fs::read_to_string(data_dir.join("prefs.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+    saved.extend(patch.clone());
+    save_json(data_dir, "prefs.json", &Value::Object(saved))?;
+    Ok(Value::Null)
+}
+
+fn project_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+pub fn project_start_dir(data_dir: &Path) -> PathBuf {
+    let last = fs::read_to_string(data_dir.join("last-open-dir.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<String>(&text).ok())
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    if cfg!(windows) {
+        if let Some(wsl) = fs::read_to_string(data_dir.join("prefs.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|prefs| prefs.get("wsl").cloned())
+        {
+            let is_wsl = last
+                .as_ref()
+                .is_some_and(|path| path.to_string_lossy().starts_with("//wsl.localhost/"));
+            if !is_wsl {
+                if let (Some(distro), Some(home)) = (
+                    wsl.get("distro").and_then(Value::as_str),
+                    wsl.get("home").and_then(Value::as_str),
+                ) {
+                    return PathBuf::from(format!("//wsl.localhost/{distro}{home}"));
+                }
+            }
+        }
+    }
+    last.or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+pub fn open_project(data_dir: &Path, path: &str) -> Result<Value, String> {
+    let path = fs::canonicalize(path).map_err(|error| error.to_string())?;
+    if !path.is_dir() {
+        return Err(format!("{} is not a folder", path.display()));
+    }
+    let mut saved = load_projects(data_dir);
+    if let Some(project) = saved.iter_mut().find(|project| {
+        project
+            .get("path")
+            .and_then(Value::as_str)
+            .and_then(|saved| fs::canonicalize(saved).ok())
+            .is_some_and(|saved| saved == path)
+    }) {
+        project["closed"] = Value::Bool(false);
+        let result = project.clone();
+        save_json(data_dir, "projects.json", &json!(saved))?;
+        return Ok(result);
+    }
+    let color = [
+        "--claude", "--codex", "--gemini", "--dev", "--tunnel", "--db",
+    ][saved.len() % 6];
+    let project = json!({
+        "id": uuid::Uuid::new_v4().to_string()[..8].to_string(),
+        "path": slash(&path),
+        "name": project_name(&path),
+        "color": color,
+    });
+    saved.push(project.clone());
+    save_json(data_dir, "projects.json", &json!(saved))?;
+    save_json(
+        data_dir,
+        "last-open-dir.json",
+        &json!(path.parent().unwrap_or(&path).display().to_string()),
+    )?;
+    Ok(project)
+}
+
+fn create_project(
+    data_dir: &Path,
+    parent: &str,
+    name: &str,
+    invalid_name_error: Option<&str>,
+) -> Result<Value, String> {
+    let name = name.trim();
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name
+            .chars()
+            .any(|ch| matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+    {
+        return Err(invalid_name_error
+            .unwrap_or("A folder name can’t have / \\ : * ? \" < > |")
+            .into());
+    }
+    let path = PathBuf::from(parent).join(name);
+    fs::create_dir(&path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("{name} already exists")
+        } else {
+            error.to_string()
+        }
+    })?;
+    let mut saved = load_projects(data_dir);
+    let color = [
+        "--claude", "--codex", "--gemini", "--dev", "--tunnel", "--db",
+    ][saved.len() % 6];
+    let project = json!({
+        "id": uuid::Uuid::new_v4().to_string()[..8].to_string(),
+        "path": slash(&path),
+        "name": name,
+        "color": color,
+    });
+    saved.push(project.clone());
+    save_json(data_dir, "projects.json", &json!(saved))?;
+    save_json(data_dir, "last-open-dir.json", &json!(parent))?;
+    Ok(project)
+}
+
+fn account_home(data_dir: &Path, account_id: &str) -> Option<PathBuf> {
+    let account = fs::read_to_string(data_dir.join("accounts.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok())
+        .and_then(|accounts| {
+            accounts
+                .into_iter()
+                .find(|account| account.get("id").and_then(Value::as_str) == Some(account_id))
+        });
+    let provider = account
+        .as_ref()
+        .and_then(|account| account.get("provider").and_then(Value::as_str))
+        .or_else(|| {
+            account_id
+                .split('-')
+                .next()
+                .filter(|provider| matches!(*provider, "claude" | "codex"))
+        })?;
+    account
+        .as_ref()
+        .and_then(|account| {
+            account
+                .get("configDir")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+        })
+        .or_else(|| dirs::home_dir().map(|home| home.join(format!(".{provider}"))))
+}
+
+fn load_accounts(data_dir: &Path) -> Vec<Value> {
+    fs::read_to_string(data_dir.join("accounts.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok())
+        .unwrap_or_default()
+}
+
+fn account_list(data_dir: &Path) -> Vec<Value> {
+    if let Ok(text) = fs::read_to_string(data_dir.join("accounts.json")) {
+        return serde_json::from_str(&text).unwrap_or_default();
+    }
+    let mut accounts = Vec::new();
+    if dirs::home_dir().is_some_and(|home| home.join(".claude").exists()) {
+        accounts.push(json!({ "id": "claude-default", "provider": "claude", "label": "default" }));
+    }
+    if dirs::home_dir().is_some_and(|home| home.join(".codex").exists()) {
+        accounts.push(json!({ "id": "codex-default", "provider": "codex", "label": "default" }));
+    }
+    accounts
+}
+
+fn fallback_models(provider: &str) -> Value {
+    if provider == "claude" {
+        json!([
+            { "id": "claude-opus-5-5", "label": "Opus 5.5", "description": "Most capable. Big refactors, hard bugs", "efforts": ["low", "medium", "high", "xhigh", "max"], "contextWindow": 1000000 },
+            { "id": "claude-opus-5", "label": "Opus 5", "description": "Previous Opus", "efforts": ["low", "medium", "high", "xhigh", "max"], "contextWindow": 1000000 },
+            { "id": "claude-opus-4-8", "label": "Opus 4.8", "description": "Older Opus", "efforts": ["low", "medium", "high", "xhigh", "max"], "contextWindow": 1000000 },
+            { "id": "claude-opus-4-7", "label": "Opus 4.7", "description": "Older Opus", "efforts": ["low", "medium", "high", "xhigh", "max"], "contextWindow": 1000000 },
+            { "id": "claude-opus-4-6", "label": "Opus 4.6", "description": "Older Opus", "efforts": ["low", "medium", "high", "max"], "contextWindow": 1000000 },
+            { "id": "claude-fable-5-1", "label": "Fable 5.1", "description": "Strong and fast", "efforts": ["low", "medium", "high", "xhigh", "max"], "contextWindow": 1000000 },
+            { "id": "claude-sonnet-5", "label": "Sonnet 5", "description": "Everyday edits", "efforts": ["low", "medium", "high", "xhigh", "max"], "contextWindow": 1000000 },
+            { "id": "claude-haiku-4-5", "label": "Haiku 4.5", "description": "Quick answers, cheap", "efforts": ["low", "medium", "high"], "contextWindow": 200000 }
+        ])
+    } else {
+        json!([{ "id": "gpt-5.5", "label": "GPT-5.5", "description": "Default Codex model", "efforts": ["low", "medium", "high"], "contextWindow": 272000 }])
+    }
+}
+
+fn models_for(data_dir: &Path, account: &Value) -> (Value, String) {
+    let id = account.get("id").and_then(Value::as_str).unwrap_or("");
+    if let Ok(text) = fs::read_to_string(data_dir.join("models-live.json")) {
+        if let Ok(live) = serde_json::from_str::<Value>(&text) {
+            if let Some(current) = live.get(id) {
+                if let Some(models) = current.get("models").filter(|models| models.is_array()) {
+                    let default = current
+                        .get("default")
+                        .and_then(Value::as_str)
+                        .unwrap_or_else(|| {
+                            models
+                                .pointer("/0/id")
+                                .and_then(Value::as_str)
+                                .unwrap_or("default")
+                        });
+                    return (models.clone(), default.to_string());
+                }
+            }
+        }
+    }
+    let provider = account
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("claude");
+    if provider == "codex" {
+        let home = account
+            .get("configDir")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .or_else(|| dirs::home_dir().map(|home| home.join(".codex")));
+        if let Some(home) = home {
+            if let Ok(text) = fs::read_to_string(home.join("models_cache.json")) {
+                if let Ok(cache) = serde_json::from_str::<Value>(&text) {
+                    let mut models = cache
+                        .get("models")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    models.retain(|model| {
+                        model.get("visibility").and_then(Value::as_str) != Some("hide")
+                    });
+                    models.sort_by_key(|model| {
+                        model.get("priority").and_then(Value::as_i64).unwrap_or(99)
+                    });
+                    let models = models.into_iter().map(|model| json!({
+                        "id": model.get("slug").cloned().unwrap_or(Value::Null),
+                        "label": model.get("display_name").cloned().unwrap_or_else(|| model.get("slug").cloned().unwrap_or(Value::Null)),
+                        "description": model.get("description").cloned().unwrap_or(json!("")),
+                        "efforts": model.pointer("/supported_reasoning_levels").and_then(Value::as_array).map(|levels| levels.iter().filter_map(|level| level.get("effort").cloned()).collect::<Vec<_>>()).unwrap_or_default(),
+                        "contextWindow": model.get("context_window").cloned().unwrap_or(json!(272000)),
+                    })).collect::<Vec<_>>();
+                    if !models.is_empty() {
+                        let default = models
+                            .first()
+                            .and_then(|model| model.get("id").and_then(Value::as_str))
+                            .unwrap_or("gpt-5.5")
+                            .to_string();
+                        return (json!(models), default);
+                    }
+                }
+            }
+        }
+    }
+    let models = fallback_models(provider);
+    let default = models
+        .pointer("/0/id")
+        .and_then(Value::as_str)
+        .unwrap_or("default")
+        .to_string();
+    (models, default)
+}
+
+fn accounts_with_models(data_dir: &Path) -> Value {
+    json!(account_list(data_dir)
+        .into_iter()
+        .map(|account| {
+            let (models, default) = models_for(data_dir, &account);
+            json!({ "account": account, "models": models, "default": default })
+        })
+        .collect::<Vec<_>>())
+}
+
+fn chat_bytes(args: &[Value], index: usize) -> Result<Vec<u8>, String> {
+    args.get(index)
+        .and_then(Value::as_array)
+        .ok_or_else(|| "dados inválidos".into())
+        .map(|bytes| {
+            bytes
+                .iter()
+                .filter_map(Value::as_u64)
+                .map(|byte| byte as u8)
+                .collect()
+        })
+}
+
+fn paste_path(data_dir: &Path, project_id: &str, name: &str) -> Option<PathBuf> {
+    if name.is_empty()
+        || name
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.'))
+    {
+        return None;
+    }
+    let root = project_root(data_dir, project_id)?;
+    let path = root.join(".those-guys/pastes").join(name);
+    path.starts_with(root).then_some(path)
+}
+
+fn out_path(data_dir: &Path, project_id: &str, name: &str) -> Option<PathBuf> {
+    if name.is_empty()
+        || name.contains('\\')
+        || name
+            .split('/')
+            .any(|part| part.is_empty() || part.starts_with('.'))
+    {
+        return None;
+    }
+    let root = project_root(data_dir, project_id)?;
+    let out = root.join(".those-guys/out");
+    let path = out.join(name);
+    path.starts_with(out).then_some(path)
+}
+
+fn image_path(data_dir: &Path, name: &str) -> Option<PathBuf> {
+    if !name.contains('/') {
+        if name.is_empty()
+            || !matches!(
+                name.rsplit('.')
+                    .next()
+                    .map(str::to_ascii_lowercase)
+                    .as_deref(),
+                Some("png" | "jpeg" | "gif" | "webp")
+            )
+        {
+            return None;
+        }
+        let path = data_dir.join("images").join(name);
+        return path
+            .file_name()
+            .is_some_and(|file| file.to_string_lossy() == name)
+            .then_some(path);
+    }
+    let (project_id, file) = name.split_once('/')?;
+    if let Some(file) = file.strip_prefix("out/") {
+        return out_path(data_dir, project_id, file);
+    }
+    if !matches!(
+        file.rsplit('.')
+            .next()
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("png" | "jpeg" | "gif" | "webp")
+    ) {
+        return None;
+    }
+    paste_path(data_dir, project_id, file)
+}
+
+pub fn asset_path(data_dir: &Path, host: &str, rel: &str) -> Option<PathBuf> {
+    match host {
+        "look" => {
+            if rel.is_empty()
+                || Path::new(rel).is_absolute()
+                || Path::new(rel).components().any(|part| {
+                    matches!(
+                        part,
+                        std::path::Component::ParentDir | std::path::Component::CurDir
+                    )
+                })
+            {
+                return None;
+            }
+            let root = data_dir.join("vscode-look");
+            let path = root.join(rel);
+            path.starts_with(root).then_some(path)
+        }
+        "img" => image_path(data_dir, rel),
+        "out" => {
+            let (project_id, name) = rel.split_once('/')?;
+            out_path(data_dir, project_id, name)
+        }
+        "meet" => {
+            let (id, file) = rel.split_once('/')?;
+            if !id
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
+                || !file.ends_with(".jpg")
+                || file.len() != 12
+                || !file
+                    .as_bytes()
+                    .iter()
+                    .enumerate()
+                    .all(|(i, ch)| matches!(i, 2 | 5 | 8 | 9 | 10 | 11) || ch.is_ascii_digit())
+                || file.as_bytes().get(2) != Some(&b'-')
+                || file.as_bytes().get(5) != Some(&b'-')
+                || file.as_bytes().get(8) != Some(&b'.')
+            {
+                return None;
+            }
+            Some(
+                dirs::home_dir()?
+                    .join("those-guys/meetings")
+                    .join(id)
+                    .join("snapshots")
+                    .join(file),
+            )
+        }
+        _ => None,
+    }
+}
+
+fn walk_out(root: &Path, relative: &str, files: &mut Vec<Value>) {
+    let Ok(entries) = fs::read_dir(root.join(relative)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || matches!(name.as_str(), "node_modules" | "__pycache__" | "venv")
+        {
+            continue;
+        }
+        let path = if relative.is_empty() {
+            name.clone()
+        } else {
+            format!("{relative}/{name}")
+        };
+        if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            walk_out(root, &path, files);
+        } else if let Ok(metadata) = entry.metadata() {
+            if metadata.is_file() {
+                files.push(json!({ "name": path, "ts": millis(metadata.modified()), "size": metadata.len() }));
+            }
+        }
+    }
+}
+
+fn chat_out(data_dir: &Path, project_id: &str) -> Value {
+    let Some(root) = project_root(data_dir, project_id) else {
+        return json!([]);
+    };
+    let mut files = Vec::new();
+    walk_out(&root.join(".those-guys/out"), "", &mut files);
+    files.sort_by(|a, b| {
+        b.get("ts")
+            .and_then(Value::as_i64)
+            .cmp(&a.get("ts").and_then(Value::as_i64))
+    });
+    json!(files)
+}
+
+fn skill_path(data_dir: &Path, account_id: &str, name: Option<&str>) -> Result<PathBuf, String> {
+    let home = account_home(data_dir, account_id).ok_or("No such account")?;
+    if let Some(name) = name {
+        if name.is_empty()
+            || name.starts_with('.')
+            || !name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+        {
+            return Err("Bad skill name".into());
+        }
+        Ok(home.join("skills").join(name).join("SKILL.md"))
+    } else {
+        Ok(home.join("skills"))
+    }
+}
+
+fn skills_list(data_dir: &Path, account_id: &str) -> Result<Value, String> {
+    let root = skill_path(data_dir, account_id, None)?;
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir(root) else {
+        return Ok(json!([]));
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let file = entry.path().join("SKILL.md");
+        let Ok(text) = fs::read_to_string(file) else {
+            continue;
+        };
+        let frontmatter = text
+            .strip_prefix("---\n")
+            .and_then(|text| text.split_once("\n---"));
+        let description = frontmatter
+            .and_then(|(frontmatter, _)| {
+                frontmatter
+                    .lines()
+                    .find_map(|line| line.strip_prefix("description:").map(str::trim))
+            })
+            .unwrap_or("")
+            .trim_matches(['\'', '"'])
+            .to_string();
+        out.push(json!({ "name": name, "description": description }));
+    }
+    Ok(json!(out))
+}
+
+fn safe_path(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let root = fs::canonicalize(root).map_err(|error| error.to_string())?;
+    let candidate = if Path::new(path).is_absolute() {
+        PathBuf::from(path)
+    } else {
+        root.join(path)
+    };
+    let full = fs::canonicalize(&candidate).map_err(|error| error.to_string())?;
+    if full.starts_with(&root) {
+        Ok(full)
+    } else {
+        Err(format!(
+            "Refusing to touch {path}: it is outside the project"
+        ))
+    }
+}
+
+fn safe_new_path(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let root = fs::canonicalize(root).map_err(|error| error.to_string())?;
+    let candidate = if Path::new(path).is_absolute() {
+        PathBuf::from(path)
+    } else {
+        root.join(path)
+    };
+    let mut probe = candidate.as_path();
+    let mut missing = Vec::new();
+    while !probe.exists() {
+        missing.push(
+            probe
+                .file_name()
+                .ok_or_else(|| format!("Refusing to touch {path}"))?
+                .to_os_string(),
+        );
+        probe = probe
+            .parent()
+            .ok_or_else(|| format!("Refusing to touch {path}"))?;
+    }
+    let parent = fs::canonicalize(probe).map_err(|error| error.to_string())?;
+    if !parent.starts_with(&root) {
+        return Err(format!(
+            "Refusing to touch {path}: it is outside the project"
+        ));
+    }
+    Ok(missing
+        .iter()
+        .rev()
+        .fold(parent, |path, part| path.join(part)))
+}
+
+fn slash(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn git_owned(root: &Path, args: &[String]) -> Result<String, String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn git_result(root: &Path, args: &[String]) -> Value {
+    match git_owned(root, args) {
+        Ok(_) => Value::Null,
+        Err(error) => Value::String(error),
+    }
+}
+
+fn pathspecs(paths: &[Value]) -> Vec<String> {
+    paths
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|path| format!(":(literal){path}"))
+        .collect()
+}
+
+fn git_stage(root: &Path, paths: &[Value]) -> Value {
+    let mut args = vec!["add".into(), "-A".into(), "--".into()];
+    args.extend(pathspecs(paths));
+    git_result(root, &args)
+}
+
+fn git_unstage(root: &Path, paths: &[Value]) -> Value {
+    let mut args = if git(root, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok() {
+        vec!["restore".into(), "--staged".into(), "--".into()]
+    } else {
+        vec![
+            "rm".into(),
+            "--cached".into(),
+            "-r".into(),
+            "-q".into(),
+            "--".into(),
+        ]
+    };
+    args.extend(pathspecs(paths));
+    git_result(root, &args)
+}
+
+fn git_discard(root: &Path, paths: &[Value]) -> Value {
+    let mut args = vec!["restore".into(), "--worktree".into(), "--".into()];
+    args.extend(pathspecs(paths));
+    git_result(root, &args)
+}
+
+fn git_commit(root: &Path, message: &str, all: bool) -> Value {
+    if message.trim().is_empty() {
+        return Value::String("Write a commit message first.".into());
+    }
+    if all {
+        let error = git_result(root, &["add".into(), "-A".into(), "--".into(), ".".into()]);
+        if !error.is_null() {
+            return error;
+        }
+    }
+    git_result(
+        root,
+        &["commit".into(), "-q".into(), "-m".into(), message.into()],
+    )
+}
+
+fn rename_path(root: &Path, from: &str, to: &str) -> Result<(), String> {
+    let source = safe_path(root, from)?;
+    let destination = safe_new_path(root, to)?;
+    if let Ok(existing) = fs::canonicalize(&destination) {
+        if existing != source {
+            return Err(format!("{to} already exists"));
+        }
+    }
+    fs::rename(source, destination).map_err(|error| error.to_string())
+}
+
+fn git_status(root: &Path) -> Value {
+    let Ok(stdout) = git(
+        root,
+        &[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--untracked-files=all",
+            "--",
+            ".",
+        ],
+    ) else {
+        return Value::Null;
+    };
+    let mut status = json!({ "branch": "", "ahead": 0, "behind": 0, "dirty": 0, "files": [] });
+    let mut files = Vec::new();
+    for line in stdout.lines() {
+        if let Some(branch) = line.strip_prefix("# branch.head ") {
+            status["branch"] = json!(branch);
+        } else if let Some(ab) = line.strip_prefix("# branch.ab ") {
+            let mut parts = ab.split_whitespace();
+            status["ahead"] = json!(parts
+                .next()
+                .unwrap_or("0")
+                .trim_start_matches('+')
+                .parse::<i64>()
+                .unwrap_or(0));
+            status["behind"] = json!(parts
+                .next()
+                .unwrap_or("0")
+                .trim_start_matches('-')
+                .parse::<i64>()
+                .unwrap_or(0)
+                .abs());
+        } else if line.starts_with("1 ") || line.starts_with("2 ") {
+            let parts: Vec<&str> = line.split(' ').collect();
+            let xy = parts.get(1).copied().unwrap_or("..");
+            let path = if line.starts_with("2 ") {
+                parts
+                    .get(9..)
+                    .unwrap_or_default()
+                    .join(" ")
+                    .split('\t')
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            } else {
+                parts.get(8..).unwrap_or_default().join(" ")
+            };
+            let code = if xy.contains('A') {
+                "A"
+            } else if xy.contains('D') {
+                "D"
+            } else {
+                "M"
+            };
+            files.push(json!({ "code": code, "path": path }));
+        } else if let Some(path) = line.strip_prefix("? ") {
+            files.push(json!({ "code": "A", "path": path }));
+        }
+    }
+    status["dirty"] = json!(files.len());
+    status["files"] = json!(files);
+    status
+}
+
+fn all_files(root: &Path) -> Value {
+    if let Ok(stdout) = git(
+        root,
+        &["ls-files", "--cached", "--others", "--exclude-standard"],
+    ) {
+        return json!(stdout
+            .lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>());
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if HIDDEN.contains(&name.as_str()) {
+                continue;
+            }
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if let Ok(relative) = path.strip_prefix(root) {
+                out.push(slash(relative));
+            }
+            if out.len() >= 50_000 {
+                return json!(out);
+            }
+        }
+    }
+    json!(out)
+}
+
+fn glob_args(list: Option<&str>, negative: bool) -> Vec<String> {
+    list.unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|glob| !glob.is_empty())
+        .flat_map(|glob| {
+            let glob = glob.strip_prefix("./").unwrap_or(glob);
+            let mut globs = vec![glob.to_string()];
+            if !glob.chars().any(|ch| matches!(ch, '*' | '?' | '[' | '{')) {
+                globs.push(format!("{}/**", glob.trim_end_matches('/')));
+            }
+            globs
+        })
+        .flat_map(|glob| {
+            [
+                "-g".to_string(),
+                if negative { format!("!{glob}") } else { glob },
+            ]
+        })
+        .collect()
+}
+
+fn search_regex(query: &str, options: &Value) -> Result<Regex, String> {
+    let mut source = if options
+        .get("regex")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    if options
+        .get("wholeWord")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        source = format!(r"\b(?:{source})\b");
+    }
+    let smart_case = !options
+        .get("caseSensitive")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        && !query.chars().any(char::is_uppercase);
+    if smart_case {
+        source = format!("(?i){source}");
+    }
+    Regex::new(&source).map_err(|error| error.to_string())
+}
+
+fn search(root: &Path, query: &str, options: &Value) -> Result<Value, String> {
+    if query.is_empty() {
+        return Ok(json!([]));
+    }
+    let mut args = vec![
+        "--json".into(),
+        "--max-count".into(),
+        "50".into(),
+        "--max-columns".into(),
+        "300".into(),
+        if options
+            .get("caseSensitive")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            "--case-sensitive".into()
+        } else {
+            "--smart-case".into()
+        },
+    ];
+    if !options
+        .get("regex")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        args.push("--fixed-strings".into());
+    }
+    if options
+        .get("wholeWord")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        args.push("-w".into());
+    }
+    args.extend(glob_args(
+        options.get("include").and_then(Value::as_str),
+        false,
+    ));
+    args.extend(glob_args(
+        options.get("exclude").and_then(Value::as_str),
+        true,
+    ));
+    args.extend([
+        "--path-separator".into(),
+        "/".into(),
+        "--".into(),
+        query.into(),
+        ".".into(),
+    ]);
+    let output = Command::new("rg").args(&args).current_dir(root).output();
+    let output = match output {
+        Ok(output) => output,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(git_search(root, query, options));
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    if !output.status.success() && output.status.code() != Some(1) && output.stdout.is_empty() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    let mut hits = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        if !line.starts_with(r#"{"type":"match""#) {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let Some(data) = value.get("data") else {
+            continue;
+        };
+        let Some(path) = data.pointer("/path/text").and_then(Value::as_str) else {
+            continue;
+        };
+        let path = path.strip_prefix("./").unwrap_or(path);
+        let line_number = data.get("line_number").and_then(Value::as_u64).unwrap_or(0);
+        let raw_text = data
+            .pointer("/lines/text")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let text = raw_text.strip_suffix('\n').unwrap_or(raw_text);
+        let matches = data
+            .get("submatches")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_else(|| vec![json!({ "start": 0, "end": 0 })]);
+        for matched in matches {
+            let start = matched.get("start").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let end = matched
+                .get("end")
+                .and_then(Value::as_u64)
+                .unwrap_or(start as u64) as usize;
+            let Some(prefix) = text.get(..start) else {
+                continue;
+            };
+            let Some(found) = text.get(start..end) else {
+                continue;
+            };
+            hits.push(json!({ "path": path, "line": line_number, "col": prefix.chars().count() + 1, "len": found.chars().count(), "text": text }));
+            if hits.len() >= 2000 {
+                return Ok(json!(hits));
+            }
+        }
+    }
+    Ok(json!(hits))
+}
+
+fn git_search(root: &Path, query: &str, options: &Value) -> Value {
+    let mut args = vec!["grep", "-n", "--column"];
+    if !options
+        .get("caseSensitive")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        args.push("-i");
+    }
+    if options
+        .get("wholeWord")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        args.push("-w");
+    }
+    args.push(
+        if options
+            .get("regex")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            "-E"
+        } else {
+            "-F"
+        },
+    );
+    args.extend(["--", query]);
+    let Ok(output) = Command::new("git").args(args).current_dir(root).output() else {
+        return json!([]);
+    };
+    let mut hits = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines().take(2000) {
+        let Some((path, rest)) = line.split_once(':') else {
+            continue;
+        };
+        let Some((line_number, rest)) = rest.split_once(':') else {
+            continue;
+        };
+        let Some((column, text)) = rest.split_once(':') else {
+            continue;
+        };
+        hits.push(json!({ "path": path, "line": line_number.parse::<u64>().unwrap_or(0), "col": column.parse::<u64>().unwrap_or(0), "len": if options.get("regex").and_then(Value::as_bool).unwrap_or(false) { 0 } else { query.chars().count() }, "text": text }));
+    }
+    json!(hits)
+}
+
+fn replace_in(
+    root: &Path,
+    files: &[Value],
+    query: &str,
+    replacement: &str,
+    options: &Value,
+) -> Result<Value, String> {
+    if query.is_empty() {
+        return Ok(json!(0));
+    }
+    let regex = search_regex(query, options)?;
+    let mut count = 0usize;
+    for path in files.iter().filter_map(Value::as_str) {
+        let full = safe_path(root, path)?;
+        let text = fs::read_to_string(&full).map_err(|error| error.to_string())?;
+        let file_count = regex.find_iter(&text).count();
+        count += file_count;
+        if file_count > 0 {
+            fs::write(full, regex.replace_all(&text, replacement).as_bytes())
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(json!(count))
+}
+
+fn git_text(root: &Path, path: &str, reference: &str) -> Result<Value, String> {
+    let full = safe_path(root, path)?;
+    let relative = full.strip_prefix(root).map_err(|error| error.to_string())?;
+    let relative = slash(relative);
+    Ok(git(root, &["show", &format!("{reference}:./{relative}")])
+        .unwrap_or_default()
+        .into())
+}
+
+fn git_log(root: &Path, skip: u64) -> Value {
+    let skip = format!("--skip={skip}");
+    let Ok(stdout) = git(
+        root,
+        &[
+            "log",
+            "-n",
+            "100",
+            &skip,
+            "--format=%H%x1f%s%x1f%an%x1f%ct%x1f%D%x1e",
+            "HEAD",
+        ],
+    ) else {
+        return json!([]);
+    };
+    json!(stdout
+        .split('\x1e')
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .filter_map(|line| {
+            let mut fields = line.split('\x1f');
+            let sha = fields.next()?.to_string();
+            let subject = fields.next()?.to_string();
+            let author = fields.next()?.to_string();
+            let date = fields.next()?.parse::<i64>().ok()?.saturating_mul(1000);
+            let refs = fields
+                .next()
+                .unwrap_or("")
+                .split(", ")
+                .filter(|r| *r != "HEAD")
+                .map(str::to_string)
+                .collect::<Vec<_>>();
+            Some(json!({ "sha": sha, "subject": subject, "author": author, "date": date, "refs": refs }))
+        })
+        .collect::<Vec<_>>())
+}
+
+fn git_branches(root: &Path) -> Value {
+    let Ok(stdout) = git(
+        root,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    ) else {
+        return json!([]);
+    };
+    let mut out = Vec::new();
+    for line in stdout
+        .lines()
+        .filter(|line| !line.is_empty() && !line.ends_with("/HEAD"))
+    {
+        let name = line
+            .strip_prefix("refs/heads/")
+            .or_else(|| {
+                line.split_once("refs/remotes/")
+                    .and_then(|(_, rest)| rest.split_once('/').map(|(_, name)| name))
+            })
+            .unwrap_or(line);
+        if !out.iter().any(|old: &String| old == name) {
+            out.push(name.to_string());
+        }
+    }
+    json!(out)
+}
+
+fn remote_key(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/').trim_end_matches(".git");
+    if url.starts_with("file:") {
+        return None;
+    }
+    let (host, path) = if let Some((_, rest)) = url.split_once("://") {
+        let rest = rest.split_once('/').map(|(host, path)| (host, path))?;
+        (
+            rest.0
+                .rsplit_once('@')
+                .map(|(_, host)| host)
+                .unwrap_or(rest.0)
+                .split(':')
+                .next()
+                .unwrap_or(rest.0),
+            rest.1,
+        )
+    } else {
+        let (user_host, path) = url.split_once(':')?;
+        (
+            user_host
+                .rsplit_once('@')
+                .map(|(_, host)| host)
+                .unwrap_or(user_host),
+            path,
+        )
+    };
+    if host.is_empty()
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+    {
+        return None;
+    }
+    let parts = path
+        .split('/')
+        .map(|part| {
+            part.to_ascii_lowercase()
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect::<String>()
+        })
+        .filter(|part| !part.is_empty() && part != "." && part != "..")
+        .collect::<Vec<_>>();
+    (!parts.is_empty()).then(|| format!("{}/{}", host.to_ascii_lowercase(), parts.join("/")))
+}
+
+fn git_remote(root: &Path) -> Value {
+    let Ok(names) = git(root, &["remote"]) else {
+        return Value::Null;
+    };
+    let names = names
+        .lines()
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>();
+    let name = names
+        .iter()
+        .copied()
+        .find(|name| *name == "origin")
+        .or_else(|| names.first().copied());
+    let Some(name) = name else { return Value::Null };
+    let Ok(url) = git(root, &["remote", "get-url", name]) else {
+        return Value::Null;
+    };
+    let Some(key) = remote_key(&url) else {
+        return Value::Null;
+    };
+    let (alias, path) = key.split_once('/').unwrap();
+    let host = Command::new("ssh")
+        .args(["-G", alias])
+        .current_dir(root)
+        .output()
+        .ok()
+        .and_then(|output| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .find_map(|line| line.strip_prefix("hostname ").map(str::to_string))
+        })
+        .unwrap_or_else(|| alias.to_string());
+    let host = host
+        .strip_prefix("ssh.")
+        .or_else(|| host.strip_prefix("altssh."))
+        .unwrap_or(&host);
+    json!(format!("https://{host}/{path}"))
+}
+
+fn git_changes(root: &Path) -> Value {
+    let Ok(prefix) = git(root, &["rev-parse", "--show-prefix"]) else {
+        return Value::Null;
+    };
+    let Ok(stdout) = git(
+        root,
+        &[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--untracked-files=all",
+            "-z",
+            "--",
+            ".",
+        ],
+    ) else {
+        return Value::Null;
+    };
+    let mut changes = json!({ "branch": "", "upstream": false, "ahead": 0, "behind": 0, "staged": [], "unstaged": [] });
+    let mut staged = Vec::new();
+    let mut unstaged = Vec::new();
+    let prefix = prefix.trim();
+    let letter = |ch: char| {
+        if matches!(ch, 'R' | 'C') {
+            'R'
+        } else if ch == 'T' {
+            'M'
+        } else {
+            ch
+        }
+    };
+    let mut records = stdout.split('\0');
+    while let Some(record) = records.next() {
+        if record.starts_with("# branch.head ") {
+            changes["branch"] = json!(&record[14..]);
+        } else if record.starts_with("# branch.upstream ") {
+            changes["upstream"] = json!(true);
+        } else if let Some(ab) = record.strip_prefix("# branch.ab ") {
+            let mut parts = ab.split_whitespace();
+            changes["ahead"] = json!(parts
+                .next()
+                .unwrap_or("0")
+                .trim_start_matches('+')
+                .parse::<i64>()
+                .unwrap_or(0));
+            changes["behind"] = json!(parts
+                .next()
+                .unwrap_or("0")
+                .trim_start_matches('-')
+                .parse::<i64>()
+                .unwrap_or(0)
+                .abs());
+        } else if record.starts_with("1 ") || record.starts_with("2 ") {
+            let parts = record.split(' ').collect::<Vec<_>>();
+            let xy = parts.get(1).copied().unwrap_or("..");
+            let offset = if record.starts_with("2 ") { 9 } else { 8 };
+            let raw_path = parts.get(offset..).unwrap_or_default().join(" ");
+            let path = raw_path
+                .strip_prefix(prefix)
+                .unwrap_or(&raw_path)
+                .to_string();
+            if record.starts_with("2 ") {
+                let _ = records.next();
+            }
+            if xy.chars().next().unwrap_or('.') != '.' {
+                staged.push(json!({ "path": path, "code": letter(xy.chars().next().unwrap_or('M')).to_string() }));
+            }
+            if xy.chars().nth(1).unwrap_or('.') != '.' {
+                unstaged.push(json!({ "path": path, "code": letter(xy.chars().nth(1).unwrap_or('M')).to_string() }));
+            }
+        } else if let Some(path) = record.strip_prefix("? ") {
+            unstaged
+                .push(json!({ "path": path.strip_prefix(prefix).unwrap_or(path), "code": "U" }));
+        } else if record.starts_with("u ") {
+            let path = record.split(' ').skip(10).collect::<Vec<_>>().join(" ");
+            unstaged
+                .push(json!({ "path": path.strip_prefix(prefix).unwrap_or(&path), "code": "C" }));
+        }
+    }
+    changes["staged"] = json!(staged);
+    changes["unstaged"] = json!(unstaged);
+    changes
+}
+
+fn git_commit_files(root: &Path, sha: &str) -> Value {
+    if !(7..=40).contains(&sha.len())
+        || !sha
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Value::Null;
+    }
+    let Ok(stdout) = git(
+        root,
+        &[
+            "show",
+            "--diff-merges=first-parent",
+            "--relative",
+            "--name-status",
+            "-z",
+            "--format=",
+            sha,
+        ],
+    ) else {
+        return json!([]);
+    };
+    let fields = stdout
+        .trim_start_matches('\0')
+        .split('\0')
+        .collect::<Vec<_>>();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 1 < fields.len() {
+        let status = fields[i];
+        i += 1;
+        if status.is_empty() {
+            continue;
+        }
+        let code = if matches!(status.chars().next(), Some('R' | 'C')) {
+            'A'
+        } else {
+            status.chars().next().unwrap_or('M')
+        };
+        if matches!(status.chars().next(), Some('R' | 'C')) {
+            i += 1;
+        }
+        if i < fields.len() {
+            out.push(json!({ "code": code.to_string(), "path": fields[i] }));
+        }
+        i += 1;
+    }
+    json!(out)
+}
+
+fn provider_roots(data_dir: &Path) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(text) = fs::read_to_string(data_dir.join("projects.json")) {
+        if let Ok(projects) = serde_json::from_str::<Vec<Value>>(&text) {
+            roots.extend(
+                projects
+                    .into_iter()
+                    .filter(|p| !p.get("closed").and_then(Value::as_bool).unwrap_or(false))
+                    .filter_map(|p| p.get("path").and_then(Value::as_str).map(PathBuf::from)),
+            );
+        }
+    }
+    if let Ok(text) = fs::read_to_string(data_dir.join("loose-files.json")) {
+        if let Ok(files) = serde_json::from_str::<Vec<String>>(&text) {
+            roots.extend(files.into_iter().map(PathBuf::from));
+        }
+    }
+    if let Some(home) = dirs::home_dir() {
+        roots.push(home.join("those-guys/quick"));
+    }
+    roots
+}
+
+fn provider_path(data_dir: &Path, path: &str, new: bool) -> Result<PathBuf, String> {
+    for root in provider_roots(data_dir) {
+        let result = if new {
+            safe_new_path(&root, path)
+        } else {
+            safe_path(&root, path)
+        };
+        if let Ok(path) = result {
+            return Ok(path);
+        }
+    }
+    Err(format!(
+        "Refusing to touch {path}: it is outside every open project"
+    ))
+}
+
+fn provider_scope(data_dir: &Path, path: &str) -> bool {
+    provider_roots(data_dir).into_iter().any(|root| {
+        let Ok(root) = fs::canonicalize(root) else {
+            return false;
+        };
+        let candidate = if Path::new(path).is_absolute() {
+            PathBuf::from(path)
+        } else {
+            root.join(path)
+        };
+        candidate.starts_with(root)
+    })
+}
+
+fn provider_error(error: String) -> Value {
+    let code = if error.contains("outside") {
+        "NoPermissions"
+    } else if error.contains("No such file") {
+        "FileNotFound"
+    } else if error.contains("exist") {
+        "FileExists"
+    } else {
+        "Unknown"
+    };
+    json!({ "ok": false, "code": code, "message": error })
+}
+
+fn provider_ok(value: Value) -> Value {
+    json!({ "ok": true, "value": value })
+}
+
+fn millis(time: Result<SystemTime, std::io::Error>) -> i64 {
+    time.ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Returns `None` for a handler that still needs the TypeScript app, keeping the migration incremental.
+pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value, String>> {
+    let project = || {
+        args.first()
+            .and_then(Value::as_str)
+            .and_then(|id| project_root(data_dir, id))
+    };
+    Some(match name {
+        "projects:list" => Ok(projects(data_dir)),
+        "projects:create" => {
+            let (Some(parent), Some(name)) = (
+                args.first().and_then(Value::as_str),
+                args.get(1).and_then(Value::as_str),
+            ) else {
+                return Some(Err("projects:create: faltam argumentos".into()));
+            };
+            create_project(data_dir, parent, name, args.get(2).and_then(Value::as_str))
+        }
+        "projects:rename" => {
+            let (Some(id), Some(name)) = (
+                args.first().and_then(Value::as_str),
+                args.get(1).and_then(Value::as_str),
+            ) else {
+                return Some(Err("projects:rename: faltam argumentos".into()));
+            };
+            let mut saved = load_projects(data_dir);
+            let Some(project) = saved
+                .iter_mut()
+                .find(|project| project.get("id").and_then(Value::as_str) == Some(id))
+            else {
+                return Some(Err("Unknown project".into()));
+            };
+            let name = name.trim();
+            project["name"] = json!(if name.is_empty() {
+                project
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .map(Path::new)
+                    .map(project_name)
+                    .unwrap_or_default()
+            } else {
+                name.to_string()
+            });
+            save_json(data_dir, "projects.json", &json!(saved)).map(|_| visible_projects(saved))
+        }
+        "projects:order" => {
+            let ids = args
+                .first()
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let saved = load_projects(data_dir);
+            let at = |project: &Value| {
+                ids.iter()
+                    .position(|id| id == project.get("id").unwrap_or(&Value::Null))
+                    .unwrap_or(usize::MAX)
+            };
+            let mut saved = saved;
+            saved.sort_by_key(at);
+            save_json(data_dir, "projects.json", &json!(saved)).map(|_| Value::Null)
+        }
+        "projects:startDir" => Ok(Value::String(slash(&project_start_dir(data_dir)))),
+        "projects:close" => {
+            let Some(id) = args.first().and_then(Value::as_str) else {
+                return Some(Err("projects:close: falta id".into()));
+            };
+            let mut saved = load_projects(data_dir);
+            let Some(project) = saved
+                .iter_mut()
+                .find(|project| project.get("id").and_then(Value::as_str) == Some(id))
+            else {
+                return Some(Err("Unknown project".into()));
+            };
+            project["closed"] = Value::Bool(true);
+            save_json(data_dir, "projects.json", &json!(saved)).map(|_| Value::Null)
+        }
+        "fs:list" => {
+            let Some(root) = project() else { return None };
+            (|| {
+                let dir = args.get(1).and_then(Value::as_str).unwrap_or("");
+                let full = if dir.is_empty() {
+                    fs::canonicalize(&root).map_err(|e| e.to_string())?
+                } else {
+                    safe_path(&root, dir)?
+                };
+                let mut entries = fs::read_dir(&full)
+                    .map_err(|e| e.to_string())?
+                    .flatten()
+                    .filter_map(|entry| {
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        if HIDDEN.contains(&name.as_str()) {
+                            return None;
+                        }
+                        Some(json!({ "name": name, "path": slash(&entry.path()), "dir": entry.file_type().ok()?.is_dir() }))
+                    })
+                    .collect::<Vec<_>>();
+                entries.sort_by(|a, b| {
+                    let ad = a.get("dir").and_then(Value::as_bool).unwrap_or(false);
+                    let bd = b.get("dir").and_then(Value::as_bool).unwrap_or(false);
+                    (bd.cmp(&ad)).then_with(|| {
+                        a["name"]
+                            .as_str()
+                            .unwrap_or("")
+                            .cmp(b["name"].as_str().unwrap_or(""))
+                    })
+                });
+                Ok(json!(entries))
+            })()
+        }
+        "fs:all" => {
+            let Some(root) = project() else { return None };
+            Ok(all_files(&root))
+        }
+        "fs:search" => {
+            let Some(root) = project() else { return None };
+            let query = args.get(1).and_then(Value::as_str).unwrap_or("");
+            search(&root, query, args.get(2).unwrap_or(&Value::Null))
+        }
+        "fs:replace" => {
+            let Some(root) = project() else { return None };
+            let files = args
+                .get(1)
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let query = args.get(2).and_then(Value::as_str).unwrap_or("");
+            let replacement = args.get(3).and_then(Value::as_str).unwrap_or("");
+            replace_in(
+                &root,
+                files,
+                query,
+                replacement,
+                args.get(4).unwrap_or(&Value::Null),
+            )
+        }
+        "fs:reveal" => {
+            let Some(root) = project() else { return None };
+            let Some(path) = args.get(1).and_then(Value::as_str) else {
+                return Some(Err("fs:reveal: falta path".into()));
+            };
+            let full = if Path::new(path).is_absolute() {
+                PathBuf::from(path)
+            } else {
+                root.join(path)
+            };
+            if !full.starts_with(&root) {
+                Ok(Value::Null)
+            } else {
+                crate::native::reveal(&full.display().to_string()).map(|_| Value::Null)
+            }
+        }
+        "fs:browse" => {
+            let Some(root) = project() else { return None };
+            let Some(path) = args.get(1).and_then(Value::as_str) else {
+                return Some(Err("fs:browse: falta path".into()));
+            };
+            if !path.to_ascii_lowercase().ends_with(".html")
+                && !path.to_ascii_lowercase().ends_with(".htm")
+            {
+                Ok(Value::Null)
+            } else {
+                let full = match safe_path(&root, path).or_else(|_| {
+                    if Path::new(path).is_absolute() {
+                        Err("absolute fallback paths are not allowed".to_string())
+                    } else {
+                        safe_path(&root, &format!(".those-guys/out/{path}"))
+                    }
+                }) {
+                    Ok(full) => full,
+                    Err(_) => {
+                        return Some(Err(args
+                            .get(2)
+                            .and_then(Value::as_str)
+                            .unwrap_or("{name} doesn't exist yet")
+                            .replace(
+                                "{name}",
+                                Path::new(path)
+                                    .file_name()
+                                    .and_then(|name| name.to_str())
+                                    .unwrap_or(path),
+                            )))
+                    }
+                };
+                crate::native::open_path(&full.display().to_string()).map(|_| Value::Null)
+            }
+        }
+        "fs:create" => {
+            let Some(root) = project() else { return None };
+            (|| {
+                let path = args
+                    .get(1)
+                    .and_then(Value::as_str)
+                    .ok_or("fs:create: falta path")?;
+                let is_dir = args.get(2).and_then(Value::as_bool).unwrap_or(false);
+                let full = safe_new_path(&root, path)?;
+                if is_dir {
+                    fs::create_dir_all(full).map_err(|error| error.to_string())?;
+                } else {
+                    if let Some(parent) = full.parent() {
+                        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                    }
+                    fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(full)
+                        .map_err(|error| error.to_string())?;
+                }
+                Ok(Value::Null)
+            })()
+        }
+        "fs:rename" => {
+            let Some(root) = project() else { return None };
+            let Some(from) = args.get(1).and_then(Value::as_str) else {
+                return Some(Err("fs:rename: falta from".into()));
+            };
+            let Some(to) = args.get(2).and_then(Value::as_str) else {
+                return Some(Err("fs:rename: falta to".into()));
+            };
+            rename_path(&root, from, to).map(|_| Value::Null)
+        }
+        "fs:trash" => {
+            let Some(root) = project() else { return None };
+            let Some(path) = args.get(1).and_then(Value::as_str) else {
+                return Some(Err("fs:trash: falta path".into()));
+            };
+            (|| {
+                trash::delete(safe_path(&root, path)?).map_err(|error| error.to_string())?;
+                Ok(Value::Null)
+            })()
+        }
+        "ws:get" => {
+            let Some(project) = args.first().and_then(Value::as_str) else {
+                return Some(Err("ws:get: falta projectId".into()));
+            };
+            let id = project
+                .chars()
+                .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                .collect::<String>();
+            let value = fs::read_to_string(data_dir.join("ws").join(format!("{id}.json")))
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or(Value::Null);
+            Ok(value)
+        }
+        "ws:set" => {
+            let Some(project) = args.first().and_then(Value::as_str) else {
+                return Some(Err("ws:set: falta projectId".into()));
+            };
+            let id = project
+                .chars()
+                .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                .collect::<String>();
+            let value = args.get(1).cloned().unwrap_or(Value::Null);
+            (|| {
+                let dir = data_dir.join("ws");
+                fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+                let temp = dir.join(format!("{id}.json.tmp"));
+                fs::write(
+                    &temp,
+                    serde_json::to_vec_pretty(&value).map_err(|error| error.to_string())?,
+                )
+                .map_err(|error| error.to_string())?;
+                fs::rename(temp, dir.join(format!("{id}.json")))
+                    .map_err(|error| error.to_string())?;
+                Ok(Value::Null)
+            })()
+        }
+        "skills:list" => {
+            let Some(account_id) = args.first().and_then(Value::as_str) else {
+                return Some(Err("skills:list: falta accountId".into()));
+            };
+            skills_list(data_dir, account_id)
+        }
+        "skills:read" => {
+            let (Some(account_id), Some(name)) = (
+                args.first().and_then(Value::as_str),
+                args.get(1).and_then(Value::as_str),
+            ) else {
+                return Some(Err("skills:read: faltam argumentos".into()));
+            };
+            skill_path(data_dir, account_id, Some(name)).and_then(|path| {
+                fs::read_to_string(path)
+                    .map_err(|error| error.to_string())
+                    .map(Value::String)
+            })
+        }
+        "skills:write" => {
+            let (Some(account_id), Some(name), Some(text)) = (
+                args.first().and_then(Value::as_str),
+                args.get(1).and_then(Value::as_str),
+                args.get(2).and_then(Value::as_str),
+            ) else {
+                return Some(Err("skills:write: faltam argumentos".into()));
+            };
+            skill_path(data_dir, account_id, Some(name)).and_then(|path| {
+                fs::write(path, text)
+                    .map_err(|error| error.to_string())
+                    .map(|_| Value::Null)
+            })
+        }
+        "skills:trash" => {
+            let (Some(account_id), Some(name)) = (
+                args.first().and_then(Value::as_str),
+                args.get(1).and_then(Value::as_str),
+            ) else {
+                return Some(Err("skills:trash: faltam argumentos".into()));
+            };
+            skill_path(data_dir, account_id, Some(name)).and_then(|path| {
+                trash::delete(path)
+                    .map_err(|error| error.to_string())
+                    .map(|_| Value::Null)
+            })
+        }
+        "accounts:rename" => {
+            let (Some(id), Some(label)) = (
+                args.first().and_then(Value::as_str),
+                args.get(1).and_then(Value::as_str),
+            ) else {
+                return Some(Err("accounts:rename: faltam argumentos".into()));
+            };
+            let mut accounts = load_accounts(data_dir);
+            let Some(account) = accounts
+                .iter_mut()
+                .find(|account| account.get("id").and_then(Value::as_str) == Some(id))
+            else {
+                return Some(Err("No such account".into()));
+            };
+            account["label"] = json!(label);
+            save_json(data_dir, "accounts.json", &json!(accounts)).map(|_| Value::Null)
+        }
+        "accounts:remove" => {
+            let Some(id) = args.first().and_then(Value::as_str) else {
+                return Some(Err("accounts:remove: falta id".into()));
+            };
+            let accounts = load_accounts(data_dir);
+            save_json(
+                data_dir,
+                "accounts.json",
+                &json!(accounts
+                    .into_iter()
+                    .filter(|account| account.get("id").and_then(Value::as_str) != Some(id))
+                    .collect::<Vec<_>>()),
+            )
+            .map(|_| Value::Null)
+        }
+        "accounts:list" => Ok(accounts_with_models(data_dir)),
+        "prefs:get" => Ok(fs::read_to_string(data_dir.join("prefs.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Value::Object(Default::default()))),
+        "prefs:set" => set_prefs(data_dir, args.first().unwrap_or(&Value::Null)),
+        "chats:image" => {
+            let (Some(project_id), Some(ext)) = (
+                args.first().and_then(Value::as_str),
+                args.get(2).and_then(Value::as_str),
+            ) else {
+                return Some(Err("chats:image: faltam argumentos".into()));
+            };
+            if !matches!(ext, "png" | "jpeg" | "gif" | "webp") {
+                return Some(Err("chats:image: extensão inválida".into()));
+            }
+            let Some(root) = project_root(data_dir, project_id) else {
+                return None;
+            };
+            let file = format!("{}.{}", uuid::Uuid::new_v4(), ext);
+            let dir = root.join(".those-guys/pastes");
+            (|| {
+                fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+                fs::write(dir.join(&file), chat_bytes(args, 1)?)
+                    .map_err(|error| error.to_string())?;
+                Ok(Value::String(format!("{project_id}/{file}")))
+            })()
+        }
+        "chats:file" => {
+            let (Some(project_id), Some(name)) = (
+                args.first().and_then(Value::as_str),
+                args.get(1).and_then(Value::as_str),
+            ) else {
+                return Some(Err("chats:file: faltam argumentos".into()));
+            };
+            let Some(root) = project_root(data_dir, project_id) else {
+                return None;
+            };
+            let file = name
+                .replace('\\', "/")
+                .rsplit('/')
+                .next()
+                .unwrap_or("file")
+                .to_string();
+            let file = if file.is_empty() || file == "." || file == ".." {
+                "file".into()
+            } else {
+                file
+            };
+            let id = uuid::Uuid::new_v4().to_string()[..8].to_string();
+            let dir = root.join(".those-guys/pastes").join(&id);
+            (|| {
+                fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+                fs::write(dir.join(&file), chat_bytes(args, 2)?)
+                    .map_err(|error| error.to_string())?;
+                Ok(Value::String(format!(".those-guys/pastes/{id}/{file}")))
+            })()
+        }
+        "chats:out" => {
+            let Some(project_id) = args.first().and_then(Value::as_str) else {
+                return Some(Err("chats:out: falta projectId".into()));
+            };
+            Ok(chat_out(data_dir, project_id))
+        }
+        "chats:openImage" => {
+            let Some(name) = args.first().and_then(Value::as_str) else {
+                return Some(Err("chats:openImage: falta name".into()));
+            };
+            let path = image_path(data_dir, name).or_else(|| {
+                if name.contains('/')
+                    || !matches!(
+                        name.rsplit('.')
+                            .next()
+                            .map(str::to_ascii_lowercase)
+                            .as_deref(),
+                        Some("png" | "jpeg" | "gif" | "webp")
+                    )
+                {
+                    return None;
+                }
+                let path = data_dir.join("images").join(name);
+                path.file_name()
+                    .is_some_and(|file| file.to_string_lossy() == name)
+                    .then_some(path)
+            });
+            let Some(path) = path else {
+                return Some(Ok(Value::Null));
+            };
+            crate::native::open_path(&path.display().to_string()).map(|_| Value::Null)
+        }
+        "chats:openOut" => {
+            let (Some(project_id), Some(name)) = (
+                args.first().and_then(Value::as_str),
+                args.get(1).and_then(Value::as_str),
+            ) else {
+                return Some(Err("chats:openOut: faltam argumentos".into()));
+            };
+            let Some(path) = out_path(data_dir, project_id, name) else {
+                return Some(Ok(Value::Null));
+            };
+            crate::native::open_path(&path.display().to_string()).map(|_| Value::Null)
+        }
+        "chats:openOutDir" => {
+            let Some(project_id) = args.first().and_then(Value::as_str) else {
+                return Some(Err("chats:openOutDir: falta projectId".into()));
+            };
+            let Some(root) = project_root(data_dir, project_id) else {
+                return None;
+            };
+            let path = root.join(".those-guys/out");
+            (|| {
+                fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+                crate::native::open_path(&path.display().to_string())
+                    .map_err(|error| error.to_string())?;
+                Ok(Value::Null)
+            })()
+        }
+        "chats:artifact" => {
+            let (Some(project_id), Some(name), Some(op)) = (
+                args.first().and_then(Value::as_str),
+                args.get(1).and_then(Value::as_str),
+                args.get(2).and_then(Value::as_str),
+            ) else {
+                return Some(Err("chats:artifact: faltam argumentos".into()));
+            };
+            let path = if let Some(name) = name.strip_prefix(&format!("{project_id}/")) {
+                paste_path(data_dir, project_id, name)
+            } else {
+                out_path(data_dir, project_id, name)
+            };
+            let Some(path) = path else {
+                return Some(Ok(Value::Null));
+            };
+            match op {
+                "reveal" => crate::native::reveal(&path.display().to_string()).map(|_| Value::Null),
+                "trash" => {
+                    let trash_path = name
+                        .strip_prefix(&format!("{project_id}/"))
+                        .filter(|name| {
+                            let mut parts = name.split('/');
+                            let Some(folder) = parts.next() else {
+                                return false;
+                            };
+                            let Some(file) = parts.next() else {
+                                return false;
+                            };
+                            parts.next().is_none()
+                                && folder.len() == 8
+                                && folder.chars().all(|ch| ch.is_ascii_hexdigit())
+                                && !file.is_empty()
+                                && !file.chars().all(|ch| ch == '.')
+                        })
+                        .and_then(|_| path.parent())
+                        .unwrap_or(&path);
+                    crate::native::trash_item(&trash_path.display().to_string())
+                        .map(|_| Value::Null)
+                }
+                "copy" => (|| {
+                    let extension = path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") {
+                        let png = crate::native::convert_image(
+                            &json!({ "path": path.display().to_string(), "format": "png" }),
+                        )?;
+                        let png = png.as_str().ok_or("imagem convertida inválida")?;
+                        crate::native::clipboard_image(png)?;
+                    } else {
+                        let text = if matches!(
+                            extension.as_str(),
+                            "txt"
+                                | "md"
+                                | "json"
+                                | "csv"
+                                | "yaml"
+                                | "yml"
+                                | "html"
+                                | "htm"
+                                | "css"
+                                | "js"
+                                | "jsx"
+                                | "ts"
+                                | "tsx"
+                                | "py"
+                                | "sh"
+                                | "sql"
+                                | "log"
+                                | "svg"
+                                | "xml"
+                        ) {
+                            fs::read_to_string(&path).map_err(|error| error.to_string())?
+                        } else {
+                            path.display().to_string()
+                        };
+                        crate::native::clipboard_text(&text)?;
+                    }
+                    Ok(Value::Null)
+                })(),
+                _ => return None,
+            }
+        }
+        "fsp:stat" => {
+            let Some(path) = args.first().and_then(Value::as_str) else {
+                return Some(Ok(provider_error("fsp:stat: falta path".into())));
+            };
+            if !provider_scope(data_dir, path) {
+                return None;
+            }
+            Ok(match provider_path(data_dir, path, false) {
+                Ok(full) => match fs::metadata(full) {
+                    Ok(metadata) => provider_ok(json!({
+                        "type": if metadata.is_dir() { 2 } else { 1 },
+                        "ctime": millis(metadata.created()),
+                        "mtime": millis(metadata.modified()),
+                        "size": metadata.len(),
+                    })),
+                    Err(error) => provider_error(error.to_string()),
+                },
+                Err(error) => provider_error(error),
+            })
+        }
+        "fsp:readdir" => {
+            let Some(path) = args.first().and_then(Value::as_str) else {
+                return Some(Ok(provider_error("fsp:readdir: falta path".into())));
+            };
+            if !provider_scope(data_dir, path) {
+                return None;
+            }
+            Ok(match provider_path(data_dir, path, false) {
+                Ok(full) => match fs::read_dir(full) {
+                    Ok(entries) => provider_ok(json!(entries
+                        .flatten()
+                        .filter_map(|entry| {
+                            let metadata = entry.file_type().ok()?;
+                            Some(json!([
+                                entry.file_name().to_string_lossy(),
+                                if metadata.is_symlink() {
+                                    64
+                                } else if metadata.is_dir() {
+                                    2
+                                } else {
+                                    1
+                                }
+                            ]))
+                        })
+                        .collect::<Vec<_>>())),
+                    Err(error) => provider_error(error.to_string()),
+                },
+                Err(error) => provider_error(error),
+            })
+        }
+        "fsp:read" => {
+            let Some(path) = args.first().and_then(Value::as_str) else {
+                return Some(Ok(provider_error("fsp:read: falta path".into())));
+            };
+            if !provider_scope(data_dir, path) {
+                return None;
+            }
+            Ok(match provider_path(data_dir, path, false) {
+                Ok(full) => fs::read(full)
+                    .map(|bytes| provider_ok(json!(bytes)))
+                    .unwrap_or_else(|error| provider_error(error.to_string())),
+                Err(error) => provider_error(error),
+            })
+        }
+        "fsp:write" => {
+            let Some(path) = args.first().and_then(Value::as_str) else {
+                return Some(Ok(provider_error("fsp:write: falta path".into())));
+            };
+            if !provider_scope(data_dir, path) {
+                return None;
+            }
+            Ok(match provider_path(data_dir, path, true) {
+                Ok(full) => {
+                    let bytes = args.get(1).and_then(Value::as_array).map(|values| {
+                        values
+                            .iter()
+                            .filter_map(Value::as_u64)
+                            .map(|byte| byte as u8)
+                            .collect::<Vec<_>>()
+                    });
+                    match bytes {
+                        Some(bytes) => fs::write(full, bytes)
+                            .map(|_| provider_ok(Value::Null))
+                            .unwrap_or_else(|error| provider_error(error.to_string())),
+                        None => provider_error("fsp:write: dados inválidos".into()),
+                    }
+                }
+                Err(error) => provider_error(error),
+            })
+        }
+        "fsp:mkdir" => {
+            let Some(path) = args.first().and_then(Value::as_str) else {
+                return Some(Ok(provider_error("fsp:mkdir: falta path".into())));
+            };
+            if !provider_scope(data_dir, path) {
+                return None;
+            }
+            Ok(match provider_path(data_dir, path, true) {
+                Ok(full) => fs::create_dir(full)
+                    .map(|_| provider_ok(Value::Null))
+                    .unwrap_or_else(|error| provider_error(error.to_string())),
+                Err(error) => provider_error(error),
+            })
+        }
+        "fsp:delete" => {
+            let Some(path) = args.first().and_then(Value::as_str) else {
+                return Some(Ok(provider_error("fsp:delete: falta path".into())));
+            };
+            if !provider_scope(data_dir, path) {
+                return None;
+            }
+            Ok(match provider_path(data_dir, path, false) {
+                Ok(full) => trash::delete(full)
+                    .map(|_| provider_ok(Value::Null))
+                    .unwrap_or_else(|error| provider_error(error.to_string())),
+                Err(error) => provider_error(error),
+            })
+        }
+        "fsp:rename" => {
+            let Some(from) = args.first().and_then(Value::as_str) else {
+                return Some(Ok(provider_error("fsp:rename: falta from".into())));
+            };
+            let Some(to) = args.get(1).and_then(Value::as_str) else {
+                return Some(Ok(provider_error("fsp:rename: falta to".into())));
+            };
+            if !provider_scope(data_dir, from) || !provider_scope(data_dir, to) {
+                return None;
+            }
+            Ok(
+                match (
+                    provider_path(data_dir, from, false),
+                    provider_path(data_dir, to, true),
+                ) {
+                    (Ok(from), Ok(to)) => fs::rename(from, to)
+                        .map(|_| provider_ok(Value::Null))
+                        .unwrap_or_else(|error| provider_error(error.to_string())),
+                    (Err(error), _) | (_, Err(error)) => provider_error(error),
+                },
+            )
+        }
+        "git:status" => {
+            let Some(root) = project() else { return None };
+            Ok(git_status(&root))
+        }
+        "git:branches" => {
+            let Some(root) = project() else { return None };
+            Ok(git_branches(&root))
+        }
+        "git:fetch" => {
+            let Some(root) = project() else { return None };
+            Ok(git_result(
+                &root,
+                &[
+                    "fetch".into(),
+                    "--all".into(),
+                    "--prune".into(),
+                    "--quiet".into(),
+                ],
+            ))
+        }
+        "git:switch" => {
+            let Some(root) = project() else { return None };
+            let Some(name) = args.get(1).and_then(Value::as_str) else {
+                return Some(Ok(Value::String("Not a valid branch name.".into())));
+            };
+            let name = name.trim();
+            if name.is_empty() || name.starts_with('-') {
+                Ok(Value::String("Not a valid branch name.".into()))
+            } else {
+                let create = args.get(2).and_then(Value::as_bool).unwrap_or(false);
+                let args = if create {
+                    vec!["switch".into(), "-c".into(), name.into()]
+                } else {
+                    vec!["switch".into(), name.into()]
+                };
+                Ok(git_result(&root, &args))
+            }
+        }
+        "git:push" => {
+            let Some(root) = project() else { return None };
+            Ok(git_result(
+                &root,
+                &["push".into(), "-u".into(), "origin".into(), "HEAD".into()],
+            ))
+        }
+        "git:pull" => {
+            let Some(root) = project() else { return None };
+            Ok(git_result(&root, &["pull".into(), "--ff-only".into()]))
+        }
+        "git:remote" => {
+            let Some(root) = project() else { return None };
+            Ok(git_remote(&root))
+        }
+        "git:head" => {
+            let Some(root) = project() else { return None };
+            let Some(path) = args.get(1).and_then(Value::as_str) else {
+                return Some(Err("git:head: falta path".into()));
+            };
+            git_text(&root, path, "HEAD")
+        }
+        "git:show" => {
+            let Some(root) = project() else { return None };
+            let Some(path) = args.get(1).and_then(Value::as_str) else {
+                return Some(Err("git:show: falta path".into()));
+            };
+            let Some(reference) = args.get(2).and_then(Value::as_str) else {
+                return Some(Err("git:show: falta ref".into()));
+            };
+            let sha = reference.strip_suffix('^').unwrap_or(reference);
+            if !(7..=40).contains(&sha.len())
+                || !sha
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                return Some(Err("Not a commit".into()));
+            }
+            git_text(&root, path, reference)
+        }
+        "git:log" => {
+            let Some(root) = project() else { return None };
+            Ok(git_log(
+                &root,
+                args.get(1).and_then(Value::as_u64).unwrap_or(0),
+            ))
+        }
+        "git:changes" => {
+            let Some(root) = project() else { return None };
+            Ok(git_changes(&root))
+        }
+        "git:init" => {
+            let Some(root) = project() else { return None };
+            Ok(git_result(&root, &["init".into(), "-q".into()]))
+        }
+        "git:stage" => {
+            let Some(root) = project() else { return None };
+            Ok(git_stage(
+                &root,
+                args.get(1)
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+            ))
+        }
+        "git:unstage" => {
+            let Some(root) = project() else { return None };
+            Ok(git_unstage(
+                &root,
+                args.get(1)
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+            ))
+        }
+        "git:discard" => {
+            let Some(root) = project() else { return None };
+            let tracked = args
+                .get(1)
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let untracked = args
+                .get(2)
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let result = (|| {
+                for path in untracked.iter().filter_map(Value::as_str) {
+                    trash::delete(safe_path(&root, path)?).map_err(|error| error.to_string())?;
+                }
+                Ok::<_, String>(git_discard(&root, tracked))
+            })();
+            Ok(result.unwrap_or_else(Value::String))
+        }
+        "git:commit" => {
+            let Some(root) = project() else { return None };
+            let Some(message) = args.get(1).and_then(Value::as_str) else {
+                return Some(Ok(Value::String("Write a commit message first.".into())));
+            };
+            Ok(git_commit(
+                &root,
+                message,
+                args.get(2).and_then(Value::as_bool).unwrap_or(false),
+            ))
+        }
+        "git:commitFiles" => {
+            let Some(root) = project() else { return None };
+            let Some(sha) = args.get(1).and_then(Value::as_str) else {
+                return Some(Err("git:commitFiles: falta sha".into()));
+            };
+            Ok(git_commit_files(&root, sha))
+        }
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{project_root, safe_path};
+    use std::{fs, path::PathBuf};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("those-guys-{name}-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn resolves_a_saved_project_without_the_sidecar() {
+        let data = temp_dir("core-project");
+        let project = data.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(
+            data.join("projects.json"),
+            format!(
+                r#"[{{"id":"p","path":{}}}]"#,
+                serde_json::to_string(&project).unwrap()
+            ),
+        )
+        .unwrap();
+        assert_eq!(project_root(&data, "p"), Some(project.clone()));
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn refuses_a_path_outside_the_project() {
+        let root = temp_dir("core-path");
+        assert!(safe_path(&root, "../outside").is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn refuses_to_browse_a_path_outside_the_project() {
+        let data = temp_dir("core-browse-path");
+        let project = data.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(data.join("outside.html"), "<html />").unwrap();
+        fs::write(
+            data.join("projects.json"),
+            format!(
+                r#"[{{"id":"p","path":{}}}]"#,
+                serde_json::to_string(&project).unwrap()
+            ),
+        )
+        .unwrap();
+        let result = super::call(
+            &data,
+            "fs:browse",
+            &[serde_json::json!("p"), serde_json::json!("../outside.html")],
+        )
+        .unwrap()
+        .unwrap_err();
+        assert!(result.contains("doesn't exist yet"));
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn lists_files_from_the_saved_project() {
+        let data = temp_dir("core-list");
+        let project = data.join("project");
+        fs::create_dir_all(project.join("src")).unwrap();
+        fs::write(project.join("main.ts"), "export {};").unwrap();
+        fs::write(
+            data.join("projects.json"),
+            format!(
+                r#"[{{"id":"p","path":{}}}]"#,
+                serde_json::to_string(&project).unwrap()
+            ),
+        )
+        .unwrap();
+        let result = super::call(&data, "fs:list", &[serde_json::json!("p")])
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.as_array().unwrap().len(), 2);
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn creates_nested_files_and_round_trips_workspace_state() {
+        let data = temp_dir("core-write");
+        let project = data.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(
+            data.join("projects.json"),
+            format!(
+                r#"[{{"id":"p","path":{}}}]"#,
+                serde_json::to_string(&project).unwrap()
+            ),
+        )
+        .unwrap();
+        super::call(
+            &data,
+            "fs:create",
+            &[
+                serde_json::json!("p"),
+                serde_json::json!("nested/file.txt"),
+                serde_json::json!(false),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert!(project.join("nested/file.txt").is_file());
+        super::call(
+            &data,
+            "ws:set",
+            &[serde_json::json!("p"), serde_json::json!({ "tabs": 2 })],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            super::call(&data, "ws:get", &[serde_json::json!("p")])
+                .unwrap()
+                .unwrap()["tabs"],
+            2
+        );
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn searches_and_replaces_editor_files_without_the_sidecar() {
+        let data = temp_dir("core-search");
+        let project = data.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join("main.ts"), "Hello hello\nother\n").unwrap();
+        fs::write(
+            data.join("projects.json"),
+            format!(
+                r#"[{{"id":"p","path":{}}}]"#,
+                serde_json::to_string(&project).unwrap()
+            ),
+        )
+        .unwrap();
+        let hits = super::call(
+            &data,
+            "fs:search",
+            &[
+                serde_json::json!("p"),
+                serde_json::json!("hello"),
+                serde_json::json!({}),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(hits.as_array().unwrap().len(), 2);
+        assert_eq!(hits[0]["path"], "main.ts");
+        let replaced = super::call(
+            &data,
+            "fs:replace",
+            &[
+                serde_json::json!("p"),
+                serde_json::json!(["main.ts"]),
+                serde_json::json!("hello"),
+                serde_json::json!("bye"),
+                serde_json::json!({}),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(replaced, 2);
+        assert_eq!(
+            fs::read_to_string(project.join("main.ts")).unwrap(),
+            "bye bye\nother\n"
+        );
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn reads_and_writes_account_skills_without_the_sidecar() {
+        let data = temp_dir("core-skills");
+        let home = data.join("account");
+        fs::create_dir_all(home.join("skills/demo")).unwrap();
+        fs::write(
+            home.join("skills/demo/SKILL.md"),
+            "---\ndescription: \"Demo\"\n---\nbody",
+        )
+        .unwrap();
+        fs::write(
+            data.join("accounts.json"),
+            format!(
+                r#"[{{"id":"claude-test","provider":"claude","configDir":{}}}]"#,
+                serde_json::to_string(&home).unwrap()
+            ),
+        )
+        .unwrap();
+        let list = super::call(&data, "skills:list", &[serde_json::json!("claude-test")])
+            .unwrap()
+            .unwrap();
+        assert_eq!(list[0]["description"], "Demo");
+        assert_eq!(
+            super::call(
+                &data,
+                "skills:read",
+                &[serde_json::json!("claude-test"), serde_json::json!("demo")]
+            )
+            .unwrap()
+            .unwrap(),
+            "---\ndescription: \"Demo\"\n---\nbody"
+        );
+        super::call(
+            &data,
+            "skills:write",
+            &[
+                serde_json::json!("claude-test"),
+                serde_json::json!("demo"),
+                serde_json::json!("updated"),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(home.join("skills/demo/SKILL.md")).unwrap(),
+            "updated"
+        );
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn mutates_projects_and_accounts_in_process() {
+        let data = temp_dir("core-state");
+        let parent = data.join("projects");
+        fs::create_dir_all(&parent).unwrap();
+        let project = super::call(
+            &data,
+            "projects:create",
+            &[serde_json::json!(parent), serde_json::json!("demo")],
+        )
+        .unwrap()
+        .unwrap();
+        let id = project["id"].as_str().unwrap().to_string();
+        super::call(
+            &data,
+            "projects:rename",
+            &[serde_json::json!(id), serde_json::json!("Renamed")],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            super::call(&data, "projects:list", &[]).unwrap().unwrap()[0]["name"],
+            "Renamed"
+        );
+        fs::write(
+            data.join("accounts.json"),
+            r#"[{"id":"codex-a","provider":"codex","label":"old"}]"#,
+        )
+        .unwrap();
+        super::call(
+            &data,
+            "accounts:rename",
+            &[serde_json::json!("codex-a"), serde_json::json!("new")],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(super::load_accounts(&data)[0]["label"], "new");
+        super::call(&data, "accounts:remove", &[serde_json::json!("codex-a")])
+            .unwrap()
+            .unwrap();
+        assert!(super::load_accounts(&data).is_empty());
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn opens_closes_projects_and_validates_preferences_in_process() {
+        let data = temp_dir("core-projects");
+        let project = data.join("project");
+        fs::create_dir_all(&project).unwrap();
+        let opened = super::open_project(&data, project.to_str().unwrap()).unwrap();
+        let id = opened["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            super::call(&data, "projects:startDir", &[])
+                .unwrap()
+                .unwrap()
+                .as_str(),
+            Some(fs::canonicalize(&data).unwrap().to_string_lossy().as_ref())
+        );
+        super::call(&data, "projects:close", &[serde_json::json!(id)])
+            .unwrap()
+            .unwrap();
+        assert!(super::call(&data, "projects:list", &[])
+            .unwrap()
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty());
+        super::call(
+            &data,
+            "prefs:set",
+            &[serde_json::json!({ "awake": true, "lang": "pt-BR" })],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            super::call(&data, "prefs:get", &[]).unwrap().unwrap()["lang"],
+            "pt-BR"
+        );
+        assert!(super::call(
+            &data,
+            "prefs:set",
+            &[serde_json::json!({ "unknown": true })]
+        )
+        .unwrap()
+        .is_err());
+        assert_eq!(
+            super::take_files(&data, &[project.join("file.txt").display().to_string()])
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn stores_chat_artifacts_in_the_project_without_the_sidecar() {
+        let data = temp_dir("core-artifacts");
+        let project = data.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(
+            data.join("projects.json"),
+            format!(
+                r#"[{{"id":"p","path":{}}}]"#,
+                serde_json::to_string(&project).unwrap()
+            ),
+        )
+        .unwrap();
+        let image = super::call(
+            &data,
+            "chats:image",
+            &[
+                serde_json::json!("p"),
+                serde_json::json!([1, 2, 3]),
+                serde_json::json!("png"),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let image = image.as_str().unwrap();
+        assert_eq!(
+            fs::read(
+                project
+                    .join(".those-guys/pastes")
+                    .join(image.split_once('/').unwrap().1)
+            )
+            .unwrap(),
+            [1, 2, 3]
+        );
+        assert_eq!(
+            super::asset_path(&data, "img", image),
+            Some(
+                project
+                    .join(".those-guys/pastes")
+                    .join(image.split_once('/').unwrap().1)
+            )
+        );
+        fs::create_dir_all(data.join("images")).unwrap();
+        fs::write(data.join("images/legacy.png"), [4, 5]).unwrap();
+        assert_eq!(
+            super::asset_path(&data, "img", "legacy.png"),
+            Some(data.join("images/legacy.png"))
+        );
+        let file = super::call(
+            &data,
+            "chats:file",
+            &[
+                serde_json::json!("p"),
+                serde_json::json!("dropped.txt"),
+                serde_json::json!([4, 5]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let file = file.as_str().unwrap();
+        assert!(file.starts_with(".those-guys/pastes/") && file.ends_with("/dropped.txt"));
+        assert_eq!(fs::read(project.join(file)).unwrap(), [4, 5]);
+        let _ = fs::remove_dir_all(data);
+    }
+}

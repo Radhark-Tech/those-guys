@@ -1,6 +1,6 @@
-//! The shells of the panes (portable-pty). The sidecar picks the program, arguments, folder and environment; output
-//! goes straight from here to the window that owns the shell (`pty:data`/`pty:exit` on `tg:event`), and the sidecar is
-//! told only when a shell ends. node-pty's addon does not deliver data on bun, which is why this is not in the sidecar.
+//! The shells of the panes (portable-pty). The Tauri process owns the program, arguments, folder and environment;
+//! output goes straight from here to the window that owns the shell (`pty:data`/`pty:exit` on `tg:event`). The sidecar
+//! only receives lifecycle notices while the incremental migration still keeps its ownership map.
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde_json::{json, Value};
@@ -30,7 +30,10 @@ pub struct Ptys {
 }
 
 fn text<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
-    params.get(key).and_then(Value::as_str).ok_or_else(|| format!("pty: falta {key}"))
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("pty: falta {key}"))
 }
 
 /// Takes the text out of `pending`: what is whole UTF-8, with the bytes that never will be shown as U+FFFD (as a terminal
@@ -64,24 +67,54 @@ fn drain_utf8(pending: &mut Vec<u8>) -> String {
 
 impl Ptys {
     pub fn create(&self, app: &AppHandle, params: &Value) -> Result<String, String> {
-        let window = params.get("window").and_then(Value::as_u64).ok_or("pty: falta window")?;
+        let window = params
+            .get("window")
+            .and_then(Value::as_u64)
+            .ok_or("pty: falta window")?;
         let program = text(params, "shell")?;
         let mut command = CommandBuilder::new(program);
-        for arg in params.get("args").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+        for arg in params
+            .get("args")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
             command.arg(arg);
         }
         command.cwd(text(params, "cwd")?);
         command.env_clear();
-        for (key, value) in params.get("env").and_then(Value::as_object).into_iter().flatten() {
+        for (key, value) in params
+            .get("env")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
             if let Some(value) = value.as_str() {
                 command.env(key, value);
             }
         }
-        let pair = native_pty_system().openpty(PtySize { rows: 30, cols: 100, pixel_width: 0, pixel_height: 0 }).map_err(|error| error.to_string())?;
-        let child = pair.slave.spawn_command(command).map_err(|error| format!("{program}: {error}"))?;
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: 30,
+                cols: 100,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|error| error.to_string())?;
+        let child = pair
+            .slave
+            .spawn_command(command)
+            .map_err(|error| format!("{program}: {error}"))?;
         drop(pair.slave);
-        let mut reader = pair.master.try_clone_reader().map_err(|error| error.to_string())?;
-        let writer = pair.master.take_writer().map_err(|error| error.to_string())?;
+        let mut reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|error| error.to_string())?;
+        let writer = pair
+            .master
+            .take_writer()
+            .map_err(|error| error.to_string())?;
         // unique across restarts: saved panes keep their old id, which must never match a new shell
         let id = format!("pty-{}", uuid::Uuid::new_v4());
         let shell = Arc::new(Shell {
@@ -89,10 +122,16 @@ impl Ptys {
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
             child: Mutex::new(child),
-            cmd: params.get("cmd").and_then(Value::as_str).map(str::to_string),
+            cmd: params
+                .get("cmd")
+                .and_then(Value::as_str)
+                .map(str::to_string),
             buffer: Mutex::new(String::new()),
         });
-        self.shells.lock().unwrap().insert(id.clone(), Arc::clone(&shell));
+        self.shells
+            .lock()
+            .unwrap()
+            .insert(id.clone(), Arc::clone(&shell));
 
         let app = app.clone();
         let label = crate::windows::label(window);
@@ -120,17 +159,33 @@ impl Ptys {
                                 buffer.drain(..cut);
                             }
                         }
-                        let _ = app.emit_to(&label, "tg:event", json!(["pty:data", { "id": shell_id, "data": text }]));
+                        let _ = app.emit_to(
+                            &label,
+                            "tg:event",
+                            json!(["pty:data", { "id": shell_id, "data": text }]),
+                        );
                     }
                 }
             }
-            let code = shell.child.lock().unwrap().wait().map(|status| status.exit_code() as i64).unwrap_or(-1);
+            let code = shell
+                .child
+                .lock()
+                .unwrap()
+                .wait()
+                .map(|status| status.exit_code() as i64)
+                .unwrap_or(-1);
             if let Some(state) = app.try_state::<crate::Shared>() {
                 state.ptys.shells.lock().unwrap().remove(&shell_id);
-                let _ = app.emit_to(&label, "tg:event", json!(["pty:exit", { "id": shell_id, "exitCode": code }]));
+                let _ = app.emit_to(
+                    &label,
+                    "tg:event",
+                    json!(["pty:exit", { "id": shell_id, "exitCode": code }]),
+                );
                 let sidecar = Arc::clone(&state.sidecar);
                 let id = shell_id.clone();
-                tauri::async_runtime::spawn(async move { sidecar.notify("pty.exit", json!({ "id": id })).await });
+                tauri::async_runtime::spawn(async move {
+                    sidecar.notify("pty.exit", json!({ "id": id })).await
+                });
             }
         });
         Ok(id)
@@ -154,23 +209,54 @@ impl Ptys {
             return;
         }
         if let Some(shell) = self.get(id) {
-            let _ = shell.master.lock().unwrap().resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
+            let _ = shell.master.lock().unwrap().resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
         }
     }
 
     pub fn buffer(&self, id: &str) -> String {
-        self.get(id).map(|shell| shell.buffer.lock().unwrap().clone()).unwrap_or_default()
+        self.get(id)
+            .map(|shell| shell.buffer.lock().unwrap().clone())
+            .unwrap_or_default()
+    }
+
+    pub fn alive(&self, id: &str) -> bool {
+        self.get(id).is_some()
+    }
+
+    pub fn tail(&self, id: &str, lines: usize) -> String {
+        let text = strip_ansi(&self.buffer(id)).replace('\r', "");
+        let mut rows: Vec<&str> = text.split('\n').collect();
+        let from = if lines == 0 {
+            0
+        } else {
+            rows.len().saturating_sub(lines)
+        };
+        rows.drain(..from);
+        rows.join("\n")
     }
 
     /// Hangs up the shell and everything it started (its whole process group, so `make dev` children die with it).
     pub fn kill(&self, id: &str) {
-        let Some(shell) = self.shells.lock().unwrap().remove(id) else { return };
+        let Some(shell) = self.shells.lock().unwrap().remove(id) else {
+            return;
+        };
         hang_up(&shell);
     }
 
     /// Quit: hang up every shell, then SIGKILL any group that ignored it (servers that trap SIGHUP).
     pub fn kill_all(&self) {
-        let shells: Vec<Arc<Shell>> = self.shells.lock().unwrap().drain().map(|(_, shell)| shell).collect();
+        let shells: Vec<Arc<Shell>> = self
+            .shells
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(_, shell)| shell)
+            .collect();
         for shell in &shells {
             hang_up(shell);
         }
@@ -188,15 +274,28 @@ impl Ptys {
         #[cfg(unix)]
         {
             let is_shell = |name: &str| {
-                let base = name.rsplit('/').next().unwrap_or(name).trim_start_matches('-');
+                let base = name
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(name)
+                    .trim_start_matches('-');
                 matches!(base, "zsh" | "bash" | "fish" | "sh")
             };
-            let ps = |args: &[&str]| std::process::Command::new("ps").args(args).output().ok().filter(|out| out.status.success()).map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string());
+            let ps = |args: &[&str]| {
+                std::process::Command::new("ps")
+                    .args(args)
+                    .output()
+                    .ok()
+                    .filter(|out| out.status.success())
+                    .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            };
             let mut busy = Vec::new();
             for id in ids {
                 let Some(shell) = self.get(id) else { continue };
                 if let Some(foreground) = shell.master.lock().unwrap().process_group_leader() {
-                    if let Some(name) = ps(&["-o", "comm=", "-p", &foreground.to_string()]).filter(|name| !name.is_empty()) {
+                    if let Some(name) = ps(&["-o", "comm=", "-p", &foreground.to_string()])
+                        .filter(|name| !name.is_empty())
+                    {
                         if !is_shell(&name) {
                             busy.push(shell.cmd.clone().unwrap_or(name));
                             continue;
@@ -205,7 +304,9 @@ impl Ptys {
                 }
                 if let (Some(cmd), Some(pid)) = (shell.cmd.clone(), shell.pid) {
                     // `-c` runs the command without job control, so the foreground stays the shell; its args still show `-c` until the command ends
-                    if ps(&["-o", "args=", "-p", &pid.to_string()]).is_some_and(|args| args.contains(" -c ")) {
+                    if ps(&["-o", "args=", "-p", &pid.to_string()])
+                        .is_some_and(|args| args.contains(" -c "))
+                    {
                         busy.push(cmd);
                     }
                 }
@@ -230,10 +331,50 @@ fn hang_up(shell: &Shell) {
     let _ = shell.child.lock().unwrap().kill();
 }
 
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\u{1b}' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('[') => {
+                for ch in chars.by_ref() {
+                    if ('@'..='~').contains(&ch) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                while let Some(ch) = chars.next() {
+                    if ch == '\u{7}' {
+                        break;
+                    }
+                    if ch == '\u{1b}' && chars.next() == Some('\\') {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn strips_terminal_control_sequences() {
+        assert_eq!(
+            strip_ansi("\u{1b}[31mred\u{1b}[0m\r\n\u{1b}]0;title\u{7}"),
+            "red\r\n"
+        );
+    }
 
     /// Feeds `chunks` through `drain_utf8` the way the reader thread does and joins what comes out.
     fn feed(chunks: &[&[u8]]) -> (String, Vec<u8>) {

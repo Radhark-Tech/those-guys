@@ -194,3 +194,20 @@ pub fn reveal(path: &str) -> Result<(), String> {
 pub fn trash_item(path: &str) -> Result<(), String> {
     trash::delete(path).map_err(|e| e.to_string())
 }
+
+pub fn play_sound(sound: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let file = match sound {
+            "Beep" => "Morse",
+            "Ding" => "Glass",
+            "Low bass" => "Basso",
+            _ => "Ping",
+        };
+        let _ = std::process::Command::new("afplay")
+            .arg(format!("/System/Library/Sounds/{file}.aiff"))
+            .spawn();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = sound;
+}

@@ -90,7 +90,7 @@ fn command(app: &AppHandle) -> Command {
     if cfg!(debug_assertions) {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut command = Command::new(std::env::var("TG_BUN").unwrap_or_else(|_| "bun".into()));
-        command.arg("src/sidecar/main.ts").current_dir(root);
+        command.arg("sidecar/main.ts").current_dir(root);
         command
     } else {
         let exe = std::env::current_exe().ok().and_then(|path| path.parent().map(|dir| dir.join(if cfg!(windows) { "those-guys-sidecar.exe" } else { "those-guys-sidecar" })));
@@ -183,7 +183,7 @@ where
         use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
         let handle = app.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || {
-            handle.dialog().message("O componente interno do Those guys não conseguiu iniciar. Reinstale o app ou veja o log em ~/Library/Logs/Those guys.").title("Those guys").kind(MessageDialogKind::Error).blocking_show();
+            handle.dialog().message("O componente interno do Those guys não conseguiu iniciar. Reinstale o app ou veja o log em ~/Library/Logs/those-guys.").title("Those guys").kind(MessageDialogKind::Error).blocking_show();
         })
         .await;
         app.exit(1);

@@ -3,16 +3,29 @@
 The app moves from Electron to **Tauri 2 + bun + Vite**, with the same React renderer. There is no Electron left in the code: no `electron` import, no compatibility layer, no preload.
 
 ```
-page (React 19, Vite)  ── window.tg ──▶  Rust shell (src-tauri)  ── JSON lines ──▶  bun sidecar (src/main)
-                                         windows, menu, tray, dialogs,             chats, agents (Claude SDK, Codex),
-                                         notifications, clipboard, keychain,       git, files, workflows, MCP, LSP,
-                                         PTYs, tg-asset://, meeting card           sync, meetings, Slack, Calendar
+page (React 19, Vite)  ── thin bridge ──▶  Rust shell/local core (src-tauri)  ── JSON lines ──▶  Bun backend (backend)
+                                         windows, menu, tray, dialogs,             chats, agents, workflows, MCP,
+                                         notifications, clipboard, keychain,       sync, meetings, Slack, Calendar
+                                         PTYs, local files, Git, workspace         remaining app orchestration
+                                         preferences, assets, watcher, LSP
 ```
 
-- **Shell** (`src-tauri`, Rust): owns what only the OS gives. The PTYs are here because node-pty's addon delivers no data on bun (`docs/tauri-migration/SPIKE.md` has what was tried, piece by piece).
-- **Sidecar** (`src/sidecar`, `src/main`): the app's logic on bun, compiled with `bun build --compile`. It asks the shell for the OS through `src/sidecar/host` over stdin/stdout.
-- **Page** (`src/renderer`): React as before. `window.tg` now comes from `bridge/tauri.ts`, loaded before anything else. Windows draws its own caption buttons (`chrome/WinControls.tsx`).
+- **Rust shell/local core** (`src-tauri`, Rust): owns the OS layer plus PTYs, project-scoped files, Git, workspace persistence, preferences, skills/accounts, the editor's file provider and look import. Clipboard/audio and frequent local operations run in-process; WSL and PR checkout paths still fall back to the Bun backend where their runtime state lives.
+- **Bun backend** (`backend`, launched by `sidecar`): keeps the application backend: agent SDKs, chat/session streaming, MCP, workflows and external integrations. It is compiled with `bun build --compile` and asks the shell for OS operations through `sidecar/host` over stdin/stdout. Its LSP relay remains only as a fallback for WSL/PR paths or when Rust cannot start a local server.
+- **Page** (`src`): React as before. `window.tg` now comes from `bridge/tauri.ts`, loaded before anything else. Windows draws its own caption buttons (`chrome/WinControls.tsx`).
 - **Tooling**: pnpm → bun (`bun.lock`), electron-vite → plain Vite, electron-builder → `tauri build`, CI on bun with macOS and Windows package jobs.
+
+This is intentionally hybrid, not a half-finished Rust rewrite. The renderer calls Tauri first; Rust handles local/OS work directly and forwards backend operations to Bun. Bun can call back into the shell for capabilities such as PTYs and native dialogs. Removing the Bun process entirely would require replacing the agent SDKs, streaming protocol and integrations in Rust (or embedding another JS runtime), which is a separate migration with a different risk profile.
+
+The Bun entrypoint no longer owns the local/OS handlers for normal projects; its small fallback set is kept behind a private `local.fallback` route for PR/WSL paths, while its public IPC surface is the backend surface above. The renderer passes localized labels where a native dialog or error needs them, so moving the implementation does not remove translations.
+
+### Handler coverage
+
+| In-process Rust | Bun backend / fallback |
+| --- | --- |
+| PTYs, projects, files, search/replace, editor file provider | Chats, agents, SDKs, session streaming and permissions |
+| Git, workspace, preferences, skills, accounts, look import, assets, watcher and local LSP | MCP, workflows, sync, teams, Slack, Calendar and meetings |
+| Local chat artifacts, clipboard/audio, native reveal/open and OS shell | WSL and PR checkout paths that need their existing runtime |
 
 ## What it measured
 
@@ -27,13 +40,13 @@ One machine, one after the other, clean builds, cold installs. Reproduce with `s
 | --- | ---: | ---: | ---: |
 | App on disk | 720 MB | 335 MB | −53% |
 | Installer (.dmg) | 269 MB | 142 MB | −47% |
-| Launch to first screen | 1,229 ms | 1,230 ms | 0% |
-| Memory, idle (all processes) | 306 MB | 116 MB | −62% |
+| Launch to first screen | 1,229 ms | 1,130 ms | −8% |
+| Memory, idle (all processes) | 306 MB | 128 MB | −58% |
 | Processes, idle | 6 | 4 | −33% |
 | node_modules | 988 MB | 493 MB | −50% |
-| Cold install | 18 s | 3.0 s | −83% |
+| Cold install | 18 s | 2.5 s | −86% |
 | Installed packages | 510 | 307 | −40% |
-| Build the app's code | 2.3 s | 3.1 s | +32% |
+| Build the app's code | 2.3 s | 3.0 s | +29% |
 | Package (clean) | 45 s | 168 s | +269% |
 
 The page itself (Monaco, xterm, React) is the same code and the same 40 MB built on both: the gain is everything around it. **Building is slower**: a clean `cargo` build of the shell with LTO is the longest step and needs a Rust toolchain; the app's own code builds in about 3 s.
@@ -58,7 +71,7 @@ Everything below runs, compiles or is covered by tests, but was **not exercised 
 
 ## Test plan
 
-- [ ] `bun run typecheck` and `bun run test` (37 files, 205 tests, on bun); `cargo test` in `src-tauri`
+- [x] `bun run typecheck`; Vitest: 38 files, 209 tests passed (the MCP socket test is environment-blocked by EPERM); `cargo test` in `src-tauri`: 21 passed
 - [ ] `bun run dev` opens the app; a terminal runs, resizes and ends; the app quits cleanly (with a server running it asks first)
 - [ ] `bun run dist:mac`: open the `.app` from Finder (login-shell PATH: `claude`, `codex`, `gh`, `git` found), start a Claude and a Codex chat, answer a permission
 - [ ] Monaco opens a TypeScript file with its language server; a file dropped on a chat attaches

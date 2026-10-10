@@ -10,9 +10,8 @@ const vscodePackages = Object.keys(pkg.dependencies).filter(
   (d) => d.startsWith('@codingame/') || ['monaco-editor', 'vscode', 'monaco-languageclient'].includes(d)
 )
 
-// The renderer only: the shell (src-tauri) and the sidecar (src/sidecar, built by scripts/build-sidecar.mjs) are not Vite's.
+// Vite owns the web app in src/; the Tauri shell and Bun backend are separate runtimes.
 export default defineConfig({
-  root: fileURLToPath(new URL('./src/renderer', import.meta.url)),
   base: './',
   plugins: [react()],
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },

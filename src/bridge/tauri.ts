@@ -1,0 +1,69 @@
+// `window.tg`, the page's whole line to the rest of the app: call a `tg:` handler, hear `tg:event`, the OS, the UI
+// language, and a dropped file's path. Behind it are the Rust shell (src-tauri) and the sidecar. Installed before any other
+// module of the page loads (see ../boot.ts), because they read it as they load.
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { fromWire, toWire } from '../../shared/wire'
+
+type Listener = (channel: string, payload: unknown) => void
+
+export async function installBridge() {
+  const { platform, lang } = await invoke<{ platform: string; lang: string }>('tg_boot')
+  const listeners = new Set<Listener>()
+  await listen<[string, unknown]>('tg:event', ({ payload }) => {
+    const [channel, data] = payload
+    const value = fromWire(data)
+    // each on its own, as ipcRenderer.on listeners were: one that throws does not starve the rest
+    listeners.forEach((fn) => {
+      try {
+        fn(channel, value)
+      } catch (err) {
+        console.error(`tg.on ${channel}:`, err)
+      }
+    })
+  })
+
+  // A dropped file arrives as a path in the shell's own drop event; the page's File has only a name. Match them by name.
+  const dropped = new Map<string, string>()
+  void getCurrentWebview().onDragDropEvent((event) => {
+    if (event.payload.type !== 'drop') return
+    dropped.clear()
+    for (const path of event.payload.paths) dropped.set(path.split(/[\\/]/).pop() ?? path, path)
+  })
+
+  // Links the page opens go to the real browser, never into the app's window.
+  window.open = (url?: string | URL) => {
+    if (url) void invoke('open_external', { url: String(url) }).catch(() => {})
+    return null
+  }
+
+  // The page's own warnings, errors and crashes go to the app's debug log, which a webview has no console window for.
+  const text = (p: unknown) => {
+    try {
+      return JSON.stringify(p)
+    } catch {
+      return String(p) // circular, BigInt
+    }
+  }
+  const toLog = (level: string, ...parts: unknown[]) => void invoke('tg_call', { name: 'log:renderer', args: [level, parts.map((p) => (p instanceof Error ? (p.stack ?? p.message) : typeof p === 'string' ? p : text(p))).join(' ')] }).catch(() => {})
+  for (const level of ['warn', 'error'] as const) {
+    const original = console[level].bind(console)
+    console[level] = (...parts: unknown[]) => (original(...parts), toLog(level, ...parts))
+  }
+  window.addEventListener('error', (e) => toLog('error', e.message, `${e.filename}:${e.lineno}`))
+  window.addEventListener('unhandledrejection', (e) => toLog('error', 'unhandled rejection', e.reason))
+
+  window.tg = {
+    platform,
+    lang: lang as Window['tg']['lang'],
+    pathOf: (file: File) => dropped.get(file.name) ?? '',
+    call: ((name: string, ...args: unknown[]) => invoke('tg_call', { name, args: toWire(args) }).then(fromWire, (e) => Promise.reject(e instanceof Error ? e : new Error(String(e))))) as Window['tg']['call'],
+    // each `on` is its own subscription, even of the same function
+    on: (cb: Listener) => {
+      const own: Listener = (channel, payload) => cb(channel, payload)
+      listeners.add(own)
+      return () => void listeners.delete(own)
+    },
+  }
+}

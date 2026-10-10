@@ -1,46 +1,157 @@
-//! `tg-asset://look/<file>`, `img/<name>`, `out/<pid>/<name>`, `meet/<id>/<file>`: read-only files the page shows (imported
-//! themes, pasted images, agent output, meeting snapshots). The sidecar knows where they are; this asks it and answers.
+//! `tg-asset://look/<file>`, `img/<name>`, `out/<pid>/<name>`, `meet/<id>/<file>`: read-only files the page shows.
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde_json::{json, Value};
-use std::sync::Arc;
+use serde_json::json;
+use std::fs;
 use tauri::{http::Response, Manager, UriSchemeContext, UriSchemeResponder, Wry};
 
 /// WebView2 and Android serve custom schemes as `http://tg-asset.localhost/<host>/<path>`; everywhere else it is `tg-asset://<host>/<path>`.
 fn canonical(uri: &str) -> String {
-    match uri.strip_prefix("http://tg-asset.localhost/").or_else(|| uri.strip_prefix("https://tg-asset.localhost/")) {
+    match uri
+        .strip_prefix("http://tg-asset.localhost/")
+        .or_else(|| uri.strip_prefix("https://tg-asset.localhost/"))
+    {
         Some(rest) => format!("tg-asset://{rest}"),
         None => uri.to_string(),
     }
 }
 
-pub fn handle(context: UriSchemeContext<'_, Wry>, request: tauri::http::Request<Vec<u8>>, responder: UriSchemeResponder) {
+pub fn handle(
+    context: UriSchemeContext<'_, Wry>,
+    request: tauri::http::Request<Vec<u8>>,
+    responder: UriSchemeResponder,
+) {
     let app = context.app_handle().clone();
     let url = canonical(&request.uri().to_string());
     #[cfg(debug_assertions)]
     eprintln!("tg-asset: {url}");
     tauri::async_runtime::spawn(async move {
-        let reply = async {
-            let state = app.try_state::<crate::Shared>().ok_or("sem estado")?;
-            let sidecar = Arc::clone(&state.sidecar);
-            sidecar.when_up().await;
-            sidecar.request("asset", json!({ "url": url })).await
-        }
-        .await;
-        let response = match reply {
-            Ok(value) => {
-                let status = value.get("status").and_then(Value::as_u64).unwrap_or(500) as u16;
-                let kind = value.get("type").and_then(Value::as_str).unwrap_or("application/octet-stream").to_string();
-                let body = value.get("body").and_then(Value::as_str).and_then(|b| STANDARD.decode(b).ok()).unwrap_or_default();
-                Response::builder().status(status).header("content-type", kind).header("access-control-allow-origin", "*").body(body)
+        let Some(state) = app.try_state::<crate::Shared>() else {
+            responder.respond(not_found());
+            return;
+        };
+        let Some((host, rel)) = asset_parts(&url) else {
+            responder.respond(not_found());
+            return;
+        };
+        let data_dir = state.data_dir.clone();
+        let host = host.to_string();
+        let direct = tauri::async_runtime::spawn_blocking(move || {
+            let path = crate::core::asset_path(&data_dir, &host, &rel)?;
+            Some((rel, fs::read(path).ok()))
+        })
+        .await
+        .ok()
+        .flatten();
+        let response = if let Some((rel, body)) = direct {
+            match body {
+                Some(body) => Response::builder()
+                    .status(200)
+                    .header("content-type", mime(&rel))
+                    .header("access-control-allow-origin", "*")
+                    .body(body)
+                    .unwrap(),
+                None => not_found(),
             }
-            Err(error) => {
-                #[cfg(debug_assertions)]
-                eprintln!("tg-asset: {error}");
-                let _ = error;
-                Response::builder().status(404).body(Vec::new())
+        } else {
+            // PR/WSL paths still use Bun's project resolver until their roots are native-safe.
+            state.sidecar.when_up().await;
+            match state.sidecar.request("asset", json!({ "url": url })).await {
+                Ok(answer) => sidecar_response(&answer),
+                Err(_) => not_found(),
             }
         };
-        responder.respond(response.unwrap_or_else(|_| Response::new(Vec::new())));
+        responder.respond(response);
     });
+}
+
+fn not_found() -> Response<Vec<u8>> {
+    Response::builder().status(404).body(Vec::new()).unwrap()
+}
+
+fn sidecar_response(answer: &serde_json::Value) -> Response<Vec<u8>> {
+    let status = answer
+        .get("status")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(404);
+    let kind = answer
+        .get("type")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("application/octet-stream");
+    let body = answer
+        .get("body")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|body| STANDARD.decode(body).ok())
+        .unwrap_or_default();
+    Response::builder()
+        .status(status as u16)
+        .header("content-type", kind)
+        .header("access-control-allow-origin", "*")
+        .body(body)
+        .unwrap()
+}
+
+fn asset_parts(url: &str) -> Option<(&str, String)> {
+    let rest = url
+        .strip_prefix("tg-asset://")?
+        .split('?')
+        .next()?
+        .trim_end_matches('/');
+    let (host, encoded) = rest.split_once('/')?;
+    Some((host, percent_decode(encoded)?))
+}
+
+fn percent_decode(input: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn mime(path: &str) -> &'static str {
+    match path
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "json" => "application/json",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{asset_parts, canonical, mime};
+
+    #[test]
+    fn parses_encoded_asset_urls() {
+        assert_eq!(
+            canonical("http://tg-asset.localhost/out/pid/a%20b.png?cache=1"),
+            "tg-asset://out/pid/a%20b.png?cache=1"
+        );
+        assert_eq!(
+            asset_parts("tg-asset://out/pid/a%20b.png?cache=1"),
+            Some(("out", "pid/a b.png".into()))
+        );
+        assert_eq!(mime("a.PNG"), "image/png");
+        assert!(asset_parts("tg-asset://out/pid/%ZZ.png").is_none());
+    }
 }

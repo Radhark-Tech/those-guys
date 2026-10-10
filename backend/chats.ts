@@ -1,0 +1,855 @@
+import { randomUUID } from 'node:crypto'
+import { desktop, notify, Window, type Page } from '../sidecar/host'
+import { QUICK, SOUNDS, isStage, type Sound } from '../shared/types'
+import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
+import { load, save, appendLine, readLines, dataDir, replaceFile } from './store'
+import { log } from './log'
+import { getAccount, listAccounts } from './accounts'
+import { buildPack, toTurns } from './agents/handoff'
+import { claudeMcp, claudeOnce, claudeUsage, runClaude, type Live, type RunOptions } from './agents/claude'
+import { codexUsage, expandCodexSkill, runCodex } from './agents/codex'
+import { codexHome } from './agents/models'
+import { outdated, outdatedNow } from './agents/versions'
+import { homedir } from 'node:os'
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync, type Dirent } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
+import { execFile } from 'node:child_process'
+import { getPrefs } from './look'
+import { commandsFor, expandCodexPrompt } from './agents/commands'
+import { pathFor, wslOf } from './platform'
+import { dateLocale, t } from '../shared/i18n'
+
+let metas: Record<string, ChatMeta> | null = null
+
+/** First line of the first message, cut at a word boundary. Kept long; the UI ellipsizes to fit. */
+export function titleOf(text: string, max = 140): string {
+  const line = text.trim().split('\n')[0]
+  if (line.length <= max) return line
+  const cut = line.slice(0, max)
+  return cut.slice(0, cut.lastIndexOf(' ') > 20 ? cut.lastIndexOf(' ') : max).replace(/[,.;:\s]+$/, '') + '…'
+}
+const logs = new Map<string, LogEntry[]>()
+type Running = { ctrl: AbortController; busy: boolean; done: Promise<void>; finish: () => void; next?: (text: string, images: string[]) => Promise<boolean> }
+const running = new Map<string, Running>()
+function startRunning(id: string, ctrl: AbortController): Running {
+  let finish!: () => void
+  const run = { ctrl, busy: true, done: new Promise<void>((r) => (finish = r)), finish: () => finish() }
+  running.set(id, run)
+  send('chat:busy', { chatId: id, busy: true })
+  return run
+}
+/** switches the permission mode of a chat's running Claude turn */
+const liveMode = new Map<string, (m: PermissionMode) => void>()
+/** adds a message to a chat's running turn */
+const steers = new Map<string, Live['steer']>()
+const pendingPerms = new Map<string, (d: PermissionDecision) => void>()
+const asks = new Map<string, (reply: any) => void>() // questions and plans waiting on the user
+let limits: Record<string, RateLimit> = {}
+let wc: Page | null = null
+let quickWc: Page | null = null // the quick bar (quick.ts): it hears every event and takes the ones it shows
+
+export const attach = (w: Page) => {
+  wc = w
+  limits = load('limits.json', {})
+}
+export const attachQuick = (w: Page | null) => (quickWc = w)
+const live = (w: Page | null) => (w && !w.destroyed ? w : null)
+export const send = (ch: string, payload: unknown) => {
+  if (ch === 'chat:error') log('chat:error', JSON.stringify(payload))
+  live(quickWc)?.send(ch, payload)
+  return live(wc)?.send(ch, payload)
+}
+/** To one window only: the both-⌘ shot lands in one place. */
+export const sendTo = (to: 'app' | 'quick', ch: string, payload: unknown) => live(to === 'app' ? wc : quickWc)?.send(ch, payload)
+/** The app's window (not the quick bar floating beside it). */
+export const appWindow = () => (wc && !wc.destroyed ? Window.ofPage(wc) : null)
+/** Bring the app's window to the front; false when there's none. */
+export function showApp(): boolean {
+  const win = appWindow()
+  if (!win || win.destroyed) return false
+  if (win.minimized) win.restore()
+  win.show()
+  win.focus()
+  return true
+}
+const all = () => (metas ??= load<Record<string, ChatMeta>>('chats.json', {}))
+const persist = () => save('chats.json', all())
+
+export function logOf(id: string): LogEntry[] {
+  if (!logs.has(id)) logs.set(id, readLines<LogEntry>(`chats/${id}.jsonl`))
+  return logs.get(id)!
+}
+
+function append(id: string, entry: LogEntry) {
+  logOf(id).push(entry)
+  appendLine(`chats/${id}.jsonl`, entry)
+  send('chat:entry', { chatId: id, entry })
+  if (entry.t === 'user' && !isCmd(entry.text)) retitleSoon(id)
+  if (entry.t === 'turn_end') turnEnded()
+  const needs = entry.t === 'permission' || entry.t === 'question' || entry.t === 'plan'
+  if (needs) notifyNeeded(id, entry)
+  if (needs && getPrefs().soundDecision) chime(getPrefs().sound)
+}
+
+/**
+ * Pasted images live in <repo>/.those-guys/pastes, named `<projectId>/<uuid>.<ext>`; only such names resolve.
+ * Bare `<uuid>.<ext>` names are from before, kept in userData/images.
+ */
+const pastesDir = (projectId: string) => join(projectPathOf(projectId), '.those-guys', 'pastes')
+/** Where agents save files meant for the user; listed in the Artifacts view. */
+const outDir = (projectId: string) => join(projectPathOf(projectId), '.those-guys', 'out')
+export const outDirMade = (projectId: string) => (mkdirSync(outDir(projectId), { recursive: true }), outDir(projectId))
+export function imagePath(name: string): string | null {
+  // an agent's screenshot in Artifacts, attached where it is: `<projectId>/out/<name>`
+  const o = /^([\w-]+)\/out\/(.+\.(?:png|jpe?g|gif|webp))$/i.exec(name)
+  if (o) return outPath(o[1], o[2])
+  const m = /^(?:([\w-]+)\/)?([\w-]+\.(?:png|jpeg|gif|webp))$/.exec(name)
+  if (!m) return null
+  try {
+    return m[1] ? join(pastesDir(m[1]), m[2]) : join(dataDir(), 'images', m[2])
+  } catch {
+    return null // project closed or gone
+  }
+}
+export function saveImage(projectId: string, data: Uint8Array, ext: string): string {
+  const file = `${randomUUID()}.${ext}`
+  mkdirSync(pastesDir(projectId), { recursive: true })
+  writeFileSync(join(pastesDir(projectId), file), data)
+  return `${projectId}/${file}`
+}
+/** A dropped file, in its own folder so the name stays as it was; agents only get to read inside the project. */
+export function saveFile(projectId: string, name: string, data: Uint8Array): string {
+  const id = randomUUID().slice(0, 8)
+  const file = basename(name.replace(/\\/g, '/')).replace(/^\.+$/, '') || 'file'
+  mkdirSync(join(pastesDir(projectId), id), { recursive: true })
+  writeFileSync(join(pastesDir(projectId), id, file), data)
+  return `.those-guys/pastes/${id}/${file}`
+}
+/** A dropped file, `<projectId>/<8 hex>/<name>`: its copy in the pastes folder. */
+export function droppedPath(name: string): string | null {
+  const m = /^([\w-]+)\/([0-9a-f]{8})\/([^/\\]+)$/.exec(name)
+  if (!m || /^\.+$/.test(m[3])) return null
+  try {
+    return join(pastesDir(m[1]), m[2], m[3])
+  } catch {
+    return null
+  }
+}
+/** Any of a project's pastes: an image or a dropped file. */
+export const pastePath = (name: string) => imagePath(name) ?? droppedPath(name)
+export function pastes(projectId: string): Paste[] {
+  const sent = new Map<string, Paste['sent']>()
+  const said: { text: string; sent: NonNullable<Paste['sent']> }[] = [] // dropped files go by their path in the text
+  for (const meta of Object.values(all()))
+    if (meta.projectId === projectId)
+      for (const e of logOf(meta.id))
+        if (e.t === 'user') {
+          const s = { chatId: meta.id, title: meta.title, text: e.text }
+          for (const n of e.images ?? []) sent.set(n, s)
+          if (e.text.includes('.those-guys/pastes/')) said.push({ text: e.text, sent: s })
+        }
+  let files: string[] = []
+  try {
+    for (const d of readdirSync(pastesDir(projectId), { withFileTypes: true }))
+      if (!d.isDirectory()) files.push(d.name)
+      else if (/^[0-9a-f]{8}$/.test(d.name)) files.push(...readdirSync(join(pastesDir(projectId), d.name)).map((f) => `${d.name}/${f}`))
+  } catch {}
+  return files
+    .map((f) => `${projectId}/${f}`)
+    .filter((n) => pastePath(n))
+    .map((name) => ({ name, st: statSync(pastePath(name)!) }))
+    .filter(({ st }) => st.isFile())
+    .map(({ name, st }) => {
+      const rel = `.those-guys/pastes/${name.slice(projectId.length + 1)}`
+      return { name, ts: st.mtimeMs, size: st.size, sent: sent.get(name) ?? said.findLast((x) => x.text.includes(rel))?.sent }
+    })
+    .sort((a, b) => b.ts - a.ts)
+}
+/** What an agent's project in the out folder brings along (installed packages, caches): thousands of files that aren't artifacts. */
+const NOT_ARTIFACTS = new Set(['node_modules', '__pycache__', 'venv'])
+/** Every file in the out folder, subfolders included (agents group files per task), as `sub/name` paths. Hidden and NOT_ARTIFACTS folders aren't even read. */
+export function outFiles(projectId: string): { name: string; ts: number; size: number }[] {
+  const root = outDir(projectId)
+  const files: { name: string; ts: number; size: number }[] = []
+  const walk = (rel: string) => {
+    let ents: Dirent[] = []
+    try {
+      ents = readdirSync(join(root, rel), { withFileTypes: true })
+    } catch {}
+    for (const d of ents) {
+      if (d.name.startsWith('.') || d.name.includes('\\') || NOT_ARTIFACTS.has(d.name)) continue // what outPath wouldn't resolve
+      const name = rel ? `${rel}/${d.name}` : d.name
+      if (d.isDirectory()) walk(name)
+      else
+        try {
+          const st = statSync(join(root, name))
+          if (st.isFile()) files.push({ name, ts: st.mtimeMs, size: st.size })
+        } catch {}
+    }
+  }
+  walk('')
+  return files.sort((a, b) => b.ts - a.ts)
+}
+/** A file in a project's out folder, maybe in a subfolder; no `..` or hidden parts, so nothing outside it resolves. */
+export function outPath(projectId: string, name: string): string | null {
+  if (!name || name.includes('\\') || name.split('/').some((s) => !s || s.startsWith('.'))) return null
+  try {
+    return join(outDir(projectId), name)
+  } catch {
+    return null
+  }
+}
+/** A file the Artifacts view lists: one of the project's pastes, or an out file. */
+export const artifactPath = (projectId: string, name: string) =>
+  name.startsWith(`${projectId}/`) ? pastePath(name) : outPath(projectId, name)
+
+const REVIEW = 'Review mode: review the code for this request (bugs, risks, simplifications) and report findings with file:line. Do not edit any files.'
+
+/** macOS's own alert sounds; no audio files to ship. ponytail: silent on Windows, where the notification itself chimes */
+export const chime = (sound?: string) => process.platform === 'darwin' && execFile('afplay', [`/System/Library/Sounds/${SOUNDS[sound as Sound] ?? 'Ping'}.aiff`], () => {})
+
+/** The agent is waiting on the user and the app isn't in front: a macOS notification that opens the pane. */
+function notifyNeeded(id: string, e: Extract<LogEntry, { t: 'permission' | 'question' | 'plan' }>) {
+  const win = appWindow()
+  if (!win || (win.focused && win.visible) || getPrefs().notify === false) return
+  const meta = all()[id]
+  const body = e.t === 'permission' ? (e.summary ? t('Wants to run {tool}: {summary}', { tool: e.tool, summary: e.summary }) : t('Wants to run {tool}', { tool: e.tool })) : e.t === 'question' ? e.questions[0]?.question ?? t('Has a question for you') : t('The plan is ready for your review')
+  notify({ title: t('{title} needs you', { title: meta?.title ?? t('A chat') }), body: body.slice(0, 180) }, () => {
+    if (showApp()) send('chat:reveal', { chatId: id, projectId: meta?.projectId })
+  })
+}
+
+export const update = (id: string, patch: Partial<ChatMeta>) => {
+  all()[id] = { ...all()[id], ...patch }
+  persist()
+  send('chat:meta', all()[id])
+}
+
+export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId' | 'team' | 'lead' | 'pr' | 'ask' | 'dirs' | 'meetingsAsk'> = { title: 'New chat' }): ChatMeta {
+  const meta: ChatMeta = { id: randomUUID(), projectId, model, mode, ctx: 0, sessions: {}, ...extra }
+  all()[meta.id] = meta
+  persist()
+  return meta
+}
+
+/** A finished CLI session brought in by the history import: its prompts and replies, resumable with the CLI's own session. */
+export function importChat(projectId: string, title: string, model: ModelChoice, sessionId: string, entries: LogEntry[]): ChatMeta {
+  const meta: ChatMeta = { id: randomUUID(), projectId, title, model, mode: 'auto', ctx: 0, done: true, sessions: { [model.accountId]: { id: sessionId, seenUpTo: entries.length } } }
+  all()[meta.id] = meta
+  persist()
+  entries.forEach((e) => appendLine(`chats/${meta.id}.jsonl`, e))
+  return meta
+}
+
+/* ---------- sync (sync.ts): a chat travels as its log plus the meta that isn't tied to this computer ---------- */
+
+let turnEnded = () => {}
+export const onTurnEnd = (f: () => void) => (turnEnded = f)
+export const allChats = () => Object.values(all())
+export const isBusy = (id: string) => running.get(id)?.busy ?? false
+export const chatLogFile = (id: string) => join(dataDir(), 'chats', `${id}.jsonl`)
+/** A chat from another computer, or this one's copy replaced by a longer one from there; an open pane reloads it. */
+export function putSynced(meta: ChatMeta, log: string) {
+  mkdirSync(join(dataDir(), 'chats'), { recursive: true })
+  writeFileSync(chatLogFile(meta.id) + '.tmp', log)
+  replaceFile(chatLogFile(meta.id) + '.tmp', chatLogFile(meta.id))
+  logs.delete(meta.id)
+  // an idle connection (kept for background shells) never saw the new turns: the next message starts a fresh one, which gets them
+  const r = running.get(meta.id)
+  if (r) r.next = async () => (r.ctrl.abort(), false)
+  const had = !!all()[meta.id]
+  all()[meta.id] = meta
+  persist()
+  if (had) send('chat:reload', { chatId: meta.id })
+}
+
+/** Every provider session id some chat already owns. */
+export const knownSessions = () => new Set(Object.values(all()).flatMap((m) => Object.values(m.sessions).map((s) => s.id)))
+
+export const getChat = (id: string) => ({ meta: all()[id], entries: logOf(id), busy: running.get(id)?.busy ?? false })
+
+/** A workflow's runs, newest first: how each one ended, read from its log. */
+export function runsOf(workflowId: string, max = 20): WorkflowRun[] {
+  return Object.values(all())
+    .filter((m) => m.workflowId === workflowId)
+    .map((m) => {
+      const log = logOf(m.id)
+      const answered = new Set(log.flatMap((e) => (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done' ? [e.reqId] : [])))
+      const needs = log.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId))
+      const end = log.findLast((e) => e.t === 'turn_end' || e.t === 'error' || (e.t === 'notice' && e.text === 'Interrupted.'))
+      const status: WorkflowRun['status'] = running.get(m.id)?.busy ? (needs ? 'needs' : 'running') : end?.t === 'turn_end' ? 'ok' : end?.t === 'error' ? 'error' : 'stopped'
+      return { chatId: m.id, cwd: cwdOf(m), projectId: m.projectId, at: log[0]?.ts ?? 0, status }
+    })
+    .sort((a, b) => b.at - a.at)
+    .slice(0, max)
+}
+export const getLimits = () => limits
+
+function saveLimit(r: RateLimit) {
+  const k = `${r.accountId}:${r.kind}`
+  // a status-only event must not wipe the % a /usage reading left
+  limits[k] = { ...limits[k], ...Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined)) } as RateLimit
+  save('limits.json', limits)
+  send('limits', limits)
+  fresh = Date.now()
+}
+
+/** Every account's usage, asked of its CLI (no prompt is sent); a refresh already under way is shared. */
+let refreshing: Promise<void> | null = null
+let fresh = 0 // when usage last came in, from a chat turn or a refresh
+export function refreshLimits(): Promise<void> {
+  return (refreshing ??= Promise.all(listAccounts().map((a) =>
+    (a.provider === 'codex' ? codexUsage(a) : claudeUsage(a)).then((rows) => rows.forEach(saveLimit), (e) => log('limits', `${a.id}: ${e.message}`)),
+  )).then(() => {
+    fresh = Date.now()
+    refreshing = null
+  }))
+}
+// with no chat turn or popup reading in the last 30 minutes, the bar refreshes itself
+setInterval(() => Date.now() - fresh >= 30 * 60_000 && void refreshLimits(), 60_000).unref()
+
+/** Codex /status: its 5h and weekly usage, read fresh. */
+async function codexStatus(id: string, account: Account) {
+  const rows = await codexUsage(account).catch((e) => (log('limits', `${account.id}: ${e.message}`), []))
+  rows.forEach(saveLimit)
+  const at = (t?: number) => (t ? new Date(t * 1000).toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '?')
+  const text = rows.map((l) => t('{kind}: {pct}% used, resets {at}', { kind: l.kind.replace('five_hour', '5h').replace('seven_day', t('week')), pct: Math.round((l.utilization ?? 0) * 100), at: at(l.resetsAt) }))
+  append(id, { t: 'notice', text: text.length ? `${t('Codex usage · {account}', { account: account.label })}\n${text.join('\n')}` : t('Codex did not report usage.'), ts: Date.now() })
+}
+
+/** /help, /memory, /export, /add-dir: the CLI only has these in its terminal UI (Codex exec has none), so the app answers them. */
+async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: string, cmd: string, arg: string) {
+  append(id, { t: 'user', text: `/${cmd}${arg ? ' ' + arg : ''}`, ts: Date.now() })
+  const say = (text: string) => append(id, { t: 'notice', text, ts: Date.now() })
+  const claude = account.provider === 'claude'
+  if (cmd === 'help') {
+    const cs = await commandsFor(account, cwd)
+    return say(`${cs.map((c) => `/${c.name}${c.argumentHint ? ' ' + c.argumentHint : ''}  ${c.description.split('\n')[0].slice(0, 90)}`).join('\n')}\n\n${t('Commands only the terminal runs (/permissions, /hooks, /plugin…) offer to open in a shell pane.')}`)
+  }
+  if (cmd === 'memory') {
+    const file = claude ? 'CLAUDE.md' : 'AGENTS.md'
+    const user = join(claude ? account.configDir ?? join(homedir(), '.claude') : codexHome(account), file)
+    const path = arg === 'user' ? user : join(cwd, file)
+    if (!existsSync(path)) writeFileSync(path, '')
+    // the Code view only opens project files; the user's own memory opens in the default editor
+    if (arg !== 'user' && meta.projectId) send('code:open', { projectId: meta.projectId, path })
+    else void desktop.openPath(path)
+    return say(arg === 'user' ? t('Opened {path}.', { path }) : t('Opened {path}. Your memory for every project: /memory user ({user}).', { path, user }))
+  }
+  if (cmd === 'export') {
+    const dir = meta.projectId ? outDir(meta.projectId) : cwd
+    mkdirSync(dir, { recursive: true })
+    const slug = meta.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'chat'
+    const path = join(dir, `chat-${new Date().toISOString().slice(0, 10)}-${slug}.md`)
+    // what was said and done up to the /export line itself
+    const md = toTurns(logOf(id).slice(0, -1)).map((t) => `## ${t.who}\n\n${t.lines.map((l) => l.text).join('\n\n')}`).join('\n\n')
+    writeFileSync(path, `# ${meta.title}\n\n${md}\n`)
+    return say(meta.projectId ? t('Exported to {path} (in Artifacts).', { path }) : t('Exported to {path}.', { path }))
+  }
+  // add-dir
+  if (!claude) return say(t('Codex works in the project folder only; /add-dir is for Claude chats.'))
+  if (!arg) return say(meta.dirs?.length ? `${t('Extra folders:')}\n${meta.dirs.join('\n')}` : t('Usage: /add-dir <folder>. Lets Claude read and edit a folder outside this project.'))
+  const dir = resolve(cwd, arg.replace(/^~(?=\/|$)/, homedir()))
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return say(t('No folder at {dir}.', { dir }))
+  if (!meta.dirs?.includes(dir)) update(id, { dirs: [...(meta.dirs ?? []), dir] })
+  say(t('Added {dir}. Claude can use it from the next message.', { dir }))
+}
+
+/** Claude /mcp: the CLI only runs it in its terminal UI, so the app lists the servers and runs any sign-in itself. */
+async function mcpCommand(id: string, account: Account, cwd: string) {
+  append(id, { t: 'user', text: '/mcp', ts: Date.now() })
+  const ctrl = new AbortController()
+  const run = startRunning(id, ctrl)
+  const say = (text: string) => append(id, { t: 'notice', text, ts: Date.now() })
+  try {
+    await claudeMcp(account, cwd, ctrl.signal, say, (url) => void desktop.open(url))
+  } catch (err: any) {
+    if (!ctrl.signal.aborted) say(t('/mcp failed: {error}', { error: err?.message ?? String(err) }))
+  } finally {
+    running.delete(id)
+    try { send('chat:busy', { chatId: id, busy: false }) } finally { run.finish() }
+  }
+}
+
+export function setModel(id: string, model: ModelChoice) {
+  const prev = all()[id].model
+  update(id, { model })
+  if (prev.accountId !== model.accountId || prev.model !== model.model)
+    append(id, { t: 'switch', accountId: model.accountId, model: model.model, ts: Date.now() })
+}
+export function setMode(id: string, mode: PermissionMode) {
+  update(id, isStage(mode) ? { mode } : { mode, work: mode })
+  liveMode.get(id)?.(mode)
+}
+/** How Build edits; in plan/review it only takes effect once that stage is left. */
+export const setWork = (id: string, work: PermissionMode) => (isStage(all()[id].mode) ? update(id, { work }) : setMode(id, work))
+/** `pinned`: the user named it, so it stops following the conversation. */
+export const setTitle = (id: string, title: string, pinned = false) => update(id, pinned ? { title, titlePinned: true } : { title })
+
+const TITLE = 'You name chats between a developer and a coding agent. Given the current title and the user\'s messages (oldest first), reply with a title for what the user is trying to get done right now: judge mostly by the latest messages, earlier ones are context. ' +
+  '3 to 7 words, sentence case, no quotes, no trailing period, in the user\'s language. If the current title still fits, reply with it unchanged. Reply with the title only.'
+const naming = new Set<string>()
+const isCmd = (text: string) => /^\/[\w:-]+(\s|$)/.test(text) // /compact, /mcp…; a message starting with a /path isn't one
+const retitles = new Map<string, { timer: ReturnType<typeof setTimeout>; last: number }>()
+/** Each naming request starts a CLI process: a burst of messages makes one, and a chat is renamed at most once a minute. */
+function retitleSoon(id: string) {
+  const r = retitles.get(id)
+  clearTimeout(r?.timer)
+  const last = r?.last ?? 0
+  const timer = setTimeout(() => (retitles.set(id, { timer, last: Date.now() }), void retitle(id)), Math.max(5_000, last + 60_000 - Date.now()))
+  retitles.set(id, { timer, last })
+}
+/** After the user's messages a fast model renames the chat to what they're after now, so a long back-and-forth isn't stuck with its first line. */
+async function retitle(id: string) {
+  const meta = all()[id]
+  if (!meta || meta.titlePinned || meta.workflowId || meta.meetingId || meta.lead || meta.pr || naming.has(id)) return
+  const own = getAccount(meta.model.accountId)
+  // ponytail: naming always uses a Claude account; Codex-only users keep the first-message title
+  const account = own?.provider === 'claude' ? own : listAccounts().find((a) => a.provider === 'claude')
+  if (!account) return
+  const asks = logOf(id).flatMap((e) => (e.t === 'user' && !isCmd(e.text) ? [`- ${e.text.trim().slice(0, 600)}`] : [])).slice(-6)
+  naming.add(id)
+  try {
+    const t = (await claudeOnce(account, TITLE, `Current title: ${meta.title}\n\nThe user's messages:\n${asks.join('\n')}`)).split('\n')[0].replace(/^["'#*\s]+|["'.*\s]+$/g, '').slice(0, 80)
+    const now = all()[id]
+    if (t && now && !now.titlePinned && t !== now.title) update(id, { title: t })
+  } catch (err: any) {
+    log('chats', `retitle ${id}: ${err?.message ?? err}`)
+  } finally {
+    naming.delete(id)
+  }
+}
+/** The user ending chats (closing their panes or session): a worker is its orchestrator's to stop, so it keeps going. */
+export function endChats(ids: string[]) {
+  for (const id of ids) {
+    const lead = all()[id]?.lead
+    if (!lead || !all()[lead.chatId]) markDone(id) // in the same batch as its orchestrator, that one's markDone stops it
+  }
+}
+
+/** Done stops the agent too: a chat nobody can see anymore must not keep working or asking for permissions. */
+export function markDone(id: string) {
+  interrupt(id)
+  if (all()[id]) update(id, { done: true })
+  const team = all()[id]?.team
+  if (!team) return
+  Object.values(team.chats).forEach(markDone) // an orchestrator's workers go with it
+  crew.stop(id)
+}
+
+/** Stop now, pick this up later: the orchestrator and its workers stop where they are, every chat and session kept. Resume tells it to carry on. */
+export async function pauseTeam(id: string, on: boolean) {
+  const m = all()[id]
+  if (!m?.team) return
+  update(id, { team: { ...m.team, paused: on } })
+  if (!on) {
+    const r = running.get(id)
+    if (r?.busy) await r.done // a pause still stopping would turn the message away as still working
+    return sendSafe(id, 'Pick up where you left off: check where each worker was (team, worker_read), then carry on.')
+  }
+  interrupt(id)
+  Object.values(m.team.chats).forEach(interrupt)
+  append(id, { t: 'notice', text: t('Paused. Every chat is kept; Resume picks it up.'), ts: Date.now() })
+}
+
+/** Continue alone: the workers stop for good, the orchestrator keeps its chat and session as a plain chat that edits again. */
+export function leaveTeam(id: string) {
+  const m = all()[id]
+  if (!m?.team) return
+  interrupt(id)
+  Object.values(m.team.chats).forEach(markDone)
+  crew.stop(id)
+  update(id, { team: undefined, pastTeam: { name: m.team.name, chats: m.team.chats } })
+  append(id, { t: 'notice', text: t('Left the team · continuing alone'), team: true, ts: Date.now() })
+}
+
+/** Show something a chat is waiting on; the user's reply (or `aborted` on stop) resolves it and is logged. */
+function askIn<T>(id: string, signal: AbortSignal, show: (reqId: string) => AgentEvent, reply: (reqId: string, v: T) => AgentEvent, aborted: T) {
+  return new Promise<T>((resolve) => {
+    const reqId = randomUUID()
+    const done = (v: T) => {
+      asks.delete(reqId)
+      resolve(v) // first: a failed log write must not leave the agent waiting
+      append(id, { ...reply(reqId, v), ts: Date.now() } as LogEntry)
+    }
+    asks.set(reqId, done)
+    signal.addEventListener('abort', () => asks.has(reqId) && done(aborted))
+    append(id, { ...show(reqId), ts: Date.now() } as LogEntry)
+  })
+}
+
+export interface Task {
+  cwd: string
+  meta: ChatMeta
+  signal: AbortSignal
+  say: (text: string) => void
+  /** One question in the chat's question box; the answer, or null when dismissed or stopped. */
+  ask: (q: Question) => Promise<string | null>
+  /** A command line in the chat, done or failed with its message. */
+  run: <T>(summary: string, f: () => Promise<T>) => Promise<T>
+}
+/**
+ * Work the app does in a chat (Ship): it holds the chat like a turn (busy, esc stops it, no message starts meanwhile),
+ * says what happens, asks in the question box and shows its commands. Resolves when it's over.
+ */
+export async function chatTask(id: string, f: (k: Task) => Promise<void>) {
+  const meta = all()[id]
+  if (!meta) return
+  if (running.has(id)) return send('chat:error', { chatId: id, text: t('Still working on the last message. Press esc to interrupt.') })
+  const ctrl = new AbortController()
+  const run = startRunning(id, ctrl)
+  const say = (text: string) => append(id, { t: 'notice', text, ts: Date.now() })
+  try {
+    if (meta.done) update(id, { done: false })
+    await f({
+      cwd: cwdOf(meta),
+      meta,
+      signal: ctrl.signal,
+      say,
+      ask: (q) => askIn<Record<string, string> | null>(id, ctrl.signal, (reqId) => ({ t: 'question', reqId, questions: [q], ship: true }), (reqId, answers) => ({ t: 'question_done', reqId, answers }), null).then((a) => a?.[q.question] ?? null),
+      run: async (summary, g) => {
+        const tid = randomUUID()
+        append(id, { t: 'tool_start', id: tid, name: 'Bash', summary, ts: Date.now() })
+        try {
+          const v = await g()
+          append(id, { t: 'tool_result', id: tid, ok: true, summary: '', ts: Date.now() })
+          return v
+        } catch (err: any) {
+          append(id, { t: 'tool_result', id: tid, ok: false, summary: String(err?.stderr || err?.message || err).trim().split('\n').slice(0, 6).join('\n'), ts: Date.now() })
+          throw err
+        }
+      },
+    })
+  } catch (err: any) {
+    if (!ctrl.signal.aborted) append(id, { t: 'error', text: String(err?.stderr || err?.message || err).trim(), ts: Date.now() })
+  } finally {
+    running.delete(id)
+    try {
+      if (ctrl.signal.aborted) say('Interrupted.')
+    } finally {
+      try { send('chat:busy', { chatId: id, busy: false }) } finally { run.finish() }
+    }
+  }
+}
+
+export function answerPermission(reqId: string, decision: PermissionDecision) {
+  pendingPerms.get(reqId)?.(decision)
+}
+export function answerAsk(reqId: string, reply: unknown) {
+  asks.get(reqId)?.(reply)
+}
+
+export function interrupt(id: string) {
+  running.get(id)?.ctrl.abort()
+}
+
+/** A message for the turn that's running: the agent takes it in without stopping. False: no turn to take it, send it next. */
+export async function steer(id: string, text: string, images: string[] = []): Promise<boolean> {
+  const s = steers.get(id)
+  const names = images.filter((n) => imagePath(n))
+  if (!s || !(await s(text, names.map((n) => imagePath(n)!)))) return false
+  append(id, { t: 'user', text, ...(names.length ? { images: names } : {}), ts: Date.now() })
+  return true
+}
+
+const toldOutdated = new Set<string>() // chat:version, said once per launch
+
+/** The CLI this chat runs is behind what's out: said once, offering the update. Known by now unless it's the first turn since launch. */
+function tellOutdated(id: string, account: Account, cwd: string) {
+  void outdated(account.provider, cwd)
+  const o = outdatedNow(account.provider, cwd)
+  if (!o || toldOutdated.has(`${id}:${o.latest}`)) return
+  toldOutdated.add(`${id}:${o.latest}`)
+  const agent = o.provider === 'claude' ? 'Claude Code' : 'Codex'
+  append(id, { t: 'notice', text: t('{agent} {latest} is out; this chat runs {have}. Newer models need the update.', { agent, latest: o.latest, have: o.have }), update: o.provider, ts: Date.now() })
+}
+
+/** One user turn: route it to the chat's current account, resuming or seeding as needed. */
+export async function sendMessage(id: string, text: string, opts: { raw?: boolean; images?: string[] } = {}) {
+  const meta = all()[id]
+  const account = meta && getAccount(meta.model.accountId)
+  if (!meta || !account) return send('chat:error', { chatId: id, text: t('That account no longer exists. Pick another model.') })
+  const active = running.get(id)
+  if (active) {
+    if (active.busy) return send('chat:error', { chatId: id, text: t('Still working on the last message. Press esc to interrupt.') })
+    if (await active.next?.(text, opts.images ?? [])) return
+    await active.done
+    return sendMessage(id, text, opts)
+  }
+  let cwd: string
+  try {
+    cwd = cwdOf(meta)
+  } catch (err: any) {
+    return send('chat:error', { chatId: id, text: err?.message ?? String(err) })
+  }
+
+  // The app owns its commands; Claude runs its own; Codex prompts and skills are expanded here.
+  const slash = !opts.raw && text.trimStart().startsWith('/')
+  if (slash && /^\/compact(?:\s|$)/.test(text.trim())) return compact(id)
+  if (slash && /^\/plan(?:\s|$)/.test(text.trim())) {
+    setMode(id, meta.mode === 'plan' ? meta.work ?? 'auto' : 'plan')
+    return append(id, { t: 'notice', text: meta.mode === 'plan' ? t('Left plan mode.') : t('Plan mode: the agent plans and makes no edits. /plan again to leave.'), ts: Date.now() })
+  }
+  if (slash && account.provider === 'claude' && /^\/mcp\b/.test(text.trim())) return mcpCommand(id, account, cwd)
+  const [, cmd, arg = ''] = text.trim().match(/^\/(help|memory|export|add-dir)(?:\s+([\s\S]*))?$/) ?? []
+  if (slash && cmd) return appCommand(id, meta, account, cwd, cmd, arg.trim())
+  let body = text
+  let skill: RunOptions['skill']
+  if (slash && account.provider === 'codex' && /^\/status(?:\s|$)/.test(text.trim())) return codexStatus(id, account)
+  if (slash && account.provider === 'codex') {
+    const x = expandCodexPrompt(account, text)
+    const s = x == null ? await expandCodexSkill(account, cwd, text) : null
+    if (x == null && !s) return send('chat:error', { chatId: id, text: t('Codex has no {cmd} here. /help lists commands and skills. Custom prompts run as /prompts:<name>.', { cmd: text.trim().split(/\s/)[0] }) })
+    body = x ?? s!.text
+    skill = s?.skill
+    if (running.has(id)) return sendMessage(id, text, opts) // another message started a run while the skill was looked up: this one is told it's busy, or queued
+  }
+  // The CLI only parses a command at the very start of the prompt, so nothing may be packed in front of it.
+  const direct = slash && account.provider === 'claude'
+
+  if (meta.done) update(id, { done: false }) // picking a finished chat back up
+  if (meta.team?.paused) update(id, { team: { ...meta.team, paused: false } }) // talking to a paused orchestrator picks it back up
+  const before = logOf(id).slice()
+  const images = (opts.images ?? []).filter((n) => imagePath(n))
+  if (!opts.raw) append(id, { t: 'user', text, ...(images.length ? { images } : {}), ts: Date.now() })
+  if (meta.title === 'New chat' && !opts.raw && text.trim()) update(id, { title: titleOf(text) })
+  tellOutdated(id, account, cwd)
+
+  const sess = meta.sessions[account.id]
+  // Resume the account's own session and tell it only what it missed; else seed a new session.
+  const pack = opts.raw || direct ? '' : buildPack(before, sess ? sess.seenUpTo : 0)
+  const asked = meta.mode === 'review' && !direct && !meta.ask && !meta.meetingsAsk ? `${REVIEW}\n\n${body}` : body // a question about a PR or meetings is answered, not reviewed
+  const prompt = pack ? `${pack}\n\n---\n\n${asked}` : asked
+
+  const ctrl = new AbortController()
+  let ended = false
+  let failed = false
+  let handoff: ModelChoice | undefined
+  let implement = false // Codex ends its plan turn on approval; the chat sends the implement turn
+  let run: Running | undefined
+  const delivered = () => {
+    const s = all()[id].sessions[account.id]
+    if (s && ended && !failed && !direct && !ctrl.signal.aborted) update(id, { sessions: { ...all()[id].sessions, [account.id]: { ...s, seenUpTo: logOf(id).length } } })
+  }
+  const busy = (value: boolean) => {
+    if (!run || run.busy === value) return
+    run.busy = value
+    send('chat:busy', { chatId: id, busy: value })
+    if (meta.workflowId) send('workflows:changed', null)
+  }
+  const emit = (e: AgentEvent) => {
+    if (e.t === 'turn_end') ended = true
+    if (e.t === 'error') failed = true
+    append(id, { ...e, ts: Date.now() } as LogEntry)
+    if (e.t === 'turn_end' && e.ctx != null) update(id, { ctx: e.ctx })
+  }
+  const ask = <T,>(show: (reqId: string) => AgentEvent, reply: (reqId: string, v: T) => AgentEvent, aborted: T) => askIn(id, ctrl.signal, show, reply, aborted)
+  const o: RunOptions = {
+    account,
+    model: meta.model.model,
+    effort: meta.model.effort,
+    mode: meta.mode,
+    cwd,
+    prompt,
+    skill,
+    instructions: [
+      // a chat outside any project (global workflow runs, meeting chats) has no Artifacts folder
+      meta.projectId && meta.projectId !== QUICK ? `Save files you download or produce for the user (images, docs, exports) in ${pathFor(cwd, outDir(meta.projectId))} — they show in the app's Artifacts view. When you hand the user such files, tell them they're in Artifacts.` : '',
+      // an agent inside WSL has its own ~: the meetings are on the Windows side
+      wslOf(cwd) ? MEETINGS_NOTE.replace('~/those-guys/meetings', pathFor(cwd, join(homedir(), 'those-guys', 'meetings'))) : MEETINGS_NOTE,
+      meta.projectId === QUICK ? 'The user asked this from a small floating bar, outside any project: answer briefly and to the point.' : '',
+      meta.meetingId ? `This chat is about the meeting recorded in ${cwd}. Its transcript.md is appended live while the meeting is recorded: re-read it before every answer. notes.md has the notes the user typed in it, if any. summary.md is its summary once written. snapshots/ has pictures of screens shared in it, each named by when it was shown (hh-mm-ss, the transcript's clock).` : '',
+      meta.team ? teamNote(meta) : '',
+      meta.lead ? workerNote(meta) : '',
+      meta.pr ? `This chat tests GitHub PR #${meta.pr.number} of ${meta.pr.repo}, checked out in ${pathFor(cwd, cwd)}. Build, run and use it from there to check the PR does what it says, then report what passed, what failed with steps to reproduce, and what you couldn't check. Don't change the PR's code, commit or push; scratch files go in the Artifacts folder.` : '',
+      meta.ask ? askNote(meta, cwd) : '',
+      meta.meetingsAsk ? meetingsNote(meta.meetingsAsk) : '',
+      meta.pastTeam ? `Earlier in this chat you led the team "${meta.pastTeam.name}"; that is over. You now work alone: make the changes yourself.` : '',
+    ].filter(Boolean).join('\n'),
+    // an orchestrator gets its team's tools and never edits; a worker can't ask the user anything
+    ...(meta.team ? { mcp: crew.serve(id), disallow: ['Edit', 'Write', 'NotebookEdit'] } : meta.lead ? { disallow: ['AskUserQuestion'] } : {}),
+    images: images.map((n) => imagePath(n)!),
+    resume: sess?.id,
+    dirs: meta.dirs,
+    signal: ctrl.signal,
+    emit,
+    onSession: (sid) => update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0 } } }),
+    onRateLimit: saveLimit,
+    onBusy: (value) => {
+      if (!value && handoff) return false // close this agent's connection before handing the plan off
+      try { if (!value) delivered() } finally { busy(value) }
+      return true
+    },
+    onLive: (live) => {
+      if (live.setMode) liveMode.set(id, live.setMode)
+      steers.set(id, live.steer)
+      if (run) run.next = async (text, images) => {
+        const current = all()[id]
+        if (direct || text.trimStart().startsWith('/') || current.mode !== o.mode || current.model.accountId !== account.id || current.model.model !== o.model || current.model.effort !== o.effort) {
+          ctrl.abort() // settings/commands need a fresh query, not a steer into the old one
+          return false
+        }
+        ended = failed = false
+        busy(true) // reserve the turn before another queued message can arrive
+        if (!(await steer(id, text, images))) return false
+        append(id, { t: 'turn_start', accountId: account.id, model: o.model, ts: Date.now() })
+        return true
+      }
+    },
+    askPermission: (tool, summary) =>
+      new Promise<PermissionDecision>((resolve) => {
+        const reqId = randomUUID()
+        // A worker's prompt (its mode didn't cover it) is asked in its orchestrator's chat: the user only talks to the orchestrator.
+        const where = meta.lead && all()[meta.lead.chatId] ? meta.lead.chatId : id
+        const done = (d: PermissionDecision) => {
+          pendingPerms.delete(reqId)
+          resolve(d)
+          append(where, { t: 'permission_done', reqId, decision: d, ts: Date.now() })
+        }
+        pendingPerms.set(reqId, done)
+        ctrl.signal.addEventListener('abort', () => pendingPerms.has(reqId) && done('deny'))
+        append(where, { t: 'permission', reqId, tool, summary, ...(where !== id && { role: meta.lead!.role }), ts: Date.now() })
+      }),
+    askQuestions: (questions) =>
+      ask((reqId) => ({ t: 'question', reqId, questions }), (reqId, answers) => ({ t: 'question_done', reqId, answers }), null),
+    askPlan: (plan) =>
+      ask<PlanReply>((reqId) => ({ t: 'plan', reqId, plan }), (reqId, reply) => ({ t: 'plan_done', reqId, reply }), { feedback: '' }).then((r) => {
+        // a handoff to an account that's gone falls back to this agent implementing
+        if ('feedback' in r) return r
+        if (r.team) {
+          const mode = all()[id].work ?? 'auto'
+          setMode(id, mode)
+          return { mode, team: r.team } // the renderer opens the team's orchestrator with this plan
+        }
+        if (r.model && getAccount(r.model.accountId)) handoff = r.model // another model implements once this turn ends
+        else implement = account.provider === 'codex'
+        const mode = all()[id].work ?? 'auto' // back to the chat's own Build mode
+        setMode(id, mode) // the chat leaves plan mode with Claude
+        return { mode, model: handoff }
+      }),
+  }
+  try {
+    run = startRunning(id, ctrl)
+    append(id, { t: 'turn_start', accountId: account.id, model: meta.model.model, ts: Date.now() })
+    await (account.provider === 'claude' ? runClaude(o) : runCodex(o))
+  } catch (err: any) {
+    log('agent:error', `${id} ${account.provider}: ${err?.stack ?? err}`)
+    if (!ctrl.signal.aborted) emit({ t: 'error', text: err?.message ?? String(err) })
+  } finally {
+    running.delete(id)
+    liveMode.delete(id)
+    steers.delete(id)
+    // A failed log or save below must not leave the renderer showing the chat as busy.
+    try {
+      if (ctrl.signal.aborted && run?.busy) emit({ t: 'notice', text: 'Interrupted.' })
+      // Only a clean turn counts as delivered. After an error or interrupt the account keeps its old mark,
+      // so the next turn hands it the missed context again (a repeat beats a silent gap). A command turn carried no pack either.
+      delivered()
+    } finally {
+      try { send('chat:busy', { chatId: id, busy: false }) } finally { run?.finish() }
+    }
+  }
+  if ((handoff || implement) && !ctrl.signal.aborted) {
+    if (handoff) setModel(id, handoff)
+    await sendMessage(id, 'Implement the approved plan above.')
+  }
+}
+
+/**
+ * Compact: Claude compacts its own session (/compact). Codex exec has no compact, so the app
+ * drops the thread and the next turn starts fresh with the handoff pack (older turns condensed).
+ */
+/** For fire-and-forget callers (IPC, MCP): a failure shows in the chat instead of vanishing as an unhandled rejection. */
+export const sendSafe = (id: string, text: string, images?: string[]) => void sendMessage(id, text, { images }).catch((err) => send('chat:error', { chatId: id, text: err?.message ?? String(err) }))
+export const compactSafe = (id: string) => void compact(id).catch((err) => send('chat:error', { chatId: id, text: err?.message ?? String(err) }))
+
+export async function compact(id: string) {
+  const meta = all()[id]
+  const account = getAccount(meta.model.accountId)
+  if (!account) return
+  append(id, { t: 'user', text: '/compact', ts: Date.now() })
+  if (account.provider === 'claude' && meta.sessions[account.id]) {
+    await sendMessage(id, '/compact', { raw: true })
+    append(id, { t: 'notice', text: t('Compacted. Claude kept a summary of the conversation.'), ts: Date.now() })
+  } else {
+    const sessions = { ...meta.sessions }
+    delete sessions[account.id]
+    update(id, { sessions, ctx: 0 })
+    append(id, { t: 'notice', text: t('Compacted. The next turn starts a fresh session with a condensed summary of this chat.'), ts: Date.now() })
+  }
+}
+
+/** The slash commands the chat's current agent understands in this project. */
+export function commands(id: string) {
+  const meta = all()[id]
+  const account = meta && getAccount(meta.model.accountId)
+  return account ? commandsFor(account, cwdOf(meta)) : []
+}
+
+// Set by index.ts so chats can resolve a project's folder without importing the project store.
+/** Lets any chat find the user's meetings when they mention one ("the meeting earlier about this project"). */
+const MEETINGS_NOTE =
+  "The user's recorded meetings are in ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/, each with meeting.json (title, label: the company it's for or Personal, language, start and end time), " +
+  'transcript.md (**Me** is the user, **Them** the other participants), notes.md (the user\'s own notes, if they took any), snapshots/ (pictures of screens shared, named by time) and summary.md when summarized. When the user refers to a meeting (by topic, date or company), find it there (newest first) and read it.'
+
+/** What an orchestrator chat needs from crew.ts (set by index.ts; crew.ts imports this file). */
+type McpStdio = { command: string; args: string[]; env?: Record<string, string> }
+let crew: { serve: (leadId: string) => McpStdio; stop: (leadId: string) => void } = { serve: () => ({ command: '', args: [] }), stop: () => {} }
+export const setCrew = (c: typeof crew) => (crew = c)
+
+/** What an orchestrator is told about its team and how to run it; the team's own instructions go last. */
+function teamNote(m: ChatMeta) {
+  const team = m.team!
+  const mode = isStage(m.mode) ? m.work ?? 'auto' : m.mode
+  return [
+    `You lead the team "${team.name}" in the app "those guys": you orchestrate and validate, your workers do the work. Never edit files yourself.`,
+    'Your workers, through your crew tools (team, worker_send, worker_wait, worker_read, worker_stop). Each role keeps its own chat, so a follow-up to the same role remembers its earlier work:',
+    ...team.workers.map((w) => `- ${w.role} (${w.model.model}, ${w.mode === 'review' ? 'read only' : `works in your permission mode, ${mode}`}${w.many ? `; runs in as many copies as you see fit: "${w.role} 2", "${w.role} 3"…` : ''})${w.brief ? `: ${w.brief}` : ''}`),
+    'Split the task into steps. Give each step to the right worker with worker_send, with complete instructions (what to do, which files, what done looks like), then worker_wait.',
+    'Workers share this folder: run workers that edit at the same time only on separate files, and tell each one which files are its own and which to leave alone. Overlapping work goes to one worker.',
+    'Check every result yourself (read the diff, run the checks) before the next step, and send fixes back to whoever made the change. After each step, tell the user in one or two lines where things stand.',
+    "Workers can't ask the user anything: answer their questions yourself, or ask the user. When a worker waits on the user to allow something your mode doesn't cover, tell the user what it needs and never work around it.",
+    'The user talks only to you. When they ask for status or feedback, answer from what your workers report (team, worker_read).',
+    team.instructions.trim() ? `This team's own instructions:\n${team.instructions.trim()}` : '',
+  ].filter(Boolean).join('\n')
+}
+
+function workerNote(m: ChatMeta) {
+  const team = all()[m.lead!.chatId]?.team
+  const role = m.lead!.role // a copy is "<role> 2"
+  const brief = team?.workers.find((w) => w.role === role || (w.many && role.startsWith(`${w.role} `)))?.brief
+  return `You are the ${m.lead!.role} on the team "${team?.name ?? ''}" in the app "those guys".${brief ? ` ${brief}` : ''} Your messages come from the team's orchestrator, not the user. ` +
+    "Do the work you're given, then end with a short report: what you changed and what you checked. If you need a decision, end your turn with the question; the orchestrator answers it. You can't ask the user yourself."
+}
+
+/** An Ask chat (Review): the PR's files beside its checkout (meta.dirs[0], see prs.askChat), and the whole PR as the context. */
+function askNote(m: ChatMeta, cwd: string) {
+  const { repo, number: n } = m.ask!
+  const dir = m.dirs?.[0] ?? cwd
+  return `This chat answers the user's questions about GitHub PR #${n} of ${repo} while they review it in the app. In ${pathFor(cwd, dir)}: pr-${n}.md has its title and description, pr-${n}.diff its full diff, and pr-${n}.json the review guide they read (steps and spot-checks) with their pending line comments. ` +
+    (resolve(cwd) === resolve(dir) ? "There's no checkout of it here: answer from the diff. " : `You're in its checkout (${pathFor(cwd, cwd)}): read the code around the change here. `) +
+    'A question is about the whole PR unless the user quotes lines. Read what you need first, then answer briefly, citing code as path:line from the repo root.' +
+    (m.mode === 'review' ? " Don't change any files, commit or push." : '')
+}
+
+function meetingsNote({ ids, scope, all }: NonNullable<ChatMeta['meetingsAsk']>) {
+  // chats asked before `all` existed: "All meetings" was an empty list
+  const every = all || (!ids.length && scope === t('All meetings'))
+  return "This chat answers the user's questions across their recorded meetings, from the folders in this one: " +
+    (every ? 'all of them. ' : ids.length ? `only these meetings: ${ids.join(', ')}. ` : `none: there are no meetings in this scope (${scope}), so say so instead of reading the others. `) +
+    'Read summary.md first (meeting.json has the name, label, start time and guests), and transcript.md where you need what was said; its lines are "**Me** [hh:mm:ss]: …" (Me is the user). ' +
+    'Answer briefly. After each point, cite where it was said as a markdown link, [Meeting name · 7 Oct · 31:12](meeting:<folder name>#00:31:12), with the time of the transcript line (leave out the # part when it is only in the summary). ' +
+    "Don't change any files."
+}
+
+let projectPathOf: (projectId: string) => string = () => process.cwd()
+export const setProjectResolver = (f: (projectId: string) => string) => (projectPathOf = f)
+/** Workflow runs carry their own folder (a project that isn't open, or the workflow's workspace). */
+const cwdOf = (m: ChatMeta) => m.cwd ?? projectPathOf(m.projectId)
+
+export const stopAll = () => running.forEach((r) => r.ctrl.abort())
+export const workingCount = () => [...running.values()].filter((r) => r.busy).length
+export function stopProject(projectId: string) {
+  running.forEach((r, id) => all()[id]?.projectId === projectId && r.ctrl.abort())
+  retitles.forEach((r, id) => all()[id]?.projectId === projectId && clearTimeout(r.timer))
+}

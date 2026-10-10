@@ -1,0 +1,369 @@
+// Sync: a repo's chats, the workflows, the meetings and your settings follow you to your other computers (a Mac and a Windows PC).
+// ~/those-guys is the synced folder: recipes/ and meetings/ already live there, and chats are mirrored into
+// chats/<remote>/ as their log plus the meta that isn't tied to one computer (no CLI sessions, folders or project ids).
+// Another computer continues a chat from its log: its agent has no session there, so it gets the handoff pack.
+// The backend is a private git repo the user owns; its .git lives in userData so agents working in a meeting folder
+// don't find a repo around them. ponytail: git only; another backend (a bucket, a drive) would move this same folder.
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { hostname } from 'node:os'
+import { randomUUID } from 'node:crypto'
+import type { ChatMeta, LogEntry, Project, Provider, SyncStatus } from '../shared/types'
+import { dataDir, load, save } from './store'
+import { getPrefs, setPrefs, type Prefs } from './look'
+import { home } from './workflows'
+import { remoteKey } from './git'
+import { listAccounts, localAccountId } from './accounts'
+import * as chats from './chats'
+import { log } from './log'
+import { which, freshPath } from './platform'
+import { PrefsPatchSchema } from '../shared/api'
+import { t } from '../shared/i18n'
+
+const run = promisify(execFile)
+const MEETINGS = '_meetings' // meeting chats belong to no project
+const gitDir = () => join(dataDir(), 'sync.git')
+// postBuffer: at git's default 1MB, an HTTPS push of the first sync (all chats) fails with HTTP 400 "remote end hung up"
+const git = async (...args: string[]) =>
+  (await run('git', ['--git-dir', gitDir(), '--work-tree', home(), '-c', 'core.autocrlf=false', '-c', 'core.quotepath=false', '-c', 'http.postBuffer=524288000', '-c', `user.name=${hostname()}`, '-c', 'user.email=sync@those-guys.app', ...args],
+    { cwd: home(), timeout: 120_000, maxBuffer: 64 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, windowsHide: true })).stdout
+const errText = (e: any) => String(e?.stderr || e?.message || e).trim().split('\n').filter(Boolean).pop() ?? t('Sync failed')
+const readOr = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : null)
+
+/** This computer, as it signs its commits and its file in machines/. */
+const machineId = (): string => load<{ id: string } | null>('machine.json', null)?.id ?? (save('machine.json', { id: randomUUID().slice(0, 8) }), machineId())
+
+// Set by index.ts: the projects, with their remotes.
+let projects: () => Project[] = () => []
+export const setProjects = (f: typeof projects) => (projects = f)
+
+/* ---------- status ---------- */
+
+let last: number | undefined
+let error: string | undefined
+let running: Promise<void> | null = null
+let busy = false
+export const syncStatus = (): SyncStatus => ({ url: getPrefs().sync?.url, busy, last, error })
+const publish = () => chats.send('sync:status', syncStatus())
+
+/* ---------- chats: the folder ↔ this computer ---------- */
+
+/** What to do with a chat: its log here (null: there's none) against the synced one. */
+export function decide(here: string | null, there: string): 'import' | 'take' | 'keep' | 'fork' {
+  if (here === null) return 'import'
+  if (here.startsWith(there)) return 'keep' // the same, or this computer is ahead: the export sends it
+  if (there.startsWith(here)) return 'take' // the other computer went on; this one's sessions saw a prefix, still valid
+  return 'fork' // both went on: the synced one keeps the id, this computer's turns become a chat of their own
+}
+
+const PORTABLE = ['id', 'title', 'titlePinned', 'model', 'mode', 'work', 'done', 'workflowId', 'meetingId', 'team', 'lead'] as const
+const portable = (m: ChatMeta) => Object.fromEntries(PORTABLE.filter((k) => m[k] !== undefined).map((k) => [k, m[k]]))
+const lastTs = (log: string) => {
+  try {
+    return (JSON.parse(log.trimEnd().split('\n').pop()!) as LogEntry).ts
+  } catch {
+    return Date.now()
+  }
+}
+
+/** Chats that came from another computer, waiting for their project's sidebar (history:sync hands them over); kept across restarts. */
+const ARRIVED = 'sync-arrived.json'
+const arrived = () => load<Record<string, { meta: ChatMeta; updatedAt: number }[]>>(ARRIVED, {})
+export function takeArrived(projectId: string) {
+  const all = arrived()
+  const a = all[projectId] ?? []
+  if (a.length) (delete all[projectId], save(ARRIVED, all))
+  return a
+}
+function arrive(meta: ChatMeta, log: string) {
+  if (!meta.projectId) return
+  const all = arrived()
+  ;(all[meta.projectId] ??= []).push({ meta, updatedAt: lastTs(log) })
+  save(ARRIVED, all)
+}
+
+/** The synced chats' meta files by path: read before a merge, what this computer last agreed on. */
+function metaFiles(): Map<string, string> {
+  const root = join(home(), 'chats')
+  if (!existsSync(root)) return new Map()
+  return new Map((readdirSync(root, { recursive: true }) as string[]).filter((r) => r.endsWith('.json')).map((r) => [r, readFileSync(join(root, r), 'utf8')]))
+}
+
+// ponytail: the model's account id differs per computer, so a model change comes over with the chat's next turn (take)
+const META = ['title', 'titlePinned', 'mode', 'work', 'done'] as const
+
+/** Synced chats into this computer, for the repos it has open (several clones of one repo: the open one); `base`: metaFiles() before the merge. */
+function reconcile(base: Map<string, string>) {
+  const root = join(home(), 'chats')
+  if (!existsSync(root)) return
+  const byRemote = new Map<string, Project>()
+  for (const p of projects()) if (p.remote && (!byRemote.has(p.remote) || byRemote.get(p.remote)!.closed)) byRemote.set(p.remote, p)
+  const local = new Map(chats.allChats().map((m) => [m.id, m]))
+  for (const rel of readdirSync(root, { recursive: true }) as string[]) {
+    if (!rel.endsWith('.json')) continue
+    const key = dirname(rel).replace(/\\/g, '/')
+    const project = byRemote.get(key)
+    if (key !== MEETINGS && !project) continue // a repo that isn't open on this computer
+    let meta: ChatMeta, there: string
+    try {
+      meta = JSON.parse(readFileSync(join(root, rel), 'utf8'))
+      there = readFileSync(join(root, rel.slice(0, -5) + '.jsonl'), 'utf8')
+    } catch {
+      continue
+    }
+    // ids and meeting ids become file names here
+    if (!/^[\w-]+$/.test(meta.id) || (meta.meetingId && !/^[\w-][\w.-]*$/.test(meta.meetingId))) continue
+    const mine = local.get(meta.id)
+    if (mine && chats.isBusy(mine.id)) continue // a turn is writing it; next time
+    const here = mine ? readOr(chats.chatLogFile(mine.id)) : null
+    const synced = { ...portable(meta), model: { ...meta.model, accountId: localAccountId(meta.model.accountId) } } as Partial<ChatMeta>
+    const how = decide(here, there)
+    // meta the other computer changed since the last sync (a rename, done), its log changed or not: theirs wins
+    let was: Partial<ChatMeta> | null = null
+    try {
+      was = JSON.parse(base.get(rel)!)
+    } catch {}
+    const changed = was ? Object.fromEntries(META.filter((k) => JSON.stringify(meta[k]) !== JSON.stringify(was![k])).map((k) => [k, meta[k]])) : {}
+    if (how === 'import') {
+      const m = { ...synced, projectId: project?.id ?? '', ctx: 0, sessions: {}, ...(project ? {} : { cwd: join(home(), 'meetings', meta.meetingId ?? '') }) } as ChatMeta
+      chats.putSynced(m, there)
+      arrive(m, there)
+    } else if (how === 'take') chats.putSynced({ ...mine!, ...synced }, there)
+    else if (how === 'keep' && Object.keys(changed).length) chats.update(mine!.id, changed)
+    else if (how === 'fork') {
+      const copy = { ...mine!, id: randomUUID(), title: `${mine!.title} (${hostname()})` }
+      // a forked orchestrator starts its workers afresh: the ones it names are the original's, and their prompts go there
+      if (copy.team) copy.team = { ...copy.team, chats: {} }
+      chats.putSynced(copy, here!)
+      arrive(copy, here!)
+      chats.putSynced({ ...mine!, ...synced, sessions: {} }, there)
+    }
+  }
+}
+
+function writeIfChanged(file: string, text: string) {
+  if (readOr(file) === text) return
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, text)
+}
+
+/** This computer's chats into the folder: every chat of a project with a remote, and meeting chats. */
+function exportChats() {
+  const byId = new Map(projects().map((p) => [p.id, p]))
+  for (const m of chats.allChats()) {
+    const key = m.meetingId && !m.projectId ? MEETINGS : byId.get(m.projectId)?.remote
+    if (!key || m.pr || m.ask || chats.isBusy(m.id) || !existsSync(chats.chatLogFile(m.id))) continue // a PR's test and Ask chats work in this computer's checkout
+    const dir = join(home(), 'chats', ...key.split('/'))
+    const log = join(dir, `${m.id}.jsonl`)
+    // logs only grow (a fork rewrites them whole, at another size), so an unchanged size is an unchanged log
+    if (!existsSync(log) || statSync(log).size !== statSync(chats.chatLogFile(m.id)).size) {
+      mkdirSync(dir, { recursive: true })
+      copyFileSync(chats.chatLogFile(m.id), log)
+    }
+    writeIfChanged(join(dir, `${m.id}.json`), JSON.stringify(portable(m), null, 2) + '\n')
+  }
+}
+
+/** Which agents this computer has, so another one can offer to set up what it lacks. */
+function writeMachine() {
+  const has = (p: string) => listAccounts().some((a) => a.provider === p)
+  writeIfChanged(join(home(), 'machines', `${machineId()}.json`), JSON.stringify({ name: hostname(), os: process.platform, providers: { claude: has('claude'), codex: has('codex') } }, null, 2) + '\n')
+}
+
+/** Agents another computer has and this one doesn't, with that computer's name (its first one). */
+export function missingHere(): { provider: Provider; on: string }[] {
+  const dir = join(home(), 'machines')
+  if (!getPrefs().sync || !existsSync(dir)) return []
+  const mine = new Set(listAccounts().map((a) => a.provider))
+  const out: { provider: Provider; on: string }[] = []
+  for (const f of readdirSync(dir)) {
+    if (!f.endsWith('.json') || f === `${machineId()}.json`) continue
+    try {
+      const m = JSON.parse(readFileSync(join(dir, f), 'utf8'))
+      for (const p of ['claude', 'codex'] as const) if (m.providers?.[p] && !mine.has(p) && !out.some((x) => x.provider === p)) out.push({ provider: p, on: String(m.name).replace(/\.local$/, '') })
+    } catch {}
+  }
+  return out
+}
+
+/* ---------- settings: the folder's settings.json ↔ prefs ---------- */
+
+// What follows you; the rest (sync itself, onboarding, offers answered, mcp, awake) is this computer's.
+const SETTINGS = ['name', 'theme', 'darkTheme', 'lightTheme', 'notify', 'soundDecision', 'sound', 'railIcons', 'lang'] as const
+const settingsFile = () => join(home(), 'settings.json')
+// Set by index.ts: what a pref change does in main, and telling the window.
+let settingsChanged: (p: Partial<Prefs>) => void = () => {}
+export const onSettings = (f: typeof settingsChanged) => (settingsChanged = f)
+
+/** The settings another computer changed since `was` (settings.json before the merge, what this one last agreed on): theirs win. */
+export function theirSettings(was: string | null, now: string | null): Partial<Prefs> {
+  if (!now || now === was) return {}
+  try {
+    const theirs = JSON.parse(now)
+    const base = was ? JSON.parse(was) : {}
+    return Object.fromEntries(SETTINGS.filter((k) => theirs[k] !== undefined && JSON.stringify(theirs[k]) !== JSON.stringify(base[k]) && PrefsPatchSchema.safeParse({ [k]: theirs[k] }).success).map((k) => [k, theirs[k]]))
+  } catch {
+    return {}
+  }
+}
+
+function syncSettings(was: string | null) {
+  const changed = theirSettings(was, readOr(settingsFile()))
+  if (Object.keys(changed).length) (setPrefs(changed), settingsChanged(changed))
+  const p = getPrefs()
+  writeIfChanged(settingsFile(), JSON.stringify(Object.fromEntries(SETTINGS.filter((k) => p[k] !== undefined).map((k) => [k, p[k]])), null, 2) + '\n')
+}
+
+/* ---------- git ---------- */
+
+async function ensureRepo(url: string) {
+  mkdirSync(home(), { recursive: true })
+  if (!existsSync(join(gitDir(), 'HEAD'))) await git('init', '-q', '-b', 'main')
+  const cur = (await git('remote', 'get-url', 'origin').catch(() => '')).trim()
+  if (cur !== url) await git('remote', cur ? 'set-url' : 'add', 'origin', url)
+  // never convert line endings: a log must stay byte-identical for decide()
+  writeIfChanged(join(home(), '.gitattributes'), '* -text\n')
+  const ignore = join(home(), '.gitignore')
+  if (!existsSync(ignore)) writeFileSync(ignore, 'workspaces/\nreviews/\n*.tmp\n.DS_Store\nThumbs.db\n')
+  else {
+    const had = readOr(ignore) ?? ''
+    if (!/^reviews\/$/m.test(had)) appendFileSync(ignore, `${had && !had.endsWith('\n') ? '\n' : ''}reviews/\n`) // PR checkouts (Review): this computer's only
+  }
+}
+
+async function commit(msg: string) {
+  await git('add', '-A')
+  if (await git('diff', '--cached', '--quiet').then(() => true, () => false)) return
+  await git('commit', '-q', '-m', msg)
+}
+
+/** The other computers' commits. Both changed one file: theirs wins, ours stays beside it as <file>.<computer>.conflict (a chat's, as a fork). */
+async function merge() {
+  await git('fetch', '-q', 'origin')
+  if (!(await git('rev-parse', '--verify', '-q', 'origin/main').catch(() => ''))) return // an empty repo
+  try {
+    await git('merge', '-q', '--no-edit', '--allow-unrelated-histories', 'origin/main')
+  } catch {
+    const both = (await git('diff', '--name-only', '--diff-filter=U')).split('\n').filter(Boolean)
+    if (!both.length) throw new Error(t('git merge failed'))
+    for (const f of both) {
+      if (!f.startsWith('chats/')) await git('checkout', '--ours', '--', f).then(() => copyFileSync(join(home(), f), join(home(), `${f}.${hostname()}.conflict`)), () => {})
+      await git('checkout', '--theirs', '--', f).catch(() => git('rm', '-q', '--', f))
+    }
+    await commit(`${hostname()}: merge`)
+  }
+}
+
+/** Commits the other side hasn't got. */
+const ahead = () => git('rev-list', '--count', 'HEAD', '--not', '--remotes=origin').then((n) => +n.trim(), () => 0)
+
+/** One round: this computer's changes in, the others' changes out, both ways; a race with another push merges again. */
+export function syncNow(): Promise<void> {
+  const cfg = getPrefs().sync
+  if (!cfg) return Promise.resolve()
+  return (running ??= (async () => {
+    busy = true
+    error = undefined
+    publish()
+    try {
+      await ensureRepo(cfg.url)
+      await commit(`${hostname()}: local changes`)
+      for (let i = 0; ; i++) {
+        const base = metaFiles()
+        const was = readOr(settingsFile())
+        await merge()
+        reconcile(base)
+        syncSettings(was)
+        exportChats()
+        writeMachine()
+        await commit(`${hostname()} ${new Date().toISOString().slice(0, 16)}`)
+        if (!(await ahead())) break
+        try {
+          await git('push', '-q', 'origin', 'HEAD:main')
+          break
+        } catch (e) {
+          if (i >= 2) throw e
+        }
+      }
+      last = Date.now()
+    } catch (e) {
+      error = errText(e)
+      log('sync', error)
+    } finally {
+      running = null
+      busy = false
+      publish()
+      const waiting = Object.keys(arrived())
+      if (waiting.length) chats.send('sync:arrived', waiting)
+    }
+  })())
+}
+
+/** On focus: at most once a minute. */
+export const syncSoon = () => (!last || Date.now() - last > 60_000) && void syncNow()
+let timer: ReturnType<typeof setTimeout> | undefined
+/** After a turn: once things settle. */
+export const syncLater = () => {
+  clearTimeout(timer)
+  timer = setTimeout(() => void syncNow(), 20_000)
+}
+
+/* ---------- setup ---------- */
+
+/**
+ * gh's output as it printed it, also when installed after the app started: not on PATH, PATH is read again. It fails
+ * with what gh said and its code, never execFile's error: that one quotes the command, a review's text and all.
+ */
+export const ghRaw = (...args: string[]) => {
+  if (!which('gh')) freshPath()
+  return run('gh', args, { timeout: 60_000, maxBuffer: 64 << 20, windowsHide: true }).then( // a PR's diff can be big
+    (r) => r.stdout,
+    (e) => {
+      throw Object.assign(new Error(String(e?.stderr ?? '').trim() || t('The GitHub CLI failed.')), { code: e?.code, stderr: e?.stderr })
+    },
+  )
+}
+export const gh = (...args: string[]) => ghRaw(...args).then((s) => s.trim())
+/** Whether sync with GitHub can go: gh installed, then logged in. */
+export const ghStatus = () => gh('auth', 'status').then(() => 'ready' as const, (e) => (e?.code === 'ENOENT' ? 'missing' as const : 'login' as const))
+
+/** Chats can hold secrets: a GitHub repo must be private, as gh confirms (no answer: no sync). ponytail: other hosts aren't checked */
+async function assertPrivate(key: string) {
+  if (!key.startsWith('github.com/')) return
+  const repo = key.split('/').slice(1, 3).join('/')
+  const priv = await gh('repo', 'view', repo, '--json', 'isPrivate', '-q', '.isPrivate').catch((e) => {
+    throw new Error(e?.code === 'ENOENT' ? t('Needs the GitHub CLI to check the repo is private: install gh and run gh auth login.') : t("Can't check that {repo} is private: {error}", { repo, error: errText(e) }))
+  })
+  if (priv !== 'true') throw new Error(t('{repo} is public. Chats can hold secrets: use a private repo.', { repo }))
+}
+
+/** Sync on, with this repo (it must answer), or off with ''. The synced folder stays either way. */
+export async function setSync(url: string): Promise<SyncStatus> {
+  url = url.trim()
+  if (!url) {
+    setPrefs({ sync: undefined })
+    publish()
+    return syncStatus()
+  }
+  const key = remoteKey(url)
+  if (!key) throw new Error(t("That isn't a git remote URL, like git@github.com:you/those-guys-sync.git."))
+  await assertPrivate(key)
+  await run('git', ['ls-remote', url], { timeout: 30_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, windowsHide: true }).catch((e) => {
+    throw new Error(t("Can't reach that repo: {error}", { error: errText(e) }))
+  })
+  setPrefs({ sync: { backend: 'git', url } })
+  void syncNow()
+  return syncStatus()
+}
+
+/** A private GitHub repo for it, through gh; its URL the way gh clones (ssh or https). */
+export async function createRepo(): Promise<string> {
+  await gh('repo', 'create', 'those-guys-sync', '--private', '--description', 'Chats, workflows and meetings synced by those guys').catch((e) => {
+    if (e?.code === 'ENOENT') throw new Error(t('Needs the GitHub CLI: install gh and run gh auth login, or paste a repo URL.'))
+    if (!/already exists/i.test(String(e?.stderr))) throw new Error(errText(e))
+  })
+  const ssh = (await gh('config', 'get', 'git_protocol').catch(() => '')) === 'ssh'
+  return gh('repo', 'view', 'those-guys-sync', '--json', 'sshUrl,url', '-q', ssh ? '.sshUrl' : '.url')
+}

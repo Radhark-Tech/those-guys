@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 
 const FPS = 12
 const SECONDS = 16
-const OUT = 'src/renderer/src/assets/news/quick-bar.gif'
+const OUT = 'src/assets/news/quick-bar.gif'
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
 const dir = mkdtempSync(join(tmpdir(), 'tg-demo-'))

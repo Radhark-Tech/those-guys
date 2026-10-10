@@ -1,0 +1,1039 @@
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useApp, get, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
+import { addPane, enqueue, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
+import { call, errText, isWin, slash, kbd, mod, OS } from '../api'
+import { popAt, closePop, menuAt, openMenu, type MenuItem } from '../ui'
+import { ModelPicker } from './ModelPicker'
+import { AgentPet } from './AgentMark'
+import { EDITS, toolDigest } from './digest'
+import type { LogEntry, ModelChoice, PlanReply, Question, SlashCommand, Team } from '../../shared/types'
+import type { PastPrompt } from '../../shared/contracts'
+import { envCmd, shq } from '../../shared/os'
+import { t } from '../../shared/i18n'
+
+/** How long the running prompt has been going, in minutes; ticks while shown. */
+function Elapsed({ since }: { since?: number }) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const i = setInterval(() => setNow(Date.now()), 15000)
+    return () => clearInterval(i)
+  }, [])
+  return since ? <>{Math.floor((now - since) / 60000)}m</> : null
+}
+/** Screen shots taken `y` CSS px apart, `vh` tall, into one page cut in slices: Claude shrinks very tall images past reading. */
+export async function stitch(tiles: { png: Uint8Array; y: number }[], vh: number): Promise<Blob[]> {
+  const bits = await Promise.all(tiles.map((x) => createImageBitmap(new Blob([x.png as BlobPart], { type: 'image/png' }))))
+  const k = bits[0].height / vh // pixels per CSS px (2 on Retina)
+  const H = Math.round((tiles[tiles.length - 1].y + vh) * k)
+  const SLICE = 4000
+  const out: Blob[] = []
+  for (let top = 0; top < H; top += SLICE) {
+    const c = new OffscreenCanvas(bits[0].width, Math.min(SLICE, H - top))
+    const g = c.getContext('2d')!
+    tiles.forEach((x, i) => g.drawImage(bits[i], 0, Math.round(x.y * k) - top))
+    out.push(await c.convertToBlob({ type: 'image/png' }))
+  }
+  return out
+}
+const MAX_DROP = 50 * 1024 * 1024 // bytes go over IPC into the project
+const hello = (h =new Date().getHours()) => (h < 5 ? t('Up late?') : h < 12 ? t('Good morning') : h < 18 ? t('Good afternoon') : t('Good evening'))
+
+type Stage = 'build' | 'plan'
+const STAGES: [Stage, string, string][] = [
+  ['build', t('Build'), t('Make the changes (⇧Tab)')],
+  ['plan', t('Plan'), t('Plan only, no edits (⇧Tab)')],
+]
+const PROMPT: Record<Stage, string> = { build: t('Build amazing things'), plan: t('What should we plan?') }
+
+/* Prompt history: what you sent here (kept locally) plus what you typed into the CLIs. */
+const SENT = 'tg.prompts'
+const sent = (): PastPrompt[] => {
+  try {
+    return JSON.parse(localStorage.getItem(SENT) ?? '[]')
+  } catch {
+    return []
+  }
+}
+function remember(text: string, project?: string) {
+  const t = text.trim()
+  if (t) localStorage.setItem(SENT, JSON.stringify([{ text: t, ts: Date.now(), project }, ...sent().filter((p) => p.text !== t)].slice(0, 500)))
+}
+/** Newest first, each text once; `project` narrows to prompts from that folder (Codex doesn't log one, so ↑ skips it). */
+async function pastPrompts(project?: string): Promise<string[]> {
+  const cli = await call('history:prompts').catch(() => [] as PastPrompt[])
+  return [...new Set([...sent(), ...cli].filter((p) => !project || p.project === project).sort((x, y) => y.ts - x.ts).map((p) => p.text))]
+}
+
+/** Build or Plan (neither while read only); how Build edits (ask or auto-approve) lives in the model picker. */
+function ModeSwitch({ stage, onPick }: { stage?: Stage; onPick: (s: Stage) => void }) {
+  return (
+    <div className="modes" role="radiogroup" aria-label={t('Mode')} data-stage={stage}>
+      <span className="pill" />
+      {STAGES.map(([s, label, title]) => <button key={s} role="radio" aria-checked={stage === s} title={title} onClick={() => onPick(s)}>{label}</button>)}
+    </div>
+  )
+}
+
+// Chat links act like a terminal's: plain clicks select text, ⌘-click opens in the browser (via main's
+// window-open handler). Holding ⌘ turns on the pointer cursor over them.
+const cmdHeld = (on: boolean) => document.documentElement.classList.toggle('cmd-held', on)
+addEventListener('keydown', (e) => cmdHeld(isWin ? e.ctrlKey : e.metaKey))
+addEventListener('keyup', (e) => cmdHeld(isWin ? e.ctrlKey : e.metaKey))
+addEventListener('blur', () => cmdHeld(false))
+/** A file link's path, resolved against its chat's folder (a PR checkout, a run's folder) or else its project, and line. */
+function fileLink(a: HTMLAnchorElement) {
+  const f = a.dataset.file && /^(.*?)(?::(\d+)(?::\d+)?|#L(\d+)\S*)?$/.exec(a.dataset.file)
+  const pid = (a.closest('[data-pid]') as HTMLElement | null)?.dataset.pid
+  if (!f || !pid) return null
+  const root = (a.closest('[data-root]') as HTMLElement | null)?.dataset.root ?? get().projects.find((p) => p.id === pid)?.path ?? ''
+  // an agent in WSL writes its Linux paths (/home/me/x): on Windows they're under the distro's //wsl.localhost/<name>
+  const wsl = /^\/\/wsl(?:\.localhost|\$)\/[^/]+/i.exec(root)?.[0]
+  const path = slash(f[1])
+  const full = wsl && /^\/[^/]/.test(path) ? wsl + path : /^([a-z]:)?\//i.test(path) ? path : `${root}/${path.replace(/^\.\//, '')}`
+  return { pid, path: full, line: Number(f[2] ?? f[3]) || undefined }
+}
+const HTML = /\.html?$/i
+const browse = (pid: string, path: string) => call('fs:browse', pid, path, t("{name} doesn't exist yet", { name: path.split(/[\\/]/).pop() ?? path })).catch((x) => toast(errText(x)))
+addEventListener('click', (e) => {
+  const a = (e.target as Element).closest?.('.tui a') as HTMLAnchorElement | null
+  if (!a) return
+  e.preventDefault()
+  // a meeting cited by an Ask across meetings: opened at the line, that chat kept beside it
+  const [mid, at] = a.dataset.meeting?.split('#') ?? []
+  if (mid) return openMeeting(mid, get().view === 'meetings' ? get().meetSel.chatId : undefined, { at })
+  // file paths open on a plain click (in-app, nothing to misfire): HTML in the browser, the rest in Code
+  const f = fileLink(a)
+  // a PR's Ask card takes a link into the PR's diff for itself (it cancels the event): it shows the line in Review
+  const card = a.closest('.rask')
+  if (f && card && !card.dispatchEvent(new CustomEvent('tg-file', { detail: f, cancelable: true }))) return
+  if (f) void (HTML.test(f.path) ? browse(f.pid, f.path) : openInCode(f.pid, f.path, f.line))
+  else if ((isWin ? e.ctrlKey : e.metaKey) && !a.dataset.file) window.open(a.href)
+}, true)
+// capture, so it wins over the pane's own menu
+addEventListener('contextmenu', (e) => {
+  const a = (e.target as Element).closest?.('.tui a[data-file]') as HTMLAnchorElement | null
+  const f = a && fileLink(a)
+  if (!f || !HTML.test(f.path)) return
+  e.preventDefault()
+  e.stopPropagation()
+  openMenu(e.clientX, e.clientY, [
+    { label: t('Open in Browser'), onClick: () => browse(f.pid, f.path) },
+    { label: t('Open in Code'), onClick: () => openInCode(f.pid, f.path, f.line) },
+  ])
+}, true)
+
+/** Bare http(s) URLs become links (trailing punctuation stays text); main opens them in the browser. */
+const URL_RE = /(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]])/g
+const links = (text: string, key = ''): ReactNode[] =>
+  text.split(URL_RE).map((p, i) => (i % 2 ? <a key={key + i} href={p} title={kbd(t('⌘-click to open'))}>{p}</a> : p))
+
+/** Paths with a known source/text extension (optionally :line[:col]) become links to the file in Code. */
+const FILE_RE = /(?<![\w/.@-])((?:\.{0,2}\/)?(?:[\w@.-]+\/)*[\w@-][\w@.-]*\.(?:tsx?|jsx?|mjs|cjs|json|jsonl|mdx?|css|scss|html?|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|ya?ml|toml|sql|txt|csv|env|xml|svg|lock)(?::\d+(?::\d+)?)?)(?![\w/])/g
+const fileTitle = (p: string) => (HTML.test(p) ? t('Open in browser\nRight-click to open in Code') : t('Open in Code'))
+const files = (text: string, key = ''): ReactNode[] =>
+  text.split(FILE_RE).map((p, i) => (i % 2 ? <a key={key + i} data-file={p} title={fileTitle(p)}>{p}</a> : p))
+/** URLs, then file paths in what's left. */
+const rich = (text: string, key = ''): ReactNode[] => links(text, key).flatMap((n, i) => (typeof n === 'string' ? files(n, `${key}${i}f`) : n))
+
+/** `code`, **bold** and [links](url) inside agent text, nothing fancier: the transcript is a terminal. */
+const inline = (text: string): ReactNode[] =>
+  text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^\s)]+\))/g).flatMap((p, i) => {
+    if (p.startsWith('`') && p.endsWith('`')) return <code key={i}>{rich(p.slice(1, -1), `${i}-`)}</code>
+    if (p.startsWith('**') && p.endsWith('**')) return <b key={i}>{rich(p.slice(2, -2), `${i}-`)}</b>
+    const m = /^\[([^\]]+)\]\(([^\s)]+)\)$/.exec(p)
+    if (m && m[2].startsWith('meeting:')) return <a key={i} className="mcite" data-meeting={m[2].slice(8)} title={t('Open the meeting there')}>{m[1]}</a>
+    // Codex cites files as [name](/abs/path:12)
+    if (m) return /^https?:/.test(m[2]) ? <a key={i} href={m[2]} title={`${m[2]}\n${kbd(t('⌘-click to open'))}`}>{m[1]}</a> : <a key={i} data-file={m[2]} title={`${m[2]}\n${fileTitle(m[2])}`}>{m[1]}</a>
+    return rich(p, `${i}-`)
+  })
+
+/** A markdown table row's cells: `| a | b |` → a, b. */
+const cells = (l: string) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim())
+const isRow = (l?: string) => !!l?.trim().startsWith('|')
+const SEP = /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-*:?\s*$/ // |---|:--:|
+/** Agent text with its markdown tables (a header row, a |---| line, rows) as tables; the rest as terminal text. */
+export const prose = (text: string): ReactNode[] => {
+  const lines = text.split('\n')
+  const out: ReactNode[] = []
+  let from = 0
+  const flush = (to: number) => to > from && out.push(<Fragment key={out.length}>{inline(lines.slice(from, to).join('\n'))}</Fragment>)
+  for (let i = 0; i < lines.length; i++) {
+    if (!isRow(lines[i]) || !SEP.test(lines[i + 1] ?? '')) continue
+    let j = i + 2
+    while (isRow(lines[j])) j++
+    flush(i)
+    out.push(
+      <table key={out.length} className="mdt">
+        <thead><tr>{cells(lines[i]).map((c, n) => <th key={n}>{inline(c)}</th>)}</tr></thead>
+        <tbody>{lines.slice(i + 2, j).map((l, r) => <tr key={r}>{cells(l).map((c, n) => <td key={n}>{inline(c)}</td>)}</tr>)}</tbody>
+      </table>,
+    )
+    from = j
+    i = j - 1
+  }
+  flush(lines.length)
+  return out
+}
+
+/** A plan's markdown, terminal-style: headings bold, bullets and `code`/**bold** inline. */
+export const md = (text: string): ReactNode[] =>
+  text.split('\n').map((l, i) => {
+    const h = /^(#{1,6})\s+(.*)$/.exec(l)
+    return <div key={i} className={h ? `h h${h[1].length}` : undefined}>{h ? inline(h[2]) : l.trim() ? inline(l) : '\u00a0'}</div>
+  })
+
+// memo: the composer re-renders its pane on every keystroke; the history only changes with its entries
+export const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice }) {
+  const cwd = useApp((s) => s.chats[chatId]?.meta.cwd) // where its relative file links point
+  const ref = useRef<HTMLDivElement>(null)
+  const first = entries.findIndex((e) => e.t !== 'switch') // model switches alone don't count as a conversation
+  const stick = useRef(true)
+  useLayoutEffect(() => {
+    if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight
+  }, [entries.length, busy])
+
+  const results = new Map<string, Extract<LogEntry, { t: 'tool_result' }>>()
+  const answered = new Map<string, string>()
+  const replies = new Map<string, Record<string, string> | null>()
+  const plans = new Map<string, PlanReply>()
+  for (const e of entries) {
+    if (e.t === 'tool_result') results.set(e.id, e)
+    if (e.t === 'permission_done') answered.set(e.reqId, e.decision)
+    if (e.t === 'question_done') replies.set(e.reqId, e.answers)
+    if (e.t === 'plan_done') plans.set(e.reqId, e.reply)
+  }
+
+  const out: ReactNode[] = []
+  let ac = '' // lines take the color of the model whose turn they belong to
+  let accountId = ''
+  let asked = '' // the last thing the user sent, for a command to rerun in the terminal
+  let run: { at: number; calls: ToolCall[] } | null = null // the tool run being folded; its calls array is filled in place before render
+  entries.forEach((e, i) => {
+    const k = i
+    if (e.t === 'turn_start') (ac = `var(${acctColor(e.accountId)})`), (accountId = e.accountId)
+    if (e.t === 'user') asked = e.text
+    const at = ac ? { ['--ac' as any]: ac } : undefined
+    switch (e.t) {
+      case 'user':
+        out.push(<div key={k} className="u">{e.images && <Thumbs names={e.images} />}{links(e.text)}</div>)
+        break
+      case 'turn_start':
+        out.push(<div key={k} className="hd" style={{ ['--ac' as any]: `var(${acctColor(e.accountId)})` }}>● {modelLabel({ accountId: e.accountId, model: e.model, effort: '' })} <span>{acctName(e.accountId)}</span></div>)
+        break
+      case 'text': {
+        // The CLI runs some commands (/permissions, /plugin…) only in its terminal UI: one click runs it there, same account and folder.
+        const cmd = /^\/\S+ isn't available in this environment\.?$/.test(e.text.trim()) && asked.startsWith('/') ? terminalCmd(accountId, asked) : ''
+        out.push(
+          <div key={k} style={at}>
+            <span className="bl">●</span> {prose(e.text)}
+            {cmd && <div><button className="btn go fix" onClick={() => addPane(pid, 'shell', { cmd, name: asked.split(/\s/)[0] })}>{t('Run in terminal')}</button> <span className="res">{t('opens Claude Code in a shell pane')}</span></div>}
+          </div>
+        )
+        break
+      }
+      case 'tool_start': {
+        if (e.name === 'AskUserQuestion' || e.name === 'ExitPlanMode') break // shown as the question / plan itself
+        const tc = { name: e.name, summary: e.summary, r: results.get(e.id) }
+        if (EDITS.has(e.name)) out.push(<div key={k} style={at}><ToolLine {...tc} /></div>)
+        // nothing rendered since this run's last call: it joins the run
+        else if (run && run.at === out.length) run.calls.push(tc)
+        else {
+          run = { at: out.length + 1, calls: [tc] }
+          out.push(<ToolRun key={k} style={at} calls={run.calls} />)
+        }
+        break
+      }
+      case 'permission':
+        // an allowed call already shows as its tool line; only a refusal needs its own line (and a worker's answer, asked here)
+        if (answered.get(e.reqId) === 'deny') out.push(<div key={k} className="res">  ⎿  <span className="er">{t('Denied')}</span> {e.role && <b>{e.role} · </b>}{e.tool}({e.summary})</div>)
+        else if (!answered.has(e.reqId))
+          out.push(<Permission key={k} reqId={e.reqId} tool={e.tool} summary={e.summary} role={e.role} />)
+        else if (e.role) out.push(<div key={k} className="res">  ⎿  {t('Allowed')} <b>{e.role}</b> · {e.tool}({e.summary})</div>)
+        break
+      case 'question': {
+        if (!replies.has(e.reqId)) { out.push(<Questions key={k} reqId={e.reqId} questions={e.questions} ship={e.ship} />); break }
+        const a = replies.get(e.reqId)
+        out.push(
+          <div key={k} style={at}>
+            {e.questions.map((q, j) => (
+              <Fragment key={j}>{j > 0 && '\n'}<span className="bl">●</span> {q.question}{'\n  '}<span className="res">⎿  {a ? <b>{a[q.question] || '—'}</b> : <span className="er">{t('Dismissed')}</span>}</span></Fragment>
+            ))}
+          </div>
+        )
+        break
+      }
+      case 'plan': {
+        const r = plans.get(e.reqId)
+        out.push(
+          <div key={k} className="plan">
+            <div className="pt">{t('◈ Plan')}</div>
+            <div className="pb">{md(e.plan)}</div>
+            {r ? <div className="res">⎿  {'feedback' in r ? <>{t('Kept planning')}{r.feedback && <>: <b>{r.feedback}</b></>}</> : <>{t('Approved')}{r.model && <> · {t('implemented by')} <b>{modelLabel(r.model)}</b> · {acctName(r.model.accountId)}</>}{r.team && <> · {t('orchestrated by a team')}</>}</>}</div>
+               : <PlanChoice reqId={e.reqId} chatId={chatId} pid={pid} plan={e.plan} />}
+            {r && 'implement' in r && r.team && <TeamCard pid={pid} from={chatId} />}
+          </div>
+        )
+        break
+      }
+      case 'notice':
+        out.push(
+          <div key={k} className="res">
+            {links(shown(e.text))}
+            {e.team && <> · <button className="tlink" onClick={(ev) => pastTeamMenu(pid, chatId, ev.currentTarget)}>{t('See the team')}</button></>}
+            {e.update && <div><button className="btn go fix" onClick={() => updateAgent(pid, e.update!, true)}>{t('Update now')}</button> <span className="res">{t('runs it in a shell pane')}</span></div>}
+          </div>
+        )
+        break
+      case 'error': {
+        // main appends "Update it with: <cmd>" when the CLI is too old; one click runs it in a shell pane
+        const fix = /Update it with: (.+)$/m.test(e.text)
+        out.push(
+          <div key={k} className="er">
+            ✗ {links(e.text)}
+            {fix && <div><button className="btn go fix" onClick={() => updateAgent(pid, acct(model.accountId)?.account.provider ?? 'codex', true)}>{t('Update now')}</button> <span className="res">{t('runs it in a shell pane, then send again')}</span></div>}
+          </div>
+        )
+        break
+      }
+      case 'turn_end':
+        out.push(<Fragment key={k} />)
+        break
+    }
+  })
+
+  return (
+    <div className="tui" data-pid={pid} data-root={cwd} ref={ref} onScroll={(ev) => { const t = ev.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40 }}>
+      {first < 0 && (
+        <div className="empty">
+          <span className="pet" style={{ color: `var(${acctColor(model.accountId)})` }}><AgentPet provider={acct(model.accountId)?.account.provider} /></span>
+          <b>{hello()}</b>
+          <span>{t('{model} is here and ready when you are.', { model: modelLabel(model) })}</span>
+          <span className="keys"><span><kbd>/</kbd> {t('commands')}</span><span><kbd>↑</kbd> {t('past prompts')}</span><span><kbd>⇧Tab</kbd> {t('plan')}</span></span>
+        </div>
+      )}
+      {out}
+      {busy && <div className="spin"><i>✻</i> {t('Working…')} <Elapsed since={entries.findLast((e) => e.t === 'turn_start')?.ts} /> {t('(enter to steer · tab to queue · esc to interrupt)')}</div>}
+    </div>
+  )
+})
+
+/**
+ * ⌘F: finds text in the transcript right after the bar, highlighting every match natively (CSS highlights, no DOM changes).
+ * ponytail: a match split across elements (bold, links) or inside a folded tool run isn't found; walk textContent offsets if that matters
+ */
+function FindBar({ entries, tick, onClose }: { entries: LogEntry[]; tick: number; onClose: () => void }) {
+  const bar = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const [q, setQ] = useState('')
+  const [i, setI] = useState(0)
+  const [ranges, setRanges] = useState<Range[]>([])
+  const jump = useRef(false) // scroll to the current match only when the user moves, not when the chat grows
+  useEffect(() => input.current?.select(), [tick])
+  useEffect(() => {
+    const lq = q.toLowerCase()
+    const tui = bar.current?.nextElementSibling
+    const found: Range[] = []
+    if (tui && lq) {
+      const w = document.createTreeWalker(tui, NodeFilter.SHOW_TEXT)
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        const s = n.textContent!.toLowerCase()
+        for (let at = s.indexOf(lq); at >= 0; at = s.indexOf(lq, at + lq.length)) {
+          const r = new Range()
+          r.setStart(n, at)
+          r.setEnd(n, at + lq.length)
+          found.push(r)
+        }
+      }
+    }
+    setRanges(found)
+  }, [q, entries])
+  const cur = ranges.length ? ((i % ranges.length) + ranges.length) % ranges.length : -1
+  useEffect(() => {
+    CSS.highlights.set('find', new Highlight(...ranges))
+    if (cur < 0) return void CSS.highlights.delete('find-cur')
+    CSS.highlights.set('find-cur', new Highlight(ranges[cur]))
+    if (jump.current) ranges[cur].startContainer.parentElement?.scrollIntoView({ block: 'center' })
+    jump.current = false
+  }, [ranges, cur])
+  useEffect(() => () => { CSS.highlights.delete('find'); CSS.highlights.delete('find-cur') }, [])
+  const step = (d: number) => { jump.current = true; setI(cur + d) }
+  return (
+    <div className="findbar" ref={bar}>
+      <input ref={input} autoFocus value={q} placeholder={t('Find in chat')} aria-label={t('Find in chat')}
+        onChange={(e) => { jump.current = true; setQ(e.target.value); setI(0) }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1) }
+          if (e.key === 'Escape') { e.preventDefault(); onClose() }
+        }} />
+      <small>{cur >= 0 ? `${cur + 1}/${ranges.length}` : q && t('No match')}</small>
+      <button title={t('Previous match (⇧↩)')} disabled={!ranges.length} onClick={() => step(-1)}><G><path d="M6 15l6-6 6 6" /></G></button>
+      <button title={t('Next match (↩)')} disabled={!ranges.length} onClick={() => step(1)}><G><path d="M6 9l6 6 6-6" /></G></button>
+      <button title={t('Close (esc)')} onClick={onClose}><G><path d="M6 6l12 12M18 6L6 18" /></G></button>
+    </div>
+  )
+}
+
+const terminalCmd = (accountId: string, text: string) => {
+  const dir = acct(accountId)?.account.configDir
+  return envCmd(dir ? { CLAUDE_CONFIG_DIR: dir } : {}, `claude ${shq(text.trim(), isWin)}`, isWin)
+}
+
+type ToolCall = { name: string; summary: string; r?: Extract<LogEntry, { t: 'tool_result' }> }
+
+function ToolLine({ name, summary, r }: ToolCall) {
+  return (
+    <>
+      <span className="bl">●</span> {name}({files(summary)})
+      {r && <>{'\n  '}<span className="res">⎿  <span className={r.ok ? '' : 'er'}>{r.summary || (r.ok ? t('done') : t('failed'))}</span></span></>}
+    </>
+  )
+}
+
+/** A run of lookups as one line, like the CLI; click for every call. The one still running shows under it. */
+function ToolRun({ calls, style }: { calls: ToolCall[]; style?: object }) {
+  const [open, setOpen] = useState(false)
+  const failed = calls.filter((c) => c.r && !c.r.ok).length
+  const live = calls.at(-1)!.r ? null : calls.at(-1)!
+  return (
+    <div style={style}>
+      <button className="run" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="bl">●</span> {toolDigest(calls.map((c) => c.name))}{failed > 0 && <span className="er"> · {t('{n} failed', { n: failed })}</span>} <svg className="chev" viewBox="0 0 24 24" aria-hidden><path d="M9 6l6 6-6 6" /></svg>
+      </button>
+      {open ? calls.map((c, i) => <div key={i} className="runi"><ToolLine {...c} /></div>)
+        : live && <div className="runi res">⎿  {live.name}({live.summary})</div>}
+    </div>
+  )
+}
+
+/** ↑/↓ walk the options; Enter/Space press the focused one (native button behavior). */
+function arrows(e: KeyboardEvent<HTMLElement>) {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+  e.preventDefault()
+  const opts = [...e.currentTarget.querySelectorAll<HTMLElement>('.opt')]
+  const i = opts.indexOf(document.activeElement as HTMLElement)
+  opts[(i + (e.key === 'ArrowDown' ? 1 : opts.length - 1)) % opts.length]?.focus()
+}
+
+/** Claude's AskUserQuestion, one question at a time; typing your own answer is always an option. */
+function Questions({ reqId, questions, ship }: { reqId: string; questions: Question[]; ship?: boolean }) {
+  const [step, setStep] = useState(0)
+  const [answers, setAnswers] = useState<Record<string, string>>({})
+  // Drafts are kept per question so hopping between steps doesn't wipe them.
+  const [picks, setPicks] = useState<Record<string, string[]>>({})
+  const [others, setOthers] = useState<Record<string, string>>({})
+  const box = useRef<HTMLDivElement>(null)
+  const q = questions[step]
+  const picked = picks[q.question] ?? []
+  const other = others[q.question] ?? ''
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>('.opt')?.focus()
+  }, [step])
+
+  const go = (i: number) => {
+    setStep((i + questions.length) % questions.length)
+  }
+  // Answering moves to the next open question; the last one answered sends them all.
+  const answer = (a: string) => {
+    if (!a.trim()) return
+    const next = { ...answers, [q.question]: a.trim() }
+    const todo = questions.findIndex((x, i) => i > step && !next[x.question])
+    const open = todo >= 0 ? todo : questions.findIndex((x) => !next[x.question])
+    setAnswers(next)
+    if (open < 0) call('chats:answer', reqId, next)
+    else go(open)
+  }
+  const toggle = (l: string) => setPicks((p) => ({ ...p, [q.question]: picked.includes(l) ? picked.filter((x) => x !== l) : [...picked, l] }))
+
+  return (
+    <div className={ship ? 'box ask ship' : 'box ask'} ref={box} onKeyDown={(e) => {
+      arrows(e)
+      if (e.key === 'Escape') call('chats:answer', reqId)
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && questions.length > 1 && (e.target as HTMLElement).tagName === 'BUTTON') go(step + (e.key === 'ArrowRight' ? 1 : -1))
+      const n = Number(e.key)
+      if (e.target === e.currentTarget || (e.target as HTMLElement).tagName === 'BUTTON') {
+        if (n >= 1 && n <= q.options.length) q.multiSelect ? toggle(q.options[n - 1].label) : answer(q.options[n - 1].label)
+      }
+    }}>
+      {questions.length > 1 && (
+        <div className="qtabs" role="tablist">
+          {questions.map((x, i) => (
+            <button key={x.question} role="tab" aria-selected={i === step} className={answers[x.question] ? 'ok' : ''} title={answers[x.question] ?? x.question} onClick={() => go(i)}>
+              {answers[x.question] ? '✓' : '○'} {x.header}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="q">{questions.length === 1 && <><span className="chip">{q.header}</span>{'\n'}</>}{q.question}</div>
+      {q.options.map((o, i) => (
+        <button key={o.label} className="opt" aria-pressed={q.multiSelect ? picked.includes(o.label) : answers[q.question] === o.label}
+          onClick={() => (q.multiSelect ? toggle(o.label) : answer(o.label))}>
+          {i + 1}. {q.multiSelect && (picked.includes(o.label) ? '[x] ' : '[ ] ')}{o.label}
+          {o.description && <small>{o.description}</small>}
+        </button>
+      ))}
+      <label className="orow">
+        <input className="opt other" placeholder={t('{n}. Something else…', { n: q.options.length + 1 })} value={other} aria-label={t('Your own answer')}
+          onChange={(e) => setOthers((o) => ({ ...o, [q.question]: e.target.value }))} onKeyDown={(e) => e.key === 'Enter' && answer(other)} />
+      </label>
+      {q.multiSelect && <button className="opt" onClick={() => answer(picked.join(', '))} disabled={!picked.length}>{t('Submit')}</button>}
+      <div className="hint">{[t('↑↓ to move'), questions.length > 1 && t('←→ questions'), q.multiSelect ? t('enter to toggle') : t('enter to choose'), t('esc to dismiss')].filter(Boolean).join(' · ')}</div>
+    </div>
+  )
+}
+
+/** Implement (in the chat's Build mode) or keep planning with feedback. */
+function PlanChoice({ reqId, chatId, pid, plan }: { reqId: string; chatId: string; pid: string; plan: string }) {
+  const [feedback, setFeedback] = useState('')
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>('.opt')?.focus()
+  }, [])
+  const reply = (r: PlanReply) => call('chats:plan', reqId, r)
+  const cur = useApp((s) => s.chats[chatId]?.meta.model)
+  const inProject = useApp((s) => !!s.ws[pid]) // a meeting chat or a global run has no panes to open a team in
+  // every model and effort but this chat's own, grouped by account; picking a model opens its efforts, the carried-over one marked
+  const handOff = (el: Element) => menuAt(el, get().accounts.flatMap(({ account: a, models }) => [
+    { heading: acctName(a.id) },
+    ...models.map((m) => {
+      const same = a.id === cur?.accountId && m.id === cur?.model
+      const efforts = same ? m.efforts.filter((e) => e !== cur.effort) : m.efforts
+      const def = cur && m.efforts.includes(cur.effort) ? cur.effort : m.efforts.includes('high') ? 'high' : m.efforts.at(-1) ?? 'medium'
+      const go = (effort: string) => reply({ implement: true, model: { accountId: a.id, model: m.id, effort } })
+      if (same && !efforts.length) return null
+      return {
+        icon: acctIcon(a.id),
+        label: m.label,
+        onClick: () => (efforts.length > 1 ? [{ heading: m.label }, ...efforts.map((e) => ({ label: e === def ? <b>{effortLabel(e)}</b> : effortLabel(e), onClick: () => go(e) }))] : go(efforts[0] ?? def)),
+      }
+    }).filter((x) => !!x),
+  ]))
+  // the planner stops; the team's orchestrator opens next to it with the plan
+  const toTeam = (el: Element) => menuAt(el, teamMenu(pid, {
+    onPick: (team) => {
+      reply({ implement: true, team })
+      const sid = Object.values(get().ws[pid]?.panes ?? {}).find((p) => p.chatId === chatId)?.sid
+      void orchestrate(pid, team, { brief: `Implement this approved plan with your team:\n\n${plan}`, from: chatId, nextTo: sid })
+    },
+  }))
+  return (
+    <div className="box ask" ref={box} onKeyDown={(e) => {
+      arrows(e)
+      if ((e.target as HTMLElement).tagName !== 'BUTTON') return
+      if (e.key === '1') reply({ implement: true })
+      if (e.key === '2') handOff(e.target as Element)
+      if (e.key === '3' && inProject) toTeam(e.target as Element)
+      if (e.key === '4') box.current?.querySelector<HTMLElement>('.other')?.focus()
+    }}>
+      <div className="q">{t('Ready to implement?')}</div>
+      <button className="opt" onClick={() => reply({ implement: true })}>{t('1. Yes, implement')}</button>
+      <button className="opt" onClick={(e) => handOff(e.currentTarget)}>{t('2. Yes, implement with…')} <span style={{ color: 'var(--faint)' }}>{t('(pick a model and effort on any account)')}</span></button>
+      <button className="opt" disabled={!inProject} onClick={(e) => toTeam(e.currentTarget)}>{t('3. Yes, orchestrate with…')} <span style={{ color: 'var(--faint)' }}>{inProject ? t('(pick a team)') : t('(from a chat in a project)')}</span></button>
+      <label className="orow">
+        <input className="opt other" placeholder={t('4. No, keep planning. Tell Claude what to change…')} value={feedback} aria-label={t('What to change in the plan')}
+          onChange={(e) => setFeedback(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && reply({ feedback: feedback.trim() })} />
+      </label>
+      <div className="hint">{t('↑↓ to move')} · {t('enter to choose')}</div>
+    </div>
+  )
+}
+
+function Permission({ reqId, tool, summary, role }: { reqId: string; tool: string; summary: string; role?: string }) {
+  const first = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    first.current?.focus()
+  }, [])
+  const answer = (d: 'allow' | 'always' | 'deny') => call('chats:permission', reqId, d)
+  return (
+    <div className="box" onKeyDown={(e) => { arrows(e); if (e.key === '1') answer('allow'); if (e.key === '2') answer('always'); if (e.key === '3' || e.key === 'Escape') answer('deny') }}>
+      <div className="q">{role && <><b>{t('The {role} wants to run', { role })}</b>{'\n'}</>}{tool}  <code>{summary}</code>{'\n'}{role ? t("Your team's permission mode doesn't cover it. Allow it?") : t('Do you want to proceed?')}</div>
+      <button className="opt" ref={first} onClick={() => answer('allow')}>{role ? t('1. Yes, once') : t('1. Yes')}</button>
+      <button className="opt" onClick={() => answer('always')}>{role ? t('2. Yes, and don’t ask again for {tool} from the {role}', { tool, role }) : t('2. Yes, and don’t ask again for {tool} in this chat', { tool })}</button>
+      <button className="opt" onClick={() => answer('deny')}>{t('3. No, tell it what to do instead  (esc)')}</button>
+    </div>
+  )
+}
+
+/** Pasted images; clicking one opens it in Preview. */
+export function Thumbs({ names, onRemove }: { names: string[]; onRemove?: (name: string) => void }) {
+  return (
+    <div className="thumbs">
+      {names.map((n) => (
+        <span key={n}>
+          <img src={`tg-asset://img/${n}`} alt={t('Pasted image')} title={t('Open in {app}', { app: OS.viewer })} onClick={() => call('chats:openImage', n)} />
+          {onRemove && <button onClick={() => onRemove(n)} aria-label={t('Remove image')}>×</button>}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+/* ---------- teams: an orchestrator chat shows its workers beside it; a worker's chat is read only ---------- */
+
+const G = ({ children }: { children: ReactNode }) => <svg className="g" viewBox="0 0 24 24" aria-hidden>{children}</svg>
+export const CHAT_ICON = <G><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /></G>
+export const SHELL_ICON = <G><path d="M5 7l5 5-5 5M12 17h7" /></G>
+export const TEAM_ICON = <G><rect x="9" y="3" width="6" height="5" rx="1.2" /><rect x="3" y="16" width="6" height="5" rx="1.2" /><rect x="15" y="16" width="6" height="5" rx="1.2" /><path d="M12 8v4M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2" /></G>
+const PLUS_ICON = <G><path d="M12 5v14M5 12h14" /></G>
+const EDIT_ICON = <G><path d="M4 20h4L19 9l-4-4L4 16z" /></G>
+
+export const teamLine = (x: Team) => [t('{model} leads', { model: modelLabel(x.model) }), ...x.workers.map((w) => modelLabel(w.model))].join(' · ')
+
+/** The teams to pick from (Orchestrate…, or a plan's "orchestrate with…"); none yet: make one in Workflows → Teams. */
+export function teamMenu(pid: string, o: { nextTo?: number; onPick?: (teamId: string) => void } = {}): MenuItem[] {
+  const teams = get().teams.filter((x) => !x.error)
+  return [
+    { heading: t('Teams') },
+    ...teams.map((x) => ({
+      icon: TEAM_ICON,
+      label: <span className="tm">{x.name}<em>{teamLine(x)}</em></span>,
+      onClick: () => (o.onPick ? o.onPick(x.id) : void orchestrate(pid, x.id, { nextTo: o.nextTo })),
+    })),
+    ...(teams.length ? [{ sep: true }] : []),
+    { icon: PLUS_ICON, label: t('New team…'), onClick: () => openTeam('new') },
+    ...(teams.length ? [{ icon: EDIT_ICON, label: t('Edit teams'), onClick: () => openTeam(null) }] : []),
+  ]
+}
+
+type WStatus = 'idle' | 'working' | 'needs' | 'done' | 'failed' | 'stopped'
+const W_LABEL: Record<WStatus, string> = { idle: t('idle'), working: t('working'), needs: t('needs your OK'), done: t('done'), failed: t('failed'), stopped: t('stopped') }
+
+/** A worker's status, as crew.ts tells its orchestrator: a prompt of its waiting here in the orchestrator's chat is "needs". */
+function workerStatus(lead: ChatState, role: string, w?: ChatState): WStatus {
+  if (!w) return 'idle'
+  if (w.busy) {
+    const done = new Set(lead.entries.flatMap((e) => (e.t === 'permission_done' ? [e.reqId] : [])))
+    return lead.entries.some((e) => e.t === 'permission' && e.role === role && !done.has(e.reqId)) ? 'needs' : 'working'
+  }
+  const end = w.entries.findLast((e) => e.t === 'turn_end' || e.t === 'error' || (e.t === 'notice' && e.text === 'Interrupted.'))
+  return !end ? 'idle' : end.t === 'turn_end' ? 'done' : end.t === 'error' ? 'failed' : 'stopped'
+}
+/** A worker's chats in its team: the role itself, then the copies started so far ("implementer 2"…), in order. */
+function keysOf(team: NonNullable<ChatState['meta']['team']>, w: Team['workers'][number]) {
+  const n = (k: string) => Number(k.slice(w.role.length + 1))
+  const copies = w.many ? Object.keys(team.chats).filter((k) => k.startsWith(`${w.role} `) && Number.isInteger(n(k)) && n(k) > 1) : []
+  return [w.role, ...copies.sort((a, b) => n(a) - n(b))]
+}
+
+/** What a chat said or did last, one line. */
+const lastLine = (c?: ChatState) => {
+  const e = c?.entries.findLast((x) => x.t === 'text' || x.t === 'tool_start')
+  return !e ? '' : e.t === 'text' ? e.text.trim().split('\n')[0] : e.t === 'tool_start' ? `${e.name} ${e.summary}`.trim() : ''
+}
+function Led({ st, accountId }: { st: WStatus; accountId: string }) {
+  if (st === 'idle' || st === 'stopped') return <span className="led off" />
+  const c = st === 'needs' ? '--warn' : st === 'working' ? acctColor(accountId) : st === 'failed' ? '--err' : '--ok'
+  return <span className={`led on${st === 'working' ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${c})` }} />
+}
+
+/** After Continue alone: each worker's chat, read only. */
+function pastTeamMenu(pid: string, chatId: string, el: HTMLElement) {
+  const past = get().chats[chatId]?.meta.pastTeam
+  if (!past) return
+  const r = el.getBoundingClientRect()
+  openMenu(r.left, r.bottom + 4, Object.entries(past.chats).map(([role, id]) => ({ label: role, onClick: () => void showWorker(pid, id) })))
+}
+
+/** What the orchestrator is up to, in words, with the tool's own line (the command, the file) under it. */
+const DOING: [RegExp, string][] = [
+  [/worker_send/, t('Handing out work')], [/worker_wait/, t('Waiting for workers')], [/worker_read|worker_stop|team$/, t('Checking on the team')],
+  [/^Bash$/, t('Running a command')], [/^(Read|NotebookRead)$/, t('Reading')], [/^(Grep|Glob|WebSearch|ToolSearch)$/, t('Searching')],
+  [/^WebFetch$/, t('Reading the web')], [/^TodoWrite$/, t('Updating the plan')],
+]
+const doing = (c: ChatState) => {
+  const e = c.entries.findLast((x) => x.t === 'text' || x.t === 'tool_start')
+  if (!e) return null
+  if (e.t === 'text') return { label: e.text.trim().split('\n')[0], detail: '' }
+  return e.t === 'tool_start' ? { label: DOING.find(([r]) => r.test(e.name))?.[1] ?? e.name, detail: e.summary } : null
+}
+
+/**
+ * The team beside the orchestrator's chat (or a row of dots on a narrow pane): click a worker to read its chat. Workers
+ * never given work fold into one group. Once the work is done, Continue alone turns the chat back into a plain one.
+ */
+function TeamColumn({ pid, chatId, dots }: { pid: string; chatId: string; dots?: boolean }) {
+  const chats = useApp((s) => s.chats)
+  const lead = chats[chatId]
+  const team = lead?.meta.team
+  const ids = Object.values(team?.chats ?? {}).join(' ')
+  useEffect(() => {
+    for (const id of ids.split(' ').filter(Boolean)) void loadChat(id)
+  }, [ids])
+  const [kept, setKept] = useState(false) // "Keep the team": the finished card stays away until the next task
+  useEffect(() => { if (lead?.busy) setKept(false) }, [lead?.busy])
+  if (!lead || !team) return null
+  const sid = Object.values(get().ws[pid]?.panes ?? {}).find((p) => p.chatId === chatId)?.sid
+  const rows = team.workers.flatMap((w) => keysOf(team, w).map((key) => {
+    const wc = chats[team.chats[key] ?? '']
+    return { w, key, wc, st: workerStatus(lead, key, wc) }
+  }))
+  const open = (wc?: ChatState) => wc && void showWorker(pid, wc.meta.id, sid)
+  const finished = !team.paused && !lead.busy && rows.some((r) => r.st === 'done') && !rows.some((r) => r.st === 'working' || r.st === 'needs')
+  const leave = () => call('chats:leaveTeam', chatId)
+  const pickAndLeave = (el: HTMLElement) => popAt(el, <ModelPicker value={lead.meta.model} onPick={(m) => { closePop(); setChatModel(pid, chatId, m); void leave() }} />)
+  if (dots)
+    return (
+      <div className="tdots">
+        {rows.map(({ w, key, wc, st }) => (
+          <button key={key} disabled={!wc} onClick={() => open(wc)} title={`${key} · ${W_LABEL[st]}`}><Led st={st} accountId={w.model.accountId} />{key}</button>
+        ))}
+        {finished && <button className="go" onClick={leave}>{t('Continue alone')}</button>}
+      </div>
+    )
+  const leadSt: WStatus = team.paused ? 'stopped' : lead.busy ? 'working' : 'done'
+  const now = lead.busy ? doing(lead) : null
+  const used = rows.filter((r) => r.st !== 'idle')
+  const idle = rows.filter((r) => r.st === 'idle')
+  const row = ({ w, key, wc, st }: (typeof rows)[number]) => (
+    <button key={key} className={`twr ${st}`} disabled={!wc} onClick={() => open(wc)} title={wc ? t('Read its chat') : t('Not given work yet')}>
+      <Led st={st} accountId={w.model.accountId} />
+      <span className="twc">
+        <span><b>{key}</b> <small>{modelLabel(w.model)}{w.mode === 'review' ? ` · ${t('read only')}` : ''}</small></span>
+        {st !== 'idle' && !finished && <span className="sub">{st === 'needs' ? t('Waiting for your OK in this chat') : lastLine(wc)}</span>}
+      </span>
+      <small className="st">{finished && st === 'idle' ? t('not used') : W_LABEL[st]}</small>
+    </button>
+  )
+  return (
+    <aside className="tcol" aria-label={t('Team')}>
+      {finished && !kept ? (
+        <div className="tfin">
+          <div className="thd"><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M5 12l5 5L20 7" /></svg><b>{t('Team finished')}</b></div>
+          <small>{t('{n} of {total} workers', { n: used.length, total: rows.length })}</small>
+          <div className="tsplitb">
+            <button className="btn pri" onClick={leave}>{t('Continue alone with {model}', { model: modelLabel(lead.meta.model) })}</button>
+            <button className="btn pri" aria-label={t('Continue alone with another model')} title={t('Continue alone with another model')} onClick={(e) => pickAndLeave(e.currentTarget)}>⌄</button>
+          </div>
+          <button className="tlink" onClick={() => setKept(true)}>{t('Keep the team for another task')}</button>
+        </div>
+      ) : (
+        <div className="tlead">
+          <div className="thd"><span className="ag">{acctIcon(lead.meta.model.accountId)}</span><b>{modelLabel(lead.meta.model)}</b><small>{t('orchestrator')}</small><span className="grow" /><Led st={leadSt} accountId={lead.meta.model.accountId} /></div>
+          <div className="say">{team.paused ? t('Paused. Resume picks it up.') : now?.label || lastLine(lead) || t('Waiting for a task.')}</div>
+          {now?.detail && <div className="cmd">{now.detail}</div>}
+        </div>
+      )}
+      <div className="tws">
+        {(finished ? rows : used).map(row)}
+        {!finished && idle.length > 0 && <div className="tsep">{t('Not given work yet · {n}', { n: idle.length })}</div>}
+        {!finished && idle.map(row)}
+      </div>
+    </aside>
+  )
+}
+
+/** Under the approved plan: how the team it went to is doing, without leaving this chat. */
+function TeamCard({ pid, from }: { pid: string; from: string }) {
+  const chats = useApp((s) => s.chats)
+  const lead = Object.values(chats).find((c) => c.meta.team?.from === from)
+  const team = lead?.meta.team
+  if (!lead || !team) return null
+  return (
+    <div className="tcard">
+      <div className="th">{TEAM_ICON}<b>{team.name}</b><small>{team.paused ? t('paused') : lead.busy ? t('working') : t('waiting')}</small>
+        <button onClick={() => revealChat(pid, lead.meta.id)}>{t('Open orchestrator')}</button></div>
+      <div className="tr"><Led st={team.paused ? 'stopped' : lead.busy ? 'working' : 'done'} accountId={lead.meta.model.accountId} /><b>{modelLabel(lead.meta.model)}</b><span>{lastLine(lead)}</span></div>
+      {team.workers.flatMap((w) => keysOf(team, w).map((key) => {
+        const wc = chats[team.chats[key] ?? '']
+        const st = workerStatus(lead, key, wc)
+        return <div key={key} className={`tr ${st}`}><Led st={st} accountId={w.model.accountId} /><b>{key}</b><span>{st === 'needs' ? t('needs your OK in the orchestrator’s chat') : lastLine(wc) || t('not started')}</span><small>{W_LABEL[st]}</small></div>
+      }))}
+    </div>
+  )
+}
+
+// Unsent drafts outlive the pane, so hopping to Code (which unmounts sessions) and back keeps them.
+
+export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string; focused: boolean }) {
+  const chat = useApp((s) => s.chats[chatId])
+  const [text, setText] = useState(() => drafts.get(chatId)?.text ?? '')
+  const [imgs, setImgs] = useState<string[]>(() => drafts.get(chatId)?.imgs ?? [])
+  const draft = useRef({ text, imgs })
+  draft.current = { text, imgs }
+  useEffect(() => {
+    const d = drafts.get(chatId)
+    setText(d?.text ?? '')
+    setImgs(d?.imgs ?? [])
+    return () => { drafts.set(chatId, draft.current) }
+  }, [chatId])
+  const ta = useRef<HTMLTextAreaElement>(null)
+  const ro = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (focused) ta.current?.focus()
+  }, [focused])
+  // ⌘F opens the find bar, or reselects its text when open; 0 = closed. Only the focused chat on screen takes it.
+  const [find, setFind] = useState(0)
+  useEffect(() => {
+    if (!focused) return
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (!mod(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f' || !(ta.current ?? ro.current)?.offsetParent) return
+      e.preventDefault()
+      setFind((n) => n + 1)
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [focused])
+  // Both ⌘ keys (main/snap.ts): the shot lands in the focused chat of the project on screen.
+  const onScreen = useApp((s) => s.active === pid)
+  useEffect(() => {
+    if (!focused || !onScreen) return
+    return window.tg.on((ch, p) => {
+      if (ch !== 'snap') return
+      if (p.hint) toast(p.hint)
+      const projectId = get().chats[chatId]?.meta.projectId
+      void stitch(p.tiles, p.vh).then((parts) => Promise.all(parts.map(async (b) => call('chats:image', projectId, new Uint8Array(await b.arrayBuffer()), 'png'))))
+        .then((names) => { setImgs((x) => [...x, ...names]); ta.current?.focus() })
+    })
+  }, [focused, onScreen, chatId])
+  const endFind = () => { setFind(0); ta.current?.focus() }
+  /**
+   * Images become attachments; any other file goes into the draft as its path from the project root, for the agent to read.
+   * A file from outside the project (Downloads…) is copied in first, so the agent never reads outside the project.
+   */
+  const addFiles = async (files: File[]) => {
+    const projectId = get().chats[chatId]?.meta.projectId
+    const root = useApp.getState().projects.find((p) => p.id === projectId)?.path
+    const paths: string[] = []
+    for (const f of files) {
+      if (/^image\/(png|jpeg|gif|webp)$/.test(f.type)) {
+        const n = await call('chats:image', projectId, new Uint8Array(await f.arrayBuffer()), f.type.slice(6))
+        setImgs((x) => [...x, n])
+        continue
+      }
+      const p = slash(window.tg.pathOf(f))
+      if (!p) continue // not a file on disk
+      if (root && p.startsWith(slash(root) + '/')) paths.push(p.slice(slash(root).length + 1))
+      else if (f.size > MAX_DROP) toast(t('{name} is over 50 MB; copy it into the project instead.', { name: f.name }))
+      else paths.push(await call('chats:file', projectId, f.name, new Uint8Array(await f.arrayBuffer())))
+    }
+    const quoted = paths.map((p) => (/\s/.test(p) ? `"${p}"` : p))
+    if (quoted.length) setText((x) => `${x}${x && !/\s$/.test(x) ? ' ' : ''}${quoted.join(' ')} `)
+    ta.current?.focus()
+  }
+  const addRef = useRef(addFiles)
+  addRef.current = addFiles
+  // Files dropped anywhere on this chat's pane
+  useEffect(() => {
+    const pane = ta.current?.closest('.pane')
+    if (!pane) return
+    const has = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
+    const over = (e: Event) => { if (has(e as DragEvent)) e.preventDefault() }
+    const drop = (e: Event) => {
+      if (!has(e as DragEvent)) return
+      e.preventDefault()
+      void addRef.current([...(e as DragEvent).dataTransfer!.files])
+    }
+    pane.addEventListener('dragover', over)
+    pane.addEventListener('drop', drop)
+    return () => { pane.removeEventListener('dragover', over); pane.removeEventListener('drop', drop) }
+  }, [chatId])
+  const path = useApp((s) => s.projects.find((p) => p.id === s.chats[chatId]?.meta.projectId)?.path)
+  // ↑/↓ walk this folder's past prompts; typing ends the walk. ctrl+r searches every prompt.
+  const walk = useRef<Promise<{ list: string[]; i: number; draft: string }> | null>(null)
+  // The draft as it was before the latest run of deletes; once it's erased it becomes ↑'s first stop.
+  const peak = useRef('')
+  const lost = useRef('')
+  const [search, setSearch] = useState<{ q: string; i: number; list: string[] } | null>(null)
+  // Each agent has its own commands; refetch when the chat moves to another account.
+  const [cmds, setCmds] = useState<SlashCommand[]>([])
+  const [pick, setPick] = useState(0)
+  // Stop takes a moment to land; the button says so until the chat goes idle.
+  const [stopping, setStopping] = useState(false)
+  const busyNow = !!useApp((s) => s.chats[chatId]?.busy)
+  // the team chips only make sense while a worker is on it (busy covers waiting on your OK too)
+  const workerBusy = useApp((s) => Object.values(s.chats[chatId]?.meta.team?.chats ?? {}).some((id) => s.chats[id]?.busy))
+  useEffect(() => {
+    if (!busyNow) setStopping(false)
+  }, [busyNow])
+  // Like Claude Code: cancelling hands the prompt back so it can be fixed and resent (unless you've started typing).
+  const stop = () => {
+    setStopping(true)
+    call('chats:interrupt', chatId)
+    const last = useApp.getState().chats[chatId]?.entries.findLast((e) => e.t === 'user')
+    if (last?.t === 'user' && !draft.current.text.trim()) {
+      setText(last.text)
+      setImgs(last.images ?? [])
+    }
+  }
+  const accountId = chat?.meta.model.accountId
+  useEffect(() => {
+    setCmds([])
+    if (accountId) call('chats:commands', chatId).then(setCmds)
+  }, [chatId, accountId])
+
+  if (!chat) return <div className="tui"><span className="res">{t('Loading…')}</span></div>
+  const { meta, entries, busy } = chat
+  const color = acctColor(meta.model.accountId)
+  const submit = (t = text) => {
+    if (!t.trim() && !imgs.length) return // an image alone is a message too
+    remember(t, path)
+    walk.current = null
+    peak.current = lost.current = ''
+    if (busy && !/^\/new\s*$/.test(t.trim())) steer(chatId, t, imgs)
+    else send(chatId, t, imgs)
+    setText('')
+    setImgs([])
+  }
+  const queue = () => {
+    remember(text, path)
+    walk.current = null
+    peak.current = lost.current = ''
+    enqueue(chatId, text, imgs)
+    setText('')
+    setImgs([])
+  }
+  // The menu is open while the first word is still being typed after a `/`.
+  const q = /^\/(\S*)$/.exec(text)?.[1]
+  const lq = q?.toLowerCase() ?? ''
+  const menu = q == null ? [] : cmds.filter((c) => c.name.toLowerCase().includes(lq)).sort((x, y) => Number(y.name.toLowerCase().startsWith(lq)) - Number(x.name.toLowerCase().startsWith(lq)))
+  const stage: Stage = meta.mode === 'plan' ? 'plan' : 'build'
+  const readOnly = meta.mode === 'review' // a PR's Ask chat: Build or Plan takes it on from there
+  const setStage = (s: Stage) => (s !== stage || readOnly) && call('chats:mode', chatId, s === 'build' ? meta.work ?? 'auto' : s)
+  const sel = Math.min(pick, menu.length - 1)
+  const choose = (c: SlashCommand, run: boolean) => {
+    if (run && !c.argumentHint) submit(`/${c.name}`)
+    else setText(`/${c.name} `)
+    ta.current?.focus()
+  }
+  const recall = async (dir: 1 | -1) => {
+    const draft = text
+    const h = await (walk.current ??= pastPrompts(path).then((list) => ({ list: [...new Set([lost.current, ...list].filter(Boolean))], i: -1, draft })))
+    const i = h.i + dir
+    if (i < -1 || i >= h.list.length) return
+    h.i = i
+    const t = i === -1 ? h.draft : h.list[i]
+    setText(t)
+    const at = dir > 0 ? 0 : t.length
+    requestAnimationFrame(() => ta.current?.setSelectionRange(at, at))
+  }
+  const hits = search ? search.list.filter((t) => t.toLowerCase().includes(search.q.toLowerCase())).slice(0, 50) : []
+  const hit = Math.max(0, Math.min(search?.i ?? 0, hits.length - 1))
+  const endSearch = (t?: string) => {
+    if (t != null) setText(t)
+    setSearch(null)
+    walk.current = null
+    ta.current?.focus()
+  }
+
+  if (meta.lead)
+    return (
+      <>
+        {find > 0 && <FindBar entries={entries} tick={find} onClose={endFind} />}
+        <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} />
+        <div className="ro" ref={ro}>
+          <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
+          <span>{t('Read only: the {role} takes work from its orchestrator. Talk to the orchestrator.', { role: meta.lead.role })}</span>
+          <button className="btn ghost" onClick={() => revealChat(pid, meta.lead!.chatId)}>{t('Go to orchestrator')}</button>
+        </div>
+      </>
+    )
+  const team = meta.team
+  const body = (
+    <>
+      {find > 0 && <FindBar entries={entries} tick={find} onClose={endFind} />}
+      <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} />
+      <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})` }}>
+        {search && (
+          <div className="slash hist" role="listbox" aria-label={t('Past prompts')}>
+            <input autoFocus value={search.q} placeholder={t('Search past prompts…')} aria-label={t('Search past prompts')}
+              onChange={(e) => setSearch({ ...search, q: e.target.value, i: 0 })}
+              onBlur={() => setSearch(null)}
+              onKeyDown={(e) => {
+                const older = e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'r')
+                if (older || e.key === 'ArrowDown') { e.preventDefault(); setSearch({ ...search, i: Math.max(0, Math.min(hits.length - 1, hit + (older ? 1 : -1))) }) }
+                if (e.key === 'Enter') { e.preventDefault(); endSearch(hits[hit]) }
+                if (e.key === 'Escape' || (e.ctrlKey && (e.key === 'c' || e.key === 'g'))) { e.preventDefault(); endSearch() }
+              }} />
+            {hits.map((t, i) => (
+              <button key={t} ref={i === hit ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined} role="option" aria-selected={i === hit} className={i === hit ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); endSearch(t) }}>
+                <span>{t}</span>
+              </button>
+            ))}
+            {!hits.length && <small>{search.list.length ? t('No match') : t('Loading…')}</small>}
+          </div>
+        )}
+        {!search && menu.length > 0 && (
+          <div className="slash" role="listbox">
+            {menu.map((c, i) => (
+              <button key={c.name} ref={i === sel ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined} role="option" aria-selected={i === sel} className={i === sel ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); choose(c, true) }}>
+                <b>/{c.name}</b>{c.argumentHint && <i> {c.argumentHint}</i>}<span>{c.description}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {chat.queue?.length ? (
+          <ol className="queue" aria-label={t('Queued messages')}>
+            {chat.queue.map((m, i) => <li key={i}><span>{m.text}</span>{m.imgs.length > 0 && <small>+{m.imgs.length} img</small>}<button title={t('Remove from queue')} onClick={() => unqueue(chatId, i)}>×</button></li>)}
+          </ol>
+        ) : null}
+        {team && (team.paused || workerBusy) && (
+          <div className="chips">
+            <button className="chip" onClick={() => submit('Status? Where does each worker stand, and what are you doing now?')}><G><path d="M3 12h4l2-6 4 12 2-6h6" /></G>{t('Status?')}</button>
+            <button className="chip" onClick={() => submit('How is it going? Anything in the plan or the approach you would change?')}><G><path d="M4 5h16v11H9l-5 4z" /></G>{t('Ask for feedback')}</button>
+            {team.paused
+              ? <button className="chip go" onClick={() => call('chats:pause', chatId, false)}><G><path d="M7 5l12 7-12 7z" /></G>{t('Resume')}</button>
+              : <button className="chip stop" onClick={() => call('chats:pause', chatId, true)}><G><path d="M9 5v14M15 5v14" /></G>{t('Stop now, pick this up later')}</button>}
+          </div>
+        )}
+        {imgs.length > 0 && <Thumbs names={imgs} onRemove={(n) => setImgs((x) => x.filter((y) => y !== n))} />}
+        {stage === 'plan' && <div className="stars" aria-hidden />}
+        {!text && (
+          // a placeholder can't carry a gradient, so an overlay stands in for it
+          <div className="cph" aria-hidden>{team ? t('Give the team a task, or ask how it’s going') : readOnly ? t('Read only: it answers and changes nothing. Pick Build to go on.') : PROMPT[stage]}</div>
+        )}
+        <textarea ref={ta} rows={1} value={text} aria-label={team ? t('Give the team a task, or ask how it’s going') : PROMPT[stage]}
+          onChange={(e) => {
+            const v = e.target.value
+            if (v.length >= text.length) peak.current = v
+            if (!v.trim() && peak.current.trim()) { lost.current = peak.current; peak.current = ''; walk.current = null }
+            setText(v)
+            setPick(0)
+          }}
+          onPaste={(e) => {
+            if (!e.clipboardData.files.length) return
+            e.preventDefault()
+            void addFiles([...e.clipboardData.files])
+          }}
+          onKeyDown={(e) => {
+            if (e.ctrlKey && e.key === 'c' && busy) { e.preventDefault(); stop(); return }
+            if (e.ctrlKey && e.key === 'r') { e.preventDefault(); setSearch({ q: '', i: 0, list: [] }); pastPrompts().then((list) => setSearch((s) => s && { ...s, list })); return }
+            if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); setStage(STAGES[(STAGES.findIndex(([s]) => s === stage) + 1) % STAGES.length][0]); return }
+            if (menu.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setPick((sel + (e.key === 'ArrowDown' ? 1 : menu.length - 1)) % menu.length); return }
+            if (menu.length && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey))) { e.preventDefault(); choose(menu[sel], e.key === 'Enter'); return }
+            if (e.key === 'Escape' && menu.length) { setText(''); return }
+            if (e.key === 'Tab' && text.trim()) { e.preventDefault(); queue(); return }
+            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() }
+            if (e.key === 'Escape' && busy) stop()
+            const caret = e.currentTarget.selectionStart
+            if (!menu.length && !e.shiftKey && !e.altKey && !e.metaKey && e.currentTarget.selectionEnd === caret) {
+              // only from the first / last line, so arrows still move through a multi-line draft
+              if (e.key === 'ArrowUp' && !text.slice(0, caret).includes('\n')) { e.preventDefault(); recall(1) }
+              if (e.key === 'ArrowDown' && walk.current && !text.slice(caret).includes('\n')) { e.preventDefault(); recall(-1) }
+            }
+          }} />
+        <div className="crow">
+          <button className="agent" onClick={(e) => popAt(e.currentTarget, <ModelPicker value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'auto')} onWork={(m) => call('chats:work', chatId, m)} />)}>
+            <span className="ag">{acctLogo(meta.model.accountId)}</span>
+            <span className="agt"><b>{acctName(meta.model.accountId)}</b><small>{modelLabel(meta.model)} · {effortLabel(meta.model.effort).toLowerCase()}</small></span>
+            <span style={{ color: 'var(--faint)' }}>⌄</span>
+          </button>
+          <span className="vr" />
+          <ModeSwitch stage={readOnly ? undefined : stage} onPick={setStage} />
+          <span className="grow" />
+          {busy
+            ? <button className={`interrupt${stopping ? ' stopping' : ''}`} onClick={stop} disabled={stopping} title={t('Stop (esc or ⌃C)')}>
+                <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" /></svg>
+                {stopping ? t('interrupting…') : <span><b>esc</b> {t('to interrupt')}</span>}
+              </button>
+            : <button className="sendb" onClick={() => submit()} aria-label={t('Send')}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>}
+        </div>
+      </div>
+    </>
+  )
+  if (!team) return body
+  return (
+    <div className="tsplit">
+      <div className="tmain"><TeamColumn pid={pid} chatId={chatId} dots />{body}</div>
+      <TeamColumn pid={pid} chatId={chatId} />
+    </div>
+  )
+}

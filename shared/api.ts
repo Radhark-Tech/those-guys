@@ -1,0 +1,666 @@
+// The one contract between renderer and backend: every `tg:` call, its arguments and its result.
+import { z } from 'zod'
+import type { Account, CalEvent, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
+import { t } from './i18n'
+import type { Detected, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release } from './contracts'
+
+/** The editor's file provider gets errors as values, so VS Code can map them to its own codes. */
+export type Provided<T> = { ok: true; value: T } | { ok: false; code: string; message: string }
+
+export interface Calls {
+  'projects:list': () => Project[]
+  'projects:open': (message?: string) => Project | null
+  /** Where a new project's folder goes unless picked: the folder pickers' start. */
+  'projects:startDir': () => string
+  /** Pick a folder to put a new project in, starting at `from`. */
+  'projects:pickDir': (from: string, message?: string) => string | null
+  /** Make the folder `name` inside `parent` and open it; throws when it exists. */
+  'projects:create': (parent: string, name: string, errorMessage?: string) => Project
+  'projects:close': (id: string) => void
+  /** Display name only; the folder is untouched. Empty resets to the folder name. */
+  'projects:rename': (id: string, name: string) => Project[]
+  /** Save the tab order; ids are the open projects left to right. */
+  'projects:order': (ids: string[]) => void
+  'log:renderer': (level: string, message: string) => void
+  'ws:get': (projectId: string) => unknown
+  'ws:set': (projectId: string, data: object) => void
+  /** Stop everything a finished session owned: kill its shells, stop and close its chats. */
+  'session:end': (ptyIds: string[], chatIds: string[]) => void
+
+  'pty:create': (projectId: string, cmd?: string) => string
+  'pty:write': (id: string, data: string) => void
+  'pty:resize': (id: string, cols: number, rows: number) => void
+  'pty:kill': (id: string) => void
+  'pty:buffer': (id: string) => string
+  'pty:alive': (id: string) => boolean
+  'pty:tail': (id: string, lines?: number) => string
+
+  'git:status': (projectId: string) => GitStatus | null
+  'git:head': (projectId: string, path: string) => string
+  'git:branches': (projectId: string) => string[]
+  'git:fetch': (projectId: string) => string | null
+  /** null when it worked, else git's message */
+  'git:switch': (projectId: string, name: string, create: boolean) => string | null
+  'git:push': (projectId: string) => string | null
+  'git:pull': (projectId: string) => string | null
+  /** origin's (else the first remote's) web page, undefined when there's none */
+  'git:remote': (projectId: string) => string | undefined
+  'git:changes': (projectId: string) => Changes | null
+  'git:init': (projectId: string) => string | null
+  'git:stage': (projectId: string, paths: string[]) => string | null
+  'git:unstage': (projectId: string, paths: string[]) => string | null
+  /** Tracked files go back to their staged version; untracked ones go to the Trash. */
+  'git:discard': (projectId: string, tracked: string[], untracked: string[]) => string | null
+  /** `all` stages everything first (nothing was staged). */
+  'git:commit': (projectId: string, message: string, all: boolean) => string | null
+  'git:log': (projectId: string, skip: number) => Commit[]
+  'git:commitFiles': (projectId: string, sha: string) => Change[]
+  /** A file at a commit; `<sha>^` for the commit's parent. */
+  'git:show': (projectId: string, path: string, ref: string) => string
+  'fs:list': (projectId: string, dir?: string) => DirEntry[]
+  'fs:create': (projectId: string, path: string, dir: boolean) => void
+  'fs:rename': (projectId: string, from: string, to: string) => void
+  'fs:trash': (projectId: string, path: string) => void
+  'fs:all': (projectId: string) => string[]
+  'fs:search': (projectId: string, q: string, o?: SearchOpts) => SearchHit[]
+  /** Replace every match in these files; returns how many. */
+  'fs:replace': (projectId: string, files: string[], q: string, replacement: string, o: SearchOpts) => number
+  'fs:reveal': (projectId: string, path: string) => void
+  /** An HTML file in the project, in the default browser. */
+  'fs:browse': (projectId: string, path: string, errorMessage?: string) => void
+  'fs:watch': (projectId: string) => void
+
+  'fsp:stat': (p: string) => Provided<ProviderStat>
+  'fsp:readdir': (p: string) => Provided<[string, number][]>
+  'fsp:read': (p: string) => Provided<Uint8Array>
+  'fsp:write': (p: string, data: Uint8Array) => Provided<void>
+  'fsp:mkdir': (p: string) => Provided<void>
+  'fsp:delete': (p: string) => Provided<void>
+  'fsp:rename': (from: string, to: string) => Provided<void>
+
+  'lsp:server': (language: string) => string | null
+  'lsp:start': (projectId: string, serverId: string) => boolean
+  'lsp:send': (key: string, msg: object) => void
+  'lsp:stop': (key: string) => void
+
+  /** `default` is the model the agent itself picks when none is named (what a workflow on "Default" runs). */
+  'accounts:list': () => { account: Account; models: ModelInfo[]; default: string }[]
+  'accounts:add': (provider: Provider, label: string, projectId?: string) => { account: Account; loginCmd: string }
+  'accounts:rename': (id: string, label: string) => void
+  'accounts:remove': (id: string) => void
+  /** Ask the CLIs for their models again unless that was moments ago; `accounts:changed` follows once they answer. */
+  'accounts:refresh': () => void
+  /** The agent CLIs behind what's out, where the user's agents run. `agents:outdated` brings changes. */
+  'agents:outdated': () => Outdated[]
+  /** The command that updates an agent's CLI, for a shell pane in the project; its models are asked again after. `here`: the CLI this project's chats run. */
+  'agents:update': (provider: Provider, projectId: string, here?: boolean) => string
+  'skills:list': (accountId: string) => Skill[]
+  'skills:read': (accountId: string, name: string) => string
+  'skills:write': (accountId: string, name: string, text: string) => void
+  'skills:trash': (accountId: string, name: string) => void
+
+  'chats:create': (projectId: string, model: ModelChoice, mode?: PermissionMode) => ChatMeta
+  'chats:get': (id: string) => { meta: ChatMeta; entries: LogEntry[]; busy: boolean }
+  /** The quick bar's chats, outside any project (the Quick group in Sessions). */
+  'chats:quick': () => ChatMeta[]
+  /** `images` are names from chats:image. */
+  'chats:send': (id: string, text: string, images?: string[]) => void
+  /** Save a pasted image in <repo>/.those-guys/pastes; returns its name, served at tg-asset://img/<name>. */
+  'chats:image': (projectId: string, data: Uint8Array, ext: string) => string
+  /** Copy a dropped file from outside the project into <repo>/.those-guys/pastes; returns its path from the project root. */
+  'chats:file': (projectId: string, name: string, data: Uint8Array) => string
+  /** The project's pasted images, newest first, with the message each was sent in (if it was). */
+  'chats:pastes': (projectId: string) => Paste[]
+  /** Open a saved image in the default app (Preview). */
+  'chats:openImage': (name: string) => void
+  /** Files agents saved in <repo>/.those-guys/out, newest first; served at tg-asset://out/<projectId>/<name>. */
+  'chats:out': (projectId: string) => { name: string; ts: number; size: number }[]
+  /** Open an out file in its default app. */
+  'chats:openOut': (projectId: string, name: string) => void
+  /** Shows the project's .those-guys/out folder in Finder, creating it if needed. */
+  'chats:openOutDir': (projectId: string) => void
+  /** Act on an Artifacts file: a paste name (<projectId>/<file>) or an out file name. copy puts an image or a text file's contents on the clipboard, else its path. */
+  'chats:artifact': (projectId: string, name: string, op: 'copy' | 'reveal' | 'trash') => void
+  'chats:model': (id: string, model: ModelChoice) => void
+  'chats:mode': (id: string, mode: PermissionMode) => void
+  'chats:work': (id: string, mode: PermissionMode) => void
+  'chats:title': (id: string, title: string) => void
+  'chats:interrupt': (id: string) => void
+  /** Add a message to the running turn without stopping it; false when no turn can take it. */
+  'chats:steer': (id: string, text: string, images?: string[]) => boolean
+  'chats:compact': (id: string) => void
+  'chats:commands': (id: string) => SlashCommand[]
+  /** Three follow-up prompts from the agent behind the project's latest reply; [] when there's none yet. */
+  'chats:permission': (reqId: string, decision: PermissionDecision) => void
+  'chats:answer': (reqId: string, answers?: Record<string, string>) => void
+  'chats:plan': (reqId: string, reply: PlanReply) => void
+  /** An orchestrator chat for this team in a project; `from` is the chat whose approved plan it takes. */
+  'chats:team': (projectId: string, teamId: string, from?: string) => ChatMeta
+  /** Stop now, pick this up later (true): the orchestrator and its workers stop, everything is kept. false: Resume. */
+  'chats:pause': (id: string, on: boolean) => void
+  /** An orchestrator goes on alone in the same chat; its workers stop for good. */
+  'chats:leaveTeam': (id: string) => void
+  'limits:get': () => Record<string, RateLimit>
+  'limits:refresh': () => void
+
+  'look:detect': () => Detected[]
+  'look:import': (product: string) => Look
+  'look:get': () => Look | null
+  'look:remove': () => void
+  'prefs:get': () => Prefs
+  'prefs:set': (patch: Partial<Prefs>) => void
+  /** Show a test notification; the first one makes macOS ask for permission. */
+  'notify:test': (title: string, body?: string) => void
+  'notify:settings': () => void
+  /** What the macOS menu has, for Windows (no menu bar): the command that connects Claude Code, and the debug log. */
+  'app:mcpSetup': () => string
+  'app:revealLog': () => void
+  /** Release notes since the version the user ran last; empty after the first ask per version. */
+  'app:whatsNew': () => Release[]
+  /** Preview an alert sound. */
+  'sound:play': (sound: Sound) => void
+
+  /** Past sessions found in the CLIs' own history, grouped by project folder. */
+  'history:scan': () => FoundProject[]
+  /** Open these folders as projects with their found sessions as done chats. */
+  'history:import': (paths: string[]) => { project: Project; chats: { meta: ChatMeta; updatedAt: number }[] }[]
+  /** Import the project's CLI sessions the app doesn't have yet (run outside it) as done chats. */
+  'history:sync': (projectId: string) => { meta: ChatMeta; updatedAt: number }[]
+
+  /** Sync with your other computers through a private git repo (main/sync.ts). */
+  'sync:get': () => SyncStatus
+  /** Turn sync on with this repo URL, or off with ''. */
+  'sync:set': (url: string) => SyncStatus
+  /** Make a private GitHub repo for it (through gh); its URL. */
+  'sync:create': () => string
+  'sync:now': () => void
+  /** GitHub sync's needs: gh installed (found also when installed while the app runs), then logged in. */
+  'gh:status': () => 'missing' | 'login' | 'ready'
+
+  /** Windows: a WSL distro where the user has Claude Code or Codex, unless that offer was answered. */
+  'wsl:detect': () => { distro: string; home: string; tools: Provider[] } | null
+  /** Open folders from that distro from now on, and import its history. */
+  'wsl:use': () => void
+
+  /** Agents set up on another computer (sync) but not here, the ones not declined yet. */
+  'install:missing': () => { provider: Provider; on: string }[]
+  /** The command that installs one and logs in, for a shell pane in this project; its account appears once logged in. */
+  'install:start': (provider: Provider, projectId: string) => string
+  /** Prompts typed into the CLIs themselves, newest first. */
+  'history:prompts': () => PastPrompt[]
+
+  /** Every recipe in ~/those-guys/recipes, with its recent runs. */
+  'workflows:list': () => Workflow[]
+  /** Write the recipe (a new one gets an id from its name); returns it as saved. */
+  'workflows:save': (w: Workflow) => Workflow
+  'workflows:delete': (id: string) => void
+  /** Run now: in one folder, else in every attached project (or the workspace); returns the new run chat ids. */
+  'workflows:run': (id: string, cwd?: string) => string[]
+  /** The picked agent turns a request into a draft; pass the last draft to refine it. */
+  'workflows:build': (text: string, model: ModelChoice, projectPath?: string, draft?: WorkflowDraft) => WorkflowDraft
+  /** Show the recipe file in Finder. */
+  'workflows:reveal': (id: string) => void
+  /** When a schedule fires next (epoch ms), or why it can't be read. */
+  'workflows:next': (schedule: string) => { at: number | null; error?: string }
+
+  /** Every team in ~/those-guys/teams. Global, and kept apart from workflows. */
+  'teams:list': () => Team[]
+  /** Write the team file (a new one gets an id from its name); returns it as saved. */
+  'teams:save': (team: Team) => Team
+  'teams:delete': (id: string) => void
+  /** The picked agent turns a sentence into a team; pass the current one to change it. */
+  'teams:build': (text: string, model: ModelChoice, draft?: TeamDraft) => TeamDraft
+
+  /** The toolbar's Ship: its questions run in this chat; resolves once it's over. */
+  'ship:start': (chatId: string) => void
+  /** A project's Ship flow; the default one (saved: false) until it's saved. */
+  'ship:get': (projectId: string) => { flow: ShipFlow; saved: boolean }
+  /** Save a project's Ship flow; none goes back to the default. */
+  'ship:save': (projectId: string, flow?: ShipFlow) => void
+
+  /** Every meeting in ~/those-guys/meetings, newest first. */
+  'meetings:list': () => Meeting[]
+  /** `snapshots`: the screens shared in it, snapshots/<hh-mm-ss>.jpg, shown through tg-asset://meet/<id>/<file>. */
+  'meetings:get': (id: string) => { meta: Meeting; transcript: string; notes: string; summary: string; snapshots: string[] }
+  /** The meeting being recorded right now, if any. */
+  'meetings:current': () => MeetingState | null
+  /** Start recording system audio and the mic; the transcript streams as `meeting:segment` events. `event`: a calendar event's key. */
+  'meetings:start': (title: string, lang: MeetingLang, mic?: string, label?: string, event?: string) => Meeting
+  /** Add the summary (or just its action items) to the description of the calendar event it was recorded from. */
+  'meetings:toEvent': (id: string, next: boolean) => void
+  /** Google Calendar: the connected accounts and their events (main/gcal.ts). */
+  'cal:get': () => { configured: boolean; accounts: GAccount[]; events: CalEvent[] }
+  /** Sign a Google account in through the browser; resolves once it's connected and read. */
+  'cal:connect': () => GAccount[]
+  'cal:remove': (email: string) => void
+  /** Count a calendar's meetings or not. */
+  'cal:toggle': (email: string, calendarId: string, on: boolean) => void
+  'cal:refresh': () => void
+  /** The meeting the quick bar is offering to record now, if any; and turning that offer down. */
+  'cal:nudged': () => CalEvent | null
+  'cal:dismiss': () => void
+  /** Post the meeting's card (its name) to a Slack channel or a person's DM, with its summary in the thread. */
+  'meetings:slack': (id: string, channel: string, name: string) => { link?: string; image: boolean }
+  /** The connected Slack workspace, or null. */
+  'slack:status': () => { team: string } | null
+  /** Check a bot token with Slack and keep it (encrypted). */
+  'slack:connect': (token: string) => { team: string }
+  'slack:disconnect': () => void
+  'slack:channels': () => SlackChannel[]
+  /** People to DM the meeting to. */
+  'slack:people': () => SlackChannel[]
+  /** The Slack app manifest to create the app from. */
+  'slack:manifest': () => string
+  /** Set or clear ('') who the meeting is for. */
+  'meetings:label': (id: string, label: string) => void
+  /** Save what the user typed in the meeting as its notes.md. */
+  'meetings:notes': (id: string, text: string) => void
+  /** The microphones a meeting can record from. */
+  'meetings:mics': () => MicList
+  'meetings:stop': () => void
+  /** Switch the meeting being recorded to another language, without stopping. */
+  'meetings:lang': (lang: MeetingLang) => void
+  /** The meeting's live or summary chat (created on first use), working in its folder; returns its id. */
+  'meetings:chat': (id: string, model: ModelChoice, kind: 'live' | 'summary') => string
+  /** Start (or restart) the summary chat: the agent writes summary.md; returns the chat id. */
+  'meetings:summarize': (id: string, model: ModelChoice) => string
+  /** Move the meeting folder to the Trash. */
+  'meetings:delete': (id: string) => void
+  'meetings:reveal': (id: string) => void
+  /** Open one of its snapshots in the image viewer. */
+  'meetings:openSnapshot': (id: string, file: string) => void
+  /** Meetings whose name, label, guests, summary or transcript have the words, newest first. */
+  'meetings:search': (q: string) => MeetingHit[]
+  /** A read-only chat across the meetings `ids` (none = all), `scope` naming them; the first question goes through chats:send. */
+  'meetings:ask': (ids: string[], scope: string, model: ModelChoice, all?: boolean) => ChatMeta
+  /** Those chats, newest first. */
+  'meetings:asks': () => ChatMeta[]
+  /** What was still open after the last meeting related to a calendar event, for its nudge. */
+  'meetings:brief': (key: string) => MeetingBrief | null
+
+  /** Open PRs on GitHub where you're asked to review or assigned, newest first (gh). */
+  'prs:list': (scope?: 'mine' | 'repos', q?: string) => Pr[]
+  /** One PR: its description, files, checks, where it's checked out, and its unified diff, all at one commit (headSha). */
+  'prs:get': (repo: string, n: number) => PrDetail & { diff: string }
+  /** Check it out: a worktree in ~/those-guys/reviews, or the project's branch (Profile → App); returns the folder. */
+  'prs:checkout': (repo: string, n: number) => string
+  /** Remove its worktree; the guide and your ticks stay. */
+  'prs:cleanup': (repo: string, n: number) => void
+  /** Its guide, and what you ticked and noted. */
+  'prs:state': (repo: string, n: number) => ReviewState
+  /** Tick or untick (`done`) and note: merged into what's saved. */
+  'prs:mark': (repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string> }) => ReviewState
+  /** The picked agent reads the PR in its checkout and writes the guide. */
+  'prs:guide': (repo: string, n: number, model: ModelChoice) => ReviewGuide
+  /** A chat that builds, runs and tests the PR in its checkout; returns its id. */
+  'prs:testChat': (repo: string, n: number, model: ModelChoice, mode: TestMode) => string
+  /** A chat in a worktree of its own on the PR's branch, with the test's report and screenshots to start it with. */
+  'prs:followUp': (repo: string, n: number) => { meta: ChatMeta; imgs: string[]; dir: string }
+  /** A read-only chat for questions about the PR (Review's Ask), in its checkout; the renderer sends the first one. */
+  'prs:ask': (repo: string, n: number, model: ModelChoice) => ChatMeta
+  /** Send your review to GitHub, on the commit you were shown; an approval of a commit that's no longer its head is refused. */
+  'prs:review': (repo: string, n: number, event: ReviewEvent, body: string, sha: string) => void
+  /** A file of the PR at a commit, for the lines around a spot-check outside the diff. */
+  'prs:file': (repo: string, n: number, sha: string, path: string) => string
+  /** One line comment, posted now outside a review. */
+  'prs:comment': (repo: string, n: number, sha: string, c: LineComment) => void
+  /** Show its checkout (or the reviews folder) in Finder. */
+  'prs:reveal': (repo: string, n: number) => void
+
+  /** Files opened from Finder since the last ask, now readable by the editor. */
+  'files:take': () => string[]
+  /** Files with unsaved edits, so quitting can offer to save them. */
+  'code:dirty': (paths: string[]) => void
+  /** The renderer's answer to an MCP tool call that main forwarded as an `mcp:call` event. */
+  'mcp:reply': (reqId: string, r: { value?: unknown; error?: string }) => void
+  /** The quick bar: its page's height, hiding it, a message for a project or session (the app's window sends it), and opening a chat or meeting in the app. */
+  'quick:size': (height: number) => void
+  'quick:hide': () => void
+  'quick:send': (p: QuickSend) => void
+  'quick:app': (kind: 'chat' | 'meeting', id: string) => void
+  /** macOS privacy: Screen Recording (agents' screenshots) and the mic (meetings); asking opens System Settings when the prompt can't. */
+  'perms:get': () => { screen: string; mic: string }
+  'perms:ask': (which: 'screen' | 'mic') => void
+}
+
+export type CallName = keyof Calls
+
+/**
+ * What main accepts for each call's arguments, checked before the handler runs.
+ * s string · n number · b boolean · o object · s[] strings · u8 bytes · a|b|c one of those words · trailing ? optional
+ */
+export const ARGS: { [K in CallName]: string } = {
+  'projects:list': '',
+  'projects:open': 's?',
+  'projects:startDir': '',
+  'projects:pickDir': 's s?',
+  'projects:create': 's s s?',
+  'projects:close': 's',
+  'projects:rename': 's s',
+  'projects:order': 's[]',
+  'log:renderer': 's s',
+  'ws:get': 's',
+  'ws:set': 's o',
+  'session:end': 's[] s[]',
+  'pty:create': 's s?',
+  'pty:write': 's s',
+  'pty:resize': 's n n',
+  'pty:kill': 's',
+  'pty:buffer': 's',
+  'pty:alive': 's',
+  'pty:tail': 's n?',
+  'git:status': 's',
+  'git:head': 's s',
+  'git:branches': 's',
+  'git:fetch': 's',
+  'git:switch': 's s b',
+  'git:push': 's',
+  'git:pull': 's',
+  'git:remote': 's',
+  'git:changes': 's',
+  'git:init': 's',
+  'git:stage': 's s[]',
+  'git:unstage': 's s[]',
+  'git:discard': 's s[] s[]',
+  'git:commit': 's s b',
+  'git:log': 's n',
+  'git:commitFiles': 's s',
+  'git:show': 's s s',
+  'fs:list': 's s?',
+  'fs:create': 's s b',
+  'fs:rename': 's s s',
+  'fs:trash': 's s',
+  'fs:all': 's',
+  'fs:search': 's s o?',
+  'fs:replace': 's s[] s s o',
+  'fs:reveal': 's s',
+  'fs:browse': 's s s?',
+  'fs:watch': 's',
+  'fsp:stat': 's',
+  'fsp:readdir': 's',
+  'fsp:read': 's',
+  'fsp:write': 's u8',
+  'fsp:mkdir': 's',
+  'fsp:delete': 's',
+  'fsp:rename': 's s',
+  'lsp:server': 's',
+  'lsp:start': 's s',
+  'lsp:send': 's o',
+  'lsp:stop': 's',
+  'accounts:list': '',
+  'accounts:add': 'claude|codex s s?',
+  'accounts:rename': 's s',
+  'accounts:remove': 's',
+  'accounts:refresh': '',
+  'agents:outdated': '',
+  'agents:update': 'claude|codex s b?',
+  'skills:list': 's',
+  'skills:read': 's s',
+  'skills:write': 's s s',
+  'skills:trash': 's s',
+  'chats:create': 's o agent|default|acceptEdits|auto|plan|review?',
+  'chats:get': 's',
+  'chats:send': 's s s[]?',
+  'chats:image': 's u8 png|jpeg|gif|webp',
+  'chats:file': 's s u8',
+  'chats:pastes': 's',
+  'chats:openImage': 's',
+  'chats:out': 's',
+  'chats:openOut': 's s',
+  'chats:openOutDir': 's',
+  'chats:artifact': 's s s',
+  'chats:model': 's o',
+  'chats:mode': 's agent|default|acceptEdits|auto|plan|review',
+  'chats:work': 's default|acceptEdits|auto',
+  'chats:title': 's s',
+  'chats:interrupt': 's',
+  'chats:steer': 's s s[]?',
+  'chats:compact': 's',
+  'chats:commands': 's',
+  'chats:permission': 's allow|always|deny',
+  'chats:answer': 's o?',
+  'chats:plan': 's o',
+  'chats:team': 's s s?',
+  'chats:pause': 's b',
+  'chats:leaveTeam': 's',
+  'limits:get': '',
+  'limits:refresh': '',
+  'look:detect': '',
+  'look:import': 's',
+  'look:get': '',
+  'look:remove': '',
+  'prefs:get': '',
+  'prefs:set': 'o',
+  'notify:test': 's s?',
+  'notify:settings': '',
+  'app:mcpSetup': '',
+  'app:revealLog': '',
+  'app:whatsNew': '',
+  'sound:play': 's',
+  'history:scan': '',
+  'history:import': 's[]',
+  'history:sync': 's',
+  'sync:get': '',
+  'sync:set': 's',
+  'sync:create': '',
+  'sync:now': '',
+  'gh:status': '',
+  'wsl:detect': '',
+  'wsl:use': '',
+  'install:missing': '',
+  'install:start': 'claude|codex s',
+  'history:prompts': '',
+  'workflows:list': '',
+  'workflows:save': 'o',
+  'workflows:delete': 's',
+  'workflows:run': 's s?',
+  'workflows:build': 's o s? o?',
+  'workflows:reveal': 's',
+  'workflows:next': 's',
+  'teams:list': '',
+  'teams:save': 'o',
+  'teams:delete': 's',
+  'teams:build': 's o o?',
+  'ship:start': 's',
+  'ship:get': 's',
+  'ship:save': 's o?',
+  'meetings:list': '',
+  'meetings:get': 's',
+  'meetings:current': '',
+  'meetings:start': 's pt-BR|en-US s? s? s?',
+  'meetings:toEvent': 's b',
+  'cal:get': '',
+  'cal:connect': '',
+  'cal:remove': 's',
+  'cal:toggle': 's s b',
+  'cal:refresh': '',
+  'cal:nudged': '',
+  'cal:dismiss': '',
+  'meetings:label': 's s',
+  'meetings:notes': 's s',
+  'meetings:slack': 's s s',
+  'slack:status': '',
+  'slack:connect': 's',
+  'slack:disconnect': '',
+  'slack:channels': '',
+  'slack:people': '',
+  'slack:manifest': '',
+  'meetings:mics': '',
+  'meetings:stop': '',
+  'meetings:lang': 'pt-BR|en-US',
+  'meetings:chat': 's o live|summary',
+  'meetings:summarize': 's o',
+  'meetings:delete': 's',
+  'meetings:reveal': 's',
+  'meetings:openSnapshot': 's s',
+  'meetings:search': 's',
+  'meetings:ask': 's[] s o b?',
+  'meetings:asks': '',
+  'meetings:brief': 's',
+  'prs:list': 'mine|repos? s?',
+  'prs:get': 's n',
+  'prs:checkout': 's n',
+  'prs:cleanup': 's n',
+  'prs:state': 's n',
+  'prs:mark': 's n o',
+  'prs:guide': 's n o',
+  'prs:testChat': 's n o s',
+  'prs:followUp': 's n',
+  'prs:ask': 's n o',
+  'prs:review': 's n approve|request-changes|comment s s',
+  'prs:comment': 's n s o',
+  'prs:file': 's n s s',
+  'prs:reveal': 's n',
+  'files:take': '',
+  'code:dirty': 's[]',
+  'mcp:reply': 's o',
+  'chats:quick': '',
+  'quick:size': 'n',
+  'quick:hide': '',
+  'quick:send': 'o',
+  'quick:app': 'chat|meeting s',
+  'perms:get': '',
+  'perms:ask': 'screen|mic',
+}
+
+const is: Record<string, (v: unknown) => boolean> = {
+  s: (v) => typeof v === 'string',
+  n: (v) => typeof v === 'number' && Number.isFinite(v),
+  b: (v) => typeof v === 'boolean',
+  o: (v) => typeof v === 'object' && v !== null && !Array.isArray(v),
+  's[]': (v) => Array.isArray(v) && v.every((x) => typeof x === 'string'),
+  u8: (v) => v instanceof Uint8Array,
+}
+
+/** Why these arguments don't fit the spec, or null when they do. */
+export function badArgs(spec: string, args: unknown[]): string | null {
+  const want = spec ? spec.split(' ') : []
+  if (args.length > want.length) return `expected at most ${want.length} arguments, got ${args.length}`
+  for (let i = 0; i < want.length; i++) {
+    const opt = want[i].endsWith('?')
+    const kind = opt ? want[i].slice(0, -1) : want[i]
+    const v = args[i]
+    if (v === undefined && opt) continue
+    const fits = is[kind] ? is[kind](v) : kind.split('|').includes(v as string)
+    if (!fits) return `argument ${i + 1} should be ${kind}`
+  }
+  return null
+}
+
+/* ---------- nested payloads: ARGS only checks "is an object", these check what's inside ---------- */
+
+export const ModelChoiceSchema = z.object({ accountId: z.string(), model: z.string(), effort: z.string() })
+/** From the quick bar: into a running session (`chatId`), or a new session in project `pid` on `model`. */
+export const QuickSendSchema = z.object({ pid: z.string(), chatId: z.string().optional(), text: z.string(), images: z.array(z.string()), model: ModelChoiceSchema.optional() }).strict()
+export type QuickSend = z.infer<typeof QuickSendSchema>
+export const PlanReplySchema = z.union([
+  z.object({ implement: z.literal(true), model: ModelChoiceSchema.optional(), team: z.string().optional() }),
+  z.object({ feedback: z.string() }),
+])
+export const PrefsPatchSchema = z.object({
+  mcp: z.boolean(),
+  awake: z.boolean(),
+  name: z.string(),
+  onboard: z.enum(['name', 'notify', 'look', 'sync', 'import', 'done']),
+  theme: z.enum(['system', 'light', 'dark']),
+  darkTheme: z.enum(Object.keys(DARK_THEMES) as [DarkTheme, ...DarkTheme[]]),
+  lightTheme: z.enum(Object.keys(LIGHT_THEMES) as [LightTheme, ...LightTheme[]]),
+  notify: z.boolean(),
+  soundDecision: z.boolean(),
+  sound: z.enum(Object.keys(SOUNDS) as [Sound, ...Sound[]]),
+  railIcons: z.enum(['pixel', 'alive', 'solid']),
+  lang: z.enum(['system', 'en', 'pt-BR']),
+  wslAsked: z.boolean(),
+  installAsked: z.array(z.enum(['claude', 'codex'])),
+  updateAsked: z.object({ claude: z.string(), codex: z.string() }).partial().strict(),
+  reviewCheckout: z.enum(['worktree', 'branch']),
+  reviewLang: z.enum(['app', 'en', 'pt-BR']),
+  calNudge: z.boolean(),
+  calRail: z.boolean(),
+  snapshots: z.boolean(),
+  console: z.boolean(),
+}).partial().strict()
+
+const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'plan', 'review'] as const
+export const WorkflowSchema = z.object({
+  id: z.string().regex(/^\w[\w.-]*$/, { error: () => t('use letters, digits, - and _ in the file name') }).or(z.literal('')), // the file name; '' = new
+  name: z.string().trim().min(1).max(120),
+  prompt: z.string().trim().min(1),
+  schedule: z.string().trim().min(1).nullable(),
+  on: z.enum(['meeting-transcript', 'meeting-summary']).nullable(),
+  model: ModelChoiceSchema,
+  mode: z.enum(MODES),
+  enabled: z.boolean(),
+  projects: z.array(z.string().trim().min(1)), // folders (any OS), or a git remote like github.com/org/repo
+})
+export const WorkflowDraftSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  prompt: z.string().trim().min(1),
+  schedule: z.string().trim().min(1).nullable(),
+  note: z.string().optional(),
+})
+
+export const WorkerSchema = z.object({
+  role: z.string().trim().min(1).max(40).regex(/^[^|\n]+$/, { error: () => t('a role has no | or line breaks') }),
+  model: ModelChoiceSchema,
+  mode: z.enum(['lead', 'review']),
+  brief: z.string().trim().max(300).regex(/^[^|\n]*$/, { error: () => t('a brief is one line, without |') }),
+  many: z.boolean().optional(),
+})
+const workers = z.array(WorkerSchema).refine((ws) => new Set(ws.map((w) => w.role.toLowerCase())).size === ws.length, { error: () => t('two workers have the same role') })
+export const TeamSchema = z.object({
+  id: z.string().regex(/^\w[\w.-]*$/, { error: () => t('use letters, digits, - and _ in the file name') }).or(z.literal('')), // the file name; '' = new
+  name: z.string().trim().min(1).max(120),
+  model: ModelChoiceSchema,
+  mode: z.enum(['agent', 'default', 'acceptEdits', 'auto']),
+  workers,
+  instructions: z.string(),
+})
+export const ShipFlowSchema = z.object({
+  steps: z.array(z.object({
+    kind: z.enum(['ship', 'draft', 'pr', 'commit', 'body', 'isdraft', 'custom']),
+    header: z.string().trim().max(40),
+    question: z.string().trim().max(500),
+    no: z.enum(['stop', 'skip', 'redraft']),
+  }).strict()).max(20),
+  model: ModelChoiceSchema.optional(),
+  notes: z.string().max(4000),
+  draftPr: z.boolean(),
+}).strict()
+export const TeamDraftSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  model: ModelChoiceSchema,
+  mode: z.enum(['agent', 'default', 'acceptEdits', 'auto']),
+  workers: workers.refine((ws) => ws.length > 0, { error: () => t('a team needs at least one worker') }),
+  instructions: z.string(),
+  note: z.string().optional(),
+})
+
+/** Left out, or null as agents often write it: either way absent. */
+const absent = <T extends z.ZodType>(s: T) => z.preprocess((v) => v ?? undefined, s.optional())
+/** What the agent replies with for a review guide; main adds the commit it was written for. */
+export const ReviewGuideSchema = z.object({
+  purpose: absent(z.string().trim().min(1)),
+  overview: z.string().trim().min(1),
+  steps: z.array(z.object({
+    title: z.string().trim().min(1).max(160),
+    text: z.array(z.string()).min(1).max(4),
+    files: z.array(z.string()),
+    checks: z.array(z.object({ title: absent(z.string().trim().max(80)), claim: z.string().trim().min(1), file: z.string(), line: absent(z.number().int().positive()), end: absent(z.number().int().positive()) })).default([]),
+    preview: absent(z.string().trim()),
+  })).min(1).max(15),
+  highlight: absent(z.string().trim()),
+  flow: absent(z.object({
+    title: z.string().optional(),
+    before: z.array(z.string()),
+    after: z.array(z.object({ name: z.string().min(1), mark: absent(z.enum(['added', 'changed'])), step: absent(z.number().int().positive()) })).min(1),
+  })),
+  tests: z.object({ run: z.array(z.string()).optional(), manual: z.array(z.string()), agent: z.string() }),
+})
+export const LineCommentSchema = z.object({ path: z.string().min(1), line: z.number().int().positive(), side: z.enum(['LEFT', 'RIGHT']), body: z.string() }).strict()
+export const ReviewMarkSchema = z.object({
+  done: z.record(z.string(), z.boolean()).optional(),
+  notes: z.record(z.string(), z.string()).optional(),
+  drafts: z.array(LineCommentSchema.extend({ sha: z.string() })).optional(),
+}).strict()

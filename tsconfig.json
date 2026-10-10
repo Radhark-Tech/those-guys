@@ -21,6 +21,9 @@
   },
   "include": [
     "src",
+    "backend",
+    "shared",
+    "sidecar",
     "vite.config.ts"
   ]
 }

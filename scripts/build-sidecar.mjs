@@ -1,4 +1,4 @@
-// Compiles the sidecar (src/sidecar/main.ts: the app's logic from src/main, on bun) into one
+// Compiles the sidecar (sidecar/main.ts: the backend from backend, on bun) into one
 // executable named the way Tauri's `externalBin` wants it: binaries/those-guys-sidecar-<target triple>.
 // Usage: bun scripts/build-sidecar.mjs [--target aarch64-apple-darwin|x86_64-apple-darwin|x86_64-pc-windows-msvc|…]
 import { execFileSync } from 'node:child_process'
@@ -32,5 +32,5 @@ try {
 } catch { /* no .env: the Google sign-in is simply off, as before */ }
 const define = ['MAIN_VITE_GOOGLE_CLIENT_ID', 'MAIN_VITE_GOOGLE_CLIENT_SECRET'].flatMap((name) => (env[name] ? ['--define', `import.meta.env.${name}=${JSON.stringify(env[name])}`] : []))
 
-execFileSync('bun', ['build', '--compile', `--target=${bunTarget}`, '--minify', ...define, join(root, 'src/sidecar/main.ts'), '--outfile', out], { stdio: 'inherit', cwd: root })
+execFileSync('bun', ['build', '--compile', `--target=${bunTarget}`, '--minify', ...define, join(root, 'sidecar/main.ts'), '--outfile', out], { stdio: 'inherit', cwd: root })
 console.log(out)

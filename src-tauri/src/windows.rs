@@ -1,5 +1,5 @@
 //! The app's windows. The sidecar decides what windows exist (`new BrowserWindow(...)` in the shim); each is a Tauri
-//! window labelled `w<id>` showing the app's own page. The window the page is in is how `tg_call` knows who is asking.
+//! window labelled `w<id>` showing the app's own page. The window the page is in is how the app call knows who is asking.
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
@@ -90,7 +90,7 @@ pub fn create(app: &AppHandle, id: u64, options: &Value, hash: &str) -> Result<(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        // Windows: the page draws the caption buttons (see src/renderer/src/bridge), so the native bar goes
+        // Windows: the page draws the caption buttons (see src/bridge), so the native bar goes
         if options.get("titleBarStyle").and_then(Value::as_str) == Some("hidden") {
             builder = builder.decorations(false);
         }
@@ -161,7 +161,7 @@ pub fn call(app: &AppHandle, id: u64, method: &str, args: &[Value]) -> Result<()
             }
             Ok(())
         }
-        // Windows' caption buttons are the page's own (src/renderer/src/bridge), so there is no overlay to tint
+        // Windows' caption buttons are the page's own (src/bridge), so there is no overlay to tint
         "setTitleBarOverlay" => Ok(()),
         other => return Err(format!("window.{other}: sem suporte")),
     };
