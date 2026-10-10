@@ -1,51 +1,146 @@
-# those guys
+<p align="center">
+  <img src="resources/icon.png" width="96" alt="those guys">
+</p>
 
-A desktop app for developers: terminal-native chats across your Claude and Codex accounts, your own shells in a free-form pane layout, and a code editor, in one window.
+<h1 align="center">those guys</h1>
 
-## Requirements
+<p align="center">
+  <b>Your whole dev crew in one window.</b><br>
+  Claude and Codex chats, your shells, your code, PR reviews and meetings, side by side.
+</p>
 
-- macOS on Apple Silicon or Windows x64. Building from source needs Node 24 and pnpm 10.
-- `claude` and/or `codex` on your PATH, logged in.
-- Meetings only: macOS 26 and Xcode, to build the Swift recorder.
+<p align="center">
+  <a href="https://github.com/Radhark-Tech/those-guys/releases/latest"><b>Download for macOS</b></a> ·
+  <a href="#features">Features</a> ·
+  <a href="#build-from-source">Build from source</a>
+</p>
 
-## Run
+<!-- TODO hero: 10-15s GIF, Sessions with a chat + shell tiled, switch model mid-chat, open Code beside. Save as docs/media/hero.gif -->
+> **Hero GIF goes here:** tiled chat + shell, model switch mid-chat, Code opened beside.
+
+---
+
+## Why
+
+Agent CLIs live in terminals. Terminals don't know about your other accounts, your PRs, your meetings or each other. **those guys** puts a calm desktop around the CLIs you already use: they stay the engine, the app adds the cockpit.
+
+- **Uses what you have.** Runs your logged-in `claude` and `codex`. No API keys, no extra bill.
+- **Many accounts, one chat.** Switch model or account mid-conversation; context just continues.
+- **Local first.** Meetings transcribe on device; audio is never saved.
+
+## Features
+
+### Sessions: chats and shells, tiled
+
+Terminal-native chats next to your own shells (`make dev`, `ngrok`, anything) in a free-form split layout, saved per project. A sidebar keeps every session, done ones included, to pick up later.
+
+> **Screenshot:** Sessions view, 3 panes (Claude chat, Codex chat, shell), sidebar with status dots.
+
+### One model picker, every account
+
+Models grouped by the account they belong to: several Claude and Codex logins side by side. Pick one and keep talking. The new model resumes with only the turns it missed.
+
+> **Screenshot:** model picker open, two Claude accounts + one Codex, effort levels.
+
+### Split screen
+
+Two projects at once, or one project twice. Each side is the whole app: its own tabs, views and sessions. Middle-click a project tab to split it, drag tabs across.
+
+![Split screen and meetings](src/renderer/src/assets/news/split-meetings.gif)
+
+### Quick bar
+
+Double-tap left ⌘ anywhere on your Mac. Ask a quick question, drop a screenshot, send it to a running session, or start recording a meeting.
+
+![Quick bar](src/renderer/src/assets/news/quick-bar.gif)
+
+### Code
+
+A VS Code–grade editor (Monaco) per project: file tree, search, diffs, your VS Code theme.
+
+> **Screenshot:** Code view, explorer + diff open.
+
+### Review
+
+Every PR waiting on you, across all repos. An agent writes a guided tour of the change, flags spot-checks right on the diff lines, and answers questions about the PR (⌘J). Comment and submit to GitHub without leaving the app.
+
+> **Screenshot:** Review Guide tab with amber spot-check callouts + Ask card open.
+
+### Teams
+
+One orchestrator, many workers. The orchestrator plans and validates, workers implement and review, copies spin up as needed. You only talk to the orchestrator.
+
+> **Screenshot:** orchestrator chat with team tree on the right, live worker card.
+
+### Workflows
+
+Automations that run on your Claude or Codex account: on demand, on a schedule, or after a meeting. Built by describing them in a sentence.
+
+> **Screenshot:** Workflows editor + a run.
+
+### Ship
+
+The pink sailboat beside Done. The chat's model drafts the PR name, commit message and description from the diff; you confirm, the app commits, pushes and opens the PR.
+
+<!-- TODO: short GIF, hover sailboat → SHIP! → drafted questions → PR link. docs/media/ship.gif -->
+> **GIF:** Ship flow, sailboat hover to opened PR.
+
+### Meetings
+
+Granola-style notes for your calls, fully on device (macOS 26 speech, no tokens, audio never written). Type along the live transcript, hit **Enhance notes**, get summary and action items. Shared screens are captured automatically. Calendar nudges with a brief from past meetings, search and Ask across every meeting, Send to Slack.
+
+> **Screenshot:** a meeting with notes + transcript drawer + snapshots.
+
+### Sync
+
+Chats, workflows, meetings and settings follow you to your other computers through a private git repo you own.
+
+## Install
+
+**macOS (Apple Silicon):** download the `.dmg` from [Releases](https://github.com/Radhark-Tech/those-guys/releases) and drag the app to Applications. The build isn't notarized yet, so the first launch is blocked: **System Settings → Privacy & Security → Open Anyway**, or
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Those guys.app"
+```
+
+You need `claude` and/or `codex` on your PATH, logged in. On first run the app offers your existing logins as the default accounts. More accounts: any chat's model picker → **Add an account**.
+
+Meetings need macOS 26.
+
+## Build from source
+
+Needs Node 24 and pnpm 10 (Meetings also need Xcode, to build the Swift recorder).
 
 ```sh
 pnpm install        # also rebuilds node-pty for Electron
 pnpm dev            # app with hot reload
 pnpm test           # unit tests (vitest)
 pnpm typecheck
+pnpm dist           # dist/*.dmg
 ```
-
-On first run the app offers your existing logins (`~/.claude`, `~/.codex`) as the "default" accounts. More accounts: open any chat's model picker → **Add an account**. The app creates a separate config folder and opens a shell pane where you log in once.
 
 `TG_USER_DATA=/some/dir pnpm dev` runs against a throwaway data folder.
 
-## How it works
+Google Calendar in Meetings needs a Google OAuth client (Desktop app, Calendar API on): put its id and secret in `.env.local` as in `.env.example` before building.
+
+<details>
+<summary><b>How it works</b></summary>
 
 - **Main process** (`src/main`) owns the processes: shells (`pty.ts`, node-pty), agents (`agents/claude.ts` via the Claude Agent SDK, `agents/codex.ts` via `codex exec --json`), git status and project-scoped file access.
 - **Chats** (`chats.ts`) keep one log per chat in `<userData>/chats/<id>.jsonl`. Each account keeps its own CLI session. When you switch models, the account you switch to resumes its session and gets only the turns it missed (`agents/handoff.ts`). An account with no session gets a handoff pack of the whole chat.
-- **Meetings** (`meetings.ts`) record system audio and the mic through `resources/meetingd/main.swift`, a small Swift helper (Core Audio process tap + macOS 26 on-device `SpeechAnalyzer`, no tokens, audio never written). `pnpm meetingd` builds it into `out/meetingd`; `pnpm dev` and `pnpm dist` run that for you (needs macOS 26 and Xcode). Each meeting is a folder in `~/those-guys/meetings` with `transcript.md` (appended live) and `summary.md`. Ask/summary chats are ordinary chats working in that folder, every chat is told where meetings live, and a workflow with `on: meeting-transcript` or `on: meeting-summary` runs after each one. `meetingd file <pt-BR|en-US> <audio>` checks the speech pipeline on its own. `meetingd mics` lists the microphones the Meetings view offers. While recording, `meetingd screens` (ScreenCaptureKit + Vision, on-device) watches the call's window (Gather, Meet, Teams, Zoom) and saves each new screen someone else shares, once it settles, as `snapshots/<hh-mm-ss>.jpg`. It knows a share by a wide block of text in the window (Vision OCR on a 10×10 grid; chat panels, name tags and captions are too narrow or too flat), or Meet's and Zoom's share labels, and keeps just the shared screen: the window is cut along the solid gutters of the app's stage, leaving out camera tiles and side panels. `meetingd screens <dir> <started-ms> --debug` prints what it sees, to tune its thresholds; both ⌘ during a recording adds a snapshot by hand. While a meeting records and the app isn't in front, a floating pill (`pill.ts`) shows the levels; its mic opens the meeting. **Send to Slack** (`slack.ts`) posts a finished meeting's card image with its summary in the thread, through your own Slack app: the button walks you through creating it from a manifest and pasting its bot token (kept encrypted with safeStorage). `TG_SLACK_API` points it at a fake Slack for testing.
-- **Teams** (`teams.ts`, `crew.ts`; Workflows & teams → Teams): an orchestrator and its workers, one file each in `~/those-guys/teams` (global, synced, never mixed into workflows). New terminal → Orchestrate…, or option 3 on an approved plan, opens the orchestrator's chat with the team beside it. The orchestrator gets its own MCP server on a socket (`worker_send`, `worker_wait`, `worker_read`, `worker_stop`, `team`; Codex gets it through `-c mcp_servers.crew…`) and never edits; workers are ordinary chats in the project folder, read only in the app, running in the orchestrator's permission mode or read only. A worker set to "As many as it sees fit" runs in copies (`implementer 2`, `implementer 3`…, each its own chat); copies that edit share the folder, so the orchestrator gives each one its own files. What that mode doesn't cover is asked in the orchestrator's chat: you only talk to the orchestrator. Stop now, pick this up later stops the whole team; Resume carries on.
-- **Sync** (`sync.ts`, Profile → Sync, or onboarding's first step, which on a second computer brings your name and settings and skips the rest): a repo's chats follow you to your other computers, with workflows, meetings and settings (`settings.json`: name, theme, notifications, language; each side's changes kept), through a private git repo you own. `gh` installed while the app runs is found without a restart. `~/those-guys` is the synced folder (its `.git` lives in userData); chats are mirrored into `chats/<remote>/` keyed by the project's git remote (`github.com/org/repo`), without CLI sessions or local paths, so the other computer continues them with a handoff pack. Both computers wrote the same chat: the first one pushed keeps it, the other's turns become a chat of their own. Each computer also lists its agents in `machines/`, so another one can offer to install what it lacks.
-- **Windows** (`platform.ts`): PowerShell shell panes, npm `.cmd` shims, a named pipe for agent control, `/` paths in the renderer. A project at `\\wsl.localhost\<distro>\…` runs its shells, git, rg and agents in that Linux through `wsl.exe` (`wsl.ts` offers it once to users who have Claude Code or Codex there). No meeting recording on Windows yet.
-- **Renderer** (`src/renderer`): React + zustand. The pane layout is an n-ary split tree (`panes/tree.ts`), saved per project in `<userData>/ws/<project>.json`.
+- **Meetings** (`meetings.ts`) record system audio and the mic through `resources/meetingd/main.swift` (Core Audio process tap + macOS 26 `SpeechAnalyzer`). Each meeting is a folder in `~/those-guys/meetings` with `transcript.md`, `notes.md`, `summary.md` and `snapshots/`. `meetingd screens` (ScreenCaptureKit + Vision) saves each screen someone shares. A workflow with `on: meeting-transcript` or `on: meeting-summary` runs after each one. **Send to Slack** (`slack.ts`) posts through your own Slack app.
+- **Teams** (`teams.ts`, `crew.ts`): the orchestrator gets its own MCP server on a socket (`worker_send`, `worker_wait`, `worker_read`, `worker_stop`, `team`) and never edits; workers are ordinary chats in the project folder, in the orchestrator's permission mode or read only.
+- **Sync** (`sync.ts`): `~/those-guys` is the synced folder; chats are mirrored into `chats/<remote>/` keyed by the project's git remote, so another computer continues them with a handoff pack.
+- **Renderer** (`src/renderer`): React + zustand. The pane layout is an n-ary split tree (`panes/tree.ts`), saved per project.
 
-## Known limits
+</details>
 
-- Codex runs through `codex exec`, which has no interactive approvals: the sandbox (`workspace-write`, or `read-only` in plan mode) is the permission boundary. Inline approvals for Codex need its app-server protocol.
+<details>
+<summary><b>Known limits</b></summary>
+
+- Codex runs through `codex exec`, which has no interactive approvals: the sandbox (`workspace-write`, or `read-only` in plan mode) is the permission boundary.
 - Usage meters come from Claude's rate-limit events, so they appear after the first reply. Codex doesn't report limits to the CLI.
-- Compact on Codex drops the thread, and the next turn starts from a condensed handoff pack.
-- Meetings transcribe in one language per meeting (Português or English), and "Them" is everything the Mac plays. Speaker labels are only Me and Them.
+- Compact on Codex drops the thread; the next turn starts from a condensed handoff pack.
+- Meetings transcribe in one language per meeting (Português or English). Speakers are only Me and Them.
 
-## Install (macOS, Apple Silicon)
-
-Download the `.dmg` from [Releases](https://github.com/Radhark-Tech/those-guys/releases), drag the app to Applications. The build isn't notarized, so the first launch is blocked: open **System Settings → Privacy & Security → Open Anyway**, or run `xattr -dr com.apple.quarantine "/Applications/Those guys.app"`.
-
-Build it yourself: `pnpm dist` → `dist/*.dmg`.
-
-Google Calendar in Meetings needs a Google OAuth client (type Desktop app, in the Google Cloud project with the Calendar API on): put its id and secret in `.env.local` as in `.env.example` before building. Without them, Meetings says Calendar isn't set up in that build.
-
-## Install (Windows)
-
-Publishing a release runs `.github/workflows/windows.yml`, which builds the installer on Windows and attaches it to the release (`pnpm dist:win` builds it on a Windows machine). It isn't signed: SmartScreen asks first (**More info → Run anyway**).
+</details>
