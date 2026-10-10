@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { FILES, QUICK, isPrPid, type Project } from '../shared/types'
+import { CONSOLE, FILES, QUICK, isPrPid, type Project } from '../shared/types'
 import { ARGS, badArgs, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, PrefsPatchSchema, QuickSendSchema, ReviewMarkSchema, ShipFlowSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/ipc'
 import { load, save } from './store'
 import { serve } from '../sidecar/rpc'
@@ -43,7 +43,7 @@ const checkouts = () => chats.allChats().flatMap((m) => ((m.pr || m.ask) && m.cw
 const COLORS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db']
 let projects: Project[] = []
 const projectPath = (id: string) => {
-  if (id === FILES) return homedir() // the Files space's terminal starts at home
+  if (id === FILES || id === CONSOLE) return homedir() // the Files space's and the Console's terminals start at home
   if (id === QUICK) return (mkdirSync(join(workflows.home(), 'quick'), { recursive: true }), join(workflows.home(), 'quick'))
   const pr = isPrPid(id) && id.match(/^pr:(.+)#(\d+)$/)
   if (pr) { // a PR's checkout; after a restart, its default worktree

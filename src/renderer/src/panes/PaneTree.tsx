@@ -6,6 +6,7 @@ import { openMenu, type MenuItem } from '../ui'
 import { call, kbd } from '../api'
 import { ShellPane } from './ShellPane'
 import { ChatPane, CHAT_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from './ChatPane'
+import { CONSOLE } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
 
 // 'New chat' is the stored default name (main and actions.ts compare it), so it's translated only where shown.
@@ -14,9 +15,10 @@ export function paneMenu(pid: string, sid: number | null): MenuItem[] {
   const pane = sid != null ? useApp.getState().ws[pid].panes[sid] : null
   const add: MenuItem[] = [
     { heading: pane ? t('Add next to this pane') : t('Add to the right') },
-    { icon: CHAT_ICON, label: t('Chat'), onClick: () => addPane(pid, 'chat', { nextTo: sid ?? undefined }) },
+    // The Console has no project to chat in: terminals only
+    ...(pid === CONSOLE ? [] : [{ icon: CHAT_ICON, label: t('Chat'), onClick: () => addPane(pid, 'chat', { nextTo: sid ?? undefined }) }]),
     { icon: SHELL_ICON, label: t('Shell'), onClick: () => addPane(pid, 'shell', { nextTo: sid ?? undefined }) },
-    { icon: TEAM_ICON, label: t('Orchestrate…'), onClick: () => teamMenu(pid, { nextTo: sid ?? undefined }) },
+    ...(pid === CONSOLE ? [] : [{ icon: TEAM_ICON, label: t('Orchestrate…'), onClick: () => teamMenu(pid, { nextTo: sid ?? undefined }) }]),
   ]
   if (!pane || sid == null) return add
   const s = curSession(useApp.getState().ws[pid])
@@ -53,7 +55,7 @@ function dropZone(e: React.DragEvent): Side | 'swap' {
 function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSProperties }) {
   const pane = useApp((s) => s.ws[pid].panes[sid])
   const side = useContext(SideCtx)
-  const focused = useApp((s) => s.focus === side && s.view === 'sessions' && sideSession(s, side)?.focus === sid) // only in the focused side
+  const focused = useApp((s) => s.focus === side && (s.view === 'sessions' || s.view === 'console') && sideSession(s, side)?.focus === sid) // only in the focused side
   const chat = useApp((s) => (pane?.chatId ? s.chats[pane.chatId] : null))
   const solo = useApp((s) => sideSession(s, side)?.panes.length === 1)
   const zoomed = useApp((s) => sideSession(s, side)?.zoom === sid)
@@ -208,7 +210,7 @@ export function PaneTree({ pid }: { pid: string }) {
   const tree = useApp((s) => sideSession(s, side)?.tree)
   const zoom = useApp((s) => sideSession(s, side)?.zoom)
   // the session the other side shows, for a moment, until this side's own fresh one is made (actions.ts freshBeside)
-  const taken = useApp((s) => s.sides.some((x, j) => j !== side && x.view === 'sessions' && x.pid === pid && sideSid(s, j) === sideSid(s, side)) && s.focus === side)
+  const taken = useApp((s) => pid !== CONSOLE && s.sides.some((x, j) => j !== side && x.view === 'sessions' && x.pid === pid && sideSid(s, j) === sideSid(s, side)) && s.focus === side)
   if (taken) return <div className="tiles" />
   if (tree && zoom != null && leaves(tree).includes(zoom)) return <ZoomStrip pid={pid} sids={leaves(tree)} zoom={zoom} />
   return (

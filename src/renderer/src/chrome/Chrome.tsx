@@ -7,10 +7,10 @@ import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../../shared/types'
 import { call, errText, isWin, kbd, OS } from '../api'
 import { WinControls } from './WinControls'
-import { Avatar, setPref, pickPalette, useRailIcons, useCalRail } from './Onboarding'
+import { Avatar, setPref, pickPalette, useRailIcons, useCalRail, useConsole } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
-import { DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
+import { CONSOLE, DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
 import { CHAT_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from '../panes/ChatPane'
 import { leaves } from '../panes/tree'
 import { dateLocale, t } from '../../../shared/i18n'
@@ -253,6 +253,8 @@ export function Rail({ i }: { i: number }) {
   const liveId = useApp((s) => s.meetLive?.id)
   const icons = useRailIcons()
   const calRail = useCalRail()
+  const consoleOn = useConsole()
+  useEffect(() => { if (view === 'console' && !consoleOn) set({ view: 'sessions' }) }, [view, consoleOn]) // turned off while open
   const tint = (c: string) => ({ ['--c' as any]: icons === 'solid' ? 'var(--text)' : `var(${c})` }) // Solid has no per-view colour
   const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, keys: string) => (
     <button className="nv" aria-current={view === v} style={tint(c)} onClick={() => (focusSide(i), set({ view: v }))} title={kbd(`${label} ${keys}`)}>
@@ -268,6 +270,7 @@ export function Rail({ i }: { i: number }) {
       {nv('skills', 'Skills', '--gemini', '⌘4')}
       {nv('artifacts', t('Artifacts'), '--brand', '⌘5')}
       {nv('workflows', t('Workflows & teams'), '--tunnel', '⌘6')}
+      {consoleOn && nv('console', t('Console'), '--dev', '⌘8')}
       <hr className="rsep" />
       <button className="nv" aria-current={view === 'meetings'} style={tint('--db')} onClick={() => (focusSide(i), liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? t('Meetings · {status} ⌘7', { status: REC[rec] }) : t('Meetings ⌘7'))}>
         <RailIcon name="meetings" set={icons} />
@@ -330,6 +333,8 @@ function themeMenu(icons: RailIconSet): MenuItem[] {
 }
 
 export function addPaneMenu(pid: string, nextTo?: number): MenuItem[] {
+  // The Console has no project to chat in: terminals only
+  if (pid === CONSOLE) return [{ icon: SHELL_ICON, label: t('Shell'), kbd: '⌘T', onClick: () => addPane(pid, 'shell', { nextTo }) }]
   return [
     { icon: CHAT_ICON, label: t('Chat'), onClick: () => addPane(pid, 'chat', { nextTo }) },
     { icon: SHELL_ICON, label: t('Shell'), kbd: '⌘T', onClick: () => addPane(pid, 'shell', { nextTo }) },

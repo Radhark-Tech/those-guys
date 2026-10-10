@@ -24,7 +24,7 @@ vi.mock('../panes/terms', () => ({ disposeTerm: () => {} }))
 vi.mock('../look', () => ({ loadLook: async () => {} }))
 vi.mock('./mcp', () => ({ answerMcp: () => {} }))
 vi.mock('../panes/AgentMark', () => ({ AgentLogo: () => null, AgentMark: () => null }))
-import { boot, focusSide, moveTab } from './actions'
+import { boot, focusSide, loadWs, moveTab, newSession, closeSession } from './actions'
 import { get, set, useApp, sideSid, type AppState, type Workspace } from './store'
 
 const sess = (id: string) => ({ id, name: id, panes: [], tree: null, focus: null })
@@ -59,5 +59,29 @@ describe('bug: freshBeside creates session on wrong side', () => {
     const fresh = get().ws.a.sessions[0].id
     expect(fresh).not.toBe('s1')
     expect([sideSid(get(), 0), sideSid(get(), 1)]).toEqual(['s1', fresh])
+  })
+})
+
+describe('the Console: terminals with no project', () => {
+  it('starts with one shell in the home folder (never a chat) and saves under its own name', async () => {
+    call.mockClear()
+    await loadWs('console')
+    const w = get().ws.console
+    expect(w.sessions).toHaveLength(1)
+    expect(Object.values(w.panes).map((p) => p.kind)).toEqual(['shell'])
+    expect(call).toHaveBeenCalledWith('pty:create', 'console', undefined)
+    expect(call.mock.calls.some(([name]) => name === 'chats:create' || name === 'history:sync')).toBe(false)
+    await new Promise((r) => setTimeout(r, 450))
+    expect(call.mock.calls.some(([name, pid]) => name === 'ws:set' && pid === 'console')).toBe(true)
+  })
+
+  it('a new session and closing the last one both leave a shell, not a chat', async () => {
+    await newSession('console', 'shell', true)
+    expect(get().ws.console.sessions).toHaveLength(2)
+    for (const s of [...get().ws.console.sessions]) await closeSession('console', s.id, 'shell')
+    const w = get().ws.console
+    expect(w.sessions).toHaveLength(1)
+    expect(Object.values(w.panes).every((p) => p.kind === 'shell')).toBe(true)
+    expect(call.mock.calls.some(([name]) => name === 'chats:create')).toBe(false)
   })
 })

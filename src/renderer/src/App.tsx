@@ -10,11 +10,12 @@ import { LookPrompt } from './chrome/LookPrompt'
 import { Loader } from './panes/AgentMark'
 import { SkillsView } from './chrome/Skills'
 import { ArtifactsView } from './chrome/Artifacts'
-import { Onboarding, Profile, loadProfile, WslPrompt, InstallPrompt, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
+import { Onboarding, Profile, loadProfile, WslPrompt, InstallPrompt, consoleOn, useConsole, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
 import { WorkflowsView } from './workflows/Workflows'
 import { MeetingsView } from './meetings/Meetings'
 import { ReviewView } from './review/Review'
-import { FILES, QUICK, prPid } from '../../shared/types'
+import { ConsoleView } from './console/ConsoleView'
+import { CONSOLE, FILES, QUICK, prPid } from '../../shared/types'
 import { t } from '../../shared/i18n'
 
 // Preload the editor when idle; the loading animation shows only while it's actually loading.
@@ -47,12 +48,14 @@ class ViewBoundary extends Component<{ children: ReactNode }, { err: Error | nul
 }
 
 function Welcome() {
+  const withConsole = useConsole()
   return (
     <div className="welcome">
       <div>
         <h1><span>t</span><span>h</span><span>o</span><span>s</span><span>e</span>&nbsp;guys</h1>
         <p>{t('Open a project folder to start. Your shells and chats live per project.')}</p>
         <button className="btn go" onClick={addProject}>{t('Open a folder…')}</button>
+        {withConsole && <button className="btn" style={{ marginLeft: 8 }} onClick={() => set({ view: 'console' })}>{t('Open the Console')}</button>}
       </div>
     </div>
   )
@@ -72,16 +75,18 @@ function useShortcuts() {
       if (!mod(e)) return
       if (e.altKey && e.code === 'KeyT') { e.preventDefault(); toggleDark(); return } // e.code: ⌥ turns e.key into †
       const k = e.key.toLowerCase()
-      const views = { '1': 'sessions', '2': 'code', '3': 'review', '4': 'skills', '5': 'artifacts', '6': 'workflows', '7': 'meetings' } as const
-      if (k in views) { e.preventDefault(); set({ view: views[k as keyof typeof views] }); return }
-      const pid = get().active
+      const views = { '1': 'sessions', '2': 'code', '3': 'review', '4': 'skills', '5': 'artifacts', '6': 'workflows', '7': 'meetings', '8': 'console' } as const
+      if (k in views && (k !== '8' || consoleOn())) { e.preventDefault(); set({ view: views[k as keyof typeof views] }); return }
+      const inConsole = get().view === 'console' // the Console's panes answer the same keys, in its own workspace
+      const pid = inConsole ? CONSOLE : get().active
       if (!pid) return
       const w = get().ws[pid]
+      if (!w) return
       const focus = curSession(w)?.focus ?? null
-      if (k === 'e' && !e.shiftKey) { e.preventDefault(); openEnv(pid, document.querySelector('.lane.focus .bar .envb')) }
-      else if (get().view !== 'sessions') return
+      if (k === 'e' && !e.shiftKey && !inConsole) { e.preventDefault(); openEnv(pid, document.querySelector('.lane.focus .bar .envb')) }
+      else if (get().view !== 'sessions' && !inConsole) return
       else if (k === 't') { e.preventDefault(); const b = document.querySelector('.lane.focus .ib.addp'); if (b) menuAt(b, addPaneMenu(pid)) }
-      else if (k === 'n') { e.preventDefault(); newSession(pid) }
+      else if (k === 'n') { e.preventDefault(); newSession(pid, inConsole ? 'shell' : 'chat', inConsole) }
       else if (k === 'd' && focus != null) { e.preventDefault(); addPane(pid, w.panes[focus].kind, { nextTo: focus, dir: e.shiftKey ? 'col' : 'row' }) }
       else if (k === 'enter' && e.shiftKey && focus != null) { e.preventDefault(); toggleZoom(pid, focus) }
       else if (k === 'w' && focus != null) { e.preventDefault(); closePane(pid, focus) }
@@ -153,6 +158,8 @@ function Body({ side: { pid, view, pr } }: { side: Side }) {
     <MeetingsView />
   ) : view === 'review' ? (
     <ReviewView />
+  ) : view === 'console' ? (
+    <ViewBoundary><ConsoleView /></ViewBoundary>
   ) : view === 'files' ? (
     <Code pid={FILES} />
   ) : view === 'quick' ? (

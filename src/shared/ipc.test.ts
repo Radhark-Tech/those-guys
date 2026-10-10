@@ -33,5 +33,7 @@ describe('nested payloads', () => {
     expect(PrefsPatchSchema.safeParse({ extra: 1 }).success).toBe(false)
     expect(PrefsPatchSchema.safeParse({ reviewCheckout: 'branch' }).success).toBe(true)
     expect(PrefsPatchSchema.safeParse({ reviewCheckout: 'copy' }).success).toBe(false)
+    expect(PrefsPatchSchema.safeParse({ console: true }).success).toBe(true)
+    expect(PrefsPatchSchema.safeParse({ console: 'yes' }).success).toBe(false)
   })
 })

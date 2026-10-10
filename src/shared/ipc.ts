@@ -583,6 +583,7 @@ export const PrefsPatchSchema = z.object({
   calNudge: z.boolean(),
   calRail: z.boolean(),
   snapshots: z.boolean(),
+  console: z.boolean(),
 }).partial().strict()
 
 const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'plan', 'review'] as const
