@@ -20,7 +20,7 @@ if (!onlyRun) {
 rmSync(join(dir, "node_modules"), { recursive: true, force: true });
 const store = tempDir("tg-pnpm-store-");
 // Electron 44 no longer downloads its binary on install, but the postinstall (electron-rebuild, branding) needs it: the
-// documented way is to fetch it when the first install trips on it, then install again (the command HostApp runs).
+// documented way is to fetch it when the first install trips on it, then install again.
 const electronCache = tempDir("tg-electron-cache-");
 result.install.seconds = timed("install (cold)", "sh", ["-c", "pnpm install --frozen-lockfile || { node node_modules/electron/install.js && pnpm install --frozen-lockfile; }"], { ...cwd, env: { npm_config_store_dir: store, electron_config_cache: electronCache } });
 result.install.electronBinaryBytes = diskBytes(electronCache);

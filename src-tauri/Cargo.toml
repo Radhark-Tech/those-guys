@@ -5,9 +5,6 @@ description = "Those guys: a workspace for coding agents, shells and an editor, 
 authors = ["Radhark"]
 edition = "2021"
 
-# This app is its own repo and nests inside the hostapp Cargo workspace; the empty table keeps cargo from adopting it.
-[workspace]
-
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
