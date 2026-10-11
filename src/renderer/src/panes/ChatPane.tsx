@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { useApp, get, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
+import { useApp, get, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
 import { addPane, enqueue, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
 import { call, errText, isWin, slash, kbd, mod, OS } from '../api'
 import { popAt, closePop, menuAt, openMenu, type MenuItem } from '../ui'
@@ -218,7 +218,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         out.push(<div key={k} className="u">{e.images && <Thumbs names={e.images} />}{links(e.text)}</div>)
         break
       case 'turn_start':
-        out.push(<div key={k} className="hd" style={{ ['--ac' as any]: `var(${acctColor(e.accountId)})` }}>● {modelLabel({ accountId: e.accountId, model: e.model, effort: '' })} <span>{acctName(e.accountId)}</span></div>)
+        out.push(<div key={k} className="hd" style={{ ['--ac' as any]: `var(${acctColor(e.accountId)})` }}>● {modelLabel({ accountId: e.accountId, model: e.model, effort: '' })}{e.effort && ` ${effortShort(e.effort)}`} <span>{acctName(e.accountId)}</span></div>)
         break
       case 'text': {
         // The CLI runs some commands (/permissions, /plugin…) only in its terminal UI: one click runs it there, same account and folder.

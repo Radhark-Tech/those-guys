@@ -113,7 +113,7 @@ export const isStage = (m: PermissionMode) => m === 'plan' || m === 'review'
 
 /** One normalized event stream for every agent CLI. */
 export type AgentEvent =
-  | { t: 'turn_start'; accountId: string; model: string }
+  | { t: 'turn_start'; accountId: string; model: string; effort?: string }
   | { t: 'text'; text: string }
   | { t: 'tool_start'; id: string; name: string; summary: string; input?: unknown }
   | { t: 'tool_result'; id: string; ok: boolean; summary: string }

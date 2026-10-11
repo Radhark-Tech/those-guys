@@ -699,7 +699,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
         ended = failed = false
         busy(true) // reserve the turn before another queued message can arrive
         if (!(await steer(id, text, images))) return false
-        append(id, { t: 'turn_start', accountId: account.id, model: o.model, ts: Date.now() })
+        append(id, { t: 'turn_start', accountId: account.id, model: o.model, effort: o.effort, ts: Date.now() })
         return true
       }
     },
@@ -737,7 +737,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   }
   try {
     run = startRunning(id, ctrl)
-    append(id, { t: 'turn_start', accountId: account.id, model: meta.model.model, ts: Date.now() })
+    append(id, { t: 'turn_start', accountId: account.id, model: meta.model.model, effort: meta.model.effort, ts: Date.now() })
     await (account.provider === 'claude' ? runClaude(o) : runCodex(o))
   } catch (err: any) {
     log('agent:error', `${id} ${account.provider}: ${err?.stack ?? err}`)
