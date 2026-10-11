@@ -1,6 +1,6 @@
 // The one contract between renderer and main: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import type { Account, CalEvent, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t } from './i18n'
 import type { Detected, Look, Prefs } from '../main/look'
@@ -38,6 +38,28 @@ export interface Calls {
   'pty:buffer': (id: string) => string
   'pty:alive': (id: string) => boolean
   'pty:tail': (id: string, lines?: number) => string
+
+  'ports:list': () => Ports
+  /** The popover is open (true) or closed: scan every 2s while it's open. */
+  'ports:watch': (on: boolean) => void
+  /** SIGTERM, or SIGKILL with `force`; only a pid the last scan saw listening. */
+  'ports:kill': (pid: number, force?: boolean) => void
+  /** Stop every server left behind by a closed shell. */
+  'ports:cleanDead': () => void
+  'ports:dockerStop': (id: string) => void
+  /** A public URL through ngrok. */
+  'ports:share': (port: number) => string
+  'ports:unshare': (port: number) => void
+  /** Type a command into a shell (Ctrl+C first if something runs there); `from`/`to`: it moves a port. */
+  'ports:rerun': (ptyId: string, cmd: string, from?: number, to?: number) => void
+  /** Stop whatever holds `port`, then rerun `cmd` in the shell when given. */
+  'ports:takeover': (ptyId: string, port: number, cmd?: string) => void
+  /** How much Docker cleanup would free, per kind. */
+  'ports:dockerDisk': () => DockerDisk
+  /** Docker cleanup; returns the space freed. */
+  'ports:dockerPrune': (what: DockerPrune) => string
+  /** Open the folder a listener runs in (from the last scan) as a project. */
+  'ports:openFolder': (port: number) => Project
 
   'git:status': (projectId: string) => GitStatus | null
   'git:head': (projectId: string, path: string) => string
@@ -352,6 +374,18 @@ export const ARGS: { [K in CallName]: string } = {
   'pty:buffer': 's',
   'pty:alive': 's',
   'pty:tail': 's n?',
+  'ports:list': '',
+  'ports:watch': 'b',
+  'ports:kill': 'n b?',
+  'ports:cleanDead': '',
+  'ports:dockerStop': 's',
+  'ports:share': 'n',
+  'ports:unshare': 'n',
+  'ports:rerun': 's s n? n?',
+  'ports:takeover': 's n s?',
+  'ports:openFolder': 'n',
+  'ports:dockerDisk': '',
+  'ports:dockerPrune': 'containers|images|allImages|cache|networks|volumes|system',
   'git:status': 's',
   'git:head': 's s',
   'git:branches': 's',
@@ -581,6 +615,7 @@ export const PrefsPatchSchema = z.object({
   calNudge: z.boolean(),
   calRail: z.boolean(),
   snapshots: z.boolean(),
+  portSuggest: z.boolean(),
 }).partial().strict()
 
 const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'plan', 'review'] as const

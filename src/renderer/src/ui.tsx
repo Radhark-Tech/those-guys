@@ -57,7 +57,8 @@ function useClamp(x: number, y: number, mode: 'point' | 'above' | 'below', ancho
     // content can grow after open (e.g. hovering an account with more models)
     const ro = new ResizeObserver(place)
     ro.observe(el)
-    return () => ro.disconnect()
+    addEventListener('resize', place) // a smaller window must not leave it hanging off the edge
+    return () => (ro.disconnect(), removeEventListener('resize', place))
   }, [x, y, mode, anchorH])
   return { ref, style: pos }
 }
@@ -119,13 +120,18 @@ export function Overlays() {
       if (!t.closest('.pop')) useUi.setState({ menu: null, pop: null })
     }
     const key = (e: KeyboardEvent) => e.key === 'Escape' && useUi.setState({ menu: null, pop: null, confirm: null })
+    const blur = () => useUi.setState({ menu: null, pop: null }) // a click in another app
     addEventListener('mousedown', down)
     addEventListener('keydown', key)
+    addEventListener('blur', blur)
     return () => {
       removeEventListener('mousedown', down)
       removeEventListener('keydown', key)
+      removeEventListener('blur', blur)
     }
   }, [])
+  // The tab strip drags the window, so a click there never reaches the page: while something is open it doesn't.
+  useEffect(() => void document.documentElement.classList.toggle('popping', !!(menu || pop)), [menu, pop])
   return (
     <>
       {pop && <Pop />}

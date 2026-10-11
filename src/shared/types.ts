@@ -452,3 +452,41 @@ export interface DirEntry {
   path: string
   dir: boolean
 }
+
+/** A listening TCP port (main/ports.ts). */
+export interface Listener {
+  port: number
+  pid: number // 0 for a Docker mapping whose host process this user can't see
+  process: string // vite, node, python3, com.docker.backend…
+  bind: 'local' | 'lan' // loopback only, or reachable from the network
+  projectId?: string // the open project it runs for
+  project?: string // that project's name, else the folder it runs in (named from its .git or package.json)
+  folder?: string // that folder, when it isn't an open project: "Open as project"
+  ptyId?: string // the app's shell it runs under
+  dead?: boolean // left behind: its project is open but the shell that started it is gone
+  rss: number // KB
+  uptime: number // seconds
+  docker?: { id: string; name: string; image: string; target: number }
+  share?: string // public URL while shared
+}
+export interface Ports {
+  list: Listener[]
+  tunnel: 'ngrok' | null // ngrok is installed: Expose shows
+  docker: boolean // docker is installed: the Docker section and its cleanup show
+}
+/** What Docker cleanup removes: stopped containers, dangling or all unused images, build cache, unused networks or volumes, or all but volumes. */
+export type DockerPrune = 'containers' | 'images' | 'allImages' | 'cache' | 'networks' | 'volumes' | 'system'
+/** `docker system df`: per kind, how many there are, how many are in use, and the space cleanup would free ("1.2GB"). */
+export type DockerDisk = Record<'images' | 'containers' | 'volumes' | 'cache', { total: number; active: number; reclaimable: string }>
+/** A shell pane failed to bind `port`: offer to run the same command on `to`. */
+export interface PortConflict {
+  ptyId: string
+  projectId: string
+  project: string
+  port: number
+  to: number
+  cmd: string | null // `original` moved to `to`; null when it can't be moved from outside (a port written in the code)
+  original: string | null // the command that failed, when the shell knows it
+  holder: { pid: number; process: string; project?: string; docker?: string } | null
+  again: boolean // the rerun on another port hit it too: the port is set in the code, so no second move
+}

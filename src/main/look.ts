@@ -263,6 +263,7 @@ export interface Prefs {
   calNudge?: boolean // 5 minutes before a calendar meeting with a call link, the quick bar offers to record it; unset = on
   calRail?: boolean // the next calendar meeting at the rail's bottom; unset = on
   snapshots?: boolean // while recording, a picture of each new screen someone shares in the call; unset = on
+  portSuggest?: boolean // a shell pane's "port in use" offers to rerun on a free port; unset = on
 }
 export const getPrefs = () => load<Prefs>('prefs.json', {})
 export const setPrefs = (patch: Record<string, unknown>) => save('prefs.json', { ...getPrefs(), ...patch })

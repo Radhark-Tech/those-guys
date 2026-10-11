@@ -21,5 +21,16 @@ export function t(en: string, vars?: Record<string, string | number>): string {
   return vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : s
 }
 
+/**
+ * A release's notes in the app's language. A release body carries its Portuguese after the English, folded on GitHub:
+ * `<details><summary>Português (Brasil)</summary><!-- pt-BR --> … </details>`. No such block: the notes as they are.
+ */
+export function notesIn(notes: string, l: Lang = lang): string {
+  const pt = /<details>\s*<summary>[^<]*<\/summary>\s*<!-- pt-BR -->([\s\S]*?)<\/details>/
+  const m = notes.match(pt)
+  if (!m) return notes
+  return (l === 'pt-BR' ? m[1] : notes.replace(pt, '')).trim()
+}
+
 /** The locale dates are written in: the app's language, or the OS's own format when that already is English. */
 export const dateLocale = () => (lang === 'pt-BR' ? 'pt-BR' : /^pt/i.test(Intl.DateTimeFormat().resolvedOptions().locale) ? 'en-US' : undefined)

@@ -421,6 +421,19 @@ export async function discussMeeting(m: Meeting) {
   set({ view: 'sessions' })
 }
 
+/** A new session in `pid` whose chat (the default model) has `text` in its composer, ready for a question. */
+export async function chatWithDraft(pid: string, text: string) {
+  const model = defaultModel()
+  if (!model) return toast(t('Add a Claude or Codex account first: open the model picker in any chat.'))
+  const meta = await call('chats:create', pid, model)
+  drafts.set(meta.id, { text, imgs: [] }) // before its pane exists: a composer reads its draft only when it opens
+  set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
+  const { sid } = chatPane(pid, meta)
+  const s: Session = { id: uid(), name: 'New session', panes: [sid], tree: L(sid), focus: sid }
+  updWs(pid, (w) => ({ ...w, sessions: [s, ...w.sessions], cur: s.id }))
+  set({ view: 'sessions' })
+}
+
 /** A new session in the PR's project, its chat in the PR's own worktree, with the test's report and screenshots in its composer. */
 export async function followUpPr(repo: string, n: number) {
   try {

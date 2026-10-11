@@ -63,6 +63,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .top { grid-area:top; display:flex; align-items:stretch; padding-top:8px; background:color-mix(in srgb, var(--chrome) var(--top-mix, 88%), #000); box-shadow:inset 0 -1px var(--line); -webkit-app-region:drag }
 .top > * { -webkit-app-region:no-drag }
 .top .lights { width:76px; flex:none; -webkit-app-region:drag }
+.popping .top, .popping .top .lights { -webkit-app-region:no-drag }
 /* Windows: no traffic lights on the left; its caption buttons cover the right end (window controls overlay) */
 [data-platform=win32] .top .lights { width:12px }
 [data-platform=win32] .top { padding-right:calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) }
@@ -735,6 +736,95 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 /* ---------- onboarding + profile ---------- */
 .avatar { align-self:center; margin:-8px 12px 0 auto; width:26px; height:26px; border-radius:50%; display:grid; place-items:center; background:var(--brand); color:#fff; font-weight:700; font-size:12px; -webkit-app-region:no-drag }
 .avatar.big { width:40px; height:40px; font-size:17px; border-radius:8px; flex:none; margin:0 }
+
+/* ---------- ports (chrome/Ports.tsx) ---------- */
+.portsbtn { position:relative; align-self:center; margin:-8px 8px 0 auto; width:26px; height:26px; flex:none; display:grid; place-items:center; border-radius:7px; color:var(--muted); background:var(--raised); border:1px solid var(--line2) }
+.portsbtn:hover { color:var(--text); border-color:var(--muted) }
+.portsbtn svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+.portsbtn .n { position:absolute; top:-5px; right:-6px; font:600 9.5px/1 var(--mono); padding:2px 4px; border-radius:7px; background:var(--warn); color:#000; border:2px solid var(--chrome) }
+.portsbtn + .avatar { margin-left:0 }
+.portsbtn .trace { display:none }
+.portsbtn.live .base { opacity:.3 }
+.portsbtn.live .trace { display:inline; stroke:var(--ok); stroke-dasharray:32 68; animation:ports-beat 1.8s linear infinite }
+@keyframes ports-beat { from { stroke-dashoffset:100 } to { stroke-dashoffset:0 } }
+@media (prefers-reduced-motion: reduce) { .portsbtn.live .trace { animation:none; stroke-dasharray:none } .portsbtn.live .base { opacity:0 } }
+/* the list a shade lighter than the panes, its search bar and footer a shade darker: it stands off any theme without a colour of its own */
+.ports { --po-band:color-mix(in srgb, var(--pane) 90%, #000); --po-hover:color-mix(in srgb, var(--po-bg) 90%, var(--text)); --po-bg:color-mix(in srgb, var(--pane) 94%, #fff); width:min(480px, calc(100vw - 16px)); display:flex; flex-direction:column; min-height:0; font-size:12.5px; background:var(--po-bg) }
+.pop:has(> .ports) { border-color:color-mix(in srgb, var(--line2) 55%, var(--text)) }
+.ports svg { width:14px; height:14px; flex:none; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+.po-srch { display:flex; align-items:center; gap:8px; padding:8px 10px; border-bottom:1px solid var(--line); color:var(--faint); background:var(--po-band) }
+.po-srch input { all:unset; flex:1; color:var(--text) }
+.po-srch input::placeholder { color:var(--faint) }
+.po-srch .cnt { font:11px var(--mono) }
+.po-list { padding:4px; max-height:520px; overflow:auto; min-height:0 }
+.po-grp { display:flex; align-items:center; gap:6px; width:100%; padding:8px 8px 3px; font-size:10.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--faint); font-weight:600; text-align:left }
+.po-grp span { font:10.5px var(--mono); letter-spacing:0 }
+.po-tog { display:inline-flex; align-items:center; gap:6px; font:inherit; letter-spacing:inherit; text-transform:inherit; color:inherit }
+.po-tog:hover { color:var(--muted) }
+.po-tog svg { width:11px; height:11px }
+.po-fold { width:22px; height:22px; flex:none; display:grid; place-items:center; border-radius:5px; color:var(--faint) }
+.po-fold:hover { background:var(--po-hover); color:var(--text) }
+.po-row { position:relative; display:flex; flex-wrap:wrap; align-items:center; column-gap:10px; min-height:30px; padding:0 8px; border-radius:6px; white-space:nowrap }
+.po-row:hover { background:var(--po-hover) }
+.po-row .n { width:42px; flex:none; font:600 12px var(--mono); font-variant-numeric:tabular-nums }
+.po-row .who { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--brand); font-weight:550 }
+.po-row .who i { font-style:normal; font-weight:400; color:var(--faint); margin-left:6px }
+.po-row .st { flex:none; font-size:11px; color:var(--faint); display:flex; align-items:center; gap:5px }
+.po-row .st .d { width:6px; height:6px; border-radius:50%; background:var(--ok) }
+.po-row .x { position:absolute; right:4px; top:4px; display:none; gap:2px; background:var(--po-hover); padding-left:6px }
+.po-row:hover .x { display:flex }
+.po-row:hover > .st { visibility:hidden }
+.po-row .po-ic { width:22px; height:22px; border-radius:5px; color:var(--faint); display:grid; place-items:center }
+.po-row .po-ic:hover:not(:disabled) { background:var(--line2); color:var(--text) }
+.po-row .po-expose { width:auto; padding:0 7px; font-size:11.5px; font-weight:550 }
+.po-mark { display:inline-flex; width:14px; height:14px; font-style:normal }
+.po-mark > * { width:14px; height:14px }
+.po-row .det { display:none; flex-basis:100%; padding:0 0 6px 52px; font:11px/1.6 var(--mono); color:var(--faint); overflow:hidden; text-overflow:ellipsis }
+.po-row:hover .det, .ports.details .po-row .det { display:block }
+.po-row .det.url { display:flex; align-items:center; gap:6px; color:var(--tunnel) }
+.po-row .det.url svg { width:12px; height:12px }
+.po-row .det.url b { font-weight:400; overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.po-row .det .cp { font:11px var(--sans); color:var(--muted); padding:1px 6px; border-radius:4px; border:1px solid var(--line2) }
+.po-row .det .cp:first-of-type { margin-left:auto }
+.po-row .det .cp:hover { color:var(--text); border-color:var(--muted) }
+.po-row.lan .st .d { background:var(--tunnel) }
+.po-row.shared .st { color:var(--tunnel) } .po-row.shared .st .d { background:var(--tunnel) }
+.po-row.dead .n, .po-row.dead .who, .po-row.sys .n, .po-row.sys .who { color:var(--faint) }
+.po-row.dead .st { color:var(--warn) } .po-row.dead .st .d { background:var(--warn) }
+.po-row.sys .st .d { background:var(--faint) }
+.po-row.stopping .n, .po-row.stopping .who { color:var(--muted) }
+.po-row .po-ic.stop { color:color-mix(in srgb, var(--err) 70%, var(--faint)) }
+.po-row .po-ic.stop svg { fill:currentColor; stroke:none; width:12px; height:12px }
+.po-row .po-ic.stop:hover { background:color-mix(in srgb, var(--err) 14%, transparent); color:var(--err) }
+.po-stopping { flex:none; display:inline-flex; align-items:center; gap:6px; margin:4px 0; padding:2px 8px; border-radius:5px; font-size:11px; color:var(--err); background:color-mix(in srgb, var(--err) 8%, transparent); border:1px solid color-mix(in srgb, var(--err) 40%, transparent) }
+.po-stopping:hover:not(:disabled) { background:color-mix(in srgb, var(--err) 16%, transparent) }
+.po-stopping:disabled { cursor:default }
+.po-stopping .spin { width:10px; height:10px; border-radius:50%; border:1.5px solid color-mix(in srgb, var(--err) 25%, transparent); border-top-color:var(--err); animation:spin .8s linear infinite }
+.po-clean { margin-left:auto; display:inline-flex; align-items:center; gap:4px; padding:4px 10px; border-radius:5px; font:500 11.5px var(--sans); text-transform:none; letter-spacing:0; color:var(--muted) }
+.po-clean:hover { background:var(--raised); color:var(--text) }
+.po-clean svg { width:11px; height:11px }
+.po-mi { flex:1; display:flex; align-items:baseline; justify-content:space-between; gap:18px }
+.po-mi small { font:11px var(--mono); color:var(--faint) }
+.po-empty { padding:18px 10px; text-align:center; color:var(--faint) }
+.po-ft { border-top:1px solid var(--line); padding:8px 10px; display:flex; align-items:center; gap:10px; color:var(--muted); background:var(--po-band) }
+.po-tgl { flex:1; display:flex; align-items:center; gap:8px; cursor:pointer }
+.po-tgl input { appearance:none; flex:none; width:28px; height:16px; border-radius:8px; background:var(--line2); position:relative; cursor:pointer; transition:background .15s }
+.po-tgl input::after { content:""; position:absolute; top:2px; left:2px; width:12px; height:12px; border-radius:50%; background:#fff; transition:transform .15s }
+.po-tgl input:checked { background:var(--ok) } .po-tgl input:checked::after { transform:translateX(12px) }
+.po-tgl input:focus-visible { outline:2px solid var(--brand); outline-offset:2px }
+.po-lnk { display:inline-flex; align-items:center; gap:5px; padding:3px 6px; border-radius:5px; color:var(--text) }
+.po-lnk:hover:not(:disabled) { background:var(--raised) }
+.po-lnk:disabled { color:var(--faint) }
+.po-lnk span { color:var(--warn); font:11px var(--mono) }
+.portask { position:fixed; z-index:45; right:16px; bottom:40px; width:420px; background:var(--pane); border:1px solid var(--line2); border-left:3px solid var(--warn); border-radius:8px; padding:10px 12px; box-shadow:var(--shadow) }
+.portask .pk-th { display:flex; align-items:center; gap:7px }
+.portask .pk-th svg { width:15px; height:15px; color:var(--warn); fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+.portask b { font-weight:600 }
+.portask p { margin:4px 0 0; color:var(--muted); font-size:12px }
+.portask .pk-cmd { margin-top:8px; font:12px var(--mono); background:var(--sunk); border:1px solid var(--line); border-radius:6px; padding:6px 9px; overflow-x:auto; white-space:nowrap }
+.portask .pk-acts { display:flex; align-items:center; gap:6px; margin-top:10px; font-size:12px }
+.portask .pk-acts .sp { flex:1 }
+.portask .pk-note { margin-top:7px; font-size:11px; color:var(--faint) }
 .scrim.onb { z-index:55; background:var(--bg); align-items:center }
 .onbdlg { margin:0; width:560px; max-height:calc(100vh - 80px); padding:28px; gap:14px }
 .onbdlg form { display:flex; flex-direction:column; gap:14px }
