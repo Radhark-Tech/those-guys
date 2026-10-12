@@ -6,7 +6,7 @@ import DOMPurify from 'dompurify'
 import type { Prefs, FoundProject } from '../../shared/contracts'
 import type { Detected } from '../look'
 import { SOUNDS, type Sound, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../shared/types'
-import { LANGS, dateLocale, t, type Lang, type LangPref } from '../../shared/i18n'
+import { LANGS, dateLocale, notesIn, t, type Lang, type LangPref } from '../../shared/i18n'
 import { AgentMark } from '../panes/AgentMark'
 import { CalendarSettings } from '../meetings/Calendar'
 import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts, updateAgent } from '../state/actions'
@@ -40,6 +40,8 @@ export const useRailIcons = () => useProfile((s) => s.prefs?.railIcons) ?? 'pixe
 export const useConsole = () => useProfile((s) => s.prefs?.console) === true
 export const consoleOn = () => useProfile.getState().prefs?.console === true
 export const useCalRail = () => useProfile((s) => s.prefs?.calRail) !== false
+/** A shell pane's "port in use" offers a free port; on unless turned off. */
+export const usePortSuggest = () => useProfile((s) => s.prefs?.portSuggest) !== false
 
 export function setPref(patch: Partial<Prefs>) {
   useProfile.setState((s) => ({ prefs: { ...s.prefs, ...patch } }))
@@ -505,7 +507,7 @@ export function WhatsNew() {
   const ready = useProfile((s) => s.prefs?.onboard === 'done' && !s.wslPending && !s.importing)
   const [html, setHtml] = useState('')
   useEffect(() => {
-    void window.tg.call('app:whatsNew').then((rs) => rs.length && setHtml(shipped(DOMPurify.sanitize(marked.parse(rs.map((r) => `#### ${r.tag.replace(/^v/, '')}\n\n${r.notes}`).join('\n\n'), { async: false })))))
+    void window.tg.call('app:whatsNew').then((rs) => rs.length && setHtml(shipped(DOMPurify.sanitize(marked.parse(rs.map((r) => `#### ${r.tag.replace(/^v/, '')}\n\n${notesIn(r.notes)}`).join('\n\n'), { async: false })))))
   }, [])
   if (!html || !ready) return null
   const close = () => setHtml('')

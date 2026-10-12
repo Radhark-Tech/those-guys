@@ -1,14 +1,118 @@
-# those guys
+<p align="center">
+  <img src="resources/icon.png" width="96" alt="those guys">
+</p>
 
-A desktop app for developers: terminal-native chats across your Claude and Codex accounts, your own shells in a free-form pane layout, and a code editor, in one window.
+<h1 align="center">those guys</h1>
 
-## Requirements
+<p align="center">
+  <b>Your whole dev crew in one window.</b><br>
+  Claude and Codex chats, your shells, your code, PR reviews and meetings, side by side.
+</p>
 
 - macOS on Apple Silicon, Windows x64, or Linux x64. Building from source needs [bun](https://bun.sh) 1.3 and a Rust toolchain (`rustup`); Windows also needs the WebView2 runtime (Windows 11 has it) and the MSVC build tools, while Linux needs WebKitGTK 4.1 and the system tray libraries.
 - `claude` and/or `codex` on your PATH, logged in.
 - Meetings: recording is macOS-only for now (macOS 26 and Xcode build the Swift recorder); Windows and Linux show this feature as coming soon.
+<p align="center">
+  <a href="https://github.com/Radhark-Tech/those-guys/releases/latest"><b>Download for macOS</b></a> ·
+  <a href="#features">Features</a> ·
+  <a href="#build-from-source">Build from source</a>
+</p>
 
-## Run
+![Sessions with a chat and a shell tiled, a model switch mid-chat, Code opened beside](docs/media/hero.gif)
+
+---
+
+## Why
+
+Agent CLIs live in terminals. Terminals don't know about your other accounts, your PRs, your meetings or each other. **those guys** puts a calm desktop around the CLIs you already use: they stay the engine, the app adds the cockpit.
+
+- **Uses what you have.** Runs your logged-in `claude` and `codex`. No API keys, no extra bill.
+- **Many accounts, one chat.** Switch model or account mid-conversation; context just continues.
+- **Local first.** Meetings transcribe on device; audio is never saved.
+
+## Features
+
+### Sessions: chats and shells, tiled
+
+Terminal-native chats next to your own shells (`make dev`, `ngrok`, anything) in a free-form split layout, saved per project. A sidebar keeps every session, done ones included, to pick up later.
+
+![Sessions](docs/media/sessions.png)
+
+### One model picker, every account
+
+Models grouped by the account they belong to: several Claude and Codex logins side by side. Pick one and keep talking. The new model resumes with only the turns it missed.
+
+![Model picker](docs/media/model-picker.png)
+
+### Split screen
+
+Two projects at once, or one project twice. Each side is the whole app: its own tabs, views and sessions. Middle-click a project tab to split it, drag tabs across.
+
+![Split screen and meetings](src/renderer/src/assets/news/split-meetings.gif)
+
+### Quick bar
+
+Double-tap left ⌘ anywhere on your Mac. Ask a quick question, drop a screenshot, send it to a running session, or start recording a meeting.
+
+![Quick bar](src/renderer/src/assets/news/quick-bar.gif)
+
+### Code
+
+A VS Code–grade editor (Monaco) per project: file tree, search, diffs, your VS Code theme.
+
+![Code](docs/media/code.png)
+
+### Review
+
+Every PR waiting on you, across all repos. An agent writes a guided tour of the change, flags spot-checks right on the diff lines, and answers questions about the PR (⌘J). Comment and submit to GitHub without leaving the app.
+
+![Review](docs/media/review.png)
+
+### Teams
+
+One orchestrator, many workers. The orchestrator plans and validates, workers implement and review, copies spin up as needed. You only talk to the orchestrator.
+
+![Teams](docs/media/teams.png)
+
+### Workflows
+
+Automations that run on your Claude or Codex account: on demand, on a schedule, or after a meeting. Built by describing them in a sentence.
+
+![Workflows](docs/media/workflows.png)
+
+### Ship
+
+The pink sailboat beside Done. The chat's model drafts the PR name, commit message and description from the diff; you confirm, the app commits, pushes and opens the PR.
+
+![Ship](docs/media/ship.gif)
+
+### Meetings
+
+Granola-style notes for your calls, fully on device (macOS 26 speech, no tokens, audio never written). Type along the live transcript, hit **Enhance notes**, get summary and action items. Shared screens are captured automatically. Calendar nudges with a brief from past meetings, search and Ask across every meeting, Send to Slack.
+
+![Meetings](docs/media/meetings.png)
+
+### Sync
+
+Chats, workflows, meetings and settings follow you to your other computers through a private git repo you own.
+
+![Sync](docs/media/sync.png)
+
+## Install
+
+**macOS (Apple Silicon):** download the `.dmg` from [Releases](https://github.com/Radhark-Tech/those-guys/releases) and drag the app to Applications. The build isn't notarized yet, so the first launch is blocked: **System Settings → Privacy & Security → Open Anyway**, or
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Those guys.app"
+```
+
+You need `claude` and/or `codex` on your PATH, logged in. On first run the app offers your existing logins as the default accounts. More accounts: any chat's model picker → **Add an account**.
+
+Meetings need macOS 26.
+
+## Build from source
+
+Needs Node 24 and pnpm 10 (Meetings also need Xcode, to build the Swift recorder).
 
 ```sh
 bun install
@@ -21,7 +125,10 @@ On first run the app offers your existing logins (`~/.claude`, `~/.codex`) as th
 
 `TG_USER_DATA=/some/dir bun run dev` runs against a throwaway data folder. `TG_DEV_PORT=9555 bun run dev` also opens a debug socket (`src-tauri/src/dev.rs`) that evaluates JavaScript in a window: `echo 'document.title' | nc 127.0.0.1 9555`.
 
-## How it works
+Google Calendar in Meetings needs a Google OAuth client (Desktop app, Calendar API on): put its id and secret in `.env.local` as in `.env.example` before building.
+
+<details>
+<summary><b>How it works</b></summary>
 
 - **Shell and sidecar.** The app is a [Tauri](https://tauri.app) shell (`src-tauri`, Rust) and a Bun sidecar (`sidecar`). The shell owns the OS and local data plane: windows, menu, tray, dialogs, notifications, clipboard, keychain, PTYs (`pty.rs`), project files, Git, workspace state, the editor provider, local LSP and the `tg-asset://` protocol. The sidecar runs the backend (`backend`), compiled with `bun build --compile`: agents, chats, streaming, workflows, MCP and external integrations. It asks the shell for OS capabilities through `sidecar/host`, over JSON lines on stdin/stdout (`sidecar/rpc.ts`, `src-tauri/src/rpc.rs`). The page (React, Vite) reaches the shell through the thin bridge at `src/bridge/tauri.ts`. PTYs are in Rust because node-pty's addon delivers no data on bun (`docs/tauri-migration/SPIKE.md`).
 - **Bun backend** (`backend`, in the sidecar) owns agents (`agents/claude.ts` via the Claude Agent SDK, `agents/codex.ts` via `codex exec --json`), chats and integrations. Its Git/files/PTy/LSP handlers remain only as an internal fallback for PR checkouts and WSL paths, where the Bun-side runtime already resolves the project.
@@ -32,12 +139,15 @@ On first run the app offers your existing logins (`~/.claude`, `~/.codex`) as th
 - **Windows/Linux** (`platform.ts`): native Tauri windows, shell panes, Git, LSP and the Bun sidecar run on both platforms. Windows also supports PowerShell, npm `.cmd` shims, a named pipe for agent control and WSL projects. Meeting recording and shared-screen snapshots are coming soon outside macOS.
 - **Web app** (`src`): React + zustand. The pane layout is an n-ary split tree (`panes/tree.ts`), saved per project in `<userData>/ws/<project>.json`.
 
-## Known limits
+</details>
 
-- Codex runs through `codex exec`, which has no interactive approvals: the sandbox (`workspace-write`, or `read-only` in plan mode) is the permission boundary. Inline approvals for Codex need its app-server protocol.
+<details>
+<summary><b>Known limits</b></summary>
+
+- Codex runs through `codex exec`, which has no interactive approvals: the sandbox (`workspace-write`, or `read-only` in plan mode) is the permission boundary.
 - Usage meters come from Claude's rate-limit events, so they appear after the first reply. Codex doesn't report limits to the CLI.
-- Compact on Codex drops the thread, and the next turn starts from a condensed handoff pack.
-- Meetings transcribe in one language per meeting (Português or English), and "Them" is everything the Mac plays. Speaker labels are only Me and Them.
+- Compact on Codex drops the thread; the next turn starts from a condensed handoff pack.
+- Meetings transcribe in one language per meeting (Português or English). Speakers are only Me and Them.
 
 ## Install (macOS, Apple Silicon)
 
@@ -54,3 +164,4 @@ Publishing a release runs `.github/workflows/windows.yml`, which builds the inst
 ## Install (Linux)
 
 The Linux build is produced as an AppImage and `.deb` in CI. The desktop shell, sidecar, terminals, Git and editor run there; meeting recording is coming soon. Install WebKitGTK 4.1 and the tray libraries before building from source.
+</details>

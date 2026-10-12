@@ -46,6 +46,7 @@ export interface Prefs {
   calRail?: boolean
   console?: boolean
   snapshots?: boolean
+  portSuggest?: boolean
 }
 
 export interface HistoryFound {

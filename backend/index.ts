@@ -10,6 +10,7 @@ import { ARGS, badArgs, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, Q
 import { load, save } from './store'
 import { onNotice, onShellGone, serve } from '../sidecar/rpc'
 import * as pty from './pty'
+import * as ports from './ports'
 import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, isSha } from './git'
 import { inside, insideAny, listDir, createPath, renamePath, trashPath, allFiles, search, replaceIn, headText, watchProject, viaProvider, pStat, pReaddir, pRead, pWrite, pMkdir, pDelete, pRename } from './files'
 import * as lsp from './lsp'
@@ -189,7 +190,7 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
   }
 })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:notes', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:notes', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
 const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build'])
 
@@ -247,6 +248,24 @@ function registerIpc() {
   fallback('fs:reveal', (_e, projectId, path) => {
     if (path.startsWith(projectPath(projectId))) desktop.reveal(normalize(path))
   })
+  // ports
+  handle('ports:list', () => ports.list())
+  handle('ports:watch', (_e, on) => ports.watch(on))
+  handle('ports:kill', (_e, pid, force) => ports.kill(pid, force))
+  handle('ports:cleanDead', () => ports.cleanDead())
+  handle('ports:dockerStop', (_e, id) => ports.dockerStop(id))
+  handle('ports:share', (_e, port) => ports.share(port))
+  handle('ports:unshare', (_e, port) => ports.unshare(port))
+  handle('ports:rerun', (_e, ptyId, cmd, from, to) => ports.rerun(ptyId, cmd, from, to))
+  handle('ports:takeover', (_e, ptyId, port, cmd) => ports.takeover(ptyId, port, cmd))
+  handle('ports:dockerDisk', () => ports.dockerDisk())
+  handle('ports:dockerPrune', (_e, what) => ports.dockerPrune(what))
+  handle('ports:openFolder', (_e, port) => {
+    const f = ports.folderOf(port)
+    if (!f) throw new Error(t('That server isn’t running anymore.'))
+    return openPath(f)
+  })
+
   fallback('fs:browse', async (_e, projectId, path, errorMessage) => {
     if (!/\.html?$/i.test(path)) return
     const root = projectPath(projectId)
@@ -612,6 +631,7 @@ app.ready().then(() => {
   chats.onTurnEnd(sync.syncLater)
   registerIpc()
   if (getPrefs().mcp) mcp.startMcp(mcpDeps)
+  ports.startPorts(mcpDeps)
   if (getPrefs().awake) setAwake(true)
   createWindow().on('focus', () => (sync.syncSoon(), gcal.refreshSoon()))
   // remotes first: a repo's synced chats are matched by them
@@ -672,6 +692,7 @@ function stopWork() {
   chats.stopAll()
   lsp.stopAllServers()
   mcp.stopMcp()
+  ports.stopPorts()
 }
 // the shell going away without asking (a crash, a kill, a dev restart) is a quit nobody can be asked about; its shells hang up with it
 onShellGone(stopWork)
