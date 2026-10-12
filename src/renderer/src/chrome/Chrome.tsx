@@ -9,6 +9,7 @@ import { call, errText, isWin, kbd, OS } from '../api'
 import { WinControls } from './WinControls'
 import { Avatar, setPref, pickPalette, useRailIcons, useCalRail, useConsole } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
+import { PortsButton } from './Ports'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
 import { CONSOLE, DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../../shared/types'
 import { CHAT_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from '../panes/ChatPane'
@@ -20,7 +21,7 @@ import { dateLocale, t } from '../../../shared/i18n'
 const useDrag = create<{ pid: string | null; from: number }>(() => ({ pid: null, from: 0 }))
 const endDrag = () => useDrag.setState({ pid: null })
 
-/** Side `i`'s strip: its projects (all of them with one side), the Quick and Files tabs, + and, on the last side, the avatar. */
+/** Side `i`'s strip: its projects (all of them with one side), the Quick and Files tabs, + and, on the last side, ports and the avatar. */
 export function ProjectTabs({ i }: { i: number }) {
   const projects = useApp((s) => s.projects)
   const ids = useApp(useShallow((s) => tabsOf(s, i)))
@@ -170,7 +171,7 @@ export function ProjectTabs({ i }: { i: number }) {
       ])}>
         <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
       </button>
-      {i === n - 1 && <Avatar />}
+      {i === n - 1 && <><PortsButton /><Avatar /></>}
       {isWin && i === n - 1 && <WinControls />}
       {creating && <NewProject onClose={() => setCreating(false)} />}
       {/* a tab dragged onto the window's left or right half opens there as a side; split, onto the other side it moves there */}

@@ -10,6 +10,7 @@ import { LookPrompt } from './chrome/LookPrompt'
 import { Loader } from './panes/AgentMark'
 import { SkillsView } from './chrome/Skills'
 import { ArtifactsView } from './chrome/Artifacts'
+import { PortAsk, loadPorts } from './chrome/Ports'
 import { Onboarding, Profile, loadProfile, WslPrompt, InstallPrompt, consoleOn, useConsole, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
 import { WorkflowsView } from './workflows/Workflows'
 import { MeetingsView } from './meetings/Meetings'
@@ -211,6 +212,7 @@ export function App() {
     if (!ready) return
     preloadCode()
     loadProfile()
+    loadPorts()
   }, [ready])
   if (!ready) return null
   return (
@@ -237,6 +239,7 @@ export function App() {
       <UpdatePrompt />
       <WhatsNew />
       <Profile />
+      <PortAsk />
       <Onboarding />
     </div>
   )

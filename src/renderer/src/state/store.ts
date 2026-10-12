@@ -266,6 +266,8 @@ export const modelLabel = (m: ModelChoice): string => {
 // Effort levels are values (sent to the CLIs); only their labels are translated.
 const EFFORTS: Record<string, string> = { minimal: t('Minimal'), low: t('Low'), medium: t('Medium'), high: t('High'), xhigh: t('Xhigh'), max: t('Max') }
 export const effortLabel = (e: string) => EFFORTS[e] ?? e[0].toUpperCase() + e.slice(1)
+const SHORT: Record<string, string> = { minimal: 'Min', low: 'L', medium: 'M', high: 'H', xhigh: 'XH', max: 'Max' }
+export const effortShort = (e: string) => SHORT[e] ?? e.toUpperCase()
 /** A model's efforts; `default` follows the account's default model. */
 export const effortsOf = (m: ModelChoice) => {
   const a = acct(m.accountId)

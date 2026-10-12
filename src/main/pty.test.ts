@@ -11,7 +11,7 @@ vi.mock('node:readline', () => ({ createInterface: () => stdin }))
 vi.mock('../sidecar/host', () => ({ app: { packaged: false, resources: '/nowhere' } }))
 
 import { listen } from '../sidecar/rpc'
-import { createShell, writeShell, resizeShell, killShell, killOwnedBy, bufferOf, alive, busyShells, killAll, tailOf } from './pty'
+import { createShell, writeShell, resizeShell, killShell, killOwnedBy, bufferOf, alive, busyShells, killAll, tailOf, onConflict } from './pty'
 import { SERVERS, startServer, sendToServer, stopProject, stopAllServers } from './lsp'
 
 /* ---------- the fake Rust shell on the other end of the sidecar's stdio ---------- */
@@ -131,6 +131,16 @@ describe('write / resize / kill', () => {
 })
 
 describe('liveness and exit', () => {
+  it('reports a port conflict from Rust PTY output, including split lines', async () => {
+    const id = await createShell(page(), 'p1', '/tmp', 'bun run dev')
+    const conflict = vi.fn()
+    onConflict(conflict)
+    feed({ method: 'pty.data', params: { id, data: 'port 5173 is already ' } })
+    feed({ method: 'pty.data', params: { id, data: 'in use\n' } })
+    expect(conflict).toHaveBeenCalledWith(id, 5173)
+    onConflict(null)
+  })
+
   it('pty.exit clears the shell: not alive, no writes', async () => {
     const id = await createShell(page(), 'p1', '/tmp')
     feed({ method: 'pty.exit', params: { id } })

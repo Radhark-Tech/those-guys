@@ -264,6 +264,7 @@ export interface Prefs {
   calRail?: boolean // the next calendar meeting at the rail's bottom; unset = on
   console?: boolean // the Console in the rail (terminals without a project); unset = off
   snapshots?: boolean // while recording, a picture of each new screen someone shares in the call; unset = on
+  portSuggest?: boolean // a shell pane's "port in use" offers to rerun on a free port; unset = on
 }
 export const getPrefs = () => load<Prefs>('prefs.json', {})
 export const setPrefs = (patch: Record<string, unknown>) => save('prefs.json', { ...getPrefs(), ...patch })

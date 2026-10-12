@@ -5,16 +5,46 @@ import { homedir } from 'node:os'
 import { host, onNotice } from '../sidecar/rpc'
 import { isWin, which, wslOf } from './platform'
 import type { Page } from '../sidecar/host'
+import { conflictPort } from './portfix'
 
 const live = new Map<string, string>() // shell id → the project it runs for; closing the project kills it
+const shellInfo = new Map<string, { owner: string; cmd?: string }>()
+const flagged = new Map<string, Map<number, number>>()
+const lines = new Map<string, string>()
 /** PowerShell 7 when installed, else the one Windows ships. */
 let pwsh: string | undefined
 const winShell = () => (pwsh ??= which('pwsh.exe') ? 'pwsh.exe' : 'powershell.exe')
 
+/** Escape sequences and carriage returns out of terminal output. */
+// eslint-disable-next-line no-control-regex
+export const plain = (s: string) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\r/g, '')
+
+let conflictFn: ((id: string, port: number) => void) | null = null
+/** Called when a shell's output says a port is taken (-1: without naming it). */
+export const onConflict = (fn: typeof conflictFn) => void (conflictFn = fn)
+
 // a shell that dies at once says so before pty.create answers: kept here until it does
 const early = new Set<string>()
 let creating = 0
-onNotice('pty.exit', ({ id }: { id: string }) => void (!live.delete(id) && creating && early.add(id)))
+onNotice('pty.exit', ({ id }: { id: string }) => {
+  const wasLive = live.delete(id)
+  shellInfo.delete(id)
+  flagged.delete(id)
+  lines.delete(id)
+  if (!wasLive && creating) early.add(id)
+})
+onNotice('pty.data', ({ id, data }: { id: string; data: string }) => {
+  const chunks = ((lines.get(id) ?? '') + plain(data)).split('\n')
+  lines.set(id, chunks.pop()!.slice(-2000))
+  const seen = flagged.get(id) ?? new Map<number, number>()
+  flagged.set(id, seen)
+  for (const line of chunks) {
+    const port = conflictPort(line)
+    if (port === null || Date.now() - (seen.get(port) ?? 0) < 5000) continue
+    seen.set(port, Date.now())
+    conflictFn?.(id, port)
+  }
+})
 
 const queues = new Map<string, Promise<unknown>>()
 /** One shell's writes, resizes and kill go in the order made, each after the last is done: the shell runs requests concurrently. */
@@ -37,7 +67,10 @@ export async function createShell(wc: Page, owner: string, cwd: string, cmd?: st
   // Unique across restarts: the shell makes ids that saved panes can never match.
   creating++
   const id = await host<string>('pty.create', { window: wc.id, shell, args, cwd: w ? homedir() : cwd, env, cmd: cmd ?? null }).finally(() => creating--)
-  if (!early.delete(id)) live.set(id, owner)
+  if (!early.delete(id)) {
+    live.set(id, owner)
+    shellInfo.set(id, { owner, cmd })
+  }
   if (!creating) early.clear()
   return id
 }
@@ -49,9 +82,28 @@ export const resizeShell = (id: string, cols: number, rows: number) => {
 }
 export const bufferOf = (id: string): Promise<string> => (live.has(id) ? host<string>('pty.buffer', { id }) : Promise.resolve(''))
 export const alive = (id: string) => live.has(id)
+/** The app's shells: Rust owns the process, so the metadata comes from its PTY registry. */
+export async function shellList() {
+  const shells = await host<{ id: string; pid: number }[]>('pty.list').catch(() => [])
+  return shells.flatMap((shell) => {
+    const info = shellInfo.get(shell.id)
+    return info ? [{ ...shell, ...info }] : []
+  })
+}
+/** Whether a shell is at its prompt or still running its pane's command. */
+export async function shellState(id: string): Promise<'idle' | 'job' | 'cmd' | null> {
+  if (!live.has(id)) return null
+  const busy = await host<string[]>('pty.busy', { ids: [id] }).catch(() => [])
+  return busy.length ? 'job' : 'idle'
+}
+/** Forget the ports this shell reported, so a rerun that hits the same one is reported again. */
+export const clearFlags = (id: string) => flagged.get(id)?.clear()
 
 export function killShell(id: string): void {
   if (!live.delete(id)) return
+  shellInfo.delete(id)
+  flagged.delete(id)
+  lines.delete(id)
   inOrder(id, 'pty.kill', { id })
 }
 
@@ -62,6 +114,9 @@ export const busyShells = async (): Promise<string[]> => (isWin || !live.size ? 
 /** Quit: hang up every shell, then SIGKILL any process group that ignored it (servers that trap SIGHUP). */
 export async function killAll() {
   live.clear()
+  shellInfo.clear()
+  flagged.clear()
+  lines.clear()
   await host('pty.killAll').catch(() => {})
 }
 export const killOwnedBy = (owner: string) => [...live].forEach(([id, o]) => o === owner && killShell(id))

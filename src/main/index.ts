@@ -10,6 +10,7 @@ import { ARGS, badArgs, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, P
 import { load, save } from './store'
 import { serve } from '../sidecar/rpc'
 import * as pty from './pty'
+import * as ports from './ports'
 import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, isSha } from './git'
 import { inside, insideAny, listDir, createPath, renamePath, trashPath, allFiles, search, replaceIn, headText, watchProject, unwatchProject, viaProvider, pStat, pReaddir, pRead, pWrite, pMkdir, pDelete, pRename } from './files'
 import * as lsp from './lsp'
@@ -154,7 +155,7 @@ const handle = <K extends CallName>(name: K, fn: (e: Page, ...args: Parameters<C
     }
   })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:notes', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:notes', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
 const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'skills:write', 'fs:search', 'fs:replace', 'git:commit', 'workflows:build', 'teams:build'])
 
@@ -249,6 +250,24 @@ function registerIpc() {
   handle('pty:buffer', (_e, id: string) => pty.bufferOf(id))
   handle('pty:alive', (_e, id: string) => pty.alive(id))
   handle('pty:tail', (_e, id: string, lines?: number) => pty.tailOf(id, lines))
+
+  // ports
+  handle('ports:list', () => ports.list())
+  handle('ports:watch', (_e, on) => ports.watch(on))
+  handle('ports:kill', (_e, pid, force) => ports.kill(pid, force))
+  handle('ports:cleanDead', () => ports.cleanDead())
+  handle('ports:dockerStop', (_e, id) => ports.dockerStop(id))
+  handle('ports:share', (_e, port) => ports.share(port))
+  handle('ports:unshare', (_e, port) => ports.unshare(port))
+  handle('ports:rerun', (_e, ptyId, cmd, from, to) => ports.rerun(ptyId, cmd, from, to))
+  handle('ports:takeover', (_e, ptyId, port, cmd) => ports.takeover(ptyId, port, cmd))
+  handle('ports:dockerDisk', () => ports.dockerDisk())
+  handle('ports:dockerPrune', (_e, what) => ports.dockerPrune(what))
+  handle('ports:openFolder', (_e, port) => {
+    const f = ports.folderOf(port)
+    if (!f) throw new Error(t('That server isn’t running anymore.'))
+    return openPath(f)
+  })
 
   // git + files, scoped to a project
   handle('git:status', (_e, projectId: string) => gitStatus(projectPath(projectId)))
@@ -673,6 +692,7 @@ app.ready().then(() => {
   chats.onTurnEnd(sync.syncLater)
   registerIpc()
   if (look.getPrefs().mcp) mcp.startMcp(mcpDeps)
+  ports.startPorts(mcpDeps)
   if (look.getPrefs().awake) setAwake(true)
   createWindow().on('focus', () => (sync.syncSoon(), gcal.refreshSoon()))
   // remotes first: a repo's synced chats are matched by them
@@ -749,6 +769,7 @@ app.onQuit(async () => {
     chats.stopAll()
     lsp.stopAllServers()
     mcp.stopMcp()
+    ports.stopPorts()
     await pty.killAll()
   } finally {
     asking = false

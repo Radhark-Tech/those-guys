@@ -118,6 +118,7 @@ pub async fn handle(app: AppHandle, method: String, params: Value) -> Result<Val
             Ok(Value::Null)
         }
         "pty.buffer" => Ok(Value::String(state.ptys.buffer(text(&params, "id")?))),
+        "pty.list" => Ok(json!(state.ptys.list())),
         "pty.kill" => {
             state.ptys.kill(text(&params, "id")?);
             Ok(Value::Null)
