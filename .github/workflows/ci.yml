@@ -38,6 +38,8 @@ jobs:
           workspaces: src-tauri
       - run: bun install --frozen-lockfile
       - run: bun run dist
+        env:
+          NO_STRIP: ${{ runner.os == 'Linux' && 'true' || 'false' }}
       - uses: actions/upload-artifact@v4
         with:
           name: those-guys-${{ matrix.os }}
