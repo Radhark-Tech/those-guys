@@ -99,6 +99,33 @@ jobs:
           test -x "$cache/AppRun-x86_64"
           test -s "$cache/linuxdeploy-07333c6-x86_64.AppImage"
           test -x "$cache/linuxdeploy-07333c6-x86_64.AppImage"
+      - name: Make ldd tolerate Bun binaries
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ ! -x /usr/bin/ldd.real ]]; then
+            sudo cp /usr/bin/ldd /usr/bin/ldd.real
+          fi
+
+          sudo tee /usr/bin/ldd > /tmp/ldd-wrapper <<'WRAPPER'
+          #!/bin/bash
+          set -e
+
+          case "${1:-}" in
+            */those-guys-sidecar|*/those-guys-sidecar-*|*/tsc/tsc)
+              if /usr/bin/ldd.real "$@"; then
+                exit 0
+              fi
+              echo " statically linked (Bun binary)"
+              exit 0
+              ;;
+          esac
+
+          exec /usr/bin/ldd.real "$@"
+          WRAPPER
+          sudo chmod +x /usr/bin/ldd
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: hostapp/src/apps/those-guys/src-tauri
