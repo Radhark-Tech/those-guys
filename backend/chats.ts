@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { desktop, notify, Window, type Page } from '../sidecar/host'
 import { QUICK, SOUNDS, isStage, type Sound } from '../shared/types'
 import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
-import { load, save, appendLine, readLines, dataDir, replaceFile } from './store'
+import { load, save, appendLine, appendLineAsync, flushAppends, readLines, dataDir, replaceFile } from './store'
 import { log } from './log'
 import { getAccount, listAccounts } from './accounts'
 import { buildPack, toTurns } from './agents/handoff'
@@ -29,6 +29,8 @@ export function titleOf(text: string, max = 140): string {
   return cut.slice(0, cut.lastIndexOf(' ') > 20 ? cut.lastIndexOf(' ') : max).replace(/[,.;:\s]+$/, '') + '…'
 }
 const logs = new Map<string, LogEntry[]>()
+const MAX_LOG_CACHE = 16
+const logWriteFailures = new Set<string>()
 type Running = { ctrl: AbortController; busy: boolean; done: Promise<void>; finish: () => void; next?: (text: string, images: string[]) => Promise<boolean> }
 const running = new Map<string, Running>()
 function startRunning(id: string, ctrl: AbortController): Running {
@@ -76,16 +78,37 @@ const all = () => (metas ??= load<Record<string, ChatMeta>>('chats.json', {}))
 const persist = () => save('chats.json', all())
 
 export function logOf(id: string): LogEntry[] {
-  if (!logs.has(id)) logs.set(id, readLines<LogEntry>(`chats/${id}.jsonl`))
-  return logs.get(id)!
+  const cached = logs.get(id)
+  if (cached) {
+    logs.delete(id)
+    logs.set(id, cached)
+    return cached
+  }
+  const entries = readLines<LogEntry>(`chats/${id}.jsonl`)
+  logs.set(id, entries)
+  for (const old of logs.keys()) {
+    if (logs.size <= MAX_LOG_CACHE) break
+    if (running.has(old)) continue
+    logs.delete(old)
+  }
+  return entries
 }
 
 function append(id: string, entry: LogEntry) {
   logOf(id).push(entry)
-  appendLine(`chats/${id}.jsonl`, entry)
+  void appendLineAsync(`chats/${id}.jsonl`, entry).then(() => logWriteFailures.delete(id)).catch((err) => {
+    log('chat:write', `${id}: ${err?.message ?? err}`)
+    if (!logWriteFailures.has(id)) {
+      logWriteFailures.add(id)
+      send('chat:error', { chatId: id, text: t('Could not save this chat: {error}', { error: String(err?.message ?? err) }) })
+    }
+  })
   send('chat:entry', { chatId: id, entry })
   if (entry.t === 'user' && !isCmd(entry.text)) retitleSoon(id)
-  if (entry.t === 'turn_end') turnEnded()
+  if (entry.t === 'turn_end') {
+    void flushAppends().catch(() => {})
+    turnEnded()
+  }
   const needs = entry.t === 'permission' || entry.t === 'question' || entry.t === 'plan'
   if (needs) notifyNeeded(id, entry)
   if (needs && getPrefs().soundDecision) chime(getPrefs().sound)
@@ -247,6 +270,7 @@ let turnEnded = () => {}
 export const onTurnEnd = (f: () => void) => (turnEnded = f)
 export const allChats = () => Object.values(all())
 export const isBusy = (id: string) => running.get(id)?.busy ?? false
+export const flushLogs = () => flushAppends()
 export const chatLogFile = (id: string) => join(dataDir(), 'chats', `${id}.jsonl`)
 /** A chat from another computer, or this one's copy replaced by a longer one from there; an open pane reloads it. */
 export function putSynced(meta: ChatMeta, log: string) {

@@ -14,6 +14,7 @@ interface Entry {
   exited: boolean
   replaying: boolean // until the saved buffer lands; live data before that is already in it
   onExit?: () => void
+  disposeTimer?: ReturnType<typeof setTimeout>
 }
 const terms = new Map<string, Entry>()
 
@@ -60,6 +61,12 @@ window.tg.on((ch, p) => {
       e.exited = true
       e.term.write(`\r\n\x1b[2m[process exited with ${p.exitCode}]\x1b[0m\r\n`)
       e.onExit?.()
+      // Keep visible scrollback briefly, but do not retain detached terminals forever.
+      if (e.disposeTimer) clearTimeout(e.disposeTimer)
+      e.disposeTimer = setTimeout(() => {
+        e.disposeTimer = undefined
+        if (e.exited && !e.el.isConnected) disposeTerm(p.id)
+      }, 30_000)
     }
   }
 })
@@ -84,7 +91,7 @@ export function getTerm(ptyId: string): Entry {
     lineHeight: 1.25,
     cursorBlink: true,
     allowProposedApi: true,
-    scrollback: 5000,
+    scrollback: 2000,
     macOptionIsMeta: true,
     theme: theme(),
   })
@@ -144,6 +151,9 @@ export function getTerm(ptyId: string): Entry {
 export const peekTerm = (ptyId: string) => terms.get(ptyId)
 
 export function disposeTerm(ptyId: string) {
-  terms.get(ptyId)?.term.dispose()
+  const e = terms.get(ptyId)
+  if (!e) return
+  if (e.disposeTimer) clearTimeout(e.disposeTimer)
+  e.term.dispose()
   terms.delete(ptyId)
 }

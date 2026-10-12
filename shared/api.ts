@@ -124,6 +124,8 @@ export interface Calls {
 
   'chats:create': (projectId: string, model: ModelChoice, mode?: PermissionMode) => ChatMeta
   'chats:get': (id: string) => { meta: ChatMeta; entries: LogEntry[]; busy: boolean }
+  /** Flush queued chat log writes before the app quits. */
+  'chats:flush': () => void
   /** The quick bar's chats, outside any project (the Quick group in Sessions). */
   'chats:quick': () => ChatMeta[]
   /** `images` are names from chats:image. */
@@ -435,6 +437,7 @@ export const ARGS: { [K in CallName]: string } = {
   'skills:trash': 's s',
   'chats:create': 's o agent|default|acceptEdits|auto|plan|review?',
   'chats:get': 's',
+  'chats:flush': '',
   'chats:send': 's s s[]?',
   'chats:image': 's u8 png|jpeg|gif|webp',
   'chats:file': 's s u8',

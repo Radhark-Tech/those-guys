@@ -190,7 +190,7 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
   }
 })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:notes', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:notes', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
 const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build'])
 
@@ -362,6 +362,7 @@ function registerIpc() {
   })
   handle('chats:quick', () => chats.allChats().filter((m) => m.projectId === QUICK))
   handle('chats:get', (_e, id) => chats.getChat(id))
+  handle('chats:flush', () => chats.flushLogs())
   handle('chats:send', (_e, id, text, images) => chats.sendSafe(id, text, images))
   handle('chats:model', (_e, id, model) => chats.setModel(id, ModelChoiceSchema.parse(model)))
   handle('chats:mode', (_e, id, mode) => chats.setMode(id, mode))
@@ -452,9 +453,9 @@ function registerIpc() {
   handle('meetings:list', () => meetings.listMeetings())
   handle('meetings:get', (_e, id) => meetings.getMeeting(id))
   handle('meetings:current', () => meetings.current())
-  handle('meetings:start', (_e, title, lang, mic, label, key) => {
+  handle('meetings:start', async (_e, title, lang, mic, label, key) => {
     const event = key ? gcal.eventFor(key) : undefined
-    const m = meetings.startMeeting(title, lang, mic, label ?? event?.label, event)
+    const m = await meetings.startMeetingAsync(title, lang, mic, label ?? event?.label, event)
     gcal.dismiss()
     return m
   })

@@ -1,6 +1,9 @@
 import { app } from '../sidecar/host'
 import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync, renameSync } from 'node:fs'
+import { appendFile, mkdir } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
+
+const appendQueues = new Map<string, Promise<void>>()
 
 export const dataDir = () => app.path('userData')
 
@@ -36,6 +39,21 @@ export function appendLine(name: string, obj: unknown): void {
   mkdirSync(dirname(file), { recursive: true })
   appendFileSync(file, JSON.stringify(obj) + '\n')
 }
+
+/** Queue hot-path log writes so a streamed agent event does not block the Bun event loop on every entry. */
+export function appendLineAsync(name: string, obj: unknown): Promise<void> {
+  const file = join(dataDir(), name)
+  const previous = appendQueues.get(file) ?? Promise.resolve()
+  const next = previous.catch(() => {}).then(async () => {
+    await mkdir(dirname(file), { recursive: true })
+    await appendFile(file, JSON.stringify(obj) + '\n')
+  })
+  appendQueues.set(file, next)
+  void next.finally(() => appendQueues.get(file) === next && appendQueues.delete(file)).catch(() => {})
+  return next
+}
+
+export const flushAppends = () => Promise.all([...appendQueues.values()]).then(() => undefined)
 
 export function readLines<T>(name: string): T[] {
   const file = join(dataDir(), name)

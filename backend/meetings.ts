@@ -14,6 +14,7 @@ import { log } from './log'
 import { replaceFile } from './store'
 import { dateLocale, t } from '../shared/i18n'
 import { PUBLIC } from '../shared/cal'
+import { available as toolkitAvailable, meetings as toolkitMeetings } from './toolkit'
 
 /** ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/: meeting.json, transcript.md, notes.md (what the user typed), snapshots/<hh-mm-ss>.jpg (screens shared in it), summary.md, and actions.json (what's still open) once summarized. */
 export const meetingsDir = () => join(home(), 'meetings')
@@ -69,6 +70,7 @@ const snapshots = (id: string) => {
 export const getMeeting = (id: string) => ({ meta: readMeta(known(id)), transcript: read(id, 'transcript.md'), notes: read(id, 'notes.md'), summary: read(id, 'summary.md'), snapshots: snapshots(id) })
 /** What the user types in the meeting, kept as they go; the summary enhances it. */
 export function saveNotes(id: string, text: string) {
+  if (toolkitAvailable) void toolkitMeetings.notes(id, text).catch((error) => log('meetings', `notes ${id}: ${error}`))
   const f = join(dirOf(known(id)), 'notes.md')
   writeFileSync(f + '.tmp', text)
   replaceFile(f + '.tmp', f)
@@ -84,7 +86,7 @@ export function snapshotPath(id: string, file: string): string | null {
 
 /* ---------- recording: one meetingd process per meeting ---------- */
 
-let cur: { id: string; proc: ChildProcess; shots?: ChildProcess; startedAt: number; status: MeetingState['status']; error?: string } | null = null
+let cur: { id: string; proc?: ChildProcess; shots?: ChildProcess; startedAt: number; status: MeetingState['status']; error?: string; quiet?: ReturnType<typeof setInterval>; lastHeard?: number; warned?: boolean; lines?: number } | null = null
 /** The meeting being recorded, so a reloaded window picks it back up. */
 export const current = (): MeetingState | null => cur && { id: cur.id, status: cur.status }
 
@@ -95,8 +97,46 @@ function state(s: MeetingState) {
   else quick.meetingOn()
 }
 
+if (toolkitAvailable) {
+  void toolkitMeetings.current().then((running) => {
+    if (running) cur = { id: running.id, startedAt: Date.now(), status: running.status as MeetingState['status'] }
+  }).catch(() => {})
+  toolkitMeetings.subscribe((event) => {
+    if (event.type === 'state') {
+      if (event.status === 'stopped' || event.status === 'error') {
+        if (cur?.quiet) clearInterval(cur.quiet)
+        if (event.status === 'stopped' && cur?.lines) void fireMeeting('meeting-transcript', dirOf(event.id))
+        cur = null
+      } else if (!cur || cur.id !== event.id) {
+        cur = { id: event.id, startedAt: Date.now(), status: event.status }
+      } else {
+        cur.status = event.status
+      }
+      state({ id: event.id, status: event.status, error: event.error })
+      return
+    }
+    if (!cur || cur.id !== event.id) return
+    if (event.type === 'segment') {
+      if (event.text) cur.lastHeard = Date.now()
+      if (event.final) {
+        if (event.text) cur.lines = (cur.lines ?? 0) + 1
+        send('meeting:segment', { id: event.id, who: event.who, text: event.text ? transcriptLine(event.who, event.at, event.text) : '', final: true })
+      } else {
+        send('meeting:segment', { id: event.id, who: event.who, text: event.text, final: false })
+      }
+    } else if (event.type === 'level') {
+      send('meeting:level', { id: event.id, me: Number(event.me) || 0, them: Number(event.them) || 0 })
+    } else if (event.type === 'warning') {
+      send('meeting:warn', { id: event.id, text: event.text })
+    } else if (event.type === 'language') {
+      changed()
+    }
+  })
+}
+
 /** The microphones, and the system default's uid; empty when the recorder isn't built. */
 export function listMics(): Promise<MicList> {
+  if (toolkitAvailable) return toolkitMeetings.mics()
   if (process.platform !== 'darwin' || !existsSync(helper())) return Promise.resolve({ default: null, list: [] })
   return new Promise((resolve) =>
     execFile(helper(), ['mics'], { timeout: 5000 }, (err, out) => {
@@ -212,6 +252,60 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
   return meta
 }
 
+/** Async entry point used by the app; the sync form above remains for the local recorder tests and fallback. */
+export function startMeetingAsync(title: string, lang: MeetingLang, mic?: string, label?: string, event?: CalEvent): Promise<Meeting> {
+  return toolkitAvailable ? startToolkitMeeting(title, lang, mic, label, event) : Promise.resolve(startMeeting(title, lang, mic, label, event))
+}
+
+async function startToolkitMeeting(rawTitle: string, lang: MeetingLang, mic?: string, label?: string, event?: CalEvent): Promise<Meeting> {
+  if (cur) throw new Error(t('A meeting is already being recorded.'))
+  const title = rawTitle.replace(/\s+/g, ' ').trim().slice(0, 120)
+  const untitled = !title
+  const started = await toolkitMeetings.start({ title, lang, ...(mic ? { mic } : {}) })
+  const meta: Meeting = {
+    id: started.id,
+    title: started.title,
+    lang: started.lang as MeetingLang,
+    startedAt: started.startedAt,
+    chatIds: {},
+    ...(untitled ? { untitled: true } : {}),
+    ...(cleanLabel(label) ? { label: cleanLabel(label) } : {}),
+    ...(event ? { event: { ...event, label: undefined } } : {}),
+  }
+  cur = { id: started.id, startedAt: started.startedAt, status: 'installing', lastHeard: Date.now(), lines: 0 }
+  try {
+    await Promise.all([
+      toolkitMeetings.setExt(started.id, 'chatIds', {}),
+      untitled ? toolkitMeetings.setExt(started.id, 'untitled', true) : Promise.resolve(),
+      meta.label ? toolkitMeetings.setExt(started.id, 'label', meta.label) : Promise.resolve(),
+      meta.event ? toolkitMeetings.setExt(started.id, 'event', meta.event) : Promise.resolve(),
+    ])
+  } catch (error) {
+    await toolkitMeetings.stop().catch(() => {})
+    cur = null
+    throw error
+  }
+  const shots = getPrefs().snapshots !== false && screenOk() ? watchScreens(started.id, started.startedAt) : undefined
+  cur.shots = shots
+  cur.quiet = setInterval(() => {
+    const active = cur
+    if (!active || active.id !== started.id || active.status !== 'recording') return
+    const idle = Date.now() - (active.lastHeard ?? Date.now())
+    if (idle >= 10 * 60_000) {
+      void stopMeeting()
+      notify(t('Recording stopped'), t('No one spoke for 10 minutes, so "{title}" was stopped. Its transcript is saved.', { title: started.title }), () => showApp() && send('meetings:open', { id: started.id }))
+    } else if (idle >= 5 * 60_000 && !active.warned) {
+      active.warned = true
+      const text = t('No one has spoken for 5 minutes. The recording stops by itself after 10.')
+      send('meeting:warn', { id: started.id, text })
+      notify(t('Stop recording?'), text, () => void stopMeeting())
+    }
+  }, 15_000)
+  quick.meetingOn()
+  changed()
+  return meta
+}
+
 const screenOk = () => permissions.status('screen') === 'granted'
 
 /** meetingd's `screens`: a picture of each new screen someone else shares in the call, while it records. */
@@ -243,17 +337,25 @@ export async function saveSnapshot(png: Uint8Array) {
 }
 
 /** Ask the recorder to finish: it flushes what it was still hearing, then exits. */
-export function stopMeeting() {
+export function stopMeeting(): void | Promise<void> {
+  if (toolkitAvailable) {
+    const c = cur
+    if (!c || c.status === 'stopping') return
+    c.status = 'stopping'
+    state({ id: c.id, status: 'stopping' })
+    return toolkitMeetings.stop().catch((error) => log('meetings', `stop: ${error}`)).then(() => undefined)
+  }
   const c = cur
   if (!c || c.status === 'stopping') return
   state({ id: c.id, status: 'stopping' })
-  c.proc.stdin?.write('stop\n')
-  setTimeout(() => c.proc.exitCode === null && c.proc.kill('SIGKILL'), 15_000).unref()
+  c.proc?.stdin?.write('stop\n')
+  setTimeout(() => c.proc && c.proc.exitCode === null && c.proc.kill('SIGKILL'), 15_000).unref()
 }
 
 /** Mid-meeting: the recorder carries on in the new language, no gap (meeting.json follows once it has switched). */
-export function setMeetingLang(lang: MeetingLang) {
-  if (cur && cur.status !== 'stopping') cur.proc.stdin?.write(`lang ${lang}\n`)
+export function setMeetingLang(lang: MeetingLang): void | Promise<void> {
+  if (toolkitAvailable) return toolkitMeetings.setLanguage(lang).then(() => undefined)
+  if (cur && cur.status !== 'stopping') cur.proc?.stdin?.write(`lang ${lang}\n`)
 }
 
 /* ---------- chats about a meeting: ordinary chats that work in its folder, outside any project ---------- */
@@ -347,11 +449,13 @@ export function summarize(id: string, model: ModelChoice): string {
 
 /** Its summary went into its calendar event's description just now. */
 export function markOnEvent(id: string) {
+  if (toolkitAvailable) void toolkitMeetings.setExt(id, 'onEvent', true).catch((error) => log('meetings', `event ${id}: ${error}`))
   update(known(id), { onEvent: Date.now() })
   changed()
 }
 
 export function setLabel(id: string, label: string) {
+  if (toolkitAvailable) void toolkitMeetings.setExt(id, 'label', cleanLabel(label) ?? null).catch((error) => log('meetings', `label ${id}: ${error}`))
   update(known(id), { label: cleanLabel(label) })
   changed()
 }
@@ -561,8 +665,10 @@ async function micOn() {
 /** On quit: the recording ends where it is (its transcript so far is kept), and the mic watcher goes. */
 export function stopAll() {
   if (cur) {
+    if (toolkitAvailable) void toolkitMeetings.stop().catch(() => {})
+    if (cur.quiet) clearInterval(cur.quiet)
     update(cur.id, { endedAt: Date.now() })
-    cur.proc.kill('SIGTERM')
+    cur.proc?.kill('SIGTERM')
     cur.shots?.kill()
     cur = null
   }
