@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useApp, set, shown, toast } from '../state/store'
 import { openMeeting, quickMeeting, recordEvent, refreshCal } from '../state/actions'
-import { call, errText, isWin } from '../api'
+import { call, canRecordMeetings, errText } from '../api'
 import { closePop, confirmDlg, openMenu, popAt, type MenuItem } from '../ui'
 import type { CalEvent, Meeting } from '../../shared/types'
 import { dateLocale, t } from '../../shared/i18n'
@@ -98,7 +98,7 @@ export function ComingUp() {
         </span>
         {step !== 0 && <button className="btn" onClick={() => setStep(0)}>{t('Today')}</button>}
         <span className="grow" />
-        <button className="btn crec" disabled={!!liveId || isWin} title={liveId ? t('A meeting is being recorded. Stop it to start another.') : t('Records now; its summary names it')} onClick={() => void quickMeeting()}>{MIC}{t('Quick meeting')}</button>
+        <button className="btn crec" disabled={!!liveId || !canRecordMeetings} title={liveId ? t('A meeting is being recorded. Stop it to start another.') : canRecordMeetings ? t('Records now; its summary names it') : t('Recording needs the Mac app for now')} onClick={() => void quickMeeting()}>{MIC}{t('Quick meeting')}</button>
       </div>
       {failed.map((a) => <div key={a.email} className="wban err">{a.email}: {a.error}<button className="btn" onClick={(e) => popAt(e.currentTarget, <div className="mslack"><CalendarSettings /></div>)}>{t('Calendars…')}</button></div>)}
       {mode === 'list' ? <List start={start} now={now} rec={rec} /> : <Week start={start} now={now} rec={rec} />}
