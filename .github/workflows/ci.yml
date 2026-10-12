@@ -65,7 +65,40 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/tauri
-          key: tauri-linux-tools-${{ hashFiles('hostapp/src/apps/those-guys/bun.lock') }}
+          key: tauri-linux-tools-07333c6-x86_64-v1
+          restore-keys: |
+            tauri-linux-tools-
+      - name: Pre-fetch Tauri AppImage tools
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cache="$HOME/.cache/tauri"
+          mkdir -p "$cache"
+
+          if [[ ! -s "$cache/AppRun-x86_64" ]]; then
+            curl --fail --location \
+              --retry 5 --retry-all-errors \
+              --connect-timeout 10 --max-time 120 \
+              --output "$cache/AppRun-x86_64" \
+              https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+            chmod +x "$cache/AppRun-x86_64"
+          fi
+
+          if [[ ! -s "$cache/linuxdeploy-07333c6-x86_64.AppImage" ]]; then
+            curl --fail --location \
+              --retry 5 --retry-all-errors \
+              --connect-timeout 10 --max-time 120 \
+              --output "$cache/linuxdeploy-07333c6-x86_64.AppImage" \
+              https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage
+            chmod +x "$cache/linuxdeploy-07333c6-x86_64.AppImage"
+          fi
+
+          test -s "$cache/AppRun-x86_64"
+          test -x "$cache/AppRun-x86_64"
+          test -s "$cache/linuxdeploy-07333c6-x86_64.AppImage"
+          test -x "$cache/linuxdeploy-07333c6-x86_64.AppImage"
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: hostapp/src/apps/those-guys/src-tauri
