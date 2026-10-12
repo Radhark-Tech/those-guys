@@ -18,7 +18,7 @@ if (process.argv[2] === '--relay') {
 }
 
 // The shell is the only reader of stdout: once it is gone, writing to it fails, and that must not stop the cleanup below
-process.stdout.on('error', () => {})
+if (process.stdout.listenerCount('error') === 0) process.stdout.on('error', () => {})
 // No shell, no app. Its end of stdin closing means it quit, crashed or was killed (a quit stops the sidecar itself); without
 // this the sidecar, its agents and the meeting helper would outlive it, one more for every restart. The app logic's own
 // cleanup (backend/index.ts) runs first; the delay is for what it stops to go down.

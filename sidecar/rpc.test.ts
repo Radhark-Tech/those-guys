@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // accounts, prefs and agents is faked (as chats.test.ts / workflows.test.ts do), and the home dir is a tmp dir.
 const fake = vi.hoisted(() => ({ home: '', prefs: {} as Record<string, unknown> }))
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), homedir: () => fake.home }))
-vi.mock('../backend/store', () => ({ load: (_n: string, f: unknown) => f, save: () => {}, appendLine: () => {}, readLines: () => [], dataDir: () => fake.home, replaceFile: () => {} }))
+vi.mock('../backend/store', () => ({ load: (_n: string, f: unknown) => f, save: () => {}, appendLine: () => {}, appendLineAsync: async () => {}, flushAppends: async () => {}, readLines: () => [], dataDir: () => fake.home, replaceFile: () => {} }))
 vi.mock('../backend/accounts', () => ({ getAccount: (id: string) => ({ id, provider: 'claude', label: 'a' }), listAccounts: () => [], localAccountId: (id: string) => id }))
 vi.mock('../backend/look', () => ({ getPrefs: () => fake.prefs }))
 vi.mock('../backend/log', () => ({ log: () => {}, brief: (x: unknown) => String(x) }))

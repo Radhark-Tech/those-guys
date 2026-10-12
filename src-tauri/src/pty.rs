@@ -13,6 +13,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager};
 
 const MAX_BUFFER: usize = 200_000;
+const SIDECAR_BATCH: usize = 8 * 1024;
 
 struct Shell {
     master: Mutex<Box<dyn MasterPty + Send>>,
@@ -138,6 +139,7 @@ impl Ptys {
         let shell_id = id.clone();
         std::thread::spawn(move || {
             let mut pending: Vec<u8> = Vec::new();
+            let mut sidecar_batch = String::new();
             let mut chunk = [0u8; 16 * 1024];
             loop {
                 match reader.read(&mut chunk) {
@@ -160,12 +162,25 @@ impl Ptys {
                             }
                         }
                         let _ = app.emit_to(&label, "tg:event", json!(["pty:data", { "id": shell_id, "data": text.clone() }]));
+                        sidecar_batch.push_str(&text);
+                        if sidecar_batch.len() < SIDECAR_BATCH {
+                            continue;
+                        }
                         if let Some(state) = app.try_state::<crate::Shared>() {
                             let sidecar = Arc::clone(&state.sidecar);
                             let id = shell_id.clone();
-                            tauri::async_runtime::spawn(async move { sidecar.notify("pty.data", json!({ "id": id, "data": text })).await });
+                            let data = std::mem::take(&mut sidecar_batch);
+                            tauri::async_runtime::spawn(async move { sidecar.notify("pty.data", json!({ "id": id, "data": data })).await });
                         }
                     }
+                }
+            }
+            if !sidecar_batch.is_empty() {
+                if let Some(state) = app.try_state::<crate::Shared>() {
+                    let sidecar = Arc::clone(&state.sidecar);
+                    let id = shell_id.clone();
+                    let data = std::mem::take(&mut sidecar_batch);
+                    tauri::async_runtime::spawn(async move { sidecar.notify("pty.data", json!({ "id": id, "data": data })).await });
                 }
             }
             let code = shell

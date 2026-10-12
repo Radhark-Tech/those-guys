@@ -100,7 +100,10 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
         const uri = (side: string) => monaco.Uri.file(tab.path).with({ scheme: 'git-view', query: `${side}-${Date.now()}` }) // keeps the extension, so the language
         const original = monaco.editor.createModel(before, undefined, uri('before'))
         const modified = tab.kind === 'commit' ? monaco.editor.createModel(after, undefined, uri('after')) : ref!.object.textEditorModel
-        if (!modified) return
+        if (!modified) {
+          original.dispose()
+          return
+        }
         const old = temps.current
         temps.current = tab.kind === 'commit' ? [original, modified] : [original]
         diff.current.setModel({ original, modified })

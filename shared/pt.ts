@@ -554,6 +554,7 @@ export const PT: Record<string, string> = {
   'Click for actual size': 'Clique para ver o tamanho real',
   'Could not open that file': 'Não foi possível abrir esse arquivo',
   'Could not save {name}: {error}': 'Não foi possível salvar {name}: {error}',
+  'Could not save this chat: {error}': 'Não foi possível salvar este chat: {error}',
   'Saved 1 file': '1 arquivo salvo',
   'Saved {n} files': '{n} arquivos salvos',
   'Saved {ok} of {files}; {failed} failed': 'Salvos {ok} de {files}; falha em {failed}',

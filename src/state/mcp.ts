@@ -57,7 +57,7 @@ const tools: Record<string, (a: any) => Promise<unknown> | unknown> = {
   },
   // Not MCP tools: main's quit flow uses the same round trip (these names are never registered with the MCP server).
   app_save_all: async () => (await import('../code/codeStore')).saveDirty(),
-  app_flush: () => flushWs(),
+  app_flush: async () => { await flushWs(); await call('chats:flush') },
   pane_close: async ({ projectId, paneId }: { projectId: string; paneId: number }) => {
     await workspace(projectId)
     const w = get().ws[projectId]

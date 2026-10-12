@@ -3,8 +3,8 @@ import { useApp, toast, SideCtx } from '../state/store'
 import { call, mod, kbd, OS } from '../api'
 import { openMenu } from '../ui'
 import { EditorHost } from './EditorHost'
-import { getTerm } from '../panes/terms'
-import { useCode, pc, upd, openFile, pinTab, save, saveAll, closeTab, closeOthers, reopenClosed, reloadFromDisk, keepMine, toggleQuickOpen, rel, isMd, type Tab } from './codeStore'
+import { disposeTerm, getTerm } from '../panes/terms'
+import { useCode, pc, upd, openFile, pinTab, save, saveAll, closeTab, closeOthers, reopenClosed, reloadFromDisk, keepMine, toggleQuickOpen, rel, isMd, onProjectDispose, type Tab } from './codeStore'
 import { Explorer } from './Explorer'
 import { SearchPanel } from './SearchPanel'
 import { ScmPanel } from './ScmPanel'
@@ -17,6 +17,12 @@ import { t } from '../../shared/i18n'
 
 // One private shell per project for the Code tab; it is not part of any session.
 const codeShells = new Map<string, string>()
+onProjectDispose((pid) => {
+  const id = codeShells.get(pid)
+  if (!id) return
+  disposeTerm(id)
+  codeShells.delete(pid)
+})
 
 function BottomShell({ pid }: { pid: string }) {
   const host = useRef<HTMLDivElement>(null)

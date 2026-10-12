@@ -12,14 +12,9 @@ import { SkillsView } from './chrome/Skills'
 import { ArtifactsView } from './chrome/Artifacts'
 import { PortAsk, loadPorts } from './chrome/Ports'
 import { Onboarding, Profile, loadProfile, WslPrompt, InstallPrompt, consoleOn, useConsole, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
-import { WorkflowsView } from './workflows/Workflows'
-import { MeetingsView } from './meetings/Meetings'
-import { ReviewView } from './review/Review'
-import { ConsoleView } from './console/ConsoleView'
 import { CONSOLE, FILES, QUICK, prPid } from '../shared/types'
 import { t } from '../shared/i18n'
 
-// Preload the editor when idle; the loading animation shows only while it's actually loading.
 const loadCode = () => import('./code/CodeView')
 const CodeView = lazy(() => Promise.all([loadCode(), import('./code/codeStore')]).then(([m, { setPrDir }]) => ({
   default: ({ pid, dir }: { pid: string; dir?: string }) => {
@@ -27,7 +22,10 @@ const CodeView = lazy(() => Promise.all([loadCode(), import('./code/codeStore')]
     return <m.CodeView pid={pid} />
   },
 })))
-const preloadCode = () => requestIdleCallback(() => loadCode().then(() => import('./code/vscode')).then((m) => m.initVscode()).catch(() => {}))
+const WorkflowsView = lazy(() => import('./workflows/Workflows').then((m) => ({ default: m.WorkflowsView })))
+const MeetingsView = lazy(() => import('./meetings/Meetings').then((m) => ({ default: m.MeetingsView })))
+const ReviewView = lazy(() => import('./review/Review').then((m) => ({ default: m.ReviewView })))
+const ConsoleView = lazy(() => import('./console/ConsoleView').then((m) => ({ default: m.ConsoleView })))
 
 /** Keeps a failing view (e.g. the editor chunk not loading) from blanking the whole window. */
 class ViewBoundary extends Component<{ children: ReactNode }, { err: Error | null }> {
@@ -153,14 +151,15 @@ const Code = ({ pid, dir }: { pid: string; dir?: string }) => (
 function Body({ side: { pid, view, pr } }: { side: Side }) {
   const hasWs = useApp((s) => !!(pid && s.ws[pid]))
   const quickSel = useApp((s) => s.quickSel)
+  const lazyView = (view: ReactNode) => <ViewBoundary><Suspense fallback={<Loader label={t('Loading…')} />}>{view}</Suspense></ViewBoundary>
   return view === 'workflows' ? (
-    <WorkflowsView />
+    lazyView(<WorkflowsView />)
   ) : view === 'meetings' ? (
-    <MeetingsView />
+    lazyView(<MeetingsView />)
   ) : view === 'review' ? (
-    <ReviewView />
+    lazyView(<ReviewView />)
   ) : view === 'console' ? (
-    <ViewBoundary><ConsoleView /></ViewBoundary>
+    lazyView(<ConsoleView />)
   ) : view === 'files' ? (
     <Code pid={FILES} />
   ) : view === 'quick' ? (
@@ -210,7 +209,6 @@ export function App() {
   useShortcuts()
   useEffect(() => {
     if (!ready) return
-    preloadCode()
     loadProfile()
     loadPorts()
   }, [ready])
