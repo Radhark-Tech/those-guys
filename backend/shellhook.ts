@@ -1,0 +1,54 @@
+// Shell integration for the app's shell panes: before each command, zsh and bash print it as OSC 633;E
+// (VS Code's sequence; xterm ignores it), so the app knows what to rerun on another port.
+// The hook lives in the app's data folder and sources the user's own startup files: their config is never written.
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+// Each wrapper file sources the user's own (from the folder ZDOTDIR pointed to before), then points ZDOTDIR back
+// here so zsh reads the next wrapper. .zshrc adds the hook and hands ZDOTDIR back for good: .zlogin and any
+// subshell then use the user's files directly.
+const zsource = (f: string) => `if [[ -f "\${TG_USER_ZDOTDIR:-$HOME}/${f}" && "\${TG_USER_ZDOTDIR:-$HOME}" != "$TG_ZDOTDIR" ]]; then
+  ZDOTDIR="\${TG_USER_ZDOTDIR:-$HOME}"
+  . "$ZDOTDIR/${f}"
+  TG_USER_ZDOTDIR="$ZDOTDIR"
+fi
+ZDOTDIR="$TG_ZDOTDIR"
+`
+const ZSHRC = `${zsource('.zshrc')}__tg_preexec() { builtin printf '\\e]633;E;%s\\a' "\${1//[[:cntrl:]]/ }"; }
+autoload -Uz add-zsh-hook && add-zsh-hook preexec __tg_preexec
+ZDOTDIR="\${TG_USER_ZDOTDIR:-$HOME}"
+`
+
+// bash: a login shell can't take --rcfile, so the pane runs an interactive one with this file, which reads the
+// same files a login shell would. The DEBUG trap fires per simple command; __tg_ready lets only the first one
+// after a prompt through, and \`history 1\` is the whole line as typed.
+const BASHRC = `[ -f /etc/profile ] && . /etc/profile
+if [ -f ~/.bash_profile ]; then . ~/.bash_profile; elif [ -f ~/.bash_login ]; then . ~/.bash_login; elif [ -f ~/.profile ]; then . ~/.profile; fi
+__tg_preexec() {
+  [ "$__tg_ready" = 1 ] || return
+  __tg_ready=0
+  local c; c=$(HISTTIMEFORMAT= builtin history 1); c="\${c#*[0-9] }"; c="\${c#"\${c%%[! ]*}"}"
+  builtin printf '\\e]633;E;%s\\a' "\${c//[[:cntrl:]]/ }"
+}
+trap '__tg_preexec' DEBUG
+PROMPT_COMMAND="\${PROMPT_COMMAND:+$PROMPT_COMMAND;}__tg_ready=1"
+`
+
+/** Write the hook files into `dir` (rewritten every launch, so an app update's hook applies). */
+export function writeHooks(dir: string) {
+  const z = join(dir, 'zsh')
+  mkdirSync(z, { recursive: true })
+  writeFileSync(join(z, '.zshenv'), zsource('.zshenv'))
+  writeFileSync(join(z, '.zprofile'), zsource('.zprofile'))
+  writeFileSync(join(z, '.zshrc'), ZSHRC)
+  writeFileSync(join(dir, 'bashrc'), BASHRC)
+  return { zdotdir: z, bashrc: join(dir, 'bashrc') }
+}
+
+/** The commands typed in a stretch of output, and what to keep for the next one (a sequence split across chunks). */
+export function typedCommands(pend: string, data: string): { cmds: string[]; pend: string } {
+  const s = pend + data
+  const cmds = [...s.matchAll(/\x1b\]633;E;([^\x07]*)\x07/g)].map((m) => m[1])
+  const cut = s.lastIndexOf('\x1b]633;')
+  return { cmds, pend: cut >= 0 && !s.includes('\x07', cut) ? s.slice(cut, cut + 4096) : '' }
+}

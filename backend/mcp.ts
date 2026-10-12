@@ -14,6 +14,7 @@ import { z } from 'zod'
 import type { LogEntry, Project } from '../shared/types'
 import { dataDir } from './store'
 import * as pty from './pty'
+import * as ports from './ports'
 import * as chats from './chats'
 import { accountsWithModels, getAccount } from './accounts'
 import { isWin } from './platform'
@@ -181,6 +182,9 @@ function build(d: Deps, live: () => boolean): McpServer {
   tool('chat_read', "Read a chat's log. `since` is an entry index (use `next` from an earlier read); default is from the last message sent.", { chatId: z.string(), since: z.number().int().min(0).optional() }, ({ chatId, since }) => chatView(chatId, since))
 
   tool('chat_interrupt', "Stop the chat's current turn.", { chatId: z.string() }, ({ chatId }) => chats.interrupt(chatId))
+
+  tool('ports_list', 'Listening TCP ports on this computer: the project and process of each (the app\'s shells, else the folder it runs in), Docker mappings and shared URLs. Check it before picking a port for a dev server.', {}, async () =>
+    (await ports.list()).list.map((l) => ({ port: l.port, url: `http://localhost:${l.port}`, project: l.project, process: l.process, bind: l.bind, ...(l.docker && { docker: l.docker.name }), ...(l.share && { shared: l.share }), ...(l.dead && { leftBehind: true }) })))
 
   tool('pane_close', 'Close a pane, the same as in the app: a chat is stopped and saved; a shell keeps running in the background (shell_kill it first to stop it).', { projectId: pid, paneId: z.number().int() }, (a) => ui('pane_close', a))
 

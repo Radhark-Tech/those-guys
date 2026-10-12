@@ -159,11 +159,12 @@ impl Ptys {
                                 buffer.drain(..cut);
                             }
                         }
-                        let _ = app.emit_to(
-                            &label,
-                            "tg:event",
-                            json!(["pty:data", { "id": shell_id, "data": text }]),
-                        );
+                        let _ = app.emit_to(&label, "tg:event", json!(["pty:data", { "id": shell_id, "data": text.clone() }]));
+                        if let Some(state) = app.try_state::<crate::Shared>() {
+                            let sidecar = Arc::clone(&state.sidecar);
+                            let id = shell_id.clone();
+                            tauri::async_runtime::spawn(async move { sidecar.notify("pty.data", json!({ "id": id, "data": text })).await });
+                        }
                     }
                 }
             }
@@ -193,6 +194,15 @@ impl Ptys {
 
     fn get(&self, id: &str) -> Option<Arc<Shell>> {
         self.shells.lock().unwrap().get(id).cloned()
+    }
+
+    pub fn list(&self) -> Vec<Value> {
+        self.shells
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, shell)| json!({ "id": id, "pid": shell.pid }))
+            .collect()
     }
 
     pub fn write(&self, id: &str, data: &str) {

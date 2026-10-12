@@ -8,6 +8,7 @@ const dir = mkdtempSync(join(tmpdir(), 'tg-mcp-'))
 vi.mock('../sidecar/host', () => ({}))
 vi.mock('./store', () => ({ dataDir: () => dir }))
 vi.mock('./pty', () => ({}))
+vi.mock('./ports', () => ({ list: async () => ({ list: [{ port: 5173, project: 'p', process: 'vite', bind: 'local' }], tunnel: null }) }))
 vi.mock('./chats', () => ({}))
 vi.mock('./accounts', () => ({}))
 import { startMcp, stopMcp, socketPath } from './mcp'
@@ -48,6 +49,7 @@ describe('agent control off', () => {
     await new Promise((r) => setTimeout(r, 50))
     const a = await client()
     expect((await a.call('projects_list')).result.content[0].text).toContain('p1')
+    expect((await a.call('ports_list')).result.content[0].text).toContain('http://localhost:5173')
 
     stopMcp()
     await new Promise((r) => a.sock.destroyed ? r(null) : a.sock.once('close', r))
