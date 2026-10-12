@@ -61,6 +61,6 @@ jobs:
         with:
           name: those-guys-${{ matrix.os }}
           path: |
-            src-tauri/target/release/bundle/dmg/*.dmg
-            src-tauri/target/release/bundle/nsis/*.exe
+            hostapp/src/apps/those-guys/src-tauri/target/release/bundle/dmg/*.dmg
+            hostapp/src/apps/those-guys/src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
