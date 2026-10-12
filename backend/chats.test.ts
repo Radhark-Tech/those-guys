@@ -1,8 +1,8 @@
 import { describe, it, expect, test, vi } from 'vitest'
 
 vi.mock('../sidecar/host', () => ({ Window: { ofPage: () => null }, notify: () => {}, desktop: {} }))
-const store = vi.hoisted(() => ({ save: vi.fn(), appendLine: vi.fn() }))
-vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: store.save, appendLine: store.appendLine, readLines: () => [] }))
+const store = vi.hoisted(() => ({ save: vi.fn(), appendLine: vi.fn(), appendLineAsync: vi.fn(async (_f: string, _e: unknown) => {}), flushAppends: vi.fn(async () => {}) }))
+vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: store.save, appendLine: store.appendLine, appendLineAsync: store.appendLineAsync, flushAppends: store.flushAppends, readLines: () => [] }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => ({ id, provider: id === 'codex' ? 'codex' : 'claude', label: 'a' }) }))
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 const runClaude = vi.hoisted(() => vi.fn(async (o: any) => o.emit({ t: 'turn_end' })))
@@ -58,6 +58,8 @@ describe('chat finalization failures', () => {
     setProjectResolver(() => '/p')
     store.save.mockReset()
     store.appendLine.mockReset()
+    store.appendLineAsync.mockReset()
+    store.appendLineAsync.mockResolvedValue(undefined)
     return { wc, chat: createChat('p', { accountId: 'a1', model: 'm', effort: 'high' }) }
   }
   const lastBusy = (wc: { send: ReturnType<typeof vi.fn> }) => wc.send.mock.calls.filter((c) => c[0] === 'chat:busy').at(-1)?.[1].busy
@@ -65,11 +67,12 @@ describe('chat finalization failures', () => {
   it('clears busy when logging the interruption fails', async () => {
     const { wc, chat } = setup()
     runClaude.mockImplementationOnce((o: any) => new Promise((r) => o.signal.addEventListener('abort', r)))
-    store.appendLine.mockImplementation((_f: string, e: any) => { if (e.text === 'Interrupted.') throw new Error('disk full') })
+    store.appendLineAsync.mockImplementation((_f: string, e: any) => e.text === 'Interrupted.' ? Promise.reject(new Error('disk full')) : Promise.resolve())
     const p = sendMessage(chat.id, 'hi')
     await vi.waitFor(() => expect(workingCount()).toBe(1))
     interrupt(chat.id)
-    await expect(p).rejects.toThrow('disk full')
+    await p
+    await vi.waitFor(() => expect(wc.send).toHaveBeenCalledWith('chat:error', expect.objectContaining({ text: expect.stringContaining('disk full') })))
     expect(workingCount()).toBe(0)
     expect(lastBusy(wc)).toBe(false)
   })
@@ -89,10 +92,11 @@ describe('chat finalization failures', () => {
     const { wc, chat } = setup()
     let got: unknown
     runClaude.mockImplementationOnce(async (o: any) => { got = await o.askPermission('Bash', 'ls') })
-    store.appendLine.mockImplementation((_f: string, e: any) => { if (e.t === 'permission_done') throw new Error('disk full') })
+    store.appendLineAsync.mockImplementation((_f: string, e: any) => e.t === 'permission_done' ? Promise.reject(new Error('disk full')) : Promise.resolve())
     const p = sendMessage(chat.id, 'hi')
     const ask = await vi.waitFor(() => wc.send.mock.calls.find((c) => c[0] === 'chat:entry' && c[1].entry.t === 'permission')![1].entry)
-    expect(() => answerPermission(ask.reqId, 'allow')).toThrow('disk full')
+    answerPermission(ask.reqId, 'allow')
+    await vi.waitFor(() => expect(wc.send).toHaveBeenCalledWith('chat:error', expect.objectContaining({ text: expect.stringContaining('disk full') })))
     await p
     expect(got).toBe('allow')
     expect(lastBusy(wc)).toBe(false)

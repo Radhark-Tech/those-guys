@@ -6,8 +6,19 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hostapp/src/apps/those-guys
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: hostapp/src/apps/those-guys
+      - uses: actions/checkout@v4
+        with:
+          repository: Radhark-Tech/toolkit
+          path: toolkit
+          ssh-key: ${{ secrets.TOOLKIT_DEPLOY_KEY }}
+          ref: ${{ vars.TOOLKIT_REF || 'main' }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.2
@@ -24,8 +35,19 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: hostapp/src/apps/those-guys
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: hostapp/src/apps/those-guys
+      - uses: actions/checkout@v4
+        with:
+          repository: Radhark-Tech/toolkit
+          path: toolkit
+          ssh-key: ${{ secrets.TOOLKIT_DEPLOY_KEY }}
+          ref: ${{ vars.TOOLKIT_REF || 'main' }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.2
@@ -39,6 +61,6 @@ jobs:
         with:
           name: those-guys-${{ matrix.os }}
           path: |
-            src-tauri/target/release/bundle/dmg/*.dmg
-            src-tauri/target/release/bundle/nsis/*.exe
+            hostapp/src/apps/those-guys/src-tauri/target/release/bundle/dmg/*.dmg
+            hostapp/src/apps/those-guys/src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error

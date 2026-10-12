@@ -101,7 +101,8 @@ export function QuickBar() {
   useEffect(() => window.tg.on((ch, p) => {
     if (ch !== 'snap') return
     if (p.hint) set({ toast: p.hint })
-    void stitch(p.tiles, p.vh).then((parts) => setAtts((x) => [...x, ...parts.map((b, i) => toAtt(b, `screen-${i + 1}.png`))]))
+    let i = 0
+    void stitch(p.tiles, p.vh, async (b) => setAtts((x) => [...x, toAtt(b, `screen-${++i}.png`)]))
   }), [])
   // both ⌘ while recording: the shot went into the meeting instead
   useEffect(() => window.tg.on((ch, p) => void (ch === 'meeting:snapshot' && p.manual && set({ toast: t('Snapshot saved to the meeting') }))), [])

@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, memo, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useApp, get, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
 import { addPane, enqueue, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
 import { call, errText, isWin, slash, kbd, mod, OS } from '../api'
@@ -21,19 +21,24 @@ function Elapsed({ since }: { since?: number }) {
   return since ? <>{Math.floor((now - since) / 60000)}m</> : null
 }
 /** Screen shots taken `y` CSS px apart, `vh` tall, into one page cut in slices: Claude shrinks very tall images past reading. */
-export async function stitch(tiles: { png: Uint8Array; y: number }[], vh: number): Promise<Blob[]> {
-  const bits = await Promise.all(tiles.map((x) => createImageBitmap(new Blob([x.png as BlobPart], { type: 'image/png' }))))
-  const k = bits[0].height / vh // pixels per CSS px (2 on Retina)
+export async function stitch(tiles: { png: Uint8Array; y: number }[], vh: number, put: (blob: Blob) => Promise<void>): Promise<void> {
+  if (!tiles.length || vh <= 0) return
+  const first = await createImageBitmap(new Blob([tiles[0].png as BlobPart], { type: 'image/png' }))
+  const width = first.width
+  const k = first.height / vh // pixels per CSS px (2 on Retina)
+  first.close()
   const H = Math.round((tiles[tiles.length - 1].y + vh) * k)
   const SLICE = 4000
-  const out: Blob[] = []
   for (let top = 0; top < H; top += SLICE) {
-    const c = new OffscreenCanvas(bits[0].width, Math.min(SLICE, H - top))
+    const c = new OffscreenCanvas(width, Math.min(SLICE, H - top))
     const g = c.getContext('2d')!
-    tiles.forEach((x, i) => g.drawImage(bits[i], 0, Math.round(x.y * k) - top))
-    out.push(await c.convertToBlob({ type: 'image/png' }))
+    for (const x of tiles) {
+      const bit = await createImageBitmap(new Blob([x.png as BlobPart], { type: 'image/png' }))
+      g.drawImage(bit, 0, Math.round(x.y * k) - top)
+      bit.close()
+    }
+    await put(await c.convertToBlob({ type: 'image/png' }))
   }
-  return out
 }
 const MAX_DROP = 50 * 1024 * 1024 // bytes go over IPC into the project
 const hello = (h =new Date().getHours()) => (h < 5 ? t('Up late?') : h < 12 ? t('Good morning') : h < 18 ? t('Good afternoon') : t('Good evening'))
@@ -184,19 +189,20 @@ export const md = (text: string): ReactNode[] =>
 
 // memo: the composer re-renders its pane on every keystroke; the history only changes with its entries
 export const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice }) {
+  const renderEntries = useDeferredValue(entries)
   const cwd = useApp((s) => s.chats[chatId]?.meta.cwd) // where its relative file links point
   const ref = useRef<HTMLDivElement>(null)
-  const first = entries.findIndex((e) => e.t !== 'switch') // model switches alone don't count as a conversation
+  const first = renderEntries.findIndex((e) => e.t !== 'switch') // model switches alone don't count as a conversation
   const stick = useRef(true)
   useLayoutEffect(() => {
     if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight
-  }, [entries.length, busy])
+  }, [renderEntries.length, busy])
 
   const results = new Map<string, Extract<LogEntry, { t: 'tool_result' }>>()
   const answered = new Map<string, string>()
   const replies = new Map<string, Record<string, string> | null>()
   const plans = new Map<string, PlanReply>()
-  for (const e of entries) {
+  for (const e of renderEntries) {
     if (e.t === 'tool_result') results.set(e.id, e)
     if (e.t === 'permission_done') answered.set(e.reqId, e.decision)
     if (e.t === 'question_done') replies.set(e.reqId, e.answers)
@@ -208,7 +214,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
   let accountId = ''
   let asked = '' // the last thing the user sent, for a command to rerun in the terminal
   let run: { at: number; calls: ToolCall[] } | null = null // the tool run being folded; its calls array is filled in place before render
-  entries.forEach((e, i) => {
+  renderEntries.forEach((e, i) => {
     const k = i
     if (e.t === 'turn_start') (ac = `var(${acctColor(e.accountId)})`), (accountId = e.accountId)
     if (e.t === 'user') asked = e.text
@@ -312,7 +318,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         </div>
       )}
       {out}
-      {busy && <div className="spin"><i>✻</i> {t('Working…')} <Elapsed since={entries.findLast((e) => e.t === 'turn_start')?.ts} /> {t('(enter to steer · tab to queue · esc to interrupt)')}</div>}
+      {busy && <div className="spin"><i>✻</i> {t('Working…')} <Elapsed since={renderEntries.findLast((e) => e.t === 'turn_start')?.ts} /> {t('(enter to steer · tab to queue · esc to interrupt)')}</div>}
     </div>
   )
 })
@@ -780,8 +786,10 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
       if (ch !== 'snap') return
       if (p.hint) toast(p.hint)
       const projectId = get().chats[chatId]?.meta.projectId
-      void stitch(p.tiles, p.vh).then((parts) => Promise.all(parts.map(async (b) => call('chats:image', projectId, new Uint8Array(await b.arrayBuffer()), 'png'))))
-        .then((names) => { setImgs((x) => [...x, ...names]); ta.current?.focus() })
+      const names: string[] = []
+      void stitch(p.tiles, p.vh, async (b) => {
+        names.push(await call('chats:image', projectId, new Uint8Array(await b.arrayBuffer()), 'png'))
+      }).then(() => { setImgs((x) => [...x, ...names]); ta.current?.focus() })
     })
   }, [focused, onScreen, chatId])
   const endFind = () => { setFind(0); ta.current?.focus() }

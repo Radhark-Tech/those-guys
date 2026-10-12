@@ -6,6 +6,7 @@ import { ensureLanguageClient } from './lsp'
 import { FILES, type Project } from '../../shared/types'
 import { errText } from '../api'
 import { t } from '../../shared/i18n'
+import { onProjectClose } from './lifecycle'
 
 export interface Tab {
   key: string // `${kind}:${path}`, commits `commit:${ref}:${path}`
@@ -121,6 +122,10 @@ export function upd(pid: string, f: (p: ProjectCode) => ProjectCode) {
 
 /** PR checkouts Code can open like projects, by pr: id (prPid); Review fills it from the PR's checkout. Kept as Projects so selectors get the same object. */
 export const prDirs = new Map<string, Project>()
+const projectDisposers = new Set<(pid: string) => void>()
+/** Lets Code release resources it owns without making the state store import the Code view. */
+export const onProjectDispose = (f: (pid: string) => void) => (projectDisposers.add(f), () => projectDisposers.delete(f))
+
 export function setPrDir(pid: string, dir: string) {
   const [, repo, n] = pid.match(/^pr:(.+)#(\d+)$/)!
   if (prDirs.get(pid)?.path !== dir) prDirs.set(pid, { id: pid, path: dir, name: t('{repo} · PR #{n} checkout', { repo: repo.split('/')[1], n }), color: '' })
@@ -196,9 +201,39 @@ async function saveMany(paths: string[]): Promise<boolean> {
   return ok === paths.length
 }
 
-export const saveAll = (pid: string) => saveMany([...new Set(pc(pid).tabs.map((t) => t.path))].filter(isDirty))
+export const saveAll = (pid: string) => {
+  const project = get().byProject[pid]
+  return project ? saveMany([...new Set(project.tabs.map((t) => t.path))].filter(isDirty)) : Promise.resolve(true)
+}
 /** Every unsaved file in every project, for quitting. */
 export const saveDirty = () => saveMany([...refs.keys()].filter(isDirty))
+
+/** Save and release a project's renderer-only editor state when the project leaves the workspace. */
+export function disposeProjectCode(pid: string) {
+  const project = get().byProject[pid]
+  const paths = new Set(project?.tabs.map((tab) => tab.path) ?? [])
+  const byProject = { ...get().byProject }
+  delete byProject[pid]
+  set({ byProject })
+  prDirs.delete(pid)
+  projectDisposers.forEach((f) => f(pid))
+  for (const path of paths) if (tabsOn(path) === 0) dropModel(path)
+  const dirty = { ...get().dirty }
+  const stale = { ...get().stale }
+  for (const path of paths) {
+    if (!refs.has(path)) {
+      delete dirty[path]
+      delete stale[path]
+    }
+  }
+  set({ dirty, stale })
+}
+
+onProjectClose(async (pid) => {
+  const ok = await saveAll(pid)
+  if (ok) disposeProjectCode(pid)
+  return ok
+})
 
 function dropModel(path: string, discard = false) {
   const ref = refs.get(path)

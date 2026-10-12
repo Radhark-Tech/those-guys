@@ -3,6 +3,7 @@ import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, toast
 import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
 import { CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
 import { disposeTerm } from '../panes/terms'
+import { closeProjectCode } from '../code/lifecycle'
 import { loadLook } from '../look'
 import { answerMcp } from './mcp'
 import type { QuickSend } from '../../shared/api'
@@ -251,6 +252,7 @@ export async function showProject(p: Project) {
 /** Main stops the project's shells and agents; its layout and chats stay on disk for when it's reopened. */
 export async function closeProject(pid: string) {
   const w = get().ws[pid]
+  if (!(await closeProjectCode(pid))) return
   await call('projects:close', pid)
   if (w) Object.values(w.panes).forEach((p) => p.ptyId && disposeTerm(p.ptyId))
   const projects = get().projects.filter((p) => p.id !== pid)
@@ -876,12 +878,40 @@ async function quickSend(p: QuickSend) {
 
 /* ---------- events from main ---------- */
 
-export function onEvent(channel: string, payload: any) {
+const pendingChatEntries = new Map<string, LogEntry[]>()
+let chatEntryTimer: ReturnType<typeof setTimeout> | undefined
+function flushChatEntries() {
+  if (chatEntryTimer) clearTimeout(chatEntryTimer)
+  chatEntryTimer = undefined
+  if (!pendingChatEntries.size) return
   const chats = get().chats
+  const next = { ...chats }
+  for (const [chatId, entries] of pendingChatEntries) {
+    const c = next[chatId]
+    if (c) next[chatId] = { ...c, entries: [...c.entries, ...entries] }
+  }
+  pendingChatEntries.clear()
+  if (next !== chats) set({ chats: next })
+}
+
+export function onEvent(channel: string, payload: any) {
   if (channel === 'chat:entry') {
+    const urgent = ['permission', 'question', 'plan', 'error', 'turn_end'].includes(payload.entry.t)
+    if (urgent) flushChatEntries()
+    if (!urgent) {
+      const entries = pendingChatEntries.get(payload.chatId) ?? []
+      entries.push(payload.entry as LogEntry)
+      pendingChatEntries.set(payload.chatId, entries)
+      chatEntryTimer ??= setTimeout(flushChatEntries, 16)
+      return
+    }
+    const chats = get().chats
     const c = chats[payload.chatId]
     if (c) set({ chats: { ...chats, [payload.chatId]: { ...c, entries: [...c.entries, payload.entry as LogEntry] } } })
-  } else if (channel === 'chat:meta') {
+    return
+  }
+  const chats = get().chats
+  if (channel === 'chat:meta') {
     const c = chats[payload.id]
     if (c) {
       set({ chats: { ...chats, [payload.id]: { ...c, meta: payload } } })
@@ -908,6 +938,7 @@ export function onEvent(channel: string, payload: any) {
     }
   } else if (channel === 'chat:reload') {
     // another computer's longer copy of this chat (sync)
+    flushChatEntries()
     if (chats[payload.chatId]) void call('chats:get', payload.chatId).then((c) => c?.meta && set({ chats: { ...get().chats, [payload.chatId]: { ...get().chats[payload.chatId], ...c } } }))
   } else if (channel === 'sync:arrived') {
     // chats from other computers: into the sidebars of the projects loaded here (the rest get them when opened)
