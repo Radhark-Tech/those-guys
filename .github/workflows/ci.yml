@@ -35,6 +35,7 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: hostapp/src/apps/those-guys
@@ -61,15 +62,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Build Linux bundles
         if: runner.os == 'Linux'
-        run: |
-          for attempt in 1 2 3; do
-            if bun run dist; then
-              exit 0
-            fi
-            echo "Bundle attempt ${attempt} failed; retrying..."
-            sleep $((attempt * 10))
-          done
-          exit 1
+        run: timeout --signal=TERM --kill-after=30s 35m bun run dist
         env:
           NO_STRIP: true
       - name: Build bundles
@@ -81,4 +74,7 @@ jobs:
           path: |
             hostapp/src/apps/those-guys/src-tauri/target/release/bundle/dmg/*.dmg
             hostapp/src/apps/those-guys/src-tauri/target/release/bundle/nsis/*.exe
+            hostapp/src/apps/those-guys/src-tauri/target/release/bundle/deb/*.deb
+            hostapp/src/apps/those-guys/src-tauri/target/release/bundle/rpm/*.rpm
+            hostapp/src/apps/those-guys/src-tauri/target/release/bundle/appimage/*.AppImage
           if-no-files-found: error
