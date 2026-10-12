@@ -37,7 +37,16 @@ jobs:
         with:
           workspaces: src-tauri
       - run: bun install --frozen-lockfile
-      - run: bun run dist
+      - name: Build bundles
+        run: |
+          for attempt in 1 2 3; do
+            if bun run dist; then
+              exit 0
+            fi
+            echo "Bundle attempt ${attempt} failed; retrying..."
+            sleep $((attempt * 10))
+          done
+          exit 1
         env:
           NO_STRIP: ${{ runner.os == 'Linux' && 'true' || 'false' }}
       - uses: actions/upload-artifact@v4
