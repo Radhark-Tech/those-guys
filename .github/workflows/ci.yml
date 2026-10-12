@@ -22,6 +22,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.2
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('hostapp/src/apps/those-guys/bun.lock') }}
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run test
@@ -54,19 +58,29 @@ jobs:
           bun-version: 1.3.2
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get update && sudo apt-get install -y build-essential curl wget file libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev
+      - name: Cache Linux build tools
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/tauri
+          key: tauri-linux-tools-${{ hashFiles('hostapp/src/apps/those-guys/bun.lock') }}
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: hostapp/src/apps/those-guys/src-tauri
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('hostapp/src/apps/those-guys/bun.lock') }}
       - run: bun install --frozen-lockfile
       - name: Build Linux bundles
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-latest'
         run: timeout --signal=TERM --kill-after=30s 35m bun run dist
         env:
           NO_STRIP: true
       - name: Build bundles
-        if: runner.os != 'Linux'
+        if: matrix.os != 'ubuntu-latest'
         run: bun run dist
       - uses: actions/upload-artifact@v4
         with:
