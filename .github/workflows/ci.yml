@@ -37,7 +37,8 @@ jobs:
         with:
           workspaces: src-tauri
       - run: bun install --frozen-lockfile
-      - name: Build bundles
+      - name: Build Linux bundles
+        if: runner.os == 'Linux'
         run: |
           for attempt in 1 2 3; do
             if bun run dist; then
@@ -48,7 +49,10 @@ jobs:
           done
           exit 1
         env:
-          NO_STRIP: ${{ runner.os == 'Linux' && 'true' || 'false' }}
+          NO_STRIP: true
+      - name: Build bundles
+        if: runner.os != 'Linux'
+        run: bun run dist
       - uses: actions/upload-artifact@v4
         with:
           name: those-guys-${{ matrix.os }}
