@@ -72,9 +72,7 @@
     "vscode-languageclient": "~10.1.2",
     "zod": "4.6.5",
     "zustand": "^5.0.15",
-    "@tauri-apps/api": "^2.12.1",
-    "calendar-sync": "file:../../../../toolkit/capabilities/calendar/packages/calendar-sync",
-    "meeting-capture": "file:../../../../toolkit/capabilities/meeting-capture/packages/meeting-capture"
+    "@tauri-apps/api": "^2.12.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.3",

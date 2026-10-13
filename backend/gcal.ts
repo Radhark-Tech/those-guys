@@ -11,8 +11,6 @@ import * as quick from './quick'
 import { dedupe, guessLabel, plainNotes, toEvent, withNotes } from '../shared/cal'
 import type { CalEvent, GAccount } from '../shared/types'
 import { t } from '../shared/i18n'
-import { available as toolkitAvailable, calendar as toolkitCalendar, configureCalendar, importCalendarAccount } from './toolkit'
-import type { CalendarState as ToolkitCalendarState } from 'calendar-sync'
 
 /**
  * Google Calendar for Meetings: what's coming up, a nudge when a meeting with a call link starts, and a meeting's summary
@@ -43,21 +41,8 @@ const saved = () => load<Saved[]>(FILE, [])
 
 let cals: Record<string, GAccount['calendars']> = {}
 let events: CalEvent[] = []
-let toolkitState: ToolkitCalendarState | null = null
-let toolkitNudge: string | undefined
 const errors: Record<string, string> = {}
 const access = new Map<string, { token: string; exp: number }>()
-
-function setToolkitState(state: ToolkitCalendarState) {
-  toolkitState = state
-  const key = state.nudge?.key
-  if (key !== toolkitNudge) {
-    toolkitNudge = key
-    send('cal:nudge', state.nudge ?? null)
-    if (state.nudge) quick.nudgeOn()
-    else quick.nudgeOff()
-  }
-}
 
 async function post(url: string, form: Record<string, string>) {
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form) })
@@ -96,7 +81,6 @@ const accounts = (): GAccount[] => saved().map((s) => ({ email: s.email, calenda
 
 /** What Meetings shows: the accounts, and the events with who each is for guessed from the meetings recorded so far. */
 export function get() {
-  if (toolkitAvailable) return toolkitState ?? { configured: false, accounts: [], events: [] }
   const past = meetings.listMeetings()
   const home = saved()[0]?.email ?? ''
   return { configured: configured(), accounts: accounts(), events: events.map((e) => ({ ...e, label: guessLabel(e, past, home) })) }
@@ -108,12 +92,6 @@ const page = (text: string) =>
 
 /** Sign a Google account in through the browser (another one, or the same again); its calendars are read right after. */
 export async function connect(): Promise<GAccount[]> {
-  if (toolkitAvailable) {
-    await configureCalendar()
-    const connected = await toolkitCalendar.connect()
-    await refresh()
-    return connected
-  }
   if (!configured()) throw new Error(t('Google Calendar isn’t set up in this build.'))
   if (!FAKE && !(await secrets.available())) throw new Error(t('macOS Keychain isn’t available to keep the sign-in safe.'))
   const verifier = randomBytes(32).toString('base64url')
@@ -160,11 +138,6 @@ export async function connect(): Promise<GAccount[]> {
 
 /** Forget an account here and revoke its sign-in at Google. */
 export async function remove(email: string) {
-  if (toolkitAvailable) {
-    await toolkitCalendar.disconnect(email)
-    await refresh()
-    return
-  }
   const s = saved().find((x) => x.email === email)
   save(FILE, saved().filter((x) => x.email !== email))
   delete cals[email]
@@ -177,10 +150,6 @@ export async function remove(email: string) {
 
 /** Count a calendar's meetings or not. */
 export function toggle(email: string, calendarId: string, on: boolean) {
-  if (toolkitAvailable) {
-    void toolkitCalendar.toggleCalendar(email, calendarId, on).then(() => refresh()).catch((error) => log('gcal', String(error)))
-    return
-  }
   save(FILE, saved().map((s) => (s.email === email ? { ...s, on: { ...s.on, [calendarId]: on } } : s)))
   cals[email] = (cals[email] ?? []).map((c) => (c.id === calendarId ? { ...c, on } : c))
   void refresh()
@@ -212,12 +181,6 @@ let reading: Promise<void> | null = null
 let readAt = 0
 /** Read every connected account again; an account that fails keeps what was read before and says why. */
 export function refresh(): Promise<void> {
-  if (toolkitAvailable) {
-    return toolkitCalendar.refresh().then((state) => {
-      setToolkitState(state)
-      send('cal:changed', null)
-    })
-  }
   return (reading ??= (async () => {
     const { from, to } = range()
     const q = new URLSearchParams({ timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '2500' })
@@ -253,7 +216,7 @@ export function refresh(): Promise<void> {
 
 let nudge: CalEvent | null = null
 const nudged = new Set<string>()
-export const nudging = () => toolkitAvailable ? toolkitState?.nudge ?? null : nudge
+export const nudging = () => nudge
 
 function setNudge(e: CalEvent | null) {
   nudge = e
@@ -262,14 +225,7 @@ function setNudge(e: CalEvent | null) {
   else quick.nudgeOff()
 }
 /** Not this one: gone until the next meeting. */
-export const dismiss = () => {
-  if (toolkitAvailable) {
-    const key = toolkitState?.nudge?.key
-    if (key) void toolkitCalendar.dismissNudge(key).then(() => toolkitCalendar.state()).then(setToolkitState).catch((error) => log('gcal', String(error)))
-    return
-  }
-  if (nudge) setNudge(null)
-}
+export const dismiss = () => nudge && setNudge(null)
 
 function check() {
   const now = Date.now()
@@ -290,11 +246,6 @@ function check() {
 
 /** The meeting's summary (or just its action items) at the end of its event's description, replacing what was added before. Guests aren't emailed. */
 export async function addToEvent(id: string, next: boolean) {
-  if (toolkitAvailable) {
-    await toolkitCalendar.addMeetingToEvent(id, { next })
-    meetings.markOnEvent(id)
-    return
-  }
   const { meta, summary } = meetings.getMeeting(id)
   const e = meta.event
   if (!e) throw new Error(t('This meeting isn’t from a calendar event.'))
@@ -310,30 +261,6 @@ export async function addToEvent(id: string, next: boolean) {
 
 /** Last read first, then Google; again every 5 minutes, on wake, and when the window comes back after a minute. */
 export function start() {
-  if (toolkitAvailable) {
-    void configureCalendar()
-      .then(async () => {
-        const migration = load<{ done?: boolean }>('calendar-toolkit.json', {})
-        if (!migration.done) {
-          let complete = true
-          for (const account of saved()) {
-            try {
-              await importCalendarAccount(account.email, await unseal(account.token), account.on)
-            } catch (error) {
-              complete = false
-              log('gcal', `migration ${account.email}: ${error}`)
-            }
-          }
-          if (complete) save('calendar-toolkit.json', { done: true })
-        }
-        await refresh()
-      })
-      .catch((error) => log('gcal', `start: ${error}`))
-    setInterval(() => void toolkitCalendar.state().then(setToolkitState).catch((error) => log('gcal', `state: ${error}`)), 15_000).unref()
-    setInterval(() => void refresh(), 5 * 60_000).unref()
-    power.onResume(() => void refresh())
-    return
-  }
   const c = load<{ events: CalEvent[]; cals: typeof cals }>(CACHE, { events: [], cals: {} })
   events = c.events
   cals = c.cals
@@ -344,4 +271,4 @@ export function start() {
   setInterval(again, 5 * 60_000).unref()
   power.onResume(again)
 }
-export const refreshSoon = () => toolkitAvailable ? void refresh() : saved().length && Date.now() - readAt > 60_000 && void refresh()
+export const refreshSoon = () => saved().length && Date.now() - readAt > 60_000 && void refresh()

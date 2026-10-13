@@ -453,9 +453,9 @@ function registerIpc() {
   handle('meetings:list', () => meetings.listMeetings())
   handle('meetings:get', (_e, id) => meetings.getMeeting(id))
   handle('meetings:current', () => meetings.current())
-  handle('meetings:start', async (_e, title, lang, mic, label, key) => {
+  handle('meetings:start', (_e, title, lang, mic, label, key) => {
     const event = key ? gcal.eventFor(key) : undefined
-    const m = await meetings.startMeetingAsync(title, lang, mic, label ?? event?.label, event)
+    const m = meetings.startMeeting(title, lang, mic, label ?? event?.label, event)
     gcal.dismiss()
     return m
   })

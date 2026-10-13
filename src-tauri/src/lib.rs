@@ -5,7 +5,6 @@ mod assets;
 mod card;
 mod core;
 mod dev;
-mod toolkit;
 mod dialogs;
 mod host;
 mod lsp;
@@ -51,7 +50,6 @@ pub struct Shared {
     pub lsp: lsp::Servers,
     pub watchers: watch::Watchers,
     pub awake: native::Awake,
-    pub toolkit: Mutex<Option<Arc<toolkit::Toolkit>>>,
     pub quitting: AtomicBool,
 }
 
@@ -686,7 +684,6 @@ pub fn run() {
         lsp: lsp::Servers::default(),
         watchers: watch::Watchers::default(),
         awake: native::Awake::default(),
-        toolkit: Mutex::new(None),
         quitting: AtomicBool::new(false),
     };
 
@@ -723,14 +720,6 @@ pub fn run() {
                 .resource_dir()
                 .map(|d| d.display().to_string())
                 .unwrap_or_default();
-            let helper = if cfg!(debug_assertions) {
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../out/meetingd/meetingd")
-            } else {
-                PathBuf::from(&resources).join("meetingd")
-            };
-            let toolkit = Arc::new(toolkit::start(&state.data_dir, helper).map_err(std::io::Error::other)?);
-            let toolkit_url = toolkit.base_url.clone();
-            state.toolkit.lock().unwrap().replace(toolkit);
             let mut env: Vec<(String, String)> = vec![
                 ("TG_PATHS".into(), paths().to_string()),
                 (
@@ -747,7 +736,6 @@ pub fn run() {
                         .unwrap_or_else(|| "en-US".into()),
                 ),
                 ("TG_DISPLAYS".into(), displays.to_string()),
-                ("TG_TOOLKIT_URL".into(), toolkit_url),
             ];
             if cfg!(debug_assertions) {
                 // the unpackaged app reads the resources beside the source

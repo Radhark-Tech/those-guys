@@ -34,8 +34,6 @@ opener = { version = "0.8", features = ["reveal"] }
 uuid = { version = "1", features = ["v4"] }
 fontdue = "0.9"
 regex = "1"
-calendar-sync = { path = "../../../../../toolkit/capabilities/calendar/crates/calendar-sync", features = ["http"] }
-meeting-recorder = { path = "../../../../../toolkit/capabilities/meeting-capture/crates/meeting-recorder", features = ["http"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
