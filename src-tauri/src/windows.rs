@@ -48,8 +48,9 @@ pub fn event(app: &AppHandle, id: u64, name: &str, data: Value) {
 
 pub fn create(app: &AppHandle, id: u64, options: &Value, hash: &str) -> Result<(), String> {
     let quick = options.get("type").and_then(Value::as_str) == Some("panel");
+    let show = flag(options, "show").unwrap_or(true);
     let url = if hash.is_empty() { "index.html".to_string() } else { format!("index.html#{hash}") };
-    let mut builder = WebviewWindowBuilder::new(app, label(id), WebviewUrl::App(url.into())).title("those guys").visible(flag(options, "show").unwrap_or(true));
+    let mut builder = WebviewWindowBuilder::new(app, label(id), WebviewUrl::App(url.into())).title("those guys").visible(show);
     if let (Some(width), Some(height)) = (number(options, "width"), number(options, "height")) {
         builder = builder.inner_size(width, height);
     }
@@ -99,6 +100,9 @@ pub fn create(app: &AppHandle, id: u64, options: &Value, hash: &str) -> Result<(
     crate::trace("window: building");
     let window = builder.build().map_err(|error| error.to_string())?;
     crate::trace("window: built");
+    if show {
+        let _ = window.show().and_then(|_| window.set_focus());
+    }
     let handle = app.clone();
     let was_full = std::sync::atomic::AtomicBool::new(false);
     window.on_window_event(move |event| match event {
