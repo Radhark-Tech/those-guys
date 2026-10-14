@@ -11,7 +11,7 @@ vi.mock('node:readline', () => ({ createInterface: () => stdin }))
 vi.mock('../sidecar/host', () => ({ app: { packaged: false, resources: '/nowhere' } }))
 
 import { listen } from '../sidecar/rpc'
-import { createShell, writeShell, resizeShell, killShell, killOwnedBy, bufferOf, alive, busyShells, killAll, tailOf, onConflict } from './pty'
+import { createShell, writeShell, resizeShell, killShell, killOwnedBy, bufferOf, alive, busyShells, killAll, tailOf, onConflict, shellList } from './pty'
 import { SERVERS, startServer, sendToServer, stopProject, stopAllServers } from './lsp'
 
 /* ---------- the fake Rust shell on the other end of the sidecar's stdio ---------- */
@@ -139,6 +139,23 @@ describe('liveness and exit', () => {
     feed({ method: 'pty.data', params: { id, data: 'in use\n' } })
     expect(conflict).toHaveBeenCalledWith(id, 5173)
     onConflict(null)
+  })
+
+  it('a shell the page made in Rust is listed with its pane command, then the command typed at its prompt', async () => {
+    auto = false
+    const list = async () => {
+      const p = shellList()
+      feed({ id: calls('pty.list').at(-1)!.id, result: [{ id: 'pty-rust', pid: 42 }] })
+      return p
+    }
+    feed({ method: 'pty.created', params: { id: 'pty-rust', owner: 'p1', cmd: 'bun run dev' } })
+    expect(await list()).toEqual([{ id: 'pty-rust', pid: 42, owner: 'p1', cmd: 'bun run dev' }])
+    // the hook's sequence split across two chunks, as it can arrive
+    feed({ method: 'pty.data', params: { id: 'pty-rust', data: 'prompt$ \x1b]633;E;npm run ' } })
+    feed({ method: 'pty.data', params: { id: 'pty-rust', data: 'start\x07\r\n' } })
+    expect((await list())[0].cmd).toBe('npm run start')
+    feed({ method: 'pty.exit', params: { id: 'pty-rust' } })
+    expect(await list()).toEqual([])
   })
 
   it('pty.exit clears the shell: not alive, no writes', async () => {

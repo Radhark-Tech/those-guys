@@ -388,10 +388,69 @@ fn strip_ansi(text: &str) -> String {
     out
 }
 
+static LOGIN_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// Launched from Finder the app has launchd's bare PATH; a command pane (`zsh -l -c`) never reads .zshrc, so its
+/// tools (pnpm, ~/.local/bin, nvm) would be missing. The sidecar tells the login shell's PATH once (backend/index.ts).
+pub fn set_login_path(path: &str) {
+    let _ = LOGIN_PATH.set(path.to_string());
+}
+pub fn login_path() -> Option<&'static str> {
+    LOGIN_PATH.get().map(String::as_str)
+}
+
+/// How a pane's zsh or bash starts so it prints each command typed at its prompt (OSC 633;E), which the free-port
+/// rerun reads: the hook files the sidecar writes into `<data>/shell-hook` (backend/shellhook.ts). zsh through
+/// ZDOTDIR, bash through --rcfile (so it starts interactive, not login). No hook files, or another shell: `-l`.
+pub fn hook(data_dir: &std::path::Path, shell: &str) -> (Vec<String>, Vec<(String, String)>) {
+    let dir = data_dir.join("shell-hook");
+    let name = std::path::Path::new(shell).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let zsh = dir.join("zsh");
+    if name == "zsh" && zsh.join(".zshrc").is_file() {
+        let zdotdir = zsh.display().to_string();
+        let user = std::env::var("ZDOTDIR").ok().filter(|d| !d.is_empty()).or_else(|| std::env::var("HOME").ok()).unwrap_or_default();
+        let env = vec![("ZDOTDIR".into(), zdotdir.clone()), ("TG_ZDOTDIR".into(), zdotdir), ("TG_USER_ZDOTDIR".into(), user)];
+        return (vec!["-l".into()], env);
+    }
+    let bashrc = dir.join("bashrc");
+    if name == "bash" && bashrc.is_file() {
+        return (vec!["--rcfile".into(), bashrc.display().to_string(), "-i".into()], vec![]);
+    }
+    (vec!["-l".into()], vec![])
+}
+
+/// `word` as one sh word.
+pub fn sh_quote(word: &str) -> String {
+    if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "_./-".contains(c)) {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn hooks_zsh_and_bash_only_when_the_files_are_there() {
+        let data = std::env::temp_dir().join(format!("tg-hook-{}", uuid::Uuid::new_v4()));
+        assert_eq!(hook(&data, "/bin/zsh"), (vec!["-l".to_string()], vec![]));
+        std::fs::create_dir_all(data.join("shell-hook/zsh")).unwrap();
+        std::fs::write(data.join("shell-hook/zsh/.zshrc"), "").unwrap();
+        std::fs::write(data.join("shell-hook/bashrc"), "").unwrap();
+        let (login, env) = hook(&data, "/bin/zsh");
+        assert_eq!(login, vec!["-l"]);
+        assert!(env.contains(&("ZDOTDIR".into(), data.join("shell-hook/zsh").display().to_string())));
+        let (login, env) = hook(&data, "/opt/homebrew/bin/bash");
+        assert_eq!(login, vec!["--rcfile".to_string(), data.join("shell-hook/bashrc").display().to_string(), "-i".into()]);
+        assert!(env.is_empty());
+        assert_eq!(hook(&data, "/usr/local/bin/fish").0, vec!["-l"]);
+        assert_eq!(sh_quote("/bin/zsh"), "/bin/zsh");
+        assert_eq!(sh_quote("/Users/me/Library/Application Support/x"), "'/Users/me/Library/Application Support/x'");
+        assert_eq!(sh_quote("it's"), r"'it'\''s'");
+        let _ = std::fs::remove_dir_all(data);
+    }
 
     #[test]
     fn strips_terminal_control_sequences() {

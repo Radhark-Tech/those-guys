@@ -3,7 +3,7 @@
 // Mocked, the far edge only: the sidecar->shell line (`../rpc` host()): the keychain (`secret.key`), the browser
 // (`shell.openExternal`) and the card painter (`card.render`); and fetch for Slack/Google (loopback passes through).
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
-import { createDecipheriv, createHash, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, pbkdf2Sync, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -37,6 +37,16 @@ vi.mock('../rpc', () => ({
     if (method === 'shell.openExternal') return void h.onOpen?.(params.url)
     if (method === 'card.render') return h.png.toString('base64')
     return {} // perm.get and the rest: nothing to say
+  },
+}))
+// the macOS keychain's `security` tool, for sign-ins the Electron build saved: only the items a test puts here
+const legacyKeychain = vi.hoisted(() => ({ items: {} as Record<string, string> }))
+vi.mock('node:child_process', async (orig) => ({
+  ...(await orig<typeof import('node:child_process')>()),
+  execFile: (_cmd: string, args: string[], _o: object, cb: (e: Error | null, r?: { stdout: string; stderr: string }) => void) => {
+    const password = legacyKeychain.items[args[args.indexOf('-s') + 1]]
+    if (password) cb(null, { stdout: `${password}\n`, stderr: '' })
+    else cb(Object.assign(new Error('The specified item could not be found in the keychain.'), { code: 44 }))
   },
 }))
 // gcal's neighbours, not under test
@@ -104,6 +114,25 @@ describe('secrets: seal / unseal', () => {
       expect(String(err.message)).not.toContain(secret)
     }
     expect(await native.secrets.unseal(good.toString('base64'))).toBe(secret) // and the key is still fine after the failures
+  })
+})
+
+describe('secrets: sign-ins saved by the Electron build', () => {
+  // Electron's safeStorage: "v10" + AES-128-CBC, key from the keychain item's password, iv of 16 spaces
+  const electronSeal = (password: string, text: string) => {
+    const c = createCipheriv('aes-128-cbc', pbkdf2Sync(password, 'saltysalt', 1003, 16, 'sha1'), Buffer.alloc(16, 0x20))
+    return Buffer.concat([Buffer.from('v10'), c.update(text, 'utf8'), c.final()]).toString('base64')
+  }
+  afterEach(() => void (legacyKeychain.items = {}))
+
+  it.runIf(process.platform === 'darwin')('opens them with the key Electron kept as "those-guys Safe Storage"', async () => {
+    const { native } = await fresh()
+    const sealed = electronSeal('electron-key', 'xoxb-old')
+    legacyKeychain.items = { 'those-guys Safe Storage': 'electron-key' }
+    expect(native.secrets.isLegacy(sealed)).toBe(true)
+    expect(await native.secrets.unseal(sealed)).toBe('xoxb-old')
+    legacyKeychain.items = {}
+    await expect(native.secrets.unseal(sealed)).rejects.toThrow('could not be migrated')
   })
 })
 

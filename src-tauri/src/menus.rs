@@ -172,7 +172,8 @@ pub fn click(app: &AppHandle, event: &MenuEvent) {
         let Some(window) = focused(app) else { return };
         match role {
             "reload" => {
-                let _ = window.eval("location.reload()");
+                // the page asks first with unsaved files (ui.tsx reloadApp); a page that failed to load just reloads
+                let _ = window.eval("window.tgReload ? window.tgReload() : location.reload()");
             }
             "toggleDevTools" => {
                 if window.is_devtools_open() {

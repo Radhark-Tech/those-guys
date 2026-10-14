@@ -130,9 +130,16 @@ fn mime(path: &str) -> &'static str {
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
+        // WebKit shows an SVG in <img> only as image/svg+xml: file icons, theme icons, SVG artifacts
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
         "json" => "application/json",
         "woff" => "font/woff",
         "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
         _ => "application/octet-stream",
     }
 }
@@ -152,6 +159,7 @@ mod tests {
             Some(("out", "pid/a b.png".into()))
         );
         assert_eq!(mime("a.PNG"), "image/png");
+        assert_eq!(mime("icons/folder.SVG"), "image/svg+xml");
         assert!(asset_parts("tg-asset://out/pid/%ZZ.png").is_none());
     }
 }

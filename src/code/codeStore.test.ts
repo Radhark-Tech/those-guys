@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 
 vi.hoisted(() => Object.assign(globalThis, { window: { tg: { on: () => () => {}, call: async () => {} } }, addEventListener: () => {} }))
 vi.mock('../state/store', () => ({ toast: () => {}, get: () => ({ projects: [] }) }))
-vi.mock('../ui', () => ({ confirmDlg: () => {} }))
+vi.mock('../ui', () => ({ confirmDlg: () => {}, setUnsavedCheck: () => {} }))
 vi.mock('./vscode', () => ({}))
 vi.mock('./lsp', () => ({}))
 vi.mock('../api', () => ({ errText: String }))

@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs'
 import { join, dirname, resolve, relative, isAbsolute, basename } from 'node:path'
 import { homedir } from 'node:os'
 import { parse as parseJsonc } from 'jsonc-parser'
-import { dataDir, load, save } from './store'
+import { dataDir, load, save, withLock } from './store'
 
 /**
  * "Your VS Code look": fonts, color theme and file icons, read from a local VS Code-family install
@@ -221,4 +221,5 @@ export const lookAssetPath = (rel: string): string | null => {
 
 /* ---------- small prefs (first-run prompt) ---------- */
 export const getPrefs = () => load<Prefs>('prefs.json', {})
-export const setPrefs = (patch: Record<string, unknown>) => save('prefs.json', { ...getPrefs(), ...patch })
+// the Rust shell changes this file too (core.rs set_prefs): one at a time
+export const setPrefs = (patch: Record<string, unknown>) => withLock('prefs.json', () => save('prefs.json', { ...getPrefs(), ...patch }))

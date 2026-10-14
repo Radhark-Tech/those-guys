@@ -206,7 +206,7 @@ function publish(list: Listener[]) {
   if (key === lastKey && Date.now() > watchUntil) return
   lastKey = key
   const wc = deps?.window()
-  if (wc && !wc.destroyed) wc.send('tg:event', ['ports:list', state(list)])
+  if (wc && !wc.destroyed) wc.send('ports:list', state(list))
 }
 const tick = () => void scan().then(publish, () => {})
 function schedule() {
@@ -380,7 +380,7 @@ async function conflict(ptyId: string, port: number) {
     again,
   }
   const wc = deps.window()
-  if (wc && !wc.destroyed) wc.send('tg:event', ['ports:conflict', c])
+  if (wc && !wc.destroyed) wc.send('ports:conflict', c)
 }
 
 /** Type `cmd` into the shell: at its prompt, or after Ctrl+C when something still runs there. */

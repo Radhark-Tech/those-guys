@@ -559,6 +559,8 @@ export const PT: Record<string, string> = {
   'Saved {n} files': '{n} arquivos salvos',
   'Saved {ok} of {files}; {failed} failed': 'Salvos {ok} de {files}; falha em {failed}',
   'Your edits are not saved.': 'Suas edições não foram salvas.',
+  'Reload with unsaved files?': 'Recarregar com arquivos não salvos?',
+  'Discard and reload': 'Descartar e recarregar',
   'Save changes before renaming {name}?': 'Salvar as alterações antes de renomear {name}?',
   'An open file has unsaved edits. They’re saved first, then renamed.': 'Um arquivo aberto tem edições não salvas. Ele é salvo primeiro e depois renomeado.',
   '{n} open files have unsaved edits. They’re saved first, then renamed.': '{n} arquivos abertos têm edições não salvas. Eles são salvos primeiro e depois renomeados.',

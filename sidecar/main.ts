@@ -34,6 +34,8 @@ if (process.stdout.listenerCount('error') === 0) process.stdout.on('error', () =
 // cleanup (backend/index.ts) runs first; the delay is for what it stops to go down.
 onShellGone(() => void setTimeout(() => process.exit(0), 1_000))
 listen()
+// the shell asks before quitting: no answer means this event loop is stuck, and the app quits without asking (lib.rs)
+serve('ping', () => true)
 trace('listening')
 const { asset, closeRequested } = await import('./host')
 serve('asset', ({ url }: { url: string }) => asset(url))

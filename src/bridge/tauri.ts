@@ -46,7 +46,9 @@ export async function installBridge() {
       return String(p) // circular, BigInt
     }
   }
-  const toLog = (level: string, ...parts: unknown[]) => void invoke('tg_call', { name: 'log:renderer', args: [level, parts.map((p) => (p instanceof Error ? (p.stack ?? p.message) : typeof p === 'string' ? p : text(p))).join(' ')] }).catch(() => {})
+  // WebKit's stack has no message line (Chromium's starts with one): the log would say where, not what
+  const errorText = (e: Error) => (e.stack?.includes(e.message) ? e.stack : `${e.name}: ${e.message}${e.stack ? `\n${e.stack}` : ''}`)
+  const toLog = (level: string, ...parts: unknown[]) => void invoke('tg_call', { name: 'log:renderer', args: [level, parts.map((p) => (p instanceof Error ? errorText(p) : typeof p === 'string' ? p : text(p))).join(' ')] }).catch(() => {})
   for (const level of ['warn', 'error'] as const) {
     const original = console[level].bind(console)
     console[level] = (...parts: unknown[]) => (original(...parts), toLog(level, ...parts))

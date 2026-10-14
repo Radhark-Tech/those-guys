@@ -60,7 +60,8 @@ pub fn notify(app: &AppHandle, params: &Value) -> Result<(), String> {
             let _ = mac_notification_sys::set_application("com.thoseguys.app");
             let mut notification = mac_notification_sys::Notification::new();
             notification.title(&title).message(&body).wait_for_click(true);
-            if silent {
+            // the system sound, as Electron's notifications had, unless asked for none
+            if !silent {
                 notification.sound(mac_notification_sys::Sound::Default).delivery_date(0.0);
             }
             if let Ok(mac_notification_sys::NotificationResponse::Click) = notification.send() {

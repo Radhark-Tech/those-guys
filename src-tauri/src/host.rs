@@ -45,6 +45,11 @@ pub async fn handle(app: AppHandle, method: String, params: Value) -> Result<Val
             let png = tauri::async_runtime::spawn_blocking(move || crate::card::render(&title, &meta)).await.map_err(|e| e.to_string())??;
             Ok(Value::String(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png)))
         }
+        // the PATH the person's login shell has, for the terminals (the sidecar asks the shell once, packaged)
+        "shell.path" => {
+            crate::pty::set_login_path(text(&params, "path")?);
+            Ok(Value::Null)
+        }
         // the app
         "app.requestQuit" => {
             crate::request_quit(&app);

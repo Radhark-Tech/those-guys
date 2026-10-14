@@ -58,6 +58,12 @@ pub fn request_quit(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let sidecar = Arc::clone(&app.state::<Shared>().sidecar);
+        // A stuck sidecar answers nothing, not even the quit question: ⌘Q would do nothing. Any answer, even an error, is
+        // alive; the quit question itself has no time limit, since it may be waiting on the person.
+        let ping = sidecar.request("ping", Value::Null);
+        if tokio::time::timeout(std::time::Duration::from_secs(5), ping).await.is_err() {
+            return quit(&app, 0);
+        }
         match sidecar.request("app.quit", Value::Null).await {
             Ok(answer)
                 if answer
@@ -581,9 +587,12 @@ fn direct_pty_call(
                 (shell.to_string(), args, cwd)
             } else {
                 let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+                // a command pane stays a (hooked) shell after its command exits
+                let login = pty::hook(&state.data_dir, &shell).0;
+                let again = std::iter::once(&shell).chain(&login).map(|word| pty::sh_quote(word)).collect::<Vec<_>>().join(" ");
                 let args = cmd
-                    .map(|cmd| vec!["-l".into(), "-c".into(), format!("{cmd}; exec {shell} -l")])
-                    .unwrap_or_else(|| vec!["-l".into()]);
+                    .map(|cmd| vec!["-l".into(), "-c".into(), format!("{cmd}; exec {again}")])
+                    .unwrap_or(login);
                 (shell, args, cwd)
             };
             let mut env = serde_json::Map::new();
@@ -593,6 +602,12 @@ fn direct_pty_call(
             env.insert("TERM_PROGRAM".into(), Value::String("those-guys".into()));
             env.insert("COLORTERM".into(), Value::String("truecolor".into()));
             env.insert("TERM".into(), Value::String("xterm-256color".into()));
+            for (key, value) in pty::hook(&state.data_dir, &shell).1 {
+                env.insert(key, Value::String(value));
+            }
+            if let Some(path) = pty::login_path() {
+                env.insert("PATH".into(), Value::String(path.into()));
+            }
             let params = json!({
                 "window": window_id,
                 "shell": shell,
@@ -608,10 +623,12 @@ fn direct_pty_call(
             let sidecar = Arc::clone(&state.sidecar);
             let owner = project_id.to_string();
             let created = id.clone();
+            let cmd = cmd.map(str::to_string);
             tauri::async_runtime::spawn(async move {
                 sidecar.when_up().await;
+                // the pane's command: what the free-port rerun reruns when nothing was typed (backend/pty.ts)
                 sidecar
-                    .notify("pty.created", json!({ "id": created, "owner": owner }))
+                    .notify("pty.created", json!({ "id": created, "owner": owner, "cmd": cmd }))
                     .await;
             });
             Ok(Value::String(id))

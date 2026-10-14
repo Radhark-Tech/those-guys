@@ -8,6 +8,7 @@ import type { Detected } from '../look'
 import { SOUNDS, type Sound, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../shared/types'
 import { LANGS, dateLocale, notesIn, t, type Lang, type LangPref } from '../../shared/i18n'
 import { AgentMark } from '../panes/AgentMark'
+import { reloadApp } from '../ui'
 import { CalendarSettings } from '../meetings/Calendar'
 import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts, updateAgent } from '../state/actions'
 import { toast, useApp } from '../state/store'
@@ -27,7 +28,7 @@ export async function loadProfile() {
   window.tg.on((ch, payload) => {
     if (ch !== 'prefs:changed') return
     const p = payload as Partial<Prefs>
-    if (p.lang !== undefined) return location.reload()
+    if (p.lang !== undefined) return reloadApp()
     useProfile.setState((s) => ({ prefs: { ...s.prefs, ...p } }))
     if (p.theme) applyTheme(p.theme, true)
     if (p.darkTheme) applyDark(p.darkTheme)
@@ -100,7 +101,7 @@ function LangPick() {
     <div className="tgls">
       <label className="tgl">
         <span>{t('Language')}</span>
-        <select value={lang} onChange={(e) => void setPref({ lang: e.target.value as LangPref }).then(() => location.reload())}>
+        <select value={lang} onChange={(e) => void setPref({ lang: e.target.value as LangPref }).then(reloadApp)}>
           <option value="system">{t('Match {os}', { os: OS.name })}</option>
           {Object.entries(LANGS).map(([k, name]) => <option key={k} value={k}>{name}</option>)}
         </select>

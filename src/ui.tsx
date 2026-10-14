@@ -40,6 +40,17 @@ export const closePop = () => useUi.setState({ pop: null })
 export const closeMenu = () => useUi.setState({ menu: null })
 export const confirmDlg = (c: UiState['confirm']) => useUi.setState({ confirm: c })
 
+/** Whether the editor has unsaved files: set by the code store once it loads (none before). */
+let unsaved = () => false
+export const setUnsavedCheck = (f: () => boolean) => void (unsaved = f)
+/** Reload the page (⌘R, a language change), asking first with unsaved files: the webview ignores `beforeunload`. */
+export function reloadApp() {
+  if (!unsaved()) return location.reload()
+  confirmDlg({ title: t('Reload with unsaved files?'), body: t('Your edits are not saved.'), yes: t('Discard and reload'), onYes: () => location.reload() })
+}
+// ⌘R comes from the shell's menu (src-tauri menus.rs)
+;(window as unknown as { tgReload: () => void }).tgReload = reloadApp
+
 /** Keep a fixed box inside the window after it renders. */
 function useClamp(x: number, y: number, mode: 'point' | 'above' | 'below', anchorH = 0) {
   const ref = useRef<HTMLDivElement>(null)

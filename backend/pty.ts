@@ -2,13 +2,24 @@
 // Output goes from the shell straight to the window that owns the shell (`pty:data`, `pty:exit` on `tg:event`); this
 // side keeps what it needs to answer synchronously, which shells are alive.
 import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { host, onNotice } from '../sidecar/rpc'
 import { isWin, which, wslOf } from './platform'
 import type { Page } from '../sidecar/host'
 import { conflictPort } from './portfix'
+import { dataDir } from './store'
+import { typedCommands, writeHooks } from './shellhook'
 
 const live = new Map<string, string>() // shell id → the project it runs for; closing the project kills it
-const shellInfo = new Map<string, { owner: string; cmd?: string }>()
+// typed: the last command typed at its prompt (shellhook.ts); pend: a hook sequence split across chunks
+const shellInfo = new Map<string, { owner: string; cmd?: string; typed?: string; pend?: string }>()
+
+/** The hook files the Rust shell starts zsh and bash with when they're there (lib.rs pty:create), rewritten every launch. */
+export function writeShellHooks() {
+  try {
+    if (!isWin) writeHooks(join(dataDir(), 'shell-hook'))
+  } catch {} // a shell without the hook still works; only the free-port rerun needs it
+}
 const flagged = new Map<string, Map<number, number>>()
 const lines = new Map<string, string>()
 /** PowerShell 7 when installed, else the one Windows ships. */
@@ -34,6 +45,12 @@ onNotice('pty.exit', ({ id }: { id: string }) => {
   if (!wasLive && creating) early.add(id)
 })
 onNotice('pty.data', ({ id, data }: { id: string; data: string }) => {
+  const info = shellInfo.get(id)
+  if (info && (data.includes('\x1b]633;') || info.pend)) {
+    const t = typedCommands(info.pend ?? '', data)
+    info.pend = t.pend
+    if (t.cmds.length) (info.typed = t.cmds.at(-1)!.trim() || info.typed, flagged.get(id)?.clear())
+  }
   const chunks = ((lines.get(id) ?? '') + plain(data)).split('\n')
   lines.set(id, chunks.pop()!.slice(-2000))
   const seen = flagged.get(id) ?? new Map<number, number>()
@@ -46,7 +63,11 @@ onNotice('pty.data', ({ id, data }: { id: string; data: string }) => {
   }
 })
 // made by the shell itself (the page's pty:create goes straight to it)
-onNotice('pty.created', ({ id, owner }: { id: string; owner: string }) => void (!early.delete(id) && live.set(id, owner)))
+onNotice('pty.created', ({ id, owner, cmd }: { id: string; owner: string; cmd?: string | null }) => {
+  if (early.delete(id)) return
+  live.set(id, owner)
+  shellInfo.set(id, { owner, cmd: cmd ?? undefined })
+})
 
 const queues = new Map<string, Promise<unknown>>()
 /** One shell's writes, resizes and kill go in the order made, each after the last is done: the shell runs requests concurrently. */
@@ -89,7 +110,7 @@ export async function shellList() {
   const shells = await host<{ id: string; pid: number }[]>('pty.list').catch(() => [])
   return shells.flatMap((shell) => {
     const info = shellInfo.get(shell.id)
-    return info ? [{ ...shell, ...info }] : []
+    return info ? [{ ...shell, owner: info.owner, cmd: info.typed ?? info.cmd }] : []
   })
 }
 /** Whether a shell is at its prompt or still running its pane's command. */

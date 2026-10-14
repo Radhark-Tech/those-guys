@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { toast, get as appGet } from '../state/store'
-import { confirmDlg } from '../ui'
+import { confirmDlg, setUnsavedCheck } from '../ui'
 import { initVscode, createModelReference, monaco, fsProvider } from './vscode'
 import { ensureLanguageClient } from './lsp'
 import { FILES, type Project } from '../../shared/types'
@@ -350,6 +350,8 @@ useCode.subscribe((s, prev) => {
 addEventListener('beforeunload', (e) => {
   if ([...refs.keys()].some(isDirty)) e.preventDefault()
 })
+// the desktop webview ignores beforeunload: its reloads ask through this (ui.tsx reloadApp)
+setUnsavedCheck(() => [...refs.keys()].some(isDirty))
 
 export const toggleQuickOpen = (v?: boolean) => set({ quickOpen: v ?? !get().quickOpen })
 export const clearReveal = () => set({ reveal: null })

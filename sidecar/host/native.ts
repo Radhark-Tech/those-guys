@@ -1,7 +1,8 @@
 // What only the OS can give, asked of the shell (src-tauri) over `../rpc`: dialogs, the desktop, the clipboard,
 // notifications, pictures, power, theme, permissions, screens, secrets and the asset protocol.
 import { createCipheriv, createDecipheriv, pbkdf2Sync, randomBytes } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { host, onNotice, tell } from '../rpc'
 import type { Rectangle } from './window'
 
@@ -132,13 +133,16 @@ const keyOf = (): Promise<Buffer> =>
     (error) => { loading = null; throw error },
   ))
 
-const legacySafeStorage = (sealed: string): string | null => {
+const run = promisify(execFile)
+// Async: the keychain may ask the person first, and a sync call would stop the whole sidecar until they answer.
+const legacySafeStorage = async (sealed: string): Promise<string | null> => {
   if (process.platform !== 'darwin') return null
   const data = Buffer.from(sealed, 'base64')
   if (data.subarray(0, 3).toString() !== 'v10') return null
-  for (const service of ['Those guys Safe Storage', 'Electron Safe Storage', 'Chromium Safe Storage']) {
+  // Electron named its key after package.json `name`: "those-guys Safe Storage"
+  for (const service of ['those-guys Safe Storage', 'Those guys Safe Storage', 'Electron Safe Storage', 'Chromium Safe Storage']) {
     try {
-      const password = execFileSync('/usr/bin/security', ['find-generic-password', '-s', service, '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+      const password = (await run('/usr/bin/security', ['find-generic-password', '-s', service, '-w'], { encoding: 'utf8' })).stdout.trim()
       if (!password) continue
       const cipherKey = pbkdf2Sync(password, 'saltysalt', 1003, 16, 'sha1')
       const decipher = createDecipheriv('aes-128-cbc', cipherKey, Buffer.alloc(16, 0x20))
@@ -168,7 +172,7 @@ export const secrets = {
       decipher.setAuthTag(data.subarray(12, 28))
       return Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString('utf8')
     } catch (error) {
-      const migrated = legacySafeStorage(sealed)
+      const migrated = await legacySafeStorage(sealed)
       if (migrated != null) return migrated
       if (legacy(sealed)) throw new Error('This sign-in was saved by an older version and could not be migrated. Connect again.')
       throw error

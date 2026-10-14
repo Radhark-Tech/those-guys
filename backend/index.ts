@@ -8,7 +8,7 @@ import { homedir } from 'node:os'
 import { CONSOLE, FILES, QUICK, isPrPid, type Project } from '../shared/types'
 import { ARGS, badArgs, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, QuickSendSchema, ReviewMarkSchema, ShipFlowSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
 import { load, save, withLock } from './store'
-import { onNotice, onShellGone, serve } from '../sidecar/rpc'
+import { onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
 import * as pty from './pty'
 import * as ports from './ports'
 import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, isSha } from './git'
@@ -37,6 +37,7 @@ import { checkForUpdate, whatsNew } from './update'
 import { startLog, log, brief, logFile } from './log'
 import { freshPath, isWin, samePath, slash, wslOf } from './platform'
 import { getLang, langFor, setLang, t } from '../shared/i18n'
+import { fromWire, toWire } from '../shared/wire'
 
 /** PR and WSL paths still need the Bun runtime; normal project calls never reach these fallbacks. */
 const checkouts = () => chats.allChats().flatMap((m) => ((m.pr || m.ask) && m.cwd ? [m.cwd] : []))
@@ -191,12 +192,13 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
   if (!fn || !page) throw new Error(`${name}: the window is gone`)
   if (page !== mainWin?.page && page !== quick.contents()) throw new Error(`${name}: refused from another window`)
   const callName = name as CallName
-  const normalized = args.map((arg) => (arg === null ? undefined : arg))
+  // bytes cross as `{ $bytes }` both ways, as on the `backend.call` route (sidecar/host/backend.ts)
+  const normalized = args.map((arg) => (arg === null ? undefined : fromWire(arg)))
   const bad = badArgs(ARGS[callName], normalized)
   if (bad) throw new Error(`${name}: ${bad}`)
   if (!QUIET.has(callName)) log('call', `${name}(${PRIVATE.has(callName) ? '…' : normalized.map(brief).join(', ')})`)
   try {
-    return await fn(page, ...normalized)
+    return toWire(await fn(page, ...normalized))
   } catch (err) {
     log('error', `${name}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`)
     throw err
@@ -594,7 +596,11 @@ function setMenu() {
 
 // Launched from Finder/Dock, the app gets launchd's bare PATH, so codex, git, rg and language servers aren't found:
 // take the PATH the user's login shell would have.
-if (app.packaged && !isWin) freshPath()
+if (app.packaged && !isWin) {
+  freshPath()
+  // and to the shell's terminals: a command pane's `zsh -l -c` never reads .zshrc (src-tauri pty.rs login_path)
+  tell('shell.path', { path: process.env.PATH })
+}
 
 // Windows opens files (Open With, double-click) by starting the app with them: the shell keeps one app, and hands the files to it.
 app.on('second-instance', (argv: string[]) => {
@@ -645,6 +651,7 @@ app.ready().then(() => {
   chats.onTurnEnd(sync.syncLater)
   registerIpc()
   if (getPrefs().mcp) mcp.startMcp(mcpDeps)
+  pty.writeShellHooks() // before the window: its shells start with the hook
   ports.startPorts(mcpDeps)
   if (getPrefs().awake) setAwake(true)
   createWindow().on('focus', () => (sync.syncSoon(), gcal.refreshSoon()))

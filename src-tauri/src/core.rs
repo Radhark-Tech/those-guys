@@ -79,7 +79,8 @@ fn visible_projects(projects: Vec<Value>) -> Value {
 fn save_json(data_dir: &Path, name: &str, value: &Value) -> Result<(), String> {
     fs::create_dir_all(data_dir).map_err(|error| error.to_string())?;
     let file = data_dir.join(name);
-    let temp = file.with_extension("json.tmp");
+    // its own temp file: two saves at once must not rename each other's away
+    let temp = file.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4()));
     fs::write(
         &temp,
         serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?,
@@ -89,8 +90,13 @@ fn save_json(data_dir: &Path, name: &str, value: &Value) -> Result<(), String> {
 }
 
 fn with_projects_lock<T>(data_dir: &Path, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    with_lock(data_dir, "projects.json", f)
+}
+
+/// A file both this shell and the Bun backend change: one at a time, through `<name>.lock` (backend/store.ts `withLock`).
+fn with_lock<T>(data_dir: &Path, name: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     fs::create_dir_all(data_dir).map_err(|error| error.to_string())?;
-    let lock = data_dir.join("projects.json.lock");
+    let lock = data_dir.join(format!("{name}.lock"));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         match fs::create_dir(&lock) {
@@ -106,7 +112,7 @@ fn with_projects_lock<T>(data_dir: &Path, f: impl FnOnce() -> Result<T, String>)
                     continue;
                 }
                 if std::time::Instant::now() >= deadline {
-                    return Err("projects.json is busy".into());
+                    return Err(format!("{name} is busy"));
                 }
                 thread::sleep(std::time::Duration::from_millis(10));
             }
@@ -179,13 +185,16 @@ pub fn set_prefs(data_dir: &Path, patch: &Value) -> Result<Value, String> {
     if patch.iter().any(|(key, value)| !valid_pref(key, value)) {
         return Err("prefs:set: invalid patch".into());
     }
-    let mut saved = fs::read_to_string(data_dir.join("prefs.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
-    saved.extend(patch.clone());
-    save_json(data_dir, "prefs.json", &Value::Object(saved))?;
+    // read, merge and write as one step: two changes at once (onboarding sends two) must both land
+    with_lock(data_dir, "prefs.json", || {
+        let mut saved = fs::read_to_string(data_dir.join("prefs.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|value| value.as_object().cloned())
+            .unwrap_or_default();
+        saved.extend(patch.clone());
+        save_json(data_dir, "prefs.json", &Value::Object(saved))
+    })?;
     Ok(Value::Null)
 }
 
@@ -746,9 +755,20 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
         .output()
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        return Err(git_failure(&output));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Never an empty error: the page reads "" as success. "nothing to commit" comes on stdout, with stderr empty; its
+/// last line says why (the lines above are a whole `git status`, too long for a toast).
+fn git_failure(output: &std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !stderr.is_empty() {
+        return stderr;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    stdout.lines().map(str::trim).filter(|line| !line.is_empty()).last().map(str::to_string).unwrap_or_else(|| format!("git failed ({})", output.status))
 }
 
 fn git_owned(root: &Path, args: &[String]) -> Result<String, String> {
@@ -758,7 +778,7 @@ fn git_owned(root: &Path, args: &[String]) -> Result<String, String> {
         .output()
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        return Err(git_failure(&output));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -1002,7 +1022,8 @@ fn search_regex(query: &str, options: &Value) -> Result<Regex, String> {
     if smart_case {
         source = format!("(?i){source}");
     }
-    Regex::new(&source).map_err(|error| error.to_string())
+    // `^` and `$` per line, like the search that found the hits (TS used flags `gm`)
+    Regex::new(&format!("(?m){source}")).map_err(|error| error.to_string())
 }
 
 fn search(root: &Path, query: &str, options: &Value) -> Result<Value, String> {
@@ -1178,7 +1199,7 @@ fn replace_in(
         count += file_count;
         if file_count > 0 {
             let replaced = if options.get("regex").and_then(Value::as_bool).unwrap_or(false) {
-                regex.replace_all(&text, replacement).into_owned()
+                regex.replace_all(&text, |caps: &regex::Captures| js_expand(caps, &text, replacement)).into_owned()
             } else {
                 regex.replace_all(&text, regex::NoExpand(replacement)).into_owned()
             };
@@ -1186,6 +1207,46 @@ fn replace_in(
         }
     }
     Ok(json!(count))
+}
+
+/// A regex replacement read as JavaScript's `String.replace` reads it, as the TS version did (the regex crate would take
+/// `$1Foo` as a group named "1Foo" and insert nothing): `$$`, `$&`, `` $` ``, `$'`, `$1`…`$99` (two digits only when
+/// that group exists), `$<name>`; anything else stays as written.
+fn js_expand(caps: &regex::Captures, text: &str, template: &str) -> String {
+    let whole = caps.get(0).expect("group 0 always matches");
+    let group = |n: usize| (n > 0 && n < caps.len()).then(|| caps.get(n).map_or("", |m| m.as_str()));
+    let digit = |b: Option<&u8>| b.filter(|b| b.is_ascii_digit()).map(|b| (b - b'0') as usize);
+    let (bytes, mut out, mut i) = (template.as_bytes(), String::new(), 0);
+    while i < bytes.len() {
+        if bytes[i] != b'$' {
+            let next = template[i + 1..].find('$').map_or(bytes.len(), |at| i + 1 + at);
+            out.push_str(&template[i..next]);
+            i = next;
+            continue;
+        }
+        match bytes.get(i + 1) {
+            Some(b'$') => (out.push('$'), i += 2).1,
+            Some(b'&') => (out.push_str(whole.as_str()), i += 2).1,
+            Some(b'`') => (out.push_str(&text[..whole.start()]), i += 2).1,
+            Some(b'\'') => (out.push_str(&text[whole.end()..]), i += 2).1,
+            Some(b'<') if template[i + 2..].contains('>') => {
+                let name = &template[i + 2..i + 2 + template[i + 2..].find('>').unwrap()];
+                out.push_str(caps.name(name).map_or("", |m| m.as_str()));
+                i += 3 + name.len();
+            }
+            _ => match digit(bytes.get(i + 1)) {
+                Some(d) => match digit(bytes.get(i + 2)).and_then(|e| group(d * 10 + e)) {
+                    Some(two) => (out.push_str(two), i += 3).1,
+                    None => match group(d) {
+                        Some(one) => (out.push_str(one), i += 2).1,
+                        None => (out.push('$'), i += 1).1,
+                    },
+                },
+                None => (out.push('$'), i += 1).1,
+            },
+        }
+    }
+    out
 }
 
 fn git_text(root: &Path, path: &str, reference: &str) -> Result<Value, String> {
@@ -1227,7 +1288,7 @@ fn git_log(root: &Path, skip: u64) -> Value {
                 .next()
                 .unwrap_or("")
                 .split(", ")
-                .filter(|r| *r != "HEAD")
+                .filter(|r| !r.is_empty() && *r != "HEAD") // a commit with no branch or tag has none, not [""]
                 .map(str::to_string)
                 .collect::<Vec<_>>();
             Some(json!({ "sha": sha, "subject": subject, "author": author, "date": date, "refs": refs }))
@@ -1526,6 +1587,10 @@ fn provider_path(data_dir: &Path, path: &str, new: bool) -> Result<PathBuf, Stri
         if let Ok(path) = result {
             return Ok(path);
         }
+    }
+    // inside a project but not there (deleted since its tab opened): not found, not refused. A dangling link is there.
+    if !new && provider_scope(data_dir, path) && fs::symlink_metadata(path).is_err() {
+        return Err(format!("No such file or directory: {path}"));
     }
     Err(format!(
         "Refusing to touch {path}: it is outside every open project"
@@ -1979,6 +2044,8 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
             let Some(project_id) = args.first().and_then(Value::as_str) else {
                 return Some(Err("chats:out: missing projectId".into()));
             };
+            // PR checkouts, the console, WSL: Bun knows their folders
+            project_root(data_dir, project_id)?;
             Ok(chat_out(data_dir, project_id))
         }
         "chats:openImage" => {
@@ -2003,7 +2070,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                     .then_some(path)
             });
             let Some(path) = path else {
-                return Some(Ok(Value::Null));
+                return None; // not one Rust can place (a dropped file, a PR checkout): Bun's fallback
             };
             crate::native::open_path(&path.display().to_string()).map(|_| Value::Null)
         }
@@ -2015,7 +2082,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 return Some(Err("chats:openOut: missing arguments".into()));
             };
             let Some(path) = out_path(data_dir, project_id, name) else {
-                return Some(Ok(Value::Null));
+                return None; // not one Rust can place (a dropped file, a PR checkout): Bun's fallback
             };
             crate::native::open_path(&path.display().to_string()).map(|_| Value::Null)
         }
@@ -2048,7 +2115,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 out_path(data_dir, project_id, name)
             };
             let Some(path) = path else {
-                return Some(Ok(Value::Null));
+                return None; // not one Rust can place (a dropped file, a PR checkout): Bun's fallback
             };
             match op {
                 "reveal" => crate::native::reveal(&path.display().to_string()).map(|_| Value::Null),
@@ -2420,6 +2487,79 @@ mod tests {
     }
 
     #[test]
+    fn regex_replacements_read_as_javascript_reads_them() {
+        let swap = |pattern: &str, template: &str, text: &str| {
+            regex::Regex::new(pattern).unwrap().replace_all(text, |caps: &regex::Captures| super::js_expand(caps, text, template)).into_owned()
+        };
+        assert_eq!(swap(r"(\w+)Spec", "$1Foo", "barSpec"), "barFoo");
+        assert_eq!(swap(r"b(a)r", "[$&] $$5 $0", "bar"), "[bar] $5 $0");
+        assert_eq!(swap(r"(a)", "$10", "a"), "a0"); // no group 10: group 1, then "0"
+        assert_eq!(swap(r"(?<word>\w+)", "<$<word>>", "hi"), "<hi>");
+        assert_eq!(swap(r"b", "($`|$')", "abc"), "a(a|c)c");
+        assert_eq!(swap(r"x", "$9 $", "x"), "$9 $");
+    }
+
+    #[test]
+    fn a_failed_git_command_always_says_why() {
+        let repo = temp_dir("core-git-fail");
+        std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap();
+        fs::write(repo.join("new.txt"), "x").unwrap();
+        // exits 1 with stderr empty: "nothing added to commit but untracked files present" is on stdout
+        let error = super::git_owned(&repo, &["commit".into(), "-m".into(), "x".into()]).unwrap_err();
+        assert!(error.contains("nothing added to commit"), "{error}");
+        let _ = fs::remove_dir_all(repo);
+    }
+
+    #[test]
+    fn a_commit_with_no_branch_or_tag_has_no_refs() {
+        let repo = temp_dir("core-git-log");
+        let git = |args: &[&str]| {
+            std::process::Command::new("git").args(args).current_dir(&repo)
+                .env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t")
+                .status().unwrap()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "two"]);
+        let log = super::git_log(&repo, 0);
+        assert_eq!(log[0]["refs"], serde_json::json!(["HEAD -> main"]));
+        assert_eq!(log[1]["refs"], serde_json::json!([]));
+        let _ = fs::remove_dir_all(repo);
+    }
+
+    #[test]
+    fn a_deleted_file_in_a_project_is_not_found_not_refused() {
+        let data = temp_dir("core-fsp-missing");
+        let project = data.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(data.join("projects.json"), format!(r#"[{{"id":"p","path":{}}}]"#, serde_json::to_string(&project).unwrap())).unwrap();
+        let stat = |path: &std::path::Path| super::call(&data, "fsp:stat", &[serde_json::json!(path)]);
+        assert_eq!(stat(&project.join("gone.ts")).unwrap().unwrap()["code"], "FileNotFound");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(data.join("elsewhere.txt"), project.join("dangling")).unwrap();
+            assert!(stat(&project.join("dangling")).is_none()); // not Rust's to answer: Bun's fallback refuses it too
+        }
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn two_prefs_changes_at_once_both_land() {
+        for _ in 0..20 {
+            let data = temp_dir("core-prefs-race");
+            let (a, b) = (data.clone(), data.clone());
+            let one = std::thread::spawn(move || super::set_prefs(&a, &serde_json::json!({ "name": "Tester" })));
+            let two = std::thread::spawn(move || super::set_prefs(&b, &serde_json::json!({ "console": false })));
+            assert!(one.join().unwrap().is_ok());
+            assert!(two.join().unwrap().is_ok());
+            let saved: serde_json::Value = serde_json::from_str(&fs::read_to_string(data.join("prefs.json")).unwrap()).unwrap();
+            assert_eq!(saved["name"], "Tester");
+            assert_eq!(saved["console"], false);
+            let _ = fs::remove_dir_all(data);
+        }
+    }
+
+    #[test]
     fn resolves_a_saved_project_without_the_sidecar() {
         let data = temp_dir("core-project");
         let project = data.join("project");
@@ -2618,6 +2758,22 @@ mod tests {
             fs::read_to_string(project.join("main.ts")).unwrap(),
             "$1 $1\nother\n"
         );
+        fs::write(project.join("lines.ts"), "a;\nb;\n").unwrap();
+        let anchored = super::call(
+            &data,
+            "fs:replace",
+            &[
+                serde_json::json!("p"),
+                serde_json::json!(["lines.ts"]),
+                serde_json::json!("^(\\w);$"),
+                serde_json::json!("$1!"),
+                serde_json::json!({ "regex": true }),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(anchored, 2);
+        assert_eq!(fs::read_to_string(project.join("lines.ts")).unwrap(), "a!\nb!\n");
         let read = super::call(
             &data,
             "fsp:read",
