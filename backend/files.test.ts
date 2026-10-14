@@ -42,7 +42,7 @@ describe('project boundary', () => {
 describe('search', () => {
   it('falls back to git grep when rg is missing', async () => {
     execFile.mockImplementation((cmd: string, _args: string[], _o: object, cb: (e: any, r?: any) => void) => {
-      if (cmd === 'rg') cb(Object.assign(new Error('spawn rg ENOENT'), { code: 'ENOENT' }))
+      if (cmd.endsWith('/rg') || cmd === 'rg') cb(Object.assign(new Error('spawn rg ENOENT'), { code: 'ENOENT' }))
       else cb(null, { stdout: 'src/a.ts:3:5:const needle = 1\n', stderr: '' })
     })
     expect(await search('/repo', 'needle', {})).toEqual([{ path: 'src/a.ts', line: 3, col: 5, len: 6, text: 'const needle = 1' }])
@@ -59,7 +59,7 @@ describe('search', () => {
 
   it('says so when neither rg nor git grep can search', async () => {
     execFile.mockImplementation((cmd: string, _args: string[], _o: object, cb: (e: any) => void) =>
-      cb(cmd === 'rg' ? Object.assign(new Error('spawn rg ENOENT'), { code: 'ENOENT' }) : Object.assign(new Error('git failed'), { code: 128, stdout: '', stderr: 'fatal: not a git repository' })))
+      cb(cmd.endsWith('/rg') || cmd === 'rg' ? Object.assign(new Error('spawn rg ENOENT'), { code: 'ENOENT' }) : Object.assign(new Error('git failed'), { code: 128, stdout: '', stderr: 'fatal: not a git repository' })))
     await expect(search('/repo', 'x', {})).rejects.toThrow('not a git repository')
   })
 })

@@ -5,7 +5,7 @@
   "description": "A developer super app: terminal-native chats across your Claude and Codex accounts, your own shells, and the code, in one window.",
   "type": "module",
   "scripts": {
-    "dev": "bun scripts/sync-version.mjs && bun scripts/meetingd.mjs && tauri dev",
+    "dev": "bun scripts/sync-version.mjs && bun scripts/meetingd.mjs && bun scripts/dev.mjs",
     "dev:web": "vite",
     "build:web": "vite build",
     "build:sidecar": "bun scripts/build-sidecar.mjs",

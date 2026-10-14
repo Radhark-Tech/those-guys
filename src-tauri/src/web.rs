@@ -53,11 +53,11 @@ pub fn start(app: &AppHandle, port: u16, secret: String) {
     tauri::async_runtime::spawn(async move {
         let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
             Ok(listener) => listener,
-            Err(error) => return eprintln!("those-guys: a versão web não abriu a porta {port}: {error}"),
+            Err(error) => return eprintln!("those-guys: web mode could not open port {port}: {error}"),
         };
         crate::trace("web side listening");
         if let Err(error) = axum::serve(listener, router(web)).await {
-            eprintln!("those-guys: a versão web parou: {error}");
+            eprintln!("those-guys: web mode stopped: {error}");
         }
     });
 }
@@ -103,7 +103,7 @@ struct Call {
 /// The page's `window.tg.call`. It acts as the app's main window, which is where the Mac's own page is.
 async fn call(State(web): State<Web>, Json(request): Json<Call>) -> Response {
     let Some(window) = web.app.get_webview_window("w1") else {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "O Those guys ainda está abrindo a janela principal." }))).into_response();
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "Those guys is still opening the main window." }))).into_response();
     };
     match crate::tg_call(window, web.app.state::<crate::Shared>(), request.name, request.args).await {
         Ok(result) => Json(json!({ "result": result })).into_response(),

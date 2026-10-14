@@ -1,11 +1,12 @@
-import { readdir, readFile, writeFile, realpath, mkdir, rename, stat, lstat } from 'node:fs/promises'
+import { readdir, readFile, realpath, mkdir, rename, stat, lstat, open as openFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
 import { watch, type FSWatcher } from 'node:fs'
 import { join, relative, isAbsolute, dirname, basename } from 'node:path'
 import { desktop, type Page } from '../sidecar/host'
 import type { DirEntry } from '../shared/types'
 import type { ProviderStat, SearchHit, SearchOpts } from '../shared/contracts'
 export type { ProviderStat, SearchHit, SearchOpts } from '../shared/contracts'
-import { execIn, slash } from './platform'
+import { execIn, rgCommand, slash } from './platform'
 import { t } from '../shared/i18n'
 
 const run = execIn // a project inside WSL uses that Linux's git and rg
@@ -26,7 +27,6 @@ export async function inside(root: string, p: string): Promise<string> {
       return full
     } catch {
       // A path that exists but won't resolve is a dangling symlink: writing through it would land wherever it points.
-      // ponytail: check-then-write race remains (link swapped after this check); open with O_NOFOLLOW if that matters
       if (await lstat(probe).then(() => true, () => false)) break
       const parent = dirname(probe)
       if (parent === probe) break
@@ -51,7 +51,17 @@ export async function createPath(root: string, p: string, dir: boolean): Promise
   if (dir) await mkdir(full, { recursive: true })
   else {
     await mkdir(dirname(full), { recursive: true })
-    await writeFile(full, '', { flag: 'wx' }) // never clobber an existing file
+    await writeSafe(full, '', true) // never clobber an existing file
+  }
+}
+
+async function writeSafe(path: string, data: string | Uint8Array, exclusive = false): Promise<void> {
+  const flags = constants.O_WRONLY | constants.O_CREAT | (exclusive ? constants.O_EXCL : constants.O_TRUNC) | (constants.O_NOFOLLOW ?? 0)
+  const file = await openFile(path, flags, 0o666)
+  try {
+    await file.writeFile(data)
+  } finally {
+    await file.close()
   }
 }
 
@@ -112,7 +122,7 @@ export async function search(root: string, query: string, o: SearchOpts): Promis
   const hits: SearchHit[] = []
   try {
     const args = ['--json', '--max-count', '50', '--max-columns', '300', o.caseSensitive ? '--case-sensitive' : '--smart-case', ...(o.regex ? [] : ['--fixed-strings']), ...(o.wholeWord ? ['-w'] : []), ...globs(o.include, false), ...globs(o.exclude, true), '--path-separator', '/', '--', query, '.']
-    const { stdout } = await run('rg', args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }).catch((e) => {
+    const { stdout } = await run(rgCommand(root), args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }).catch((e) => {
       if (e.code === 'ENOENT') throw e // no rg: fall back to git grep below
       if (e.code === 2 && !e.stdout) throw Object.assign(new Error(String(e.stderr).trim().split('\n').pop() || t('Search failed')), { shown: true })
       return { stdout: e.stdout ?? '' } // exit 1 is just "no matches"; exit 2 with matches is a partial read error"
@@ -155,7 +165,7 @@ export async function replaceIn(root: string, files: string[], query: string, re
     const count = text.match(re)?.length ?? 0
     if (!count) continue
     // regex mode understands $1 like VS Code; plain mode replaces literally
-    await writeFile(full, o.regex ? text.replace(re, replacement) : text.replace(re, () => replacement))
+    await writeSafe(full, o.regex ? text.replace(re, replacement) : text.replace(re, () => replacement))
     n += count
   }
   return n
@@ -233,7 +243,7 @@ export async function pRead(roots: string[], p: string): Promise<Uint8Array> {
   return readFile(await insideAny(roots, p))
 }
 export async function pWrite(roots: string[], p: string, data: Uint8Array): Promise<void> {
-  await writeFile(await insideAny(roots, p), data)
+  await writeSafe(await insideAny(roots, p), data)
 }
 export async function pMkdir(roots: string[], p: string): Promise<void> {
   await mkdir(await insideAny(roots, p))

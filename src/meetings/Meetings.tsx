@@ -108,6 +108,9 @@ function SlackSend({ m }: { m: Meeting }) {
     call('slack:status').then((s) => {
       setStatus(s)
       if (s) loadChannels()
+    }).catch((e) => {
+      setErr(errText(e))
+      setStatus(null)
     })
   }, [])
   const run = async (f: () => Promise<void>) => {

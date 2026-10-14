@@ -16,7 +16,7 @@ export default defineConfig({
   plugins: [react()],
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   // Tauri's dev window loads this address
-  server: { port: 5173, strictPort: true, host: '127.0.0.1' },
+  server: { port: Number(process.env.TG_DEV_PORT ?? 5173), strictPort: true, host: '127.0.0.1' },
   clearScreen: false,
   // VS Code's workers (editor, TextMate) are ES modules
   worker: { format: 'es' },

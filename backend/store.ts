@@ -1,11 +1,44 @@
 import { app } from '../sidecar/host'
-import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync, renameSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync, renameSync, rmSync, statSync } from 'node:fs'
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 
 const appendQueues = new Map<string, Promise<void>>()
 
 export const dataDir = () => app.path('userData')
+
+/** Cross-process lock for files the Rust shell and Bun backend both mutate. */
+export function withLock<T>(name: string, f: () => T): T {
+  const lock = join(dataDir(), `${name}.lock`)
+  mkdirSync(dirname(lock), { recursive: true })
+  const deadline = Date.now() + 10_000
+  for (;;) {
+    try {
+      mkdirSync(lock)
+      break
+    } catch (e: any) {
+      if (e?.code !== 'EEXIST') throw e
+      let old = false
+      try {
+        old = Date.now() - statSync(lock).mtimeMs > 30_000
+      } catch (statError: any) {
+        if (statError?.code === 'ENOENT') continue
+        throw statError
+      }
+      if (old) {
+        rmSync(lock, { recursive: true, force: true })
+        continue
+      }
+      if (Date.now() >= deadline) throw new Error(`${name} is busy`)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+    }
+  }
+  try {
+    return f()
+  } finally {
+    rmSync(lock, { recursive: true, force: true })
+  }
+}
 
 export function load<T>(name: string, fallback: T): T {
   try {

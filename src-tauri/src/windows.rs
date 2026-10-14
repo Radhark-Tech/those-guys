@@ -10,7 +10,7 @@ pub fn label(id: u64) -> String {
 
 /// The shim's id of the window with this label.
 pub fn id_of(label: &str) -> Result<u64, String> {
-    label.strip_prefix('w').and_then(|rest| rest.parse().ok()).ok_or_else(|| format!("{label}: não é uma janela do app"))
+    label.strip_prefix('w').and_then(|rest| rest.parse().ok()).ok_or_else(|| format!("{label}: not an app window"))
 }
 
 fn number(value: &Value, key: &str) -> Option<f64> {
@@ -21,7 +21,7 @@ fn flag(value: &Value, key: &str) -> Option<bool> {
 }
 
 fn window(app: &AppHandle, id: u64) -> Result<WebviewWindow, String> {
-    app.get_webview_window(&label(id)).ok_or_else(|| format!("a janela {id} não existe"))
+    app.get_webview_window(&label(id)).ok_or_else(|| format!("window {id} does not exist"))
 }
 
 /// Everything about a window the sidecar's code can see, as it was last known: logical pixels.

@@ -34,7 +34,7 @@ fn text<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
     params
         .get(key)
         .and_then(Value::as_str)
-        .ok_or_else(|| format!("pty: falta {key}"))
+        .ok_or_else(|| format!("pty: missing {key}"))
 }
 
 /// Takes the text out of `pending`: what is whole UTF-8, with the bytes that never will be shown as U+FFFD (as a terminal
@@ -71,7 +71,7 @@ impl Ptys {
         let window = params
             .get("window")
             .and_then(Value::as_u64)
-            .ok_or("pty: falta window")?;
+        .ok_or("pty: missing window")?;
         let program = text(params, "shell")?;
         let mut command = CommandBuilder::new(program);
         for arg in params
@@ -163,7 +163,7 @@ impl Ptys {
                         }
                         let _ = app.emit_to(&label, "tg:event", json!(["pty:data", { "id": shell_id, "data": text.clone() }]));
                         sidecar_batch.push_str(&text);
-                        if sidecar_batch.len() < SIDECAR_BATCH {
+                        if sidecar_batch.len() < SIDECAR_BATCH && !sidecar_batch.contains('\n') {
                             continue;
                         }
                         if let Some(state) = app.try_state::<crate::Shared>() {

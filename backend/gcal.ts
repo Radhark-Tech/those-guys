@@ -56,7 +56,12 @@ async function tokenFor(email: string): Promise<string> {
   if (a && a.exp > Date.now() + 60_000) return a.token
   const s = saved().find((x) => x.email === email)
   if (!s) throw new Error(t('That Google account isn’t connected.'))
-  const r = await post(TOKEN, { client_id: ID!, client_secret: SECRET!, grant_type: 'refresh_token', refresh_token: await unseal(s.token) })
+  const refresh = await unseal(s.token)
+  if (!FAKE && secrets.isLegacy(s.token)) {
+    const migrated = await secrets.seal(refresh)
+    save(FILE, saved().map((x) => (x.email === email && x.token === s.token ? { ...x, token: migrated } : x)))
+  }
+  const r = await post(TOKEN, { client_id: ID!, client_secret: SECRET!, grant_type: 'refresh_token', refresh_token: refresh })
   access.set(email, { token: r.access_token, exp: Date.now() + r.expires_in * 1000 })
   return r.access_token
 }

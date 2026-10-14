@@ -1,4 +1,5 @@
 import { execFile, execFileSync, type ChildProcess, type ExecFileOptions } from 'node:child_process'
+import { accessSync, constants } from 'node:fs'
 import { promisify } from 'node:util'
 import { delimiter } from 'node:path'
 import { slashPath } from '../shared/os'
@@ -12,6 +13,19 @@ export function which(bin: string): string | null {
   } catch {
     return null
   }
+}
+
+/** Finder does not provide Homebrew's PATH; WSL must continue resolving rg inside Linux. */
+export function rgCommand(cwd?: string): string {
+  if (process.platform === 'darwin' && !wslOf(cwd)) {
+    for (const path of ['/opt/homebrew/bin/rg', '/usr/local/bin/rg']) {
+      try {
+        accessSync(path, constants.X_OK)
+        return path
+      } catch {}
+    }
+  }
+  return 'rg'
 }
 
 /**

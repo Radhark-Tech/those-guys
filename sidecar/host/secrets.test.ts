@@ -87,7 +87,7 @@ describe('secrets: seal / unseal', () => {
     expect(await native.secrets.unseal(a)).toBe(text)
     // an independent reader of the documented envelope, with the keychain's key
     const data = Buffer.from(a, 'base64')
-    const d = createDecipheriv('aes-256-gcm', Buffer.from(h.keychain.stored!, 'base64'), data.subarray(0, 12))
+    const d = createDecipheriv('aes-256-gcm', Buffer.from(h.keychain.stored!, 'base64'), data.subarray(0, 12), { authTagLength: 16 })
     d.setAuthTag(data.subarray(12, 28))
     expect(Buffer.concat([d.update(data.subarray(28)), d.final()]).toString()).toBe(text)
   })

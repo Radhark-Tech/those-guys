@@ -21,7 +21,7 @@ export function startLog(): void {
 }
 
 export function log(tag: string, msg: string): void {
-  out?.write(`${new Date().toISOString()} [${tag}] ${msg}\n`)
+  out?.write(`${Math.floor(Date.now() / 1000)} [${tag}] ${msg}\n`)
 }
 
 /** Enough of an argument to follow the steps, without chat text, file contents or keystrokes. */

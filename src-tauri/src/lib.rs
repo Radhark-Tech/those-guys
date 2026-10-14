@@ -344,7 +344,7 @@ async fn direct_os_call(window: &WebviewWindow, name: &str, args: &[Value]) -> O
             Some(Ok(json!({ "screen": status.get("screen").cloned().unwrap_or(json!("unknown")), "mic": status.get("microphone").cloned().unwrap_or(json!("unknown")) })))
         }
         "perms:ask" => Some(async {
-            let which = args.first().and_then(Value::as_str).ok_or("perms:ask: falta which")?;
+            let which = args.first().and_then(Value::as_str).ok_or("perms:ask: missing which")?;
             let kind = if which == "mic" { "microphone" } else { "screen" };
             let _ = native::ask_permission(kind).await;
             let status = native::permissions();
@@ -384,7 +384,7 @@ fn direct_lsp_call(
                 args.first().and_then(Value::as_str),
                 args.get(1).and_then(Value::as_str),
             ) else {
-                return Some(Err("lsp:start: faltam argumentos".into()));
+                return Some(Err("lsp:start: missing arguments".into()));
             };
             let Some(root) = core::project_root(&state.data_dir, project_id) else {
                 return None;
@@ -404,7 +404,7 @@ fn direct_lsp_call(
         "lsp:send" => {
             let (Some(key), Some(message)) = (args.first().and_then(Value::as_str), args.get(1))
             else {
-                return Some(Err("lsp:send: faltam argumentos".into()));
+                return Some(Err("lsp:send: missing arguments".into()));
             };
             if state.lsp.has(key) {
                 let _ = state.lsp.send(key, message);
@@ -415,7 +415,7 @@ fn direct_lsp_call(
         }
         "lsp:stop" => {
             let Some(key) = args.first().and_then(Value::as_str) else {
-                return Some(Err("lsp:stop: falta key".into()));
+                return Some(Err("lsp:stop: missing key".into()));
             };
             if state.lsp.has(key) {
                 state.lsp.stop(key);
@@ -544,12 +544,12 @@ fn direct_pty_call(
     let string = |at: usize, what: &str| {
         args.get(at)
             .and_then(Value::as_str)
-            .ok_or_else(|| format!("{name}: falta {what}"))
+            .ok_or_else(|| format!("{name}: missing {what}"))
     };
     Some(match name {
         "pty:create" => {
             let Some(project_id) = args.first().and_then(Value::as_str) else {
-                return Some(Err(format!("{name}: falta projectId")));
+                return Some(Err(format!("{name}: missing projectId")));
             };
             let Some(cwd) = core::project_root(&state.data_dir, project_id) else {
                 return None;
@@ -639,7 +639,7 @@ fn direct_pty_call(
                     Ok(Value::Null)
                 }
                 (Err(error), _, _) => Err(error),
-                _ => Err(format!("{name}: dimensões inválidas")),
+                _ => Err(format!("{name}: invalid dimensions")),
             }
         }
         "pty:buffer" => string(0, "id").map(|id| Value::String(state.ptys.buffer(id))),
@@ -669,7 +669,7 @@ fn open_external(url: String) -> Result<(), String> {
     if url.starts_with("http://") || url.starts_with("https://") {
         native::open_external(&url)
     } else {
-        Err("só links http(s)".into())
+        Err("only http(s) links are allowed".into())
     }
 }
 
@@ -777,7 +777,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("erro ao montar o Those guys");
+        .expect("failed to build the Those guys app");
 
     app.run(|app, event| match event {
         RunEvent::ExitRequested { api, .. } => {

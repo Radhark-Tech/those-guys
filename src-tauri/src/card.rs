@@ -18,7 +18,7 @@ fn font(candidates: &[&str]) -> Result<Font, String> {
             return Ok(font);
         }
     }
-    Err("nenhuma fonte do sistema encontrada para desenhar o cartão".into())
+    Err("no system font was found to draw the card".into())
 }
 
 fn fonts() -> Result<(Font, Font, Font), String> {

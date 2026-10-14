@@ -6,6 +6,16 @@ const t0 = performance.now()
 /** Where the start spends its time, on stderr (`TG_BENCH=1`). */
 const trace = (what: string) => process.env.TG_BENCH && console.error(`[sidecar] ${Math.round(performance.now() - t0).toString().padStart(6)} ms  ${what}`)
 
+const bunVersion = process.versions.bun ?? '0.0.0'
+const [bunMajor, bunMinor] = bunVersion.split('.').map(Number)
+if (bunMajor < 1 || (bunMajor === 1 && bunMinor < 3)) {
+  const message = `Those guys needs Bun 1.3 or newer; found Bun ${bunVersion}`
+  console.error(message)
+  tell('sidecar.error', { message })
+  setTimeout(() => process.exit(1), 10)
+  await new Promise<void>(() => {})
+}
+
 // stdout is the channel: anything printed to it would be read as a message
 for (const level of ['log', 'info', 'debug'] as const) console[level] = (...args: unknown[]) => console.error(...args)
 

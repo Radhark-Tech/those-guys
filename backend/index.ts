@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { CONSOLE, FILES, QUICK, isPrPid, type Project } from '../shared/types'
 import { ARGS, badArgs, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, QuickSendSchema, ReviewMarkSchema, ShipFlowSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
-import { load, save } from './store'
+import { load, save, withLock } from './store'
 import { onNotice, onShellGone, serve } from '../sidecar/rpc'
 import * as pty from './pty'
 import * as ports from './ports'
@@ -42,8 +42,9 @@ import { getLang, langFor, setLang, t } from '../shared/i18n'
 const checkouts = () => chats.allChats().flatMap((m) => ((m.pr || m.ask) && m.cwd ? [m.cwd] : []))
 const COLORS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db']
 let projects: Project[] = []
+const diskProjects = () => load<Project[]>('projects.json', []).map((p) => ({ ...p, path: slash(p.path) }))
 const reloadProjects = () => {
-  projects = load<Project[]>('projects.json', []).map((p) => ({ ...p, path: slash(p.path) }))
+  projects = diskProjects()
   void Promise.all(projects.filter((p) => !p.closed).map(readRemote)).then(() => sync.syncNow())
 }
 onNotice('projects.changed', reloadProjects)
@@ -79,17 +80,26 @@ const projectPath = (id: string) => {
 /** Open a folder as a project: a known folder keeps its id (and reopens if closed), a new one gets an id. */
 function openPath(path: string): Project {
   path = slash(path)
-  const existing = projects.find((p) => samePath(p.path, path))
-  if (existing?.closed) {
-    projects = projects.map((p) => (p === existing ? { ...p, closed: false } : p))
+  let opened: Project
+  let newProject = false
+  withLock('projects.json', () => {
+    projects = diskProjects()
+    const existing = projects.find((p) => samePath(p.path, path))
+    if (existing?.closed) {
+      projects = projects.map((p) => (p === existing ? { ...p, closed: false } : p))
+      save('projects.json', projects)
+    }
+    if (existing) {
+      opened = { ...existing, closed: false }
+      return
+    }
+    opened = { id: randomUUID().slice(0, 8), path, name: basename(path), color: COLORS[projects.length % COLORS.length] }
+    projects = [...projects, opened]
     save('projects.json', projects)
-  }
-  if (existing) return { ...existing, closed: false }
-  const p: Project = { id: randomUUID().slice(0, 8), path, name: basename(path), color: COLORS[projects.length % COLORS.length] }
-  projects = [...projects, p]
-  save('projects.json', projects)
-  void readRemote(p).then((changed) => void (changed && sync.syncNow())) // its chats from other computers
-  return p
+    newProject = true
+  })
+  if (newProject) void readRemote(opened!).then((changed) => void (changed && sync.syncNow())) // its chats from other computers
+  return opened!
 }
 
 /** The CLIs of the agents the user has accounts for, where their agents run, that are behind what's out. */
@@ -101,11 +111,14 @@ const pushOutdated = async () => chats.send('agents:outdated', await agentsOutda
 /** Note the project's git remote (it can change); true when it did. */
 async function readRemote(p: Project): Promise<boolean> {
   const remote = await gitRemote(p.path)
-  const cur = projects.find((x) => x.id === p.id)
-  if (!cur || cur.remote === remote) return false
-  projects = projects.map((x) => (x === cur ? { ...x, remote } : x))
-  save('projects.json', projects)
-  return true
+  return withLock('projects.json', () => {
+    projects = diskProjects()
+    const cur = projects.find((x) => x.id === p.id)
+    if (!cur || cur.remote === remote) return false
+    projects = projects.map((x) => (x === cur ? { ...x, remote } : x))
+    save('projects.json', projects)
+    return true
+  })
 }
 
 /**
@@ -556,7 +569,7 @@ if (process.env.TG_USER_DATA) app.setPath('userData', process.env.TG_USER_DATA)
 function setMenu() {
   if (!isWin) {
     tray.set({
-      icon: app.packaged ? join(app.resources, 'tray/trayTemplate.png') : join(import.meta.dirname, '../../resources/tray/trayTemplate.png'),
+      icon: app.packaged ? join(app.resources, 'tray/trayTemplate.png') : join(import.meta.dirname, '../resources/tray/trayTemplate.png'),
       tooltip: 'Those guys',
       menu: [{ label: t('Open those guys'), click: showWindow }, { type: 'separator' }, { label: t('Quit those guys'), click: () => app.quit() }],
     })
@@ -618,7 +631,7 @@ app.ready().then(() => {
     // a missing file (a deleted paste, a moved worktree) is a 404
     return file ? fetch(pathToFileURL(file).toString()).catch(notFound) : notFound()
   })
-  projects = load<Project[]>('projects.json', []).map((p) => ({ ...p, path: slash(p.path) }))
+  projects = diskProjects()
   chats.setProjectResolver(projectPath)
   chats.setCrew(crew)
   workflows.setProjectLookup((path) => projects.find((p) => samePath(p.path, path) && !p.closed)?.id)

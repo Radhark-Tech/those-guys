@@ -7,7 +7,7 @@ use std::{collections::HashMap, io::Cursor, sync::Mutex};
 use tauri::{AppHandle, Manager};
 
 fn text<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
-    params.get(key).and_then(Value::as_str).ok_or_else(|| format!("falta {key}"))
+    params.get(key).and_then(Value::as_str).ok_or_else(|| format!("missing {key}"))
 }
 
 // ---- clipboard ------------------------------------------------------------------------------------------------------

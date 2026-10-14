@@ -1,6 +1,7 @@
 // What only the OS can give, asked of the shell (src-tauri) over `../rpc`: dialogs, the desktop, the clipboard,
 // notifications, pictures, power, theme, permissions, screens, secrets and the asset protocol.
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, pbkdf2Sync, randomBytes } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { host, onNotice, tell } from '../rpc'
 import type { Rectangle } from './window'
 
@@ -130,7 +131,26 @@ const keyOf = (): Promise<Buffer> =>
     (k) => (key = Buffer.from(k, 'base64')),
     (error) => { loading = null; throw error },
   ))
+
+const legacySafeStorage = (sealed: string): string | null => {
+  if (process.platform !== 'darwin') return null
+  const data = Buffer.from(sealed, 'base64')
+  if (data.subarray(0, 3).toString() !== 'v10') return null
+  for (const service of ['Those guys Safe Storage', 'Electron Safe Storage', 'Chromium Safe Storage']) {
+    try {
+      const password = execFileSync('/usr/bin/security', ['find-generic-password', '-s', service, '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+      if (!password) continue
+      const cipherKey = pbkdf2Sync(password, 'saltysalt', 1003, 16, 'sha1')
+      const decipher = createDecipheriv('aes-128-cbc', cipherKey, Buffer.alloc(16, 0x20))
+      return Buffer.concat([decipher.update(data.subarray(3)), decipher.final()]).toString('utf8')
+    } catch {}
+  }
+  return null
+}
+
+const legacy = (sealed: string) => Buffer.from(sealed, 'base64').subarray(0, 3).toString() === 'v10'
 export const secrets = {
+  isLegacy: legacy,
   /** Whether the keychain answers (in `ms`), for a message that says why signing in cannot go on. */
   available: (ms = 60_000) => Promise.race([keyOf().then(() => true, () => false), new Promise<boolean>((ok) => setTimeout(() => ok(false), ms).unref())]),
   seal: async (text: string): Promise<string> => {
@@ -141,11 +161,18 @@ export const secrets = {
     return Buffer.concat([iv, cipher.getAuthTag(), body]).toString('base64')
   },
   unseal: async (sealed: string): Promise<string> => {
-    const k = await keyOf()
-    const data = Buffer.from(sealed, 'base64')
-    const decipher = createDecipheriv('aes-256-gcm', k, data.subarray(0, 12))
-    decipher.setAuthTag(data.subarray(12, 28))
-    return Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString('utf8')
+    try {
+      const k = await keyOf()
+      const data = Buffer.from(sealed, 'base64')
+      const decipher = createDecipheriv('aes-256-gcm', k, data.subarray(0, 12), { authTagLength: 16 })
+      decipher.setAuthTag(data.subarray(12, 28))
+      return Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString('utf8')
+    } catch (error) {
+      const migrated = legacySafeStorage(sealed)
+      if (migrated != null) return migrated
+      if (legacy(sealed)) throw new Error('This sign-in was saved by an older version and could not be migrated. Connect again.')
+      throw error
+    }
   },
 }
 

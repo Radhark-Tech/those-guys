@@ -40,7 +40,7 @@ impl Sidecar {
         let mut line = message.to_string();
         line.push('\n');
         let mut stdin = self.stdin.lock().await;
-        let stdin = stdin.as_mut().ok_or("o sidecar não está rodando")?;
+        let stdin = stdin.as_mut().ok_or("the sidecar is not running")?;
         stdin.write_all(line.as_bytes()).await.map_err(|error| error.to_string())?;
         stdin.flush().await.map_err(|error| error.to_string())
     }
@@ -54,7 +54,7 @@ impl Sidecar {
             self.pending.lock().unwrap().remove(&id);
             return Err(error);
         }
-        rx.await.unwrap_or_else(|_| Err("o sidecar encerrou antes de responder".into()))
+        rx.await.unwrap_or_else(|_| Err("the sidecar exited before responding".into()))
     }
 
     pub async fn notify(&self, method: &str, params: Value) {
@@ -119,13 +119,13 @@ where
                 crate::trace("sidecar process started");
                 child
             }
-            Err(error) => return eprintln!("those-guys: não foi possível iniciar o sidecar: {error}"),
+            Err(error) => return eprintln!("those-guys: could not start sidecar: {error}"),
         };
-        let started = std::time::Instant::now();
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else { return };
         *sidecar.child.lock().unwrap() = Some(child);
         *sidecar.stdin.lock().await = Some(stdin);
         let mut lines = BufReader::new(stdout).lines();
+        let mut sidecar_error = None;
         while let Ok(Some(line)) = lines.next_line().await {
             let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
             let id = message.get("id").and_then(Value::as_u64);
@@ -146,6 +146,9 @@ where
                     }
                 }
                 (id, Some(method)) if method == "sidecar.ready" && id.is_none() => sidecar.mark_up(),
+                (None, Some(method)) if method == "sidecar.error" => {
+                    sidecar_error = params.get("message").and_then(Value::as_str).map(str::to_string);
+                }
                 (id, Some(method)) => {
                     // a request or a notice from the sidecar. Notices are applied in order (window.create, then its calls);
                     // requests may take long (a dialog), so each goes on its own.
@@ -169,21 +172,17 @@ where
         // the sidecar is gone
         let waiting: Vec<_> = sidecar.pending.lock().unwrap().drain().collect();
         for (_, tx) in waiting {
-            let _ = tx.send(Err("o sidecar encerrou".into()));
+            let _ = tx.send(Err("the sidecar exited".into()));
         }
-        eprintln!("those-guys: o sidecar encerrou");
+        eprintln!("those-guys: sidecar exited");
         if app.try_state::<crate::Shared>().is_some_and(|state| state.quitting.load(Ordering::SeqCst)) {
             return;
         }
-        // It went without being asked. After a good run the app starts over (the chats are on disk; what was running is lost
-        // either way); one that dies as it starts would only loop.
-        if started.elapsed() > std::time::Duration::from_secs(10) {
-            app.restart();
-        }
         use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+        let message = sidecar_error.unwrap_or_else(|| "Those guys could not start its internal component. Reinstall the app or check the log at ~/Library/Logs/those-guys.".into());
         let handle = app.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || {
-            handle.dialog().message("O componente interno do Those guys não conseguiu iniciar. Reinstale o app ou veja o log em ~/Library/Logs/those-guys.").title("Those guys").kind(MessageDialogKind::Error).blocking_show();
+            handle.dialog().message(message).title("Those guys").kind(MessageDialogKind::Error).blocking_show();
         })
         .await;
         app.exit(1);

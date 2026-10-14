@@ -18,13 +18,19 @@ export const MANIFEST = {
 
 const API = () => process.env.TG_SLACK_API ?? 'https://slack.com/api' // a local fake Slack in tests
 type Saved = { token: string; team: string }
+const isLegacyToken = (token: string) => secrets.isLegacy?.(token) ?? false
 
 async function token(): Promise<string | null> {
   const s = load<Saved | null>('slack.json', null)
   if (!s?.token) return null
   try {
-    return await secrets.unseal(s.token)
-  } catch {
+    const plain = await secrets.unseal(s.token)
+    if (isLegacyToken(s.token) && load<Saved | null>('slack.json', null)?.token === s.token) {
+      save('slack.json', { ...s, token: await secrets.seal(plain) })
+    }
+    return plain
+  } catch (error) {
+    if (isLegacyToken(s.token)) throw error
     return null
   }
 }

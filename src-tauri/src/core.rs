@@ -1,12 +1,15 @@
 //! Small, synchronous handlers for the Tauri shell and local data plane.
 //! Agent and integration handlers remain in the Bun backend by design.
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
     process::Command,
+    thread,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -85,6 +88,55 @@ fn save_json(data_dir: &Path, name: &str, value: &Value) -> Result<(), String> {
     fs::rename(temp, file).map_err(|error| error.to_string())
 }
 
+fn with_projects_lock<T>(data_dir: &Path, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    fs::create_dir_all(data_dir).map_err(|error| error.to_string())?;
+    let lock = data_dir.join("projects.json.lock");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match fs::create_dir(&lock) {
+            Ok(()) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let stale = fs::metadata(&lock)
+                    .and_then(|meta| meta.modified())
+                    .ok()
+                    .and_then(|time| time.elapsed().ok())
+                    .is_some_and(|age| age > std::time::Duration::from_secs(30));
+                if stale {
+                    let _ = fs::remove_dir(&lock);
+                    continue;
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err("projects.json is busy".into());
+                }
+                thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    let result = f();
+    let _ = fs::remove_dir(&lock);
+    result
+}
+
+fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+            .map_err(|error| error.to_string())?;
+        file.write_all(bytes).map_err(|error| error.to_string())
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(path, bytes).map_err(|error| error.to_string())
+    }
+}
+
 pub fn take_files(data_dir: &Path, files: &[String]) -> Result<Value, String> {
     let mut saved = fs::read_to_string(data_dir.join("loose-files.json"))
         .ok()
@@ -102,7 +154,7 @@ pub fn take_files(data_dir: &Path, files: &[String]) -> Result<Value, String> {
 fn valid_pref(key: &str, value: &Value) -> bool {
     match key {
         "mcp" | "awake" | "notify" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
-        | "snapshots" => value.is_boolean(),
+        | "snapshots" | "console" | "portSuggest" => value.is_boolean(),
         "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "sound" | "railIcons"
         | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
         "installAsked" => value.as_array().is_some_and(|values| {
@@ -122,10 +174,10 @@ fn valid_pref(key: &str, value: &Value) -> bool {
 
 pub fn set_prefs(data_dir: &Path, patch: &Value) -> Result<Value, String> {
     let Some(patch) = patch.as_object() else {
-        return Err("prefs:set: patch inválido".into());
+        return Err("prefs:set: invalid patch".into());
     };
     if patch.iter().any(|(key, value)| !valid_pref(key, value)) {
-        return Err("prefs:set: patch inválido".into());
+        return Err("prefs:set: invalid patch".into());
     }
     let mut saved = fs::read_to_string(data_dir.join("prefs.json"))
         .ok()
@@ -177,36 +229,38 @@ pub fn open_project(data_dir: &Path, path: &str) -> Result<Value, String> {
     if !path.is_dir() {
         return Err(format!("{} is not a folder", path.display()));
     }
-    let mut saved = load_projects(data_dir);
-    if let Some(project) = saved.iter_mut().find(|project| {
-        project
-            .get("path")
-            .and_then(Value::as_str)
-            .and_then(|saved| fs::canonicalize(saved).ok())
-            .is_some_and(|saved| saved == path)
-    }) {
-        project["closed"] = Value::Bool(false);
-        let result = project.clone();
+    with_projects_lock(data_dir, || {
+        let mut saved = load_projects(data_dir);
+        if let Some(project) = saved.iter_mut().find(|project| {
+            project
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(|saved| fs::canonicalize(saved).ok())
+                .is_some_and(|saved| saved == path)
+        }) {
+            project["closed"] = Value::Bool(false);
+            let result = project.clone();
+            save_json(data_dir, "projects.json", &json!(saved))?;
+            return Ok(result);
+        }
+        let color = [
+            "--claude", "--codex", "--gemini", "--dev", "--tunnel", "--db",
+        ][saved.len() % 6];
+        let project = json!({
+            "id": uuid::Uuid::new_v4().to_string()[..8].to_string(),
+            "path": slash(&path),
+            "name": project_name(&path),
+            "color": color,
+        });
+        saved.push(project.clone());
         save_json(data_dir, "projects.json", &json!(saved))?;
-        return Ok(result);
-    }
-    let color = [
-        "--claude", "--codex", "--gemini", "--dev", "--tunnel", "--db",
-    ][saved.len() % 6];
-    let project = json!({
-        "id": uuid::Uuid::new_v4().to_string()[..8].to_string(),
-        "path": slash(&path),
-        "name": project_name(&path),
-        "color": color,
-    });
-    saved.push(project.clone());
-    save_json(data_dir, "projects.json", &json!(saved))?;
-    save_json(
-        data_dir,
-        "last-open-dir.json",
-        &json!(path.parent().unwrap_or(&path).display().to_string()),
-    )?;
-    Ok(project)
+        save_json(
+            data_dir,
+            "last-open-dir.json",
+            &json!(path.parent().unwrap_or(&path).display().to_string()),
+        )?;
+        Ok(project)
+    })
 }
 
 fn create_project(
@@ -227,28 +281,30 @@ fn create_project(
             .unwrap_or("A folder name can’t have / \\ : * ? \" < > |")
             .into());
     }
-    let path = PathBuf::from(parent).join(name);
-    fs::create_dir(&path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::AlreadyExists {
-            format!("{name} already exists")
-        } else {
-            error.to_string()
-        }
-    })?;
-    let mut saved = load_projects(data_dir);
-    let color = [
-        "--claude", "--codex", "--gemini", "--dev", "--tunnel", "--db",
-    ][saved.len() % 6];
-    let project = json!({
-        "id": uuid::Uuid::new_v4().to_string()[..8].to_string(),
-        "path": slash(&path),
-        "name": name,
-        "color": color,
-    });
-    saved.push(project.clone());
-    save_json(data_dir, "projects.json", &json!(saved))?;
-    save_json(data_dir, "last-open-dir.json", &json!(parent))?;
-    Ok(project)
+    with_projects_lock(data_dir, || {
+        let path = PathBuf::from(parent).join(name);
+        fs::create_dir(&path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                format!("{name} already exists")
+            } else {
+                error.to_string()
+            }
+        })?;
+        let mut saved = load_projects(data_dir);
+        let color = [
+            "--claude", "--codex", "--gemini", "--dev", "--tunnel", "--db",
+        ][saved.len() % 6];
+        let project = json!({
+            "id": uuid::Uuid::new_v4().to_string()[..8].to_string(),
+            "path": slash(&path),
+            "name": name,
+            "color": color,
+        });
+        saved.push(project.clone());
+        save_json(data_dir, "projects.json", &json!(saved))?;
+        save_json(data_dir, "last-open-dir.json", &json!(parent))?;
+        Ok(project)
+    })
 }
 
 fn account_home(data_dir: &Path, account_id: &str) -> Option<PathBuf> {
@@ -401,16 +457,23 @@ fn accounts_with_models(data_dir: &Path) -> Value {
 }
 
 fn chat_bytes(args: &[Value], index: usize) -> Result<Vec<u8>, String> {
-    args.get(index)
-        .and_then(Value::as_array)
-        .ok_or_else(|| "dados inválidos".into())
-        .map(|bytes| {
-            bytes
-                .iter()
-                .filter_map(Value::as_u64)
-                .map(|byte| byte as u8)
-                .collect()
-        })
+    let value = args.get(index).ok_or_else(|| "invalid data".to_string())?;
+    if let Some(bytes) = value.as_array() {
+        return Ok(bytes
+            .iter()
+            .filter_map(Value::as_u64)
+            .map(|byte| byte as u8)
+            .collect());
+    }
+    value
+        .get("$bytes")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "invalid data".to_string())
+        .and_then(|encoded| STANDARD.decode(encoded).map_err(|error| error.to_string()))
+}
+
+fn wire_bytes(bytes: Vec<u8>) -> Value {
+    json!({ "$bytes": STANDARD.encode(bytes) })
 }
 
 fn paste_path(data_dir: &Path, project_id: &str, name: &str) -> Option<PathBuf> {
@@ -644,6 +707,12 @@ fn safe_new_path(root: &Path, path: &str) -> Result<PathBuf, String> {
     let mut probe = candidate.as_path();
     let mut missing = Vec::new();
     while !probe.exists() {
+        if fs::symlink_metadata(probe)
+            .map(|metadata| metadata.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            return Err(format!("Refusing to touch {path}: it is a broken symlink"));
+        }
         missing.push(
             probe
                 .file_name()
@@ -694,6 +763,24 @@ fn git_owned(root: &Path, args: &[String]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+fn rg_command() -> Command {
+    let mut command = Command::new("rg");
+    if cfg!(target_os = "macos") {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = std::env::split_paths(&path).collect::<Vec<_>>();
+        for candidate in ["/opt/homebrew/bin", "/usr/local/bin"] {
+            let candidate = PathBuf::from(candidate);
+            if !paths.iter().any(|path| path == &candidate) {
+                paths.insert(0, candidate);
+            }
+        }
+        if let Ok(path) = std::env::join_paths(paths) {
+            command.env("PATH", path);
+        }
+    }
+    command
+}
+
 fn git_result(root: &Path, args: &[String]) -> Value {
     match git_owned(root, args) {
         Ok(_) => Value::Null,
@@ -732,6 +819,9 @@ fn git_unstage(root: &Path, paths: &[Value]) -> Value {
 }
 
 fn git_discard(root: &Path, paths: &[Value]) -> Value {
+    if paths.is_empty() {
+        return Value::Null;
+    }
     let mut args = vec!["restore".into(), "--worktree".into(), "--".into()];
     args.extend(pathspecs(paths));
     git_result(root, &args)
@@ -964,7 +1054,7 @@ fn search(root: &Path, query: &str, options: &Value) -> Result<Value, String> {
         query.into(),
         ".".into(),
     ]);
-    let output = Command::new("rg").args(&args).current_dir(root).output();
+    let output = rg_command().args(&args).current_dir(root).output();
     let output = match output {
         Ok(output) => output,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -1087,18 +1177,23 @@ fn replace_in(
         let file_count = regex.find_iter(&text).count();
         count += file_count;
         if file_count > 0 {
-            fs::write(full, regex.replace_all(&text, replacement).as_bytes())
-                .map_err(|error| error.to_string())?;
+            let replaced = if options.get("regex").and_then(Value::as_bool).unwrap_or(false) {
+                regex.replace_all(&text, replacement).into_owned()
+            } else {
+                regex.replace_all(&text, regex::NoExpand(replacement)).into_owned()
+            };
+            write_file(&full, replaced.as_bytes())?;
         }
     }
     Ok(json!(count))
 }
 
 fn git_text(root: &Path, path: &str, reference: &str) -> Result<Value, String> {
-    let full = safe_path(root, path)?;
-    let relative = full.strip_prefix(root).map_err(|error| error.to_string())?;
+    let root = fs::canonicalize(root).map_err(|error| error.to_string())?;
+    let full = safe_new_path(&root, path)?;
+    let relative = full.strip_prefix(&root).map_err(|error| error.to_string())?;
     let relative = slash(relative);
-    Ok(git(root, &["show", &format!("{reference}:./{relative}")])
+    Ok(git(&root, &["show", &format!("{reference}:./{relative}")])
         .unwrap_or_default()
         .into())
 }
@@ -1438,17 +1533,9 @@ fn provider_path(data_dir: &Path, path: &str, new: bool) -> Result<PathBuf, Stri
 }
 
 fn provider_scope(data_dir: &Path, path: &str) -> bool {
-    provider_roots(data_dir).into_iter().any(|root| {
-        let Ok(root) = fs::canonicalize(root) else {
-            return false;
-        };
-        let candidate = if Path::new(path).is_absolute() {
-            PathBuf::from(path)
-        } else {
-            root.join(path)
-        };
-        candidate.starts_with(root)
-    })
+    provider_roots(data_dir)
+        .into_iter()
+        .any(|root| safe_new_path(&root, path).is_ok())
 }
 
 fn provider_error(error: String) -> Value {
@@ -1489,7 +1576,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 args.first().and_then(Value::as_str),
                 args.get(1).and_then(Value::as_str),
             ) else {
-                return Some(Err("projects:create: faltam argumentos".into()));
+                return Some(Err("projects:create: missing arguments".into()));
             };
             create_project(data_dir, parent, name, args.get(2).and_then(Value::as_str))
         }
@@ -1498,27 +1585,29 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 args.first().and_then(Value::as_str),
                 args.get(1).and_then(Value::as_str),
             ) else {
-                return Some(Err("projects:rename: faltam argumentos".into()));
+                return Some(Err("projects:rename: missing arguments".into()));
             };
-            let mut saved = load_projects(data_dir);
-            let Some(project) = saved
-                .iter_mut()
-                .find(|project| project.get("id").and_then(Value::as_str) == Some(id))
-            else {
-                return Some(Err("Unknown project".into()));
-            };
-            let name = name.trim();
-            project["name"] = json!(if name.is_empty() {
-                project
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .map(Path::new)
-                    .map(project_name)
-                    .unwrap_or_default()
-            } else {
-                name.to_string()
-            });
-            save_json(data_dir, "projects.json", &json!(saved)).map(|_| visible_projects(saved))
+            with_projects_lock(data_dir, || {
+                let mut saved = load_projects(data_dir);
+                let Some(project) = saved
+                    .iter_mut()
+                    .find(|project| project.get("id").and_then(Value::as_str) == Some(id))
+                else {
+                    return Err("Unknown project".into());
+                };
+                let name = name.trim();
+                project["name"] = json!(if name.is_empty() {
+                    project
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .map(Path::new)
+                        .map(project_name)
+                        .unwrap_or_default()
+                } else {
+                    name.to_string()
+                });
+                save_json(data_dir, "projects.json", &json!(saved)).map(|_| visible_projects(saved))
+            })
         }
         "projects:order" => {
             let ids = args
@@ -1526,30 +1615,34 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 .and_then(Value::as_array)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            let saved = load_projects(data_dir);
-            let at = |project: &Value| {
-                ids.iter()
-                    .position(|id| id == project.get("id").unwrap_or(&Value::Null))
-                    .unwrap_or(usize::MAX)
-            };
-            let mut saved = saved;
-            saved.sort_by_key(at);
-            save_json(data_dir, "projects.json", &json!(saved)).map(|_| Value::Null)
+            with_projects_lock(data_dir, || {
+                let saved = load_projects(data_dir);
+                let at = |project: &Value| {
+                    ids.iter()
+                        .position(|id| id == project.get("id").unwrap_or(&Value::Null))
+                        .unwrap_or(usize::MAX)
+                };
+                let mut saved = saved;
+                saved.sort_by_key(at);
+                save_json(data_dir, "projects.json", &json!(saved)).map(|_| Value::Null)
+            })
         }
         "projects:startDir" => Ok(Value::String(slash(&project_start_dir(data_dir)))),
         "projects:close" => {
             let Some(id) = args.first().and_then(Value::as_str) else {
-                return Some(Err("projects:close: falta id".into()));
+                return Some(Err("projects:close: missing id".into()));
             };
-            let mut saved = load_projects(data_dir);
-            let Some(project) = saved
-                .iter_mut()
-                .find(|project| project.get("id").and_then(Value::as_str) == Some(id))
-            else {
-                return Some(Err("Unknown project".into()));
-            };
-            project["closed"] = Value::Bool(true);
-            save_json(data_dir, "projects.json", &json!(saved)).map(|_| Value::Null)
+            with_projects_lock(data_dir, || {
+                let mut saved = load_projects(data_dir);
+                let Some(project) = saved
+                    .iter_mut()
+                    .find(|project| project.get("id").and_then(Value::as_str) == Some(id))
+                else {
+                    return Err("Unknown project".into());
+                };
+                project["closed"] = Value::Bool(true);
+                save_json(data_dir, "projects.json", &json!(saved)).map(|_| Value::Null)
+            })
         }
         "fs:list" => {
             let Some(root) = project() else { return None };
@@ -1613,7 +1706,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         "fs:reveal" => {
             let Some(root) = project() else { return None };
             let Some(path) = args.get(1).and_then(Value::as_str) else {
-                return Some(Err("fs:reveal: falta path".into()));
+                return Some(Err("fs:reveal: missing path".into()));
             };
             let full = if Path::new(path).is_absolute() {
                 PathBuf::from(path)
@@ -1629,7 +1722,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         "fs:browse" => {
             let Some(root) = project() else { return None };
             let Some(path) = args.get(1).and_then(Value::as_str) else {
-                return Some(Err("fs:browse: falta path".into()));
+                return Some(Err("fs:browse: missing path".into()));
             };
             if !path.to_ascii_lowercase().ends_with(".html")
                 && !path.to_ascii_lowercase().ends_with(".htm")
@@ -1638,13 +1731,16 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
             } else {
                 let full = match safe_path(&root, path).or_else(|_| {
                     if Path::new(path).is_absolute() {
-                        Err("absolute fallback paths are not allowed".to_string())
+                        return Err("outside project".to_string());
                     } else {
                         safe_path(&root, &format!(".those-guys/out/{path}"))
                     }
                 }) {
                     Ok(full) => full,
                     Err(_) => {
+                        if Path::new(path).is_absolute() {
+                            return None;
+                        }
                         return Some(Err(args
                             .get(2)
                             .and_then(Value::as_str)
@@ -1667,7 +1763,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 let path = args
                     .get(1)
                     .and_then(Value::as_str)
-                    .ok_or("fs:create: falta path")?;
+                    .ok_or("fs:create: missing path")?;
                 let is_dir = args.get(2).and_then(Value::as_bool).unwrap_or(false);
                 let full = safe_new_path(&root, path)?;
                 if is_dir {
@@ -1688,17 +1784,17 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         "fs:rename" => {
             let Some(root) = project() else { return None };
             let Some(from) = args.get(1).and_then(Value::as_str) else {
-                return Some(Err("fs:rename: falta from".into()));
+                return Some(Err("fs:rename: missing from".into()));
             };
             let Some(to) = args.get(2).and_then(Value::as_str) else {
-                return Some(Err("fs:rename: falta to".into()));
+                return Some(Err("fs:rename: missing to".into()));
             };
             rename_path(&root, from, to).map(|_| Value::Null)
         }
         "fs:trash" => {
             let Some(root) = project() else { return None };
             let Some(path) = args.get(1).and_then(Value::as_str) else {
-                return Some(Err("fs:trash: falta path".into()));
+                return Some(Err("fs:trash: missing path".into()));
             };
             (|| {
                 trash::delete(safe_path(&root, path)?).map_err(|error| error.to_string())?;
@@ -1707,7 +1803,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         }
         "ws:get" => {
             let Some(project) = args.first().and_then(Value::as_str) else {
-                return Some(Err("ws:get: falta projectId".into()));
+                return Some(Err("ws:get: missing projectId".into()));
             };
             let id = project
                 .chars()
@@ -1721,7 +1817,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         }
         "ws:set" => {
             let Some(project) = args.first().and_then(Value::as_str) else {
-                return Some(Err("ws:set: falta projectId".into()));
+                return Some(Err("ws:set: missing projectId".into()));
             };
             let id = project
                 .chars()
@@ -1744,7 +1840,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         }
         "skills:list" => {
             let Some(account_id) = args.first().and_then(Value::as_str) else {
-                return Some(Err("skills:list: falta accountId".into()));
+                return Some(Err("skills:list: missing accountId".into()));
             };
             skills_list(data_dir, account_id)
         }
@@ -1753,7 +1849,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 args.first().and_then(Value::as_str),
                 args.get(1).and_then(Value::as_str),
             ) else {
-                return Some(Err("skills:read: faltam argumentos".into()));
+                return Some(Err("skills:read: missing arguments".into()));
             };
             skill_path(data_dir, account_id, Some(name)).and_then(|path| {
                 fs::read_to_string(path)
@@ -1767,7 +1863,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 args.get(1).and_then(Value::as_str),
                 args.get(2).and_then(Value::as_str),
             ) else {
-                return Some(Err("skills:write: faltam argumentos".into()));
+                return Some(Err("skills:write: missing arguments".into()));
             };
             skill_path(data_dir, account_id, Some(name)).and_then(|path| {
                 fs::write(path, text)
@@ -1780,10 +1876,11 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 args.first().and_then(Value::as_str),
                 args.get(1).and_then(Value::as_str),
             ) else {
-                return Some(Err("skills:trash: faltam argumentos".into()));
+                return Some(Err("skills:trash: missing arguments".into()));
             };
             skill_path(data_dir, account_id, Some(name)).and_then(|path| {
-                trash::delete(path)
+                let dir = path.parent().ok_or_else(|| "Bad skill path".to_string())?;
+                trash::delete(dir)
                     .map_err(|error| error.to_string())
                     .map(|_| Value::Null)
             })
@@ -1793,7 +1890,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 args.first().and_then(Value::as_str),
                 args.get(1).and_then(Value::as_str),
             ) else {
-                return Some(Err("accounts:rename: faltam argumentos".into()));
+                return Some(Err("accounts:rename: missing arguments".into()));
             };
             let mut accounts = load_accounts(data_dir);
             let Some(account) = accounts
@@ -1807,9 +1904,9 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         }
         "accounts:remove" => {
             let Some(id) = args.first().and_then(Value::as_str) else {
-                return Some(Err("accounts:remove: falta id".into()));
+                return Some(Err("accounts:remove: missing id".into()));
             };
-            let accounts = load_accounts(data_dir);
+            let accounts = account_list(data_dir);
             save_json(
                 data_dir,
                 "accounts.json",
@@ -1831,10 +1928,10 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 args.first().and_then(Value::as_str),
                 args.get(2).and_then(Value::as_str),
             ) else {
-                return Some(Err("chats:image: faltam argumentos".into()));
+                return Some(Err("chats:image: missing arguments".into()));
             };
             if !matches!(ext, "png" | "jpeg" | "gif" | "webp") {
-                return Some(Err("chats:image: extensão inválida".into()));
+                return Some(Err("chats:image: invalid extension".into()));
             }
             let Some(root) = project_root(data_dir, project_id) else {
                 return None;
@@ -1853,7 +1950,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 args.first().and_then(Value::as_str),
                 args.get(1).and_then(Value::as_str),
             ) else {
-                return Some(Err("chats:file: faltam argumentos".into()));
+                return Some(Err("chats:file: missing arguments".into()));
             };
             let Some(root) = project_root(data_dir, project_id) else {
                 return None;
@@ -1880,13 +1977,13 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         }
         "chats:out" => {
             let Some(project_id) = args.first().and_then(Value::as_str) else {
-                return Some(Err("chats:out: falta projectId".into()));
+                return Some(Err("chats:out: missing projectId".into()));
             };
             Ok(chat_out(data_dir, project_id))
         }
         "chats:openImage" => {
             let Some(name) = args.first().and_then(Value::as_str) else {
-                return Some(Err("chats:openImage: falta name".into()));
+                return Some(Err("chats:openImage: missing name".into()));
             };
             let path = image_path(data_dir, name).or_else(|| {
                 if name.contains('/')
@@ -1915,7 +2012,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 args.first().and_then(Value::as_str),
                 args.get(1).and_then(Value::as_str),
             ) else {
-                return Some(Err("chats:openOut: faltam argumentos".into()));
+                return Some(Err("chats:openOut: missing arguments".into()));
             };
             let Some(path) = out_path(data_dir, project_id, name) else {
                 return Some(Ok(Value::Null));
@@ -1924,7 +2021,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         }
         "chats:openOutDir" => {
             let Some(project_id) = args.first().and_then(Value::as_str) else {
-                return Some(Err("chats:openOutDir: falta projectId".into()));
+                return Some(Err("chats:openOutDir: missing projectId".into()));
             };
             let Some(root) = project_root(data_dir, project_id) else {
                 return None;
@@ -1943,7 +2040,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 args.get(1).and_then(Value::as_str),
                 args.get(2).and_then(Value::as_str),
             ) else {
-                return Some(Err("chats:artifact: faltam argumentos".into()));
+                return Some(Err("chats:artifact: missing arguments".into()));
             };
             let path = if let Some(name) = name.strip_prefix(&format!("{project_id}/")) {
                 paste_path(data_dir, project_id, name)
@@ -1987,7 +2084,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                         let png = crate::native::convert_image(
                             &json!({ "path": path.display().to_string(), "format": "png" }),
                         )?;
-                        let png = png.as_str().ok_or("imagem convertida inválida")?;
+                        let png = png.as_str().ok_or("invalid converted image")?;
                         crate::native::clipboard_image(png)?;
                     } else {
                         let text = if matches!(
@@ -2025,7 +2122,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         }
         "fsp:stat" => {
             let Some(path) = args.first().and_then(Value::as_str) else {
-                return Some(Ok(provider_error("fsp:stat: falta path".into())));
+                return Some(Ok(provider_error("fsp:stat: missing path".into())));
             };
             if !provider_scope(data_dir, path) {
                 return None;
@@ -2045,7 +2142,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         }
         "fsp:readdir" => {
             let Some(path) = args.first().and_then(Value::as_str) else {
-                return Some(Ok(provider_error("fsp:readdir: falta path".into())));
+                return Some(Ok(provider_error("fsp:readdir: missing path".into())));
             };
             if !provider_scope(data_dir, path) {
                 return None;
@@ -2075,39 +2172,32 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         }
         "fsp:read" => {
             let Some(path) = args.first().and_then(Value::as_str) else {
-                return Some(Ok(provider_error("fsp:read: falta path".into())));
+                return Some(Ok(provider_error("fsp:read: missing path".into())));
             };
             if !provider_scope(data_dir, path) {
                 return None;
             }
             Ok(match provider_path(data_dir, path, false) {
                 Ok(full) => fs::read(full)
-                    .map(|bytes| provider_ok(json!(bytes)))
+                    .map(|bytes| provider_ok(wire_bytes(bytes)))
                     .unwrap_or_else(|error| provider_error(error.to_string())),
                 Err(error) => provider_error(error),
             })
         }
         "fsp:write" => {
             let Some(path) = args.first().and_then(Value::as_str) else {
-                return Some(Ok(provider_error("fsp:write: falta path".into())));
+                return Some(Ok(provider_error("fsp:write: missing path".into())));
             };
             if !provider_scope(data_dir, path) {
                 return None;
             }
             Ok(match provider_path(data_dir, path, true) {
                 Ok(full) => {
-                    let bytes = args.get(1).and_then(Value::as_array).map(|values| {
-                        values
-                            .iter()
-                            .filter_map(Value::as_u64)
-                            .map(|byte| byte as u8)
-                            .collect::<Vec<_>>()
-                    });
-                    match bytes {
-                        Some(bytes) => fs::write(full, bytes)
+                    match args.get(1).map(|_| chat_bytes(args, 1)) {
+                        Some(Ok(bytes)) => write_file(&full, &bytes)
                             .map(|_| provider_ok(Value::Null))
-                            .unwrap_or_else(|error| provider_error(error.to_string())),
-                        None => provider_error("fsp:write: dados inválidos".into()),
+                            .unwrap_or_else(|error| provider_error(error)),
+                        Some(Err(_)) | None => provider_error("fsp:write: invalid data".into()),
                     }
                 }
                 Err(error) => provider_error(error),
@@ -2115,7 +2205,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         }
         "fsp:mkdir" => {
             let Some(path) = args.first().and_then(Value::as_str) else {
-                return Some(Ok(provider_error("fsp:mkdir: falta path".into())));
+                return Some(Ok(provider_error("fsp:mkdir: missing path".into())));
             };
             if !provider_scope(data_dir, path) {
                 return None;
@@ -2129,7 +2219,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         }
         "fsp:delete" => {
             let Some(path) = args.first().and_then(Value::as_str) else {
-                return Some(Ok(provider_error("fsp:delete: falta path".into())));
+                return Some(Ok(provider_error("fsp:delete: missing path".into())));
             };
             if !provider_scope(data_dir, path) {
                 return None;
@@ -2143,10 +2233,10 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         }
         "fsp:rename" => {
             let Some(from) = args.first().and_then(Value::as_str) else {
-                return Some(Ok(provider_error("fsp:rename: falta from".into())));
+                return Some(Ok(provider_error("fsp:rename: missing from".into())));
             };
             let Some(to) = args.get(1).and_then(Value::as_str) else {
-                return Some(Ok(provider_error("fsp:rename: falta to".into())));
+                return Some(Ok(provider_error("fsp:rename: missing to".into())));
             };
             if !provider_scope(data_dir, from) || !provider_scope(data_dir, to) {
                 return None;
@@ -2219,17 +2309,17 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         "git:head" => {
             let Some(root) = project() else { return None };
             let Some(path) = args.get(1).and_then(Value::as_str) else {
-                return Some(Err("git:head: falta path".into()));
+                return Some(Err("git:head: missing path".into()));
             };
             git_text(&root, path, "HEAD")
         }
         "git:show" => {
             let Some(root) = project() else { return None };
             let Some(path) = args.get(1).and_then(Value::as_str) else {
-                return Some(Err("git:show: falta path".into()));
+                return Some(Err("git:show: missing path".into()));
             };
             let Some(reference) = args.get(2).and_then(Value::as_str) else {
-                return Some(Err("git:show: falta ref".into()));
+                return Some(Err("git:show: missing ref".into()));
             };
             let sha = reference.strip_suffix('^').unwrap_or(reference);
             if !(7..=40).contains(&sha.len())
@@ -2310,7 +2400,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
         "git:commitFiles" => {
             let Some(root) = project() else { return None };
             let Some(sha) = args.get(1).and_then(Value::as_str) else {
-                return Some(Err("git:commitFiles: falta sha".into()));
+                return Some(Err("git:commitFiles: missing sha".into()));
             };
             Ok(git_commit_files(&root, sha))
         }
@@ -2350,6 +2440,32 @@ mod tests {
     fn refuses_a_path_outside_the_project() {
         let root = temp_dir("core-path");
         assert!(safe_path(&root, "../outside").is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_to_write_through_a_broken_symlink() {
+        use std::os::unix::fs::symlink;
+        let root = temp_dir("core-symlink");
+        symlink(root.join("missing-target"), root.join("link")).unwrap();
+        assert!(super::safe_new_path(&root, "link/file.txt").is_err());
+        let _ = fs::remove_file(root.join("link"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn safe_write_does_not_follow_a_replaced_symlink() {
+        use std::os::unix::fs::symlink;
+        let root = temp_dir("core-write-symlink");
+        let outside = root.parent().unwrap().join("core-write-outside.txt");
+        fs::write(&outside, "keep").unwrap();
+        symlink(&outside, root.join("link.txt")).unwrap();
+        assert!(super::write_file(&root.join("link.txt"), b"overwrite").is_err());
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
+        let _ = fs::remove_file(root.join("link.txt"));
+        let _ = fs::remove_file(outside);
         let _ = fs::remove_dir_all(root);
     }
 
@@ -2485,6 +2601,42 @@ mod tests {
             fs::read_to_string(project.join("main.ts")).unwrap(),
             "bye bye\nother\n"
         );
+        super::call(
+            &data,
+            "fs:replace",
+            &[
+                serde_json::json!("p"),
+                serde_json::json!(["main.ts"]),
+                serde_json::json!("bye"),
+                serde_json::json!("$1"),
+                serde_json::json!({}),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(project.join("main.ts")).unwrap(),
+            "$1 $1\nother\n"
+        );
+        let read = super::call(
+            &data,
+            "fsp:read",
+            &[serde_json::json!(project.join("main.ts"))],
+        )
+        .unwrap()
+        .unwrap();
+        assert!(read["value"]["$bytes"].as_str().is_some());
+        super::call(
+            &data,
+            "fsp:write",
+            &[
+                serde_json::json!(project.join("wire.txt")),
+                serde_json::json!({ "$bytes": "b2s=" }),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(fs::read_to_string(project.join("wire.txt")).unwrap(), "ok");
         let _ = fs::remove_dir_all(data);
     }
 
@@ -2535,6 +2687,14 @@ mod tests {
             fs::read_to_string(home.join("skills/demo/SKILL.md")).unwrap(),
             "updated"
         );
+        super::call(
+            &data,
+            "skills:trash",
+            &[serde_json::json!("claude-test"), serde_json::json!("demo")],
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!home.join("skills/demo").exists());
         let _ = fs::remove_dir_all(data);
     }
 
@@ -2608,7 +2768,7 @@ mod tests {
         super::call(
             &data,
             "prefs:set",
-            &[serde_json::json!({ "awake": true, "lang": "pt-BR" })],
+            &[serde_json::json!({ "awake": true, "console": false, "portSuggest": false, "lang": "pt-BR" })],
         )
         .unwrap()
         .unwrap();
@@ -2616,6 +2776,8 @@ mod tests {
             super::call(&data, "prefs:get", &[]).unwrap().unwrap()["lang"],
             "pt-BR"
         );
+        assert_eq!(super::call(&data, "prefs:get", &[]).unwrap().unwrap()["console"], false);
+        assert_eq!(super::call(&data, "prefs:get", &[]).unwrap().unwrap()["portSuggest"], false);
         assert!(super::call(
             &data,
             "prefs:set",

@@ -4,10 +4,10 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
 fn text<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
-    params.get(key).and_then(Value::as_str).ok_or_else(|| format!("falta {key}"))
+    params.get(key).and_then(Value::as_str).ok_or_else(|| format!("missing {key}"))
 }
 fn number(params: &Value, key: &str) -> Result<u64, String> {
-    params.get(key).and_then(Value::as_u64).ok_or_else(|| format!("falta {key}"))
+    params.get(key).and_then(Value::as_u64).ok_or_else(|| format!("missing {key}"))
 }
 fn list<'a>(params: &'a Value, key: &str) -> &'a [Value] {
     params.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
@@ -65,7 +65,7 @@ pub async fn handle(app: AppHandle, method: String, params: Value) -> Result<Val
         "shell.openExternal" => {
             let url = text(&params, "url")?;
             if !(url.starts_with("http:") || url.starts_with("https:") || url.starts_with("mailto:") || url.starts_with("x-apple.systempreferences:") || url.starts_with("ms-settings:")) {
-                return Err(format!("{url}: só links web e das configurações do sistema"));
+                return Err(format!("{url}: only web and system-settings links are allowed"));
             }
             let url = url.to_string();
             blocking(move || crate::native::open_external(&url)).await?.map(ok)
@@ -134,6 +134,6 @@ pub async fn handle(app: AppHandle, method: String, params: Value) -> Result<Val
             let busy = tauri::async_runtime::spawn_blocking(move || handle.state::<crate::Shared>().ptys.busy(&ids)).await.map_err(|e| e.to_string())?;
             Ok(json!(busy))
         }
-        other => Err(format!("método desconhecido: {other}")),
+        other => Err(format!("unknown method: {other}")),
     }
 }
