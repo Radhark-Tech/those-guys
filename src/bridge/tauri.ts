@@ -11,6 +11,7 @@ type Listener = (channel: string, payload: unknown) => void
 export async function installBridge() {
   const { platform, lang } = await invoke<{ platform: string; lang: string }>('tg_boot')
   const listeners = new Set<Listener>()
+  // only this window's: Tauri's default target (Any) also hears what main sends the other window (the quick bar), twice over
   await listen<[string, unknown]>('tg:event', ({ payload }) => {
     const [channel, data] = payload
     const value = fromWire(data)
@@ -22,7 +23,7 @@ export async function installBridge() {
         console.error(`tg.on ${channel}:`, err)
       }
     })
-  })
+  }, { target: { kind: 'WebviewWindow', label: getCurrentWebview().label } })
 
   // A dropped file arrives as a path in the shell's own drop event; the page's File has only a name. Match them by name.
   const dropped = new Map<string, string>()

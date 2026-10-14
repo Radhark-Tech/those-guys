@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // The real bridge; only Tauri's own edge (invoke / listen / the webview's drop event) and the window global are faked.
 const invoke = vi.fn()
 let onEvent: (e: { payload: [string, unknown] }) => void
+let listenOpts: unknown
 let onDrop: (e: { payload: { type: string; paths?: string[] } }) => void
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }))
-vi.mock('@tauri-apps/api/event', () => ({ listen: async (_name: string, fn: typeof onEvent) => { onEvent = fn } }))
-vi.mock('@tauri-apps/api/webview', () => ({ getCurrentWebview: () => ({ onDragDropEvent: async (fn: typeof onDrop) => { onDrop = fn } }) }))
+vi.mock('@tauri-apps/api/event', () => ({ listen: async (_name: string, fn: typeof onEvent, opts: unknown) => { onEvent = fn; listenOpts = opts } }))
+vi.mock('@tauri-apps/api/webview', () => ({ getCurrentWebview: () => ({ label: 'main-1', onDragDropEvent: async (fn: typeof onDrop) => { onDrop = fn } }) }))
 
 const realWarn = console.warn
 const realError = console.error
@@ -43,6 +44,9 @@ describe('window.tg.call', () => {
 })
 
 describe('window.tg.on', () => {
+  it('hears only its own window: the default target (Any) also got what was sent the quick bar, so every chat entry came twice', () => {
+    expect(listenOpts).toEqual({ target: { kind: 'WebviewWindow', label: 'main-1' } })
+  })
   it('the returned function unsubscribes only that listener, and twice is harmless', () => {
     const a = vi.fn(), b = vi.fn()
     const off = tg().on(a); tg().on(b)
