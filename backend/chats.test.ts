@@ -10,8 +10,11 @@ const claudeOnce = vi.hoisted(() => vi.fn(async () => ''))
 vi.mock('./agents/claude', () => ({ runClaude, claudeOnce }))
 const runCodex = vi.hoisted(() => vi.fn(async (o: any) => o.emit({ t: 'turn_end' })))
 const expandCodexSkill = vi.hoisted(() => vi.fn(async (_a: unknown, _cwd: string, _text: string) => null as { text: string; skill: { name: string; path: string } } | null))
-vi.mock('./agents/codex', () => ({ runCodex, expandCodexSkill }))
-import { answerPermission, artifactPath, attach, createChat, endChats, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
+const codexOnce = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ''))
+vi.mock('./agents/codex', () => ({ runCodex, expandCodexSkill, codexOnce }))
+const modelsFor = vi.hoisted(() => vi.fn((): { id: string; efforts: string[] }[] => []))
+vi.mock('./agents/models', async (orig) => ({ ...(await orig<object>()), modelsFor }))
+import { answerPermission, artifactPath, attach, complete, createChat, endChats, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
 
 test('Codex skill commands reach the agent and keep the original command in chat history', async () => {
   store.save.mockReset()
@@ -231,6 +234,10 @@ describe('app commands', () => {
     writeFileSync(join(dir, '.those-guys', 'out', 'plll-9127', '.hid', 'b.png'), 'x')
     mkdirSync(join(dir, '.those-guys', 'out', 'video', 'node_modules', 'gsap'), { recursive: true }) // an agent's project, installed
     writeFileSync(join(dir, '.those-guys', 'out', 'video', 'node_modules', 'gsap', 'index.js'), 'x')
+    mkdirSync(join(dir, '.those-guys', 'out', 'py', 'myenv', 'lib'), { recursive: true }) // a virtualenv, any name
+    writeFileSync(join(dir, '.those-guys', 'out', 'py', 'myenv', 'pyvenv.cfg'), 'x')
+    writeFileSync(join(dir, '.those-guys', 'out', 'py', 'myenv', 'lib', 'x.py'), 'x')
+    writeFileSync(join(dir, '.those-guys', 'out', 'py', 'numpy-2.0-cp312-macosx.whl'), 'x')
     expect(outFiles('p').map((f) => f.name)).toEqual(['plll-9127/a.png'])
     expect(artifactPath('p', 'plll-9127/a.png')).toBe(join(dir, '.those-guys', 'out', 'plll-9127', 'a.png'))
     for (const bad of ['../x', 'a/../../x', '.hid/b.png', 'a//b', 'a\\b']) expect(outPath('p', bad)).toBeNull()
@@ -303,4 +310,25 @@ describe('bug: empty restricted meetings Ask scope reads every meeting', () => {
     await sendMessage(c.id, 'what did we decide this week?')
     expect(runClaude.mock.calls[0][0].instructions).not.toMatch(/all of them/)
   })
+})
+
+test('ghost text: the continuation of the line being typed, keeping its leading space; nothing when the model rewrote the line', async () => {
+  setProjectResolver(() => '/p')
+  const chat = createChat('p', { accountId: 'a1', model: 'm', effort: 'high' })
+  claudeOnce.mockResolvedValueOnce('fix the sidebar button\nextra')
+  expect(await complete(chat.id, 'first line\nfix the')).toBe(' sidebar button')
+  claudeOnce.mockResolvedValueOnce('Something else entirely')
+  expect(await complete(chat.id, 'fix the')).toBe('')
+  expect(await complete(chat.id, 'fi')).toBe('')
+})
+
+test('ghost text on Codex: only its Luna, at its lowest effort', async () => {
+  setProjectResolver(() => '/p')
+  const chat = createChat('p', { accountId: 'codex', model: 'm', effort: 'high' })
+  expect(await complete(chat.id, 'fix the')).toBe('') // no Luna
+  expect(codexOnce).not.toHaveBeenCalled()
+  modelsFor.mockReturnValue([{ id: 'gpt-6-sol', efforts: ['low'] }, { id: 'gpt-6-luna', efforts: ['minimal', 'low'] }])
+  codexOnce.mockResolvedValueOnce('"fix the" sidebar')
+  expect(await complete(chat.id, 'fix the')).toBe(' sidebar')
+  expect(codexOnce).toHaveBeenLastCalledWith(expect.anything(), 'gpt-6-luna', 'minimal', expect.any(String), expect.anything())
 })

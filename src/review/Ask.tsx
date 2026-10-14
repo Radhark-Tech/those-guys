@@ -3,7 +3,7 @@ import { useApp, get, acctLogo, modelLabel, effortLabel, shown, lowest, toast, a
 import { loadChat, send, steer, keepInSessions, finishChat, revealChat, setChatModel } from '../state/actions'
 import { Transcript } from '../panes/ChatPane'
 import { ModelPicker } from '../panes/ModelPicker'
-import { popAt } from '../ui'
+import { noAutocorrect, popAt } from '../ui'
 import { call, errText, kbd, mod } from '../api'
 import { stored, keep } from '../meetings/Meetings'
 import { askText, citedLine, findFile, type DiffFile, type Quote } from './diff'
@@ -259,7 +259,7 @@ export function Ask({ repo, n, d, st, files, model, tab, open, setOpen, quote, s
             <span className="qchip" title={quote.text}><Ic d={CODE} /><b>{label(quote)}</b><button aria-label={t('Ask about the whole PR')} title={t('Ask about the whole PR')} onClick={() => setQuote(undefined)}><Ic d={X} /></button></span>
           </div>
         )}
-        <textarea ref={ta} rows={2} value={text} placeholder={chat ? t('Reply…') : t('Ask about #{n}…', { n })} onChange={(e) => setText(e.target.value)}
+        <textarea {...noAutocorrect} ref={ta} rows={2} value={text} placeholder={chat ? t('Reply…') : t('Ask about #{n}…', { n })} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void submit())
             else if (e.key === 'Escape') (e.preventDefault(), setOpen(false))

@@ -600,7 +600,7 @@ function Detail({ m }: { m: Meeting }) {
   })
 
   const status = live
-    ? live.status === 'installing' ? t('Getting the speech model ready…') : live.status === 'stopping' ? t('Finishing the transcript…') : t('Recording')
+    ? live.status === 'installing' ? t('Getting the speech model ready…') : live.status === 'stopping' ? t('Finishing the transcript…') : live.status === 'paused' ? t('Paused') : t('Recording')
     : `${when(m.startedAt)}${length(m)} · ${MEETING_LANGS[m.lang]}`
   const side = sel.chatId && chat
 
@@ -612,6 +612,7 @@ function Detail({ m }: { m: Meeting }) {
         <small className={live ? 'mrec' : ''}>{live && <span className="led busy" style={{ ['--sc' as any]: 'var(--err)' }} />}{status}</small>
         {live?.status === 'recording' && <Meters />}
         <span className="grow" />
+        {(live?.status === 'recording' || live?.status === 'paused') && <button className="btn" onClick={() => call('meetings:pause', live.status === 'recording')}>{live.status === 'paused' ? t('Resume') : t('Pause')}</button>}
         {live && <button className="btn go" disabled={live.status === 'stopping'} onClick={() => call('meetings:stop')}>{t('Stop')}</button>}
         <button className="agent" title={t('The agent for this meeting’s chats')} onClick={(e) => pick(e.currentTarget)}>
           <span className="ag">{model && acctLogo(model.accountId)}</span>

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode, type RefObject } from 'react'
 import { useApp, acct, acctLogo, modelLabel, defaultModel, effortLabel, shown, toast } from '../state/store'
 import { askMeetings, loadChat, openMeeting } from '../state/actions'
-import { menuAt, popAt } from '../ui'
+import { menuAt, noAutocorrect, popAt } from '../ui'
 import { call } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane } from '../panes/ChatPane'
@@ -53,7 +53,7 @@ function AskBox({ scope, setScope, search, inputRef }: { scope: Scope; setScope:
   const starters = [t('What did we decide this week?'), t('Which of my action items are still open?'), ...(next ? [t('Prep me for “{name}”', { name: next.title })] : [])]
   return (
     <div className="maskbox">
-      <textarea ref={inputRef} rows={2} value={text} placeholder={t('Ask about your meetings…')} onChange={(e) => setText(e.target.value)}
+      <textarea {...noAutocorrect} ref={inputRef} rows={2} value={text} placeholder={t('Ask about your meetings…')} onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void go() } }} />
       {!text && (
         <div className="masugs">

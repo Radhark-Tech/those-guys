@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { RunOptions } from './claude'
@@ -162,6 +163,26 @@ const withHint = (text: string, cwd: string) =>
  * start the turn, and `turn/steer` whatever the user sends while it runs. One process per turn.
  * Approvals and plan-mode questions ask in the chat like Claude's; a plan is offered once its turn completes.
  */
+/**
+ * One quick answer, Codex's claudeOnce: `codex exec` with none of the user's config (MCP servers, rules), apps, browser or
+ * computer use, nothing saved, read-only in a temp folder. The agent's own prompt and tools stay (exec can't drop them).
+ */
+export function codexOnce(a: Account, model: string, effort: string, prompt: string, signal: AbortSignal): Promise<string> {
+  const child = spawnCodex(a, ['exec', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '-s', 'read-only', '-m', model,
+    '-c', `model_reasoning_effort="${effort}"`, '--disable', 'apps', '--disable', 'browser_use', '--disable', 'computer_use', '-'], tmpdir())
+  signal.addEventListener('abort', () => killTree(child))
+  child.stdin.on('error', () => {})
+  child.stdin.end(prompt)
+  let out = ''
+  let err = ''
+  child.stdout.on('data', (d) => (out += d))
+  child.stderr.on('data', (d) => (err = (err + d).slice(-2000)))
+  return new Promise((resolve, reject) => {
+    child.on('error', reject)
+    child.on('close', (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(signal.aborted ? 'timed out' : err.trim().split('\n').at(-1) || `codex exited ${code}`))))
+  })
+}
+
 export function runCodex(o: RunOptions): Promise<void> {
   // An orchestrator's crew tools: a stdio MCP server for this run only, its tools allowed without asking, long waits allowed.
   // ponytail: not for WSL projects (the socket is on this side); Windows passes these through cmd.exe untested.

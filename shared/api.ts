@@ -155,6 +155,8 @@ export interface Calls {
   'chats:steer': (id: string, text: string, images?: string[]) => boolean
   'chats:compact': (id: string) => void
   'chats:commands': (id: string) => SlashCommand[]
+  /** Ghost text for the line being typed in the chat's composer, from its agent's cheapest model; '' when there's none. */
+  'chats:complete': (id: string, text: string) => string
   /** Three follow-up prompts from the agent behind the project's latest reply; [] when there's none yet. */
   'chats:permission': (reqId: string, decision: PermissionDecision) => void
   'chats:answer': (reqId: string, answers?: Record<string, string>) => void
@@ -283,6 +285,8 @@ export interface Calls {
   /** The microphones a meeting can record from. */
   'meetings:mics': () => MicList
   'meetings:stop': () => void
+  /** Pause the meeting being recorded (nothing is transcribed) or resume it. */
+  'meetings:pause': (paused: boolean) => void
   /** Switch the meeting being recorded to another language, without stopping. */
   'meetings:lang': (lang: MeetingLang) => void
   /** The meeting's live or summary chat (created on first use), working in its folder; returns its id. */
@@ -455,6 +459,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:steer': 's s s[]?',
   'chats:compact': 's',
   'chats:commands': 's',
+  'chats:complete': 's s',
   'chats:permission': 's allow|always|deny',
   'chats:answer': 's o?',
   'chats:plan': 's o',
@@ -525,6 +530,7 @@ export const ARGS: { [K in CallName]: string } = {
   'slack:manifest': '',
   'meetings:mics': '',
   'meetings:stop': '',
+  'meetings:pause': 'b',
   'meetings:lang': 'pt-BR|en-US',
   'meetings:chat': 's o live|summary',
   'meetings:summarize': 's o',
@@ -606,7 +612,7 @@ export const PrefsPatchSchema = z.object({
   notify: z.boolean(),
   soundDecision: z.boolean(),
   sound: z.enum(Object.keys(SOUNDS) as [Sound, ...Sound[]]),
-  railIcons: z.enum(['pixel', 'alive', 'solid']),
+  railIcons: z.enum(['critters', 'alive', 'solid']),
   lang: z.enum(['system', 'en', 'pt-BR']),
   wslAsked: z.boolean(),
   installAsked: z.array(z.enum(['claude', 'codex'])),
@@ -618,6 +624,7 @@ export const PrefsPatchSchema = z.object({
   snapshots: z.boolean(),
   console: z.boolean(),
   portSuggest: z.boolean(),
+  autocomplete: z.boolean(),
 }).partial().strict()
 
 const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'plan', 'review'] as const

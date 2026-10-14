@@ -5,6 +5,7 @@ import { call } from '../api'
 import { addPane, refreshAccounts, updateAgent } from '../state/actions'
 import type { ModelChoice, ModelInfo, PermissionMode, Provider } from '../../shared/types'
 import { t } from '../../shared/i18n'
+import { setPref, useAutocomplete } from '../chrome/Onboarding'
 
 const WORK: [PermissionMode, string, string][] = [
   ['default', t('Ask before edits'), t('Build asks before each edit or command.')],
@@ -24,6 +25,7 @@ const modelsOf = (a: Entry | undefined, latest?: boolean): ModelInfo[] => {
 /** One column per choice (agent, model, effort, permissions); each click applies at once. Build/Plan/Review stays in the composer. */
 export function ModelPicker({ value, onPick, work, onWork, latest }: { value: ModelChoice | null; onPick: (m: ModelChoice) => void; work?: PermissionMode; onWork?: (m: PermissionMode) => void; latest?: boolean }) {
   const accounts = useApp((s) => s.accounts)
+  const complete = useAutocomplete()
   const limits = useApp((s) => s.limits)
   const outdated = useApp((s) => s.outdated)
   // the popover's props are a snapshot, so the picker tracks what's been chosen itself
@@ -175,6 +177,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
       </div>
       <div className="mfoot">
         <span className="grow">{[selInfo?.description, WORK.find(([m]) => m === wk)?.[2]].filter(Boolean).join(' ')}</span>
+        {onWork && <label title={t('Suggests how your prompt goes on as you type (Tab takes it), from Haiku or Codex Luna at their lowest effort')}><input type="checkbox" checked={complete} onChange={(e) => setPref({ autocomplete: e.target.checked })} /> {t('Autocomplete')}</label>}
         <label><input type="checkbox" checked={autoClose} onChange={(e) => {
           setAutoClose(e.target.checked)
           try {

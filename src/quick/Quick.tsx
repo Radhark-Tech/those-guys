@@ -4,6 +4,7 @@ import { onEvent, loadChat, send, steer, startMeeting, recordEvent, applyTheme, 
 import { CAL, VIDEO, hm, who } from '../meetings/Calendar'
 import { Transcript, stitch } from '../panes/ChatPane'
 import { call, errText, slash } from '../api'
+import { noAutocorrect } from '../ui'
 import { QUICK, MEETING_LANGS, type CalEvent, type Meeting, type MeetingBrief, type MeetingLang, type ModelChoice } from '../../shared/types'
 import { dateLocale, getLang, t } from '../../shared/i18n'
 import '../styles/quick.css'
@@ -25,6 +26,8 @@ const FOLDER = <G><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-
 const FILE = <G><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></G>
 const OUT = <G><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></G>
 const PLUS = <G><path d="M12 5v14M5 12h14" /></G>
+const PAUSE = <G><path d="M9 6v12M15 6v12" /></G>
+const PLAY = <G><path d="m8 5 11 7-11 7z" /></G>
 const STOP = <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none" /></svg>
 
 const CHAT_KEY = 'tg.quickChat'
@@ -289,7 +292,7 @@ function AskBar({ model, pick, atts, setAtts }: { model: ModelChoice; pick: (m: 
           ))}
         </div>
       )}
-      <textarea ref={ta} rows={1} value={text} placeholder={talked ? t('Reply…') : target.kind === 'none' ? t('Ask a quick question, or drop files…') : t('What should it do with this?')}
+      <textarea {...noAutocorrect} ref={ta} rows={1} value={text} placeholder={talked ? t('Reply…') : target.kind === 'none' ? t('Ask a quick question, or drop files…') : t('What should it do with this?')}
         onChange={(e) => setText(e.target.value)}
         onPaste={(e) => {
           if (!e.clipboardData.files.length) return
@@ -474,7 +477,7 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
   }
   const last = live.lines.at(-1)?.trim().match(SAID)
   const said = live.vol.them ? [t('Them'), live.vol.them] : live.vol.me ? [t('Me'), live.vol.me] : last ? [last[1] === 'Me' ? t('Me') : t('Them'), last[2]] : null
-  const status = live.status === 'installing' ? t('Getting the speech model ready…') : live.status === 'stopping' ? t('Saving the transcript…') : live.warn
+  const status = live.status === 'installing' ? t('Getting the speech model ready…') : live.status === 'stopping' ? t('Saving the transcript…') : live.status === 'paused' ? t('Paused. Resume picks it up.') : live.warn
   const bar = (v: number) => ({ height: `${Math.round(3 + Math.min(1, Math.sqrt(v)) * 11)}px` })
   const q = lowest(chat?.meta.model ?? model)
   const talked = !!chat?.entries.some((e) => e.t === 'user')
@@ -494,10 +497,15 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
       {menu === 'model' && <ModelMenu value={model} onPick={choose} fixed={t('Questions about a meeting use the lowest effort, so answers come fast.')} />}
       {menu === 'lang' && <LangMenu value={lang ?? meta?.lang} onPick={(k) => (setLang(k), setMenu(null), void call('meetings:lang', k))} />}
       {toast && <p className="qnote">{toast}</p>}
-      <textarea ref={ta} rows={1} value={text} placeholder={t('Ask about this meeting…')} onChange={(e) => setText(e.target.value)}
+      <textarea {...noAutocorrect} ref={ta} rows={1} value={text} placeholder={t('Ask about this meeting…')} onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), void ask())} />
       <div className="qtools">
         <button className="qstop" onClick={() => call('meetings:stop')} disabled={live.status === 'stopping'}>{STOP}{t('Stop recording')}</button>
+        {(live.status === 'recording' || live.status === 'paused') && (
+          <button className="qchip" onClick={() => call('meetings:pause', live.status === 'recording')}>
+            {live.status === 'paused' ? <>{PLAY}{t('Resume')}</> : <>{PAUSE}{t('Pause')}</>}
+          </button>
+        )}
         {meta && (
           <button className={`qchip${menu === 'lang' ? ' on' : ''}`} title={t('Language')} onClick={() => setMenu(menu === 'lang' ? null : 'lang')} disabled={live.status === 'stopping'}>
             {MEETING_LANGS[lang ?? meta.lang]}{CHEV}

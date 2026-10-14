@@ -2,7 +2,8 @@
 // speech (SpeechAnalyzer), one JSON object per stdout line. Audio is never written to disk.
 //
 //   meetingd record <pt-BR|en-US> [mic-uid]   until "stop" on stdin, stdin EOF or SIGTERM; no uid = system default mic;
-//                                     "lang <pt-BR|en-US>" on stdin switches the language without a gap
+//                                     "lang <pt-BR|en-US>" on stdin switches the language without a gap;
+//                                     "pause" / "resume" stop and restart transcribing (the devices stay open)
 //   meetingd mics                     {"t":"mics","default":uid,"list":[{"uid","name"}]}: the microphones
 //   meetingd watch                    {"t":"mic","on":bool} when the default mic starts/stops being used
 //   meetingd file <locale> <path>     transcribe an audio file (self-check of the speech pipeline)
@@ -14,7 +15,7 @@
 //                                     a screen someone else shares that settled on something new goes into <dir> as
 //                                     <hh-mm-ss>.jpg, {"t":"shot","file"} (needs Screen Recording); --debug: {"t":"debug",…} per look
 //
-// Events: {"t":"status","s":"installing"|"recording"|"stopped"}, {"t":"seg","who":"me"|"them","text","final","at"},
+// Events: {"t":"status","s":"installing"|"recording"|"paused"|"stopped"}, {"t":"seg","who":"me"|"them","text","final","at"},
 //         {"t":"level","me","them"} (peaks, 4×/s), {"t":"warn","text"}, {"t":"error","text"} (then exit 1), {"t":"mic","on"},
 //         {"t":"lang","lang"} once a switch took over.
 import AppKit
@@ -123,9 +124,17 @@ final class Stream: @unchecked Sendable {
 final class Ears: @unchecked Sendable {
   private let lock = NSLock()
   private var pair: (me: Stream, them: Stream)
+  private var _paused = false
   init(_ me: Stream, _ them: Stream) { pair = (me, them) }
   var me: Stream { lock.withLock { pair.me } }
   var them: Stream { lock.withLock { pair.them } }
+  /** While paused the audio threads drop what they hear: nothing reaches the transcriber. */
+  var paused: Bool {
+    get { lock.withLock { _paused } }
+    set { lock.withLock { _paused = newValue } }
+  }
+  func feedMe(_ b: AVAudioPCMBuffer) { if !paused { me.feed(b) } }
+  func feedThem(_ b: AVAudioPCMBuffer) { if !paused { them.feed(b) } }
   /** In with the new pair; returns the old one, to finish. */
   func swap(_ me: Stream, _ them: Stream) -> (me: Stream, them: Stream) {
     lock.withLock { defer { pair = (me, them) }; return pair }
@@ -271,25 +280,26 @@ func relang(_ ears: Ears, _ lang: String) async {
     try await me.start()
     try await them.start()
   } catch {
-    emit(["t": "status", "s": "recording"])
+    emit(["t": "status", "s": ears.paused ? "paused" : "recording"])
     return emit(["t": "warn", "text": "Couldn't switch to \(lang): \(error.localizedDescription). Still transcribing in the language before."])
   }
   let old = ears.swap(me, them)
   me.heard = old.me.heard
-  emit(["t": "status", "s": "recording"])
+  emit(["t": "status", "s": ears.paused ? "paused" : "recording"])
   emit(["t": "lang", "lang": lang])
   await old.me.finish()
   await old.them.finish()
 }
 
-/** Resolves on "stop", stdin EOF, SIGTERM or SIGINT; "lang <code>" lines go to onLang. */
-func stopRequested(onLang: @escaping @Sendable (String) -> Void) async {
+/** Resolves on "stop", stdin EOF, SIGTERM or SIGINT; "lang <code>" lines go to onLang, "pause"/"resume" to onPause. */
+func stopRequested(onLang: @escaping @Sendable (String) -> Void, onPause: @escaping @Sendable (Bool) -> Void) async {
   let (stream, cont) = AsyncStream.makeStream(of: Void.self)
   Thread {
     while let line = readLine() {
       let l = line.trimmingCharacters(in: .whitespaces)
       if l == "stop" { break }
       if l.hasPrefix("lang ") { onLang(String(l.dropFirst(5))) }
+      if l == "pause" || l == "resume" { onPause(l == "pause") }
     }
     cont.yield()
   }.start()
@@ -315,7 +325,7 @@ func record(_ lang: String, _ micUID: String?) async {
   } catch { fail("Couldn't start transcription: \(error)") }
 
   let sys: SystemTap
-  do { sys = try SystemTap { ears.them.feed($0) } } catch { fail("\(error) Allow System Audio Recording for Those guys in System Settings → Privacy & Security.") }
+  do { sys = try SystemTap { ears.feedThem($0) } } catch { fail("\(error) Allow System Audio Recording for Those guys in System Settings → Privacy & Security.") }
 
   let engine = AVAudioEngine()
   var mic: Capture?
@@ -328,7 +338,7 @@ func record(_ lang: String, _ micUID: String?) async {
       // A picked mic is read straight from its device: voice processing only follows the system default.
       micName = chosen.name
       do {
-        mic = try Capture(chosen.id, fmt) { ears.me.feed($0) }
+        mic = try Capture(chosen.id, fmt) { ears.feedMe($0) }
         micOn = true
       } catch { emit(["t": "warn", "text": "\(chosen.name) didn't start: \(error). Recording the others only."]) }
     } else {
@@ -337,7 +347,7 @@ func record(_ lang: String, _ micUID: String?) async {
       engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
       let fmt = engine.inputNode.outputFormat(forBus: 0)
       if fmt.channelCount > 0 {
-        engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: fmt) { b, _ in ears.me.feed(b) }
+        engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: fmt) { b, _ in ears.feedMe(b) }
         do {
           try engine.start()
           micOn = true
@@ -354,7 +364,7 @@ func record(_ lang: String, _ micUID: String?) async {
       try? await Task.sleep(for: .milliseconds(250))
       emit(["t": "level", "me": ears.me.takePeak(), "them": ears.them.takePeak()])
       // pure zeros, not a quiet room: a closed MacBook lid, a muted interface, a device that delivers nothing
-      if !warned, !ears.me.heard, Date().timeIntervalSince(began) > 6 {
+      if !warned, !ears.paused, !ears.me.heard, Date().timeIntervalSince(began) > 6 {
         warned = true
         emit(["t": "warn", "text": "\(micName) is sending only silence (a closed MacBook lid turns its mic off). Stop and pick another microphone."])
       }
@@ -362,7 +372,11 @@ func record(_ lang: String, _ micUID: String?) async {
   }
   let (langs, next) = AsyncStream.makeStream(of: String.self)
   let switcher = Task { for await l in langs { await relang(ears, l) } } // one switch at a time, in order
-  await stopRequested { next.yield($0) }
+  await stopRequested(onLang: { next.yield($0) }, onPause: { p in
+    // ponytail: devices stay open (mic indicator stays on) so resuming has no gap; close them if users want the dot off
+    ears.paused = p
+    emit(["t": "status", "s": p ? "paused" : "recording"])
+  })
 
   switcher.cancel()
   meter.cancel()

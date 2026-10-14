@@ -7,8 +7,8 @@ import { log } from './log'
 import { getAccount, listAccounts } from './accounts'
 import { buildPack, toTurns } from './agents/handoff'
 import { claudeMcp, claudeOnce, claudeUsage, runClaude, type Live, type RunOptions } from './agents/claude'
-import { codexUsage, expandCodexSkill, runCodex } from './agents/codex'
-import { codexHome } from './agents/models'
+import { codexOnce, codexUsage, expandCodexSkill, runCodex } from './agents/codex'
+import { codexHome, modelsFor } from './agents/models'
 import { outdated, outdatedNow } from './agents/versions'
 import { homedir } from 'node:os'
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync, type Dirent } from 'node:fs'
@@ -188,9 +188,13 @@ export function pastes(projectId: string): Paste[] {
     })
     .sort((a, b) => b.ts - a.ts)
 }
-/** What an agent's project in the out folder brings along (installed packages, caches): thousands of files that aren't artifacts. */
-const NOT_ARTIFACTS = new Set(['node_modules', '__pycache__', 'venv'])
-/** Every file in the out folder, subfolders included (agents group files per task), as `sub/name` paths. Hidden and NOT_ARTIFACTS folders aren't even read. */
+/** What an agent's project in the out folder brings along (installed packages, caches, builds): thousands of files that aren't artifacts. Keep in sync with walk_out in core.rs. */
+const NOT_ARTIFACTS = new Set(['node_modules', 'bower_components', '__pycache__', 'venv', 'env', 'site-packages', 'dist-packages', 'vendor', 'target'])
+/** Package files, never something made for the user. */
+const NOT_ARTIFACT_FILE = /\.(whl|pyc|pyo)$/
+/** ponytail: whatever the next language's dependency folder is called, the view never lists more than this; a new name goes in NOT_ARTIFACTS. */
+const MAX_OUT = 1000
+/** Every file in the out folder, subfolders included (agents group files per task), as `sub/name` paths. Hidden, NOT_ARTIFACTS and virtualenv (any name: it holds pyvenv.cfg) folders aren't even read. */
 export function outFiles(projectId: string): { name: string; ts: number; size: number }[] {
   const root = outDir(projectId)
   const files: { name: string; ts: number; size: number }[] = []
@@ -199,11 +203,13 @@ export function outFiles(projectId: string): { name: string; ts: number; size: n
     try {
       ents = readdirSync(join(root, rel), { withFileTypes: true })
     } catch {}
+    if (rel && ents.some((d) => d.name === 'pyvenv.cfg')) return
     for (const d of ents) {
+      if (files.length >= MAX_OUT) return
       if (d.name.startsWith('.') || d.name.includes('\\') || NOT_ARTIFACTS.has(d.name)) continue // what outPath wouldn't resolve
       const name = rel ? `${rel}/${d.name}` : d.name
       if (d.isDirectory()) walk(name)
-      else
+      else if (!NOT_ARTIFACT_FILE.test(d.name))
         try {
           const st = statSync(join(root, name))
           if (st.isFile()) files.push({ name, ts: st.mtimeMs, size: st.size })
@@ -808,6 +814,42 @@ export function commands(id: string) {
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
   return account ? commandsFor(account, cwdOf(meta)) : []
+}
+
+const COMPLETE = "You autocomplete a developer's prompt to a coding agent while they type it, like a code editor's ghost text. " +
+  'Given the repo, the chat so far and the line being typed, reply with that line exactly as given followed by its most likely continuation: a few words, at most the rest of the sentence. ' +
+  'Finish a half-typed word first. Use the repo\'s real names (files, folders, terms). No quotes, no explanation, no tools; reply with the line unchanged if nothing fits.'
+/**
+ * Ghost text for the composer: how the chat's agent's smallest model (Haiku; Codex's Luna), at its lowest effort, would go on from `line`, the
+ * line being typed, given the repo's top level and the chat so far. '' when it has nothing.
+ */
+export async function complete(id: string, text: string): Promise<string> {
+  const meta = all()[id]
+  const account = meta && getAccount(meta.model.accountId)
+  const line = text.split('\n').at(-1) ?? ''
+  if (!account || line.trim().length < 3 || getPrefs().autocomplete === false) return ''
+  // Codex: only its Luna (its smallest), newest first, at its lowest effort; no Luna, no ghost text
+  const luna = account.provider === 'codex' ? modelsFor(account).find((m) => /luna/i.test(m.id)) : undefined
+  if (account.provider === 'codex' && !luna) return ''
+  const cwd = cwdOf(meta)
+  let files: string[] = []
+  try {
+    files = readdirSync(cwd).filter((f) => !f.startsWith('.')).slice(0, 80)
+  } catch {}
+  const said = logOf(id).flatMap((e) => (e.t === 'user' ? [`User: ${e.text}`] : e.t === 'text' ? [`Agent: ${e.text}`] : [])).slice(-6).map((s) => s.slice(0, 500))
+  const prompt = `Repo: ${basename(cwd)}\nTop level: ${files.join(', ')}\n\nChat so far:\n${said.join('\n') || '(new chat)'}\n\nThe prompt so far:\n${text}\n\nThe line to complete:\n${line}`
+  try {
+    let out = luna
+      ? await codexOnce(account, luna.id, luna.efforts[0] ?? 'low', `${COMPLETE}\n\n${prompt}`, AbortSignal.timeout(20_000))
+      : await claudeOnce(account, COMPLETE, prompt)
+    out = out.trim().split('\n')[0]
+    if (out.startsWith(`"${line}"`)) out = line + out.slice(line.length + 2) // Luna sometimes quotes the line
+    // the model repeats the line, so a space it starts the continuation with survives the trim
+    return out.toLowerCase().startsWith(line.toLowerCase()) ? out.slice(line.length, line.length + 160) : ''
+  } catch (err: any) {
+    log('chats', `complete ${id}: ${err?.message ?? err}`)
+    return ''
+  }
 }
 
 // Set by index.ts so chats can resolve a project's folder without importing the project store.

@@ -7,6 +7,7 @@ vi.mock('../api', () => ({ kbd: (s: string) => s, isWin: false }))
 vi.mock('../ui', () => ({}))
 vi.mock('./ModelPicker', () => ({}))
 vi.mock('./AgentMark', () => ({}))
+vi.mock('../chrome/Artifacts', () => ({}))
 import { prose } from './ChatPane'
 
 it('renders a markdown table as a table, the text around it as is', () => {
@@ -16,4 +17,14 @@ it('renders a markdown table as a table, the text around it as is', () => {
   expect(html).toContain('<tr><td>Full</td><td>5</td><td><b>1×</b></td></tr><tr><td>Repair</td><td>1</td><td>⅓×</td></tr>')
   expect(html).toMatch(/<\/table>\nDone\.$/)
   expect(renderToStaticMarkup(<>{prose('a | b\nno table | here')}</>)).toBe('a | b\nno table | here')
+})
+
+it('links Artifacts and the files agents saved there to the Artifacts view', () => {
+  const html = (s: string) => renderToStaticMarkup(<>{prose(s)}</>)
+  expect(html('The image and HTML are in Artifacts (`user-msg-before-after`).')).toContain('<a data-artifact="user-msg-before-after" title="Show in Artifacts">Artifacts (<code>user-msg-before-after</code>)</a>.')
+  expect(html('in Artifacts (report.pdf)')).toContain('<a data-artifact="report.pdf" title="Show in Artifacts">Artifacts (report.pdf)</a>')
+  expect(html("They're in Artifacts.")).toContain('<a data-artifact="" title="Show in Artifacts">Artifacts</a>.')
+  expect(html('Saved /p/.those-guys/out/shot.png, done')).toContain('<a data-artifact="shot.png" title="Show in Artifacts">/p/.those-guys/out/shot.png</a>, done')
+  // a code file there stays a file link
+  expect(html('see .those-guys/out/a.html')).toContain('data-file=".those-guys/out/a.html"')
 })

@@ -276,7 +276,7 @@ export function Rail({ i }: { i: number }) {
       <button className="nv" aria-current={view === 'meetings'} style={tint('--db')} onClick={() => (focusSide(i), liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? t('Meetings · {status} ⌘7', { status: REC[rec] }) : t('Meetings ⌘7'))}>
         <RailIcon name="meetings" set={icons} />
         {rec && <span className={rec === 'recording' ? 'led rec' : 'led busy rec'} style={{ ['--sc' as any]: 'var(--rec)' }} />}
-        <small>{rec === 'recording' ? t('Recording') : t('Meetings')}</small>
+        <small>{rec === 'recording' ? t('Recording') : rec === 'paused' ? t('Paused') : t('Meetings')}</small>
       </button>
       {calRail && !split && <NextMeeting />}
       <button className="nv theme" style={tint('--dev')} title={kbd(t('Theme · ⌥⌘T flips light/dark'))} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(mirrored ? r.left - 266 : r.right + 6, r.top, themeMenu(icons)) }}>
@@ -287,7 +287,7 @@ export function Rail({ i }: { i: number }) {
   )
 }
 
-const REC: Record<MeetingState['status'], string> = { installing: t('installing'), recording: t('recording now'), stopping: t('stopping'), stopped: t('stopped'), error: t('error') }
+const REC: Record<MeetingState['status'], string> = { installing: t('installing'), recording: t('recording now'), paused: t('paused'), stopping: t('stopping'), stopped: t('stopped'), error: t('error') }
 
 export function toggleDark() {
   const next = isDark() ? 'light' : 'dark'
@@ -325,7 +325,7 @@ function themeMenu(icons: RailIconSet): MenuItem[] {
     })),
     { sep: true },
     { heading: t('Rail icons') },
-    ...([['pixel', 'Pixel'], ['alive', t('Alive')], ['solid', t('Solid')]] as const).map(([set, label]) => ({
+    ...([['critters', t('Critters')], ['alive', t('Alive')], ['solid', t('Solid')]] as const).map(([set, label]) => ({
       icon: <span style={{ ['--c' as any]: 'var(--claude)' }}><RailIcon name="sessions" set={set} /></span>,
       label: bold(set === icons, label),
       onClick: () => setPref({ railIcons: set }),

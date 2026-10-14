@@ -8,6 +8,7 @@ import type { Detected } from '../look'
 import { SOUNDS, type Sound, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../shared/types'
 import { LANGS, dateLocale, notesIn, t, type Lang, type LangPref } from '../../shared/i18n'
 import { AgentMark } from '../panes/AgentMark'
+import type { RailIconSet } from './RailIcons'
 import { reloadApp } from '../ui'
 import { CalendarSettings } from '../meetings/Calendar'
 import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts, updateAgent } from '../state/actions'
@@ -35,7 +36,11 @@ export async function loadProfile() {
     if (p.lightTheme) applyLight(p.lightTheme)
   })
 }
-export const useRailIcons = () => useProfile((s) => s.prefs?.railIcons) ?? 'pixel'
+/** Critters unless Alive or Solid was picked (a pref from before Pixel was removed reads as Critters). */
+export const useRailIcons = (): RailIconSet => {
+  const v = useProfile((s) => s.prefs?.railIcons)
+  return v === 'alive' || v === 'solid' ? v : 'critters'
+}
 /** The next calendar meeting at the rail's bottom; on unless turned off. */
 /** The Console in the rail and on ⌘8; off until turned on in Settings. */
 export const useConsole = () => useProfile((s) => s.prefs?.console) === true
@@ -43,6 +48,8 @@ export const consoleOn = () => useProfile.getState().prefs?.console === true
 export const useCalRail = () => useProfile((s) => s.prefs?.calRail) !== false
 /** A shell pane's "port in use" offers a free port; on unless turned off. */
 export const usePortSuggest = () => useProfile((s) => s.prefs?.portSuggest) !== false
+/** Ghost-text suggestions in the chat composer; on unless turned off. */
+export const useAutocomplete = () => useProfile((s) => s.prefs?.autocomplete) !== false
 
 export function setPref(patch: Partial<Prefs>) {
   useProfile.setState((s) => ({ prefs: { ...s.prefs, ...patch } }))

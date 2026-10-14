@@ -177,11 +177,12 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
         lines++
       }
       send('meeting:segment', { id, who, text: line, final: true })
-    } else if (ev.t === 'status' && (ev.s === 'installing' || ev.s === 'recording')) {
-      if (ev.s === 'recording') heard = Date.now()
+    } else if (ev.t === 'status' && (ev.s === 'installing' || ev.s === 'recording' || ev.s === 'paused')) {
+      const was = cur?.id === id ? cur.status : undefined
+      if (ev.s !== 'installing') heard = Date.now() // a pause doesn't count toward the quiet stop
       state({ id, status: ev.s })
       // once the speech model's banner is gone, so this one shows
-      if (ev.s === 'recording' && getPrefs().snapshots !== false && !screenOk()) send('meeting:warn', { id, text: t('Snapshots of shared screens need Screen Recording: allow Those guys in System Settings › Privacy & Security › Screen Recording, or turn them off in Settings.') })
+      if (ev.s === 'recording' && was !== 'paused' && getPrefs().snapshots !== false && !screenOk()) send('meeting:warn', { id, text: t('Snapshots of shared screens need Screen Recording: allow Those guys in System Settings › Privacy & Security › Screen Recording, or turn them off in Settings.') })
     }
     else if (ev.t === 'level') {
       send('meeting:level', { id, me: Number(ev.me) || 0, them: Number(ev.them) || 0 })
@@ -200,7 +201,7 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
   proc.on('error', (err) => log('meetingd', `spawn: ${err.message}`))
   proc.on('close', (code) => {
     clearInterval(quiet)
-    shots?.stdin?.end()
+    if (cur?.id === id) cur.shots?.stdin?.end() // the one running now: a pause ends it, resuming starts another
     const error = code ? (cur?.id === id && cur.error) || t('The recorder stopped unexpectedly (exit {code}).', { code }) : undefined
     if (cur?.id === id) cur = null
     if (existsSync(dirOf(id))) update(id, { endedAt: Date.now() })
@@ -249,6 +250,17 @@ export function stopMeeting() {
   state({ id: c.id, status: 'stopping' })
   c.proc.stdin?.write('stop\n')
   setTimeout(() => c.proc.exitCode === null && c.proc.kill('SIGKILL'), 15_000).unref()
+}
+
+/** Pause: nothing is transcribed and no shared screens are snapshotted until resumed (the quiet stop waits too). */
+export function pauseMeeting(paused: boolean) {
+  const c = cur
+  if (!c || c.status !== (paused ? 'recording' : 'paused')) return
+  c.proc.stdin?.write(paused ? 'pause\n' : 'resume\n')
+  if (paused) {
+    c.shots?.stdin?.end()
+    c.shots = undefined
+  } else if (getPrefs().snapshots !== false && screenOk()) c.shots = watchScreens(c.id, c.startedAt)
 }
 
 /** Mid-meeting: the recorder carries on in the new language, no gap (meeting.json follows once it has switched). */

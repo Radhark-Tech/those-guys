@@ -2,7 +2,7 @@
 /* Tokens straight from design/prototype.html. Light on bare :root, dark via system or data-theme. */
 :root {
   --chrome:#EDEDED; --bg:#F5F5F5; --pane:#FFFFFF; --raised:#F0F0F0; --sunk:#FAFAFA; --line:#E5E5E5; --line2:#D1D1D1;
-  --text:#171717; --muted:#5E5E5E; --faint:#969696; --term:#262626;
+  --text:#171717; --muted:#5E5E5E; --faint:#969696; --term:#262626; --icon:#C2410C;
   --lift:0 1px 2px rgba(40,30,20,.05), 0 6px 18px -8px rgba(40,30,20,.10);
   --claude:#E4572E; --codex:#3A4FE0; --gemini:#00A08A; --local:#9A7400;
   --dev:#C28A00; --tunnel:#0A84D6; --db:#C026D3; --shell:#6A5ACD; --new:#12A150;
@@ -22,7 +22,7 @@
     color-scheme:dark;
     --chrome:#181A2C; --lift:none; --top-mix:55%; /* 12% black barely shows on dark; the tab strip needs more */
     --bg:#151626; --pane:#1C1E31; --raised:#272A44; --sunk:#11121F; --line:#2C2F48; --line2:#3E4263;
-    --text:#F1EFFA; --muted:#AEADC8; --faint:#72739A; --term:#D8D6EA;
+    --text:#F1EFFA; --muted:#AEADC8; --faint:#72739A; --term:#D8D6EA; --icon:#9AA6FF;
     --claude:#FF7A45; --codex:#4F86FF; --gemini:#2EE6C8; --local:#FFD166;
     --dev:#FFC53D; --tunnel:#3DB8FF; --db:#E879F9; --shell:#A99BFF; --new:#4ADE80;
     --plan:#2DD4BF;
@@ -36,7 +36,7 @@
   color-scheme:dark;
   --chrome:#181A2C; --lift:none; --top-mix:55%; /* 12% black barely shows on dark; the tab strip needs more */
   --bg:#151626; --pane:#1C1E31; --raised:#272A44; --sunk:#11121F; --line:#2C2F48; --line2:#3E4263;
-  --text:#F1EFFA; --muted:#AEADC8; --faint:#72739A; --term:#D8D6EA;
+  --text:#F1EFFA; --muted:#AEADC8; --faint:#72739A; --term:#D8D6EA; --icon:#9AA6FF;
   --claude:#FF7A45; --codex:#4F86FF; --gemini:#2EE6C8; --local:#FFD166;
   --dev:#FFC53D; --tunnel:#3DB8FF; --db:#E879F9; --shell:#A99BFF; --new:#4ADE80;
   --plan:#2DD4BF;
@@ -105,24 +105,9 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 @keyframes rec-pulse { 50% { opacity:.3 } }
 .nv:has(.led.rec:not(.busy)) small { color:var(--rec) }
 .sw { display:inline-block; width:14px; height:14px; border-radius:4px; vertical-align:middle; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent) }
-/* Rail icons (RailIcons.tsx). Pixel: 24px = whole device pixels on retina; hops in steps like the pets. */
-.g.px { width:19.2px; height:19.2px; fill:var(--c); shape-rendering:crispEdges; opacity:.8 }
-.g.px .dim { fill-opacity:.45 }
-:is(.nv:hover, .nv[aria-current="true"]) .g.px { opacity:1 }
-.nv:hover .g.px { animation:nv-hop .5s steps(1) }
-@keyframes nv-hop { 25% { transform:translateY(-2px) } 50% { transform:translateY(-3px) } 75% { transform:translateY(-1px) } }
-.px .cur { animation:none }
-:is(.nv:hover, .nv[aria-current="true"]) .px .cur { animation:nv-blink 1s steps(1) infinite }
-:is(.nv, .themeopt):hover .px .ln { animation:nv-type .9s steps(1) both }
-:is(.nv, .themeopt):hover .px .ln:nth-of-type(4) { animation-delay:.15s }
-:is(.nv, .themeopt):hover .px .ln:nth-of-type(5) { animation-delay:.3s }
-.nv:hover .px .sun { animation:nv-hop .6s steps(1) infinite }
-:is(.nv:hover, .nv[aria-current="true"], .themeopt:hover) .px .pkt { animation:nv-pkt 1.2s steps(1) infinite }
-.px .wv { opacity:0 }
-:is(.nv:hover, .nv[aria-current="true"], .nv:has(.led.rec)) .px .wv { opacity:1; animation:nv-blink .8s steps(1) infinite }
+/* Rail icons (RailIcons.tsx) */
 @keyframes nv-blink { 50% { opacity:0 } }
 @keyframes nv-type { 0% { opacity:0 } }
-@keyframes nv-pkt { 20% { transform:translateY(1px) } 40% { transform:translateY(2px) } 60% { transform:translate(1px, 2px) } 80% { transform:translate(2px, 2px) } }
 /* Alive: strokes with a soft fill, one springy move each on hover; the active view keeps its loop going */
 .g.alive { width:20px; height:20px; fill:none; stroke:var(--c); stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; overflow:visible }
 .alive .f { fill:var(--c); fill-opacity:.2 }
@@ -161,7 +146,29 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .solid .bars path:nth-child(2) { animation-delay:-.2s } .solid .bars path:nth-child(3) { animation-delay:-.45s } .solid .bars path:nth-child(4) { animation-delay:-.1s } .solid .bars path:nth-child(5) { animation-delay:-.3s }
 .nv:hover .solid .spin { transform:rotate(180deg) }
 @keyframes nv-eq { to { transform:scaleY(.45) } }
-@media (prefers-reduced-motion: reduce) { .g.px, .g.px *, .g.alive *, .g.solid * { animation:none !important; transition:none !important } }
+/* Critters: the theme's one icon colour (--icon, per palette); eyes blink and glance on their own, the faceless ones move on hover */
+.g.critters { width:20px; height:20px; fill:none; stroke:var(--icon); stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; overflow:visible }
+.nv:has(> .g.critters) { --c:var(--icon) } /* the open view's tint too */
+.critters * { transform-box:fill-box; transform-origin:center }
+.critters .f { fill:var(--icon); fill-opacity:.22 }
+.critters .eyes { fill:var(--icon); stroke:none; animation:cr-blink 4s infinite }
+.nv:nth-child(2n) .critters .eyes { animation-delay:-1.3s }
+.nv:nth-child(3n) .critters .eyes { animation-delay:-2.6s }
+.nv:hover .g.critters { animation:cr-hop .45s cubic-bezier(.3, 1.6, .5, 1) }
+.nv:hover .critters .eyes { animation:cr-look 1.2s ease-in-out infinite }
+.nv[aria-current="true"] .critters .eyes { animation:cr-look 2.4s ease-in-out infinite }
+:is(.nv:hover, .nv[aria-current="true"]) .critters .cur { animation:nv-blink 1s steps(1) infinite }
+.critters .lid { transition:transform .3s cubic-bezier(.3, 1.6, .5, 1) }
+.nv:hover .critters .lid { transform:translateY(-2.5px) rotate(-8deg) }
+.critters .pkt { fill:var(--icon); stroke:none; offset-path:path('M7 12v3a2 2 0 0 0 2 2h4.5'); opacity:0 }
+:is(.nv:hover, .nv[aria-current="true"]) .critters .pkt { opacity:1; animation:cr-travel 1.1s ease-in-out infinite }
+.critters .wave { opacity:.35 }
+:is(.nv:hover, .nv:has(.led.rec)) .critters .wave { opacity:1; animation:nv-blink .7s steps(1) infinite }
+@keyframes cr-blink { 0%, 94%, 100% { transform:scaleY(1) } 96% { transform:scaleY(.1) } }
+@keyframes cr-look { 0%, 100% { transform:translateX(0) } 30% { transform:translateX(-1px) } 70% { transform:translateX(1px) } }
+@keyframes cr-hop { 40% { transform:translateY(-3px) } }
+@keyframes cr-travel { to { offset-distance:100% } }
+@media (prefers-reduced-motion: reduce) { .g.critters, .g.critters *, .g.alive *, .g.solid * { animation:none !important; transition:none !important } }
 .nv small { font-size:9.5px }
 .nv:hover:not(:disabled) { background:var(--raised); color:var(--text); --kb:var(--raised) }
 .nv[aria-current="true"] { --kb:color-mix(in srgb, var(--c) 16%, var(--raised)); background:var(--kb); color:var(--text) }
@@ -365,7 +372,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .findbar .g { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
 ::highlight(find) { background-color:color-mix(in srgb, var(--warn) 30%, transparent) }
 ::highlight(find-cur) { background-color:var(--warn); color:var(--pane) }
-.tui .u { color:var(--text); background:color-mix(in srgb, var(--brand) 10%, var(--raised)); padding:3px 10px; border-radius:3px }
+.tui .u { color:var(--text); background:var(--raised); box-shadow:inset 2px 0 0 color-mix(in srgb, var(--brand) 55%, transparent); padding:3px 10px; border-radius:3px }
 .tui .u::before { content:"> "; color:var(--faint) }
 /* A full-width rule above each of your messages after the first splits the chat into turns. */
 .tui .u:not(:first-child) { position:relative; margin-top:12px }
@@ -384,7 +391,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tui a { color:var(--tunnel); cursor:text; text-decoration:underline; text-decoration-color:color-mix(in srgb, currentColor 40%, transparent); text-underline-offset:2px }
 .tui a:hover { text-decoration-color:currentColor }
 .cmd-held .tui a:hover { cursor:pointer }
-.tui a[data-file] { cursor:pointer }
+.tui a[data-file], .tui a[data-artifact] { cursor:pointer }
 .tui code { background:none; padding:0; font-size:1em; color:var(--tunnel) }
 .tui .mdt { border-collapse:collapse; margin:6px 0 2px 2ch; white-space:normal; font-variant-numeric:tabular-nums }
 .tui .mdt th, .tui .mdt td { border:1px solid var(--line); padding:3px 10px; text-align:left; vertical-align:top }
@@ -462,6 +469,12 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .thumbs button { position:absolute; top:4px; right:4px; width:18px; height:18px; border-radius:50%; border:0; background:rgb(0 0 0 / .6); color:#fff; font-size:13px; line-height:1; cursor:pointer }
 .comp textarea { border:0; background:transparent; resize:none; padding:14px 16px; font-size:14px; line-height:1.45; outline:none; max-height:60cqh; field-sizing:content }
 .comp textarea::placeholder { color:var(--faint) }
+/* Ghost text: a see-through copy of the draft in the textarea's grid cell, the guess after it */
+.comp .tawrap { display:grid; grid-template-columns:minmax(0,1fr) }
+.comp .tawrap > * { grid-area:1/1 }
+.comp .ghost { padding:14px 16px; font-size:14px; line-height:1.45; max-height:60cqh; overflow:hidden; white-space:pre-wrap; overflow-wrap:break-word; color:transparent; pointer-events:none }
+.comp .ghost span { color:var(--faint) }
+.comp .ghost kbd { margin-left:6px; padding:0 4px; border:1px solid var(--line2); border-radius:4px; font:10px/1.5 var(--mono); color:var(--faint); vertical-align:1px }
 /* Animated placeholder: a band of color sweeps through the faint text now and then; the letters themselves stay put. */
 .comp .cph { position:absolute; top:14px; left:17px; line-height:1.45; font-size:14px; pointer-events:none; white-space:nowrap; color:transparent;
   --g1:var(--brand); --g2:var(--claude); --g3:var(--codex);

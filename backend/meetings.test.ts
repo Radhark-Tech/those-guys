@@ -51,7 +51,7 @@ vi.mock('./workflows', async () => ({
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
-import { actionItems, askChat, brief, getMeeting, listMeetings, meetingChat, nameFrom, openItems, previous, saveNotes, saveSnapshot, searchMeetings, setLabel, snapshotPath, startMeeting, stopMeeting, summarize, current } from './meetings'
+import { actionItems, askChat, brief, getMeeting, listMeetings, meetingChat, nameFrom, openItems, pauseMeeting, previous, saveNotes, saveSnapshot, searchMeetings, setLabel, snapshotPath, startMeeting, stopMeeting, summarize, current } from './meetings'
 import { transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
 
@@ -142,6 +142,27 @@ describe('snapshots', () => {
     expect(snapshotPath('../x', '00-01-05.jpg')).toBeNull()
     rec.emit('close', 0)
     expect(shots.stdin.end).toHaveBeenCalled()
+  })
+
+  it('stop on pause and start again on resume; the recorder is told, a repeat does nothing', async () => {
+    fake.screen = 'granted'
+    const m = startMeeting('Demo', 'en-US')
+    const [rec, shots] = fake.procs
+    say(rec, { t: 'status', s: 'recording' })
+    await tick()
+    pauseMeeting(true)
+    expect(rec.stdin.write).toHaveBeenLastCalledWith('pause\n')
+    expect(shots.stdin.end).toHaveBeenCalled()
+    say(rec, { t: 'status', s: 'paused' })
+    await tick()
+    expect(current()).toEqual({ id: m.id, status: 'paused' })
+    pauseMeeting(true)
+    expect(rec.stdin.write).toHaveBeenCalledTimes(1)
+    pauseMeeting(false)
+    expect(rec.stdin.write).toHaveBeenLastCalledWith('resume\n')
+    expect(fake.procs).toHaveLength(3) // a new watcher
+    rec.emit('close', 0)
+    expect(fake.procs[2].stdin.end).toHaveBeenCalled()
   })
 
   it('need Screen Recording: none taken, and the recording says why', async () => {

@@ -2,7 +2,7 @@ import { Fragment, memo, useDeferredValue, useEffect, useLayoutEffect, useRef, u
 import { useApp, get, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
 import { addPane, enqueue, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
 import { call, errText, isWin, slash, kbd, mod, OS } from '../api'
-import { popAt, closePop, menuAt, openMenu, type MenuItem } from '../ui'
+import { popAt, closePop, menuAt, openMenu, noAutocorrect, type MenuItem } from '../ui'
 import { ModelPicker } from './ModelPicker'
 import { AgentPet } from './AgentMark'
 import { EDITS, toolDigest } from './digest'
@@ -10,6 +10,8 @@ import type { LogEntry, ModelChoice, PlanReply, Question, SlashCommand, Team } f
 import type { PastPrompt } from '../../shared/contracts'
 import { envCmd, shq } from '../../shared/os'
 import { t } from '../../shared/i18n'
+import { showArtifact } from '../chrome/Artifacts'
+import { useAutocomplete } from '../chrome/Onboarding'
 
 /** How long the running prompt has been going, in minutes; ticks while shown. */
 function Elapsed({ since }: { since?: number }) {
@@ -106,6 +108,8 @@ addEventListener('click', (e) => {
   // a meeting cited by an Ask across meetings: opened at the line, that chat kept beside it
   const [mid, at] = a.dataset.meeting?.split('#') ?? []
   if (mid) return openMeeting(mid, get().view === 'meetings' ? get().meetSel.chatId : undefined, { at })
+  const pid = (a.closest('[data-pid]') as HTMLElement | null)?.dataset.pid
+  if (a.dataset.artifact !== undefined) return pid && void showArtifact(pid, a.dataset.artifact)
   // file paths open on a plain click (in-app, nothing to misfire): HTML in the browser, the rest in Code
   const f = fileLink(a)
   // a PR's Ask card takes a link into the PR's diff for itself (it cancels the event): it shows the line in Review
@@ -137,12 +141,27 @@ const FILE_RE = /(?<![\w/.@-])((?:\.{0,2}\/)?(?:[\w@.-]+\/)*[\w@-][\w@.-]*\.(?:t
 const fileTitle = (p: string) => (HTML.test(p) ? t('Open in browser\nRight-click to open in Code') : t('Open in Code'))
 const files = (text: string, key = ''): ReactNode[] =>
   text.split(FILE_RE).map((p, i) => (i % 2 ? <a key={key + i} data-file={p} title={fileTitle(p)}>{p}</a> : p))
-/** URLs, then file paths in what's left. */
-const rich = (text: string, key = ''): ReactNode[] => links(text, key).flatMap((n, i) => (typeof n === 'string' ? files(n, `${key}${i}f`) : n))
+/** A file agents saved (any type: the code ones are already file links) and the word Artifacts, with the file named in parentheses after it if any: they open Artifacts there. */
+const ART_RE = /(?:[^\s`'"()<>]*\/)?\.those-guys\/out\/([^\s`'"()<>]*[^\s`'"()<>.,;:!?])|\bArtifacts\b(?: \(`?([^)`\n]+?)`?\))?/g
+const artifacts = (text: string, key = ''): ReactNode[] => {
+  const out: ReactNode[] = []
+  let at = 0
+  for (const m of text.matchAll(ART_RE)) {
+    out.push(text.slice(at, m.index), <a key={key + m.index} data-artifact={m[1] ?? m[2] ?? ''} title={t('Show in Artifacts')}>{m[0]}</a>)
+    at = m.index + m[0].length
+  }
+  out.push(text.slice(at))
+  return out
+}
+const strings = (ns: ReactNode[], f: (s: string, key: string) => ReactNode[], key: string) => ns.flatMap((n, i) => (typeof n === 'string' ? f(n, `${key}${i}`) : n))
+/** URLs, then file paths, then Artifacts links in what's left. */
+const rich = (text: string, key = ''): ReactNode[] => strings(strings(links(text, key), files, `${key}f`), artifacts, `${key}a`)
 
 /** `code`, **bold** and [links](url) inside agent text, nothing fancier: the transcript is a terminal. */
 const inline = (text: string): ReactNode[] =>
-  text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^\s)]+\))/g).flatMap((p, i) => {
+  text.split(/(\bArtifacts \(`[^`\n]+`\)|`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^\s)]+\))/g).flatMap((p, i) => {
+    const art = /^Artifacts \(`([^`]+)`\)$/.exec(p) // the agent names the file it saved: Artifacts (`report`)
+    if (art) return <a key={i} data-artifact={art[1]} title={t('Show in Artifacts')}>Artifacts (<code>{art[1]}</code>)</a>
     if (p.startsWith('`') && p.endsWith('`')) return <code key={i}>{rich(p.slice(1, -1), `${i}-`)}</code>
     if (p.startsWith('**') && p.endsWith('**')) return <b key={i}>{rich(p.slice(2, -2), `${i}-`)}</b>
     const m = /^\[([^\]]+)\]\(([^\s)]+)\)$/.exec(p)
@@ -841,6 +860,11 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const peak = useRef('')
   const lost = useRef('')
   const [search, setSearch] = useState<{ q: string; i: number; list: string[] } | null>(null)
+  // Ghost text: `full` is what `base` would become; it holds while the user types along it, Tab takes it.
+  const [guess, setGuess] = useState<{ base: string; full: string } | null>(null)
+  const autocomplete = useAutocomplete()
+  const past = useRef<Promise<string[]> | null>(null)
+  const ghostEl = useRef<HTMLDivElement>(null)
   // Each agent has its own commands; refetch when the chat moves to another account.
   const [cmds, setCmds] = useState<SlashCommand[]>([])
   const [pick, setPick] = useState(0)
@@ -863,6 +887,27 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
     }
   }
   const accountId = chat?.meta.model.accountId
+  const rest = guess && text.startsWith(guess.base) && guess.full.startsWith(text) ? guess.full.slice(text.length) : ''
+  // a past prompt that starts the same way right away, else the agent's cheapest model once typing pauses
+  useEffect(() => {
+    if (rest) return
+    setGuess(null)
+    if (!autocomplete || text.trim().length < 3 || text.startsWith('/') || text.endsWith('\n')) return
+    let live = true
+    const timer = setTimeout(async () => {
+      const lc = text.toLowerCase()
+      const hit = (await (past.current ??= pastPrompts(path))).find((p) => p.length > text.length && p.toLowerCase().startsWith(lc))
+      if (hit) return live && setGuess({ base: text, full: text + hit.slice(text.length) })
+      await new Promise((r) => setTimeout(r, 500))
+      // every pause is one model call (stale ones dropped, not cancelled); the model picker turns it off
+      const more = live && (await call('chats:complete', chatId, text).catch(() => ''))
+      if (live && more) setGuess({ base: text, full: text + more })
+    }, 150)
+    return () => { live = false; clearTimeout(timer) }
+  }, [text, chatId, autocomplete])
+  useLayoutEffect(() => {
+    if (ghostEl.current && ta.current) ghostEl.current.scrollTop = ta.current.scrollTop
+  })
   useEffect(() => {
     setCmds([])
     if (accountId) call('chats:commands', chatId).then(setCmds)
@@ -874,7 +919,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const submit = (t = text) => {
     if (!t.trim() && !imgs.length) return // an image alone is a message too
     remember(t, path)
-    walk.current = null
+    walk.current = past.current = null
     peak.current = lost.current = ''
     if (busy && !/^\/new\s*$/.test(t.trim())) steer(chatId, t, imgs)
     else send(chatId, t, imgs)
@@ -883,7 +928,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   }
   const queue = () => {
     remember(text, path)
-    walk.current = null
+    walk.current = past.current = null
     peak.current = lost.current = ''
     enqueue(chatId, text, imgs)
     setText('')
@@ -988,7 +1033,8 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
           // a placeholder can't carry a gradient, so an overlay stands in for it
           <div className="cph" aria-hidden>{team ? t('Give the team a task, or ask how it’s going') : readOnly ? t('Read only: it answers and changes nothing. Pick Build to go on.') : PROMPT[stage]}</div>
         )}
-        <textarea ref={ta} rows={1} value={text} aria-label={team ? t('Give the team a task, or ask how it’s going') : PROMPT[stage]}
+        <div className="tawrap">
+        <textarea {...noAutocorrect} ref={ta} rows={1} value={text} aria-label={team ? t('Give the team a task, or ask how it’s going') : PROMPT[stage]}
           onChange={(e) => {
             const v = e.target.value
             if (v.length >= text.length) peak.current = v
@@ -1008,6 +1054,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
             if (menu.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setPick((sel + (e.key === 'ArrowDown' ? 1 : menu.length - 1)) % menu.length); return }
             if (menu.length && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey))) { e.preventDefault(); choose(menu[sel], e.key === 'Enter'); return }
             if (e.key === 'Escape' && menu.length) { setText(''); return }
+            if (e.key === 'Tab' && rest && e.currentTarget.selectionStart === text.length) { e.preventDefault(); setText(text + rest); return }
             if (e.key === 'Tab' && text.trim()) { e.preventDefault(); queue(); return }
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() }
             if (e.key === 'Escape' && busy) stop()
@@ -1017,7 +1064,11 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
               if (e.key === 'ArrowUp' && !text.slice(0, caret).includes('\n')) { e.preventDefault(); recall(1) }
               if (e.key === 'ArrowDown' && walk.current && !text.slice(caret).includes('\n')) { e.preventDefault(); recall(-1) }
             }
-          }} />
+          }}
+          onSelect={(e) => e.currentTarget.selectionEnd < text.length && guess && setGuess(null)}
+          onScroll={(e) => ghostEl.current && (ghostEl.current.scrollTop = e.currentTarget.scrollTop)} />
+        {rest && <div className="ghost" ref={ghostEl} aria-hidden>{text}<span>{rest}</span><kbd>tab</kbd></div>}
+        </div>
         <div className="crow">
           <button className="agent" onClick={(e) => popAt(e.currentTarget, <ModelPicker value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'auto')} onWork={(m) => call('chats:work', chatId, m)} />)}>
             <span className="ag">{acctLogo(meta.model.accountId)}</span>

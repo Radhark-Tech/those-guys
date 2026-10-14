@@ -32,7 +32,7 @@ export interface Prefs {
   notify?: boolean
   soundDecision?: boolean
   sound?: Sound
-  railIcons?: 'pixel' | 'alive' | 'solid'
+  railIcons?: 'critters' | 'alive' | 'solid'
   lang?: LangPref
   sync?: { backend: 'git'; url: string }
   wsl?: { distro: string; home: string }
@@ -47,6 +47,8 @@ export interface Prefs {
   console?: boolean
   snapshots?: boolean
   portSuggest?: boolean
+  /** Ghost-text suggestions in the chat composer; on unless turned off. */
+  autocomplete?: boolean
 }
 
 export interface HistoryFound {

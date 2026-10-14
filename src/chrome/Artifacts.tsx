@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { call, OS } from '../api'
-import { openInCode, revealChat } from '../state/actions'
-import { get, toast } from '../state/store'
+import { openInCode, openProject, revealChat } from '../state/actions'
+import { get, set, toast } from '../state/store'
 import { confirmDlg, openMenu } from '../ui'
 import type { Paste } from '../../shared/types'
 import { t, dateLocale } from '../../shared/i18n'
@@ -39,6 +39,18 @@ const ICON = {
 const LAYOUTS: [Layout, string][] = [['list', t('List')], ['small', t('Small icons')], ['medium', t('Medium icons')]]
 const Svg = ({ d }: { d: keyof typeof ICON }) => <svg className="g" viewBox="0 0 24 24">{ICON[d]}</svg>
 
+/** The file a chat's link asked for (its path in out, or just its name), selected once the list is (re)loaded. */
+let want: string | null = null
+/** A chat's link to Artifacts: the project's Artifacts view, with `name` selected when it's one of them. */
+export async function showArtifact(pid: string, name: string) {
+  if (!get().projects.some((p) => p.id === pid)) return // a quick or meeting chat has no Artifacts
+  want = name || null
+  if (get().active !== pid) await openProject(pid)
+  set({ view: 'artifacts' })
+  dispatchEvent(new Event('tg-artifact')) // already open: reload, the file may be new
+}
+const wanted = (items: Item[], w: string) => items.find((i) => i.file === w) ?? items.find((i) => i.name === w || i.name.startsWith(`${w}.`))
+
 /** Images pasted into this project's chats (.those-guys/pastes) and files agents saved (.those-guys/out), as a file list with a preview. */
 export function ArtifactsView({ pid }: { pid: string }) {
   const [items, setItems] = useState<Item[] | null>(null)
@@ -49,15 +61,28 @@ export function ArtifactsView({ pid }: { pid: string }) {
   const setLayout = (l: Layout) => { localStorage.setItem(LAYOUT_KEY, l); setLayoutState(l) }
   const [sel, setSel] = useState<string | null>(null)
   const list = useRef<HTMLDivElement>(null)
-  const load = () => Promise.all([call('chats:pastes', pid), call('chats:out', pid)]).then(([ps, os]) =>
-    setItems([
+  const load = () => Promise.all([call('chats:pastes', pid), call('chats:out', pid)]).then(([ps, os]) => {
+    const all = [
       ...ps.map((p) => ({ file: p.name, name: p.name.split('/').pop()!, ts: p.ts, size: p.size, out: false, sent: p.sent })),
       ...os.map((o) => ({ file: o.name, name: o.name, ts: o.ts, size: o.size, out: true })),
-    ].sort((a, b) => b.ts - a.ts)))
+    ].sort((a, b) => b.ts - a.ts)
+    setItems(all)
+    const w = want && wanted(all, want)
+    want = null
+    if (!w) return
+    setFolder('all')
+    setKind('')
+    setQ('')
+    setSel(w.file)
+    requestAnimationFrame(() => list.current?.querySelector(`[data-f="${CSS.escape(w.file)}"]`)?.scrollIntoView({ block: 'nearest' }))
+  })
   useEffect(() => {
     setItems(null)
     setSel(null)
     void load()
+    const again = () => void load()
+    addEventListener('tg-artifact', again)
+    return () => removeEventListener('tg-artifact', again)
   }, [pid])
 
   if (!items) return <div className="view welcome" />

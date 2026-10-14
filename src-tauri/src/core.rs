@@ -160,7 +160,7 @@ pub fn take_files(data_dir: &Path, files: &[String]) -> Result<Value, String> {
 fn valid_pref(key: &str, value: &Value) -> bool {
     match key {
         "mcp" | "awake" | "notify" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
-        | "snapshots" | "console" | "portSuggest" => value.is_boolean(),
+        | "snapshots" | "console" | "portSuggest" | "autocomplete" => value.is_boolean(),
         "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "sound" | "railIcons"
         | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
         "installAsked" => value.as_array().is_some_and(|values| {
@@ -601,14 +601,39 @@ pub fn asset_path(data_dir: &Path, host: &str, rel: &str) -> Option<PathBuf> {
     }
 }
 
+/// Installed packages, caches and builds an agent's project brings into the out folder; keep in sync with NOT_ARTIFACTS in backend/chats.ts.
+const NOT_ARTIFACTS: [&str; 9] = [
+    "node_modules",
+    "bower_components",
+    "__pycache__",
+    "venv",
+    "env",
+    "site-packages",
+    "dist-packages",
+    "vendor",
+    "target",
+];
+/// ponytail: whatever the next language's dependency folder is called, the view never lists more than this.
+const MAX_OUT: usize = 1000;
+
 fn walk_out(root: &Path, relative: &str, files: &mut Vec<Value>) {
-    let Ok(entries) = fs::read_dir(root.join(relative)) else {
+    let dir = root.join(relative);
+    // a virtualenv, whatever it's called
+    if !relative.is_empty() && dir.join("pyvenv.cfg").exists() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        if files.len() >= MAX_OUT {
+            return;
+        }
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || matches!(name.as_str(), "node_modules" | "__pycache__" | "venv")
-        {
+        if name.starts_with('.') || NOT_ARTIFACTS.contains(&name.as_str()) {
+            continue;
+        }
+        if [".whl", ".pyc", ".pyo"].iter().any(|ext| name.ends_with(ext)) {
             continue;
         }
         let path = if relative.is_empty() {
@@ -2924,7 +2949,7 @@ mod tests {
         super::call(
             &data,
             "prefs:set",
-            &[serde_json::json!({ "awake": true, "console": false, "portSuggest": false, "lang": "pt-BR" })],
+            &[serde_json::json!({ "awake": true, "console": false, "portSuggest": false, "autocomplete": false, "lang": "pt-BR" })],
         )
         .unwrap()
         .unwrap();
@@ -2934,6 +2959,7 @@ mod tests {
         );
         assert_eq!(super::call(&data, "prefs:get", &[]).unwrap().unwrap()["console"], false);
         assert_eq!(super::call(&data, "prefs:get", &[]).unwrap().unwrap()["portSuggest"], false);
+        assert_eq!(super::call(&data, "prefs:get", &[]).unwrap().unwrap()["autocomplete"], false);
         assert!(super::call(
             &data,
             "prefs:set",
@@ -3015,5 +3041,28 @@ mod tests {
         assert!(file.starts_with(".those-guys/pastes/") && file.ends_with("/dropped.txt"));
         assert_eq!(fs::read(project.join(file)).unwrap(), [4, 5]);
         let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn out_lists_artifacts_without_an_agents_packages() {
+        let out = temp_dir("core-out");
+        for dir in ["task", "video/node_modules/gsap", "py/myenv/lib", "py/env/lib"] {
+            fs::create_dir_all(out.join(dir)).unwrap();
+        }
+        for file in [
+            "task/a.png",
+            "video/node_modules/gsap/index.js",
+            "py/myenv/pyvenv.cfg",
+            "py/myenv/lib/x.py",
+            "py/env/lib/y.py",
+            "py/numpy-2.0-cp312-macosx.whl",
+        ] {
+            fs::write(out.join(file), "x").unwrap();
+        }
+        let mut files = Vec::new();
+        super::walk_out(&out, "", &mut files);
+        let names: Vec<_> = files.iter().map(|f| f["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["task/a.png"]);
+        let _ = fs::remove_dir_all(out);
     }
 }

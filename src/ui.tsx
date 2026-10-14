@@ -36,6 +36,8 @@ export const popAt = (el: Element, node: ReactNode) => {
   const r = el.getBoundingClientRect()
   useUi.setState({ pop: { x: r.left, y: r.top, below: r.top < 460, node }, menu: null })
 }
+/** On a prompt box: macOS's autocorrect, spellcheck and inline predictions off (they mangle code words and fight the composer's ghost text). */
+export const noAutocorrect = { autoCorrect: 'off', spellCheck: false, writingsuggestions: 'false' } as {}
 export const closePop = () => useUi.setState({ pop: null })
 export const closeMenu = () => useUi.setState({ menu: null })
 export const confirmDlg = (c: UiState['confirm']) => useUi.setState({ confirm: c })
