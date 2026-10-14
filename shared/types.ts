@@ -1,0 +1,494 @@
+// Types shared by the main process and the renderer.
+
+export type Provider = 'claude' | 'codex'
+
+/** The hidden space for files opened from Finder: Code tabs with no project around them. */
+export const FILES = 'files'
+/** Chats from the quick bar that belong to no project: they work in ~/those-guys/quick and list under Quick in Sessions. */
+export const QUICK = 'quick'
+/** The Console view's workspace: terminals in the home folder, no project needed. Like FILES and QUICK it is never a real project. */
+export const CONSOLE = 'console'
+/** A PR's checkout opened in Code like a project: pr:owner/repo#12. */
+export const prPid = (repo: string, n: number) => `pr:${repo}#${n}`
+export const isPrPid = (id: string) => id.startsWith('pr:')
+
+/** Alert sounds offered in settings: label → macOS system sound name. */
+export const SOUNDS = { Ping: 'Ping', Beep: 'Morse', Ding: 'Glass', 'Low bass': 'Basso' } as const
+export type Sound = keyof typeof SOUNDS
+
+/** Surface palettes: light ones show by day, dark ones by night; accents stay per mode. The first of each is the default.
+ * Light ones are plain greys and whites (no tints); a saved name that's gone falls back to the default. */
+export type Surfaces = Record<'chrome' | 'bg' | 'pane' | 'raised' | 'sunk' | 'line' | 'line2' | 'text' | 'muted' | 'faint' | 'term', string>
+export const LIGHT_THEMES = {
+  porcelain: { chrome: '#EDEDED', bg: '#F5F5F5', pane: '#FFFFFF', raised: '#F0F0F0', sunk: '#FAFAFA', line: '#E5E5E5', line2: '#D1D1D1', text: '#171717', muted: '#5E5E5E', faint: '#969696', term: '#262626' },
+  paper: { chrome: '#ECEEF1', bg: '#F6F7F9', pane: '#FFFFFF', raised: '#EEF0F3', sunk: '#FAFBFC', line: '#E2E5EA', line2: '#CBD0D8', text: '#1A1D23', muted: '#5C6370', faint: '#949AA5', term: '#2A2E35' },
+  snow: { chrome: '#E8EAEC', bg: '#F3F4F5', pane: '#FDFDFD', raised: '#ECEEF0', sunk: '#F8F9FA', line: '#E3E5E7', line2: '#CDD0D3', text: '#1A1B1D', muted: '#5D6064', faint: '#95989C', term: '#2A2C2F' },
+  pearl: { chrome: '#E4E4E4', bg: '#FAFAFA', pane: '#FFFFFF', raised: '#F2F2F2', sunk: '#FCFCFC', line: '#EBEBEB', line2: '#D6D6D6', text: '#1F1F1F', muted: '#666666', faint: '#A0A0A0', term: '#2E2E2E' },
+  cloud: { chrome: '#E6E6E6', bg: '#EEEEEE', pane: '#F7F7F7', raised: '#E9E9E9', sunk: '#F3F3F3', line: '#E0E0E0', line2: '#CCCCCC', text: '#2E2E2E', muted: '#6B6B6B', faint: '#9C9C9C', term: '#383838' },
+  fog: { chrome: '#E3E3E3', bg: '#EBEBEB', pane: '#F4F4F4', raised: '#E6E6E6', sunk: '#F0F0F0', line: '#DCDCDC', line2: '#C8C8C8', text: '#1C1C1C', muted: '#616161', faint: '#959595', term: '#2B2B2B' },
+  silver: { chrome: '#DADADA', bg: '#E4E4E4', pane: '#FFFFFF', raised: '#EBEBEB', sunk: '#F7F7F7', line: '#D6D6D6', line2: '#BDBDBD', text: '#141414', muted: '#545454', faint: '#8A8A8A', term: '#222222' },
+  newsprint: { chrome: '#DCDCDC', bg: '#E6E6E6', pane: '#EFEFEF', raised: '#E1E1E1', sunk: '#EBEBEB', line: '#D4D4D4', line2: '#BEBEBE', text: '#111111', muted: '#4D4D4D', faint: '#808080', term: '#1A1A1A' },
+  ash: { chrome: '#D0D0D0', bg: '#D9D9D9', pane: '#E3E3E3', raised: '#D4D4D4', sunk: '#DEDEDE', line: '#CACACA', line2: '#B3B3B3', text: '#141414', muted: '#4F4F4F', faint: '#7D7D7D', term: '#222222' },
+  contrast: { chrome: '#F2F2F2', bg: '#FFFFFF', pane: '#FFFFFF', raised: '#F2F2F2', sunk: '#FFFFFF', line: '#D4D4D4', line2: '#A3A3A3', text: '#000000', muted: '#404040', faint: '#737373', term: '#111111' },
+} satisfies Record<string, Surfaces>
+export const DARK_THEMES = {
+  indigo: { chrome: '#181A2C', bg: '#151626', pane: '#1C1E31', raised: '#272A44', sunk: '#11121F', line: '#2C2F48', line2: '#3E4263', text: '#F1EFFA', muted: '#AEADC8', faint: '#72739A', term: '#D8D6EA' },
+  graphite: { chrome: '#161616', bg: '#111111', pane: '#1A1A1A', raised: '#262626', sunk: '#0B0B0B', line: '#2A2A2A', line2: '#3D3D3D', text: '#EDEDED', muted: '#A8A8A8', faint: '#6E6E6E', term: '#D6D6D6' },
+  nord: { chrome: '#2A2F3A', bg: '#252A33', pane: '#2E3440', raised: '#3B4252', sunk: '#20242C', line: '#373D49', line2: '#4C566A', text: '#ECEFF4', muted: '#C0C8D6', faint: '#7B8598', term: '#D8DEE9' },
+  forest: { chrome: '#161D19', bg: '#121815', pane: '#19211C', raised: '#243029', sunk: '#0D120F', line: '#26312A', line2: '#37473D', text: '#E8F0EA', muted: '#A6B8AC', faint: '#6B7F72', term: '#D3E0D7' },
+  mocha: { chrome: '#181825', bg: '#11111B', pane: '#1E1E2E', raised: '#313244', sunk: '#0B0B12', line: '#2A2B3C', line2: '#45475A', text: '#CDD6F4', muted: '#A6ADC8', faint: '#6C7086', term: '#BAC2DE' },
+  onyx: { chrome: '#0A0A0A', bg: '#000000', pane: '#0D0D0D', raised: '#1C1C1C', sunk: '#000000', line: '#1F1F1F', line2: '#333333', text: '#F2F2F2', muted: '#A3A3A3', faint: '#6B6B6B', term: '#DADADA' },
+  slate: { chrome: '#1B2027', bg: '#171B21', pane: '#1F242C', raised: '#2A313B', sunk: '#12151A', line: '#2A3038', line2: '#3C4450', text: '#E6EAF0', muted: '#A9B1BD', faint: '#6F7885', term: '#D0D6DE' },
+  charcoal: { chrome: '#1F1E1D', bg: '#1A1918', pane: '#232221', raised: '#2F2D2B', sunk: '#141312', line: '#2E2C2A', line2: '#43403D', text: '#EDEBE8', muted: '#B0ACA6', faint: '#78746E', term: '#D9D5CF' },
+  dusk: { chrome: '#1E1A2B', bg: '#191624', pane: '#221E31', raised: '#2E2942', sunk: '#13111C', line: '#2D2840', line2: '#423B5C', text: '#EEEAF8', muted: '#B4ADCB', faint: '#7A7394', term: '#D9D3EC' },
+  espresso: { chrome: '#1E1916', bg: '#191512', pane: '#231D19', raised: '#302823', sunk: '#13100E', line: '#2F2722', line2: '#463B33', text: '#F1E9E2', muted: '#BCAFA4', faint: '#85776C', term: '#DED2C7' },
+} satisfies Record<string, Surfaces>
+export type LightTheme = keyof typeof LIGHT_THEMES
+export type DarkTheme = keyof typeof DARK_THEMES
+
+export interface Account {
+  id: string
+  provider: Provider
+  label: string // "work", "personal"
+  configDir?: string // CLAUDE_CONFIG_DIR / CODEX_HOME; undefined = the CLI's default home
+  wsl?: string // the distro, for a WSL home read only to import its history (main/wsl.ts)
+}
+
+export interface ModelInfo {
+  id: string
+  label: string
+  description: string
+  efforts: string[]
+  contextWindow: number
+}
+
+/** An agent CLI behind what's out (main/agents/versions.ts). */
+export interface Outdated {
+  provider: Provider
+  have: string
+  latest: string
+}
+
+export interface SlashCommand {
+  name: string // without the leading slash
+  description: string
+  argumentHint: string
+}
+
+export interface Skill {
+  name: string // its folder name
+  description: string
+}
+
+export interface ModelChoice {
+  accountId: string
+  model: string
+  effort: string
+}
+
+/** Sync with the user's other computers (main/sync.ts); url unset = off. */
+export interface SyncStatus {
+  url?: string
+  busy: boolean
+  last?: number // the last round that finished
+  error?: string // the last round's failure
+}
+
+export interface Project {
+  id: string
+  path: string
+  name: string
+  color: string
+  closed?: boolean // closed projects keep their id, layout and chats for when they're reopened
+  remote?: string // its git remote as a key (github.com/org/repo): the same repo on another computer, for sync
+}
+
+/** 'agent' sets nothing, so the CLI's own configured default applies (e.g. Claude's auto mode). */
+/** 'review' is read-only and asks the agent to review, not change, the code. */
+export type PermissionMode = 'agent' | 'default' | 'acceptEdits' | 'auto' | 'plan' | 'review'
+/** Plan and Review are stages, not ways of building: leaving them returns to the chat's `work` mode. */
+/** Lowercase without accents, one character for one, so a match sits at the same place in the original (Meetings' search). */
+export const fold = (s: string) => s.replace(/[^\x00-\x7f]/g, (c) => c.normalize('NFD')[0]).toLowerCase()
+/** A GitHub search as the user typed it, in words; a "quoted phrase" stays one. */
+export const searchWords = (q: string): string[] => q.match(/(?:[^\s"]+|"[^"]*")+/g) ?? []
+export const isStage = (m: PermissionMode) => m === 'plan' || m === 'review'
+
+/** One normalized event stream for every agent CLI. */
+export type AgentEvent =
+  | { t: 'turn_start'; accountId: string; model: string; effort?: string }
+  | { t: 'text'; text: string }
+  | { t: 'tool_start'; id: string; name: string; summary: string; input?: unknown }
+  | { t: 'tool_result'; id: string; ok: boolean; summary: string }
+  | { t: 'permission'; reqId: string; tool: string; summary: string; role?: string } // role: a team worker's, asked in its orchestrator's chat
+  | { t: 'permission_done'; reqId: string; decision: PermissionDecision }
+  | { t: 'question'; reqId: string; questions: Question[]; ship?: boolean }
+  | { t: 'question_done'; reqId: string; answers: Record<string, string> | null } // null = dismissed
+  | { t: 'plan'; reqId: string; plan: string }
+  | { t: 'plan_done'; reqId: string; reply: PlanReply }
+  | { t: 'notice'; text: string; update?: Provider; team?: boolean } // update: offers to update that agent's CLI; team: the team was left here
+  | { t: 'turn_end'; ctx?: number; costUsd?: number }
+  | { t: 'error'; text: string }
+
+export type PermissionDecision = 'allow' | 'always' | 'deny'
+
+/** The answer to Claude's ExitPlanMode: implement in one of the Work modes (optionally on another model/account), or keep planning with feedback. */
+export type PlanReply = { implement: true; model?: ModelChoice; team?: string } | { feedback: string }
+
+/** Claude's AskUserQuestion; answers go back keyed by question text, multi-select joined with ", ". */
+export interface Question {
+  question: string
+  header: string
+  options: { label: string; description: string }[]
+  multiSelect: boolean
+}
+
+export interface Paste {
+  name: string
+  ts: number
+  size: number
+  sent?: { chatId: string; title: string; text: string }
+}
+
+/** What the chat log stores: the user's own lines plus every agent event. */
+export type LogEntry =
+  | { t: 'user'; text: string; images?: string[]; ts: number }
+  | { t: 'switch'; accountId: string; model: string; ts: number }
+  | ({ ts: number } & AgentEvent)
+
+export interface ChatMeta {
+  id: string
+  projectId: string
+  title: string
+  /** the user renamed it: the title no longer follows the conversation */
+  titlePinned?: true
+  model: ModelChoice
+  mode: PermissionMode
+  work?: PermissionMode // the mode Build returns to when plan/review is left
+  ctx: number // % of context window used, last known
+  /** Provider session per account, so returning to an account resumes its own session. */
+  sessions: Record<string, { id: string; seenUpTo: number }>
+  done?: boolean
+  /** A workflow run: the workflow it belongs to, and the folder it ran in (kept out of the Sessions sidebar). */
+  workflowId?: string
+  cwd?: string
+  /** A chat about a recorded meeting (live Q&A or its summary): it works in the meeting's folder. */
+  meetingId?: string
+  /** Folders outside cwd the agent may use (/add-dir). */
+  dirs?: string[]
+  /** An orchestrator: its team as it was when started, each role's chat, the chat whose plan it took (`from`), paused by Stop now. */
+  team?: { id: string; name: string; instructions: string; workers: Worker[]; chats: Record<string, string>; from?: string; paused?: boolean }
+  /** A former orchestrator that went on alone: its team's name and each role's chat, read only now. */
+  pastTeam?: { name: string; chats: Record<string, string> }
+  /** A team worker: the orchestrator chat it works for, and its role there. Only the orchestrator talks to it. */
+  lead?: { chatId: string; role: string }
+  /** Tests a GitHub PR in its checkout (Review): kept out of the Sessions sidebar, opened from the PR's Test tab. */
+  pr?: { repo: string; number: number }
+  /** Questions about a GitHub PR, asked from its Review (Ask): a session of the PR's project, in its checkout when it has one. */
+  ask?: { repo: string; number: number }
+  /** A question across recorded meetings (Meetings' Ask), read only in ~/those-guys/meetings: what it's about (All meetings, a label…) and the meetings it reads; `all`: every one, the new ones too (an empty `ids` otherwise is a scope with no meetings). */
+  meetingsAsk?: { scope: string; ids: string[]; all?: true }
+}
+
+/** A recorded meeting: ~/those-guys/meetings/<id>/ holds meeting.json, transcript.md and (once summarized) summary.md. */
+export interface Meeting {
+  id: string
+  title: string
+  lang: MeetingLang
+  startedAt: number
+  endedAt?: number
+  chatIds: { live?: string; summary?: string }
+  /** Started without a name: the summary names it. */
+  untitled?: boolean
+  /** Who it's for: a company, "Personal", … picked from the ones used before or typed new. */
+  label?: string
+  /** Where it was posted on Slack. */
+  slack?: { channel: string; name: string; link?: string; at: number }[]
+  /** The Google Calendar event it was recorded from. */
+  event?: CalEvent
+  /** When its summary was last added to that event's description. */
+  onEvent?: number
+}
+/** A meeting found by Meetings' search: its first match (the name, a summary line, or a transcript line and its time) and how many it has. */
+export interface MeetingHit {
+  id: string
+  where: 'name' | 'summary' | 'transcript'
+  text: string
+  at?: string
+  n: number
+}
+/** An action item: from a summary's actions.json (written by the summary chat), or read off an older summary's action items. */
+export type ActionItem = { text: string; owner?: string; due?: string }
+/** Before a meeting: the last related one and what was still open after it (`known`: from its actions.json, so done ones are out). */
+export interface MeetingBrief {
+  id: string
+  title: string
+  startedAt: number
+  items: ActionItem[]
+  known: boolean
+}
+/** A Google account connected for Calendar (main/gcal.ts), with its calendars and which ones count. */
+export interface GAccount {
+  email: string
+  calendars: { id: string; name: string; color: string; on: boolean }[]
+  /** Why it can't be read now (signed out, revoked…). */
+  error?: string
+}
+/** An event from a connected calendar: a timed one you haven't declined. */
+export interface CalEvent {
+  /** The same meeting read from two accounts (or calendars) is one: iCalUID and start. */
+  key: string
+  account: string
+  calendarId: string
+  id: string
+  title: string
+  start: number
+  end: number
+  color: string
+  /** The others invited (not you), without rooms. */
+  attendees: { name?: string; email: string }[]
+  meetUrl?: string
+  htmlLink?: string
+  /** You organize it, or guests may edit it: its description can take the summary. */
+  editable: boolean
+  /** Who it's for, guessed from past meetings and the guests' email domains. */
+  label?: string
+}
+/** A channel, or a person (`person`) to DM. */
+export type SlackChannel = { id: string; name: string; private: boolean; person?: boolean }
+export type MeetingLang = 'pt-BR' | 'en-US'
+export const MEETING_LANGS: Record<MeetingLang, string> = { 'pt-BR': 'Português', 'en-US': 'English' }
+/** What a workflow can run on besides a schedule: a meeting's transcript being complete, or its summary written. */
+export type MeetingEvent = 'meeting-transcript' | 'meeting-summary'
+/** Input devices by Core Audio uid; `default` is the system default input's uid. */
+export type MicList = { default: string | null; list: { uid: string; name: string }[] }
+export type MeetingState = { id: string; status: 'installing' | 'recording' | 'stopping' | 'stopped' | 'error'; error?: string }
+
+/** An open GitHub PR where the user is asked to review or is assigned (main/prs.ts, through gh). */
+export interface Pr {
+  repo: string // owner/name
+  number: number
+  title: string
+  author: string
+  url: string
+  updatedAt: number
+  draft: boolean
+  reviewer: boolean // asked to review
+  assignee: boolean
+  projectId?: string // the open project whose remote is this repo
+  guide?: { steps: number; done: number } // once a guide is written: its steps, and how many are ticked
+  writing?: boolean // an agent is writing its guide right now
+}
+/** A comment on a line of a PR's diff: the new side (RIGHT), or the old one (LEFT) for a removed line. */
+export interface LineComment { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string }
+/** A PR opened in Review: what gh says about it, and where it's checked out. */
+export interface PrDetail {
+  repo: string
+  number: number
+  title: string
+  author: string
+  url: string
+  draft: boolean
+  createdAt: number
+  body: string
+  base: string
+  head: string
+  headSha: string
+  additions: number
+  deletions: number
+  files: { path: string; additions: number; deletions: number }[]
+  checks: { name: string; state: 'pass' | 'fail' | 'pending' }[]
+  commits: string[] // their shas, oldest first
+  comments: (LineComment & { id: number; author: string; at: number })[] // on GitHub, on lines of this diff
+  projectId?: string
+  checkout?: string // the folder it's checked out in, when it is
+  checkoutSha?: string // the commit there, which can be behind headSha
+}
+/** What the agent writes from the PR's diff and checkout: how to read it, what to confirm by looking, how to test it. */
+export interface ReviewGuide {
+  headSha: string // the commit it was written for; newer commits make it stale
+  purpose?: string // the PR's point in one plain sentence, shown big atop the guide
+  overview: string
+  steps: { title: string; text: string[]; files: string[]; checks: { title?: string; claim: string; file: string; line?: number; end?: number }[]; preview?: string }[] // claim: what to do and what to see; line..end: the section to read; preview: HTML of the UI it changes
+  highlight?: string // HTML: a mock-up or diagram of the PR's most valuable change
+  flow?: { title?: string; before: string[]; after: { name: string; mark?: 'added' | 'changed'; step?: number }[] }
+  tests: { run?: string[]; manual: string[]; agent: string }
+}
+/**
+ * ~/those-guys/reviews/<owner>/<repo>/pr-N.json. `done` keys: s<i> a step (its spot-checks with it), t<i> a manual test,
+ * f:<path> a file. Notes are per step title, so a rewritten guide keeps them.
+ */
+export interface ReviewState {
+  guide?: ReviewGuide
+  done: Record<string, boolean>
+  notes: Record<string, string>
+  testChatId?: string
+  /** Its Ask chats, oldest first: the last one is open in the PR until it's done. */
+  asks?: string[]
+  submitted?: { at: number; event: string }
+  drafts?: (LineComment & { sha: string })[] // line comments waiting for the review, each on the diff of its commit
+}
+export type ReviewEvent = 'approve' | 'request-changes' | 'comment'
+/** How a PR is tested: with the user saying what to check, or by the agent alone. */
+export type TestMode = 'together' | 'alone'
+
+/** hh:mm:ss, `ms` after the meeting started: the transcript's clock, and its snapshots' names (with - for :). */
+export const meetingClock = (ms: number) => new Date(Math.max(0, ms)).toISOString().slice(11, 19)
+
+/** A snapshot summary.md shows next to what was said about it, on its own line: ![what it shows](snapshots/hh-mm-ss.jpg). */
+export const SNAPSHOT_LINE = /^\s*!\[([^\]\n]*)\]\(snapshots\/(\d\d-\d\d-\d\d\.jpg)\)\s*$/
+/** summary.md without its snapshot lines, where only its text goes (search, calendar notes, plain-text Slack). */
+export const withoutSnapshots = (md: string) => md.split('\n').filter((l) => !SNAPSHOT_LINE.test(l)).join('\n').replace(/\n{3,}/g, '\n\n')
+
+/** One transcript line as written to transcript.md; `ms` is the time since the meeting started. */
+export function transcriptLine(who: 'me' | 'them', ms: number, text: string): string {
+  return `**${who === 'me' ? 'Me' : 'Them'}** [${meetingClock(ms)}]: ${text}\n\n`
+}
+
+/**
+ * A workflow is a recipe file, ~/those-guys/recipes/<id>.md: a prompt an agent runs on demand or on a schedule,
+ * in each attached project folder, or in its own workspace when none is attached.
+ */
+export interface Workflow {
+  id: string // the recipe's file name without .md
+  name: string
+  prompt: string
+  schedule: string | null // 5-field cron, local time; null = on demand only
+  on: MeetingEvent | null // runs after every meeting's transcript/summary instead of on a schedule
+  model: ModelChoice // model 'default' follows the agent's own default model
+  mode: PermissionMode
+  enabled: boolean
+  projects: string[] // folder paths; [] = global
+  /** derived, never written to the recipe */
+  error?: string // the recipe couldn't be read; it never runs
+  modelGone?: string // the pinned model the agent no longer offers; runs use its default
+  runs?: WorkflowRun[] // newest first
+}
+
+export interface WorkflowRun {
+  chatId: string
+  cwd: string
+  projectId: string
+  at: number
+  status: 'running' | 'needs' | 'ok' | 'error' | 'stopped'
+}
+
+/** A worker on a team: works in its orchestrator's permission mode ('lead') or read only ('review'). */
+export interface Worker {
+  role: string
+  model: ModelChoice
+  mode: 'lead' | 'review'
+  brief: string
+  /** The orchestrator may run as many copies as it sees fit ("implementer 2", "implementer 3"…), each its own chat. */
+  many?: boolean
+}
+
+/**
+ * One step of a project's Ship flow (the toolbar's Ship button): a yes/no question in the chat, or `draft`, where the
+ * chat's model drafts the PR name, commit message and description. `$branch`, `$base`, `$pr_name`, `$commit_message`
+ * and `$pr_body` in the question are filled in; `no` is what answering No does.
+ */
+export interface ShipStep {
+  kind: 'ship' | 'draft' | 'pr' | 'commit' | 'body' | 'isdraft' | 'custom'
+  header: string
+  question: string
+  no: 'stop' | 'skip' | 'redraft'
+}
+/** A project's Ship flow: its steps in order, the model that drafts (unset: the chat's own), notes for it, and draft PRs. */
+export interface ShipFlow {
+  steps: ShipStep[]
+  model?: ModelChoice
+  notes: string
+  draftPr: boolean
+}
+
+/**
+ * A team is ~/those-guys/teams/<id>.md: an orchestrator (model, permission mode, instructions) and the workers it
+ * hands work to. Teams are global: any project orchestrates with them. They are not workflows.
+ */
+export interface Team {
+  id: string // the file name without .md
+  name: string
+  model: ModelChoice // the orchestrator's
+  mode: PermissionMode // the orchestrator's, which its workers follow
+  workers: Worker[]
+  instructions: string
+  error?: string // derived: the file couldn't be read
+}
+
+/** What the builder agent hands back for a sentence like "Codex leads, Opus builds, a GPT reviewer reads each diff". */
+export interface TeamDraft {
+  name: string
+  model: ModelChoice
+  mode: PermissionMode
+  workers: Worker[]
+  instructions: string
+  note?: string
+}
+
+/** What the builder agent hands back for a sentence like "every Friday at 5pm, draft release notes". */
+export interface WorkflowDraft {
+  name: string
+  prompt: string
+  schedule: string | null
+  note?: string
+}
+
+export interface RateLimit {
+  accountId: string
+  kind: 'five_hour' | 'seven_day' | string
+  utilization?: number // 0..1
+  resetsAt?: number // epoch seconds
+  status: string
+}
+
+export interface GitStatus {
+  branch: string
+  ahead: number
+  behind: number
+  dirty: number
+  files: { code: string; path: string }[]
+}
+
+export interface DirEntry {
+  name: string
+  path: string
+  dir: boolean
+}
+
+/** A listening TCP port (main/ports.ts). */
+export interface Listener {
+  port: number
+  pid: number // 0 for a Docker mapping whose host process this user can't see
+  process: string // vite, node, python3, com.docker.backend…
+  bind: 'local' | 'lan' // loopback only, or reachable from the network
+  projectId?: string // the open project it runs for
+  project?: string // that project's name, else the folder it runs in (named from its .git or package.json)
+  folder?: string // that folder, when it isn't an open project: "Open as project"
+  ptyId?: string // the app's shell it runs under
+  dead?: boolean // left behind: its project is open but the shell that started it is gone
+  rss: number // KB
+  uptime: number // seconds
+  docker?: { id: string; name: string; image: string; target: number }
+  share?: string // public URL while shared
+}
+export interface Ports {
+  list: Listener[]
+  tunnel: 'ngrok' | null // ngrok is installed: Expose shows
+  docker: boolean // docker is installed: the Docker section and its cleanup show
+}
+/** What Docker cleanup removes: stopped containers, dangling or all unused images, build cache, unused networks or volumes, or all but volumes. */
+export type DockerPrune = 'containers' | 'images' | 'allImages' | 'cache' | 'networks' | 'volumes' | 'system'
+/** `docker system df`: per kind, how many there are, how many are in use, and the space cleanup would free ("1.2GB"). */
+export type DockerDisk = Record<'images' | 'containers' | 'volumes' | 'cache', { total: number; active: number; reclaimable: string }>
+/** A shell pane failed to bind `port`: offer to run the same command on `to`. */
+export interface PortConflict {
+  ptyId: string
+  projectId: string
+  project: string
+  port: number
+  to: number
+  cmd: string | null // `original` moved to `to`; null when it can't be moved from outside (a port written in the code)
+  original: string | null // the command that failed, when the shell knows it
+  holder: { pid: number; process: string; project?: string; docker?: string } | null
+  again: boolean // the rerun on another port hit it too: the port is set in the code, so no second move
+}

@@ -1,0 +1,744 @@
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { create } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
+import { useApp, set, get, curSession, isDraft, acctColor, acctIcon, acctName, shown, toast, tabsOf, sideSid, sideSession, SideCtx, type ChatState } from '../state/store'
+import { addProject, showProject, closeProject, openProject, splitProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick } from '../state/actions'
+import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem } from '../ui'
+import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../shared/types'
+import { call, errText, isWin, kbd, OS } from '../api'
+import { WinControls } from './WinControls'
+import { Avatar, setPref, pickPalette, useRailIcons, useCalRail, useConsole } from './Onboarding'
+import { NextMeeting } from '../meetings/Calendar'
+import { PortsButton } from './Ports'
+import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
+import { CONSOLE, DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../shared/types'
+import { CHAT_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from '../panes/ChatPane'
+import { leaves } from '../panes/tree'
+import { dateLocale, t } from '../../shared/i18n'
+
+// The project tab being dragged and the side it's from, for every side's strip: tabs reorder live as it passes their
+// midpoint, and the other side becomes where it drops.
+const useDrag = create<{ pid: string | null; from: number }>(() => ({ pid: null, from: 0 }))
+const endDrag = () => useDrag.setState({ pid: null })
+
+/** Side `i`'s strip: its projects (all of them with one side), the Quick and Files tabs, + and, on the last side, ports and the avatar. */
+export function ProjectTabs({ i }: { i: number }) {
+  const projects = useApp((s) => s.projects)
+  const ids = useApp(useShallow((s) => tabsOf(s, i)))
+  const active = useApp((s) => s.sides[i]?.pid)
+  const files = useApp((s) => s.files)
+  const inFiles = useApp((s) => s.sides[i]?.view === 'files')
+  const inQuick = useApp((s) => s.sides[i]?.view === 'quick')
+  const hasQuick = useApp((s) => s.quick.some((id) => quickOpen(s.chats[id])))
+  const n = useApp((s) => s.sides.length)
+  const split = n > 1
+  const mine = ids.map((id) => projects.find((p) => p.id === id)!)
+  // the last quick chat done: the tab goes, and so does its view
+  useEffect(() => {
+    if (inQuick && !hasQuick) (focusSide(i), set({ view: 'sessions' }))
+  }, [inQuick, hasQuick])
+  const strip = useRef<HTMLDivElement>(null)
+  const [overflow, setOverflow] = useState(false)
+  const [editing, setEditing] = useState<string | null>(null)
+  const drag = useDrag()
+  const dragging = drag.pid && drag.from === i ? drag.pid : null
+  const [creating, setCreating] = useState(false)
+  const [drop, setDrop] = useState<'left' | 'right' | null>(null)
+  // Tab lefts captured right before a reorder, so the layout effect can slide each tab from where it was (FLIP).
+  const lefts = useRef(new Map<string, number>())
+  useLayoutEffect(() => {
+    if (!lefts.current.size) return
+    strip.current?.querySelectorAll<HTMLElement>('[data-pid]').forEach((el) => {
+      const dx = (lefts.current.get(el.dataset.pid!) ?? 0) - el.getBoundingClientRect().left
+      if (dx) el.animate([{ transform: `translateX(${dx}px)` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2,.8,.2,1)' })
+    })
+    lefts.current.clear()
+  }, [ids.join()])
+  const rename = async (id: string, name: string) => {
+    setEditing(null)
+    set({ projects: await call('projects:rename', id, name) })
+  }
+  useEffect(() => {
+    const el = strip.current!
+    const check = () => setOverflow(el.scrollWidth > el.clientWidth + 1)
+    const ro = new ResizeObserver(check)
+    ro.observe(el)
+    check()
+    // Vertical wheel scrolls the strip sideways; must be non-passive to preventDefault.
+    const wheel = (e: WheelEvent) => {
+      if (!e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
+      el.scrollLeft += e.deltaY
+      e.preventDefault()
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => { ro.disconnect(); el.removeEventListener('wheel', wheel) }
+  }, [])
+  useEffect(() => {
+    strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+    const el = strip.current
+    if (el) setOverflow(el.scrollWidth > el.clientWidth + 1)
+  }, [active, inFiles, inQuick, ids.length])
+  /** Whatever a tab does, it does in this side. */
+  const here = (f: () => unknown) => () => (focusSide(i), void f())
+  // in a split the strip is the side's own; with one side it's the projects' order
+  const reorder = (from: number, to: number) => {
+    const next = [...ids]
+    next.splice(to, 0, next.splice(from, 1)[0])
+    if (split) set({ sides: get().sides.map((s, j) => (j === i ? { ...s, tabs: next } : s)) })
+    else set({ projects: next.map((id) => projects.find((p) => p.id === id)!) })
+  }
+  const close = (p: Project) => {
+    // on the other side too: it just leaves this strip
+    if (get().sides.some((_, j) => j !== i && tabsOf(get(), j).includes(p.id))) return dropTab(p.id, i)
+    confirmDlg({ title: t('Close {name}?', { name: p.name }), body: t('Its shells are killed. Chats and layout are kept for when you open it again.'), yes: t('Close project'), onYes: () => closeProject(p.id) })
+  }
+  const other = i === 0 ? 'right' : 'left'
+  const tab = (p: Project, sel: boolean, open: () => void) => (
+    <button key={p.id} data-pid={p.id} className={dragging === p.id ? 'ptab drag' : 'ptab'} role="tab" aria-selected={sel} style={{ ['--c' as any]: `var(${p.color})` }} onClick={open} title={`${p.name} · ${p.path}`}
+      onDoubleClick={() => setEditing(p.id)}
+      // a middle click splits the project: it on both sides
+      onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+      onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); void splitProject(p.id, i) } }}
+      onContextMenu={(e) => { e.preventDefault(); menuAt(e.currentTarget, [
+        { icon: <Stroke d={SPLIT} />, label: t('Split {name}', { name: p.name }), kbd: '⌘\\', onClick: () => void splitProject(p.id, i) },
+        { icon: <Stroke d={SPLIT} />, label: t('Split with another session'), onClick: () => void splitProject(p.id, i, 'sessions') },
+        { icon: <Stroke d={SPLIT} />, label: split ? (other === 'right' ? t('Move to the right side') : t('Move to the left side')) : t('Open on the right'), disabled: !split && ids.length < 2, onClick: () => void moveTab(p.id, i, split ? other : 'right') },
+        { sep: true },
+        { label: t('Rename'), onClick: () => setEditing(p.id) },
+        { label: t('Reset name'), onClick: () => rename(p.id, '') },
+      ]) }}
+      draggable={editing !== p.id} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); requestAnimationFrame(() => useDrag.setState({ pid: p.id, from: i })) }}
+      onDragOver={(e) => {
+        const d = useDrag.getState()
+        if (!d.pid || d.pid === p.id || d.from !== i) return
+        e.preventDefault()
+        const from = ids.indexOf(d.pid), to = ids.indexOf(p.id)
+        const r = e.currentTarget.getBoundingClientRect(), mid = r.left + r.width / 2
+        // Only past the midpoint, so tabs of different widths don't flip back and forth.
+        if (from < 0 || (from < to ? e.clientX < mid : e.clientX > mid)) return
+        strip.current!.querySelectorAll<HTMLElement>('[data-pid]').forEach((el) => lefts.current.set(el.dataset.pid!, el.getBoundingClientRect().left))
+        reorder(from, to)
+      }}
+      onDrop={(e) => e.preventDefault()}
+      onDragEnd={() => { if (useDrag.getState().pid && !split) call('projects:order', get().projects.map((x) => x.id)); endDrag() }}>
+      <i>{(p.name.match(/[a-z0-9]/i)?.[0] ?? '?').toUpperCase()}</i>
+      {editing === p.id ? (
+        <input autoFocus defaultValue={p.name} aria-label={t('Project name')} onFocus={(e) => e.currentTarget.select()} onClick={(e) => e.stopPropagation()}
+          onBlur={(e) => rename(p.id, e.currentTarget.value)}
+          onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setEditing(null) }}
+          onKeyUp={(e) => e.key === ' ' && e.preventDefault()} /> // inside the tab's button: Space's keyup would click it, opening the project and ending the rename
+      ) : <b>{p.name}</b>}
+      <span className="x" role="button" aria-label={t('Close {name}', { name: p.name })} onClick={(e) => { e.stopPropagation(); close(p) }}>×</span>
+    </button>
+  )
+  const dragName = projects.find((p) => p.id === drag.pid)?.name ?? ''
+  // where a dragged tab can drop: with one side, either half (a new side there); split, the other side, strip included
+  const zones: ('left' | 'right')[] = !drag.pid ? [] : !split ? ['left', 'right'] : drag.from !== i ? [i === 0 ? 'left' : 'right'] : []
+  return (
+    <div className="top" data-tauri-drag-region>
+      {i === 0 && <div className="lights" data-tauri-drag-region />}
+      <div className="ptabs" role="tablist" aria-label={t('Projects')} ref={strip}>
+        {hasQuick && (
+          <button className="ptab" role="tab" aria-selected={inQuick} style={{ ['--c' as any]: 'var(--brand)' }} onClick={here(openQuick)} title={t('From the quick bar (double-tap left ⌘)')}>
+            <i>{t('Quick chat')[0]}</i>
+            <b>{t('Quick chat')}</b>
+          </button>
+        )}
+        {files && (
+          <button className="ptab" role="tab" aria-selected={inFiles} style={{ ['--c' as any]: 'var(--dev)' }} onClick={here(() => set({ view: 'files' }))} title={t('Files opened from {files}', { files: OS.files })}>
+            <i>{t('Files')[0]}</i>
+            <b>{t('Files')}</b>
+          </button>
+        )}
+        {mine.map((p) => tab(p, p.id === active && !inFiles && !inQuick, here(() => openProject(p.id))))}
+      </div>
+      {overflow && (
+        <button className="plist" title={t('All projects')} aria-label={t('All projects')} onClick={(e) => menuAt(e.currentTarget, [
+          { heading: t('{n} projects', { n: projects.length }) },
+          ...projects.map((p) => ({
+            icon: <i className="pdot" style={{ ['--c' as any]: `var(${p.color})` }} />,
+            label: p.id === active ? <b>{p.name}</b> : p.name,
+            onClick: here(() => openProject(p.id)),
+          })),
+        ])}>
+          <svg viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
+          <small>{projects.length}</small>
+        </button>
+      )}
+      <button className="padd" title={t('New project or open a folder')} aria-label={t('New project or open a folder')} onClick={(e) => menuAt(e.currentTarget, [
+        { icon: <Stroke d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5zM12 10.5v5M9.5 13h5" />, label: t('New project…'), onClick: here(() => setCreating(true)) },
+        { icon: <Stroke d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" />, label: t('Open a folder…'), onClick: here(addProject) },
+      ])}>
+        <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
+      </button>
+      {i === n - 1 && <><PortsButton /><Avatar /></>}
+      {isWin && i === n - 1 && <WinControls />}
+      {creating && <NewProject onClose={() => setCreating(false)} />}
+      {/* a tab dragged onto the window's left or right half opens there as a side; split, onto the other side it moves there */}
+      {zones.length > 0 && (
+        <div className={split ? 'tabdrop here' : 'tabdrop'}>
+          {zones.map((at) => (
+            <div key={at} className={drop === at ? 'on' : ''} onDragOver={(e) => { e.preventDefault(); setDrop(at) }} onDragLeave={() => setDrop(null)}
+              onDrop={(e) => {
+                e.preventDefault()
+                // the dragged tab leaves its strip and can miss its dragend: done with the drag first
+                const { pid, from } = useDrag.getState()
+                if (pid && !split) call('projects:order', get().projects.map((x) => x.id)) // a reorder on the way here sticks
+                endDrag()
+                setDrop(null)
+                if (pid) void moveTab(pid, from, at)
+              }}>
+              {drop === at && <span>{split ? t('Drop to move {name} here', { name: dragName }) : at === 'left' ? t('Drop to open {name} on the left', { name: dragName }) : t('Drop to open {name} on the right', { name: dragName })}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const SPLIT = 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM12 4v16'
+// a window with its left or right part marked: where the other side is
+const SIDE_L = 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 4v16'
+const SIDE_R = 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM15 4v16'
+
+const CHECK = 'M5 12.5l4.5 4.5L19 7.5'
+const Stroke = ({ d }: { d: string }) => (
+  <svg className="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
+)
+
+/** A new, empty folder opened as a project: just its name and where it goes. */
+function NewProject({ onClose }: { onClose: () => void }) {
+  const [name, setName] = useState('')
+  const [dir, setDir] = useState('')
+  const [err, setErr] = useState('')
+  useEffect(() => void call('projects:startDir').then(setDir), [])
+  const pick = async () => {
+    const d = await call('projects:pickDir', dir, t('Where should the project live?'))
+    if (d) setDir(d)
+  }
+  const create = async (e: FormEvent) => {
+    e.preventDefault()
+    try {
+      await showProject(await call('projects:create', dir, name, t('A folder name can’t have / \\ : * ? " < > |')))
+      onClose()
+    } catch (x) {
+      setErr(errText(x))
+    }
+  }
+  return (
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <form className="dlg newproj" role="dialog" aria-label={t('New project')} onSubmit={create} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+        <h3>{t('New project')}</h3>
+        <input className="onbin" autoFocus placeholder={t('Name')} aria-label={t('Name')} value={name} onChange={(e) => { setName(e.target.value); setErr('') }} />
+        <div className="onbrow">
+          <code title={dir}><span>{dir}/</span><b>{name.trim()}</b></code>
+          <button type="button" className="btn" onClick={pick}>{t('Change…')}</button>
+        </div>
+        {err && <p className="bad">{err}</p>}
+        <div className="acts">
+          <button type="button" className="btn ghost" onClick={onClose}>{t('Cancel')}</button>
+          <button className="btn go" disabled={!name.trim() || !dir}>{t('Create')}</button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+/** Side `i`'s rail: icons only in a split, the right side's on the window's right edge (mirrored). */
+export function Rail({ i }: { i: number }) {
+  const view = useApp((s) => s.sides[i]?.view)
+  const split = useApp((s) => s.sides.length > 1)
+  const mirrored = i > 0
+  const rec = useApp((s) => s.meetLive?.status)
+  const liveId = useApp((s) => s.meetLive?.id)
+  const icons = useRailIcons()
+  const calRail = useCalRail()
+  const consoleOn = useConsole()
+  useEffect(() => { if (view === 'console' && !consoleOn) set({ view: 'sessions' }) }, [view, consoleOn]) // turned off while open
+  const tint = (c: string) => ({ ['--c' as any]: icons === 'solid' ? 'var(--text)' : `var(${c})` }) // Solid has no per-view colour
+  const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, keys: string) => (
+    <button className="nv" aria-current={view === v} style={tint(c)} onClick={() => (focusSide(i), set({ view: v }))} title={kbd(`${label} ${keys}`)}>
+      <RailIcon name={v} set={icons} />
+      <small>{label}</small>
+    </button>
+  )
+  return (
+    <nav className="rail" aria-label={t('Views')}>
+      {nv('sessions', t('Sessions'), '--claude', '⌘1')}
+      {nv('code', t('Code'), '--codex', '⌘2')}
+      {nv('review', t('Review'), '--ok', '⌘3')}
+      {nv('skills', 'Skills', '--gemini', '⌘4')}
+      {nv('artifacts', t('Artifacts'), '--brand', '⌘5')}
+      {nv('workflows', t('Workflows & teams'), '--tunnel', '⌘6')}
+      {consoleOn && nv('console', t('Console'), '--dev', '⌘8')}
+      <hr className="rsep" />
+      <button className="nv" aria-current={view === 'meetings'} style={tint('--db')} onClick={() => (focusSide(i), liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? t('Meetings · {status} ⌘7', { status: REC[rec] }) : t('Meetings ⌘7'))}>
+        <RailIcon name="meetings" set={icons} />
+        {rec && <span className={rec === 'recording' ? 'led rec' : 'led busy rec'} style={{ ['--sc' as any]: 'var(--rec)' }} />}
+        <small>{rec === 'recording' ? t('Recording') : t('Meetings')}</small>
+      </button>
+      {calRail && !split && <NextMeeting />}
+      <button className="nv theme" style={tint('--dev')} title={kbd(t('Theme · ⌥⌘T flips light/dark'))} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(mirrored ? r.left - 266 : r.right + 6, r.top, themeMenu(icons)) }}>
+        <RailIcon name="theme" set={icons} />
+        <small>{t('Theme')}</small>
+      </button>
+    </nav>
+  )
+}
+
+const REC: Record<MeetingState['status'], string> = { installing: t('installing'), recording: t('recording now'), stopping: t('stopping'), stopped: t('stopped'), error: t('error') }
+
+export function toggleDark() {
+  const next = isDark() ? 'light' : 'dark'
+  applyTheme(next, true)
+  setPref({ theme: next })
+}
+
+const PALETTES: Record<LightTheme | DarkTheme, string> = {
+  porcelain: t('Porcelain'), paper: t('Paper'), snow: t('Snow'), pearl: t('Pearl'), cloud: t('Cloud'),
+  fog: t('Fog'), silver: t('Silver'), newsprint: t('Newsprint'), ash: t('Ash'), contrast: t('High contrast'),
+  indigo: t('Indigo'), graphite: t('Graphite'), nord: 'Nord', forest: t('Forest'), mocha: 'Mocha',
+  onyx: t('Onyx'), slate: t('Slate'), charcoal: t('Charcoal'), dusk: t('Dusk'), espresso: t('Espresso'),
+}
+
+/** Palettes for whichever mode is showing (dark ones at night), the mode itself, then the rail's icon set. Current state is read off <html>. */
+function themeMenu(icons: RailIconSet): MenuItem[] {
+  const root = document.documentElement.dataset
+  const dark = isDark()
+  const list: Record<string, Surfaces> = dark ? DARK_THEMES : LIGHT_THEMES
+  const cur = (dark ? root.dark : root.light) ?? Object.keys(list)[0]
+  const mode = root.theme ?? 'system'
+  const bold = (on: boolean, s: string) => (on ? <b>{s}</b> : s)
+  return [
+    { heading: dark ? t('Dark themes') : t('Light themes') },
+    ...Object.entries(list).map(([n, p]) => ({
+      icon: <span className="sw" style={{ background: `linear-gradient(135deg, ${p.bg} 50%, ${p.raised} 50%)` }} />,
+      label: bold(n === cur, PALETTES[n as LightTheme | DarkTheme]),
+      onClick: () => pickPalette(dark ? 'dark' : 'light', n),
+    })),
+    { sep: true },
+    ...(['light', 'dark', 'system'] as const).map((m) => ({
+      label: bold(m === mode, m === 'system' ? t('Match {os}', { os: OS.name }) : m === 'light' ? t('Light') : t('Dark')),
+      kbd: m === (dark ? 'light' : 'dark') ? '⌥⌘T' : undefined,
+      onClick: () => { applyTheme(m, true); setPref({ theme: m }) },
+    })),
+    { sep: true },
+    { heading: t('Rail icons') },
+    ...([['pixel', 'Pixel'], ['alive', t('Alive')], ['solid', t('Solid')]] as const).map(([set, label]) => ({
+      icon: <span style={{ ['--c' as any]: 'var(--claude)' }}><RailIcon name="sessions" set={set} /></span>,
+      label: bold(set === icons, label),
+      onClick: () => setPref({ railIcons: set }),
+    })),
+  ]
+}
+
+export function addPaneMenu(pid: string, nextTo?: number): MenuItem[] {
+  // The Console has no project to chat in: terminals only
+  if (pid === CONSOLE) return [{ icon: SHELL_ICON, label: t('Shell'), kbd: '⌘T', onClick: () => addPane(pid, 'shell', { nextTo }) }]
+  return [
+    { icon: CHAT_ICON, label: t('Chat'), onClick: () => addPane(pid, 'chat', { nextTo }) },
+    { icon: SHELL_ICON, label: t('Shell'), kbd: '⌘T', onClick: () => addPane(pid, 'shell', { nextTo }) },
+    { icon: TEAM_ICON, label: t('Orchestrate…'), onClick: () => teamMenu(pid, { nextTo }) },
+  ]
+}
+
+/** Open the repo's .env in Code; with several (.env, .env.local…) pick one. The editor loads lazily, hence the dynamic import. */
+export async function openEnv(pid: string, anchor?: Element | null) {
+  const envs = (await call('fs:list', pid)).filter((f) => !f.dir && /^\.env/.test(f.name))
+  if (!envs.length) return toast(t('No .env file at the root of this repo.'))
+  const open = (path: string) => {
+    set({ view: 'code' })
+    import('../code/codeStore').then((m) => m.openFile(pid, path))
+  }
+  if (envs.length === 1) return open(envs[0].path)
+  const items: MenuItem[] = [{ heading: t('Open in Code') }, ...envs.map((f) => ({ icon: '⚙', label: f.name, onClick: () => open(f.path) }))]
+  if (anchor) menuAt(anchor, items)
+  else openMenu(innerWidth / 2 - 100, innerHeight / 3, items)
+}
+
+export function askDone(pid: string) {
+  const w = useApp.getState().ws[pid]
+  const s = curSession(w)
+  if (!s) return
+  const shells = s.panes.map((sid) => w.panes[sid]).filter((p) => p?.kind === 'shell')
+  const servers = shells.filter((p) => p.cmd)
+  const idle = shells.length - servers.length
+  const names = servers.map((p) => p.name).join(', ')
+  const parts = [
+    servers.length ? (servers.length > 1 ? t('kills {n} servers ({names})', { n: servers.length, names }) : t('kills 1 server ({names})', { names })) : '',
+    idle ? (idle > 1 ? t('closes {n} shells', { n: idle }) : t('closes 1 shell')) : '',
+  ].filter(Boolean)
+  confirmDlg({
+    title: t('Finish “{name}”?', { name: shown(s.name) }),
+    body: `${parts.length ? `${t('This {what}.', { what: parts.join(` ${t('and')} `) })} ` : ''}${t('It stays in the sidebar marked done; pick it back up anytime.')}`,
+    yes: t('Yes, finish'),
+    onYes: () => finishSession(pid),
+  })
+}
+
+type Filter = 'all' | 'needs' | 'working' | 'unread'
+// tab label, then what the list says when none match
+const FILTERS: [Filter, string, string][] = [
+  ['all', t('All'), t('No sessions yet.')],
+  ['needs', t('Needs you'), t('Nothing needs you.')],
+  ['working', t('Working'), t('Nothing working.')],
+  ['unread', t('Unread'), t('Nothing unread.')],
+]
+
+export function SessionList({ pid }: { pid: string }) {
+  const side = useContext(SideCtx)
+  const w = useApp((s) => s.ws[pid])
+  const here = useApp((s) => sideSid(s, side))
+  // the one the other side shows, on this project's sessions too: a session shows once
+  const there = useApp((s) => {
+    const j = s.sides.findIndex((x, k) => k !== side && x.view === 'sessions' && x.pid === pid)
+    return j >= 0 ? sideSid(s, j) : undefined
+  })
+  const chats = useApp((s) => s.chats)
+  const [q, setQ] = useState('')
+  const [filter, setFilter] = useState<Filter>('all')
+  const [showDone, setShowDone] = useState(() => {
+    try {
+      return localStorage.getItem('tg.showDone') !== '0'
+    } catch {
+      return true
+    }
+  })
+  // a new session stays out of the list until its first message
+  const rows = w.sessions.filter((x) => !isDraft(w, x)).map((x) => {
+    const cs = x.panes.map((sid) => chats[w.panes[sid]?.chatId ?? ''])
+      .filter(Boolean)
+    const all = cs.flatMap((c) => c.entries)
+    const last = cs[0]?.entries.findLast((e) => e.t === 'user' || e.t === 'text')
+    const answered = new Set(all.flatMap((e) => (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done' ? [e.reqId] : [])))
+    const busy = cs.find((c) => c.busy)
+    return {
+      x,
+      ask: cs.find((c) => c.meta.ask)?.meta.ask, // a PR's Ask chat
+      shells: x.panes.filter((sid) => w.panes[sid]?.kind === 'shell').length,
+      preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '',
+      needs: all.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId)),
+      working: !!busy,
+      run: busy ? acctColor(busy.meta.model.accountId) : '--claude', // Claude orange, Codex blue
+      unread: x.id !== here && x.id !== there && (all.at(-1)?.ts ?? 0) > (x.seen ?? 0),
+    }
+  })
+  const counts = { all: rows.length, needs: rows.filter((r) => r.needs).length, working: rows.filter((r) => r.working).length, unread: rows.filter((r) => r.unread).length }
+  const needle = q.trim().toLowerCase()
+  const visible = rows.filter((r) => (filter === 'all' || r[filter]) && (showDone || !r.x.done) && (!needle || `${r.x.name} ${r.preview}`.toLowerCase().includes(needle)))
+  const row = (r: (typeof rows)[number]) => (
+    <button key={r.x.id} className={`sess${r.x.done ? ' done' : ''}${r.unread ? ' unread' : ''}`} aria-current={r.x.id === here} onClick={() => switchSession(pid, r.x.id)}>
+      {r.x.done ? <span className="ck">✓</span> : <span className={`led on${r.working && !r.needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${r.needs ? '--warn' : r.working ? r.run : '--ok'})` }} />}
+      <span className="nm">{shown(r.x.name)}{r.preview && <em>{r.needs ? t('Waiting for your permission') : r.preview}</em>}</span>
+      {r.needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : r.working ? <span className="chip" style={{ ['--cc' as any]: `var(${r.run})` }}>{t('Working')}</span>
+        : r.ask && <span className="chip" title={`${r.ask.repo} #${r.ask.number}`} style={{ ['--cc' as any]: r.x.done ? 'var(--faint)' : 'var(--ok)' }}>#{r.ask.number}</span>}
+      {r.shells > 0 && <small title={r.shells > 1 ? t('{n} shells running', { n: r.shells }) : t('1 shell running')}>❯ {r.shells}</small>}
+      {r.x.id === there && <span className="there" title={side === 0 ? t('Open on the right side') : t('Open on the left side')}><Stroke d={side === 0 ? SIDE_R : SIDE_L} /></span>}
+      {r.x.done && <span className="x" role="button" aria-label={t('Close session')} title={t('Close')} onClick={(e) => { e.stopPropagation(); closeSession(pid, r.x.id) }}>×</span>}
+    </button>
+  )
+  const open = visible.filter((r) => !r.x.done)
+  const done = visible.filter((r) => r.x.done)
+  return (
+    <nav className="slist" aria-label={t('Sessions')}>
+      <div className="shead">
+        <b>{t('Sessions')}</b>
+        <NewButton title={kbd(t('New session ⌘N'))} onClick={() => newSession(pid)} />
+      </div>
+      <input className="sfind" type="search" placeholder={t('Search sessions…')} value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="sfilt" role="tablist">
+        {FILTERS.map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={filter === k} onClick={() => setFilter(k)}>{label} <small>{counts[k]}</small></button>
+        ))}
+      </div>
+      <div className="sscroll">
+        {open.map(row)}
+        {done.length > 0 && <div className="sh">{t('Done::header')}</div>}
+        {done.map(row)}
+        {!visible.length && <p className="sempty">{needle ? t('No session matches.') : FILTERS.find(([k]) => k === filter)![2]}</p>}
+      </div>
+      <div className="sfoot">
+        <span>{rows.length === 1 ? t('1 session') : t('{n} sessions', { n: rows.length })}</span>
+        <label><input type="checkbox" checked={showDone} onChange={(e) => {
+          setShowDone(e.target.checked)
+          try {
+            localStorage.setItem('tg.showDone', e.target.checked ? '1' : '0')
+          } catch {}
+        }} /> {t('Show completed')}</label>
+      </div>
+    </nav>
+  )
+}
+
+/** A quick chat that keeps the Quick tab up: talked in and not done. */
+const quickOpen = (c?: ChatState) => !!c && !c.meta.done && c.entries.some((e) => e.t === 'user')
+
+/** The Quick tab's list: the quick bar's chats, open ones first, then done. */
+export function QuickList() {
+  const ids = useApp((s) => s.quick)
+  const chats = useApp((s) => s.chats)
+  const sel = useApp((s) => s.quickSel)
+  const rows = ids.flatMap((id) => {
+    const c = chats[id]
+    if (!c?.entries.some((e) => e.t === 'user')) return []
+    const last = c.entries.findLast((e) => e.t === 'user' || e.t === 'text')
+    return [{ c, needs: waitingOnUser(c.entries), working: c.busy, preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '' }]
+  })
+  const row = ({ c, needs, working, preview }: (typeof rows)[number]) => (
+    <button key={c.meta.id} className={`sess${c.meta.done ? ' done' : ''}`} aria-current={sel === c.meta.id} onClick={() => openQuick(c.meta.id)}>
+      {c.meta.done ? <span className="ck">✓</span> : <span className={`led on${working && !needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${needs ? '--warn' : working ? acctColor(c.meta.model.accountId) : '--ok'})` }} />}
+      <span className="nm">{shown(c.meta.title)}{preview && <em>{needs ? t('Waiting for your permission') : preview}</em>}</span>
+      {needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : working && <span className="chip" style={{ ['--cc' as any]: `var(${acctColor(c.meta.model.accountId)})` }}>{t('Working')}</span>}
+      {!c.meta.done && <span className="x fin" role="button" aria-label={t('Done::button')} title={t('Done::button')} onClick={(e) => { e.stopPropagation(); call('session:end', [], [c.meta.id]) }}><Stroke d={CHECK} /></span>}
+    </button>
+  )
+  const done = rows.filter((r) => r.c.meta.done)
+  return (
+    <nav className="slist" aria-label={t('Quick chat')}>
+      <div className="shead"><b>{t('Quick chat')}</b></div>
+      <div className="sscroll">
+        {rows.filter((r) => !r.c.meta.done).map(row)}
+        {done.length > 0 && <div className="sh">{t('Done::header')}</div>}
+        {done.map(row)}
+      </div>
+    </nav>
+  )
+}
+
+/** A chat is waiting on the user: a permission, question or plan with no answer yet. */
+const waitingOnUser = (entries: LogEntry[]) => {
+  const answered = new Set(entries.flatMap((e) => (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done' ? [e.reqId] : [])))
+  return entries.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId))
+}
+
+const SAILBOAT = 'M22 18H2a4 4 0 0 0 4 4h12a4 4 0 0 0 4-4zM21 14 10 2 3 14h18zM10 2v16'
+/** Sessions whose Ship questions are open (the button shows a dot). */
+const useShipping = create<Record<string, true>>(() => ({}))
+
+/** Ship from a session: its focused chat, else its first one, else a new chat pane, asks the project's Ship questions. */
+async function shipFrom(pid: string, id: string) {
+  const w = get().ws[pid]
+  const s = w?.sessions.find((x) => x.id === id)
+  if (!s || useShipping.getState()[id]) return
+  const focused = s.focus != null ? w.panes[s.focus]?.chatId : undefined
+  const chatId = focused ?? leaves(s.tree).map((sid) => w.panes[sid]?.chatId).find(Boolean) ?? (await addPane(pid, 'chat'))?.chatId
+  if (!chatId) return
+  useShipping.setState({ [id]: true })
+  try {
+    await call('ship:start', chatId)
+  } catch (err) {
+    toast(errText(err))
+  } finally {
+    useShipping.setState((x) => {
+      const { [id]: _, ...rest } = x
+      return rest
+    }, true)
+  }
+}
+
+export function Toolbar({ pid }: { pid: string }) {
+  const side = useContext(SideCtx)
+  const s = useApp((st) => sideSession(st, side))
+  const [needs, working, run] = useApp(useShallow((st) => {
+    const cs = (s?.panes ?? []).map((sid) => st.chats[st.ws[pid].panes[sid]?.chatId ?? '']).filter(Boolean)
+    const busy = cs.filter((c) => c.busy && !waitingOnUser(c.entries))
+    return [cs.filter((c) => waitingOnUser(c.entries)).length, busy.length, busy[0] ? acctColor(busy[0].meta.model.accountId) : '--claude'] as const
+  }))
+  const shells = useApp((st) => s?.panes.filter((sid) => st.ws[pid].panes[sid]?.kind === 'shell').length ?? 0)
+  const repo = useApp((st) => st.git[pid]) !== null // unknown (not polled yet) counts as one
+  const shipping = useShipping((x) => !!s && !!x[s.id])
+  const status = s?.done ? t('Done')
+    : [
+      needs && (needs === 1 ? t('One pane needs your attention') : t('{n} panes need your attention', { n: needs })),
+      working && (working === 1 ? t('working in one pane') : t('working in {n} panes', { n: working })),
+    ].filter(Boolean).join(' · ') || t('Waiting')
+  return (
+    <div className="tbar">
+      <div className="stitle">
+        <b>{s?.name ?? ''}</b>
+        <small>
+          <span className={`led on${working && !needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${needs ? '--warn' : working ? run : s?.done ? '--faint' : '--ok'})` }} />
+          <span className="st">{status}</span>
+          {shells > 0 && <> · ❯ {shells} shell{shells > 1 ? 's' : ''}</>}
+        </small>
+      </div>
+      <span className="grow" />
+      <button className="ib addp" style={{ ['--c' as any]: 'var(--tunnel)' }} title={kbd(t('Add a chat, shell or team ⌘T'))} onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
+        <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="2" y="4" width="20" height="16" rx="3" /><path d="M7 10l3 2-3 2M13 15h4" /></svg>{t('New terminal')}
+      </button>
+      <button className={`ib ship${shipping ? ' busy' : ''}`} aria-label={t('Ship')} title={repo ? undefined : t('Not a git repo')} onClick={() => s && shipFrom(pid, s.id)} disabled={!s || s.done || !repo}>
+        <svg className="g" viewBox="0 0 24 24" aria-hidden><path d={SAILBOAT} /></svg><span className="lbl">{t('SHIP!')}</span>
+      </button>
+      <button className="ib go" style={{ ['--c' as any]: 'var(--ok)' }} title={t('Finish this session and stop its shells')} onClick={() => askDone(pid)} disabled={!s || s.done}>
+        <svg className="g" viewBox="0 0 24 24" aria-hidden><path d={CHECK} /></svg>{t('Done::button')}
+      </button>
+    </div>
+  )
+}
+
+function Clock() {
+  const [t, setT] = useState(() => new Date())
+  useEffect(() => {
+    const i = setInterval(() => setT(new Date()), 15000)
+    return () => clearInterval(i)
+  }, [])
+  return <span style={{ color: 'var(--faint)' }}>{t.toTimeString().slice(0, 5)}</span>
+}
+
+function UsagePop() {
+  const accounts = useApp((s) => s.accounts)
+  const limits = useApp((s) => s.limits)
+  const [updating, setUpdating] = useState(true)
+  useEffect(() => void call('limits:refresh').finally(() => setUpdating(false)), [])
+  return (
+    <div className="menu" style={{ width: 340, padding: 12, gap: 8 }}>
+      <b>{t('Usage')}{updating && <span style={{ color: 'var(--faint)', fontWeight: 400, fontSize: 11 }}> {t('updating…')}</span>}</b>
+      {accounts.map(({ account: a }) => {
+        const rows = Object.values(limits).filter((l) => l.accountId === a.id)
+        return (
+          <div key={a.id} style={{ display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px solid var(--line)', paddingTop: 8 }}>
+            <span><span style={{ color: `var(${acctColor(a.id)})` }}>{acctIcon(a.id)}</span> {acctName(a.id)}</span>
+            {rows.length ? rows.map((l) => (
+              <span key={l.kind} className="um mono" style={{ ['--c' as any]: `var(${acctColor(a.id)})`, ['--v' as any]: `${Math.round((l.utilization ?? 0) * 100)}%`, fontSize: 11 }}>
+                {l.kind.replace('five_hour', '5h').replace('seven_day', t('week'))}<em style={{ width: 120 }} /><b>{l.utilization != null ? Math.round(l.utilization * 100) + '%' : l.status}</b>
+                {l.resetsAt && <span style={{ color: 'var(--faint)' }}>{t('resets {date}', { date: new Date(l.resetsAt * 1000).toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }) })}</span>}
+              </span>
+            )) : <span style={{ color: 'var(--faint)', fontSize: 12 }}>{t('Shows up after the first reply.')}</span>}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Switch or create branches; runs git directly in the project folder. */
+function BranchPop({ pid }: { pid: string }) {
+  const cur = useApp((s) => s.git[pid]?.branch)
+  const [branches, setBranches] = useState<string[]>([])
+  const [q, setQ] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [fetching, setFetching] = useState(true)
+  useEffect(() => {
+    let live = true
+    call('git:branches', pid).then((b) => live && setBranches(b))
+    // the local list shows at once; the remote's new branches join it after the fetch
+    call('git:fetch', pid)
+      .then(() => call('git:branches', pid))
+      .then((b) => live && setBranches(b))
+      .finally(() => live && setFetching(false))
+    return () => void (live = false)
+  }, [pid])
+  const run = async (p: Promise<string | null>, ok: string) => {
+    setBusy(true)
+    const err = await p
+    setBusy(false)
+    await refreshGit()
+    if (err) return toast(err.split('\n')[0])
+    toast(ok)
+    closePop()
+  }
+  const needle = q.trim().toLowerCase()
+  const shown = branches.filter((b) => b.toLowerCase().includes(needle))
+  const create = () => q.trim() && run(call('git:switch', pid, q.trim(), true), t('Created and switched to {branch}.', { branch: q.trim() }))
+  return (
+    <div className="brpop">
+      <div className="brhead"><b>{t('Switch branch')}</b><button onClick={closePop} aria-label={t('Close')}>×</button></div>
+      <small>{t('Applies to every conversation in this project.')}{fetching && ` ${t('Fetching…')}`}</small>
+      <input className="sfind" autoFocus value={q} placeholder={creating ? t('New branch name…') : t('Find a branch…')} aria-label={creating ? t('New branch name') : t('Find a branch')}
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter') return
+          if (creating) create()
+          else if (shown[0] && shown[0] !== cur) run(call('git:switch', pid, shown[0], false), t('Switched to {branch}.', { branch: shown[0] }))
+        }} />
+      {!creating && (
+        <div className="brlist">
+          {shown.map((b) => (
+            <div key={b} className={`brrow${b === cur ? ' on' : ''}`}>
+              <button disabled={busy} onClick={() => b !== cur && run(call('git:switch', pid, b, false), t('Switched to {branch}.', { branch: b }))}>
+                <span>⎇</span> <b>{b}</b>{b === cur && <i>✓</i>}
+              </button>
+            </div>
+          ))}
+          {!shown.length && <p className="sempty">{t('No branch matches.')}</p>}
+        </div>
+      )}
+      <hr />
+      {creating
+        ? <button className="brnew" disabled={busy || !q.trim()} onClick={create}>{q.trim() ? t('+ Create “{name}” from {from}', { name: q.trim(), from: cur ?? '' }) : t('+ Create branch from {from}', { from: cur ?? '' })}</button>
+        : <button className="brnew" onClick={() => setCreating(true)}>{t('+ New branch…')}</button>}
+    </div>
+  )
+}
+
+/** The project's workflows, one click each (the first few; the rest in a menu). A run in this folder shows as a spinner. */
+function WorkflowButtons({ pid }: { pid: string }) {
+  const path = useApp((s) => s.projects.find((p) => p.id === pid)?.path)
+  const wfs = useApp(useShallow((s) => s.workflows.filter((w) => !w.error && !!path && w.projects.includes(path))))
+  if (!path || !wfs.length) return null
+  const last = (w: Workflow) => w.runs?.find((r) => r.cwd === path)
+  const busy = (w: Workflow) => ['running', 'needs'].includes(last(w)?.status ?? '')
+  const tip = (w: Workflow) => [busy(w) ? t('Running') : t('Run {name} in this project', { name: w.name }), last(w)?.status === 'error' && t('the last run failed (dot opens it)')].filter(Boolean).join(' · ')
+  const btn = (w: Workflow) => (
+    <button key={w.id} className="bact wfb" disabled={busy(w)} title={tip(w)} onClick={() => runWorkflow(w.id, path)}>
+      {busy(w) ? <span className="led busy" style={{ ['--sc' as any]: 'var(--tunnel)' }} />
+        : last(w)?.status === 'error' && <span className="led on" role="button" aria-label={t('Open the failed run')} style={{ ['--sc' as any]: 'var(--err)' }} onClick={(e) => { e.stopPropagation(); openWorkflow(w.id, last(w)!.chatId) }} />}
+      {w.name}
+    </button>
+  )
+  return (
+    <>
+      {wfs.slice(0, 4).map(btn)}
+      {wfs.length > 4 && (
+        <button className="bact" onClick={(e) => menuAt(e.currentTarget, [
+          { heading: 'Workflows' },
+          ...wfs.slice(4).map((w) => ({ label: w.name, disabled: busy(w), onClick: () => runWorkflow(w.id, path) })),
+        ])}>{t('{n} more', { n: wfs.length - 4 })} <svg className="ico" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg></button>
+      )}
+    </>
+  )
+}
+
+/** Side `i`'s status bar: its project's branch, workflows and .env; the clock on the last side. */
+export function StatusBar({ i }: { i: number }) {
+  const pid = useApp((s) => s.sides[i]?.pid ?? null)
+  const last = useApp((s) => i === s.sides.length - 1)
+  const st = useApp((s) => (pid ? s.git[pid] : null))
+  const limits = useApp((s) => s.limits)
+  const used = useApp(useShallow((s) => [...new Set(Object.values(s.chats).filter((c) => c.meta.projectId === pid && !c.meta.done).map((c) => c.meta.model.accountId))]))
+  const openRepo = async () => {
+    const url = await call('git:remote', pid!)
+    url ? window.open(url) : toast(t('This repo has no remote.')) // the main window opens it in the browser
+  }
+  return (
+    <div className="bar">
+      {st ? (
+        <>
+          <button className="bseg" title={st.files.map((f) => `${f.code} ${f.path}`).join('\n') || t('Clean')} onClick={(e) => popAt(e.currentTarget, <BranchPop pid={pid!} />)}>
+            ⎇ <span className="mono">{st.branch}</span> <span style={{ color: 'var(--faint)' }}>⌄</span>{st.ahead > 0 && <span className="ah">↑{st.ahead}</span>}{st.behind > 0 && <span className="ah">↓{st.behind}</span>}
+            {st.dirty ? <span className="dy">●{st.dirty}</span> : <span className="cl">✓</span>}
+          </button>
+          <button className="bact" onClick={openRepo}>{t('Open repo')}</button>
+        </>
+      ) : <span className="bseg" style={{ color: 'var(--faint)' }}>{pid && st === null ? t('not a git repo') : ''}</span>}
+      {pid && <WorkflowButtons pid={pid} />}
+      {pid && <button className="bseg envb" title={kbd(t('Open .env in Code ⌘E'))} onClick={(e) => openEnv(pid, e.currentTarget)}>⚙ .env</button>}
+      <div className="right">
+        <button onClick={(e) => popAt(e.currentTarget, <UsagePop />)} title={t('Usage limits')}>
+          {used.length ? used.map((id) => {
+            const l = limits[`${id}:five_hour`] ?? limits[`${id}:seven_day`]
+            const v = l?.utilization != null ? Math.round(l.utilization * 100) : null
+            return (
+              <span key={id} className={`um${v != null && v > 70 ? ' hot' : ''}`} style={{ ['--c' as any]: `var(${acctColor(id)})`, ['--v' as any]: `${v ?? 0}%` }}>
+                <i>{acctIcon(id)}</i>{acctName(id).split(' · ')[1]}{v != null && <><em /><b>{v}%</b></>}
+              </span>
+            )
+          }) : t('usage')}
+        </button>
+        {last && <Clock />}
+      </div>
+    </div>
+  )
+}

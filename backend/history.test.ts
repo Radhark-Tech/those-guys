@@ -1,0 +1,40 @@
+import { describe, it, expect, vi } from 'vitest'
+vi.mock('../sidecar/host', () => ({ app: {}, Window: {}, notify: () => {}, desktop: {} }))
+import { parseClaude, parseCodex } from './history'
+
+const j = (o: object) => JSON.stringify(o)
+
+describe('history parsers', () => {
+  it('reads a Claude Code session: prompts and replies, no hooks or tool results', () => {
+    const lines = [
+      j({ type: 'queue-operation', sessionId: 's1' }),
+      j({ type: 'user', isMeta: true, cwd: '/p/etop', sessionId: 's1', message: { content: '<command-name>/clear</command-name>' } }),
+      j({ type: 'user', cwd: '/p/etop', sessionId: 's1', timestamp: '2026-09-28T17:49:38Z', message: { content: [{ type: 'text', text: 'lets plan a small game' }] } }),
+      j({ type: 'assistant', message: { model: 'claude-opus-5-5', content: [{ type: 'thinking', thinking: '' }] } }),
+      j({ type: 'user', message: { content: [{ type: 'tool_result', content: 'x' }] } }),
+      j({ type: 'assistant', message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Sure, what genre?' }] } }),
+      '{"torn',
+    ]
+    const p = parseClaude(lines, 'claude-default')!
+    expect(p).toMatchObject({ cwd: '/p/etop', sessionId: 's1', model: 'claude-opus-5-5', title: 'lets plan a small game' })
+    expect(p.entries.map((e) => e.t)).toEqual(['user', 'turn_start', 'text', 'turn_end'])
+  })
+
+  it('reads a Codex rollout from its completed items', () => {
+    const lines = [
+      j({ type: 'session_meta', payload: { id: 'c1', cwd: '/p/api' } }),
+      j({ type: 'turn_context', payload: { model: 'gpt-6-astra' } }),
+      j({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context/>' }] } }),
+      j({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: 'explain the audio flow' }] } } }),
+      j({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'AgentMessage', content: [{ type: 'Text', text: 'Looking…' }] } } }),
+      j({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'AgentMessage', content: [{ type: 'Text', text: 'It uses STT.' }] } } }),
+    ]
+    const p = parseCodex(lines, 'codex-default')!
+    expect(p).toMatchObject({ cwd: '/p/api', sessionId: 'c1', model: 'gpt-6-astra', title: 'explain the audio flow' })
+    expect(p.entries.map((e) => e.t)).toEqual(['user', 'turn_start', 'text', 'text', 'turn_end'])
+  })
+
+  it('skips a session with no real prompt', () => {
+    expect(parseCodex([j({ type: 'session_meta', payload: { id: 'c2', cwd: '/p' } })], 'x')).toBeNull()
+  })
+})

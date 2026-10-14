@@ -1,0 +1,154 @@
+import { create } from 'zustand'
+import { kbd } from './api'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useApp } from './state/store'
+import { t } from '../shared/i18n'
+
+/* One menu and one popover at a time, positioned in viewport coordinates. */
+
+export interface MenuItem {
+  label?: ReactNode
+  icon?: ReactNode
+  kbd?: string
+  danger?: boolean
+  heading?: string
+  sep?: boolean
+  disabled?: boolean
+  /** Returning items opens them in place, as a second menu (pick a team after Orchestrate…). */
+  onClick?: () => unknown
+}
+
+interface UiState {
+  menu: { x: number; y: number; items: MenuItem[] } | null
+  pop: { x: number; y: number; below?: boolean; node: ReactNode } | null
+  confirm: { title: string; body: ReactNode; yes: string; onYes: () => void } | null
+}
+export const useUi = create<UiState>(() => ({ menu: null, pop: null, confirm: null }))
+
+/** Leaves an open popover alone, so a popover can have its own right-click menu. */
+export const openMenu = (x: number, y: number, items: MenuItem[]) => useUi.setState({ menu: { x, y, items } })
+export const menuAt = (el: Element, items: MenuItem[]) => {
+  const r = el.getBoundingClientRect()
+  openMenu(r.left, r.bottom + 6, items)
+}
+/** Open a popover anchored to an element: above it when there is room, else below. */
+export const popAt = (el: Element, node: ReactNode) => {
+  const r = el.getBoundingClientRect()
+  useUi.setState({ pop: { x: r.left, y: r.top, below: r.top < 460, node }, menu: null })
+}
+export const closePop = () => useUi.setState({ pop: null })
+export const closeMenu = () => useUi.setState({ menu: null })
+export const confirmDlg = (c: UiState['confirm']) => useUi.setState({ confirm: c })
+
+/** Whether the editor has unsaved files: set by the code store once it loads (none before). */
+let unsaved = () => false
+export const setUnsavedCheck = (f: () => boolean) => void (unsaved = f)
+/** Reload the page (⌘R, a language change), asking first with unsaved files: the webview ignores `beforeunload`. */
+export function reloadApp() {
+  if (!unsaved()) return location.reload()
+  confirmDlg({ title: t('Reload with unsaved files?'), body: t('Your edits are not saved.'), yes: t('Discard and reload'), onYes: () => location.reload() })
+}
+// ⌘R comes from the shell's menu (src-tauri menus.rs)
+;(window as unknown as { tgReload: () => void }).tgReload = reloadApp
+
+/** Keep a fixed box inside the window after it renders. */
+function useClamp(x: number, y: number, mode: 'point' | 'above' | 'below', anchorH = 0) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState({ left: x, top: y, visibility: 'hidden' as 'hidden' | 'visible' })
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const place = () => {
+      const { width: w, height: h } = el.getBoundingClientRect()
+      let top = mode === 'above' ? y - h - 8 : mode === 'below' ? y + anchorH + 8 : y
+      if (top + h > innerHeight - 8) top = innerHeight - h - 8
+      setPos({ left: Math.max(8, Math.min(x, innerWidth - w - 8)), top: Math.max(8, top), visibility: 'visible' })
+    }
+    place()
+    // content can grow after open (e.g. hovering an account with more models)
+    const ro = new ResizeObserver(place)
+    ro.observe(el)
+    addEventListener('resize', place) // a smaller window must not leave it hanging off the edge
+    return () => (ro.disconnect(), removeEventListener('resize', place))
+  }, [x, y, mode, anchorH])
+  return { ref, style: pos }
+}
+
+function Menu() {
+  const m = useUi((s) => s.menu)!
+  const { ref, style } = useClamp(m.x, m.y, 'point')
+  return (
+    <div className="pop menu" ref={ref} style={style} role="menu">
+      {m.items.map((it, i) =>
+        it.sep ? <hr key={i} /> : it.heading ? <span key={i} className="h">{it.heading}</span> : (
+          <button key={i} role="menuitem" className={it.danger ? 'danger' : ''} disabled={it.disabled} onClick={() => { closeMenu(); const next = it.onClick?.(); if (Array.isArray(next)) openMenu(m.x, m.y, next) }}>
+            {it.icon != null && <i>{it.icon}</i>}
+            {it.label}
+            {it.kbd && <kbd>{kbd(it.kbd)}</kbd>}
+          </button>
+        )
+      )}
+    </div>
+  )
+}
+
+function Pop() {
+  const p = useUi((s) => s.pop)!
+  const { ref, style } = useClamp(p.x, p.y, p.below ? 'below' : 'above', p.below ? 36 : 0)
+  return <div className="pop" ref={ref} style={style}>{p.node}</div>
+}
+
+function Confirm() {
+  const c = useUi((s) => s.confirm)!
+  const close = () => useUi.setState({ confirm: null })
+  return (
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="dlg" role="dialog" aria-label={c.title}>
+        <h3>{c.title}</h3>
+        <p>{c.body}</p>
+        <div className="acts">
+          <button className="btn ghost" onClick={close}>{t('No')}</button>
+          <button className="btn danger" autoFocus onClick={() => { close(); c.onYes() }}>{c.yes}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** A sidebar header's "+ New" button, styled like the toolbar's .ib buttons. */
+export const NewButton = ({ title, onClick }: { title: string; onClick: () => void }) => (
+  <button className="ib" style={{ ['--c' as any]: 'var(--brand)' }} title={title} onClick={onClick}>
+    <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>{t('New')}
+  </button>
+)
+
+export function Overlays() {
+  const { menu, pop, confirm } = useUi()
+  const toast = useApp((s) => s.toast)
+  useEffect(() => {
+    const down = (e: MouseEvent) => {
+      const t = e.target as Element
+      if (!t.closest('.pop')) useUi.setState({ menu: null, pop: null })
+    }
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && useUi.setState({ menu: null, pop: null, confirm: null })
+    const blur = () => useUi.setState({ menu: null, pop: null }) // a click in another app
+    addEventListener('mousedown', down)
+    addEventListener('keydown', key)
+    addEventListener('blur', blur)
+    return () => {
+      removeEventListener('mousedown', down)
+      removeEventListener('keydown', key)
+      removeEventListener('blur', blur)
+    }
+  }, [])
+  // The tab strip drags the window, so a click there never reaches the page: while something is open it doesn't.
+  useEffect(() => void document.documentElement.classList.toggle('popping', !!(menu || pop)), [menu, pop])
+  return (
+    <>
+      {pop && <Pop />}
+      {menu && <Menu />}
+      {confirm && <Confirm />}
+      {toast && <div className="toast" role="status">{toast}</div>}
+    </>
+  )
+}

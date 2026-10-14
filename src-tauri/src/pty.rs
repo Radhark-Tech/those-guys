@@ -1,0 +1,623 @@
+//! The shells of the panes (portable-pty). The Tauri process owns the program, arguments, folder and environment;
+//! output goes straight from here to the window that owns the shell (`pty:data`/`pty:exit` on `tg:event`). The sidecar
+//! only receives lifecycle notices while the incremental migration still keeps its ownership map.
+
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tauri::{AppHandle, Emitter, Manager};
+
+const MAX_BUFFER: usize = 200_000;
+const SIDECAR_BATCH: usize = 8 * 1024;
+
+struct Shell {
+    master: Mutex<Box<dyn MasterPty + Send>>,
+    writer: Mutex<Box<dyn Write + Send>>,
+    child: Mutex<Box<dyn Child + Send + Sync>>,
+    pid: Option<u32>,
+    cmd: Option<String>,
+    /// Recent output, replayed when a pane re-attaches.
+    buffer: Mutex<String>,
+}
+
+#[derive(Default)]
+pub struct Ptys {
+    shells: Mutex<HashMap<String, Arc<Shell>>>,
+}
+
+fn text<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("pty: missing {key}"))
+}
+
+/// Takes the text out of `pending`: what is whole UTF-8, with the bytes that never will be shown as U+FFFD (as a terminal
+/// does), and a character still arriving left for the next read.
+fn drain_utf8(pending: &mut Vec<u8>) -> String {
+    let mut text = String::new();
+    loop {
+        match std::str::from_utf8(pending) {
+            Ok(valid) => {
+                text.push_str(valid);
+                pending.clear();
+                return text;
+            }
+            Err(error) => {
+                let good = error.valid_up_to();
+                text.push_str(std::str::from_utf8(&pending[..good]).unwrap_or_default());
+                match error.error_len() {
+                    Some(bad) => {
+                        text.push('\u{FFFD}');
+                        pending.drain(..good + bad);
+                    }
+                    None => {
+                        pending.drain(..good); // unfinished: keep it for the next read
+                        return text;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Ptys {
+    pub fn create(&self, app: &AppHandle, params: &Value) -> Result<String, String> {
+        let window = params
+            .get("window")
+            .and_then(Value::as_u64)
+        .ok_or("pty: missing window")?;
+        let program = text(params, "shell")?;
+        let mut command = CommandBuilder::new(program);
+        for arg in params
+            .get("args")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            command.arg(arg);
+        }
+        command.cwd(text(params, "cwd")?);
+        command.env_clear();
+        for (key, value) in params
+            .get("env")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(value) = value.as_str() {
+                command.env(key, value);
+            }
+        }
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: 30,
+                cols: 100,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|error| error.to_string())?;
+        let child = pair
+            .slave
+            .spawn_command(command)
+            .map_err(|error| format!("{program}: {error}"))?;
+        drop(pair.slave);
+        let mut reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|error| error.to_string())?;
+        let writer = pair
+            .master
+            .take_writer()
+            .map_err(|error| error.to_string())?;
+        // unique across restarts: saved panes keep their old id, which must never match a new shell
+        let id = format!("pty-{}", uuid::Uuid::new_v4());
+        let shell = Arc::new(Shell {
+            pid: child.process_id(),
+            master: Mutex::new(pair.master),
+            writer: Mutex::new(writer),
+            child: Mutex::new(child),
+            cmd: params
+                .get("cmd")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            buffer: Mutex::new(String::new()),
+        });
+        self.shells
+            .lock()
+            .unwrap()
+            .insert(id.clone(), Arc::clone(&shell));
+
+        let app = app.clone();
+        let label = crate::windows::label(window);
+        let shell_id = id.clone();
+        std::thread::spawn(move || {
+            let mut pending: Vec<u8> = Vec::new();
+            let mut sidecar_batch = String::new();
+            let mut chunk = [0u8; 16 * 1024];
+            loop {
+                match reader.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        pending.extend_from_slice(&chunk[..n]);
+                        let text = drain_utf8(&mut pending);
+                        if text.is_empty() {
+                            continue;
+                        }
+                        {
+                            let mut buffer = shell.buffer.lock().unwrap();
+                            buffer.push_str(&text);
+                            if buffer.len() > MAX_BUFFER {
+                                let mut cut = buffer.len() - MAX_BUFFER;
+                                while !buffer.is_char_boundary(cut) {
+                                    cut += 1;
+                                }
+                                buffer.drain(..cut);
+                            }
+                        }
+                        let _ = app.emit_to(&label, "tg:event", json!(["pty:data", { "id": shell_id, "data": text.clone() }]));
+                        sidecar_batch.push_str(&text);
+                        if sidecar_batch.len() < SIDECAR_BATCH && !sidecar_batch.contains('\n') {
+                            continue;
+                        }
+                        if let Some(state) = app.try_state::<crate::Shared>() {
+                            let sidecar = Arc::clone(&state.sidecar);
+                            let id = shell_id.clone();
+                            let data = std::mem::take(&mut sidecar_batch);
+                            tauri::async_runtime::spawn(async move { sidecar.notify("pty.data", json!({ "id": id, "data": data })).await });
+                        }
+                    }
+                }
+            }
+            if !sidecar_batch.is_empty() {
+                if let Some(state) = app.try_state::<crate::Shared>() {
+                    let sidecar = Arc::clone(&state.sidecar);
+                    let id = shell_id.clone();
+                    let data = std::mem::take(&mut sidecar_batch);
+                    tauri::async_runtime::spawn(async move { sidecar.notify("pty.data", json!({ "id": id, "data": data })).await });
+                }
+            }
+            let code = shell
+                .child
+                .lock()
+                .unwrap()
+                .wait()
+                .map(|status| status.exit_code() as i64)
+                .unwrap_or(-1);
+            if let Some(state) = app.try_state::<crate::Shared>() {
+                state.ptys.shells.lock().unwrap().remove(&shell_id);
+                let _ = app.emit_to(
+                    &label,
+                    "tg:event",
+                    json!(["pty:exit", { "id": shell_id, "exitCode": code }]),
+                );
+                let sidecar = Arc::clone(&state.sidecar);
+                let id = shell_id.clone();
+                tauri::async_runtime::spawn(async move {
+                    sidecar.notify("pty.exit", json!({ "id": id })).await
+                });
+            }
+        });
+        Ok(id)
+    }
+
+    fn get(&self, id: &str) -> Option<Arc<Shell>> {
+        self.shells.lock().unwrap().get(id).cloned()
+    }
+
+    pub fn list(&self) -> Vec<Value> {
+        self.shells
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, shell)| json!({ "id": id, "pid": shell.pid }))
+            .collect()
+    }
+
+    pub fn write(&self, id: &str, data: &str) {
+        if let Some(shell) = self.get(id) {
+            let mut writer = shell.writer.lock().unwrap();
+            let _ = writer.write_all(data.as_bytes());
+            let _ = writer.flush();
+        }
+    }
+
+    pub fn resize(&self, id: &str, cols: u16, rows: u16) {
+        // as Electron's pty.ts: anything outside 1..=1000 leaves the size alone
+        if !(1..=1000).contains(&cols) || !(1..=1000).contains(&rows) {
+            return;
+        }
+        if let Some(shell) = self.get(id) {
+            let _ = shell.master.lock().unwrap().resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+        }
+    }
+
+    pub fn buffer(&self, id: &str) -> String {
+        self.get(id)
+            .map(|shell| shell.buffer.lock().unwrap().clone())
+            .unwrap_or_default()
+    }
+
+    pub fn alive(&self, id: &str) -> bool {
+        self.get(id).is_some()
+    }
+
+    pub fn tail(&self, id: &str, lines: usize) -> String {
+        let text = strip_ansi(&self.buffer(id)).replace('\r', "");
+        let mut rows: Vec<&str> = text.split('\n').collect();
+        let from = if lines == 0 {
+            0
+        } else {
+            rows.len().saturating_sub(lines)
+        };
+        rows.drain(..from);
+        rows.join("\n")
+    }
+
+    /// Hangs up the shell and everything it started (its whole process group, so `make dev` children die with it).
+    pub fn kill(&self, id: &str) {
+        let Some(shell) = self.shells.lock().unwrap().remove(id) else {
+            return;
+        };
+        hang_up(&shell);
+    }
+
+    /// Quit: hang up every shell, then SIGKILL any group that ignored it (servers that trap SIGHUP).
+    pub fn kill_all(&self) {
+        let shells: Vec<Arc<Shell>> = self
+            .shells
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(_, shell)| shell)
+            .collect();
+        for shell in &shells {
+            hang_up(shell);
+        }
+        std::thread::sleep(Duration::from_millis(400));
+        #[cfg(unix)]
+        for shell in &shells {
+            if let Some(pid) = shell.pid {
+                unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+            }
+        }
+    }
+
+    /// Shells with something running, not just a prompt: a job at the prompt, or a command pane still in its `sh -c <cmd>`.
+    pub fn busy(&self, ids: &[String]) -> Vec<String> {
+        #[cfg(unix)]
+        {
+            let is_shell = |name: &str| {
+                let base = name
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(name)
+                    .trim_start_matches('-');
+                matches!(base, "zsh" | "bash" | "fish" | "sh")
+            };
+            let ps = |args: &[&str]| {
+                std::process::Command::new("ps")
+                    .args(args)
+                    .output()
+                    .ok()
+                    .filter(|out| out.status.success())
+                    .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            };
+            let mut busy = Vec::new();
+            for id in ids {
+                let Some(shell) = self.get(id) else { continue };
+                if let Some(foreground) = shell.master.lock().unwrap().process_group_leader() {
+                    if let Some(name) = ps(&["-o", "comm=", "-p", &foreground.to_string()])
+                        .filter(|name| !name.is_empty())
+                    {
+                        if !is_shell(&name) {
+                            busy.push(shell.cmd.clone().unwrap_or(name));
+                            continue;
+                        }
+                    }
+                }
+                if let (Some(cmd), Some(pid)) = (shell.cmd.clone(), shell.pid) {
+                    // `-c` runs the command without job control, so the foreground stays the shell; its args still show `-c` until the command ends
+                    if ps(&["-o", "args=", "-p", &pid.to_string()])
+                        .is_some_and(|args| args.contains(" -c "))
+                    {
+                        busy.push(cmd);
+                    }
+                }
+            }
+            busy
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = ids;
+            Vec::new()
+        }
+    }
+}
+
+fn hang_up(shell: &Shell) {
+    #[cfg(unix)]
+    if let Some(pid) = shell.pid {
+        if unsafe { libc::kill(-(pid as i32), libc::SIGHUP) } == 0 {
+            return;
+        }
+    }
+    let _ = shell.child.lock().unwrap().kill();
+}
+
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\u{1b}' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('[') => {
+                for ch in chars.by_ref() {
+                    if ('@'..='~').contains(&ch) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                while let Some(ch) = chars.next() {
+                    if ch == '\u{7}' {
+                        break;
+                    }
+                    if ch == '\u{1b}' && chars.next() == Some('\\') {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+static LOGIN_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// Launched from Finder the app has launchd's bare PATH; a command pane (`zsh -l -c`) never reads .zshrc, so its
+/// tools (pnpm, ~/.local/bin, nvm) would be missing. The sidecar tells the login shell's PATH once (backend/index.ts).
+pub fn set_login_path(path: &str) {
+    let _ = LOGIN_PATH.set(path.to_string());
+}
+pub fn login_path() -> Option<&'static str> {
+    LOGIN_PATH.get().map(String::as_str)
+}
+
+/// How a pane's zsh or bash starts so it prints each command typed at its prompt (OSC 633;E), which the free-port
+/// rerun reads: the hook files the sidecar writes into `<data>/shell-hook` (backend/shellhook.ts). zsh through
+/// ZDOTDIR, bash through --rcfile (so it starts interactive, not login). No hook files, or another shell: `-l`.
+pub fn hook(data_dir: &std::path::Path, shell: &str) -> (Vec<String>, Vec<(String, String)>) {
+    let dir = data_dir.join("shell-hook");
+    let name = std::path::Path::new(shell).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let zsh = dir.join("zsh");
+    if name == "zsh" && zsh.join(".zshrc").is_file() {
+        let zdotdir = zsh.display().to_string();
+        let user = std::env::var("ZDOTDIR").ok().filter(|d| !d.is_empty()).or_else(|| std::env::var("HOME").ok()).unwrap_or_default();
+        let env = vec![("ZDOTDIR".into(), zdotdir.clone()), ("TG_ZDOTDIR".into(), zdotdir), ("TG_USER_ZDOTDIR".into(), user)];
+        return (vec!["-l".into()], env);
+    }
+    let bashrc = dir.join("bashrc");
+    if name == "bash" && bashrc.is_file() {
+        return (vec!["--rcfile".into(), bashrc.display().to_string(), "-i".into()], vec![]);
+    }
+    (vec!["-l".into()], vec![])
+}
+
+/// `word` as one sh word.
+pub fn sh_quote(word: &str) -> String {
+    if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "_./-".contains(c)) {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn hooks_zsh_and_bash_only_when_the_files_are_there() {
+        let data = std::env::temp_dir().join(format!("tg-hook-{}", uuid::Uuid::new_v4()));
+        assert_eq!(hook(&data, "/bin/zsh"), (vec!["-l".to_string()], vec![]));
+        std::fs::create_dir_all(data.join("shell-hook/zsh")).unwrap();
+        std::fs::write(data.join("shell-hook/zsh/.zshrc"), "").unwrap();
+        std::fs::write(data.join("shell-hook/bashrc"), "").unwrap();
+        let (login, env) = hook(&data, "/bin/zsh");
+        assert_eq!(login, vec!["-l"]);
+        assert!(env.contains(&("ZDOTDIR".into(), data.join("shell-hook/zsh").display().to_string())));
+        let (login, env) = hook(&data, "/opt/homebrew/bin/bash");
+        assert_eq!(login, vec!["--rcfile".to_string(), data.join("shell-hook/bashrc").display().to_string(), "-i".into()]);
+        assert!(env.is_empty());
+        assert_eq!(hook(&data, "/usr/local/bin/fish").0, vec!["-l"]);
+        assert_eq!(sh_quote("/bin/zsh"), "/bin/zsh");
+        assert_eq!(sh_quote("/Users/me/Library/Application Support/x"), "'/Users/me/Library/Application Support/x'");
+        assert_eq!(sh_quote("it's"), r"'it'\''s'");
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn strips_terminal_control_sequences() {
+        assert_eq!(
+            strip_ansi("\u{1b}[31mred\u{1b}[0m\r\n\u{1b}]0;title\u{7}"),
+            "red\r\n"
+        );
+    }
+
+    /// Feeds `chunks` through `drain_utf8` the way the reader thread does and joins what comes out.
+    fn feed(chunks: &[&[u8]]) -> (String, Vec<u8>) {
+        let (mut pending, mut out) = (Vec::new(), String::new());
+        for chunk in chunks {
+            pending.extend_from_slice(chunk);
+            out.push_str(&drain_utf8(&mut pending));
+        }
+        (out, pending)
+    }
+
+    #[test]
+    fn multibyte_char_split_at_every_boundary_arrives_intact() {
+        let text = "a é € 😀 z";
+        let bytes = text.as_bytes();
+        for cut in 0..=bytes.len() {
+            let (out, rest) = feed(&[&bytes[..cut], &bytes[cut..]]);
+            assert_eq!(out, text, "split at byte {cut}");
+            assert!(rest.is_empty(), "split at byte {cut}");
+        }
+    }
+
+    #[test]
+    fn text_before_a_split_char_is_sent_at_once() {
+        let mut pending = b"ok \xE2\x82".to_vec(); // "€" is E2 82 AC
+        assert_eq!(drain_utf8(&mut pending), "ok ");
+        assert_eq!(pending, b"\xE2\x82");
+    }
+
+    #[test]
+    fn invalid_bytes_become_one_replacement_char_each() {
+        assert_eq!(feed(&[b"f\xFFo"]).0, "f\u{FFFD}o");
+        assert_eq!(feed(&[b"\xFF\xFE"]).0, "\u{FFFD}\u{FFFD}");
+    }
+
+    #[test]
+    fn truncated_sequence_followed_by_ascii_is_one_replacement_char() {
+        // E2 82 is cut short by 'A': one U+FFFD for the whole broken sequence (maximal subpart), then the 'A'
+        let (out, rest) = feed(&[b"\xE2\x82A"]);
+        assert_eq!(out, "\u{FFFD}A");
+        assert!(rest.is_empty());
+    }
+
+    #[test]
+    fn invalid_byte_after_a_held_prefix_is_resolved_on_the_next_read() {
+        let (out, rest) = feed(&[b"x\xE2\x82", b"y"]);
+        assert_eq!(out, "x\u{FFFD}y");
+        assert!(rest.is_empty());
+    }
+
+    #[test]
+    fn mixed_valid_invalid_and_split_input_never_loses_valid_text() {
+        let (out, rest) = feed(&[b"a\xFF\xC3", b"\xA9b\xF0\x9F", b"\x98\x80c"]);
+        assert_eq!(out, "a\u{FFFD}éb😀c");
+        assert!(rest.is_empty());
+    }
+
+    // ---- real shells (unix): the Shell is built by hand, create() needs a live AppHandle ----
+
+    #[cfg(unix)]
+    fn spawn(ptys: &Ptys, program: &str, args: &[&str]) -> (String, Arc<Shell>, mpsc::Receiver<String>) {
+        let mut command = CommandBuilder::new(program);
+        command.args(args);
+        command.env_clear();
+        command.env("PATH", "/usr/bin:/bin");
+        let pair = native_pty_system().openpty(PtySize { rows: 30, cols: 100, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let child = pair.slave.spawn_command(command).unwrap();
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        let writer = pair.master.take_writer().unwrap();
+        let shell = Arc::new(Shell {
+            pid: child.process_id(),
+            master: Mutex::new(pair.master),
+            writer: Mutex::new(writer),
+            child: Mutex::new(child),
+            cmd: None,
+            buffer: Mutex::new(String::new()),
+        });
+        let id = "pty-test".to_string();
+        ptys.shells.lock().unwrap().insert(id.clone(), Arc::clone(&shell));
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut pending, mut chunk) = (Vec::new(), [0u8; 4096]);
+            while let Ok(n) = reader.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                pending.extend_from_slice(&chunk[..n]);
+                if tx.send(drain_utf8(&mut pending)).is_err() {
+                    break;
+                }
+            }
+        });
+        (id, shell, rx)
+    }
+
+    /// Reads until `needle` shows up in the output (or 5 s pass) and returns everything read.
+    #[cfg(unix)]
+    fn read_until(rx: &mpsc::Receiver<String>, needle: &str) -> String {
+        let (mut all, deadline) = (String::new(), std::time::Instant::now() + Duration::from_secs(5));
+        while !all.contains(needle) {
+            let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else { break };
+            match rx.recv_timeout(left) {
+                Ok(part) => all.push_str(&part),
+                Err(_) => break,
+            }
+        }
+        all
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resize_ignores_zero_and_absurd_sizes_like_electron() {
+        // old pty.ts: `ok = n => Number.isInteger(n) && n > 0 && n <= 1000`; anything else leaves the size alone.
+        // The sidecar's src/main/pty.ts still filters before `pty.resize`, so this only guards the Rust side on its own.
+        let ptys = Ptys::default();
+        let (id, _shell, rx) = spawn(&ptys, "/bin/sh", &[]);
+        for (cols, rows) in [(0u16, 0u16), (0, 24), (80, 0), (1001, 24), (80, 1001), (u16::MAX, u16::MAX)] {
+            ptys.resize(&id, cols, rows);
+            ptys.write(&id, "stty size; echo mark$((0+1))\n");
+            let out = read_until(&rx, "mark1\r\n");
+            assert!(out.contains("30 100"), "resize({cols}, {rows}) should be ignored, shell sees: {out:?}");
+        }
+        ptys.kill(&id);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kill_removes_the_shell_and_hangs_up_its_whole_group() {
+        let ptys = Ptys::default();
+        let (id, shell, rx) = spawn(&ptys, "/bin/sh", &["-c", "sleep 60 & echo child=$!; wait"]);
+        let out = read_until(&rx, "\n");
+        let child: i32 = out.split("child=").nth(1).and_then(|s| s.trim().split_whitespace().next()).and_then(|s| s.parse().ok()).expect(&out);
+        assert_eq!(unsafe { libc::kill(child, 0) }, 0, "grandchild should be running");
+        ptys.kill(&id);
+        assert!(ptys.get(&id).is_none());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let gone = |pid| unsafe { libc::kill(pid, 0) } != 0;
+        while std::time::Instant::now() < deadline && !(gone(child) && shell.child.lock().unwrap().try_wait().unwrap().is_some()) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(shell.child.lock().unwrap().try_wait().unwrap().is_some(), "shell still running");
+        assert!(gone(child), "background child of the shell survived the hang-up");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn busy_flags_a_foreground_job_but_not_a_prompt() {
+        let ptys = Ptys::default();
+        let (id, _shell, rx) = spawn(&ptys, "/bin/sh", &["-i"]);
+        ptys.write(&id, "echo rea$((0+1))dy\n");
+        read_until(&rx, "rea1dy\r\n");
+        assert!(ptys.busy(&[id.clone()]).is_empty(), "idle prompt flagged busy");
+        ptys.write(&id, "sleep 30\n");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while ptys.busy(&[id.clone()]).is_empty() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(ptys.busy(&[id.clone()]).len(), 1, "running `sleep` not flagged");
+        ptys.kill(&id);
+    }
+}

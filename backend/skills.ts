@@ -1,0 +1,34 @@
+import { readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { desktop } from '../sidecar/host'
+import type { Skill } from '../shared/types'
+import { getAccount } from './accounts'
+import { codexHome } from './agents/models'
+import { t } from '../shared/i18n'
+
+/** Each account keeps its skills in its own config home: <home>/skills/<name>/SKILL.md. */
+function dirOf(accountId: string, name?: string): string {
+  const a = getAccount(accountId)
+  if (!a) throw new Error(t('No such account'))
+  const home = a.provider === 'codex' ? codexHome(a) : a.configDir ?? join(homedir(), '.claude')
+  if (name != null && (!/^[\w.-]+$/.test(name) || name.startsWith('.'))) throw new Error(t('Bad skill name'))
+  return name == null ? join(home, 'skills') : join(home, 'skills', name)
+}
+
+export function listSkills(accountId: string): Skill[] {
+  const root = dirOf(accountId)
+  let names: string[] = []
+  try {
+    names = readdirSync(root).filter((n) => existsSync(join(root, n, 'SKILL.md')))
+  } catch {}
+  return names.map((name) => {
+    const fm = readFileSync(join(root, name, 'SKILL.md'), 'utf8').match(/^---\n([\s\S]*?)\n---/)?.[1] ?? ''
+    return { name, description: fm.match(/^description:\s*(.*)$/m)?.[1].replace(/^["']|["']$/g, '') ?? '' }
+  })
+}
+
+export const readSkill = (accountId: string, name: string) => readFileSync(join(dirOf(accountId, name), 'SKILL.md'), 'utf8')
+export const writeSkill = (accountId: string, name: string, text: string) => writeFileSync(join(dirOf(accountId, name), 'SKILL.md'), text)
+/** To the system trash, not rm: a deleted skill can still be dug back out. */
+export const trashSkill = (accountId: string, name: string) => desktop.trash(dirOf(accountId, name))

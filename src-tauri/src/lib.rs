@@ -1,0 +1,865 @@
+//! Those guys, as a Tauri app. This process owns the windows, the menu and the tray, PTYs and the local file/Git core;
+//! high-level app logic remains in the Bun backend where its SDK and streaming integrations live.
+
+mod assets;
+mod card;
+mod core;
+mod dev;
+mod dialogs;
+mod host;
+mod lsp;
+mod look;
+mod menus;
+#[cfg(target_os = "macos")]
+mod mic;
+mod native;
+mod pty;
+mod rpc;
+mod watch;
+mod web;
+mod windows;
+
+use serde_json::{json, Value};
+use std::{
+    fs::{self, OpenOptions},
+    path::PathBuf,
+    process::Command,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+};
+use tauri::{AppHandle, Manager, RunEvent, WebviewWindow};
+
+/// Where the start spends its time, on stderr (`TG_BENCH=1`): milliseconds since the process began.
+pub fn trace(what: &str) {
+    use std::sync::OnceLock;
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    let start = START.get_or_init(std::time::Instant::now);
+    if std::env::var_os("TG_BENCH").is_some() {
+        eprintln!("[tg-trace] {:>6} ms  {what}", start.elapsed().as_millis());
+    }
+}
+
+/// Everything the shell shares between its tasks and the commands the page calls.
+pub struct Shared {
+    pub sidecar: Arc<rpc::Sidecar>,
+    pub data_dir: PathBuf,
+    pub pending_files: Mutex<Vec<String>>,
+    pub ptys: pty::Ptys,
+    pub lsp: lsp::Servers,
+    pub watchers: watch::Watchers,
+    pub awake: native::Awake,
+    pub quitting: AtomicBool,
+}
+
+/// Someone asked to quit (⌘Q, the menu, the tray, an update): the app decides, and may ask the person first.
+pub fn request_quit(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let sidecar = Arc::clone(&app.state::<Shared>().sidecar);
+        // A stuck sidecar answers nothing, not even the quit question: ⌘Q would do nothing. Any answer, even an error, is
+        // alive; the quit question itself has no time limit, since it may be waiting on the person.
+        let ping = sidecar.request("ping", Value::Null);
+        if tokio::time::timeout(std::time::Duration::from_secs(5), ping).await.is_err() {
+            return quit(&app, 0);
+        }
+        match sidecar.request("app.quit", Value::Null).await {
+            Ok(answer)
+                if answer
+                    .get("cancel")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false) => {}
+            _ => quit(&app, 0),
+        }
+    });
+}
+
+/// Exits for real: the sidecar is stopped, the shells hung up, and the app goes.
+pub fn quit(app: &AppHandle, code: i32) {
+    if let Some(state) = app.try_state::<Shared>() {
+        state.quitting.store(true, Ordering::SeqCst);
+    }
+    app.exit(code);
+}
+
+pub fn zoom(window: &WebviewWindow, change: impl Fn(f64) -> f64) {
+    use std::sync::Mutex;
+    static CURRENT: Mutex<f64> = Mutex::new(1.0);
+    let mut current = CURRENT.lock().unwrap();
+    *current = change(*current);
+    let _ = window.set_zoom(*current);
+}
+
+/// The app's data and log folders, where Electron kept them (package.json `name`): userData is `~/Library/Application Support/those-guys`,
+/// `%APPDATA%\those-guys` or `~/.config/those-guys`; logs are `~/Library/Logs/those-guys` on macOS, userData's `logs` elsewhere.
+fn data_dir() -> PathBuf {
+    std::env::var_os("TG_USER_DATA")
+        .map(PathBuf::from)
+        .or_else(|| dirs::config_dir().map(|d| d.join("those-guys")))
+        .unwrap_or_else(|| PathBuf::from(".those-guys"))
+}
+
+fn paths() -> Value {
+    let name = "those-guys";
+    let data = data_dir();
+    let logs = if cfg!(target_os = "macos") {
+        dirs::home_dir().map(|h| h.join("Library/Logs").join(name))
+    } else {
+        Some(data.join("logs"))
+    }
+    .unwrap_or_else(|| data.join("logs"));
+    json!({ "userData": data, "logs": logs })
+}
+
+/// What the page asks before its modules load: the OS it runs on and the UI language.
+#[tauri::command]
+async fn tg_boot(state: tauri::State<'_, Shared>) -> Result<Value, String> {
+    state.sidecar.when_up().await;
+    let boot = state.sidecar.request("boot", Value::Null).await?;
+    let platform = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        other => other,
+    };
+    Ok(json!({ "platform": platform, "lang": boot.get("lang").cloned().unwrap_or(json!("en")) }))
+}
+
+const LOCAL_FALLBACKS: &[&str] = &[
+    "pty:create",
+    "pty:write",
+    "pty:resize",
+    "pty:kill",
+    "pty:buffer",
+    "pty:alive",
+    "pty:tail",
+    "git:status",
+    "git:branches",
+    "git:fetch",
+    "git:switch",
+    "git:push",
+    "git:pull",
+    "git:remote",
+    "git:head",
+    "git:show",
+    "git:changes",
+    "git:init",
+    "git:stage",
+    "git:unstage",
+    "git:discard",
+    "git:commit",
+    "git:log",
+    "git:commitFiles",
+    "fs:list",
+    "fs:create",
+    "fs:rename",
+    "fs:trash",
+    "fs:all",
+    "fs:search",
+    "fs:reveal",
+    "fs:browse",
+    "fs:watch",
+    "fs:replace",
+    "fsp:stat",
+    "fsp:readdir",
+    "fsp:read",
+    "fsp:write",
+    "fsp:mkdir",
+    "fsp:delete",
+    "fsp:rename",
+    "lsp:start",
+    "lsp:send",
+    "lsp:stop",
+    "chats:image",
+    "chats:file",
+    "chats:pastes",
+    "chats:openImage",
+    "chats:out",
+    "chats:openOut",
+    "chats:openOutDir",
+    "chats:artifact",
+];
+
+fn is_local_fallback(name: &str) -> bool {
+    LOCAL_FALLBACKS.contains(&name)
+}
+
+/// `window.tg.call(name, …args)`: direct Rust handlers first, then explicit Bun fallbacks.
+#[tauri::command]
+async fn tg_call(
+    window: WebviewWindow,
+    state: tauri::State<'_, Shared>,
+    name: String,
+    args: Vec<Value>,
+) -> Result<Value, String> {
+    let id = windows::id_of(window.label())?;
+    if name == "files:take" {
+        let mut pending = state.pending_files.lock().unwrap();
+        let files = pending.clone();
+        let result = core::take_files(&state.data_dir, &files);
+        if result.is_ok() {
+            pending.clear();
+        }
+        return result;
+    }
+    if name == "session:end" {
+        let pty_ids = args
+            .first()
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let chat_ids = args
+            .get(1)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for id in pty_ids.iter().filter_map(Value::as_str) {
+            state.ptys.kill(id);
+        }
+        let sidecar = Arc::clone(&state.sidecar);
+        tauri::async_runtime::spawn(async move {
+            sidecar.when_up().await;
+            sidecar
+                .notify(
+                    "session.end",
+                    json!({ "ptyIds": pty_ids, "chatIds": chat_ids }),
+                )
+                .await;
+        });
+        return Ok(Value::Null);
+    }
+    if let Some(result) = direct_os_call(&window, &name, &args).await {
+        return result;
+    }
+    if let Some(result) = direct_lsp_call(&state, &window, &name, &args) {
+        return result;
+    }
+    if name == "fs:watch" {
+        if let Some(project_id) = args.first().and_then(Value::as_str) {
+            if let Some(root) = core::project_root(&state.data_dir, project_id) {
+                state.watchers.start(
+                    window.app_handle(),
+                    window.label().to_string(),
+                    project_id.to_string(),
+                    root,
+                );
+                return Ok(Value::Null);
+            }
+        }
+    }
+    if let Some(result) = direct_project_call(&state, &window, &name, &args).await {
+        if result.is_ok() {
+            notify_sidecar_change(&state, &name, &args).await;
+        }
+        return result;
+    }
+    let look_data_dir = state.data_dir.clone();
+    let look_name = name.clone();
+    let look_args = args.clone();
+    if let Some(result) = tauri::async_runtime::spawn_blocking(move || {
+        look::call(&look_data_dir, &look_name, &look_args)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    {
+        return result;
+    }
+    let data_dir = state.data_dir.clone();
+    let core_name = name.clone();
+    let core_args = args.clone();
+    if let Some(result) =
+        tauri::async_runtime::spawn_blocking(move || core::call(&data_dir, &core_name, &core_args))
+            .await
+            .map_err(|error| error.to_string())?
+    {
+        if result.is_ok() {
+            if name == "projects:close" {
+                if let Some(id) = args.first().and_then(Value::as_str) {
+                    state.watchers.stop(id);
+                    state.lsp.stop_project(id);
+                }
+            }
+            notify_sidecar_change(&state, &name, &args).await;
+        }
+        return result;
+    }
+    if let Some(result) = direct_pty_call(&state, &window, id, &name, &args) {
+        return result;
+    }
+    state.sidecar.when_up().await;
+    let route = if is_local_fallback(&name) {
+        "local.fallback"
+    } else {
+        "backend.call"
+    };
+    state
+        .sidecar
+        .request(route, json!({ "window": id, "name": name, "args": args }))
+        .await
+}
+
+async fn direct_os_call(window: &WebviewWindow, name: &str, args: &[Value]) -> Option<Result<Value, String>> {
+    match name {
+        "log:renderer" => {
+            let level = args.first().and_then(Value::as_str).unwrap_or("log");
+            let message = args.get(1).and_then(Value::as_str).unwrap_or("");
+            let message = message.chars().take(2000).collect::<String>();
+            Some(write_log(&format!("renderer:{level}"), &message).map(|_| Value::Null))
+        }
+        "app:revealLog" => Some(async {
+            let path = debug_log_path();
+            tauri::async_runtime::spawn_blocking(move || native::reveal(&path.display().to_string()))
+                .await
+                .map_err(|error| error.to_string())??;
+            Ok(Value::Null)
+        }.await),
+        "notify:settings" => Some(async {
+            let url = if cfg!(windows) {
+                "ms-settings:notifications"
+            } else {
+                "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.thoseguys.app"
+            };
+            let url = url.to_string();
+            tauri::async_runtime::spawn_blocking(move || native::open_external(&url))
+                .await
+                .map_err(|error| error.to_string())??;
+            Ok(Value::Null)
+        }.await),
+        "sound:play" => {
+            native::play_sound(args.first().and_then(Value::as_str).unwrap_or("Ping"));
+            Some(Ok(Value::Null))
+        }
+        "notify:test" => {
+            let title = args.first().and_then(Value::as_str).unwrap_or("Those guys");
+            let body = args
+                .get(1)
+                .and_then(Value::as_str)
+                .unwrap_or("This is how those guys tells you an agent needs you.");
+            native::play_sound("Ding");
+            Some(native::notify(
+                window.app_handle(),
+                &json!({
+                    "id": 0,
+                    "title": title,
+                    "body": body
+                }),
+            ).map(|_| Value::Null))
+        }
+        "perms:get" => {
+            let status = native::permissions();
+            Some(Ok(json!({ "screen": status.get("screen").cloned().unwrap_or(json!("unknown")), "mic": status.get("microphone").cloned().unwrap_or(json!("unknown")) })))
+        }
+        "perms:ask" => Some(async {
+            let which = args.first().and_then(Value::as_str).ok_or("perms:ask: missing which")?;
+            let kind = if which == "mic" { "microphone" } else { "screen" };
+            let _ = native::ask_permission(kind).await;
+            let status = native::permissions();
+            if status.get(kind).and_then(Value::as_str) != Some("granted") {
+                let url = if cfg!(windows) {
+                    "ms-settings:privacy"
+                } else if kind == "microphone" {
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+                } else {
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+                };
+                let url = url.to_string();
+                tauri::async_runtime::spawn_blocking(move || native::open_external(&url))
+                    .await
+                    .map_err(|error| error.to_string())??;
+            }
+            Ok(Value::Null)
+        }.await),
+        _ => None,
+    }
+}
+
+fn direct_lsp_call(
+    state: &Shared,
+    window: &WebviewWindow,
+    name: &str,
+    args: &[Value],
+) -> Option<Result<Value, String>> {
+    match name {
+        "lsp:server" => Some(Ok(lsp::server_for(
+            args.first().and_then(Value::as_str).unwrap_or(""),
+        )
+        .map(|id| Value::String(id.to_string()))
+        .unwrap_or(Value::Null))),
+        "lsp:start" => {
+            let (Some(project_id), Some(server_id)) = (
+                args.first().and_then(Value::as_str),
+                args.get(1).and_then(Value::as_str),
+            ) else {
+                return Some(Err("lsp:start: missing arguments".into()));
+            };
+            let Some(root) = core::project_root(&state.data_dir, project_id) else {
+                return None;
+            };
+            let key = format!("{project_id}:{server_id}");
+            state
+                .lsp
+                .start(
+                    window.app_handle(),
+                    window.label().to_string(),
+                    key,
+                    &root,
+                    server_id,
+                )
+                .map(|started| Ok(json!(started)))
+        }
+        "lsp:send" => {
+            let (Some(key), Some(message)) = (args.first().and_then(Value::as_str), args.get(1))
+            else {
+                return Some(Err("lsp:send: missing arguments".into()));
+            };
+            if state.lsp.has(key) {
+                let _ = state.lsp.send(key, message);
+                Some(Ok(Value::Null))
+            } else {
+                None
+            }
+        }
+        "lsp:stop" => {
+            let Some(key) = args.first().and_then(Value::as_str) else {
+                return Some(Err("lsp:stop: missing key".into()));
+            };
+            if state.lsp.has(key) {
+                state.lsp.stop(key);
+                Some(Ok(Value::Null))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn debug_log_path() -> PathBuf {
+    let dir = if cfg!(target_os = "macos") {
+        dirs::home_dir()
+            .map(|home| home.join("Library/Logs/those-guys"))
+            .unwrap_or_else(|| data_dir().join("logs"))
+    } else {
+        data_dir().join("logs")
+    };
+    dir.join("debug.log")
+}
+
+fn write_log(tag: &str, message: &str) -> Result<(), String> {
+    let file = debug_log_path();
+    let parent = file.parent().ok_or("log path has no parent")?;
+    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    if fs::metadata(&file)
+        .map(|meta| meta.len() > 5 * 1024 * 1024)
+        .unwrap_or(false)
+    {
+        let old = file.with_file_name("debug.old.log");
+        let _ = fs::rename(&file, old);
+    }
+    let mut out = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)
+        .map_err(|error| error.to_string())?;
+    use std::io::Write;
+    writeln!(out, "{} [{tag}] {message}", chrono_like_timestamp())
+        .map_err(|error| error.to_string())
+}
+
+fn chrono_like_timestamp() -> String {
+    // Keep the renderer log useful without adding a date/time crate to the shell.
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs().to_string())
+        .unwrap_or_else(|_| "0".into())
+}
+
+async fn direct_project_call(
+    state: &Shared,
+    window: &WebviewWindow,
+    name: &str,
+    args: &[Value],
+) -> Option<Result<Value, String>> {
+    let options = match name {
+        "projects:open" => {
+            json!({ "options": { "properties": ["openDirectory", "createDirectory"], "defaultPath": core::project_start_dir(&state.data_dir), "message": args.first().and_then(Value::as_str).unwrap_or("Open a project folder") } })
+        }
+        "projects:pickDir" => {
+            json!({ "options": { "properties": ["openDirectory", "createDirectory"], "defaultPath": args.first().and_then(Value::as_str), "message": args.get(1).and_then(Value::as_str).unwrap_or("Where should the project live?") } })
+        }
+        _ => return None,
+    };
+    let picked = match dialogs::open(window.app_handle().clone(), options).await {
+        Ok(value) => value,
+        Err(error) => return Some(Err(error)),
+    };
+    let Some(path) = picked
+        .get("filePaths")
+        .and_then(Value::as_array)
+        .and_then(|paths| paths.first())
+        .and_then(Value::as_str)
+    else {
+        return Some(Ok(if name == "projects:open" {
+            Value::Null
+        } else {
+            Value::Null
+        }));
+    };
+    if name == "projects:pickDir" {
+        return Some(Ok(Value::String(path.replace('\\', "/"))));
+    }
+    let data_dir = state.data_dir.clone();
+    let path = path.to_string();
+    Some(
+        tauri::async_runtime::spawn_blocking(move || core::open_project(&data_dir, &path))
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|result| result),
+    )
+}
+
+async fn notify_sidecar_change(state: &Shared, name: &str, args: &[Value]) {
+    let sidecar = Arc::clone(&state.sidecar);
+    let name = name.to_string();
+    let id = args.first().cloned().unwrap_or(Value::Null);
+    let patch = args.first().cloned().unwrap_or(Value::Null);
+    tauri::async_runtime::spawn(async move {
+        sidecar.when_up().await;
+        match name.as_str() {
+            "projects:close" => sidecar.notify("project.closed", json!({ "id": id })).await,
+            "projects:create" | "projects:open" | "projects:rename" | "projects:order" => {
+                sidecar.notify("projects.changed", Value::Null).await
+            }
+            "prefs:set" => sidecar.notify("prefs.changed", patch).await,
+            "accounts:rename" | "accounts:remove" => {
+                sidecar.notify("accounts.changed", Value::Null).await
+            }
+            _ => {}
+        }
+    });
+}
+
+/// Calls whose implementation already lives in the shell do not need to cross the sidecar bridge.
+fn direct_pty_call(
+    state: &Shared,
+    window: &WebviewWindow,
+    window_id: u64,
+    name: &str,
+    args: &[Value],
+) -> Option<Result<Value, String>> {
+    let string = |at: usize, what: &str| {
+        args.get(at)
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{name}: missing {what}"))
+    };
+    Some(match name {
+        "pty:create" => {
+            let Some(project_id) = args.first().and_then(Value::as_str) else {
+                return Some(Err(format!("{name}: missing projectId")));
+            };
+            let Some(cwd) = core::project_root(&state.data_dir, project_id) else {
+                return None;
+            };
+            let cmd = args
+                .get(1)
+                .and_then(Value::as_str)
+                .filter(|cmd| !cmd.is_empty());
+            let (shell, shell_args, cwd) = if cfg!(windows) {
+                let shell = if Command::new("where")
+                    .arg("pwsh.exe")
+                    .output()
+                    .is_ok_and(|output| output.status.success())
+                {
+                    "pwsh.exe"
+                } else {
+                    "powershell.exe"
+                };
+                let args = cmd
+                    .map(|cmd| {
+                        vec![
+                            "-NoLogo".into(),
+                            "-NoExit".into(),
+                            "-Command".into(),
+                            cmd.into(),
+                        ]
+                    })
+                    .unwrap_or_else(|| vec!["-NoLogo".into()]);
+                (shell.to_string(), args, cwd)
+            } else {
+                let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+                // a command pane stays a (hooked) shell after its command exits
+                let login = pty::hook(&state.data_dir, &shell).0;
+                let again = std::iter::once(&shell).chain(&login).map(|word| pty::sh_quote(word)).collect::<Vec<_>>().join(" ");
+                let args = cmd
+                    .map(|cmd| vec!["-l".into(), "-c".into(), format!("{cmd}; exec {again}")])
+                    .unwrap_or(login);
+                (shell, args, cwd)
+            };
+            let mut env = serde_json::Map::new();
+            for (key, value) in std::env::vars() {
+                env.insert(key, Value::String(value));
+            }
+            env.insert("TERM_PROGRAM".into(), Value::String("those-guys".into()));
+            env.insert("COLORTERM".into(), Value::String("truecolor".into()));
+            env.insert("TERM".into(), Value::String("xterm-256color".into()));
+            for (key, value) in pty::hook(&state.data_dir, &shell).1 {
+                env.insert(key, Value::String(value));
+            }
+            if let Some(path) = pty::login_path() {
+                env.insert("PATH".into(), Value::String(path.into()));
+            }
+            let params = json!({
+                "window": window_id,
+                "shell": shell,
+                "args": shell_args,
+                "cwd": cwd,
+                "env": env,
+                "cmd": cmd,
+            });
+            let id = match state.ptys.create(window.app_handle(), &params) {
+                Ok(id) => id,
+                Err(error) => return Some(Err(error)),
+            };
+            let sidecar = Arc::clone(&state.sidecar);
+            let owner = project_id.to_string();
+            let created = id.clone();
+            let cmd = cmd.map(str::to_string);
+            tauri::async_runtime::spawn(async move {
+                sidecar.when_up().await;
+                // the pane's command: what the free-port rerun reruns when nothing was typed (backend/pty.ts)
+                sidecar
+                    .notify("pty.created", json!({ "id": created, "owner": owner, "cmd": cmd }))
+                    .await;
+            });
+            Ok(Value::String(id))
+        }
+        "pty:write" => {
+            let id = string(0, "id");
+            let data = string(1, "data");
+            match (id, data) {
+                (Ok(id), Ok(data)) => {
+                    state.ptys.write(id, data);
+                    Ok(Value::Null)
+                }
+                (Err(error), _) | (_, Err(error)) => Err(error),
+            }
+        }
+        "pty:resize" => {
+            let id = string(0, "id");
+            let cols = args.get(1).and_then(Value::as_u64);
+            let rows = args.get(2).and_then(Value::as_u64);
+            match (id, cols, rows) {
+                (Ok(id), Some(cols), Some(rows))
+                    if (1..=1000).contains(&cols) && (1..=1000).contains(&rows) =>
+                {
+                    state.ptys.resize(id, cols as u16, rows as u16);
+                    Ok(Value::Null)
+                }
+                (Err(error), _, _) => Err(error),
+                _ => Err(format!("{name}: invalid dimensions")),
+            }
+        }
+        "pty:buffer" => string(0, "id").map(|id| Value::String(state.ptys.buffer(id))),
+        "pty:alive" => string(0, "id").map(|id| json!(state.ptys.alive(id))),
+        "pty:tail" => {
+            let id = string(0, "id");
+            let lines = args.get(1).and_then(Value::as_u64).unwrap_or(40).min(2000) as usize;
+            id.map(|id| Value::String(state.ptys.tail(id, lines)))
+        }
+        "pty:kill" => string(0, "id").map(|id| {
+            state.ptys.kill(id);
+            Value::Null
+        }),
+        _ => return None,
+    })
+}
+
+/// Benchmarking (`TG_BENCH=1`, see scripts/bench): the page says when its first screen is drawn, and this says so on stdout.
+#[tauri::command]
+fn bench_ready() {
+    println!("TG_BENCH_READY");
+}
+
+/// Links the page opens (`window.open`) go to the real browser.
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        native::open_external(&url)
+    } else {
+        Err("only http(s) links are allowed".into())
+    }
+}
+
+pub fn run() {
+    trace("main");
+    let sidecar = rpc::Sidecar::new();
+    let shared = Shared {
+        sidecar: Arc::clone(&sidecar),
+        data_dir: data_dir(),
+        pending_files: Mutex::new(Vec::new()),
+        ptys: pty::Ptys::default(),
+        lsp: lsp::Servers::default(),
+        watchers: watch::Watchers::default(),
+        awake: native::Awake::default(),
+        quitting: AtomicBool::new(false),
+    };
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(state) = app.try_state::<Shared>() {
+                    queue_open_files(&app, argv.into_iter().skip(1).collect());
+                    state.sidecar.notify("app.activate", Value::Null).await;
+                }
+            });
+        }))
+        .manage(shared)
+        .manage(menus::Checks::default())
+        .register_asynchronous_uri_scheme_protocol("tg-asset", assets::handle)
+        .invoke_handler(tauri::generate_handler![
+            tg_boot,
+            tg_call,
+            open_external,
+            bench_ready,
+            dev::dev_result
+        ])
+        .on_menu_event(|app, event| menus::click(app, &event))
+        .setup(|app| {
+            trace("setup");
+            let handle = app.handle().clone();
+            let state = app.state::<Shared>();
+            let displays = native::displays(&handle);
+            let resources = app
+                .path()
+                .resource_dir()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default();
+            let mut env: Vec<(String, String)> = vec![
+                ("TG_PATHS".into(), paths().to_string()),
+                (
+                    "TG_PACKAGED".into(),
+                    if cfg!(debug_assertions) { "0" } else { "1" }.into(),
+                ),
+                ("TG_VERSION".into(), app.package_info().version.to_string()),
+                ("TG_RESOURCES".into(), resources),
+                (
+                    "TG_LOCALE".into(),
+                    std::env::var("LANG")
+                        .ok()
+                        .and_then(|l| l.split('.').next().map(|s| s.replace('_', "-")))
+                        .unwrap_or_else(|| "en-US".into()),
+                ),
+                ("TG_DISPLAYS".into(), displays.to_string()),
+            ];
+            if cfg!(debug_assertions) {
+                // the unpackaged app reads the resources beside the source
+                env.push((
+                    "TG_RESOURCES".into(),
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join("..")
+                        .display()
+                        .to_string(),
+                ));
+            }
+            #[cfg(debug_assertions)]
+            dev::serve(handle.clone());
+            rpc::spawn(&handle, &state.sidecar, env, host::handle)?;
+            // started by HostApp for a phone: serve the page there too
+            if let Some((port, secret)) = web::requested() {
+                web::start(&handle, port, secret);
+            }
+            trace("sidecar spawn requested");
+            // the sidecar loads, then is told the app is up (it creates the window, the menu and the tray from there)
+            let sidecar = Arc::clone(&state.sidecar);
+            tauri::async_runtime::spawn(async move {
+                sidecar.when_up().await;
+                trace("sidecar is up: telling it the app is ready");
+                let _ = sidecar.request("app.ready", Value::Null).await;
+                trace("app.ready answered");
+                // screens plugged in, removed or rearranged: the sidecar places the quick bar from this list
+                // ponytail: polled, Tauri has no monitor-change event; use one if it gets it
+                let mut last = displays;
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    let now = native::displays(&handle);
+                    if now != last {
+                        sidecar.notify("displays", now.clone()).await;
+                        last = now;
+                    }
+                }
+            });
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("failed to build the Those guys app");
+
+    app.run(|app, event| match event {
+        RunEvent::ExitRequested { api, .. } => {
+            let quitting = app.state::<Shared>().quitting.load(Ordering::SeqCst);
+            if quitting {
+                return;
+            }
+            // someone asked to quit (⌘Q, the menu, the last window closing)
+            api.prevent_exit();
+            request_quit(app);
+        }
+        RunEvent::Exit => {
+            let state = app.state::<Shared>();
+            state.ptys.kill_all();
+            state.lsp.stop_all();
+            state.sidecar.kill();
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            let paths: Vec<String> = urls
+                .iter()
+                .filter_map(|u| u.to_file_path().ok())
+                .map(|p| p.display().to_string())
+                .collect();
+            queue_open_files(app, paths);
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                app.state::<Shared>()
+                    .sidecar
+                    .notify("app.activate", Value::Null)
+                    .await;
+            });
+        }
+        _ => {}
+    });
+}
+
+fn queue_open_files(app: &tauri::AppHandle, paths: Vec<String>) {
+    let paths = paths
+        .into_iter()
+        .filter(|path| std::path::Path::new(path).is_file())
+        .collect::<Vec<_>>();
+    if paths.is_empty() {
+        return;
+    }
+    if let Some(state) = app.try_state::<Shared>() {
+        state.pending_files.lock().unwrap().extend(paths);
+        if app.get_webview_window("w1").is_some() {
+            let _ = windows::send(app, 1, "files:open", Value::Null);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_local_fallback;
+
+    #[test]
+    fn routes_only_local_fallback_calls_to_the_private_handler() {
+        assert!(is_local_fallback("fs:list"));
+        assert!(is_local_fallback("lsp:send"));
+        assert!(!is_local_fallback("chats:send"));
+        assert!(!is_local_fallback("prs:list"));
+    }
+}

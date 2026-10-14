@@ -9,6 +9,9 @@
   Claude and Codex chats, your shells, your code, PR reviews and meetings, side by side.
 </p>
 
+- macOS on Apple Silicon, Windows x64, or Linux x64. Building from source needs [bun](https://bun.sh) 1.3 and a Rust toolchain (`rustup`); Windows also needs the WebView2 runtime (Windows 11 has it) and the MSVC build tools, while Linux needs WebKitGTK 4.1 and the system tray libraries.
+- `claude` and/or `codex` on your PATH, logged in.
+- Meetings: recording is macOS-only for now (macOS 26 and Xcode build the Swift recorder); Windows and Linux show this feature as coming soon.
 <p align="center">
   <a href="https://github.com/Radhark-Tech/those-guys/releases/latest"><b>Download for macOS</b></a> ·
   <a href="#features">Features</a> ·
@@ -112,26 +115,29 @@ Meetings need macOS 26.
 Needs Node 24 and pnpm 10 (Meetings also need Xcode, to build the Swift recorder).
 
 ```sh
-pnpm install        # also rebuilds node-pty for Electron
-pnpm dev            # app with hot reload
-pnpm test           # unit tests (vitest)
-pnpm typecheck
-pnpm dist           # dist/*.dmg
+bun install
+bun run dev         # the app, with hot reload (Tauri dev: Vite for the page, the sidecar from source, the shell in debug)
+bun run test        # unit tests (vitest, run on bun)
+bun run typecheck
 ```
 
-`TG_USER_DATA=/some/dir pnpm dev` runs against a throwaway data folder.
+On first run the app offers your existing logins (`~/.claude`, `~/.codex`) as the "default" accounts. More accounts: open any chat's model picker → **Add an account**. The app creates a separate config folder and opens a shell pane where you log in once.
+
+`TG_USER_DATA=/some/dir bun run dev` runs against a throwaway data folder. `TG_DEV_PORT=9555 bun run dev` also opens a debug socket (`src-tauri/src/dev.rs`) that evaluates JavaScript in a window: `echo 'document.title' | nc 127.0.0.1 9555`.
 
 Google Calendar in Meetings needs a Google OAuth client (Desktop app, Calendar API on): put its id and secret in `.env.local` as in `.env.example` before building.
 
 <details>
 <summary><b>How it works</b></summary>
 
-- **Main process** (`src/main`) owns the processes: shells (`pty.ts`, node-pty), agents (`agents/claude.ts` via the Claude Agent SDK, `agents/codex.ts` via `codex exec --json`), git status and project-scoped file access.
+- **Shell and sidecar.** The app is a [Tauri](https://tauri.app) shell (`src-tauri`, Rust) and a Bun sidecar (`sidecar`). The shell owns the OS and local data plane: windows, menu, tray, dialogs, notifications, clipboard, keychain, PTYs (`pty.rs`), project files, Git, workspace state, the editor provider, local LSP and the `tg-asset://` protocol. The sidecar runs the backend (`backend`), compiled with `bun build --compile`: agents, chats, streaming, workflows, MCP and external integrations. It asks the shell for OS capabilities through `sidecar/host`, over JSON lines on stdin/stdout (`sidecar/rpc.ts`, `src-tauri/src/rpc.rs`). The page (React, Vite) reaches the shell through the thin bridge at `src/bridge/tauri.ts`. PTYs are in Rust because node-pty's addon delivers no data on bun (`docs/tauri-migration/SPIKE.md`).
+- **Bun backend** (`backend`, in the sidecar) owns agents (`agents/claude.ts` via the Claude Agent SDK, `agents/codex.ts` via `codex exec --json`), chats and integrations. Its Git/files/PTy/LSP handlers remain only as an internal fallback for PR checkouts and WSL paths, where the Bun-side runtime already resolves the project.
 - **Chats** (`chats.ts`) keep one log per chat in `<userData>/chats/<id>.jsonl`. Each account keeps its own CLI session. When you switch models, the account you switch to resumes its session and gets only the turns it missed (`agents/handoff.ts`). An account with no session gets a handoff pack of the whole chat.
-- **Meetings** (`meetings.ts`) record system audio and the mic through `resources/meetingd/main.swift` (Core Audio process tap + macOS 26 `SpeechAnalyzer`). Each meeting is a folder in `~/those-guys/meetings` with `transcript.md`, `notes.md`, `summary.md` and `snapshots/`. `meetingd screens` (ScreenCaptureKit + Vision) saves each screen someone shares. A workflow with `on: meeting-transcript` or `on: meeting-summary` runs after each one. **Send to Slack** (`slack.ts`) posts through your own Slack app.
-- **Teams** (`teams.ts`, `crew.ts`): the orchestrator gets its own MCP server on a socket (`worker_send`, `worker_wait`, `worker_read`, `worker_stop`, `team`) and never edits; workers are ordinary chats in the project folder, in the orchestrator's permission mode or read only.
-- **Sync** (`sync.ts`): `~/those-guys` is the synced folder; chats are mirrored into `chats/<remote>/` keyed by the project's git remote, so another computer continues them with a handoff pack.
-- **Renderer** (`src/renderer`): React + zustand. The pane layout is an n-ary split tree (`panes/tree.ts`), saved per project.
+- **Meetings** (`meetings.ts`) record system audio and the mic through `resources/meetingd/main.swift`, a small Swift helper (Core Audio process tap + macOS 26 on-device `SpeechAnalyzer`, no tokens, audio never written). `bun run meetingd` builds it into `out/meetingd`; `bun run dev` and `bun run dist:mac` run that for you (needs macOS 26 and Xcode). Each meeting is a folder in `~/those-guys/meetings` with `transcript.md` (appended live) and `summary.md`. Ask/summary chats are ordinary chats working in that folder, every chat is told where meetings live, and a workflow with `on: meeting-transcript` or `on: meeting-summary` runs after each one. `meetingd file <pt-BR|en-US> <audio>` checks the speech pipeline on its own. `meetingd mics` lists the microphones the Meetings view offers. While recording, `meetingd screens` (ScreenCaptureKit + Vision, on-device) watches the call's window (Gather, Meet, Teams, Zoom) and saves each new screen someone else shares, once it settles, as `snapshots/<hh-mm-ss>.jpg`. It knows a share by a wide block of text in the window (Vision OCR on a 10×10 grid; chat panels, name tags and captions are too narrow or too flat), or Meet's and Zoom's share labels, and keeps just the shared screen: the window is cut along the solid gutters of the app's stage, leaving out camera tiles and side panels. `meetingd screens <dir> <started-ms> --debug` prints what it sees, to tune its thresholds; both ⌘ during a recording adds a snapshot by hand. While a meeting records and the app isn't in front, a floating pill (`pill.ts`) shows the levels; its mic opens the meeting. **Send to Slack** (`slack.ts`) posts a finished meeting's card image with its summary in the thread, through your own Slack app: the button walks you through creating it from a manifest and pasting its bot token (kept encrypted with a key in the system keychain). `TG_SLACK_API` points it at a fake Slack for testing.
+- **Teams** (`teams.ts`, `crew.ts`; Workflows & teams → Teams): an orchestrator and its workers, one file each in `~/those-guys/teams` (global, synced, never mixed into workflows). New terminal → Orchestrate…, or option 3 on an approved plan, opens the orchestrator's chat with the team beside it. The orchestrator gets its own MCP server on a socket (`worker_send`, `worker_wait`, `worker_read`, `worker_stop`, `team`; Codex gets it through `-c mcp_servers.crew…`) and never edits; workers are ordinary chats in the project folder, read only in the app, running in the orchestrator's permission mode or read only. A worker set to "As many as it sees fit" runs in copies (`implementer 2`, `implementer 3`…, each its own chat); copies that edit share the folder, so the orchestrator gives each one its own files. What that mode doesn't cover is asked in the orchestrator's chat: you only talk to the orchestrator. Stop now, pick this up later stops the whole team; Resume carries on.
+- **Sync** (`sync.ts`, Profile → Sync, or onboarding's first step, which on a second computer brings your name and settings and skips the rest): a repo's chats follow you to your other computers, with workflows, meetings and settings (`settings.json`: name, theme, notifications, language; each side's changes kept), through a private git repo you own. `gh` installed while the app runs is found without a restart. `~/those-guys` is the synced folder (its `.git` lives in userData); chats are mirrored into `chats/<remote>/` keyed by the project's git remote (`github.com/org/repo`), without CLI sessions or local paths, so the other computer continues them with a handoff pack. Both computers wrote the same chat: the first one pushed keeps it, the other's turns become a chat of their own. Each computer also lists its agents in `machines/`, so another one can offer to install what it lacks.
+- **Windows/Linux** (`platform.ts`): native Tauri windows, shell panes, Git, LSP and the Bun sidecar run on both platforms. Windows also supports PowerShell, npm `.cmd` shims, a named pipe for agent control and WSL projects. Meeting recording and shared-screen snapshots are coming soon outside macOS.
+- **Web app** (`src`): React + zustand. The pane layout is an n-ary split tree (`panes/tree.ts`), saved per project in `<userData>/ws/<project>.json`.
 
 </details>
 
@@ -143,4 +149,19 @@ Google Calendar in Meetings needs a Google OAuth client (Desktop app, Calendar A
 - Compact on Codex drops the thread; the next turn starts from a condensed handoff pack.
 - Meetings transcribe in one language per meeting (Português or English). Speakers are only Me and Them.
 
+## Install (macOS, Apple Silicon)
+
+Download the `.dmg` from [Releases](https://github.com/Radhark-Tech/those-guys/releases), drag the app to Applications. The build isn't notarized, so the first launch is blocked: open **System Settings → Privacy & Security → Open Anyway**, or run `xattr -dr com.apple.quarantine "/Applications/Those guys.app"`.
+
+Build it yourself: `bun run dist:mac` → `src-tauri/target/release/bundle/dmg/*.dmg` (`bun run dist` skips the meeting helper, which needs macOS 26 and Xcode).
+
+Google Calendar in Meetings needs a Google OAuth client (type Desktop app, in the Google Cloud project with the Calendar API on): put its id and secret in `.env.local` as in `.env.example` before building. Without them, Meetings says Calendar isn't set up in that build.
+
+## Install (Windows)
+
+Publishing a release runs `.github/workflows/windows.yml`, which builds the installer on Windows and attaches it to the release (`bun run dist` builds it on a Windows machine, into `src-tauri/target/release/bundle/nsis`). It isn't signed: SmartScreen asks first (**More info → Run anyway**).
+
+## Install (Linux)
+
+The Linux build is produced as an AppImage and `.deb` in CI. The desktop shell, sidecar, terminals, Git and editor run there; meeting recording is coming soon. Install WebKitGTK 4.1 and the tray libraries before building from source.
 </details>

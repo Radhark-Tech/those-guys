@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "externalBin": [
+      "binaries/those-guys-sidecar"
+    ],
+    "resources": {
+      "../resources/tray": "tray",
+      "../out/tsc": "tsc",
+      "../out/claude": "claude"
+    }
+  }
+}

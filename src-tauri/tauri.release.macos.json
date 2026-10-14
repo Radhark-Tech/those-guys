@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "resources": {
+      "../resources/tray": "tray",
+      "../out/tsc": "tsc",
+      "../out/meetingd/meetingd": "meetingd",
+      "../out/claude": "claude"
+    },
+    "macOS": {
+      "signingIdentity": "Those guys Dev"
+    }
+  }
+}

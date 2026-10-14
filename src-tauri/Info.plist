@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Those guys records the microphone when you record a meeting.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Those guys takes a picture of the screen when you send one to an agent, and of screens shared in a meeting.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Those guys asks the browser for its current page when you send it to an agent.</string>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Text</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array><string>public.text</string><string>public.plain-text</string><string>public.source-code</string><string>public.json</string><string>net.daringfireball.markdown</string></array>
+    </dict>
+  </array>
+</dict>
+</plist>

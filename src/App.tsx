@@ -1,0 +1,244 @@
+import { Component, Fragment, lazy, Suspense, useEffect, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
+import { mod } from './api'
+import { useApp, set, get, curSession, modelLabel, shown, tabsOf, SideCtx, type Side } from './state/store'
+import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide } from './state/actions'
+import { ProjectTabs, Rail, SessionList, QuickList, Toolbar, StatusBar, addPaneMenu, openEnv, toggleDark } from './chrome/Chrome'
+import { PaneTree } from './panes/PaneTree'
+import { ChatPane } from './panes/ChatPane'
+import { Overlays, menuAt } from './ui'
+import { LookPrompt } from './chrome/LookPrompt'
+import { Loader } from './panes/AgentMark'
+import { SkillsView } from './chrome/Skills'
+import { ArtifactsView } from './chrome/Artifacts'
+import { PortAsk, loadPorts } from './chrome/Ports'
+import { Onboarding, Profile, loadProfile, WslPrompt, InstallPrompt, consoleOn, useConsole, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
+import { CONSOLE, FILES, QUICK, prPid } from '../shared/types'
+import { t } from '../shared/i18n'
+
+const loadCode = () => import('./code/CodeView')
+const CodeView = lazy(() => Promise.all([loadCode(), import('./code/codeStore')]).then(([m, { setPrDir }]) => ({
+  default: ({ pid, dir }: { pid: string; dir?: string }) => {
+    if (dir) setPrDir(pid, dir) // a PR checkout: its folder known before the view asks
+    return <m.CodeView pid={pid} />
+  },
+})))
+const WorkflowsView = lazy(() => import('./workflows/Workflows').then((m) => ({ default: m.WorkflowsView })))
+const MeetingsView = lazy(() => import('./meetings/Meetings').then((m) => ({ default: m.MeetingsView })))
+const ReviewView = lazy(() => import('./review/Review').then((m) => ({ default: m.ReviewView })))
+const ConsoleView = lazy(() => import('./console/ConsoleView').then((m) => ({ default: m.ConsoleView })))
+
+/** Keeps a failing view (e.g. the editor chunk not loading) from blanking the whole window. */
+class ViewBoundary extends Component<{ children: ReactNode }, { err: Error | null }> {
+  state = { err: null as Error | null }
+  static getDerivedStateFromError(err: Error) {
+    return { err }
+  }
+  render() {
+    if (!this.state.err) return this.props.children
+    return (
+      <div className="welcome">
+        <div>
+          <p>{t('This view crashed: {error}', { error: this.state.err.message })}</p>
+          <button className="btn go" onClick={() => location.reload()}>{t('Reload')}</button>
+        </div>
+      </div>
+    )
+  }
+}
+
+function Welcome() {
+  const withConsole = useConsole()
+  return (
+    <div className="welcome">
+      <div>
+        <h1><span>t</span><span>h</span><span>o</span><span>s</span><span>e</span>&nbsp;guys</h1>
+        <p>{t('Open a project folder to start. Your shells and chats live per project.')}</p>
+        <button className="btn go" onClick={addProject}>{t('Open a folder…')}</button>
+        {withConsole && <button className="btn" style={{ marginLeft: 8 }} onClick={() => set({ view: 'console' })}>{t('Open the Console')}</button>}
+      </div>
+    </div>
+  )
+}
+
+/** The keys follow the focused side: its editor or chat, else the side itself. */
+const focusLane = () => requestAnimationFrame(() => {
+  const lane = document.querySelector<HTMLElement>('.lane.focus')
+  const el = lane?.querySelector<HTMLElement>('.monaco-editor textarea, .pane.focus textarea') ?? lane
+  el?.focus()
+})
+
+/** App-wide shortcuts. Pane shortcuts act on the focused pane of the current session. */
+function useShortcuts() {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!mod(e)) return
+      if (e.altKey && e.code === 'KeyT') { e.preventDefault(); toggleDark(); return } // e.code: ⌥ turns e.key into †
+      const k = e.key.toLowerCase()
+      const views = { '1': 'sessions', '2': 'code', '3': 'review', '4': 'skills', '5': 'artifacts', '6': 'workflows', '7': 'meetings', '8': 'console' } as const
+      if (k in views && (k !== '8' || consoleOn())) { e.preventDefault(); set({ view: views[k as keyof typeof views] }); return }
+      const inConsole = get().view === 'console' // the Console's panes answer the same keys, in its own workspace
+      const pid = inConsole ? CONSOLE : get().active
+      if (!pid) return
+      const w = get().ws[pid]
+      if (!w) return
+      const focus = curSession(w)?.focus ?? null
+      if (k === 'e' && !e.shiftKey && !inConsole) { e.preventDefault(); openEnv(pid, document.querySelector('.lane.focus .bar .envb')) }
+      else if (get().view !== 'sessions' && !inConsole) return
+      else if (k === 't') { e.preventDefault(); const b = document.querySelector('.lane.focus .ib.addp'); if (b) menuAt(b, addPaneMenu(pid)) }
+      else if (k === 'n') { e.preventDefault(); newSession(pid, inConsole ? 'shell' : 'chat', inConsole) }
+      else if (k === 'd' && focus != null) { e.preventDefault(); addPane(pid, w.panes[focus].kind, { nextTo: focus, dir: e.shiftKey ? 'col' : 'row' }) }
+      else if (k === 'enter' && e.shiftKey && focus != null) { e.preventDefault(); toggleZoom(pid, focus) }
+      else if (k === 'w' && focus != null) { e.preventDefault(); closePane(pid, focus) }
+    }
+    // Ctrl+Tab / Ctrl+Shift+Tab cycle project tabs, like Chrome. Capture phase so terminals and the editor don't eat it.
+    const cycle = (e: KeyboardEvent) => {
+      const { sides, focus, active } = get()
+      // ⌘\ splits the project: its Code beside its Sessions (Sessions beside the rest); again, back to one side
+      if (mod(e) && e.key === '\\') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        if (sides.length > 1) set({ sides: [{ ...sides[focus], tabs: undefined }], focus: 0 })
+        else if (active) void splitProject(active).then(focusLane)
+        return
+      }
+      // ⌘⌥← / ⌘⌥→ move between sides (with one side, Code's editor tabs have them)
+      if (mod(e) && e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && sides.length > 1) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        const i = Math.min(sides.length - 1, Math.max(0, focus + (e.key === 'ArrowRight' ? 1 : -1)))
+        focusSide(i)
+        focusLane()
+        return
+      }
+      if (!e.ctrlKey || e.key !== 'Tab') return
+      e.preventDefault()
+      e.stopPropagation()
+      const ids = tabsOf(get(), focus) // the focused side's strip
+      if (ids.length < 2) return
+      const i = ids.indexOf(active ?? '')
+      openProject(ids[(i + (e.shiftKey ? -1 : 1) + ids.length) % ids.length])
+    }
+    addEventListener('keydown', key)
+    addEventListener('keydown', cycle, true)
+    return () => { removeEventListener('keydown', key); removeEventListener('keydown', cycle, true) }
+  }, [])
+}
+
+/** A quick bar chat, open in the Quick tab. */
+function QuickChat({ chatId }: { chatId: string }) {
+  const chat = useApp((s) => s.chats[chatId])
+  if (!chat) return null
+  return (
+    <section className="pane focus wrun qchat">
+      <header className="ph">
+        <b>{shown(chat.meta.title)}</b>
+        <span className="pmeta">{t('Quick chat')} · {modelLabel(chat.meta.model)}</span>
+      </header>
+      <ChatPane pid={QUICK} chatId={chatId} focused />
+    </section>
+  )
+}
+
+const Code = ({ pid, dir }: { pid: string; dir?: string }) => (
+  <ViewBoundary>
+    <Suspense fallback={<Loader label={t('those guys are setting up your editor')} />}>
+      <CodeView pid={pid} dir={dir} />
+    </Suspense>
+  </ViewBoundary>
+)
+
+/** What a side shows: its project in its view, or an app-wide view. */
+function Body({ side: { pid, view, pr } }: { side: Side }) {
+  const hasWs = useApp((s) => !!(pid && s.ws[pid]))
+  const quickSel = useApp((s) => s.quickSel)
+  const lazyView = (view: ReactNode) => <ViewBoundary><Suspense fallback={<Loader label={t('Loading…')} />}>{view}</Suspense></ViewBoundary>
+  return view === 'workflows' ? (
+    lazyView(<WorkflowsView />)
+  ) : view === 'meetings' ? (
+    lazyView(<MeetingsView />)
+  ) : view === 'review' ? (
+    lazyView(<ReviewView />)
+  ) : view === 'console' ? (
+    lazyView(<ConsoleView />)
+  ) : view === 'files' ? (
+    <Code pid={FILES} />
+  ) : view === 'quick' ? (
+    <div className="view sessions">
+      <QuickList />
+      {quickSel && <QuickChat chatId={quickSel} />}
+    </div>
+  ) : pid && hasWs ? (
+    view === 'sessions' ? (
+      <div className="view sessions">
+        <SessionList pid={pid} />
+        <Toolbar pid={pid} />
+        <PaneTree pid={pid} />
+      </div>
+    ) : view === 'skills' ? (
+      <SkillsView />
+    ) : view === 'artifacts' ? (
+      <ArtifactsView pid={pid} />
+    ) : pr ? (
+      <Code pid={prPid(pr.repo, pr.number)} dir={pr.dir} />
+    ) : (
+      <Code pid={pid} />
+    )
+  ) : (
+    <Welcome />
+  )
+}
+
+// the left side's share of a split's width, kept between 35% and 65% so neither side gets too narrow for its layout
+const SPLIT = 'tg.splitAt' // not tg.split: that's the sides themselves (actions.ts)
+function resizeSides(e: PointerEvent<HTMLDivElement>) {
+  const el = e.currentTarget, app = el.parentElement!, r = app.getBoundingClientRect()
+  el.setPointerCapture(e.pointerId) // a terminal or frame under the pointer would keep the moves to itself
+  el.classList.add('drag')
+  el.onpointermove = (m) => {
+    const f = String(Math.min(0.65, Math.max(0.35, (m.clientX - r.left) / r.width)))
+    app.style.setProperty('--l', f) // straight to the DOM: re-rendering both sides on every move would stutter
+    localStorage.setItem(SPLIT, f)
+  }
+  el.onpointerup = () => ((el.onpointermove = el.onpointerup = null), el.classList.remove('drag'))
+}
+
+export function App() {
+  const ready = useApp((s) => s.ready)
+  const sides = useApp((s) => s.sides)
+  const focus = useApp((s) => s.focus)
+  useShortcuts()
+  useEffect(() => {
+    if (!ready) return
+    loadProfile()
+    loadPorts()
+  }, [ready])
+  if (!ready) return null
+  return (
+    // each side is the whole app: its strip, rail, view and status bar; in a split the right one is mirrored (its rail on the window's edge)
+    <div className={sides.length > 1 ? 'app twins' : 'app'} style={{ '--l': localStorage.getItem(SPLIT) ?? 0.5 } as CSSProperties}>
+      {sides.map((s, i) => (
+        <Fragment key={s.id}>
+          {i > 0 && <div className="lanediv" role="separator" title={t('Drag to resize · double-click to even out')} onPointerDown={resizeSides}
+            onDoubleClick={(e) => (localStorage.removeItem(SPLIT), e.currentTarget.parentElement!.style.setProperty('--l', '0.5'))} />}
+          <SideCtx.Provider value={i}>
+            <section className={`lane${i === focus ? ' focus' : ''}${i > 0 ? ' mir' : ''}`} tabIndex={-1} onPointerDownCapture={() => focusSide(i)}>
+              <ProjectTabs i={i} />
+              <Rail i={i} />
+              <div className="lbody"><Body side={s} /></div>
+              <StatusBar i={i} />
+            </section>
+          </SideCtx.Provider>
+        </Fragment>
+      ))}
+      <Overlays />
+      <LookPrompt />
+      <WslPrompt />
+      <InstallPrompt />
+      <UpdatePrompt />
+      <WhatsNew />
+      <Profile />
+      <PortAsk />
+      <Onboarding />
+    </div>
+  )
+}
