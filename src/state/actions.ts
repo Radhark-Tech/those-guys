@@ -364,7 +364,7 @@ export function openPr(repo: string, number: number, tab?: NonNullable<AppState[
 export async function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: string) {
   try {
     const m = await call('meetings:start', title, lang, mic, label, event)
-    set({ meetLive: { id: m.id, status: 'installing', vol: { me: '', them: '' }, lines: [] }, meetLevel: { me: 0, them: 0 }, meetSel: { id: m.id } })
+    set({ meetLive: { id: m.id, status: 'starting', vol: { me: '', them: '' }, lines: [] }, meetLevel: { me: 0, them: 0 }, meetSel: { id: m.id } })
   } catch (err) {
     toast(errText(err))
   }
@@ -978,7 +978,7 @@ export function onEvent(channel: string, payload: any) {
   } else if (channel === 'meeting:level' || channel === 'meeting:warn') {
     const cur = get().meetLive
     if (!cur || cur.id !== payload.id) return
-    if (channel === 'meeting:warn') set({ meetLive: { ...cur, warn: payload.text } })
+    if (channel === 'meeting:warn') set({ meetLive: { ...cur, warn: payload.text, lang: payload.lang ?? cur.lang } }) // lang: it switched by itself
     else set({ meetLevel: { me: payload.me, them: payload.them } })
   } else if (channel === 'meeting:segment') {
     const cur = get().meetLive

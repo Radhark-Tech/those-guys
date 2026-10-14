@@ -18,7 +18,7 @@ vi.mock('./log', () => ({ log: () => {} }))
 import { runClaude } from './agents/claude'
 import { searchWords } from '../shared/types'
 import { parseDiff } from '../src/review/diff'
-import { base, buildGuide, checkOf, checkout, cleanup, getDiff, getPr, getState, guidePrompt, mark, mergePrs, parseGuide, repoBatches, projectFor, setProjects, submitReview, testChat, testPrompt } from './prs'
+import { base, buildGuide, checkOf, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, mark, mergePrs, parseGuide, repoBatches, projectFor, setProjects, submitReview, testChat, testPrompt } from './prs'
 
 const found = (repo: string, number: number, updatedAt: string) => ({ number, title: `t${number}`, repository: { nameWithOwner: repo }, author: { login: 'ana' }, updatedAt, url: '', isDraft: false })
 
@@ -116,10 +116,15 @@ describe('prs', () => {
       if (!pushed) (pushed = true), (head = push(1, 'newer')) // right after the checkout
       return JSON.stringify({ title: 't', author: { login: 'a' }, url: '', body: '', baseRefName: 'main', headRefName: 'pr1', headRefOid: head, additions: 1, deletions: 0, files: [], statusCheckRollup: [] })
     })
-    vi.mocked(runClaude).mockImplementation(async (o) => o.emit({ t: 'text', text: '```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":[]}],"tests":{"manual":[],"agent":"a"}}\n```' }))
-    const g = await buildGuide('acme/app', 1, { accountId: 'a', model: 'm', effort: 'high' })
+    let prompt = ''
+    vi.mocked(runClaude).mockImplementation(async (o) => ((prompt = o.prompt), o.emit({ t: 'text', text: '```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":[]}],"tests":{"manual":[],"agent":"a"}}\n```' })))
+    setInstructions('acme/app', [{ text: 'Skip src/gen', on: true }, { text: 'Off one', on: false }])
+    const g = await buildGuide('acme/app', 1, { accountId: 'a', model: 'm', effort: 'high' }, ' Check the\nmigration ')
     expect(readFileSync(join(dirs[0], 'f'), 'utf8')).toBe('newer')
     expect(g.headSha).toBe(git(dirs[0], 'rev-parse', 'HEAD'))
+    expect(prompt).toMatch(/custom instructions[^\n]*\n- Skip src\/gen\n- Check the migration\n/)
+    expect(prompt).not.toContain('Off one')
+    expect(g.instructions).toEqual(['Skip src/gen', 'Check the\nmigration'])
   }, 30_000)
   it('tests alone with a report, or together waiting for the user; both keep evidence for the PR', () => {
     const d = { number: 12, title: 't', repo: 'a/x', head: 'h', base: 'main', body: '' } as Parameters<typeof testPrompt>[0]

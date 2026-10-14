@@ -7,6 +7,6 @@ const out = 'out/meetingd/meetingd'
 if (process.platform !== 'darwin' || (existsSync(out) && statSync(out).mtimeMs > statSync(src).mtimeMs)) process.exit(0)
 mkdirSync('out/meetingd', { recursive: true })
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit' })
-run('swiftc', ['-O', '-target', 'arm64-apple-macos26.0', '-framework', 'Speech', '-framework', 'AVFoundation', '-framework', 'CoreAudio', '-framework', 'ScreenCaptureKit', '-framework', 'Vision',
+run('swiftc', ['-O', '-target', 'arm64-apple-macos26.0', '-framework', 'Speech', '-framework', 'AVFoundation', '-framework', 'CoreAudio', '-framework', 'ScreenCaptureKit', '-framework', 'Vision', '-framework', 'NaturalLanguage',
   '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist', '-Xlinker', 'resources/meetingd/Info.plist', '-o', out, src])
 run('codesign', ['-s', '-', '-f', out])

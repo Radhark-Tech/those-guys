@@ -425,7 +425,7 @@ function Start({ title: initial }: { title?: string }) {
                 <button key={k} role="radio" aria-checked={lang === k} onClick={() => setLang(k)}>{MEETING_LANGS[k]}</button>
               ))}
             </div>
-            <small>{t('Transcribed on this Mac in one language. The first meeting in a language downloads its speech model.')}</small>
+            <small>{t('Transcribed on this Mac. If the meeting turns out to be in the other language, it switches by itself. The first meeting downloads the speech models.')}</small>
           </div>
           <label className="wl">{t('Microphone')}
             <select value={picked} onFocus={loadMics} onChange={(e) => setMic(e.target.value)}>
@@ -600,7 +600,7 @@ function Detail({ m }: { m: Meeting }) {
   })
 
   const status = live
-    ? live.status === 'installing' ? t('Getting the speech model ready…') : live.status === 'stopping' ? t('Finishing the transcript…') : live.status === 'paused' ? t('Paused') : t('Recording')
+    ? live.status === 'starting' ? t('Starting…') : live.status === 'installing' ? t('Getting the speech model ready…') : live.status === 'stopping' ? t('Finishing the transcript…') : live.status === 'paused' ? t('Paused') : t('Recording')
     : `${when(m.startedAt)}${length(m)} · ${MEETING_LANGS[m.lang]}`
   const side = sel.chatId && chat
 

@@ -1,7 +1,7 @@
 import { createContext, createElement } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
-import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Team, Workflow } from '../../shared/types'
+import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Team, Workflow } from '../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
 import { CONSOLE } from '../../shared/types'
 import { t } from '../../shared/i18n'
@@ -108,7 +108,7 @@ export interface AppState {
   /** `find`: words from the search to mark in it; `at`: a transcript time (hh:mm:ss) to show; no id with a chat: an Ask across meetings on the home. */
   meetSel: { id: string | 'new' | null; chatId?: string; title?: string; find?: string; at?: string }
   /** The meeting being recorded: its status, what each side is saying right now, and the lines finished while this window watched. */
-  meetLive: (MeetingState & { vol: { me: string; them: string }; lines: string[]; warn?: string }) | null
+  meetLive: (MeetingState & { vol: { me: string; them: string }; lines: string[]; warn?: string; lang?: MeetingLang }) | null
   /** Its audio meters, apart: they move four times a second and only the meters need to know. */
   meetLevel: { me: number; them: number }
   /** Google Calendar (null until first read): the accounts, their events, and whether this build can sign in at all. */

@@ -1,6 +1,6 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import type { Account, CalEvent, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, GuideInstruction, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t } from './i18n'
 import type { Detected, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release } from './contracts'
@@ -320,7 +320,10 @@ export interface Calls {
   /** Tick or untick (`done`) and note: merged into what's saved. */
   'prs:mark': (repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string> }) => ReviewState
   /** The picked agent reads the PR in its checkout and writes the guide. */
-  'prs:guide': (repo: string, n: number, model: ModelChoice) => ReviewGuide
+  'prs:guide': (repo: string, n: number, model: ModelChoice, note?: string) => ReviewGuide
+  /** The custom instructions saved for a repo, sent with every guide of it. */
+  'prs:instructions': (repo: string) => GuideInstruction[]
+  'prs:setInstructions': (repo: string, list: GuideInstruction[]) => void
   /** A chat that builds, runs and tests the PR in its checkout; returns its id. */
   'prs:testChat': (repo: string, n: number, model: ModelChoice, mode: TestMode) => string
   /** A chat in a worktree of its own on the PR's branch, with the test's report and screenshots to start it with. */
@@ -547,7 +550,9 @@ export const ARGS: { [K in CallName]: string } = {
   'prs:cleanup': 's n',
   'prs:state': 's n',
   'prs:mark': 's n o',
-  'prs:guide': 's n o',
+  'prs:guide': 's n o s?',
+  'prs:instructions': 's',
+  'prs:setInstructions': 's o[]',
   'prs:testChat': 's n o s',
   'prs:followUp': 's n',
   'prs:ask': 's n o',
@@ -573,6 +578,7 @@ const is: Record<string, (v: unknown) => boolean> = {
   b: (v) => typeof v === 'boolean',
   o: (v) => typeof v === 'object' && v !== null && !Array.isArray(v),
   's[]': (v) => Array.isArray(v) && v.every((x) => typeof x === 'string'),
+  'o[]': (v) => Array.isArray(v) && v.every((x) => typeof x === 'object' && x !== null && !Array.isArray(x)),
   u8: (v) => v instanceof Uint8Array,
 }
 
@@ -593,6 +599,7 @@ export function badArgs(spec: string, args: unknown[]): string | null {
 
 /* ---------- nested payloads: ARGS only checks "is an object", these check what's inside ---------- */
 
+export const GuideInstructionsSchema = z.array(z.object({ text: z.string().trim().min(1).max(4000), on: z.boolean() })).max(100)
 export const ModelChoiceSchema = z.object({ accountId: z.string(), model: z.string(), effort: z.string() })
 /** From the quick bar: into a running session (`chatId`), or a new session in project `pid` on `model`. */
 export const QuickSendSchema = z.object({ pid: z.string(), chatId: z.string().optional(), text: z.string(), images: z.array(z.string()), model: ModelChoiceSchema.optional() }).strict()

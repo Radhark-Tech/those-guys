@@ -12,7 +12,7 @@ import { FileIcon } from '../look'
 import { stored, keep } from '../meetings/Meetings'
 import { parseDiff, findFile, fileKey, reviewBody, withLines, excerpt, zoomAt, type DiffFile, type DiffLine, type Quote, type View } from './diff'
 import { Ask } from './Ask'
-import { prPid, searchWords, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../../shared/types'
+import { prPid, searchWords, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type GuideInstruction, type ReviewState, type TestMode } from '../../shared/types'
 import { t } from '../../shared/i18n'
 
 type Tab = 'overview' | 'guide' | 'diff' | 'test'
@@ -315,7 +315,16 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     }
   }
   const withModel = (f: (m: ModelChoice) => Promise<unknown>) => (model ? f(model) : toast(t('Pick an agent first.')))
-  const writeGuide = () => withModel((m) => act('guide', async () => (await call('prs:guide', repo, number, m), setTab('guide'))))
+  const writeGuide = (note?: string) => withModel((m) => act('guide', async () => (await call('prs:guide', repo, number, m, note), setTab('guide'))))
+  const rewrite = (el: Element) => popAt(el, (
+    <div className="rsub rwp">
+      <b>{t('Rewrite the guide')}</b>
+      <small>{t('With the agent picked, at the PR’s latest commit. Steps start over; reviewed files stay.')}</small>
+      <Instructions repo={repo} label={t('Rewrite')} icon="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" run={(note) => (closePop(), writeGuide(note))}>
+        <button className="btn ghost" onClick={closePop}>{t('Cancel')}</button>
+      </Instructions>
+    </div>
+  ))
   const test = (mode: TestMode) => withModel((m) => act('test', async () => {
     const id = await call('prs:testChat', repo, number, m, mode)
     setSt((s) => s && (now.current = { ...s, testChatId: id }))
@@ -456,7 +465,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
         </div>
         <ModelButton model={model} setModel={setModel} />
         {g && !writing && (
-          <button className={`ib${stale ? ' stale' : ''}`} disabled={!d?.projectId || !!busy} onClick={writeGuide}
+          <button className={`ib${stale ? ' stale' : ''}`} disabled={!d?.projectId || !!busy} onClick={(e) => rewrite(e.currentTarget)}
             title={stale ? `${t('New commits since this guide was written')}: ${g.headSha.slice(0, 7)} → ${d!.headSha.slice(0, 7)}` : t('With the agent picked, at the PR’s latest commit. Steps start over; reviewed files stay.')}>
             <Ic d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />{t('Rewrite the guide')}
             {stale && <small className="cnt">{since === 1 ? t('1 new commit') : since > 1 ? t('{n} new commits', { n: since }) : t('PR changed')}</small>}
@@ -499,7 +508,9 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
             <div className="rempty">
               <b>{t('No guide yet')}</b>
               <p>{t('An agent checks the PR out, reads the diff and the code around it, and writes the steps, spot-checks and a test plan. It changes nothing.')}</p>
-              <div className="rrow"><ModelButton model={model} setModel={setModel} /><button className="ib go" style={{ ['--c' as any]: 'var(--text)' }} disabled={!d.projectId} onClick={writeGuide}><Ic d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />{t('Write the guide')}</button></div>
+              <Instructions repo={repo} label={t('Write the guide')} icon="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" disabled={!d.projectId} run={writeGuide}>
+                <ModelButton model={model} setModel={setModel} />
+              </Instructions>
             </div>
           )
         ) : tab === 'diff' ? (
@@ -576,6 +587,45 @@ function FileRow({ f, done, on, onClick }: { f: DiffFile; done: boolean; on?: bo
   )
 }
 
+/**
+ * Custom instructions for the agent that writes the guide: the repo's saved ones, each sent while ticked, and an optional
+ * one for this run, saved for the repo when asked. `children` sit left of the run button.
+ */
+function Instructions({ repo, label, icon, disabled, run, children }: { repo: string; label: string; icon: string; disabled?: boolean; run: (note: string) => void; children?: ReactNode }) {
+  const [list, setList] = useState<GuideInstruction[]>([])
+  const [note, setNote] = useState('')
+  const [save, setSave] = useState(false)
+  useEffect(() => void call('prs:instructions', repo).then(setList, () => {}), [repo])
+  const put = (l: GuideInstruction[]) => (setList(l), call('prs:setInstructions', repo, l))
+  const go = async () => {
+    const v = note.trim()
+    if (v && save) await put([...list, { text: v, on: true }]).catch((e) => toast(errText(e))) // saved before the run reads it
+    run(save ? '' : v)
+  }
+  return (
+    <div className="rins">
+      {list.length > 0 && (
+        <>
+          <h6>{t('Custom instructions')} <small>{repo}</small></h6>
+          {list.map((x, i) => (
+            <div key={i} className={`rrule${x.on ? '' : ' off'}`}>
+              <input type="checkbox" checked={x.on} title={t('Sent with every guide while ticked')} onChange={() => put(list.map((y, j) => (j === i ? { ...y, on: !y.on } : y))).catch((e) => toast(errText(e)))} />
+              <span>{x.text}</span>
+              <button title={t('Forget it')} aria-label={t('Forget it')} onClick={() => put(list.filter((_, j) => j !== i)).catch((e) => toast(errText(e)))}><Ic d={CLOSE} /></button>
+            </div>
+          ))}
+        </>
+      )}
+      <div className="rinsbox">
+        <textarea value={note} rows={3} placeholder={t('Custom instructions (optional), like: focus on the migration, skip the generated client')} onChange={(e) => setNote(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !disabled && (e.preventDefault(), void go())} />
+        <label className="wchk"><input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />{t('Save for {repo}', { repo })}</label>
+      </div>
+      <div className="rrow">{children}<button className="ib go" style={{ ['--c' as any]: 'var(--text)' }} disabled={disabled} onClick={() => void go()}><Ic d={icon} />{label}</button></div>
+    </div>
+  )
+}
+
 function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewState; files: DiffFile[]; tick: Tick; go: Go; jump?: string }) {
   const toStep = (i: number) => document.getElementById(`rs-${i}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   // a spot-check's file the PR doesn't change (a config the change relies on): shown in its step around the line
@@ -585,6 +635,12 @@ function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewSta
   const [peek, setPeek] = useState<Record<number, string | undefined>>({}) // a step's file opened whole in its right column, over the rest
   return (
     <>
+      {!!g.instructions?.length && (
+        <details className="rgins">
+          <summary>{g.instructions.length === 1 ? t('Written with 1 custom instruction') : t('Written with {n} custom instructions', { n: g.instructions.length })}</summary>
+          <ul>{g.instructions.map((x, i) => <li key={i}>{x}</li>)}</ul>
+        </details>
+      )}
       {g.purpose && <section className="rpur"><h6>{t('Purpose of the PR')}</h6><blockquote className="rpurpose">{prose(g.purpose)}</blockquote></section>}
       <section className="rov">
         <div>

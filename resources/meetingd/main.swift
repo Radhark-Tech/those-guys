@@ -2,6 +2,8 @@
 // speech (SpeechAnalyzer), one JSON object per stdout line. Audio is never written to disk.
 //
 //   meetingd record <pt-BR|en-US> [mic-uid]   until "stop" on stdin, stdin EOF or SIGTERM; no uid = system default mic;
+//                                     the other language listens too until it's clear which one the meeting is in
+//                                     (lines come out once it is), and takes over if it's that one;
 //                                     "lang <pt-BR|en-US>" on stdin switches the language without a gap;
 //                                     "pause" / "resume" stop and restart transcribing (the devices stay open)
 //   meetingd mics                     {"t":"mics","default":uid,"list":[{"uid","name"}]}: the microphones
@@ -15,13 +17,15 @@
 //                                     a screen someone else shares that settled on something new goes into <dir> as
 //                                     <hh-mm-ss>.jpg, {"t":"shot","file"} (needs Screen Recording); --debug: {"t":"debug",…} per look
 //
-// Events: {"t":"status","s":"installing"|"recording"|"paused"|"stopped"}, {"t":"seg","who":"me"|"them","text","final","at"},
+// Events: {"t":"status","s":"installing"|"recording"|"paused"|"stopped"}, {"t":"seg","who":"me"|"them","text","final","began"}
+//         (began: epoch ms the utterance was first heard),
 //         {"t":"level","me","them"} (peaks, 4×/s), {"t":"warn","text"}, {"t":"error","text"} (then exit 1), {"t":"mic","on"},
-//         {"t":"lang","lang"} once a switch took over.
+//         {"t":"lang","lang","auto"?} once a switch took over (auto: the meeting sounded like it).
 import AppKit
 import AVFoundation
 import CoreAudio
 import Foundation
+import NaturalLanguage
 import ScreenCaptureKit
 import Speech
 import Vision
@@ -41,6 +45,8 @@ func check(_ status: OSStatus, _ what: String) throws {
 /** One audio source → one transcriber. feed() is called from that source's audio thread only. */
 final class Stream: @unchecked Sendable {
   let who: String
+  let lang: String
+  let nl: NLLanguage
   let transcriber: SpeechTranscriber
   let analyzer: SpeechAnalyzer
   let (input, cont) = AsyncStream.makeStream(of: AnalyzerInput.self)
@@ -49,10 +55,18 @@ final class Stream: @unchecked Sendable {
   var reader: Task<Void, Never>?
   var peak: Float = 0 // loudest sample since the last level report
   var heard = false // any sample that isn't digital silence
+  // While the meeting's language is being worked out: finished lines wait in `held` (nil: straight out), with their
+  // text and summed word confidence; `muted` drops everything else.
+  private let gate = NSLock()
+  private var held: [[String: Any]]?
+  private var muted = false
+  private var said = "", sure = 0.0
 
   init(_ who: String, _ locale: Locale) {
     self.who = who
-    transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [.audioTimeRange])
+    lang = locale.identifier(.bcp47)
+    nl = NLLanguage(locale.language.languageCode?.identifier ?? lang)
+    transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [.audioTimeRange, .transcriptionConfidence])
     analyzer = SpeechAnalyzer(modules: [transcriber])
   }
 
@@ -60,14 +74,47 @@ final class Stream: @unchecked Sendable {
     guard let f = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { throw Failure(description: "No audio format for the speech model.") }
     format = f
     reader = Task { [who, transcriber] in
+      var began: Date? // the utterance's first result
       do {
         for try await r in transcriber.results {
           let text = String(r.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
-          if !text.isEmpty || !r.isFinal { emit(["t": "seg", "who": who, "text": text, "final": r.isFinal, "at": r.range.start.seconds]) }
+          let at = began ?? Date()
+          began = r.isFinal ? nil : at
+          if !text.isEmpty || !r.isFinal { self.out(["t": "seg", "who": who, "text": text, "final": r.isFinal, "began": at.timeIntervalSince1970 * 1000], r.isFinal ? r.text : nil) }
         }
       } catch { emit(["t": "warn", "text": "\(who): \(error.localizedDescription)"]) }
     }
     try await analyzer.start(inputSequence: input)
+  }
+
+  private func out(_ seg: [String: Any], _ final: AttributedString?) {
+    gate.withLock {
+      if let final, held != nil {
+        held!.append(seg)
+        said += String(final.characters) + " "
+        sure += final.runs.reduce(0) { $0 + ($1.transcriptionConfidence ?? 0) }
+      } else if !muted { emit(seg) }
+    }
+  }
+  /** Until settled: lines wait; `muted`, nothing else comes out either. */
+  func hold(muted: Bool = false) { gate.withLock { held = []; self.muted = muted } }
+  /** Settled: what it held comes out and it carries on (`keep`), or it goes quiet for good. */
+  func settle(keep: Bool) {
+    gate.withLock {
+      if keep { held?.forEach(emit) }
+      held = nil
+      muted = !keep
+    }
+  }
+  /** How sure it is the meeting is in its language: the confidence of the words it held, if they read as that language
+   *  (the other model makes them up: pt-BR hears English as "Good more to everyone", en-US Portuguese as nothing at all). */
+  func score(_ langs: [NLLanguage]) -> Double {
+    gate.withLock {
+      let r = NLLanguageRecognizer()
+      r.languageConstraints = langs
+      r.processString(said)
+      return sure * (r.languageHypotheses(withMaximum: langs.count)[nl] ?? 0)
+    }
   }
 
   func takePeak() -> Float {
@@ -120,10 +167,12 @@ final class Stream: @unchecked Sendable {
   }
 }
 
+typealias Pair = (me: Stream, them: Stream)
 /** "me" and "them", swapped as a pair when the language changes mid-meeting; the audio threads feed whichever is current. */
 final class Ears: @unchecked Sendable {
   private let lock = NSLock()
-  private var pair: (me: Stream, them: Stream)
+  private var pair: Pair
+  private var other: Pair? // the other language, listening too until it's clear which one the meeting is in
   private var _paused = false
   init(_ me: Stream, _ them: Stream) { pair = (me, them) }
   var me: Stream { lock.withLock { pair.me } }
@@ -133,11 +182,49 @@ final class Ears: @unchecked Sendable {
     get { lock.withLock { _paused } }
     set { lock.withLock { _paused = newValue } }
   }
-  func feedMe(_ b: AVAudioPCMBuffer) { if !paused { me.feed(b) } }
-  func feedThem(_ b: AVAudioPCMBuffer) { if !paused { them.feed(b) } }
+  func feedMe(_ b: AVAudioPCMBuffer) {
+    if paused { return }
+    let (s, o) = lock.withLock { (pair.me, other?.me) }
+    s.feed(b); o?.feed(b)
+  }
+  func feedThem(_ b: AVAudioPCMBuffer) {
+    if paused { return }
+    let (s, o) = lock.withLock { (pair.them, other?.them) }
+    s.feed(b); o?.feed(b)
+  }
+  var all: [Stream] { lock.withLock { [pair.me, pair.them] + (other.map { [$0.me, $0.them] } ?? []) } }
   /** In with the new pair; returns the old one, to finish. */
-  func swap(_ me: Stream, _ them: Stream) -> (me: Stream, them: Stream) {
+  func swap(_ me: Stream, _ them: Stream) -> Pair {
     lock.withLock { defer { pair = (me, them) }; return pair }
+  }
+  /** Before any audio: `o` listens too, and both hold their lines until settle. */
+  func listen(_ o: Pair) {
+    lock.withLock {
+      pair.me.hold(); pair.them.hold()
+      o.me.hold(muted: true); o.them.hold(muted: true)
+      other = o
+    }
+  }
+  /** The language the meeting sounds like once one pair is `enough` sure of it (0: whichever leads); nil while neither is,
+   *  or when nothing's being worked out. */
+  func verdict(_ enough: Double) -> String? {
+    guard let (p, o) = lock.withLock({ other.map { (pair, $0) } }) else { return nil }
+    let langs = [p.me.nl, o.me.nl]
+    let mine = p.me.score(langs) + p.them.score(langs), theirs = o.me.score(langs) + o.them.score(langs)
+    return max(mine, theirs) < enough ? nil : theirs > mine ? o.me.lang : p.me.lang
+  }
+  /** Worked out (or picked): `lang`'s pair carries on with what it held, the other goes quiet; returns that one, to
+   *  finish, and whether the language changed. Nil: nothing was being worked out. */
+  func settle(_ lang: String) -> (drop: Pair, switched: Bool)? {
+    lock.withLock {
+      guard let o = other else { return nil }
+      let switched = o.me.lang == lang
+      let (keep, drop) = switched ? (o, pair) : (pair, o)
+      pair = keep; other = nil
+      keep.me.settle(keep: true); keep.them.settle(keep: true)
+      drop.me.settle(keep: false); drop.them.settle(keep: false)
+      return (drop, switched)
+    }
   }
 }
 
@@ -271,8 +358,19 @@ func ensureModel(_ s: Stream, _ lang: String) async {
   do { try await install(s) } catch { fail("Couldn't download the \(lang) speech model: \(error.localizedDescription)") }
 }
 
+let LANGS = ["pt-BR", "en-US"]
+/** The meeting's language is clear, or was picked while it wasn't yet: false when it already was. */
+func settle(_ ears: Ears, _ lang: String, auto: Bool) async -> Bool {
+  guard let (drop, switched) = ears.settle(lang) else { return false }
+  if switched { emit(["t": "lang", "lang": lang, "auto": auto]) }
+  await drop.me.finish()
+  await drop.them.finish()
+  return true
+}
+
 /** Mid-meeting: a pair in the new language takes over the audio, then the old pair flushes what it was still hearing. */
 func relang(_ ears: Ears, _ lang: String) async {
+  if await settle(ears, lang, auto: false), ears.me.lang == Locale(identifier: lang).identifier(.bcp47) { return }
   guard let loc = await supported(lang) else { return emit(["t": "warn", "text": "macOS on-device speech doesn't support \(lang)."]) }
   let me = Stream("me", loc), them = Stream("them", loc)
   do {
@@ -323,6 +421,16 @@ func record(_ lang: String, _ micUID: String?) async {
     try await ears.me.start()
     try await ears.them.start()
   } catch { fail("Couldn't start transcription: \(error)") }
+  // A meeting picked in the wrong language would come out wrong, or (en-US hearing Portuguese) empty.
+  if let alt = LANGS.first(where: { $0 != lang }), let altLoc = await supported(alt) {
+    let o = (me: Stream("me", altLoc), them: Stream("them", altLoc))
+    do {
+      try await install(o.them)
+      try await o.me.start()
+      try await o.them.start()
+      ears.listen(o)
+    } catch {} // offline on the first meeting: no other model, so the picked language it is
+  }
 
   let sys: SystemTap
   do { sys = try SystemTap { ears.feedThem($0) } } catch { fail("\(error) Allow System Audio Recording for Those guys in System Settings → Privacy & Security.") }
@@ -363,6 +471,9 @@ func record(_ lang: String, _ micUID: String?) async {
     while !Task.isCancelled {
       try? await Task.sleep(for: .milliseconds(250))
       emit(["t": "level", "me": ears.me.takePeak(), "them": ears.them.takePeak()])
+      // ~10s of clear speech decides it; a "can you hear me?" in the other language isn't enough.
+      // ponytail: decided once, early; a meeting that changes language halfway still needs the switch by hand
+      if let l = ears.verdict(30) { Task { _ = await settle(ears, l, auto: true) } }
       // pure zeros, not a quiet room: a closed MacBook lid, a muted interface, a device that delivers nothing
       if !warned, !ears.paused, !ears.me.heard, Date().timeIntervalSince(began) > 6 {
         warned = true
@@ -384,8 +495,9 @@ func record(_ lang: String, _ micUID: String?) async {
   mic?.stop()
   engine.inputNode.removeTap(onBus: 0)
   engine.stop()
-  await ears.me.finish()
-  await ears.them.finish()
+  for s in ears.all { await s.finish() }
+  // still working it out (a short meeting, or one long monologue): whichever it sounded more like, now that both heard it all
+  if let l = ears.verdict(0) { _ = await settle(ears, l, auto: true) }
   emit(["t": "status", "s": "stopped"])
   exit(0)
 }

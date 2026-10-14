@@ -262,7 +262,7 @@ export const MEETING_LANGS: Record<MeetingLang, string> = { 'pt-BR': 'Português
 export type MeetingEvent = 'meeting-transcript' | 'meeting-summary'
 /** Input devices by Core Audio uid; `default` is the system default input's uid. */
 export type MicList = { default: string | null; list: { uid: string; name: string }[] }
-export type MeetingState = { id: string; status: 'installing' | 'recording' | 'paused' | 'stopping' | 'stopped' | 'error'; error?: string }
+export type MeetingState = { id: string; status: 'starting' | 'installing' | 'recording' | 'paused' | 'stopping' | 'stopped' | 'error'; error?: string }
 
 /** An open GitHub PR where the user is asked to review or is assigned (main/prs.ts, through gh). */
 export interface Pr {
@@ -313,7 +313,10 @@ export interface ReviewGuide {
   highlight?: string // HTML: a mock-up or diagram of the PR's most valuable change
   flow?: { title?: string; before: string[]; after: { name: string; mark?: 'added' | 'changed'; step?: number }[] }
   tests: { run?: string[]; manual: string[]; agent: string }
+  instructions?: string[] // the custom instructions it was written with
 }
+/** A custom instruction saved for a repo: sent to the agent with every guide of it while `on`. */
+export interface GuideInstruction { text: string; on: boolean }
 /**
  * ~/those-guys/reviews/<owner>/<repo>/pr-N.json. `done` keys: s<i> a step (its spot-checks with it), t<i> a manual test,
  * f:<path> a file. Notes are per step title, so a rewritten guide keeps them.

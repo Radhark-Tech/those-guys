@@ -477,7 +477,7 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
   }
   const last = live.lines.at(-1)?.trim().match(SAID)
   const said = live.vol.them ? [t('Them'), live.vol.them] : live.vol.me ? [t('Me'), live.vol.me] : last ? [last[1] === 'Me' ? t('Me') : t('Them'), last[2]] : null
-  const status = live.status === 'installing' ? t('Getting the speech model ready…') : live.status === 'stopping' ? t('Saving the transcript…') : live.status === 'paused' ? t('Paused. Resume picks it up.') : live.warn
+  const status = live.status === 'starting' ? t('Starting…') : live.status === 'installing' ? t('Getting the speech model ready…') : live.status === 'stopping' ? t('Saving the transcript…') : live.status === 'paused' ? t('Paused. Resume picks it up.') : live.warn
   const bar = (v: number) => ({ height: `${Math.round(3 + Math.min(1, Math.sqrt(v)) * 11)}px` })
   const q = lowest(chat?.meta.model ?? model)
   const talked = !!chat?.entries.some((e) => e.t === 'user')
@@ -495,7 +495,7 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
       {(status || said) && <p className="qsaid">{status ?? <><b>{said![0]}</b> {said![1]}</>}</p>}
       {talked && <Transcript pid={QUICK} chatId={chatId!} entries={chat!.entries} busy={chat!.busy} model={chat!.meta.model} />}
       {menu === 'model' && <ModelMenu value={model} onPick={choose} fixed={t('Questions about a meeting use the lowest effort, so answers come fast.')} />}
-      {menu === 'lang' && <LangMenu value={lang ?? meta?.lang} onPick={(k) => (setLang(k), setMenu(null), void call('meetings:lang', k))} />}
+      {menu === 'lang' && <LangMenu value={lang ?? live.lang ?? meta?.lang} onPick={(k) => (setLang(k), setMenu(null), void call('meetings:lang', k))} />}
       {toast && <p className="qnote">{toast}</p>}
       <textarea {...noAutocorrect} ref={ta} rows={1} value={text} placeholder={t('Ask about this meeting…')} onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), void ask())} />

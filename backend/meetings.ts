@@ -134,7 +134,7 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
 
   const proc = spawn(helper(), ['record', lang, ...(mic ? [mic] : [])], { stdio: ['pipe', 'pipe', 'pipe'] })
   const shots = getPrefs().snapshots !== false && screenOk() ? watchScreens(id, meta.startedAt) : undefined
-  cur = { id, proc, shots, startedAt: meta.startedAt, status: 'installing' }
+  cur = { id, proc, shots, startedAt: meta.startedAt, status: 'starting' } // 'installing' only once meetingd says it's downloading a model
   quick.meetingOn() // now rather than on its first status: a calendar nudge hands its corner straight over
   let lines = 0
   let heard = Date.now() // last time anyone spoke; 5 quiet minutes suggest stopping, 10 stop
@@ -152,7 +152,6 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
       notify(t('Stop recording?'), text, stopMeeting)
     }
   }, 15_000)
-  const began: { me?: number; them?: number } = {} // when each side's current utterance was first heard
   createInterface({ input: proc.stdout! }).on('line', (l) => {
     let ev: any
     try {
@@ -162,16 +161,13 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
     }
     if (ev.t === 'seg') {
       const who: 'me' | 'them' = ev.who === 'me' ? 'me' : 'them'
-      began[who] ??= Date.now()
       heard = Date.now()
       if (nudged) {
         nudged = false
         send('meeting:warn', { id, text: undefined })
       }
       if (!ev.final) return send('meeting:segment', { id, who, text: String(ev.text), final: false })
-      const at = began[who]! - meta.startedAt
-      delete began[who]
-      const line = ev.text ? transcriptLine(who, at, String(ev.text)) : ''
+      const line = ev.text ? transcriptLine(who, Number(ev.began) - meta.startedAt, String(ev.text)) : ''
       if (line) {
         appendFileSync(transcript, line)
         lines++
@@ -194,6 +190,7 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
     else if (ev.t === 'lang' && ev.lang in MEETING_LANGS) {
       update(id, { lang: ev.lang })
       changed()
+      if (ev.auto) send('meeting:warn', { id, lang: ev.lang, text: t('This meeting sounds like {lang}, so it switched to transcribing in it.', { lang: MEETING_LANGS[ev.lang as MeetingLang] }) })
     }
     else if (ev.t === 'error' && cur?.id === id) cur.error = String(ev.text)
   })

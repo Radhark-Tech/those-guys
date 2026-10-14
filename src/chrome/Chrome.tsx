@@ -287,7 +287,7 @@ export function Rail({ i }: { i: number }) {
   )
 }
 
-const REC: Record<MeetingState['status'], string> = { installing: t('installing'), recording: t('recording now'), paused: t('paused'), stopping: t('stopping'), stopped: t('stopped'), error: t('error') }
+const REC: Record<MeetingState['status'], string> = { starting: t('starting'), installing: t('installing'), recording: t('recording now'), paused: t('paused'), stopping: t('stopping'), stopped: t('stopped'), error: t('error') }
 
 export function toggleDark() {
   const next = isDark() ? 'light' : 'dark'

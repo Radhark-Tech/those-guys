@@ -147,7 +147,7 @@ Google Calendar in Meetings needs a Google OAuth client (Desktop app, Calendar A
 - Codex runs through `codex exec`, which has no interactive approvals: the sandbox (`workspace-write`, or `read-only` in plan mode) is the permission boundary.
 - Usage meters come from Claude's rate-limit events, so they appear after the first reply. Codex doesn't report limits to the CLI.
 - Compact on Codex drops the thread; the next turn starts from a condensed handoff pack.
-- Meetings transcribe in one language per meeting (Português or English). Speakers are only Me and Them.
+- Meetings transcribe in Português or English: the one picked, unless the first ~10 seconds of speech sound like the other (both listen until then, so nothing is lost). Speakers are only Me and Them.
 
 ## Install (macOS, Apple Silicon)
 

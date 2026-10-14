@@ -175,13 +175,37 @@ const inline = (text: string): ReactNode[] =>
 const cells = (l: string) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim())
 const isRow = (l?: string) => !!l?.trim().startsWith('|')
 const SEP = /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-*:?\s*$/ // |---|:--:|
-/** Agent text with its markdown tables (a header row, a |---| line, rows) as tables; the rest as terminal text. */
+const FENCE = /^(\s*)```\s*([\w+#.-]*)/
+/** A fenced code block: verbatim, its language and a copy button above it. Unclosed (still streaming) it runs to the end. */
+const CodeBlock = ({ lang, code }: { lang: string; code: string }) => (
+  <div className="mdc">
+    <div className="mdch">{lang}<button onClick={() => navigator.clipboard.writeText(code).then(() => toast(t('Copied')))}>{t('Copy')}</button></div>
+    <pre>{code}</pre>
+  </div>
+)
+
+/** Agent text with its fenced code blocks and markdown tables (a header row, a |---| line, rows) as such; the rest as terminal text. */
 export const prose = (text: string): ReactNode[] => {
   const lines = text.split('\n')
   const out: ReactNode[] = []
   let from = 0
-  const flush = (to: number) => to > from && out.push(<Fragment key={out.length}>{inline(lines.slice(from, to).join('\n'))}</Fragment>)
+  const flush = (to: number, trim = false) => {
+    while (trim && to > from && !lines[to - 1].trim()) to-- // the blank line before a code block is its margin
+    if (to > from) out.push(<Fragment key={out.length}>{inline(lines.slice(from, to).join('\n'))}</Fragment>)
+  }
   for (let i = 0; i < lines.length; i++) {
+    const f = FENCE.exec(lines[i])
+    if (f) {
+      let j = i + 1
+      while (j < lines.length && !/^\s*```\s*$/.test(lines[j])) j++
+      flush(i, true)
+      const code = lines.slice(i + 1, j).map((l) => (l.startsWith(f[1]) ? l.slice(f[1].length) : l.trimStart())) // a fence indented in a list
+      out.push(<CodeBlock key={out.length} lang={f[2]} code={code.join('\n')} />)
+      from = j + 1
+      if (!lines[from]?.trim()) from++ // and the one after
+      i = from - 1
+      continue
+    }
     if (!isRow(lines[i]) || !SEP.test(lines[i + 1] ?? '')) continue
     let j = i + 2
     while (isRow(lines[j])) j++

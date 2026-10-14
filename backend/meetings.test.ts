@@ -79,13 +79,13 @@ describe('a recording', () => {
     expect(() => startMeeting('again', 'en-US')).toThrow(/already/)
     const p = fake.procs[0]
     say(p, { t: 'status', s: 'recording' })
-    say(p, { t: 'seg', who: 'them', text: 'Bom', final: false })
-    say(p, { t: 'seg', who: 'them', text: 'Bom dia.', final: true })
-    say(p, { t: 'seg', who: 'me', text: '', final: true })
+    say(p, { t: 'seg', who: 'them', text: 'Bom', final: false, began: m.startedAt + 2000 })
+    say(p, { t: 'seg', who: 'them', text: 'Bom dia.', final: true, began: m.startedAt + 2000 })
+    say(p, { t: 'seg', who: 'me', text: '', final: true, began: m.startedAt + 3000 })
     await tick()
     expect(current()).toEqual({ id: m.id, status: 'recording' })
     const { transcript } = getMeeting(m.id)
-    expect(transcript).toMatch(/^# Weekly Sync\n\n_.* · Português_\n\n\*\*Them\*\* \[00:00:0\d\]: Bom dia\.\n\n$/)
+    expect(transcript).toMatch(/^# Weekly Sync\n\n_.* · Português_\n\n\*\*Them\*\* \[00:00:02\]: Bom dia\.\n\n$/)
     expect(fake.sent.filter(([c]) => c === 'meeting:segment').map(([, s]) => [s.final, s.text.trim()])).toEqual([[false, 'Bom'], [true, expect.stringMatching(/Bom dia/)], [true, '']])
 
     stopMeeting()
@@ -109,6 +109,16 @@ describe('a recording', () => {
     startMeeting('Default', 'en-US')
     expect(vi.mocked(spawn).mock.lastCall?.[1]).toEqual(['record', 'en-US'])
     fake.procs[1].emit('close', 0)
+  })
+
+  it('follows the language the meeting turned out to be in, saying so only when it switched by itself', async () => {
+    const m = startMeeting('Sync', 'en-US')
+    say(fake.procs[0], { t: 'lang', lang: 'pt-BR', auto: true })
+    say(fake.procs[0], { t: 'lang', lang: 'en-US' })
+    await tick()
+    expect(fake.sent.filter(([c]) => c === 'meeting:warn')).toEqual([['meeting:warn', { id: m.id, lang: 'pt-BR', text: expect.stringMatching(/Português/) }]])
+    expect(listMeetings()[0].lang).toBe('en-US')
+    fake.procs[0].emit('close', 0)
   })
 
   it('reports a recorder failure and runs nothing for an empty meeting', async () => {

@@ -1,12 +1,13 @@
 // Review: the open GitHub PRs the user is asked to review or is assigned (or all in the repos open here), all through the gh CLI. Each one can be checked
 // out (a worktree of its project, or the project's own branch), read with a guide an agent writes from that checkout,
 // tested by an agent there, and reviewed back on GitHub.
-// ~/those-guys/reviews/<owner>/<repo>/: pr-N.json (the guide, ticks and notes), pr-N.diff (for the agent), pr-N/ (the worktree).
+// ~/those-guys/reviews/<owner>/<repo>/: pr-N.json (the guide, ticks and notes), pr-N.diff (for the agent), pr-N/ (the worktree),
+// instructions.json (the custom instructions sent with every guide of the repo).
 import { desktop } from '../sidecar/host'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import { QUICK, prPid, searchWords, type LineComment, type ModelChoice, type Pr, type ChatMeta, type PrDetail, type Project, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../shared/types'
+import { QUICK, prPid, searchWords, type LineComment, type ModelChoice, type Pr, type ChatMeta, type PrDetail, type GuideInstruction, type Project, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../shared/types'
 import { ReviewGuideSchema } from '../shared/api'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
@@ -81,6 +82,23 @@ function putState(repo: string, n: number, s: ReviewState): ReviewState {
 export function mark(repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: ReviewState['drafts'] }): ReviewState {
   const s = getState(repo, n)
   return putState(repo, n, { ...s, done: { ...s.done, ...patch.done }, notes: { ...s.notes, ...patch.notes }, ...(patch.drafts ? { drafts: patch.drafts } : {}) })
+}
+
+/* ---------- custom instructions: saved per repo, sent with every guide of it ---------- */
+
+const instructionsFile = (repo: string) => join(dirname(base(repo, 1)), 'instructions.json') // base checks repo's shape
+export function getInstructions(repo: string): GuideInstruction[] {
+  try {
+    return JSON.parse(readFileSync(instructionsFile(repo), 'utf8'))
+  } catch {
+    return []
+  }
+}
+export function setInstructions(repo: string, list: GuideInstruction[]) {
+  const f = instructionsFile(repo)
+  mkdirSync(dirname(f), { recursive: true })
+  writeFileSync(f + '.tmp', JSON.stringify(list, null, 2))
+  replaceFile(f + '.tmp', f)
 }
 
 /* ---------- the list ---------- */
@@ -332,7 +350,7 @@ export async function reveal(repo: string, n: number) {
 /** What the guide and the test chat are written in: Review's own pref, else the app's language. */
 const reviewLang = () => { const l = getPrefs().reviewLang; return LANGS[l && l !== 'app' ? l : getLang()] }
 
-export function guidePrompt(d: PrDetail, diffFile: string, cwd: string) {
+export function guidePrompt(d: PrDetail, diffFile: string, cwd: string, custom: string[] = []) {
   const files = d.files.slice(0, 200).map((f) => `- ${f.path} (+${f.additions} -${f.deletions})`)
   if (d.files.length > 200) files.push(`- and ${d.files.length - 200} more`)
   return [
@@ -357,6 +375,7 @@ export function guidePrompt(d: PrDetail, diffFile: string, cwd: string) {
     '- "flow": the main call chain before and after the change, for a diagram. "title" says what the chain does in a few words; "before" is the chain\'s names (function, class, handler, command) in call order; "after" is the chain with the PR in it: each item has "name", "mark" ("added" or "changed", left out when untouched) and "step" (the number of the step that covers it). Linear, up to 8 items each. Leave "flow" out when the PR has no call chain worth drawing (docs, config, renames).',
     '- "tests": "run" (the commands that start it, from the repo\'s own scripts, if it runs), "manual" (3 to 8 one-sentence steps a person follows to check the PR by hand: what to do and what to expect) and "agent" (one paragraph for a coding agent working alone in this checkout: how to build and run it, what to exercise, what to report).',
     '',
+    ...(custom.length ? ["The reviewer's custom instructions for this guide. Follow them where they don't change the reply's format:", ...custom.map((x) => `- ${x.replace(/\s*\n\s*/g, ' ')}`), ''] : []),
     `Write all of the guide's text (purpose, overview, titles, paragraphs, checks, previews, highlight, tests) in ${reviewLang()}, though these instructions are in English. JSON keys, code, names, paths and commands stay as they are.`,
     '',
     'Reply with one JSON code block and nothing else:',
@@ -413,7 +432,7 @@ export function parseGuide(reply: string, headSha: string): ReviewGuide {
  * whatever it asks for is declined. A rewrite starts the step, spot-check and test ticks over; file ticks and notes stay.
  * ponytail: the reply is parsed from a fenced JSON block, like the workflow builder.
  */
-export async function buildGuide(repo: string, n: number, model: ModelChoice): Promise<ReviewGuide> {
+export async function buildGuide(repo: string, n: number, model: ModelChoice, note?: string): Promise<ReviewGuide> {
   const account = getAccount(model.accountId)
   if (!account) throw new Error(t('That agent account is gone. Pick another.'))
   const k = key(repo, n)
@@ -431,6 +450,7 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice): P
     }
     const cwd = at.dir
     const diffFile = base(repo, n) + '.diff'
+    const custom = [...getInstructions(repo).filter((x) => x.on).map((x) => x.text), ...(note?.trim() ? [note.trim()] : [])]
     const signal = AbortSignal.timeout(15 * 60_000)
     let reply = ''
     let failed = ''
@@ -442,7 +462,7 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice): P
       mode: 'review',
       cwd,
       dirs: [dirname(diffFile)], // the diff, beside the checkout
-      prompt: guidePrompt(d, diffFile, cwd),
+      prompt: guidePrompt(d, diffFile, cwd, custom),
       signal,
       emit: (e) => {
         if (e.t === 'text') reply += e.text + '\n'
@@ -462,10 +482,11 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice): P
       return parseGuide(reply, d.headSha)
     }
     // a slip in a long JSON (a stray brace, a field in the wrong object) gets one more turn in the same session to fix it
-    const guide = await run(o).catch((err: Error) => {
+    const written = await run(o).catch((err: Error) => {
       if (!err.cause || !session || signal.aborted) throw err // only a reply that didn't parse
       return run({ ...o, resume: session, prompt: `Your JSON isn't a valid guide: ${err.cause}. Reply with the whole guide again as one corrected JSON code block and nothing else.` })
     })
+    const guide: ReviewGuide = custom.length ? { ...written, instructions: custom } : written
     const s = getState(repo, n)
     putState(repo, n, { ...s, guide, done: Object.fromEntries(Object.entries(s.done).filter(([x]) => x.startsWith('f:'))) })
     return guide

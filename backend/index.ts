@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { CONSOLE, FILES, QUICK, isPrPid, type Project } from '../shared/types'
-import { ARGS, badArgs, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, QuickSendSchema, ReviewMarkSchema, ShipFlowSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
+import { ARGS, badArgs, GuideInstructionsSchema, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, QuickSendSchema, ReviewMarkSchema, ShipFlowSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
 import { load, save, withLock } from './store'
 import { onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
 import * as pty from './pty'
@@ -520,7 +520,9 @@ function registerIpc() {
   handle('prs:cleanup', (_e, repo, n) => prs.cleanup(repo, n))
   handle('prs:state', (_e, repo, n) => prs.getState(repo, n))
   handle('prs:mark', (_e, repo, n, patch) => prs.mark(repo, n, ReviewMarkSchema.parse(patch)))
-  handle('prs:guide', (_e, repo, n, model) => prs.buildGuide(repo, n, ModelChoiceSchema.parse(model)))
+  handle('prs:guide', (_e, repo, n, model, note) => prs.buildGuide(repo, n, ModelChoiceSchema.parse(model), note))
+  handle('prs:instructions', (_e, repo) => prs.getInstructions(repo))
+  handle('prs:setInstructions', (_e, repo, list) => prs.setInstructions(repo, GuideInstructionsSchema.parse(list)))
   handle('prs:testChat', (_e, repo, n, model, mode) => prs.testChat(repo, n, ModelChoiceSchema.parse(model), mode === 'together' ? 'together' : 'alone'))
   handle('prs:followUp', (_e, repo, n) => prs.followUp(repo, n))
   handle('prs:ask', (_e, repo, n, model) => prs.askChat(repo, n, ModelChoiceSchema.parse(model)))

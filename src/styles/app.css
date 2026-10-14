@@ -396,6 +396,11 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tui .mdt { border-collapse:collapse; margin:6px 0 2px 2ch; white-space:normal; font-variant-numeric:tabular-nums }
 .tui .mdt th, .tui .mdt td { border:1px solid var(--line); padding:3px 10px; text-align:left; vertical-align:top }
 .tui .mdt th { color:var(--text); font-weight:600; background:color-mix(in srgb, var(--text) 5%, transparent) }
+.tui .mdc { margin:6px 0; border:1px solid var(--line); border-radius:6px; background:color-mix(in srgb, var(--text) 4%, transparent); white-space:normal }
+.tui .mdch { display:flex; align-items:center; min-height:24px; padding:0 4px 0 10px; border-bottom:1px solid var(--line); color:var(--faint); font-size:11px; user-select:none }
+.tui .mdch button { margin-left:auto; font:11px var(--sans); color:var(--muted); padding:1px 8px; border-radius:4px; border:1px solid transparent; cursor:pointer }
+.tui .mdch button:hover { color:var(--text); border-color:var(--line2) }
+.tui .mdc pre { margin:0; padding:8px 10px; overflow-x:auto; white-space:pre; color:var(--text); font:inherit }
 .tui .spin { color:var(--ac) }
 .tui .spin i { display:inline-block; font-style:normal; animation:spin 1.6s linear infinite }
 .tui .box { border:1px solid var(--warn); border-radius:4px; padding:8px 12px; display:flex; flex-direction:column; white-space:normal }
@@ -1631,6 +1636,29 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .rsub textarea:focus { border-color:var(--line2) }
 .rsub .sum { font-size:12px; color:var(--muted) }
 .rsub .racts { justify-content:flex-end; gap:8px; flex-wrap:nowrap }
+.rsub.rwp { width:440px }
+/* custom instructions for the agent that writes the guide: the repo's saved ones, then one for this run */
+.rins { width:min(520px, 100%); display:flex; flex-direction:column; gap:4px; text-align:left }
+.rins h6 { margin:6px 0 4px; display:flex; gap:6px; align-items:baseline }
+.rins h6 small { font-family:var(--mono); color:var(--muted) }
+.rrule { display:flex; align-items:flex-start; gap:8px; padding:6px 6px 6px 10px; border-radius:7px; font-size:12.5px; line-height:1.5; color:var(--text); background:color-mix(in srgb, var(--raised) 60%, transparent) }
+.rrule input { accent-color:var(--claude); margin:3px 0 0; flex:none }
+.rrule span { flex:1; white-space:pre-wrap; overflow-wrap:anywhere }
+.rrule.off { opacity:.5 } .rrule.off span { text-decoration:line-through }
+.rrule button { display:inline-flex; padding:3px; border-radius:4px; color:var(--faint); opacity:0 }
+.rrule:hover button, .rrule button:focus-visible { opacity:1 } .rrule button:hover { color:var(--err); background:var(--raised) }
+.rrule button .ico { width:12px; height:12px }
+.rinsbox { margin-top:4px; border:1px solid var(--line2); border-radius:10px; background:var(--pane) }
+.rinsbox:focus-within { border-color:color-mix(in srgb, var(--claude) 55%, var(--line2)) }
+.rins .rinsbox textarea { display:block; width:100%; height:auto; border:0; background:none; resize:none; outline:0; padding:10px 12px 4px; font:12.5px/1.5 var(--sans); color:var(--text) }
+.rins .rinsbox textarea::placeholder { color:var(--faint) }
+.rinsbox .wchk { padding:4px 12px 9px; font-size:11.5px; color:var(--muted); width:fit-content }
+.rinsbox .wchk input { accent-color:var(--claude); margin:0 }
+.rins .rrow { justify-content:center }
+.rwp .rins { width:100% } .rwp .rins .rrow { justify-content:flex-end; margin-top:8px }
+.rgins { margin:18px 0 0; font-size:12px; color:var(--muted) }
+.rgins summary { cursor:pointer; width:fit-content }
+.rgins ul { margin:6px 0 0; padding-left:18px; color:var(--text) }
 
 /* Ask about the PR: a button at its bottom right, the chat card it opens over the PR, and Ask over picked diff lines */
 .rmain { position:relative }

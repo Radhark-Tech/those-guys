@@ -28,3 +28,10 @@ it('links Artifacts and the files agents saved there to the Artifacts view', () 
   // a code file there stays a file link
   expect(html('see .those-guys/out/a.html')).toContain('data-file=".those-guys/out/a.html"')
 })
+
+it('renders fenced code verbatim in a block with its language, without the blank lines around it', () => {
+  const html = renderToStaticMarkup(<>{prose('Roles:\n\n```bash\nP=e2e \\\n  --format="x" src/a.ts\n```\n\nDone.\n  ```\n  indented\n    more\n  ```\nstreaming:\n```py\nx = 1')}</>)
+  expect(html).toContain('Roles:<div class="mdc"><div class="mdch">bash<button>Copy</button></div><pre>P=e2e \\\n  --format=&quot;x&quot; src/a.ts</pre></div>Done.')
+  expect(html).toContain('<pre>indented\n  more</pre></div>streaming:')
+  expect(html).toMatch(/py<button>Copy<\/button><\/div><pre>x = 1<\/pre><\/div>$/)
+})
