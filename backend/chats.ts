@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { desktop, notify, Window, type Page } from '../sidecar/host'
-import { QUICK, SOUNDS, isStage, type Sound } from '../shared/types'
+import { AGENT_NAME, QUICK, SOUNDS, isStage, type Sound } from '../shared/types'
 import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
 import { load, save, appendLine, appendLineAsync, flushAppends, readLines, dataDir, replaceFile } from './store'
 import { log } from './log'
 import { getAccount, listAccounts } from './accounts'
 import { buildPack, toTurns } from './agents/handoff'
-import { claudeMcp, claudeOnce, claudeUsage, runClaude, type Live, type RunOptions } from './agents/claude'
-import { codexOnce, codexUsage, expandCodexSkill, runCodex } from './agents/codex'
+import { claudeMcp, claudeOnce, claudeUsage, type Live, type RunOptions } from './agents/claude'
+import { codexOnce, codexUsage, expandCodexSkill } from './agents/codex'
+import { runAgent } from './agents/turn'
 import { codexHome, modelsFor } from './agents/models'
 import { outdated, outdatedNow } from './agents/versions'
 import { homedir } from 'node:os'
@@ -44,6 +45,9 @@ function startRunning(id: string, ctrl: AbortController): Running {
 const liveMode = new Map<string, (m: PermissionMode) => void>()
 /** adds a message to a chat's running turn */
 const steers = new Map<string, Live['steer']>()
+const stoppers = new Map<string, NonNullable<Live['stopTask']>>()
+/** Stops a background task (a workflow) of the chat's running turn. */
+export const stopTask = (id: string, taskId: string) => stoppers.get(id)?.(taskId)
 const pendingPerms = new Map<string, (d: PermissionDecision) => void>()
 const asks = new Map<string, (reply: any) => void>() // questions and plans waiting on the user
 let limits: Record<string, RateLimit> = {}
@@ -328,7 +332,7 @@ function saveLimit(r: RateLimit) {
 let refreshing: Promise<void> | null = null
 let fresh = 0 // when usage last came in, from a chat turn or a refresh
 export function refreshLimits(): Promise<void> {
-  return (refreshing ??= Promise.all(listAccounts().map((a) =>
+  return (refreshing ??= Promise.all(listAccounts().filter((a) => a.provider !== 'opencode' && a.provider !== 'antigravity').map((a) => // OpenCode and agy report no plan limits
     (a.provider === 'codex' ? codexUsage(a) : claudeUsage(a)).then((rows) => rows.forEach(saveLimit), (e) => log('limits', `${a.id}: ${e.message}`)),
   )).then(() => {
     fresh = Date.now()
@@ -358,7 +362,8 @@ async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: str
   }
   if (cmd === 'memory') {
     const file = claude ? 'CLAUDE.md' : 'AGENTS.md'
-    const user = join(claude ? account.configDir ?? join(homedir(), '.claude') : codexHome(account), file)
+    const home = { claude: account.configDir ?? join(homedir(), '.claude'), codex: codexHome(account), opencode: join(homedir(), '.config', 'opencode'), antigravity: join(homedir(), '.gemini') }[account.provider]
+    const user = join(home, account.provider === 'antigravity' ? 'GEMINI.md' : file) // agy's own is ~/.gemini/GEMINI.md
     const path = arg === 'user' ? user : join(cwd, file)
     if (!existsSync(path)) writeFileSync(path, '')
     // the Code view only opens project files; the user's own memory opens in the default editor
@@ -377,7 +382,7 @@ async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: str
     return say(meta.projectId ? t('Exported to {path} (in Artifacts).', { path }) : t('Exported to {path}.', { path }))
   }
   // add-dir
-  if (!claude) return say(t('Codex works in the project folder only; /add-dir is for Claude chats.'))
+  if (account.provider === 'codex') return say(t('Codex works in the project folder only; /add-dir is for Claude chats.'))
   if (!arg) return say(meta.dirs?.length ? `${t('Extra folders:')}\n${meta.dirs.join('\n')}` : t('Usage: /add-dir <folder>. Lets Claude read and edit a folder outside this project.'))
   const dir = resolve(cwd, arg.replace(/^~(?=\/|$)/, homedir()))
   if (!existsSync(dir) || !statSync(dir).isDirectory()) return say(t('No folder at {dir}.', { dir }))
@@ -590,7 +595,7 @@ function tellOutdated(id: string, account: Account, cwd: string) {
   const o = outdatedNow(account.provider, cwd)
   if (!o || toldOutdated.has(`${id}:${o.latest}`)) return
   toldOutdated.add(`${id}:${o.latest}`)
-  const agent = o.provider === 'claude' ? 'Claude Code' : 'Codex'
+  const agent = AGENT_NAME[o.provider]
   append(id, { t: 'notice', text: t('{agent} {latest} is out; this chat runs {have}. Newer models need the update.', { agent, latest: o.latest, have: o.have }), update: o.provider, ts: Date.now() })
 }
 
@@ -612,6 +617,8 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   } catch (err: any) {
     return send('chat:error', { chatId: id, text: err?.message ?? String(err) })
   }
+  // agy takes no per-run MCP servers, so it can't have the team's tools
+  if (meta.team && account.provider === 'antigravity') return send('chat:error', { chatId: id, text: t("Antigravity can't run a team's crew tools. Pick another agent for the orchestrator.") })
 
   // The app owns its commands; Claude runs its own; Codex prompts and skills are expanded here.
   const slash = !opts.raw && text.trimStart().startsWith('/')
@@ -634,8 +641,8 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     skill = s?.skill
     if (running.has(id)) return sendMessage(id, text, opts) // another message started a run while the skill was looked up: this one is told it's busy, or queued
   }
-  // The CLI only parses a command at the very start of the prompt, so nothing may be packed in front of it.
-  const direct = slash && account.provider === 'claude'
+  // Claude's, OpenCode's and agy's CLIs only parse a command at the very start of the prompt, so nothing may be packed in front of it.
+  const direct = slash && account.provider !== 'codex'
 
   if (meta.done) update(id, { done: false }) // picking a finished chat back up
   if (meta.team?.paused) update(id, { team: { ...meta.team, paused: false } }) // talking to a paused orchestrator picks it back up
@@ -668,16 +675,21 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     if (meta.workflowId) send('workflows:changed', null)
   }
   const emit = (e: AgentEvent) => {
+    // a running workflow reports many times a second: only its final state is kept in the log
+    if (e.t === 'workflow' && e.wf.status === 'running') return send('chat:workflow', { chatId: id, wf: e.wf })
     if (e.t === 'turn_end') ended = true
     if (e.t === 'error') failed = true
     append(id, { ...e, ts: Date.now() } as LogEntry)
     if (e.t === 'turn_end' && e.ctx != null) update(id, { ctx: e.ctx })
   }
   const ask = <T,>(show: (reqId: string) => AgentEvent, reply: (reqId: string, v: T) => AgentEvent, aborted: T) => askIn(id, ctrl.signal, show, reply, aborted)
+  // A worker's prompt (its mode didn't cover it) is asked in its orchestrator's chat: the user only talks to the orchestrator.
+  const whereAsked = () => meta.lead && all()[meta.lead.chatId] ? meta.lead.chatId : id
   const o: RunOptions = {
     account,
     model: meta.model.model,
     effort: meta.model.effort,
+    ultracode: account.provider === 'claude' && !!meta.model.ultracode,
     mode: meta.mode,
     cwd,
     prompt,
@@ -713,24 +725,24 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     onLive: (live) => {
       if (live.setMode) liveMode.set(id, live.setMode)
       steers.set(id, live.steer)
+      if (live.stopTask) stoppers.set(id, live.stopTask)
       if (run) run.next = async (text, images) => {
         const current = all()[id]
-        if (direct || text.trimStart().startsWith('/') || current.mode !== o.mode || current.model.accountId !== account.id || current.model.model !== o.model || current.model.effort !== o.effort) {
+        if (direct || text.trimStart().startsWith('/') || current.mode !== o.mode || current.model.accountId !== account.id || current.model.model !== o.model || current.model.effort !== o.effort || !!current.model.ultracode !== !!o.ultracode) {
           ctrl.abort() // settings/commands need a fresh query, not a steer into the old one
           return false
         }
         ended = failed = false
         busy(true) // reserve the turn before another queued message can arrive
         if (!(await steer(id, text, images))) return false
-        append(id, { t: 'turn_start', accountId: account.id, model: o.model, effort: o.effort, ts: Date.now() })
+        append(id, { t: 'turn_start', accountId: account.id, model: o.model, effort: o.effort, ...(o.ultracode && { ultracode: true }), ts: Date.now() })
         return true
       }
     },
     askPermission: (tool, summary) =>
       new Promise<PermissionDecision>((resolve) => {
         const reqId = randomUUID()
-        // A worker's prompt (its mode didn't cover it) is asked in its orchestrator's chat: the user only talks to the orchestrator.
-        const where = meta.lead && all()[meta.lead.chatId] ? meta.lead.chatId : id
+        const where = whereAsked()
         const done = (d: PermissionDecision) => {
           pendingPerms.delete(reqId)
           resolve(d)
@@ -742,6 +754,12 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       }),
     askQuestions: (questions) =>
       ask((reqId) => ({ t: 'question', reqId, questions }), (reqId, answers) => ({ t: 'question_done', reqId, answers }), null),
+    askBlocked: (blocked) =>
+      askIn<Record<string, string> | null>(whereAsked(), ctrl.signal, (reqId) => ({
+        t: 'question', reqId, blocked,
+        questions: [{ question: t("Antigravity can't ask while it works, so it skipped {n} that need your OK", { n: blocked.length === 1 ? t('1 action') : t('{n} actions', { n: blocked.length }) }), header: t('Blocked'), options: [], multiSelect: true }],
+      }), (reqId, answers) => ({ t: 'question_done', reqId, answers }), null).then((a) =>
+        !a ? null : a.instead != null ? { instead: a.instead } : { allow: Object.keys(a), always: Object.values(a).includes('always') }),
     askPlan: (plan) =>
       ask<PlanReply>((reqId) => ({ t: 'plan', reqId, plan }), (reqId, reply) => ({ t: 'plan_done', reqId, reply }), { feedback: '' }).then((r) => {
         // a handoff to an account that's gone falls back to this agent implementing
@@ -752,7 +770,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
           return { mode, team: r.team } // the renderer opens the team's orchestrator with this plan
         }
         if (r.model && getAccount(r.model.accountId)) handoff = r.model // another model implements once this turn ends
-        else implement = account.provider === 'codex'
+        else implement = account.provider !== 'claude'
         const mode = all()[id].work ?? 'auto' // back to the chat's own Build mode
         setMode(id, mode) // the chat leaves plan mode with Claude
         return { mode, model: handoff }
@@ -760,8 +778,8 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   }
   try {
     run = startRunning(id, ctrl)
-    append(id, { t: 'turn_start', accountId: account.id, model: meta.model.model, effort: meta.model.effort, ts: Date.now() })
-    await (account.provider === 'claude' ? runClaude(o) : runCodex(o))
+    append(id, { t: 'turn_start', accountId: account.id, model: meta.model.model, effort: meta.model.effort, ...(o.ultracode && { ultracode: true }), ts: Date.now() })
+    await runAgent(o)
   } catch (err: any) {
     log('agent:error', `${id} ${account.provider}: ${err?.stack ?? err}`)
     if (!ctrl.signal.aborted) emit({ t: 'error', text: err?.message ?? String(err) })
@@ -769,6 +787,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     running.delete(id)
     liveMode.delete(id)
     steers.delete(id)
+    stoppers.delete(id)
     // A failed log or save below must not leave the renderer showing the chat as busy.
     try {
       if (ctrl.signal.aborted && run?.busy) emit({ t: 'notice', text: 'Interrupted.' })
@@ -830,7 +849,7 @@ export async function complete(id: string, text: string): Promise<string> {
   if (!account || line.trim().length < 3 || getPrefs().autocomplete === false) return ''
   // Codex: only its Luna (its smallest), newest first, at its lowest effort; no Luna, no ghost text
   const luna = account.provider === 'codex' ? modelsFor(account).find((m) => /luna/i.test(m.id)) : undefined
-  if (account.provider === 'codex' && !luna) return ''
+  if ((account.provider === 'codex' && !luna) || account.provider === 'opencode' || account.provider === 'antigravity') return '' // ponytail: no ghost text on OpenCode or Antigravity yet
   const cwd = cwdOf(meta)
   let files: string[] = []
   try {

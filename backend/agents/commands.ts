@@ -1,10 +1,13 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { homedir } from 'node:os'
 import { query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { Account, SlashCommand } from '../../shared/types'
 import { codexHome } from './models'
 import { claudeBin } from './claude'
 import { codexSkills } from './codex'
+import { opencodeCommands } from './opencode'
+import { descriptionOf } from '../skills'
 import { t } from '../../shared/i18n'
 
 // The app's own commands work on every agent. Functions: t() needs the app's language, set once the app is ready.
@@ -59,6 +62,24 @@ function codexPrompts(a: Account): (SlashCommand & { body: string })[] {
   })
 }
 
+/** agy expands `/<skill>` itself: the skills in the folders it reads (~/.agents first, its own built-ins left out). */
+function agySkills(): SlashCommand[] {
+  const out: SlashCommand[] = []
+  for (const root of [join(homedir(), '.agents', 'skills'), join(homedir(), '.gemini', 'skills'), join(homedir(), '.gemini', 'config', 'skills')]) {
+    let names: string[] = []
+    try {
+      names = readdirSync(root)
+    } catch {}
+    for (const name of names) {
+      if (out.some((c) => c.name === name)) continue
+      try {
+        out.push({ name, description: descriptionOf(readFileSync(join(root, name, 'SKILL.md'), 'utf8')), argumentHint: '[prompt]' })
+      } catch {} // not a skill folder
+    }
+  }
+  return out
+}
+
 // ponytail: listing Claude's commands spawns the CLI, so a folder's list is reused for a minute.
 const cache = new Map<string, { at: number; p: Promise<SlashCommand[]> }>()
 export function commandsFor(a: Account, cwd: string): Promise<SlashCommand[]> {
@@ -67,6 +88,15 @@ export function commandsFor(a: Account, cwd: string): Promise<SlashCommand[]> {
     return codexSkills(a, cwd)
       .then((ss) => [...base, ...ss.filter((s) => !base.some((c) => c.name === s.name)).map(({ name, description }) => ({ name, description, argumentHint: '[prompt]' }))])
       .catch(() => base)
+  }
+  if (a.provider === 'opencode') {
+    // what OpenCode announced on its last turn: nothing before the first
+    const base = [...app(), addDir()]
+    return Promise.resolve([...base, ...opencodeCommands(a).filter((c) => !HIDDEN.has(c.name) && !base.some((b) => b.name === c.name))])
+  }
+  if (a.provider === 'antigravity') {
+    const base = [...app(), addDir()]
+    return Promise.resolve([...base, ...agySkills().filter((c) => !HIDDEN.has(c.name) && !base.some((b) => b.name === c.name))])
   }
   const key = `${a.id}:${cwd}`
   const hit = cache.get(key)

@@ -32,6 +32,8 @@ const POLICY: Record<PermissionMode, object> = {
   default: { sandbox: 'read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user' },
   acceptEdits: { sandbox: 'workspace-write', approvalPolicy: 'untrusted', approvalsReviewer: 'user' }, // edits run, commands outside Codex's trusted set ask
   auto: { sandbox: 'workspace-write', approvalPolicy: 'on-request', approvalsReviewer: 'auto_review' }, // leaving the sandbox goes to Codex's auto-reviewer, like Claude's auto
+  dontAsk: {}, // the user's config.toml decides what runs; whatever would ask is declined (answer)
+  bypassPermissions: { sandbox: 'danger-full-access', approvalPolicy: 'never' },
   plan: { sandbox: 'read-only', approvalPolicy: 'never' },
   review: { sandbox: 'read-only', approvalPolicy: 'never' },
 }
@@ -265,7 +267,7 @@ export function runCodex(o: RunOptions): Promise<void> {
   const answer = async (method: string, p: any) => {
     if (method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval') {
       const cmd = method === 'item/commandExecution/requestApproval'
-      if (!cmd && noEdits) return { decision: 'decline' }
+      if ((!cmd && noEdits) || o.mode === 'dontAsk') return { decision: 'decline' }
       const d = await o.askPermission(cmd ? 'Bash' : 'Edit', (cmd ? shell(p.command) : '') || summaries.get(p.itemId) || p.reason || '')
       return { decision: o.signal.aborted ? 'cancel' : d === 'allow' ? 'accept' : d === 'always' ? 'acceptForSession' : 'decline' }
     }

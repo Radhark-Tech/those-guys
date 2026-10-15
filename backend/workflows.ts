@@ -349,7 +349,7 @@ export function stopWorkflows() {
 function builderPrompt(text: string, projectPath: string | undefined, draft?: WorkflowDraft) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
   return [
-    `You're setting up a workflow in the app "those guys". A workflow is a prompt that a coding agent (Claude Code or Codex) runs unattended, on demand or on a schedule, ${projectPath ? `in the project at ${projectPath}` : 'in its own scratch folder'}.`,
+    `You're setting up a workflow in the app "those guys". A workflow is a prompt that a coding agent (Claude Code, Codex, OpenCode or Antigravity) runs unattended, on demand or on a schedule, ${projectPath ? `in the project at ${projectPath}` : 'in its own scratch folder'}.`,
     '',
     `Triggers: on demand ("schedule": null), or a 5-field cron schedule (minute hour day-of-month month weekday) in the user's local time (${tz}). It is now ${new Date().toString()}.`,
     'Only schedule it when the request says when or how often. No time or frequency given: "schedule": null (the draft\'s schedule, if there is one, stays). Never make one up.',

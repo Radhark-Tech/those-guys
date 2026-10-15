@@ -47,3 +47,20 @@ const SETS = { critters: CRITTERS, alive: ALIVE, solid: SOLID }
 export function RailIcon({ name, set = 'critters' }: { name: RailIconName; set?: RailIconSet }) {
   return <svg className={`g ${set}`} viewBox="0 0 24 24" aria-hidden>{SETS[set][name]}</svg>
 }
+
+// Settings' sections, one drawing for all three sets: Critters show the eyes, Alive leaves them out, Solid knocks them out
+const SETTINGS = {
+  notify: <><path className="f" d="M6 9.5a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15.5 6 9.5z" /><path d="M10 20.5a2.2 2.2 0 0 0 4 0" /><g className="eyes"><circle cx="10" cy="11" r="1.2" /><circle cx="14" cy="11" r="1.2" /></g></>,
+  sidebar: <><rect className="f" x="2.5" y="4" width="7" height="16" rx="2.5" /><rect x="2.5" y="4" width="19" height="16" rx="3" /><path d="M5 8.5h2M5 12h2M5 15.5h2" /></>,
+  app: <><rect className="f" x="2.5" y="3.5" width="19" height="14" rx="3" /><path d="M8.5 21h7M12 17.5V21" /><g className="eyes"><circle cx="9.5" cy="10.5" r="1.3" /><circle cx="14.5" cy="10.5" r="1.3" /></g></>,
+  calendar: <><rect className="f" x="3" y="5" width="18" height="16" rx="3" /><path d="M3 10h18M8 3v4M16 3v4" /><g className="eyes"><circle cx="9.5" cy="15" r="1.2" /><circle cx="14.5" cy="15" r="1.2" /></g></>,
+  sync: <><circle className="f" cx="12" cy="12" r="5" /><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3" /><path d="M18 3v3.7h-3.7M6 21v-3.7h3.7" /></>,
+  history: <><path className="f" d="M4 10h16v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" /><path d="M3 6.5h18V10H3z" /><path d="M12 13v5M9.5 15.5L12 18l2.5-2.5" /></>,
+}
+export type SettingIconName = keyof typeof SETTINGS | 'theme' | 'review'
+
+/** A Settings section's icon in the picked set; Appearance and Review are the rail's own. */
+export function SettingIcon({ name, set = 'critters' }: { name: SettingIconName; set?: RailIconSet }) {
+  if (name === 'theme' || name === 'review') return <RailIcon name={name} set={set} />
+  return <svg className={`g ${set}`} viewBox="0 0 24 24" aria-hidden>{SETTINGS[name]}</svg>
+}

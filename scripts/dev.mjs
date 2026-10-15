@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
+import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -30,9 +31,12 @@ async function freePort(from = 5173) {
 
 const port = await freePort()
 const tauri = join(root, 'node_modules/.bin/tauri' + (process.platform === 'win32' ? '.cmd' : ''))
-const child = spawn(tauri, ['dev', '--config', JSON.stringify({ build: { devUrl: `http://127.0.0.1:${port}` } })], {
+// Its own app id and data folder, so it runs beside the installed app instead of handing over to it
+const config = { identifier: 'com.thoseguys.app.dev', productName: 'Those guys Dev', build: { devUrl: `http://127.0.0.1:${port}` } }
+const data = process.env.TG_USER_DATA ?? join(homedir(), 'Library', 'Application Support', 'those-guys-dev')
+const child = spawn(tauri, ['dev', '--config', JSON.stringify(config)], {
   cwd: root,
-  env: { ...process.env, TG_DEV_PORT: String(port) },
+  env: { ...process.env, TG_DEV_PORT: String(port), TG_USER_DATA: data },
   stdio: 'inherit',
 })
 

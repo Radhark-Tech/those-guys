@@ -169,7 +169,7 @@ function exportChats() {
 /** Which agents this computer has, so another one can offer to set up what it lacks. */
 function writeMachine() {
   const has = (p: string) => listAccounts().some((a) => a.provider === p)
-  writeIfChanged(join(home(), 'machines', `${machineId()}.json`), JSON.stringify({ name: hostname(), os: process.platform, providers: { claude: has('claude'), codex: has('codex') } }, null, 2) + '\n')
+  writeIfChanged(join(home(), 'machines', `${machineId()}.json`), JSON.stringify({ name: hostname(), os: process.platform, providers: { claude: has('claude'), codex: has('codex'), opencode: has('opencode'), antigravity: has('antigravity') } }, null, 2) + '\n')
 }
 
 /** Agents another computer has and this one doesn't, with that computer's name (its first one). */
@@ -182,7 +182,7 @@ export function missingHere(): { provider: Provider; on: string }[] {
     if (!f.endsWith('.json') || f === `${machineId()}.json`) continue
     try {
       const m = JSON.parse(readFileSync(join(dir, f), 'utf8'))
-      for (const p of ['claude', 'codex'] as const) if (m.providers?.[p] && !mine.has(p) && !out.some((x) => x.provider === p)) out.push({ provider: p, on: String(m.name).replace(/\.local$/, '') })
+      for (const p of ['claude', 'codex', 'opencode', 'antigravity'] as const) if (m.providers?.[p] && !mine.has(p) && !out.some((x) => x.provider === p)) out.push({ provider: p, on: String(m.name).replace(/\.local$/, '') })
     } catch {}
   }
   return out
@@ -191,7 +191,7 @@ export function missingHere(): { provider: Provider; on: string }[] {
 /* ---------- settings: the folder's settings.json ↔ prefs ---------- */
 
 // What follows you; the rest (sync itself, onboarding, offers answered, mcp, awake) is this computer's.
-const SETTINGS = ['name', 'theme', 'darkTheme', 'lightTheme', 'notify', 'soundDecision', 'sound', 'railIcons', 'lang'] as const
+const SETTINGS = ['name', 'theme', 'darkTheme', 'lightTheme', 'monoFont', 'notify', 'soundDecision', 'sound', 'railIcons', 'lang'] as const
 const settingsFile = () => join(home(), 'settings.json')
 // Set by index.ts: what a pref change does in main, and telling the window.
 let settingsChanged: (p: Partial<Prefs>) => void = () => {}

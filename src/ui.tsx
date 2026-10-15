@@ -104,7 +104,7 @@ function Confirm() {
   const c = useUi((s) => s.confirm)!
   const close = () => useUi.setState({ confirm: null })
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+    <div className="scrim cfm" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="dlg" role="dialog" aria-label={c.title}>
         <h3>{c.title}</h3>
         <p>{c.body}</p>

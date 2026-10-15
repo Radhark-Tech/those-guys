@@ -1,25 +1,30 @@
-import { mkdirSync, existsSync, readFileSync } from 'node:fs'
+import { mkdirSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import type { Account, Provider } from '../shared/types'
 import { load, save, dataDir } from './store'
-import { defaultModelOf, modelsFor, setLiveModels } from './agents/models'
+import { AGY_HOME, OPENCODE_DATA, defaultModelOf, modelsFor, setLiveModels } from './agents/models'
 import { claudeBin, claudeModels } from './agents/claude'
 import { codexModelList } from './agents/codex'
+import { opencodeModelList } from './agents/opencode'
+import { agyModelList } from './agents/antigravity'
 import { log } from './log'
 import { isWin, pathFor, wslOf } from './platform'
 import { envCmd, shq } from '../shared/os'
 import { getPrefs } from './look'
 import { agentHome, unc } from './wsl'
+import { t } from '../shared/i18n'
 
 let accounts: Account[] | null = null
 
-/** First run: offer the logins the user already has in ~/.claude and ~/.codex. */
+/** First run: offer the logins the user already has in ~/.claude, ~/.codex, OpenCode's data folder and Antigravity's. */
 function defaults(): Account[] {
   const out: Account[] = []
   if (existsSync(join(homedir(), '.claude'))) out.push({ id: 'claude-default', provider: 'claude', label: 'default' })
   if (existsSync(join(homedir(), '.codex'))) out.push({ id: 'codex-default', provider: 'codex', label: 'default' })
+  if (existsSync(OPENCODE_DATA)) out.push({ id: 'opencode-default', provider: 'opencode', label: 'default' })
+  if (existsSync(AGY_HOME)) out.push({ id: 'antigravity-default', provider: 'antigravity', label: 'default' })
   return out
 }
 
@@ -45,18 +50,23 @@ export const localAccountId = (id: string) => (getAccount(id) ?? listAccounts().
  * projects live. Windows logs in with the app's own claude: the one just installed isn't on that shell's PATH yet.
  */
 export function installCmd(provider: Provider, cwd: string): string {
-  const unix = provider === 'claude' ? 'curl -fsSL https://claude.ai/install.sh | bash && ~/.local/bin/claude /login' : 'npm i -g @openai/codex && codex login'
+  const unix = {
+    claude: 'curl -fsSL https://claude.ai/install.sh | bash && ~/.local/bin/claude /login',
+    codex: 'npm i -g @openai/codex && codex login',
+    opencode: 'curl -fsSL https://opencode.ai/install | bash && ~/.opencode/bin/opencode auth login',
+    antigravity: 'curl -fsSL https://antigravity.google/cli/install.sh | bash && ~/.local/bin/agy', // its first launch signs in
+  }[provider]
   const w = getPrefs().wsl
   if (wslOf(cwd)) return unix // the pane is already a shell in that Linux
   if (isWin && w) return `wsl.exe -d ${w.distro} --exec bash -lc ${shq(unix, true)}`
-  if (isWin) return provider === 'claude' ? `irm https://claude.ai/install.ps1 | iex; & ${shq(claudeBin ?? 'claude', true)} /login` : 'npm i -g @openai/codex; codex login'
+  if (isWin) return provider === 'claude' ? `irm https://claude.ai/install.ps1 | iex; & ${shq(claudeBin ?? 'claude', true)} /login` : provider === 'codex' ? 'npm i -g @openai/codex; codex login' : unix
   return unix
 }
 
 /** Once the login a pane is running creates the CLI's home, its default account appears (checked for 15 minutes), and its models once logged in. */
 export function watchLogin(provider: Provider) {
   const w = getPrefs().wsl
-  const dir = isWin && w ? unc(w.distro, `${w.home}/.${provider}`) : join(homedir(), `.${provider}`)
+  const dir = provider === 'opencode' ? OPENCODE_DATA : provider === 'antigravity' ? AGY_HOME : isWin && w ? unc(w.distro, `${w.home}/.${provider}`) : join(homedir(), `.${provider}`)
   const started = Date.now()
   const t = setInterval(() => {
     if (Date.now() - started > 15 * 60_000) return clearInterval(t)
@@ -75,11 +85,29 @@ const fileText = (f: string) => {
     return ''
   }
 }
-/** Codex's auth.json; Claude Code's credentials file, or (macOS keeps those in the keychain) the account in its config. */
+/** Codex's auth.json; Claude Code's credentials file, or (macOS keeps those in the keychain) the account in its config. OpenCode has free models: no login needed. */
 const loggedIn = (provider: Provider, dir: string) =>
-  provider === 'codex'
-    ? existsSync(join(dir, 'auth.json'))
-    : existsSync(join(dir, '.credentials.json')) || [join(dir, '.claude.json'), `${dir}.json`].some((f) => fileText(f).includes('"oauthAccount"')) // ~/.claude.json for the default home
+  provider === 'antigravity'
+    ? agySignedIn()
+    : provider === 'opencode' ||
+      provider === 'codex'
+      ? existsSync(join(dir, 'auth.json'))
+      : existsSync(join(dir, '.credentials.json')) || [join(dir, '.claude.json'), `${dir}.json`].some((f) => fileText(f).includes('"oauthAccount"')) // ~/.claude.json for the default home
+
+/**
+ * agy keeps its token in the keyring and writes nothing else on sign-in; each run starts a log/cli-<time>.log that says
+ * how it authenticated. Signed out reads as the newest few saying nothing of it (/logout logs no line).
+ */
+// ponytail: log scraping, breaks if agy rewords these lines; an `agy whoami` would be the upgrade
+const agySignedIn = () => {
+  try {
+    const dir = join(AGY_HOME, 'log')
+    return readdirSync(dir).filter((f) => f.startsWith('cli-')).sort().slice(-3)
+      .some((f) => /ChainedAuth: (authenticated via|interactive auth completed)/.test(fileText(join(dir, f))))
+  } catch {
+    return false
+  }
+}
 
 /** Once a login into `dir` finishes, `then` runs (checked every 3 seconds for 15 minutes). */
 function whenLoggedIn(provider: Provider, dir: string, then: () => void) {
@@ -94,6 +122,23 @@ function whenLoggedIn(provider: Provider, dir: string, then: () => void) {
 
 /** A new account gets its own config folder; the user logs in once from a shell pane in `cwd` (a WSL project's is bash, its paths Linux ones). */
 export function addAccount(provider: Provider, label: string, cwd?: string): { account: Account; loginCmd: string } {
+  // The first OpenCode account is the user's own OpenCode (its logins and sessions); `auth login` adds a provider to it
+  if (provider === 'opencode' && !listAccounts().some((a) => a.provider === 'opencode')) {
+    const account: Account = { id: 'opencode-default', provider, label: label.trim() || 'default' }
+    accounts = [...listAccounts(), account]
+    save('accounts.json', accounts)
+    void refreshModels([account.id])
+    return { account, loginCmd: 'opencode auth login' }
+  }
+  // Antigravity's sign-in lives in the keyring, one per user: only the user's own, signed in by agy's first launch
+  if (provider === 'antigravity') {
+    if (listAccounts().some((a) => a.provider === 'antigravity')) throw new Error(t('Antigravity has one account: the one agy is signed in to.'))
+    const account: Account = { id: 'antigravity-default', provider, label: label.trim() || 'default' }
+    accounts = [...listAccounts(), account]
+    save('accounts.json', accounts)
+    whenLoggedIn(provider, AGY_HOME, () => void refreshModels([account.id]))
+    return { account, loginCmd: 'agy' }
+  }
   const id = `${provider}-${randomUUID().slice(0, 8)}`
   const configDir = join(dataDir(), 'accounts', id)
   mkdirSync(configDir, { recursive: true })
@@ -103,7 +148,11 @@ export function addAccount(provider: Provider, label: string, cwd?: string): { a
   whenLoggedIn(provider, configDir, () => void refreshModels([id])) // until now it showed the models of no login
   const dir = cwd ? pathFor(cwd, configDir) : configDir
   const ps = isWin && !wslOf(cwd)
-  const loginCmd = provider === 'claude' ? envCmd({ CLAUDE_CONFIG_DIR: dir }, 'claude /login', ps) : envCmd({ CODEX_HOME: dir }, 'codex login', ps)
+  const loginCmd = {
+    claude: () => envCmd({ CLAUDE_CONFIG_DIR: dir }, 'claude /login', ps),
+    codex: () => envCmd({ CODEX_HOME: dir }, 'codex login', ps),
+    opencode: () => envCmd({ XDG_DATA_HOME: dir }, 'opencode auth login', ps),
+  }[provider]()
   return { account, loginCmd }
 }
 
@@ -142,7 +191,7 @@ export function refreshModels(ids?: string[]): Promise<void> {
   if (!ids && round) return round
   const p = Promise.all(listAccounts().filter((a) => !ids || ids.includes(a.id)).map(async (a) => {
     try {
-      setLiveModels(a.id, await (a.provider === 'claude' ? claudeModels(a) : codexLive(a)))
+      setLiveModels(a.id, await { claude: claudeModels, codex: codexLive, opencode: opencodeModelList, antigravity: agyModelList }[a.provider](a))
     } catch (err) {
       log('models', `${a.id}: ${err instanceof Error ? err.message : String(err)}`) // not logged in, offline: the last list stays
     }

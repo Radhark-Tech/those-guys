@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 vi.mock('../sidecar/host', () => ({ app: {}, Window: {}, notify: () => {}, desktop: {} }))
-import { parseClaude, parseCodex } from './history'
+import { parseClaude, parseCodex, parseOpencode } from './history'
 
 const j = (o: object) => JSON.stringify(o)
 
@@ -32,6 +32,19 @@ describe('history parsers', () => {
     const p = parseCodex(lines, 'codex-default')!
     expect(p).toMatchObject({ cwd: '/p/api', sessionId: 'c1', model: 'gpt-6-astra', title: 'explain the audio flow' })
     expect(p.entries.map((e) => e.t)).toEqual(['user', 'turn_start', 'text', 'text', 'turn_end'])
+  })
+
+  it('reads an OpenCode export: text parts only, model as provider/model', () => {
+    const x = {
+      info: { id: 'ses_1', directory: '/p/web' },
+      messages: [
+        { info: { role: 'user', time: { created: 1 } }, parts: [{ type: 'text', text: 'why is the build slow' }] },
+        { info: { role: 'assistant', providerID: 'deepseek', modelID: 'deepseek-v4-pro', time: { created: 2 } }, parts: [{ type: 'step-start' }, { type: 'tool' }, { type: 'text', text: 'The cache is off.' }] },
+      ],
+    }
+    const p = parseOpencode(x, 'opencode-default')!
+    expect(p).toMatchObject({ cwd: '/p/web', sessionId: 'ses_1', model: 'deepseek/deepseek-v4-pro', title: 'why is the build slow' })
+    expect(p.entries.map((e) => e.t)).toEqual(['user', 'turn_start', 'text', 'turn_end'])
   })
 
   it('skips a session with no real prompt', () => {

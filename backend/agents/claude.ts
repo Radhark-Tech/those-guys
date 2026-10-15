@@ -1,7 +1,7 @@
 import { query, type SDKMessage, type SDKUserMessage, type PermissionResult, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import type { Account, AgentEvent, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit } from '../../shared/types'
+import type { Account, AgentEvent, BlockedAction, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit, WorkflowView } from '../../shared/types'
 import { readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -35,6 +35,8 @@ export interface RunOptions {
   /** Reports activity independently of background shells. Return true to keep their connection alive while idle. */
   onBusy?: (busy: boolean) => boolean
   askPermission: (tool: string, summary: string) => Promise<PermissionDecision>
+  /** Antigravity's end-of-turn card: the rules to allow (always: kept for later runs too), what to do instead, or null (left as is). */
+  askBlocked?: (items: BlockedAction[]) => Promise<{ allow: string[]; always: boolean } | { instead: string } | null>
   askQuestions: (questions: Question[]) => Promise<Record<string, string> | null>
   /** on approval, the mode the chat builds in afterwards */
   askPlan: (plan: string) => Promise<{ mode: PermissionMode; model?: ModelChoice; team?: string } | { feedback: string }>
@@ -42,6 +44,8 @@ export interface RunOptions {
   mcp?: { command: string; args: string[]; env?: Record<string, string> }
   /** tools this chat may not use */
   disallow?: string[]
+  /** Claude runs each task as a workflow of agents */
+  ultracode?: boolean
   /** hands back controls for the running turn: its permission mode (Claude only), and steering */
   onLive?: (live: Live) => void
 }
@@ -50,6 +54,25 @@ export interface Live {
   setMode?: (m: PermissionMode) => void
   /** Adds a message to the running turn; false when the turn is already over (send it as the next turn instead). */
   steer: (text: string, images: string[]) => Promise<boolean>
+  /** Stops one background task (a workflow) and leaves the turn going (Claude only). */
+  stopTask?: (taskId: string) => void
+}
+
+/** The SDK's workflow_progress: phase entries, then one entry per agent with its latest state. */
+export function workflowOf(progress: any[]): Pick<WorkflowView, 'phases' | 'agents'> {
+  const phases = progress.filter((p) => p.type === 'workflow_phase').sort((a, b) => a.index - b.index).map((p) => String(p.title ?? ''))
+  const agents = progress.filter((p) => p.type === 'workflow_agent').sort((a, b) => a.index - b.index).map((a) => ({
+    label: String(a.label ?? a.promptPreview ?? ''),
+    ...(a.phaseIndex != null && { phase: a.phaseIndex - 1 }),
+    ...(a.model && { model: a.model }),
+    state: a.state === 'done' ? 'done' as const : /fail|error/.test(a.state) ? 'failed' as const : a.startedAt ? 'running' as const : 'queued' as const,
+    ...(a.state !== 'done' && a.lastToolName && { tool: [a.lastToolName, a.lastToolSummary].filter(Boolean).join(' · ') }),
+    ...(a.tokens != null && { tokens: a.tokens }),
+    ...(a.toolCalls != null && { toolCalls: a.toolCalls }),
+    ...(a.durationMs != null && { durationMs: a.durationMs }),
+    ...(a.resultPreview && { result: String(a.resultPreview).slice(0, 300) }),
+  }))
+  return { phases, agents }
 }
 
 const PLAN_WRITES = ['Edit', 'Write']
@@ -63,6 +86,8 @@ const sdkMode = (m: PermissionMode) => (m === 'agent' ? undefined : m === 'revie
 
 export function summarizeTool(name: string, input: any): string {
   if (!input || typeof input !== 'object') return ''
+  // a workflow's input is its whole script: its meta.name says it
+  if (name === 'Workflow') return String(input.name ?? /\bname:\s*['"`]([^'"`]+)/.exec(String(input.script ?? ''))?.[1] ?? '')
   return String(input.command ?? input.file_path ?? input.path ?? input.pattern ?? input.url ?? input.description ?? JSON.stringify(input)).slice(0, 160)
 }
 
@@ -236,11 +261,14 @@ export async function runClaude(o: RunOptions): Promise<void> {
       model: o.model,
       effort: o.effort as any,
       permissionMode: sdkMode(o.mode),
+      // Claude refuses Bypass unless asked for it explicitly; a chat switched to it mid-turn gets it from its next turn
+      ...(o.mode === 'bypassPermissions' && { allowDangerouslySkipPermissions: true }),
       resume: o.resume,
       additionalDirectories: o.dirs?.map((d) => pathFor(o.cwd, d)),
       ...(wslOf(o.cwd) ? { spawnClaudeCodeProcess: inWsl(o.cwd) } : {}),
       abortController,
       settingSources: ['user', 'project', 'local'],
+      ...(o.ultracode ? { settings: { ultracode: true } } : {}),
       ...(o.instructions ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: o.instructions } } : {}),
       // The user's own settings may register this app's MCP server; an agent inside the app must not drive the app.
       disallowedTools: ['mcp__those-guys', ...(o.mode === 'review' ? ['Edit', 'Write', 'NotebookEdit'] : []), ...(o.disallow ?? []).filter((x) => !PLAN_WRITES.includes(x))],
@@ -277,6 +305,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
 
   // 'agent' defers to the user's settings, which can't be re-applied mid-turn; it takes effect next turn.
   o.onLive?.({
+    stopTask: (id) => void q.stopTask(id).catch(() => {}),
     setMode: (m) => {
       const s = sdkMode(m)
       if (s) q.setPermissionMode(s).catch(() => {})
@@ -296,13 +325,30 @@ export async function runClaude(o: RunOptions): Promise<void> {
   let bgTasks = 0
   /** what those still running are, for the notice shown while the turn waits on them */
   let bgWork: string[] = []
+  let shownWork: string[] = [] // those the chat has no other view of
   let waitingOn = ''
+  const workflows = new Map<string, WorkflowView>() // by task id
   for await (const m of q as AsyncIterable<SDKMessage>) {
     if (o.signal.aborted) break // whatever the CLI says while it shuts down (abort errors, retries) is not part of the chat
     if (m.type === 'system' && (m as any).subtype === 'init') o.onSession(m.session_id)
     else if (m.type === 'system' && m.subtype === 'background_tasks_changed') {
       bgTasks = m.tasks.length
       bgWork = m.tasks.filter((t) => !t.ambient && t.task_type !== 'local_bash').map((t) => t.description)
+      shownWork = m.tasks.filter((t) => !t.ambient && t.task_type !== 'local_bash' && t.task_type !== 'local_workflow').map((t) => t.description)
+    }
+    // A workflow shows as a live card under its Workflow call, so its own waiting notice would only repeat it
+    else if (m.type === 'system' && m.subtype === 'task_started' && m.task_type === 'local_workflow' && m.tool_use_id) {
+      const wf: WorkflowView = { id: m.tool_use_id, taskId: m.task_id, name: m.workflow_name ?? '', description: m.description, status: 'running', startedAt: Date.now(), phases: [], agents: [] }
+      workflows.set(m.task_id, wf)
+      o.emit({ t: 'workflow', wf })
+    } else if (m.type === 'system' && m.subtype === 'task_progress' && workflows.has(m.task_id) && (m as any).workflow_progress) {
+      const wf = { ...workflows.get(m.task_id)!, ...workflowOf((m as any).workflow_progress) }
+      workflows.set(m.task_id, wf)
+      o.emit({ t: 'workflow', wf })
+    } else if (m.type === 'system' && m.subtype === 'task_notification' && workflows.has(m.task_id)) {
+      const wf: WorkflowView = { ...workflows.get(m.task_id)!, status: m.status, endedAt: Date.now() }
+      workflows.delete(m.task_id)
+      o.emit({ t: 'workflow', wf })
     }
     // Close only once nothing is left: permission prompts, questions and plans answer over this input, so the
     // turn that follows a background task needs it open (and closing it makes the CLI kill running tasks).
@@ -314,7 +360,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
       } else {
         o.onBusy?.(true)
         // Claude idles until a background agent reports, which can take many minutes: say so, or the chat looks hung.
-        const w = m.state === 'idle' && !pending.size ? bgWork.join(', ') : ''
+        const w = m.state === 'idle' && !pending.size ? shownWork.join(', ') : ''
         if (w && w !== waitingOn) o.emit({ t: 'notice', text: t('Waiting on background work: {work}. Send a message to steer, esc to stop.', { work: w }) })
         waitingOn = w
       }

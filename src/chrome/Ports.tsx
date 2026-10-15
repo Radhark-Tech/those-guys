@@ -111,7 +111,7 @@ async function openFolder(port: number) {
   }
 }
 
-/** A new chat in the active project with the server list in its composer: pick Claude or Codex there and ask. */
+/** A new chat in the active project with the server list in its composer: pick an agent there and ask. */
 async function discuss(list: Listener[]) {
   const pid = get().active
   if (!pid) return toast(t('Open a project first.'))
@@ -120,7 +120,7 @@ async function discuss(list: Listener[]) {
   await chatWithDraft(pid, `The servers listening on this computer right now:\n${rows.join('\n')}\n\n`)
 }
 
-/** The default model's mark (Claude or Codex): the chat Ask a chat opens. */
+/** The default model's agent mark: the chat Ask a chat opens. */
 function AskMark() {
   useApp((s) => s.accounts)
   const m = defaultModel()
@@ -229,7 +229,7 @@ function PortsPop() {
           <input type="checkbox" role="switch" checked={suggest} onChange={(e) => setPref({ portSuggest: e.target.checked })} />
           {t('Automatically suggest a free port')}
         </label>
-        <button className="po-lnk" disabled={!ports.list.length} title={t('Open a chat with this list, to ask Claude or Codex about it')} onClick={() => discuss(ports.list)}>
+        <button className="po-lnk" disabled={!ports.list.length} title={t('Open a chat with this list, to ask an agent about it')} onClick={() => discuss(ports.list)}>
           <AskMark />{t('Ask a chat')}
         </button>
         <button className="po-lnk" disabled={!dead} title={t('Stop the servers left behind by shells that are gone')} onClick={() => call('ports:cleanDead').catch(fail)}>

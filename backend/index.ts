@@ -33,6 +33,7 @@ import * as sync from './sync'
 import * as wsl from './wsl'
 import { modelsFor } from './agents/models'
 import * as versions from './agents/versions'
+import { agySweep, autoOff } from './agents/antigravity'
 import { checkForUpdate, whatsNew } from './update'
 import { startLog, log, brief, logFile } from './log'
 import { freshPath, isWin, samePath, slash, wslOf } from './platform'
@@ -360,6 +361,7 @@ function registerIpc() {
     }
   })
   handle('agents:outdated', () => agentsOutdated())
+  handle('antigravity:noAuto', () => autoOff())
   // here: the CLI this project's chats run; else the one the user's agents run (the picker's models are its)
   handle('agents:update', (_e, provider, projectId, here) => {
     const home = here ? projectPath(projectId) : wsl.agentHome()
@@ -384,6 +386,7 @@ function registerIpc() {
   handle('chats:work', (_e, id, mode) => chats.setWork(id, mode))
   handle('chats:title', (_e, id, title) => chats.setTitle(id, title, true))
   handle('chats:interrupt', (_e, id) => chats.interrupt(id))
+  handle('chats:stopTask', (_e, id, taskId) => chats.stopTask(id, taskId))
   handle('chats:steer', (_e, id, text, images) => chats.steer(id, text, images))
   handle('chats:compact', (_e, id) => chats.compactSafe(id))
   handle('chats:commands', (_e, id) => chats.commands(id))
@@ -577,7 +580,7 @@ function setMenu() {
     tray.set({
       icon: app.packaged ? join(app.resources, 'tray/trayTemplate.png') : join(import.meta.dirname, '../resources/tray/trayTemplate.png'),
       tooltip: 'Those guys',
-      menu: [{ label: t('Open those guys'), click: showWindow }, { type: 'separator' }, { label: t('Quit those guys'), click: () => app.quit() }],
+      menu: [{ label: t('Open those guys'), click: showWindow }, { label: t('Check for Updates…'), click: () => void checkForUpdate(true) }, { type: 'separator' }, { label: t('Quit those guys'), click: () => app.quit() }],
     })
   }
   // Windows shows no menu bar (the top bar is the title bar), only its shortcuts work, and Ctrl+C/Ctrl+R there
@@ -594,7 +597,7 @@ function setMenu() {
       ],
     },
     ...(isWin ? [] : [{ label: t('Window'), submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'close', accelerator: 'Cmd+Shift+W' }] } satisfies MenuItem]),
-    { role: 'help', submenu: [{ label: t('Reveal Debug Log'), click: () => desktop.reveal(logFile()) }] },
+    { role: 'help', submenu: [{ label: t('Check for Updates…'), click: () => void checkForUpdate(true) }, { label: t('Reveal Debug Log'), click: () => desktop.reveal(logFile()) }] },
   ])
 }
 
@@ -669,6 +672,7 @@ app.ready().then(() => {
   meetings.watchMic()
   gcal.start()
   watchSnapKeys()
+  agySweep()
   // Fresh model lists from the CLIs, then say which workflows lost their model; again daily, with whether the CLIs are behind.
   accounts.onAccountsChanged(() => chats.send('accounts:changed', null))
   const models = () => accounts.refreshModels().then(workflows.checkModels).catch((err) => log('models', String(err)))

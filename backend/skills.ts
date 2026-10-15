@@ -11,7 +11,7 @@ import { t } from '../shared/i18n'
 function dirOf(accountId: string, name?: string): string {
   const a = getAccount(accountId)
   if (!a) throw new Error(t('No such account'))
-  const home = a.provider === 'codex' ? codexHome(a) : a.configDir ?? join(homedir(), '.claude')
+  const home = { claude: a.configDir ?? join(homedir(), '.claude'), codex: codexHome(a), opencode: join(homedir(), '.config', 'opencode'), antigravity: join(homedir(), '.agents') }[a.provider]
   if (name != null && (!/^[\w.-]+$/.test(name) || name.startsWith('.'))) throw new Error(t('Bad skill name'))
   return name == null ? join(home, 'skills') : join(home, 'skills', name)
 }

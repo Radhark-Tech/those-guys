@@ -11,7 +11,7 @@ import { Loader } from './panes/AgentMark'
 import { SkillsView } from './chrome/Skills'
 import { ArtifactsView } from './chrome/Artifacts'
 import { PortAsk, loadPorts } from './chrome/Ports'
-import { Onboarding, Profile, loadProfile, WslPrompt, InstallPrompt, consoleOn, useConsole, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
+import { Onboarding, Settings, loadProfile, WslPrompt, InstallPrompt, consoleOn, useConsole, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
 import { CONSOLE, FILES, QUICK, prPid } from '../shared/types'
 import { t } from '../shared/i18n'
 
@@ -76,6 +76,7 @@ function useShortcuts() {
       const k = e.key.toLowerCase()
       const views = { '1': 'sessions', '2': 'code', '3': 'review', '4': 'skills', '5': 'artifacts', '6': 'workflows', '7': 'meetings', '8': 'console' } as const
       if (k in views && (k !== '8' || consoleOn())) { e.preventDefault(); set({ view: views[k as keyof typeof views] }); return }
+      if (k === ',') { e.preventDefault(); set({ view: 'settings' }); return }
       const inConsole = get().view === 'console' // the Console's panes answer the same keys, in its own workspace
       const pid = inConsole ? CONSOLE : get().active
       if (!pid) return
@@ -160,6 +161,8 @@ function Body({ side: { pid, view, pr } }: { side: Side }) {
     lazyView(<ReviewView />)
   ) : view === 'console' ? (
     lazyView(<ConsoleView />)
+  ) : view === 'settings' ? (
+    <Settings />
   ) : view === 'files' ? (
     <Code pid={FILES} />
   ) : view === 'quick' ? (
@@ -236,7 +239,6 @@ export function App() {
       <InstallPrompt />
       <UpdatePrompt />
       <WhatsNew />
-      <Profile />
       <PortAsk />
       <Onboarding />
     </div>

@@ -18,7 +18,7 @@ vi.mock('./log', () => ({ log: () => {} }))
 import { runClaude } from './agents/claude'
 import { searchWords } from '../shared/types'
 import { parseDiff } from '../src/review/diff'
-import { base, buildGuide, checkOf, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, mark, mergePrs, parseGuide, repoBatches, projectFor, setProjects, submitReview, testChat, testPrompt } from './prs'
+import { base, buildGuide, checkOf, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, mark, mergePrs, parseGuide, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt } from './prs'
 
 const found = (repo: string, number: number, updatedAt: string) => ({ number, title: `t${number}`, repository: { nameWithOwner: repo }, author: { login: 'ana' }, updatedAt, url: '', isDraft: false })
 
@@ -73,6 +73,15 @@ describe('prs', () => {
     expect(existsSync(dirs[2])).toBe(true)
     await cleanup('acme/app', 4)
     expect(existsSync(dirs[3])).toBe(false)
+  }, 30_000)
+  it('sweeps the checkouts of merged or closed PRs, keeping open ones and any with work in it', async () => {
+    const { dirs } = await fixture()
+    writeFileSync(join(dirs[2], 'f'), 'my edit')
+    gh.mockReset()
+    gh.mockImplementation(async (...a: string[]) => JSON.stringify({ state: a[2] === '1' ? 'OPEN' : 'MERGED' }))
+    await sweep()
+    expect(dirs.map((d) => existsSync(d))).toEqual([true, false, true, false])
+    gh.mockReset()
   }, 30_000)
   it("won't start a second test while the last one still runs", async () => {
     fake.home = mkdtempSync(join(tmpdir(), 'prs-'))

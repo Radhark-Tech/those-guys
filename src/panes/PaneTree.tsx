@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { useApp, curSession, acctColor, modelLabel, shown, sideSession, sideSid, SideCtx } from '../state/store'
+import { useApp, curSession, acct, acctColor, modelLabel, shown, sideSession, sideSid, SideCtx } from '../state/store'
 import { addPane, closePane, focusPane, movePane, recolorPane, renamePane, setTree, swapPanes, toggleZoom } from '../state/actions'
 import { isLeaf, leaves, setSizes, type Node, type Side, type Split } from './tree'
 import { openMenu, type MenuItem } from '../ui'
@@ -114,7 +114,7 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
         <span className="pmeta">{chat ? modelLabel(chat.meta.model) : pane.cmd ?? 'zsh'}</span>
         <span className="grow" />
         {chat && (
-          <button className={`pa ctx${chat.meta.ctx > 60 ? ' hot' : ''}`} disabled={chat.busy} title={t('Context {n}% used · click to /compact', { n: chat.meta.ctx })}
+          <button className={`pa ctx${chat.meta.ctx > 60 ? ' hot' : ''}`} disabled={chat.busy} title={t('Context {n}% used · click to /compact', { n: chat.meta.ctx }) + (acct(chat.meta.model.accountId)?.account.provider === 'antigravity' ? `\n${t('Context only. agy reports no cost or plan limits.')}` : '')}
             onClick={() => call('chats:compact', pane.chatId!)}>{t('compact ({n}%)', { n: chat.meta.ctx })}</button>
         )}
         <button className="pa" title={kbd(t('Split right ⌘D'))} onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' })}>◫</button>

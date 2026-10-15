@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: vi.fn() }))
-import { claudeMcp, inbox, planOnly, runClaude, type Live, type RunOptions } from './claude'
+import { claudeMcp, inbox, planOnly, runClaude, workflowOf, type Live, type RunOptions } from './claude'
 
 const msg = (content: string) => ({ type: 'user' as const, message: { role: 'user' as const, content }, parent_tool_use_id: null, session_id: '' })
 const options = (): RunOptions => ({
@@ -126,4 +126,22 @@ test('an agent kept from editing may still write its plan file, nothing else', a
   expect(await hook({ tool_input: { file_path: '/cfg/plans/bentley.md' } })).toEqual({})
   for (const p of ['/repo/src/a.ts', '/cfg/plans/../x', '/cfg/plansx/a.md', ''])
     expect((await hook({ tool_input: { file_path: p } })).hookSpecificOutput?.permissionDecision).toBe('deny')
+})
+
+test('a workflow\'s progress (as the SDK streamed it) becomes its phases and agents', () => {
+  const progress = [
+    { type: 'workflow_phase', index: 2, title: 'Check' },
+    { type: 'workflow_phase', index: 1, title: 'Count' },
+    { type: 'workflow_agent', index: 1, label: 'ts', phaseIndex: 1, model: 'claude-sonnet-5-5', state: 'done', startedAt: 1, lastToolName: 'StructuredOutput', tokens: 25183, toolCalls: 2, durationMs: 4331, resultPreview: '{"count":15}' },
+    { type: 'workflow_agent', index: 2, label: 'tsx', phaseIndex: 1, model: 'claude-sonnet-5-5', state: 'progress', startedAt: 1, lastToolName: 'Bash', lastToolSummary: 'find src/panes -name …', tokens: 23537, toolCalls: 1 },
+    { type: 'workflow_agent', index: 3, label: 'Add the two', phaseIndex: 2, state: 'start', queuedAt: 2 },
+  ]
+  expect(workflowOf(progress)).toEqual({
+    phases: ['Count', 'Check'],
+    agents: [
+      { label: 'ts', phase: 0, model: 'claude-sonnet-5-5', state: 'done', tokens: 25183, toolCalls: 2, durationMs: 4331, result: '{"count":15}' },
+      { label: 'tsx', phase: 0, model: 'claude-sonnet-5-5', state: 'running', tool: 'Bash · find src/panes -name …', tokens: 23537, toolCalls: 1 },
+      { label: 'Add the two', phase: 1, state: 'queued' },
+    ],
+  })
 })

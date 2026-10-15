@@ -3,6 +3,11 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
+const fake = vi.hoisted(() => ({ home: '' }))
+vi.mock('node:os', async (orig) => {
+  const os = await orig<typeof import('node:os')>()
+  return { ...os, homedir: () => fake.home || os.homedir() } // Bun's homedir ignores a stubbed HOME
+})
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: () => {} }))
 const codexSkills = vi.hoisted(() => vi.fn(async (_a: unknown, _cwd: string) => [] as { name: string; description: string; path: string }[]))
 vi.mock('./codex', () => ({ codexSkills }))
@@ -34,5 +39,27 @@ describe('codex prompts', () => {
     expect(await commandsFor(a, '/repo')).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'status' }), expect.objectContaining({ name: 'prompts:fix' }),
     ]))
+  })
+})
+
+describe('antigravity skills', () => {
+  it('lists the skills in the folders agy reads, ~/.agents winning a clash', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'agy-'))
+    const skill = (root: string, name: string, description: string) => {
+      mkdirSync(join(home, root, name), { recursive: true })
+      writeFileSync(join(home, root, name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\nbody`)
+    }
+    skill('.agents/skills', 'grill-me', 'Ask hard questions')
+    skill('.gemini/skills', 'grill-me', 'Shadowed')
+    skill('.gemini/config/skills', 'video', 'Make a video')
+    mkdirSync(join(home, '.agents/skills', 'notes')) // no SKILL.md
+    fake.home = home
+    const commands = await commandsFor({ id: 'antigravity-default', provider: 'antigravity', label: 'default' }, '/repo')
+    fake.home = ''
+    expect(commands).toContainEqual({ name: 'grill-me', description: 'Ask hard questions', argumentHint: '[prompt]' })
+    expect(commands).toContainEqual({ name: 'video', description: 'Make a video', argumentHint: '[prompt]' })
+    expect(commands.filter((c) => c.name === 'grill-me')).toHaveLength(1)
+    expect(commands.some((c) => c.name === 'notes')).toBe(false)
+    expect(commands.some((c) => c.name === 'add-dir')).toBe(true)
   })
 })

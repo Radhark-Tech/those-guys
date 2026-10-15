@@ -1,6 +1,6 @@
 // Whether the agent CLIs the user's chats run are behind what's out: an old codex lists old models and can't run
-// new ones. Codex chats run the user's own codex; Claude chats run the Claude Code bundled with the app (it updates
-// with the app), except in WSL, where they run that Linux's claude.
+// new ones. Codex and OpenCode chats run the user's own CLI; Claude chats run the Claude Code bundled with the app (it updates
+// with the app), except in WSL, where they run that Linux's claude. Antigravity's agy updates itself at every start.
 import { execFile } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { promisify } from 'node:util'
@@ -12,11 +12,11 @@ import { log } from '../log'
 
 const run = promisify(execFile)
 // Claude Code's stable channel trails latest; comparing with latest would nag everyone on stable.
-const PKG: Record<Provider, { name: string; tag: string }> = { codex: { name: '@openai/codex', tag: 'latest' }, claude: { name: '@anthropic-ai/claude-code', tag: 'stable' } }
+const PKG: Partial<Record<Provider, { name: string; tag: string }>> = { codex: { name: '@openai/codex', tag: 'latest' }, claude: { name: '@anthropic-ai/claude-code', tag: 'stable' }, opencode: { name: 'opencode-ai', tag: 'latest' } }
 
 /** `<cli> --version` where the agent runs (inside WSL from a login shell, like its chats); null when it isn't there. */
 export async function installedVersion(p: Provider, cwd?: string): Promise<string | null> {
-  const h = inHost(p, ['--version'], cwd, true)
+  const h = inHost(p === 'antigravity' ? 'agy' : p, ['--version'], cwd, true)
   try {
     const { stdout } = await run(h.cmd, h.args, { timeout: 20_000, windowsHide: true, shell: isWin && !h.wsl })
     return /\d+\.\d+\.\d+/.exec(stdout)?.[0] ?? null
@@ -26,12 +26,14 @@ export async function installedVersion(p: Provider, cwd?: string): Promise<strin
 }
 
 async function latestVersion(p: Provider): Promise<string | null> {
-  const r = await fetch(`https://registry.npmjs.org/-/package/${PKG[p].name}/dist-tags`, { signal: AbortSignal.timeout(15_000) })
-  return r.ok ? ((await r.json()) as Record<string, string>)[PKG[p].tag] ?? null : null
+  const pkg = PKG[p]
+  if (!pkg) return null
+  const r = await fetch(`https://registry.npmjs.org/-/package/${pkg.name}/dist-tags`, { signal: AbortSignal.timeout(15_000) })
+  return r.ok ? ((await r.json()) as Record<string, string>)[pkg.tag] ?? null : null
 }
 
-/** Only Claude Code inside WSL is the user's own; elsewhere the app runs its bundled copy. */
-const checked = (p: Provider, cwd?: string) => p === 'codex' || !!wslOf(cwd)
+/** Only Claude Code inside WSL is the user's own; elsewhere the app runs its bundled copy. agy keeps itself current. */
+const checked = (p: Provider, cwd?: string) => p !== 'antigravity' && (p !== 'claude' || !!wslOf(cwd))
 const key = (p: Provider, cwd?: string) => `${p}@${wslOf(cwd)?.distro ?? ''}`
 const cache = new Map<string, Promise<Outdated | null>>()
 const done = new Map<string, Outdated | null>()
@@ -64,6 +66,8 @@ export function recheck() {
  * npm's global folder is root's on a system Node: then it asks for sudo.
  */
 export function updateCmd(p: Provider, cwd: string, home = cwd): string {
+  if (p === 'opencode') return 'opencode upgrade' // it knows how it was installed (brew, npm, its script)
+  if (p === 'antigravity') return 'agy update'
   const npm = 'npm i -g @openai/codex@latest'
   const unix = p === 'claude' ? 'claude update' : `${npm} || sudo ${npm}`
   const w = wslOf(home)

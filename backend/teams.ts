@@ -85,8 +85,14 @@ const why = (err: unknown) =>
   (err as any)?.issues ? (err as any).issues.map((i: any) => `${i.path.join('.') || t('team')}: ${i.message}`).join('; ') : err instanceof Error ? err.message.split('\n')[0] : String(err)
 
 /** Write the team through a temp file. A new team (id '') gets a free id from its name. */
+/** agy takes no per-run MCP servers, so an Antigravity orchestrator would have no crew tools; it can be a worker. */
+function leadable(accountId: string) {
+  if (getAccount(accountId)?.provider === 'antigravity') throw new Error(t("Antigravity can't run a team's crew tools. Pick another agent for the orchestrator."))
+}
+
 export function saveTeam(input: Team): Team {
   const team = TeamSchema.parse(input)
+  leadable(team.model.accountId)
   mkdirSync(teamsDir(), { recursive: true })
   let id = team.id
   if (!id) {
@@ -127,6 +133,7 @@ export function startTeam(projectId: string, teamId: string, from?: string): Cha
   if (!team) throw new Error(t('That team is gone or its file is broken. Fix it in Workflows → Teams.'))
   const account = getAccount(team.model.accountId)
   if (!account) throw new Error(t("The team's orchestrator account is gone. Pick another model for it in Workflows → Teams."))
+  leadable(account.id)
   const model = { ...team.model, model: resolveModel(account, team.model.model).model }
   const cwd = from && getChat(from).meta?.cwd // the planner's folder, when it isn't the project's
   return createChat(projectId, model, team.mode, { title: team.name, ...(cwd && { cwd }), team: { id: team.id, name: team.name, instructions: team.instructions, workers: team.workers, chats: {}, ...(from ? { from } : {}) } })
@@ -147,6 +154,7 @@ function builderPrompt(text: string, draft?: TeamDraft) {
     ...models,
     '',
     'The orchestrator\'s permission mode, which its workers follow: "auto" (most things run, risky ones ask the user), "acceptEdits" (edits run, commands ask), "default" (everything asks). Use "auto" unless the request says otherwise.',
+    'Antigravity accounts can be workers only, never the orchestrator.',
     'Pick the models the request names. When it names none: a strong model for the orchestrator and the implementer, and a different provider for review when both are there.',
     'Roles are short lowercase nouns (implementer, reviewer, tester, docs…), each with a one-line brief without | characters.',
     'Write "instructions" for the orchestrator: how this team works through a task (who does what, in what order, what to check before moving on), in 3 to 8 sentences.',

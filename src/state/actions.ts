@@ -1,7 +1,7 @@
 import { call, errText } from '../api'
 import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, tabsOf, type AppState, type Pane, type Session, type Side as WinSide } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
-import { CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
+import { AGENT_NAME, CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
 import { disposeTerm } from '../panes/terms'
 import { closeProjectCode } from '../code/lifecycle'
 import { loadLook } from '../look'
@@ -278,7 +278,7 @@ export async function refreshAccounts() {
  * chats run (a chat's offer), else the one the user's agents run (the model picker's).
  */
 export async function updateAgent(pid: string, provider: Provider, here = false) {
-  const agent = provider === 'claude' ? 'Claude Code' : 'Codex'
+  const agent = AGENT_NAME[provider]
   await addPane(pid, 'shell', { cmd: await call('agents:update', provider, pid, here), name: t('Update {agent}', { agent }) })
   toast(t('Updating {agent} in the new pane. Its new models show up once it’s done.', { agent }))
 }
@@ -426,7 +426,7 @@ export async function discussMeeting(m: Meeting) {
 /** A new session in `pid` whose chat (the default model) has `text` in its composer, ready for a question. */
 export async function chatWithDraft(pid: string, text: string) {
   const model = defaultModel()
-  if (!model) return toast(t('Add a Claude or Codex account first: open the model picker in any chat.'))
+  if (!model) return toast(t('Add an agent account first: open the model picker in any chat.'))
   const meta = await call('chats:create', pid, model)
   drafts.set(meta.id, { text, imgs: [] }) // before its pane exists: a composer reads its draft only when it opens
   set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
@@ -524,7 +524,7 @@ async function makeShell(pid: string, cmd?: string, name?: string): Promise<Pane
 
 async function makeChat(pid: string, model = defaultModel()): Promise<Pane | null> {
   if (!model) {
-    toast(t('Add a Claude or Codex account first: open the model picker in any chat.'))
+    toast(t('Add an agent account first: open the model picker in any chat.'))
     return null
   }
   const meta = await call('chats:create', pid, model)
@@ -894,8 +894,17 @@ function flushChatEntries() {
   if (next !== chats) set({ chats: next })
 }
 
+/** A workflow no longer running leaves the bar; a chat no longer busy has none running. */
+function dropFlow(chatId: string, id?: string) {
+  const { [chatId]: flows, ...others } = get().liveFlows
+  if (!flows) return
+  const { [id ?? '']: _, ...rest } = flows
+  set({ liveFlows: id && Object.keys(rest).length ? { ...others, [chatId]: rest } : others })
+}
+
 export function onEvent(channel: string, payload: any) {
   if (channel === 'chat:entry') {
+    if (payload.entry.t === 'workflow') dropFlow(payload.chatId, payload.entry.wf.id) // ended: its card is in the chat now
     const urgent = ['permission', 'question', 'plan', 'error', 'turn_end'].includes(payload.entry.t)
     if (urgent) flushChatEntries()
     if (!urgent) {
@@ -928,7 +937,11 @@ export function onEvent(channel: string, payload: any) {
         }))
       }
     }
+  } else if (channel === 'chat:workflow') {
+    const lf = get().liveFlows
+    set({ liveFlows: { ...lf, [payload.chatId]: { ...lf[payload.chatId], [payload.wf.id]: payload.wf } } })
   } else if (channel === 'chat:busy') {
+    if (!payload.busy) dropFlow(payload.chatId)
     const c = chats[payload.chatId]
     if (c) set({ chats: { ...chats, [payload.chatId]: { ...c, busy: payload.busy } } })
     const next = !payload.busy && !c?.meta.team?.paused && c?.queue?.[0] // a paused orchestrator holds its queue until Resume

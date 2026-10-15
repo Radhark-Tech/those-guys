@@ -1,18 +1,18 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { canRecordMeetings, errText, isLinux, isWin, OS } from '../api'
+import { canRecordMeetings, errText, isLinux, isWin, kbd, OS } from '../api'
 import { create } from 'zustand'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import type { Prefs, FoundProject } from '../../shared/contracts'
+import type { Prefs, FoundProject, RailSection } from '../../shared/contracts'
 import type { Detected } from '../look'
-import { SOUNDS, type Sound, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../shared/types'
+import { AGENT_NAME, SOUNDS, type Sound, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../shared/types'
 import { LANGS, dateLocale, notesIn, t, type Lang, type LangPref } from '../../shared/i18n'
 import { AgentMark } from '../panes/AgentMark'
-import type { RailIconSet } from './RailIcons'
+import { SettingIcon, type RailIconSet, type SettingIconName } from './RailIcons'
 import { reloadApp } from '../ui'
 import { CalendarSettings } from '../meetings/Calendar'
 import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts, updateAgent } from '../state/actions'
-import { toast, useApp } from '../state/store'
+import { set, toast, useApp } from '../state/store'
 import { importEditorLook } from './LookPrompt'
 
 /* First run: sync with GitHub (it brings the rest from another computer), or who you are, notifications and the app's look; then your CLI projects. Each step is saved, so a restart resumes it. */
@@ -21,7 +21,7 @@ type Step = NonNullable<Prefs['onboard']>
 const STEPS: Step[] = ['sync', 'name', 'notify', 'look', 'import']
 
 // wslPending: the WSL offer may still come (Windows), so other offers wait for it
-const useProfile = create<{ prefs: Prefs | null; profile: boolean; importing: boolean; wslPending: boolean }>(() => ({ prefs: null, profile: false, importing: false, wslPending: isWin }))
+const useProfile = create<{ prefs: Prefs | null; importing: boolean; wslPending: boolean }>(() => ({ prefs: null, importing: false, wslPending: isWin }))
 
 export async function loadProfile() {
   useProfile.setState({ prefs: await window.tg.call('prefs:get') })
@@ -29,7 +29,7 @@ export async function loadProfile() {
   window.tg.on((ch, payload) => {
     if (ch !== 'prefs:changed') return
     const p = payload as Partial<Prefs>
-    if (p.lang !== undefined) return reloadApp()
+    if (p.lang !== undefined || p.monoFont !== undefined) return reloadApp()
     useProfile.setState((s) => ({ prefs: { ...s.prefs, ...p } }))
     if (p.theme) applyTheme(p.theme, true)
     if (p.darkTheme) applyDark(p.darkTheme)
@@ -45,6 +45,9 @@ export const useRailIcons = (): RailIconSet => {
 /** The Console in the rail and on ⌘8; off until turned on in Settings. */
 export const useConsole = () => useProfile((s) => s.prefs?.console) === true
 export const consoleOn = () => useProfile.getState().prefs?.console === true
+const SHOWN: RailSection[] = []
+/** The sidebar sections turned off in Settings. */
+export const useHidden = () => useProfile((s) => s.prefs?.hidden) ?? SHOWN
 export const useCalRail = () => useProfile((s) => s.prefs?.calRail) !== false
 /** A shell pane's "port in use" offers a free port; on unless turned off. */
 export const usePortSuggest = () => useProfile((s) => s.prefs?.portSuggest) !== false
@@ -117,6 +120,22 @@ function LangPick() {
   )
 }
 
+/** The code font: terminals and the editor measure it once, so the window reloads in it. */
+function FontPick() {
+  const font = useProfile((s) => s.prefs?.monoFont) ?? 'fira'
+  return (
+    <div className="tgls">
+      <label className="tgl">
+        <span>{t('Code font')}</span>
+        <select value={font} onChange={(e) => void setPref({ monoFont: e.target.value as Prefs['monoFont'] }).then(reloadApp)}>
+          <option value="fira">Fira Code</option>
+          <option value="jetbrains">JetBrains Mono</option>
+        </select>
+      </label>
+    </div>
+  )
+}
+
 export function pickPalette(mode: 'light' | 'dark', name: string) {
   if (mode === 'dark') { applyDark(name as DarkTheme); setPref({ darkTheme: name as DarkTheme }) }
   else { applyLight(name as LightTheme); setPref({ lightTheme: name as LightTheme }) }
@@ -182,6 +201,7 @@ function ImportStep({ onDone }: { onDone: () => void }) {
   const [found, setFound] = useState<FoundProject[] | null>(null)
   const [pick, setPick] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
+  const agy = useApp((s) => s.accounts.some((a) => a.account.provider === 'antigravity'))
   useEffect(() => {
     window.tg.call('history:scan').then((f) => {
       setFound(f)
@@ -205,9 +225,9 @@ function ImportStep({ onDone }: { onDone: () => void }) {
   return (
     <>
       <h3>{t('Bring in your projects?')}</h3>
-      <p>{t('These folders have Claude Code or Codex sessions from the last 30 days. Picked ones open as projects, with their sessions in the sidebar marked done, ready to pick back up.')}</p>
+      <p>{t('These folders have Claude Code, Codex or OpenCode sessions from the last 30 days. Picked ones open as projects, with their sessions in the sidebar marked done, ready to pick back up.')}</p>
       {!found ? (
-        <p className="imscan">{t('Looking through your Claude Code and Codex history…')}</p>
+        <p className="imscan">{t('Looking through your Claude Code, Codex and OpenCode history…')}</p>
       ) : !found.length ? (
         <p className="imscan">{t('No recent sessions found.')}</p>
       ) : (
@@ -227,6 +247,12 @@ function ImportStep({ onDone }: { onDone: () => void }) {
               </details>
             </div>
           ))}
+        </div>
+      )}
+      {agy && (
+        <div className="imrow off" title={t("agy keeps its chats in a format that changes with its updates. Chats started here with Antigravity still pick back up.")}>
+          <span className="immark" style={{ color: 'var(--antigravity)' }}><AgentMark provider="antigravity" /></span>
+          <b>Antigravity</b><small>{t("can't import past chats yet")}</small>
         </div>
       )}
       <div className="acts">
@@ -284,7 +310,7 @@ export function Onboarding() {
         {step === 'look' && (
           <>
             <h3>{t('Pick your look')}</h3>
-            <p>{t('You can change it anytime from your profile.')}</p>
+            <p>{t('You can change it anytime in Settings.')}</p>
             <ThemePick />
             {editors.map((d) => (
               <div key={d.product} className="onbrow">
@@ -304,11 +330,18 @@ export function Onboarding() {
   )
 }
 
-function ConsoleSetting() {
+const SECTIONS: [RailSection, string][] = [['code', t('Code')], ['review', t('Review')], ['skills', 'Skills'], ['artifacts', t('Artifacts')], ['workflows', t('Workflows & teams')], ['meetings', t('Meetings')]]
+
+/** Which sections the sidebar shows: all but Sessions can go, and the Console is off until turned on. */
+function SidebarSettings() {
   const on = useConsole()
+  const hidden = useHidden()
   return (
     <div className="tgls">
-      <Toggle on={on} set={(v) => setPref({ console: v })} label={t('Show the Console')} hint={t('A sidebar item (⌘8) with terminals and split panes that need no project, opened in your home folder.')} />
+      {SECTIONS.map(([s, label]) => (
+        <Toggle key={s} on={!hidden.includes(s)} set={(v) => setPref({ hidden: v ? hidden.filter((x) => x !== s) : [...hidden, s] })} label={label} />
+      ))}
+      <Toggle on={on} set={(v) => setPref({ console: v })} label={t('Console')} hint={t('A sidebar item (⌘8) with terminals and split panes that need no project, opened in your home folder.')} />
     </div>
   )
 }
@@ -455,7 +488,7 @@ export function InstallPrompt() {
   }, [])
   const m = missing.find((x) => !asked.includes(x.provider))
   if (!m || !pid || !ready) return null
-  const name = m.provider === 'claude' ? 'Claude Code' : 'Codex'
+  const name = AGENT_NAME[m.provider]
   const later = () => setPref({ installAsked: [...asked, m.provider] })
   const install = async () => {
     later()
@@ -482,7 +515,7 @@ export function UpdatePrompt() {
   const asked = useProfile((s) => s.prefs?.updateAsked) ?? {}
   const o = useApp((s) => s.outdated).find((x) => asked[x.provider] !== x.latest)
   if (!o || !pid || !ready) return null
-  const name = o.provider === 'claude' ? 'Claude Code' : 'Codex'
+  const name = AGENT_NAME[o.provider]
   const later = () => setPref({ updateAsked: { ...asked, [o.provider]: o.latest } })
   const update = () => {
     later()
@@ -532,74 +565,49 @@ export function WhatsNew() {
   )
 }
 
-/** The avatar in the top bar that opens the profile. */
+/** The avatar in the top bar that opens Settings. */
 export function Avatar() {
   const name = useProfile((s) => s.prefs?.name)
-  return <button className="avatar" title={name ? t('{name} · profile', { name }) : t('Profile')} aria-label={t('Your profile')} onClick={() => useProfile.setState({ profile: true })}>{initial(name)}</button>
+  return <button className="avatar" title={kbd(name ? t('{name} · settings ⌘,', { name }) : t('Settings ⌘,'))} aria-label={t('Settings')} onClick={() => set({ view: 'settings' })}>{initial(name)}</button>
 }
 
-export function Profile() {
-  const open = useProfile((s) => s.profile)
+/** Settings as an app view: every section on one board, as cards in columns, so it fits with little or no scroll. */
+export function Settings() {
   const name = useProfile((s) => s.prefs?.name) ?? ''
   const [draft, setDraft] = useState(name)
-  useEffect(() => setDraft(name), [open, name])
-  if (!open) return null
-  const close = () => {
-    if (draft.trim() && draft.trim() !== name) setPref({ name: draft.trim() })
-    useProfile.setState({ profile: false })
-  }
+  const agy = useApp((s) => s.accounts.some((a) => a.account.provider === 'antigravity'))
+  const icons = useRailIcons()
+  useEffect(() => setDraft(name), [name])
+  const card = (icon: SettingIconName, c: string, title: string, body: ReactNode) => (
+    <section className="card" style={{ ['--c' as any]: `var(${c})` }}><h4><SettingIcon name={icon} set={icons} />{title}</h4>{body}</section>
+  )
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && close()} onKeyDown={(e) => e.key === 'Escape' && close()}>
-      <div className="dlg profdlg" role="dialog" aria-label={t('Your profile')}>
-        <div className="profhd">
-          <h3>{t('Your profile')}</h3>
-          <button className="pa" aria-label={t('Close')} onClick={close}>×</button>
-        </div>
-        <div className="card me">
+    <div className="view setv">
+      <div className="setin">
+        <div className="sethd">
           <span className="avatar big">{initial(draft || name)}</span>
           <input className="onbin" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => draft.trim() && setPref({ name: draft.trim() })} maxLength={40} aria-label={t('Your name')} />
+          <span className="mono">{t('Settings')} · {t('Version {v}', { v: __APP_VERSION__ })}</span>
         </div>
-        <section className="card">
-          <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg></span>{t('Notifications & sounds')}</h4>
-          <NotifySettings />
-          <div className="onbrow">
-            <button className="btn" onClick={() => window.tg.call('notify:test', t('Test notification'), t('This is how those guys tells you an agent needs you.'))}>{t('Send a test')}</button>
-            <button className="btn ghost" onClick={() => window.tg.call('notify:settings')}>{t('Open notification settings ↗')}</button>
-          </div>
-        </section>
-        <section className="card">
-          <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></svg></span>{t('Appearance')}</h4>
-          <ThemePick />
-          <LangPick />
-        </section>
-        <section className="card">
-          <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></svg></span>App</h4>
-          <AppSettings />
-          <p className="mono">{t('Version {v}', { v: __APP_VERSION__ })}</p>
-        </section>
-        <section className="card">
-          <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><path d="M4 17l6-6-6-6" /><path d="M12 19h8" /></svg></span>{t('Console')}</h4>
-          <ConsoleSetting />
-        </section>
-        <section className="card">
-          <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><circle cx="6" cy="6" r="3" /><circle cx="18" cy="18" r="3" /><path d="M6 9v12" /><path d="M12 6h4a2 2 0 0 1 2 2v7" /><path d="M15 3l-3 3 3 3" /></svg></span>{t('Review')}</h4>
-          <ReviewSettings />
-        </section>
-        {!isWin && (
-          <section className="card">
-            <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /></svg></span>Google Calendar</h4>
-            <CalendarPrefs />
-          </section>
-        )}
-        <section className="card">
-          <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" /><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" /><path d="M21 3v5h-5M3 21v-5h5" /></svg></span>{t('Sync')}</h4>
-          <SyncSettings />
-        </section>
-        <section className="card">
-          <h4><span className="ico"><svg viewBox="0 0 24 24" aria-hidden><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M7 10l5 5 5-5M12 15V3" /></svg></span>{t('Your CLI history')}</h4>
-          <p>{t('Bring in projects and sessions from Claude Code and Codex.')}</p>
-          <div className="onbrow"><button className="btn" onClick={() => useProfile.setState({ profile: false, importing: true })}>{t('Import sessions…')}</button></div>
-        </section>
+        <div className="setgrid">
+          {card('notify', '--warn', t('Notifications & sounds'), <>
+            <NotifySettings />
+            <div className="onbrow">
+              <button className="btn" onClick={() => window.tg.call('notify:test', t('Test notification'), t('This is how those guys tells you an agent needs you.'))}>{t('Send a test')}</button>
+              <button className="btn ghost" onClick={() => window.tg.call('notify:settings')}>{t('Open notification settings ↗')}</button>
+            </div>
+          </>)}
+          {card('theme', '--dev', t('Appearance'), <><ThemePick /><LangPick /><FontPick /></>)}
+          {card('sidebar', '--codex', t('Sidebar'), <SidebarSettings />)}
+          {card('app', '--brand', 'App', <AppSettings />)}
+          {card('review', '--ok', t('Review'), <ReviewSettings />)}
+          {!isWin && card('calendar', '--db', 'Google Calendar', <CalendarPrefs />)}
+          {card('sync', '--gemini', t('Sync'), <SyncSettings />)}
+          {card('history', '--tunnel', t('Your CLI history'), <>
+            <p>{agy ? t("Bring in projects and sessions from Claude Code, Codex and OpenCode. Antigravity's stay in agy for now.") : t('Bring in projects and sessions from Claude Code, Codex and OpenCode.')}</p>
+            <div className="onbrow"><button className="btn" onClick={() => useProfile.setState({ importing: true })}>{t('Import sessions…')}</button></div>
+          </>)}
+        </div>
       </div>
     </div>
   )

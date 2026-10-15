@@ -51,7 +51,7 @@ const tools: Record<string, (a: any) => Promise<unknown> | unknown> = {
   chat_start: async ({ projectId, prompt, model }: { projectId: string; prompt: string; model?: ModelChoice }) => {
     await workspace(projectId)
     const pane = await addPane(projectId, 'chat', { model })
-    if (!pane?.chatId) throw new Error('No Claude or Codex account is set up in the app yet.')
+    if (!pane?.chatId) throw new Error('No agent account is set up in the app yet.')
     await call('chats:send', pane.chatId, prompt)
     return { paneId: pane.sid, chatId: pane.chatId }
   },

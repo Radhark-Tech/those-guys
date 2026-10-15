@@ -7,10 +7,11 @@ import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../shared/types'
 import { call, errText, isWin, kbd, OS } from '../api'
 import { WinControls } from './WinControls'
-import { Avatar, setPref, pickPalette, useRailIcons, useCalRail, useConsole } from './Onboarding'
+import { Avatar, setPref, pickPalette, useRailIcons, useCalRail, useConsole, useHidden } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
 import { PortsButton } from './Ports'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
+import type { RailSection } from '../../shared/contracts'
 import { CONSOLE, DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../shared/types'
 import { CHAT_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from '../panes/ChatPane'
 import { leaves } from '../panes/tree'
@@ -255,9 +256,10 @@ export function Rail({ i }: { i: number }) {
   const icons = useRailIcons()
   const calRail = useCalRail()
   const consoleOn = useConsole()
+  const hidden = useHidden()
   useEffect(() => { if (view === 'console' && !consoleOn) set({ view: 'sessions' }) }, [view, consoleOn]) // turned off while open
   const tint = (c: string) => ({ ['--c' as any]: icons === 'solid' ? 'var(--text)' : `var(${c})` }) // Solid has no per-view colour
-  const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, keys: string) => (
+  const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, keys: string) => !hidden.includes(v as RailSection) && (
     <button className="nv" aria-current={view === v} style={tint(c)} onClick={() => (focusSide(i), set({ view: v }))} title={kbd(`${label} ${keys}`)}>
       <RailIcon name={v} set={icons} />
       <small>{label}</small>
@@ -273,12 +275,12 @@ export function Rail({ i }: { i: number }) {
       {nv('workflows', t('Workflows & teams'), '--tunnel', '⌘6')}
       {consoleOn && nv('console', t('Console'), '--dev', '⌘8')}
       <hr className="rsep" />
-      <button className="nv" aria-current={view === 'meetings'} style={tint('--db')} onClick={() => (focusSide(i), liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? t('Meetings · {status} ⌘7', { status: REC[rec] }) : t('Meetings ⌘7'))}>
+      {(!hidden.includes('meetings') || rec) && <button className="nv" aria-current={view === 'meetings'} style={tint('--db')} onClick={() => (focusSide(i), liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? t('Meetings · {status} ⌘7', { status: REC[rec] }) : t('Meetings ⌘7'))}>
         <RailIcon name="meetings" set={icons} />
         {rec && <span className={rec === 'recording' ? 'led rec' : 'led busy rec'} style={{ ['--sc' as any]: 'var(--rec)' }} />}
         <small>{rec === 'recording' ? t('Recording') : rec === 'paused' ? t('Paused') : t('Meetings')}</small>
-      </button>
-      {calRail && !split && <NextMeeting />}
+      </button>}
+      {calRail && !split && !hidden.includes('meetings') && <NextMeeting />}
       <button className="nv theme" style={tint('--dev')} title={kbd(t('Theme · ⌥⌘T flips light/dark'))} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(mirrored ? r.left - 266 : r.right + 6, r.top, themeMenu(icons)) }}>
         <RailIcon name="theme" set={icons} />
         <small>{t('Theme')}</small>

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { useApp, get, set, acctIcon, modelLabel, effortLabel, defaultModel, parseWs, shown, effortsOf, lowest } from '../state/store'
+import { useApp, get, set, acctIcon, modelLabel, effortLabel, defaultModel, parseWs, shown, effortsOf, lowest, shownModels } from '../state/store'
 import { onEvent, loadChat, send, steer, startMeeting, recordEvent, applyTheme, applyDark, applyLight } from '../state/actions'
 import { CAL, VIDEO, hm, who } from '../meetings/Calendar'
 import { Transcript, stitch } from '../panes/ChatPane'
 import { call, errText, slash } from '../api'
 import { noAutocorrect } from '../ui'
-import { QUICK, MEETING_LANGS, type CalEvent, type Meeting, type MeetingBrief, type MeetingLang, type ModelChoice } from '../../shared/types'
+import { AGENT_NAME, QUICK, MEETING_LANGS, type CalEvent, type Meeting, type MeetingBrief, type MeetingLang, type ModelChoice } from '../../shared/types'
 import { dateLocale, getLang, t } from '../../shared/i18n'
 import '../styles/quick.css'
 
@@ -111,7 +111,7 @@ export function QuickBar() {
   useEffect(() => window.tg.on((ch, p) => void (ch === 'meeting:snapshot' && p.manual && set({ toast: t('Snapshot saved to the meeting') }))), [])
   if (!ready) return null
   if (nudge && !meeting) return <Nudge ev={nudge} /> // recording needs no model
-  if (!model) return <Note text={t('Add a Claude or Codex account first: open the model picker in any chat.')} />
+  if (!model) return <Note text={t('Add an agent account first: open the model picker in any chat.')} />
   return meeting
     ? <MeetingBar model={model} pick={pick} />
     : <AskBar model={model} pick={pick} atts={atts} setAtts={setAtts} />
@@ -386,8 +386,8 @@ function ModelMenu({ value, onPick, fixed }: { value: ModelChoice; onPick: (m: M
     <div className="qmenu">
       {accounts.map((a) => (
         <div key={a.account.id}>
-          <div className="qmh">{a.account.provider === 'claude' ? 'Claude Code' : 'Codex'} · {a.account.label}</div>
-          {a.models.map((m) => {
+          <div className="qmh">{AGENT_NAME[a.account.provider]} · {a.account.label}</div>
+          {shownModels(a, value.accountId === a.account.id ? value.model : undefined).map((m) => {
             const on = value.accountId === a.account.id && value.model === m.id
             const effort = m.efforts.includes(value.effort) ? value.effort : m.efforts.includes('high') ? 'high' : m.efforts[0] ?? 'medium'
             return (
@@ -575,7 +575,7 @@ function Nudge({ ev }: { ev: CalEvent }) {
 /* ---------- boot: the parts of the app's state the bar shows ---------- */
 
 // what the bar listens to; the rest (reveals, workflows, sync…) is the app window's
-const EVENTS = new Set(['chat:entry', 'chat:meta', 'chat:busy', 'chat:reload', 'chat:error', 'accounts:changed', 'limits', 'meeting:state', 'meeting:level', 'meeting:warn', 'meeting:segment', 'cal:nudge'])
+const EVENTS = new Set(['chat:entry', 'chat:workflow', 'chat:meta', 'chat:busy', 'chat:reload', 'chat:error', 'accounts:changed', 'limits', 'meeting:state', 'meeting:level', 'meeting:warn', 'meeting:segment', 'cal:nudge'])
 
 async function look() {
   const prefs = await call('prefs:get')

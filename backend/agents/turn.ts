@@ -4,7 +4,13 @@ import { getAccount } from '../accounts'
 import { resolveModel } from './models'
 import { runClaude, type RunOptions } from './claude'
 import { runCodex } from './codex'
+import { runOpencode } from './opencode'
+import { runAntigravity } from './antigravity'
 import { t } from '../../shared/i18n'
+
+const RUN = { claude: runClaude, codex: runCodex, opencode: runOpencode, antigravity: runAntigravity }
+/** One turn on the account's own agent CLI. */
+export const runAgent = (o: RunOptions) => RUN[o.account.provider](o)
 
 /**
  * One read-only turn on the picked agent, nothing saved: it may look around `cwd` but can't change it, and every
@@ -35,7 +41,7 @@ export async function oneTurn(model: ModelChoice, cwd: string, prompt: string, s
     askPlan: async () => ({ feedback: 'No plan needed. Reply with the JSON block only.' }),
   }
   mkdirSync(cwd, { recursive: true })
-  await (account.provider === 'claude' ? runClaude(o) : runCodex(o))
+  await runAgent(o)
   if (!reply.trim()) throw new Error(failed || (timeout.aborted ? t('The agent took too long.') : t('The agent sent no reply.')))
   return reply
 }

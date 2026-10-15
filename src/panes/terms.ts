@@ -41,11 +41,11 @@ const theme = () => {
     white: t('ansiWhite', css('--muted')), brightWhite: t('ansiBrightWhite', css('--text')),
   }
 }
-/** Terminal font: your VS Code terminal font, else your editor font, else ours. */
+/** Terminal font: your VS Code terminal font, else your editor font, else the app's code font. */
 const font = () => {
   const s = useLook.getState().look?.settings ?? {}
   return {
-    fontFamily: [s['terminal.integrated.fontFamily'] ?? s['editor.fontFamily'], "'JetBrains Mono'", 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'].filter(Boolean).join(', '),
+    fontFamily: [s['terminal.integrated.fontFamily'] ?? s['editor.fontFamily'], css('--mono')].filter(Boolean).join(', '),
     fontSize: Number(s['terminal.integrated.fontSize'] ?? s['editor.fontSize'] ?? 12) || 12,
   }
 }

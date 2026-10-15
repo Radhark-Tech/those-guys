@@ -71,13 +71,17 @@ mv "$1" "$2.old" && { mv "$2" "$1" || mv "$2.old" "$1"; }; rm -rf "$2.old"; open
 
 let offered = '' // the release already offered this run: Later means until the next launch or a newer release
 // ponytail: goes through the user's `gh` login since the repo is private; no gh or no login = no prompt.
-/** At launch and hourly while open (index.ts). */
-export async function checkForUpdate(): Promise<void> {
+/** At launch and hourly while open (index.ts); `manual` (Check for Updates…) asks again and says when there's nothing new. */
+export async function checkForUpdate(manual = false): Promise<void> {
   if (!app.packaged) return
   try {
     const { stdout } = await run('gh', ['api', `repos/${REPO}/releases/latest`, '--jq', '[.tag_name, .html_url, ([.assets[].name] | join("/"))] | @tsv'], { timeout: 15000 })
     const [tag, url, assets = ''] = stdout.trim().split('\t')
-    if (!tag || tag === offered || !isNewer(app.version, tag) || !assets.split('/').some((a) => releaseAsset(a))) return
+    if (!tag || !isNewer(app.version, tag) || !assets.split('/').some((a) => releaseAsset(a))) {
+      if (manual) void dialog.ask({ title: t("You're up to date"), detail: t('Those guys {version} is the latest version.', { version: app.version }), buttons: ['OK'] })
+      return
+    }
+    if (tag === offered && !manual) return
     offered = tag
     const response = await dialog.ask({
       title: t('Those guys {version} is available', { version: tag.replace(/^v/, '') }),
@@ -91,7 +95,9 @@ export async function checkForUpdate(): Promise<void> {
       dialog.ask({ kind: 'error', title: t('Update failed'), detail: String(err?.message ?? err), buttons: [t('Open on GitHub'), 'OK'] })
         .then((response) => { if (response === 0) void desktop.open(url) })
     })
-  } catch {}
+  } catch (err) {
+    if (manual) void dialog.ask({ kind: 'error', title: t("Couldn't check for updates"), detail: String((err as Error)?.message ?? err), buttons: ['OK'] })
+  }
 }
 
 /** Releases after `seen` up to `cur`, as listed (newest first); no `seen` (updated from before this existed) = just `cur`'s. */

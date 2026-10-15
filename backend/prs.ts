@@ -11,8 +11,8 @@ import { QUICK, prPid, searchWords, type LineComment, type ModelChoice, type Pr,
 import { ReviewGuideSchema } from '../shared/api'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
-import { runClaude, type RunOptions } from './agents/claude'
-import { runCodex } from './agents/codex'
+import type { RunOptions } from './agents/claude'
+import { runAgent } from './agents/turn'
 import { allChats, createChat, isBusy, logOf, outDirMade, send, sendSafe } from './chats'
 import { gitStatus, remoteKey } from './git'
 import { getPrefs } from './look'
@@ -138,6 +138,7 @@ const changed = () => send('prs:changed', null)
  * GitHub's own search (-author:x, label:y, draft:false); open only, unless q says otherwise.
  */
 export async function listPrs(scope: 'mine' | 'repos' = 'mine', q = ''): Promise<Pr[]> {
+  void sweep()
   const words = searchWords(q)
   const state = words.some((w) => /^(state|is):(open|closed|merged)$/i.test(w)) ? [] : ['--state=open']
   // after --, a -author:x is GitHub's, not a flag of gh's
@@ -339,6 +340,22 @@ export const cleanup = (repo: string, n: number) => serial(async () => {
   await gitIn(p.path, 'update-ref', '-d', prRef(n)).catch(() => {})
 })
 
+let swept = 0
+/**
+ * Remove the checkouts of PRs merged or closed since, at most once an hour: each holds a whole build (node_modules...).
+ * cleanup keeps any with work or an agent in it; a -work folder is the user's and stays.
+ */
+export async function sweep() {
+  if (Date.now() - swept < 3_600_000) return
+  swept = Date.now()
+  const dirs = (d: string) => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name) : [])
+  const root = reviewsDir()
+  for (const o of dirs(root)) for (const r of dirs(join(root, o))) for (const d of dirs(join(root, o, r))) {
+    const n = Number(/^pr-(\d+)$/.exec(d)?.[1])
+    if (n) await gh('pr', 'view', String(n), '--repo', `${o}/${r}`, '--json', 'state').then((s) => (JSON.parse(s).state === 'OPEN' ? undefined : cleanup(`${o}/${r}`, n))).catch(() => {})
+  }
+}
+
 export async function reveal(repo: string, n: number) {
   const p = await projectFor(repo)
   const dir = await treeDir(p, repo, n)
@@ -477,7 +494,7 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice, no
     const run = async (x: RunOptions) => {
       reply = ''
       reading.add(cwd)
-      await (account.provider === 'claude' ? runClaude(x) : runCodex(x)).finally(() => reading.delete(cwd))
+      await runAgent(x).finally(() => reading.delete(cwd))
       if (!reply.trim()) throw new Error(failed || (signal.aborted ? t('The agent took too long.') : t('The agent sent no reply.')))
       return parseGuide(reply, d.headSha)
     }

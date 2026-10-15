@@ -163,7 +163,7 @@ function Editor({ initial }: { initial: Team }) {
 
 /** The orchestrator on top, its workers under it: each a role, a model on any account, permissions and one line on what it's for. */
 function Organogram({ f, upd, setWorker }: { f: Team; upd: (p: Partial<Team>) => void; setWorker: (i: number, p: Partial<Worker>) => void }) {
-  const pick = (el: Element, value: ModelChoice, onPick: (m: ModelChoice) => void) => popAt(el, <ModelPicker value={value} onPick={onPick} />)
+  const pick = (el: Element, value: ModelChoice, onPick: (m: ModelChoice) => void, lead?: boolean) => popAt(el, <ModelPicker value={value} onPick={onPick} lead={lead} />)
   const free = (role: string) => {
     let r = role
     for (let n = 2; f.workers.some((w) => w.role.toLowerCase() === r.toLowerCase()); n++) r = `${role} ${n}`
@@ -187,7 +187,7 @@ function Organogram({ f, upd, setWorker }: { f: Team; upd: (p: Partial<Team>) =>
     <div className="org">
       <div className="oc lead">
         <span className="k">{t('Orchestrator')}</span>
-        {chip(f.model, (el) => pick(el, f.model, (m) => upd({ model: m })))}
+        {chip(f.model, (el) => pick(el, f.model, (m) => upd({ model: m }), true))}
         <button className="pchip" title={t('Permissions: click to change')} onClick={() => upd({ mode: nextMode(f.mode) })}>{modeName(f.mode)}</button>
         <span className="lnote">{t('Workers follow this mode: what it allows they just do; for anything more, the orchestrator asks you.')}</span>
       </div>

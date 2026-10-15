@@ -17,6 +17,16 @@ export const CLAUDE: ModelInfo[] = [
 ]
 
 export const codexHome = (a: Account) => a.configDir ?? join(homedir(), '.codex')
+/** The user's own OpenCode keeps its logins and sessions here ($XDG_DATA_HOME/opencode). */
+export const OPENCODE_DATA = join(homedir(), '.local', 'share', 'opencode')
+/** OpenCode's free model, until its CLI has listed what the user's logins offer. */
+const OPENCODE: ModelInfo[] = [{ id: 'opencode/big-pickle', label: 'Big Pickle', description: 'opencode', efforts: [], contextWindow: 200_000 }]
+/** Antigravity keeps its settings, conversations and logs here (its sign-in is in the OS keyring). */
+export const AGY_HOME = join(homedir(), '.gemini', 'antigravity-cli')
+/** Antigravity's own model, until `agy models` has listed what the account offers. */
+const AGY: ModelInfo[] = [{ id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', description: 'Gemini 3.8 Flash, 1M context.', efforts: ['low', 'medium', 'high'], contextWindow: 1_000_000 }]
+const FALLBACK = { claude: () => CLAUDE, codex: codexModels, opencode: () => OPENCODE, antigravity: () => AGY }
+const fallback = (a: Account) => FALLBACK[a.provider](a)
 
 /** Codex keeps the models an account can use in models_cache.json; read it per account. */
 export function codexModels(a: Account): ModelInfo[] {
@@ -46,11 +56,11 @@ export function setLiveModels(accountId: string, v: { models: ModelInfo[]; defau
   save('models-live.json', liveAll())
 }
 
-export const modelsFor = (a: Account): ModelInfo[] => liveAll()[a.id]?.models ?? (a.provider === 'claude' ? CLAUDE : codexModels(a))
+export const modelsFor = (a: Account): ModelInfo[] => liveAll()[a.id]?.models ?? fallback(a)
 
-/** The model the agent picks by itself: the Claude SDK's "Default (recommended)", Codex's top-priority model. */
+/** The model the agent picks by itself: the Claude SDK's "Default (recommended)", Codex's top-priority model, OpenCode's first listed. */
 export const defaultModelOf = (a: Account): string =>
-  liveAll()[a.id]?.default ?? (a.provider === 'claude' ? CLAUDE[0].id : codexModels(a)[0]?.id ?? 'gpt-5.5')
+  liveAll()[a.id]?.default ?? fallback(a)[0]?.id ?? 'gpt-5.5'
 
 /** The model to run for `id`: 'default' follows the agent; a pinned model the agent stopped offering falls back to it. */
 export function resolveModel(a: Account, id: string): { model: string; gone?: true } {

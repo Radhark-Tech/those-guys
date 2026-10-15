@@ -29,6 +29,7 @@ export interface Prefs {
   theme?: 'system' | 'light' | 'dark'
   darkTheme?: DarkTheme
   lightTheme?: LightTheme
+  monoFont?: 'jetbrains' | 'fira'
   notify?: boolean
   soundDecision?: boolean
   sound?: Sound
@@ -37,19 +38,23 @@ export interface Prefs {
   sync?: { backend: 'git'; url: string }
   wsl?: { distro: string; home: string }
   wslAsked?: boolean
-  installAsked?: ('claude' | 'codex')[]
-  updateAsked?: { claude?: string; codex?: string }
+  installAsked?: Provider[]
+  updateAsked?: Partial<Record<Provider, string>>
   seenVersion?: string
   reviewCheckout?: 'worktree' | 'branch'
   reviewLang?: Lang | 'app'
   calNudge?: boolean
   calRail?: boolean
   console?: boolean
+  /** Sidebar sections turned off in Settings; the view still opens by its shortcut. */
+  hidden?: RailSection[]
   snapshots?: boolean
   portSuggest?: boolean
   /** Ghost-text suggestions in the chat composer; on unless turned off. */
   autocomplete?: boolean
 }
+
+export type RailSection = 'code' | 'review' | 'skills' | 'artifacts' | 'workflows' | 'meetings'
 
 export interface HistoryFound {
   provider: Provider

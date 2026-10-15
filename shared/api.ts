@@ -117,6 +117,8 @@ export interface Calls {
   'agents:outdated': () => Outdated[]
   /** The command that updates an agent's CLI, for a shell pane in the project; its models are asked again after. `here`: the CLI this project's chats run. */
   'agents:update': (provider: Provider, projectId: string, here?: boolean) => string
+  /** Whether agy's auto mode is off for this sign-in. */
+  'antigravity:noAuto': () => boolean
   'skills:list': (accountId: string) => Skill[]
   'skills:read': (accountId: string, name: string) => string
   'skills:write': (accountId: string, name: string, text: string) => void
@@ -151,6 +153,8 @@ export interface Calls {
   'chats:work': (id: string, mode: PermissionMode) => void
   'chats:title': (id: string, title: string) => void
   'chats:interrupt': (id: string) => void
+  /** Stop one background task of a chat's running turn (a workflow), leaving the turn going. */
+  'chats:stopTask': (id: string, taskId: string) => void
   /** Add a message to the running turn without stopping it; false when no turn can take it. */
   'chats:steer': (id: string, text: string, images?: string[]) => boolean
   'chats:compact': (id: string) => void
@@ -432,12 +436,13 @@ export const ARGS: { [K in CallName]: string } = {
   'lsp:send': 's o',
   'lsp:stop': 's',
   'accounts:list': '',
-  'accounts:add': 'claude|codex s s?',
+  'accounts:add': 'claude|codex|opencode|antigravity s s?',
   'accounts:rename': 's s',
   'accounts:remove': 's',
   'accounts:refresh': '',
   'agents:outdated': '',
-  'agents:update': 'claude|codex s b?',
+  'agents:update': 'claude|codex|opencode|antigravity s b?',
+  'antigravity:noAuto': '',
   'skills:list': 's',
   'skills:read': 's s',
   'skills:write': 's s s',
@@ -456,9 +461,10 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:artifact': 's s s',
   'chats:model': 's o',
   'chats:mode': 's agent|default|acceptEdits|auto|plan|review',
-  'chats:work': 's default|acceptEdits|auto',
+  'chats:work': 's default|acceptEdits|auto|dontAsk|bypassPermissions',
   'chats:title': 's s',
   'chats:interrupt': 's',
+  'chats:stopTask': 's s',
   'chats:steer': 's s s[]?',
   'chats:compact': 's',
   'chats:commands': 's',
@@ -494,7 +500,7 @@ export const ARGS: { [K in CallName]: string } = {
   'wsl:detect': '',
   'wsl:use': '',
   'install:missing': '',
-  'install:start': 'claude|codex s',
+  'install:start': 'claude|codex|opencode|antigravity s',
   'history:prompts': '',
   'workflows:list': '',
   'workflows:save': 'o',
@@ -600,7 +606,7 @@ export function badArgs(spec: string, args: unknown[]): string | null {
 /* ---------- nested payloads: ARGS only checks "is an object", these check what's inside ---------- */
 
 export const GuideInstructionsSchema = z.array(z.object({ text: z.string().trim().min(1).max(4000), on: z.boolean() })).max(100)
-export const ModelChoiceSchema = z.object({ accountId: z.string(), model: z.string(), effort: z.string() })
+export const ModelChoiceSchema = z.object({ accountId: z.string(), model: z.string(), effort: z.string(), ultracode: z.boolean().optional() })
 /** From the quick bar: into a running session (`chatId`), or a new session in project `pid` on `model`. */
 export const QuickSendSchema = z.object({ pid: z.string(), chatId: z.string().optional(), text: z.string(), images: z.array(z.string()), model: ModelChoiceSchema.optional() }).strict()
 export type QuickSend = z.infer<typeof QuickSendSchema>
@@ -616,25 +622,27 @@ export const PrefsPatchSchema = z.object({
   theme: z.enum(['system', 'light', 'dark']),
   darkTheme: z.enum(Object.keys(DARK_THEMES) as [DarkTheme, ...DarkTheme[]]),
   lightTheme: z.enum(Object.keys(LIGHT_THEMES) as [LightTheme, ...LightTheme[]]),
+  monoFont: z.enum(['jetbrains', 'fira']),
   notify: z.boolean(),
   soundDecision: z.boolean(),
   sound: z.enum(Object.keys(SOUNDS) as [Sound, ...Sound[]]),
   railIcons: z.enum(['critters', 'alive', 'solid']),
   lang: z.enum(['system', 'en', 'pt-BR']),
   wslAsked: z.boolean(),
-  installAsked: z.array(z.enum(['claude', 'codex'])),
-  updateAsked: z.object({ claude: z.string(), codex: z.string() }).partial().strict(),
+  installAsked: z.array(z.enum(['claude', 'codex', 'opencode', 'antigravity'])),
+  updateAsked: z.object({ claude: z.string(), codex: z.string(), opencode: z.string(), antigravity: z.string() }).partial().strict(),
   reviewCheckout: z.enum(['worktree', 'branch']),
   reviewLang: z.enum(['app', 'en', 'pt-BR']),
   calNudge: z.boolean(),
   calRail: z.boolean(),
   snapshots: z.boolean(),
   console: z.boolean(),
+  hidden: z.array(z.enum(['code', 'review', 'skills', 'artifacts', 'workflows', 'meetings'])),
   portSuggest: z.boolean(),
   autocomplete: z.boolean(),
 }).partial().strict()
 
-const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'plan', 'review'] as const
+const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions', 'plan', 'review'] as const
 export const WorkflowSchema = z.object({
   id: z.string().regex(/^\w[\w.-]*$/, { error: () => t('use letters, digits, - and _ in the file name') }).or(z.literal('')), // the file name; '' = new
   name: z.string().trim().min(1).max(120),

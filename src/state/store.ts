@@ -1,9 +1,9 @@
 import { createContext, createElement } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
-import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Team, Workflow } from '../../shared/types'
+import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Team, Workflow, WorkflowView } from '../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
-import { CONSOLE } from '../../shared/types'
+import { AGENT_NAME, CONSOLE } from '../../shared/types'
 import { t } from '../../shared/i18n'
 
 export interface Pane {
@@ -86,7 +86,7 @@ export interface AppState {
   projects: Project[]
   /** `active` and `view` mirror `sides[focus]`: see reconcile. */
   active: string | null
-  view: 'sessions' | 'code' | 'files' | 'quick' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'review' | 'console'
+  view: 'sessions' | 'code' | 'files' | 'quick' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'review' | 'console' | 'settings'
   /** The window's sides (1 or 2), left to right, and the one the shortcuts act on (the last clicked). */
   sides: Side[]
   focus: number
@@ -95,6 +95,8 @@ export interface AppState {
   accounts: { account: Account; models: ModelInfo[]; default: string }[]
   /** Agent CLIs behind what's out: the model picker and the update offer show them. */
   outdated: Outdated[]
+  /** Claude workflows still running, per chat by their Workflow call: a bar over the composer follows them (the log keeps only the end) */
+  liveFlows: Record<string, Record<string, WorkflowView>>
   workflows: Workflow[]
   /** The workflow open in its view ('new' = the empty form), and the run shown next to it. */
   wfSel: { id: string | 'new' | null; chatId?: string }
@@ -144,6 +146,7 @@ export const useApp = create<AppState>(() => ({
   })(),
   accounts: [],
   outdated: [],
+  liveFlows: {},
   workflows: [],
   wfSel: { id: null },
   wfTab: 'flows',
@@ -251,12 +254,37 @@ export const get = useApp.getState
 export const set = useApp.setState
 
 export const acct = (id: string) => get().accounts.find((a) => a.account.id === id)
-export const acctColor = (id: string) => (acct(id)?.account.provider === 'codex' ? '--codex' : '--claude')
+
+/** OpenCode's free models the user picked to show, per account (the picker's Add models). */
+const FREE_KEY = 'tg.freeModels'
+export const freePicked = (accountId: string): string[] => {
+  try {
+    return JSON.parse(localStorage.getItem(FREE_KEY) ?? '{}')[accountId] ?? []
+  } catch {
+    return []
+  }
+}
+export function setFreePicked(accountId: string, ids: string[]) {
+  try {
+    localStorage.setItem(FREE_KEY, JSON.stringify({ ...JSON.parse(localStorage.getItem(FREE_KEY) ?? '{}'), [accountId]: ids }))
+  } catch {}
+}
+/**
+ * The models an account shows: OpenCode lists its free ones beside those of every provider the user logged into, so a
+ * free one shows once picked, or (no login yet) all of them. `keep` stays listed (a chat already on it).
+ */
+export function shownModels(e: { account: Account; models: ModelInfo[] }, keep?: string): ModelInfo[] {
+  if (e.account.provider !== 'opencode') return e.models
+  const on = freePicked(e.account.id)
+  const shown = e.models.filter((m) => !m.free || on.includes(m.id) || m.id === keep)
+  return shown.some((m) => !m.free) || on.length ? shown : e.models
+}
+export const acctColor = (id: string) => `--${acct(id)?.account.provider ?? 'claude'}`
 export const acctIcon = (id: string) => createElement(AgentMark, { provider: acct(id)?.account.provider })
 export const acctLogo = (id: string) => createElement(AgentLogo, { provider: acct(id)?.account.provider })
 export const acctName = (id: string) => {
   const a = acct(id)?.account
-  return a ? `${a.provider === 'claude' ? 'Claude Code' : 'Codex'} · ${a.label}` : t('missing account')
+  return a ? `${AGENT_NAME[a.provider]} · ${a.label}` : t('missing account')
 }
 export const modelLabel = (m: ModelChoice): string => {
   const a = acct(m.accountId)
@@ -318,8 +346,8 @@ export function defaultModel(): ModelChoice | null {
   const model = first.models[0]
   return { accountId: first.account.id, model: model.id, effort: model.efforts.includes('high') ? 'high' : model.efforts[0] ?? 'medium' }
 }
-export const rememberModel = (m: ModelChoice) => {
+export const rememberModel = ({ ultracode, ...m }: ModelChoice) => {
   try {
-    localStorage.setItem(MODEL_KEY, JSON.stringify(m))
+    localStorage.setItem(MODEL_KEY, JSON.stringify(m)) // Ultracode stays with its chat, like the CLI's session-only toggle
   } catch {}
 }

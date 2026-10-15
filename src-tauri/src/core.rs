@@ -161,17 +161,17 @@ fn valid_pref(key: &str, value: &Value) -> bool {
     match key {
         "mcp" | "awake" | "notify" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
         | "snapshots" | "console" | "portSuggest" | "autocomplete" => value.is_boolean(),
-        "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "sound" | "railIcons"
-        | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
+        "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "monoFont" | "sound"
+        | "railIcons" | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
         "installAsked" => value.as_array().is_some_and(|values| {
             values
                 .iter()
-                .all(|value| matches!(value.as_str(), Some("claude") | Some("codex")))
+                .all(|value| matches!(value.as_str(), Some("claude") | Some("codex") | Some("opencode") | Some("antigravity")))
         }),
         "updateAsked" => value.as_object().is_some_and(|values| {
             values
                 .keys()
-                .all(|key| matches!(key.as_str(), "claude" | "codex"))
+                .all(|key| matches!(key.as_str(), "claude" | "codex" | "opencode" | "antigravity"))
                 && values.values().all(Value::is_string)
         }),
         _ => false,
@@ -332,8 +332,16 @@ fn account_home(data_dir: &Path, account_id: &str) -> Option<PathBuf> {
             account_id
                 .split('-')
                 .next()
-                .filter(|provider| matches!(*provider, "claude" | "codex"))
+                .filter(|provider| matches!(*provider, "claude" | "codex" | "opencode" | "antigravity"))
         })?;
+    // OpenCode's skills (all this home is used for) live in its config folder, whichever account
+    if provider == "opencode" {
+        return dirs::home_dir().map(|home| home.join(".config/opencode"));
+    }
+    // agy reads its skills from ~/.agents/skills (backend/skills.ts)
+    if provider == "antigravity" {
+        return dirs::home_dir().map(|home| home.join(".agents"));
+    }
     account
         .as_ref()
         .and_then(|account| {
@@ -363,6 +371,12 @@ fn account_list(data_dir: &Path) -> Vec<Value> {
     if dirs::home_dir().is_some_and(|home| home.join(".codex").exists()) {
         accounts.push(json!({ "id": "codex-default", "provider": "codex", "label": "default" }));
     }
+    if dirs::home_dir().is_some_and(|home| home.join(".local/share/opencode").exists()) {
+        accounts.push(json!({ "id": "opencode-default", "provider": "opencode", "label": "default" }));
+    }
+    if dirs::home_dir().is_some_and(|home| home.join(".gemini/antigravity-cli").exists()) {
+        accounts.push(json!({ "id": "antigravity-default", "provider": "antigravity", "label": "default" }));
+    }
     accounts
 }
 
@@ -378,6 +392,10 @@ fn fallback_models(provider: &str) -> Value {
             { "id": "claude-sonnet-5", "label": "Sonnet 5", "description": "Everyday edits", "efforts": ["low", "medium", "high", "xhigh", "max"], "contextWindow": 1000000 },
             { "id": "claude-haiku-4-5", "label": "Haiku 4.5", "description": "Quick answers, cheap", "efforts": ["low", "medium", "high"], "contextWindow": 200000 }
         ])
+    } else if provider == "opencode" {
+        json!([{ "id": "opencode/big-pickle", "label": "Big Pickle", "description": "opencode", "efforts": [], "contextWindow": 200000 }])
+    } else if provider == "antigravity" {
+        json!([{ "id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash", "description": "", "efforts": ["low", "medium", "high"], "contextWindow": 1000000 }])
     } else {
         json!([{ "id": "gpt-5.5", "label": "GPT-5.5", "description": "Default Codex model", "efforts": ["low", "medium", "high"], "contextWindow": 272000 }])
     }

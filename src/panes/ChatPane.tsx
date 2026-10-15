@@ -4,9 +4,10 @@ import { addPane, enqueue, loadChat, openInCode, openMeeting, openTeam, orchestr
 import { call, errText, isWin, slash, kbd, mod, OS } from '../api'
 import { popAt, closePop, menuAt, openMenu, noAutocorrect, type MenuItem } from '../ui'
 import { ModelPicker } from './ModelPicker'
+import { WorkflowBars, WorkflowCard } from './WorkflowCard'
 import { AgentPet } from './AgentMark'
 import { EDITS, toolDigest } from './digest'
-import type { LogEntry, ModelChoice, PlanReply, Question, SlashCommand, Team } from '../../shared/types'
+import type { BlockedAction, LogEntry, ModelChoice, PlanReply, Question, SlashCommand, Team, WorkflowView } from '../../shared/types'
 import type { PastPrompt } from '../../shared/contracts'
 import { envCmd, shq } from '../../shared/os'
 import { t } from '../../shared/i18n'
@@ -241,12 +242,26 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
     if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight
   }, [renderEntries.length, busy])
 
+  const flows = new Map<string, WorkflowView>() // workflows that ended, from the log
   const results = new Map<string, Extract<LogEntry, { t: 'tool_result' }>>()
   const answered = new Map<string, string>()
   const replies = new Map<string, Record<string, string> | null>()
   const plans = new Map<string, PlanReply>()
+  // the message that opened each Antigravity account's conversation here: agy got the instructions as text with it
+  // ponytail: by the chat's first turn on that account; a session agy lost or a compact starting over isn't marked
+  const asText = new Set<number>()
+  const agyIn = new Set<string>()
+  let lastUser = -1
+  renderEntries.forEach((e, i) => {
+    if (e.t === 'user') lastUser = i
+    if (e.t === 'turn_start' && acct(e.accountId)?.account.provider === 'antigravity' && !agyIn.has(e.accountId)) {
+      agyIn.add(e.accountId)
+      asText.add(lastUser)
+    }
+  })
   for (const e of renderEntries) {
     if (e.t === 'tool_result') results.set(e.id, e)
+    if (e.t === 'workflow') flows.set(e.wf.id, e.wf)
     if (e.t === 'permission_done') answered.set(e.reqId, e.decision)
     if (e.t === 'question_done') replies.set(e.reqId, e.answers)
     if (e.t === 'plan_done') plans.set(e.reqId, e.reply)
@@ -264,10 +279,15 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
     const at = ac ? { ['--ac' as any]: ac } : undefined
     switch (e.t) {
       case 'user':
-        out.push(<div key={k} className="u">{e.images && <Thumbs names={e.images} />}{links(e.text)}</div>)
+        out.push(
+          <div key={k} className="u">
+            {links(e.text)}{e.images && <Thumbs names={e.images} />}
+            {asText.has(i) && <div className="sub" title={t('agy has no system prompt, so the project instructions go as text before your first message. The model may treat them as something you said.')}>{t('+ project instructions, sent as text with this message')}</div>}
+          </div>
+        )
         break
       case 'turn_start':
-        out.push(<div key={k} className="hd" style={{ ['--ac' as any]: `var(${acctColor(e.accountId)})` }}>● {modelLabel({ accountId: e.accountId, model: e.model, effort: '' })}{e.effort && ` ${effortShort(e.effort)}`} <span>{acctName(e.accountId)}</span></div>)
+        out.push(<div key={k} className="hd" style={{ ['--ac' as any]: `var(${acctColor(e.accountId)})` }}>● {modelLabel({ accountId: e.accountId, model: e.model, effort: '' })}{e.effort && ` ${effortShort(e.effort)}`} <span>{acctName(e.accountId)}</span>{e.ultracode && <span className="uctag">Ultracode</span>}</div>)
         break
       case 'text': {
         // The CLI runs some commands (/permissions, /plugin…) only in its terminal UI: one click runs it there, same account and folder.
@@ -283,7 +303,9 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
       case 'tool_start': {
         if (e.name === 'AskUserQuestion' || e.name === 'ExitPlanMode') break // shown as the question / plan itself
         const tc = { name: e.name, summary: e.summary, r: results.get(e.id) }
-        if (EDITS.has(e.name)) out.push(<div key={k} style={at}><ToolLine {...tc} /></div>)
+        const wf = e.name === 'Workflow' ? flows.get(e.id) : undefined // once it ended; while it runs, the bar over the composer follows it
+        if (wf) out.push(<div key={k} style={at}><ToolLine {...tc} /><WorkflowCard chatId={chatId} wf={wf} /></div>)
+        else if (EDITS.has(e.name) || tc.r?.blocked) out.push(<div key={k} style={at}><ToolLine {...tc} /></div>) // a blocked one shows where it happened
         // nothing rendered since this run's last call: it joins the run
         else if (run && run.at === out.length) run.calls.push(tc)
         else {
@@ -300,6 +322,20 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         else if (e.role) out.push(<div key={k} className="res">  ⎿  {t('Allowed')} <b>{e.role}</b> · {e.tool}({e.summary})</div>)
         break
       case 'question': {
+        if (e.blocked) {
+          if (!replies.has(e.reqId)) { out.push(<Blocked key={k} reqId={e.reqId} question={e.questions[0]?.question ?? ''} items={e.blocked} />); break }
+          const a = replies.get(e.reqId)
+          const n = a ? Object.keys(a).length : 0
+          out.push(
+            <div key={k} className="res">
+              {'  ⎿  '}
+              {!a ? <span className="er">{t('Dismissed')}</span>
+                : 'instead' in a ? <><span className="er">{t('Skipped')}</span> · {t('sent: {text}', { text: a.instead })}</>
+                : <><span className="ok">{t('Approved {n}', { n })}</span>{e.blocked.some((d) => d.rule && a[d.rule] === 'always') && ` · ${t('saved as allow rules for every project')}`} · {t('rerunning on the same conversation')}</>}
+            </div>
+          )
+          break
+        }
         if (!replies.has(e.reqId)) { out.push(<Questions key={k} reqId={e.reqId} questions={e.questions} ship={e.ship} />); break }
         const a = replies.get(e.reqId)
         out.push(
@@ -433,7 +469,7 @@ function ToolLine({ name, summary, r }: ToolCall) {
   return (
     <>
       <span className="bl">●</span> {name}({files(summary)})
-      {r && <>{'\n  '}<span className="res">⎿  <span className={r.ok ? '' : 'er'}>{r.summary || (r.ok ? t('done') : t('failed'))}</span></span></>}
+      {r && <>{'\n  '}<span className="res">⎿  {r.blocked ? <><span className="wn">{t('Blocked')}</span> · {r.summary}</> : <span className={r.ok ? '' : 'er'}>{r.summary || (r.ok ? t('done') : t('failed'))}</span>}</span></>}
     </>
   )
 }
@@ -530,7 +566,57 @@ function Questions({ reqId, questions, ship }: { reqId: string; questions: Quest
   )
 }
 
+const KIND: Record<string, string> = { command: t('command'), write_file: t('file write'), read_file: t('file read'), read_url: t('web page') }
+
+/**
+ * Antigravity's end of turn: what it skipped for want of an OK, ticked to approve and rerun on the same conversation,
+ * once or as kept allow rules, or what to do instead. Each row's hover shows the allow rule approving writes.
+ */
+function Blocked({ reqId, question, items }: { reqId: string; question: string; items: BlockedAction[] }) {
+  const [off, setOff] = useState<number[]>([])
+  const [instead, setInstead] = useState('')
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>('.opt')?.focus()
+  }, [])
+  const picked = items.filter((_, i) => !off.includes(i))
+  // answered by rule (the action when there's none), as the adapter matches them
+  const rules = picked.some((d) => d.rule) // only those with a rule can be kept
+  const approve = (always: boolean) => (always ? rules : picked.length) && call('chats:answer', reqId, Object.fromEntries(picked.map((d) => [d.rule || d.action, always ? 'always' : 'once'])))
+  return (
+    <div className="box ask" ref={box} onKeyDown={(e) => {
+      arrows(e)
+      if (e.key === 'Escape') call('chats:answer', reqId)
+      if ((e.target as HTMLElement).tagName !== 'BUTTON') return
+      if (e.key === '1') approve(false)
+      if (e.key === '2') approve(true)
+      if (e.key === '3') box.current?.querySelector<HTMLElement>('.other')?.focus()
+    }}>
+      <div className="q"><span className="chip">{t('Blocked')}</span>{question}:</div>
+      <div className="blk">
+        {items.map((d, i) => (
+          <label key={i} title={d.rule ? t('Allow rule it writes: {rule}', { rule: d.rule }) : t('No exact rule for this one: approving lets agy run anything for the rest of this turn.')}>
+            <input type="checkbox" checked={!off.includes(i)} onChange={() => setOff((o) => (o.includes(i) ? o.filter((x) => x !== i) : [...o, i]))} />
+            <span className="t">{d.tool}</span> <code>{d.target || d.action}</code>
+            <span className="r">{d.rule ? KIND[d.action] ?? d.action : t('any tool')}</span>
+          </label>
+        ))}
+      </div>
+      <button className="opt" disabled={!picked.length} onClick={() => approve(false)}>{t('1. Approve & rerun')} <small>{t('(allows just these, picks up the same conversation)')}</small></button>
+      <button className="opt" disabled={!rules} onClick={() => approve(true)}>{t('2. Approve & rerun, and always allow these')} <small>{t("(agy keeps one allow list, so in every project)")}</small></button>
+      <label className="orow">
+        <input className="opt other" placeholder={t('3. No, tell it what to do instead…')} value={instead} aria-label={t('What to do instead')}
+          onChange={(e) => setInstead(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && instead.trim() && call('chats:answer', reqId, { instead: instead.trim() })} />
+      </label>
+      <div className="hint">{t('Approving reruns the turn. Steps it already finished stay; anything after the first blocked action runs again.')}</div>
+    </div>
+  )
+}
+
 /** Implement (in the chat's Build mode) or keep planning with feedback. */
+/** A checkbox for a menu row. */
+const Tick = ({ on }: { on: boolean }) => <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="4" y="4" width="16" height="16" rx="4" />{on && <path d="M8 12.5l2.5 2.5L16 9.5" />}</svg>
+
 function PlanChoice({ reqId, chatId, pid, plan }: { reqId: string; chatId: string; pid: string; plan: string }) {
   const [feedback, setFeedback] = useState('')
   const box = useRef<HTMLDivElement>(null)
@@ -545,14 +631,23 @@ function PlanChoice({ reqId, chatId, pid, plan }: { reqId: string; chatId: strin
     { heading: acctName(a.id) },
     ...models.map((m) => {
       const same = a.id === cur?.accountId && m.id === cur?.model
-      const efforts = same ? m.efforts.filter((e) => e !== cur.effort) : m.efforts
+      const claude = a.provider === 'claude'
+      // this chat's own model and effort is no handoff, unless Ultracode changes
+      const effortsFor = (uc: boolean) => (same && uc === !!cur.ultracode ? m.efforts.filter((e) => e !== cur.effort) : m.efforts)
       const def = cur && m.efforts.includes(cur.effort) ? cur.effort : m.efforts.includes('high') ? 'high' : m.efforts.at(-1) ?? 'medium'
-      const go = (effort: string) => reply({ implement: true, model: { accountId: a.id, model: m.id, effort } })
-      if (same && !efforts.length) return null
+      const go = (effort: string, uc: boolean) => reply({ implement: true, model: { accountId: a.id, model: m.id, effort, ...(uc && { ultracode: true }) } })
+      // Claude's efforts end with an Ultracode tick: ticking it reopens the list with it on
+      const effortMenu = (uc: boolean): MenuItem[] => [
+        { heading: m.label },
+        ...effortsFor(uc).map((e) => ({ label: e === def ? <b>{effortLabel(e)}</b> : effortLabel(e), onClick: () => go(e, uc) })),
+        ...(claude ? [{ sep: true }, { icon: <Tick on={uc} />, label: <span className="uct">Ultracode</span>, onClick: () => effortMenu(!uc) }] : []),
+      ]
+      const uc0 = same && !!cur.ultracode
+      if (same && !effortsFor(uc0).length && !claude) return null
       return {
         icon: acctIcon(a.id),
         label: m.label,
-        onClick: () => (efforts.length > 1 ? [{ heading: m.label }, ...efforts.map((e) => ({ label: e === def ? <b>{effortLabel(e)}</b> : effortLabel(e), onClick: () => go(e) }))] : go(efforts[0] ?? def)),
+        onClick: () => (effortsFor(uc0).length > 1 || claude ? effortMenu(uc0) : go(effortsFor(uc0)[0] ?? def, uc0)),
       }
     }).filter((x) => !!x),
   ]))
@@ -602,12 +697,13 @@ function Permission({ reqId, tool, summary, role }: { reqId: string; tool: strin
   )
 }
 
-/** Pasted images; clicking one opens it in Preview. */
-export function Thumbs({ names, onRemove }: { names: string[]; onRemove?: (name: string) => void }) {
+/** Pasted images; clicking one opens it in Preview. `at`: they go as an @path (Antigravity takes no image), and say so. */
+export function Thumbs({ names, onRemove, at }: { names: string[]; onRemove?: (name: string) => void; at?: boolean }) {
   return (
     <div className="thumbs">
       {names.map((n) => (
-        <span key={n}>
+        <span key={n} title={at ? t('Images are sent as a file path, not pasted in') : undefined}>
+          {at && <em>@{n}</em>}
           <img src={`tg-asset://img/${n}`} alt={t('Pasted image')} title={t('Open in {app}', { app: OS.viewer })} onClick={() => call('chats:openImage', n)} />
           {onRemove && <button onClick={() => onRemove(n)} aria-label={t('Remove image')}>×</button>}
         </span>
@@ -632,11 +728,15 @@ export function teamMenu(pid: string, o: { nextTo?: number; onPick?: (teamId: st
   const teams = get().teams.filter((x) => !x.error)
   return [
     { heading: t('Teams') },
-    ...teams.map((x) => ({
-      icon: TEAM_ICON,
-      label: <span className="tm">{x.name}<em>{teamLine(x)}</em></span>,
-      onClick: () => (o.onPick ? o.onPick(x.id) : void orchestrate(pid, x.id, { nextTo: o.nextTo })),
-    })),
+    ...teams.map((x) => {
+      const agy = acct(x.model.accountId)?.account.provider === 'antigravity' // no per-run MCP server, so no crew tools
+      return {
+        icon: TEAM_ICON,
+        label: <span className="tm">{x.name}<em>{agy ? t("Antigravity can't lead a team: pick another orchestrator in Teams") : teamLine(x)}</em></span>,
+        disabled: agy,
+        onClick: () => (o.onPick ? o.onPick(x.id) : void orchestrate(pid, x.id, { nextTo: o.nextTo })),
+      }
+    }),
     ...(teams.length ? [{ sep: true }] : []),
     { icon: PLUS_ICON, label: t('New team…'), onClick: () => openTeam('new') },
     ...(teams.length ? [{ icon: EDIT_ICON, label: t('Edit teams'), onClick: () => openTeam(null) }] : []),
@@ -1004,10 +1104,12 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
       </>
     )
   const team = meta.team
+  const agy = acct(meta.model.accountId)?.account.provider === 'antigravity'
   const body = (
     <>
       {find > 0 && <FindBar entries={entries} tick={find} onClose={endFind} />}
       <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} />
+      <WorkflowBars chatId={chatId} />
       <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})` }}>
         {search && (
           <div className="slash hist" role="listbox" aria-label={t('Past prompts')}>
@@ -1051,11 +1153,11 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
               : <button className="chip stop" onClick={() => call('chats:pause', chatId, true)}><G><path d="M9 5v14M15 5v14" /></G>{t('Stop now, pick this up later')}</button>}
           </div>
         )}
-        {imgs.length > 0 && <Thumbs names={imgs} onRemove={(n) => setImgs((x) => x.filter((y) => y !== n))} />}
+        {imgs.length > 0 && <Thumbs names={imgs} at={agy} onRemove={(n) => setImgs((x) => x.filter((y) => y !== n))} />}
         {stage === 'plan' && <div className="stars" aria-hidden />}
         {!text && (
           // a placeholder can't carry a gradient, so an overlay stands in for it
-          <div className="cph" aria-hidden>{team ? t('Give the team a task, or ask how it’s going') : readOnly ? t('Read only: it answers and changes nothing. Pick Build to go on.') : PROMPT[stage]}</div>
+          <div className="cph" aria-hidden>{team ? t('Give the team a task, or ask how it’s going') : readOnly ? t('Read only: it answers and changes nothing. Pick Build to go on.') : agy && imgs.length ? t('Images go to Antigravity as an @path, and it opens them itself') : PROMPT[stage]}</div>
         )}
         <div className="tawrap">
         <textarea {...noAutocorrect} ref={ta} rows={1} value={text} aria-label={team ? t('Give the team a task, or ask how it’s going') : PROMPT[stage]}
@@ -1096,16 +1198,16 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
         <div className="crow">
           <button className="agent" onClick={(e) => popAt(e.currentTarget, <ModelPicker value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'auto')} onWork={(m) => call('chats:work', chatId, m)} />)}>
             <span className="ag">{acctLogo(meta.model.accountId)}</span>
-            <span className="agt"><b>{acctName(meta.model.accountId)}</b><small>{modelLabel(meta.model)} · {effortLabel(meta.model.effort).toLowerCase()}</small></span>
+            <span className="agt"><b>{acctName(meta.model.accountId)}</b><small>{modelLabel(meta.model)} · {effortLabel(meta.model.effort).toLowerCase()}{meta.model.ultracode && acct(meta.model.accountId)?.account.provider === 'claude' && <> · <span className="uct">Ultracode</span></>}</small></span>
             <span style={{ color: 'var(--faint)' }}>⌄</span>
           </button>
           <span className="vr" />
           <ModeSwitch stage={readOnly ? undefined : stage} onPick={setStage} />
           <span className="grow" />
           {busy
-            ? <button className={`interrupt${stopping ? ' stopping' : ''}`} onClick={stop} disabled={stopping} title={t('Stop (esc or ⌃C)')}>
+            ? <button className={`interrupt${stopping ? ' stopping' : ''}`} onClick={stop} disabled={stopping} title={agy ? t("Stopping ends agy's run: it has no soft interrupt. Finished steps are kept.") : t('Stop (esc or ⌃C)')}>
                 <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" /></svg>
-                {stopping ? t('interrupting…') : <span><b>esc</b> {t('to interrupt')}</span>}
+                {stopping ? t('interrupting…') : <span><b>esc</b> {agy ? t('to stop') : t('to interrupt')}</span>}
               </button>
             : <button className="sendb" onClick={() => submit()} aria-label={t('Send')}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>}
         </div>

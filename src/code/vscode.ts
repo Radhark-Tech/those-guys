@@ -135,7 +135,7 @@ function userConfig() {
   const look = useLook.getState().look
   return JSON.stringify({
     'workbench.colorTheme': colorTheme(look),
-    'editor.fontFamily': "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+    'editor.fontFamily': getComputedStyle(document.documentElement).getPropertyValue('--mono').trim(),
     'editor.fontSize': 12.5,
     'editor.lineHeight': 21,
     'editor.minimap.enabled': true,

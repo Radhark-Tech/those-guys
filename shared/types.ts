@@ -1,6 +1,7 @@
 // Types shared by the main process and the renderer.
 
-export type Provider = 'claude' | 'codex'
+export type Provider = 'claude' | 'codex' | 'opencode' | 'antigravity'
+export const AGENT_NAME: Record<Provider, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity' }
 
 /** The hidden space for files opened from Finder: Code tabs with no project around them. */
 export const FILES = 'files'
@@ -61,6 +62,8 @@ export interface ModelInfo {
   description: string
   efforts: string[]
   contextWindow: number
+  /** OpenCode's free models, offered without a login: the picker shows the ones the user picked. */
+  free?: boolean
 }
 
 /** An agent CLI behind what's out (main/agents/versions.ts). */
@@ -85,6 +88,31 @@ export interface ModelChoice {
   accountId: string
   model: string
   effort: string
+  /** Claude only: each task runs as a workflow of agents (the CLI's Ultracode) */
+  ultracode?: boolean
+}
+
+/** A Claude workflow as it runs (the SDK's workflow_progress): its phases and each agent's state, shown live under its Workflow call. */
+export interface WorkflowView {
+  id: string // the Workflow tool call it belongs to
+  taskId: string
+  name: string
+  description: string
+  status: 'running' | 'completed' | 'failed' | 'stopped'
+  startedAt: number
+  endedAt?: number
+  phases: string[]
+  agents: {
+    label: string
+    phase?: number // index into phases
+    model?: string
+    state: 'queued' | 'running' | 'done' | 'failed'
+    tool?: string // what it's doing now: its last tool and what that ran on
+    tokens?: number
+    toolCalls?: number
+    durationMs?: number
+    result?: string
+  }[]
 }
 
 /** Sync with the user's other computers (main/sync.ts); url unset = off. */
@@ -106,7 +134,7 @@ export interface Project {
 
 /** 'agent' sets nothing, so the CLI's own configured default applies (e.g. Claude's auto mode). */
 /** 'review' is read-only and asks the agent to review, not change, the code. */
-export type PermissionMode = 'agent' | 'default' | 'acceptEdits' | 'auto' | 'plan' | 'review'
+export type PermissionMode = 'agent' | 'default' | 'acceptEdits' | 'auto' | 'dontAsk' | 'bypassPermissions' | 'plan' | 'review'
 /** Plan and Review are stages, not ways of building: leaving them returns to the chat's `work` mode. */
 /** Lowercase without accents, one character for one, so a match sits at the same place in the original (Meetings' search). */
 export const fold = (s: string) => s.replace(/[^\x00-\x7f]/g, (c) => c.normalize('NFD')[0]).toLowerCase()
@@ -116,21 +144,30 @@ export const isStage = (m: PermissionMode) => m === 'plan' || m === 'review'
 
 /** One normalized event stream for every agent CLI. */
 export type AgentEvent =
-  | { t: 'turn_start'; accountId: string; model: string; effort?: string }
+  | { t: 'turn_start'; accountId: string; model: string; effort?: string; ultracode?: boolean }
   | { t: 'text'; text: string }
   | { t: 'tool_start'; id: string; name: string; summary: string; input?: unknown }
-  | { t: 'tool_result'; id: string; ok: boolean; summary: string }
+  | { t: 'tool_result'; id: string; ok: boolean; summary: string; blocked?: true } // blocked: skipped for want of an OK (Antigravity), listed in the turn's blocked card
   | { t: 'permission'; reqId: string; tool: string; summary: string; role?: string } // role: a team worker's, asked in its orchestrator's chat
   | { t: 'permission_done'; reqId: string; decision: PermissionDecision }
-  | { t: 'question'; reqId: string; questions: Question[]; ship?: boolean }
+  | { t: 'question'; reqId: string; questions: Question[]; ship?: boolean; blocked?: BlockedAction[] } // blocked: Antigravity's end-of-turn card, answered { [rule or action]: 'once' | 'always' } or { instead: text }
   | { t: 'question_done'; reqId: string; answers: Record<string, string> | null } // null = dismissed
   | { t: 'plan'; reqId: string; plan: string }
   | { t: 'plan_done'; reqId: string; reply: PlanReply }
   | { t: 'notice'; text: string; update?: Provider; team?: boolean } // update: offers to update that agent's CLI; team: the team was left here
   | { t: 'turn_end'; ctx?: number; costUsd?: number }
+  | { t: 'workflow'; wf: WorkflowView } // kept in the log once the workflow ends; while it runs, sent live only
   | { t: 'error'; text: string }
 
 export type PermissionDecision = 'allow' | 'always' | 'deny'
+
+/** What Antigravity skipped for want of an OK: the allow rule it needs (empty when agy named none: approving it allows everything for that rerun). */
+export interface BlockedAction {
+  tool: string
+  target: string
+  action: string
+  rule: string
+}
 
 /** The answer to Claude's ExitPlanMode: implement in one of the Work modes (optionally on another model/account), or keep planning with feedback. */
 export type PlanReply = { implement: true; model?: ModelChoice; team?: string } | { feedback: string }

@@ -8,9 +8,10 @@ export type { FoundProject, HistoryFound, PastPrompt } from '../shared/contracts
 import { listAccounts } from './accounts'
 import { titleOf } from './chats'
 import { samePath, slash, wslOf } from './platform'
+import { opencodeOut } from './agents/opencode'
 
 /**
- * Past sessions from the CLIs themselves (~/.claude/projects, ~/.codex/sessions), offered once
+ * Past sessions from the CLIs themselves (~/.claude/projects, ~/.codex/sessions, OpenCode's session list), offered once
  * after onboarding so the user's projects and prompts show up here as done sessions to pick back up.
  */
 
@@ -107,6 +108,39 @@ export function parseCodex(lines: string[], accountId: string): Parsed | null {
   return { cwd, sessionId, model, title: titleOf(first.text), entries: out }
 }
 
+/** `opencode export <id>`: the session's info, then its messages with their parts. */
+export function parseOpencode(x: any, accountId: string): Parsed | null {
+  const out: LogEntry[] = []
+  let model: string | undefined
+  for (const m of x?.messages ?? []) {
+    const ts = m.info?.time?.created ?? 0
+    const text = (m.parts ?? []).filter((p: any) => p?.type === 'text' && !p.synthetic).map((p: any) => p.text).join('\n').trim()
+    if (m.info?.role === 'assistant' && m.info.modelID) model = m.info.providerID ? `${m.info.providerID}/${m.info.modelID}` : m.info.modelID
+    if (!text || noise(text)) continue
+    if (m.info?.role === 'user') {
+      close(out, ts)
+      out.push({ t: 'user', text, ts })
+    } else if (out.length) {
+      turn(out, accountId, model ?? 'opencode', ts)
+      out.push({ t: 'text', text, ts })
+    }
+  }
+  close(out, out.at(-1)?.ts ?? 0)
+  const first = out.find((e) => e.t === 'user')
+  if (!x?.info?.directory || !x.info.id || !first) return null
+  return { cwd: x.info.directory, sessionId: x.info.id, model, title: titleOf(first.text), entries: out }
+}
+
+/** OpenCode keeps its sessions in a database: its CLI lists them (newest first) and exports one. */
+async function opencodeSessions(a: Account): Promise<{ id: string; title: string; updated: number; directory: string }[]> {
+  if (a.wsl) return []
+  return JSON.parse((await opencodeOut(a, ['session', 'list', '--format', 'json']).catch(() => '')) || '[]')
+}
+const opencodeExport = async (a: Account, id: string) => {
+  const out = await opencodeOut(a, ['export', id])
+  return JSON.parse(out.slice(out.indexOf('{'))) // it prints a progress line first
+}
+
 async function head(file: string): Promise<string[]> {
   const f = await open(file, 'r')
   try {
@@ -171,6 +205,16 @@ export async function scan(seen: Set<string>, knownPaths: Set<string>, userData:
   const since = Date.now() - DAYS * 864e5
   const byPath = new Map<string, Found[]>()
   for (const a of [...listAccounts(), ...more]) {
+    // ponytail: agy's sessions aren't offered; its brain/<id>/.system_generated/logs/transcript.jsonl is the way in when wanted
+    if (a.provider === 'antigravity') continue
+    if (a.provider === 'opencode') {
+      for (const s of await opencodeSessions(a)) {
+        const cwd = slash(s.directory ?? '')
+        if (s.updated < since || seen.has(s.id) || !cwd || scratch(cwd) || within(userData, cwd) || !existsSync(cwd) || (only && !samePath(cwd, only))) continue
+        byPath.set(cwd, [...(byPath.get(cwd) ?? []), { provider: a.provider, accountId: a.id, sessionId: s.id, title: titleOf(s.title), updatedAt: s.updated, file: s.id }])
+      }
+      continue
+    }
     const names = a.provider === 'codex' ? await codexNames(a) : new Map<string, string>()
     for (const file of await files(a, only)) {
       const mtime = (await stat(file).catch(() => null))?.mtimeMs ?? 0
@@ -193,6 +237,10 @@ export async function scan(seen: Set<string>, knownPaths: Set<string>, userData:
 
 /** The whole session, for importing. */
 export async function readSession(s: Found): Promise<Parsed | null> {
+  if (s.provider === 'opencode') {
+    const a = listAccounts().find((x) => x.id === s.accountId)
+    return a ? parseOpencode(await opencodeExport(a, s.sessionId), s.accountId) : null
+  }
   const lines = (await readFile(s.file, 'utf8')).split('\n')
   return (s.provider === 'claude' ? parseClaude : parseCodex)(lines, s.accountId)
 }
@@ -201,7 +249,7 @@ export async function readSession(s: Found): Promise<Parsed | null> {
 /** Every prompt typed into the CLIs (history.jsonl), newest first, for ↑ and ctrl+r in the composer. */
 export async function prompts(): Promise<PastPrompt[]> {
   const dirs = new Map<string, Provider>([[join(homedir(), '.claude'), 'claude'], [join(homedir(), '.codex'), 'codex']])
-  for (const a of listAccounts()) dirs.set(home(a), a.provider)
+  for (const a of listAccounts()) if (a.provider !== 'opencode' && a.provider !== 'antigravity') dirs.set(home(a), a.provider) // agy's history.jsonl only has its terminal's slash commands
   const out: PastPrompt[] = []
   for (const [dir, provider] of dirs) {
     const lines = await readFile(join(dir, 'history.jsonl'), 'utf8').then((s) => s.split('\n'), () => [])
@@ -212,5 +260,13 @@ export async function prompts(): Promise<PastPrompt[]> {
       out.push(provider === 'claude' ? { text, ts: o.timestamp ?? 0, project: o.project } : { text, ts: (o.ts ?? 0) * 1000 })
     }
   }
+  // OpenCode's prompt history has no times: oldest first, so each line gets a moment before the file's last change
+  const f = join(homedir(), '.local', 'state', 'opencode', 'prompt-history.jsonl')
+  const at = (await stat(f).catch(() => null))?.mtimeMs ?? 0
+  const lines = await readFile(f, 'utf8').then((s) => s.split('\n').filter(Boolean), () => [])
+  lines.forEach((l, i) => {
+    const text = json(l)?.input
+    if (typeof text === 'string' && !noise(text)) out.push({ text, ts: at - (lines.length - i) })
+  })
   return out.sort((x, y) => y.ts - x.ts)
 }
