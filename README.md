@@ -123,7 +123,9 @@ bun run typecheck
 
 On first run the app offers your existing logins (`~/.claude`, `~/.codex`) as the "default" accounts. More accounts: open any chat's model picker → **Add an account**. The app creates a separate config folder and opens a shell pane where you log in once.
 
-`TG_USER_DATA=/some/dir bun run dev` runs against a throwaway data folder. `TG_DEV_PORT=9555 bun run dev` also opens a debug socket (`src-tauri/src/dev.rs`) that evaluates JavaScript in a window: `echo 'document.title' | nc 127.0.0.1 9555`.
+`TG_USER_DATA=/some/dir bun run dev` runs against a throwaway data folder.
+
+Agents can drive the dev app: `bun run dev` always serves the app's MCP server, with `ui_*` tools (snapshot, click, type, key, file, eval) on top of the usual ones. Claude Code picks it up from `.mcp.json`; Codex needs `codex mcp add those-guys-dev -- nc -U "$HOME/Library/Application Support/those-guys-dev/mcp.sock"` once. See `AGENTS.md`.
 
 Google Calendar in Meetings needs a Google OAuth client (Desktop app, Calendar API on): put its id and secret in `.env.local` as in `.env.example` before building.
 

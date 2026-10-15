@@ -98,8 +98,9 @@ export function WorkflowCard({ chatId, wf }: { chatId: string; wf: WorkflowView 
   return (
     <div className={`wfc ${wf.status}`}>
       <div className="wfh">
-        <span className="wfmark"><Ic d={FLOW} /></span>
+        {running ? <Orbit /> : <span className="wfmark"><Ic d={FLOW} /></span>}
         <div className="wft"><b>{wf.name || t('Workflow')}</b>{wf.description && <small>{wf.description}</small>}</div>
+        {running && <span className="wfprog"><em style={{ width: `${wf.agents.length ? (wf.agents.filter((a) => a.state === 'done' || a.state === 'failed').length / wf.agents.length) * 100 : 0}%` }} /><i className="wfcomet" /></span>}
         <span className="wfm">{ended && <span className="er">{ended} · </span>}{dur((wf.endedAt ?? now) - wf.startedAt)}{tokens > 0 && ` · ${t('{n} tokens', { n: tok(tokens) })}`}</span>
         {running && <button className="wfstop" onClick={() => void call('chats:stopTask', chatId, wf.taskId)}>{t('Stop')}</button>}
       </div>

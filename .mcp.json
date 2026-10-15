@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "those-guys-dev": {
+      "command": "nc",
+      "args": ["-U", "${HOME}/Library/Application Support/those-guys-dev/mcp.sock"]
+    }
+  }
+}

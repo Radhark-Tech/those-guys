@@ -35,6 +35,8 @@ function pickScope(el: Element, cur: Scope, onPick: (s: Scope) => void, search?:
 
 /** The box at the top of Meetings' home: a question, the meetings it's about, and the agent that answers. */
 function AskBox({ scope, setScope, search, inputRef }: { scope: Scope; setScope: (s: Scope) => void; search?: { q: string; hits: MeetingHit[] }; inputRef: RefObject<HTMLTextAreaElement | null> }) {
+  const meetings = useApp((s) => s.meetings)
+  const ids = scope.ids.filter((id) => meetings.some((m) => m.id === id)) // a deleted meeting drops out of the scope
   const next = useApp((s) => s.cal?.events.find((e) => e.end > Date.now()))
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -46,9 +48,9 @@ function AskBox({ scope, setScope, search, inputRef }: { scope: Scope; setScope:
     if (!q.trim() || busy) return
     if (!model) return toast(t('Pick an agent first.'))
     setBusy(true)
-    await askMeetings(scope.ids, scope.name, model, q.trim(), scope.all)
+    const ok = await askMeetings(ids, scope.name, model, q.trim(), scope.all)
     setBusy(false)
-    setText('')
+    if (ok) setText('')
   }
   const starters = [t('What did we decide this week?'), t('Which of my action items are still open?'), ...(next ? [t('Prep me for “{name}”', { name: next.title })] : [])]
   return (
@@ -61,8 +63,8 @@ function AskBox({ scope, setScope, search, inputRef }: { scope: Scope; setScope:
         </div>
       )}
       <div className="matools">
-        <button className="mascope" style={tint(scope.ids.length ? scope.name : undefined)} title={t('Which meetings the agent reads')} onClick={(e) => pickScope(e.currentTarget, scope, setScope, search)}>
-          <b>{scope.name}</b>{scope.ids.length > 0 && <small>{t('{n} meetings', { n: scope.ids.length })}</small>}<Icon d="M6 9l6 6 6-6" />
+        <button className="mascope" style={tint(ids.length ? scope.name : undefined)} title={t('Which meetings the agent reads')} onClick={(e) => pickScope(e.currentTarget, scope, setScope, search)}>
+          <b>{scope.name}</b>{ids.length > 0 && <small>{t('{n} meetings', { n: ids.length })}</small>}<Icon d="M6 9l6 6 6-6" />
         </button>
         <span className="grow" />
         <button className="agent" title={t('The agent that answers')} onClick={(e) => popAt(e.currentTarget, <ModelPicker latest readOnly value={model} onPick={(x) => { setModel(x); keep(MODEL_KEY, x) }} />)}>

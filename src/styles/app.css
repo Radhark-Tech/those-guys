@@ -295,6 +295,38 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .sscroll { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:2px; padding:8px }
 .sscroll .sh { font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); padding:12px 10px 4px }
 .sscroll .sgroup { display:flex; flex-direction:column; gap:2px; min-width:0 }
+.skills.rall { grid-template-columns:minmax(0,1fr) } /* nothing open: no list, the table takes the width */
+.rall-main { overflow:auto; min-height:0; padding:18px 24px }
+.rtop { display:grid; grid-template-columns:minmax(0,1fr) auto auto; column-gap:24px; align-items:end; margin-bottom:14px }
+.rtop h2 { margin:0; font-size:20px; white-space:nowrap }
+.rtop p { margin:2px 0 0; color:var(--muted); font-size:12.5px }
+.rtop .rfilter { grid-column:1; grid-row:2; flex-direction:row; align-items:center; padding:0; margin-top:12px; gap:8px }
+.rtop .rfilter > .seg { align-self:auto; flex:none; white-space:nowrap } .rtop .rfilter > div:last-child { width:340px } .rtop .rfilter .sfind { padding:5px 10px }
+.rtop > .pa { grid-column:3; grid-row:2; margin-bottom:3px }
+.rstats { grid-column:2; grid-row:1 / 3; margin:0; min-width:150px; font-size:12.5px; color:var(--faint); font-variant-numeric:tabular-nums }
+.rstats div { display:flex; align-items:baseline; gap:8px; padding:3px 2px; border-bottom:1px solid var(--line) }
+.rstats dt { color:var(--text); font-weight:600; min-width:14px; text-align:right } .rstats dd { margin:0 }
+.rtable { background:var(--pane); border:1px solid var(--line); border-radius:11px; overflow:hidden }
+.rtr { display:grid; grid-template-columns:22px minmax(0,1fr) 170px 76px 170px 84px; gap:12px; align-items:center; width:100%; padding:8px 14px; border-top:1px solid var(--line); text-align:left }
+.rtr.rhd { color:var(--faint); font-size:11px; text-transform:uppercase; letter-spacing:.08em; border-top:0; background:var(--chrome) }
+.rtr.rgrp { display:flex; gap:8px; background:color-mix(in srgb, var(--cc) 6%, var(--pane)); font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--cc); padding:7px 14px }
+.rgrp .dot { width:8px; height:8px; border-radius:2px; background:var(--cc); flex:none }
+.rgrp em, .rgrp small { font-style:normal; color:var(--faint); letter-spacing:0; text-transform:none } .rgrp small { margin-left:auto }
+.rtrow:hover, .rtrow:focus-visible { background:color-mix(in srgb, var(--raised) 55%, var(--pane)); outline:none }
+.rtrow:focus-visible { box-shadow:inset 2px 0 var(--ok) }
+.rtrow .ttl { overflow:hidden; text-overflow:ellipsis; white-space:nowrap } .rtrow .ttl small { color:var(--faint); font-size:inherit }
+.rtrow.draft .ttl { color:var(--faint) }
+.rtrow .who { display:flex; align-items:center; gap:7px; color:var(--muted); overflow:hidden; white-space:nowrap }
+.rtrow .age { color:var(--faint) }
+.rtrow .rprog { display:flex; align-items:center; gap:8px; color:var(--faint); font-size:11.5px }
+.rtrow .rbar { height:4px; flex:1; min-width:40px; border-radius:2px; background:var(--raised); overflow:hidden } .rtrow .rbar b { display:block; height:100%; background:var(--ok) }
+.rtrow .chip { font-size:10.5px; font-weight:600; padding:1px 7px; border-radius:4px; color:var(--cc); background:color-mix(in srgb, var(--cc) 14%, transparent); white-space:nowrap }
+.rtfoot { display:flex; gap:14px; color:var(--faint); font-size:11.5px; padding:10px 2px }
+.rallrow { display:flex; align-items:center; gap:8px; margin:0 10px 4px; padding:6px 8px; border-radius:6px; color:var(--muted); font-size:12.5px }
+.rallrow:hover { background:color-mix(in srgb, var(--pane) 60%, transparent); color:var(--text) }
+.rallrow small { margin-left:auto; color:var(--faint); font-size:11px }
+.rback { display:inline-flex; align-items:center; gap:2px; flex:none; padding:3px 9px 3px 4px; border:1px solid var(--line2); border-radius:6px; color:var(--muted); font-size:12px }
+.rback:hover { color:var(--text); background:var(--raised) }
 .sscroll .sgroup .sh { color:var(--cc, var(--faint)) } .sscroll .sgroup .sh small { color:var(--faint); letter-spacing:0 }
 .sempty { color:var(--faint); font-size:12px; text-align:center; padding:24px 8px }
 .sfoot { display:flex; align-items:center; justify-content:space-between; padding:8px 12px; border-top:1px solid var(--line); font-size:11.5px; color:var(--muted) }
@@ -667,8 +699,12 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .wfpin { position:relative }
 .wfbar { --plasma:linear-gradient(90deg, #A855F7, #EC4899, #FB923C, #EC4899, #A855F7); position:relative; isolation:isolate; display:flex; align-items:center; gap:9px; width:100%; padding:8px 12px; border-radius:9px; background:var(--pane); font-family:var(--sans); text-align:left }
 /* Plasma: a gradient border that keeps flowing, and a faint glow of it behind the bar */
-.wfbar::before { content:""; position:absolute; inset:0; padding:1px; border-radius:9px; background:var(--plasma); background-size:200% 100%; animation:wf-flow 6s linear infinite; -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude; opacity:.8; z-index:-1; pointer-events:none }
+.wfbar::before, .wfc.running::before { content:""; position:absolute; inset:0; padding:1px; border-radius:9px; background:var(--plasma); background-size:200% 100%; animation:wf-flow 6s linear infinite; -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude; opacity:.8; z-index:-1; pointer-events:none }
 .wfbar::after { content:""; position:absolute; inset:-6px; border-radius:14px; background:var(--plasma); filter:blur(14px); opacity:.12; z-index:-2; pointer-events:none }
+.wfc.running { --plasma:linear-gradient(90deg, #A855F7, #EC4899, #FB923C, #EC4899, #A855F7); position:relative; isolation:isolate; border-color:transparent }
+.wfc.running::before { border-radius:10px }
+.wfc.running .wfh { padding:8px 12px }
+.wfc.running .wfprog { flex:0 1 160px }
 .wfbar:hover { background:var(--raised) }
 .wfbar b { color:var(--text); font-family:var(--mono); font-size:12px; white-space:nowrap }
 .wfwhere { color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0 }
@@ -683,7 +719,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .wforbit .wfsat { transform-origin:12px 12px; transform-box:view-box; animation:wf-orbit 2.4s linear infinite }
 .wforbit .wfsat.slow { animation-duration:3.6s }
 @keyframes wf-orbit { to { transform:rotate(360deg) } }
-@media (prefers-reduced-motion: reduce) { .wfbar::before, .wfprog em, .wfcomet, .wforbit .wfsat { animation:none } .wfcomet { display:none } }
+@media (prefers-reduced-motion: reduce) { .wfbar::before, .wfc.running::before, .wfprog em, .wfcomet, .wforbit .wfsat { animation:none } .wfcomet { display:none } }
 .wfbar .wfm, .wfbar .wfi:last-child { color:var(--faint) }
 /* the full detail opens upward over the chat, so the composer doesn't move */
 .wfdrawer { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:5 }
@@ -1917,3 +1953,19 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .tabdrop > div { flex:1; margin:8px; display:grid; place-items:center; border:2px dashed transparent; border-radius:10px }
 .tabdrop > .on { border-color:var(--brand); background:color-mix(in srgb, var(--brand) 12%, transparent) }
 .tabdrop span { padding:7px 12px; border-radius:8px; background:var(--pane); box-shadow:var(--shadow); font-weight:600; font-size:12.5px }
+
+/* Skills · import a .tg */
+.skimport dl { display:grid; grid-template-columns:84px 1fr; gap:4px 10px; margin:0; font-size:12.5px }
+.skimport dt { color:var(--faint) }
+.skimport dd { margin:0; display:flex; align-items:center; gap:6px }
+.skimport .pill { font-size:11px; border-radius:99px; padding:0 8px; border:1px solid var(--line2) }
+.skimport .pill.ok { color:var(--ok); border-color:color-mix(in srgb, var(--ok) 45%, transparent) }
+.skimport .pill.w { color:var(--warn); border-color:color-mix(in srgb, var(--warn) 45%, transparent) }
+.skimport .files { list-style:none; margin:0; padding:8px 10px; max-height:160px; overflow:auto; background:var(--sunk); border:1px solid var(--line); border-radius:8px; font:11.5px/1.7 var(--mono); color:var(--muted) }
+.skimport .files li { display:flex; justify-content:space-between; gap:12px }
+.skimport .files span { color:var(--faint); flex:none }
+.skimport .files .run { color:var(--warn) }
+.skimport .field { display:flex; align-items:center; gap:10px; font-size:12.5px; color:var(--faint) }
+.skimport .field select { flex:1; padding:5px 8px; border-radius:6px; border:1px solid var(--line2); background:var(--sunk); color:var(--text) }
+.skimport p.warn { color:var(--warn); background:color-mix(in srgb, var(--warn) 10%, transparent); border:1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius:8px; padding:8px 10px; font-size:12px }
+.skimport .chk { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--muted) }

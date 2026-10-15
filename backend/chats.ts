@@ -795,12 +795,17 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       // so the next turn hands it the missed context again (a repeat beats a silent gap). A command turn carried no pack either.
       delivered()
     } finally {
-      try { send('chat:busy', { chatId: id, busy: false }) } finally { run?.finish() }
+      // An implement turn follows: stay busy so the renderer keeps its queue until that turn ends (else a queued message races it and is lost)
+      try { if (!((handoff || implement) && !ctrl.signal.aborted)) send('chat:busy', { chatId: id, busy: false }) } finally { run?.finish() }
     }
   }
   if ((handoff || implement) && !ctrl.signal.aborted) {
-    if (handoff) setModel(id, handoff)
-    await sendMessage(id, 'Implement the approved plan above.')
+    try {
+      if (handoff) setModel(id, handoff)
+      await sendMessage(id, 'Implement the approved plan above.')
+    } finally {
+      if (!running.has(id)) send('chat:busy', { chatId: id, busy: false }) // the turn never started, or it's over
+    }
   }
 }
 

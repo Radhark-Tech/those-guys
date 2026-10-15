@@ -61,6 +61,7 @@ export function EditorHost({ pid, tab, onStatus }: { pid: string; tab: Tab | nul
     })
     return () => {
       disposed = true
+      setReady(false) // the next editor re-runs "show the active tab"
       if (shown.current && ed.current) views.set(shown.current, ed.current.saveViewState())
       ed.current?.dispose()
       diff.current?.dispose()

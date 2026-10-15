@@ -401,7 +401,7 @@ function registerIpc() {
   handle('limits:refresh', () => chats.refreshLimits())
 
   // Preferences, look import, clipboard/audio and other OS-local calls are handled in Tauri/Rust.
-  handle('app:mcpSetup', () => mcp.setupCommand())
+  handle('app:mcpSetup', (_e, cli) => mcp.setupCommand(cli))
   handle('app:whatsNew', whatsNew)
   // Straight to this app's row in Notifications is handled in Tauri/Rust.
 
@@ -594,6 +594,7 @@ function setMenu() {
       submenu: [
         { label: t('Let Agents Control This App'), type: 'checkbox', checked: !!getPrefs().mcp, click: (checked) => setAgentControl(checked) },
         { label: t('Copy Claude Code Setup Command'), click: () => clipboard.text(mcp.setupCommand()) },
+        { label: t('Copy Codex Setup Command'), click: () => clipboard.text(mcp.setupCommand('codex')) },
       ],
     },
     ...(isWin ? [] : [{ label: t('Window'), submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'close', accelerator: 'Cmd+Shift+W' }] } satisfies MenuItem]),
@@ -657,7 +658,7 @@ app.ready().then(() => {
   sync.onSettings((p) => (prefsChanged(p), chats.send('prefs:changed', p))) // another computer's
   chats.onTurnEnd(sync.syncLater)
   registerIpc()
-  if (getPrefs().mcp) mcp.startMcp(mcpDeps)
+  if (getPrefs().mcp || mcp.devBuild) mcp.startMcp(mcpDeps)
   pty.writeShellHooks() // before the window: its shells start with the hook
   ports.startPorts(mcpDeps)
   if (getPrefs().awake) setAwake(true)

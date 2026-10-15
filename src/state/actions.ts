@@ -315,14 +315,16 @@ export function openMeeting(id: string | null, chatId?: string, to?: { find?: st
 }
 
 /** Ask the agent about some meetings (`all`: every one): a new read-only chat, opened beside Meetings' home. */
-export async function askMeetings(ids: string[], scope: string, model: ModelChoice, text: string, all?: boolean) {
+export async function askMeetings(ids: string[], scope: string, model: ModelChoice, text: string, all?: boolean): Promise<boolean> {
   try {
     const meta = await call('meetings:ask', ids, scope, model, all)
     set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
     send(meta.id, text)
     openMeeting(null, meta.id)
+    return true
   } catch (err) {
     toast(errText(err))
+    return false
   }
 }
 

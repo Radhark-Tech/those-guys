@@ -123,6 +123,10 @@ export interface Calls {
   'skills:read': (accountId: string, name: string) => string
   'skills:write': (accountId: string, name: string, text: string) => void
   'skills:trash': (accountId: string, name: string) => void
+  /** Saves the skill's folder as <name>.tg in Downloads and shows it in Finder; the path. */
+  'skills:export': (accountId: string, name: string) => string
+  /** A .tg's skill into this account as `name`; `replace` trashes a skill already there. */
+  'skills:import': (accountId: string, text: string, name: string, replace?: boolean) => void
 
   'chats:create': (projectId: string, model: ModelChoice, mode?: PermissionMode) => ChatMeta
   'chats:get': (id: string) => { meta: ChatMeta; entries: LogEntry[]; busy: boolean }
@@ -184,7 +188,7 @@ export interface Calls {
   'notify:test': (title: string, body?: string) => void
   'notify:settings': () => void
   /** What the macOS menu has, for Windows (no menu bar): the command that connects Claude Code, and the debug log. */
-  'app:mcpSetup': () => string
+  'app:mcpSetup': (cli?: 'claude' | 'codex') => string
   'app:revealLog': () => void
   /** Release notes since the version the user ran last; empty after the first ask per version. */
   'app:whatsNew': () => Release[]
@@ -449,6 +453,8 @@ export const ARGS: { [K in CallName]: string } = {
   'skills:read': 's s',
   'skills:write': 's s s',
   'skills:trash': 's s',
+  'skills:export': 's s',
+  'skills:import': 's s s b?',
   'chats:create': `s o ${MODES.join('|')}?`,
   'chats:get': 's',
   'chats:flush': '',
@@ -487,7 +493,7 @@ export const ARGS: { [K in CallName]: string } = {
   'prefs:set': 'o',
   'notify:test': 's s?',
   'notify:settings': '',
-  'app:mcpSetup': '',
+  'app:mcpSetup': 'claude|codex?',
   'app:revealLog': '',
   'app:whatsNew': '',
   'sound:play': 's',

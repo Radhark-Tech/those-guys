@@ -114,16 +114,27 @@ where
     let app = app.clone();
     // tokio's process spawning needs the runtime, which setup (the main thread) is not in
     tauri::async_runtime::spawn(async move {
-        let mut child = match command.spawn() {
-            Ok(child) => {
+        // a failed start falls through to the dialog below (no window exists yet, so quitting silently would look like a hang)
+        let stdout: Box<dyn tokio::io::AsyncRead + Unpin + Send> = match command.spawn() {
+            Ok(mut child) => {
                 crate::trace("sidecar process started");
-                child
+                match (child.stdin.take(), child.stdout.take()) {
+                    (Some(stdin), Some(stdout)) => {
+                        *sidecar.child.lock().unwrap() = Some(child);
+                        *sidecar.stdin.lock().await = Some(stdin);
+                        Box::new(stdout)
+                    }
+                    _ => {
+                        eprintln!("those-guys: sidecar has no stdin/stdout pipe");
+                        Box::new(tokio::io::empty())
+                    }
+                }
             }
-            Err(error) => return eprintln!("those-guys: could not start sidecar: {error}"),
+            Err(error) => {
+                eprintln!("those-guys: could not start sidecar: {error}");
+                Box::new(tokio::io::empty())
+            }
         };
-        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else { return };
-        *sidecar.child.lock().unwrap() = Some(child);
-        *sidecar.stdin.lock().await = Some(stdin);
         let mut lines = BufReader::new(stdout).lines();
         let mut sidecar_error = None;
         while let Ok(Some(line)) = lines.next_line().await {

@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { useApp, curSession, acct, acctColor, modelLabel, shown, sideSession, sideSid, SideCtx } from '../state/store'
-import { addPane, closePane, focusPane, movePane, recolorPane, renamePane, setTree, swapPanes, toggleZoom } from '../state/actions'
+import { addPane, closePane, focusPane, focusSide, movePane, recolorPane, renamePane, setTree, swapPanes, toggleZoom } from '../state/actions'
 import { isLeaf, leaves, setSizes, type Node, type Side, type Split } from './tree'
 import { openMenu, type MenuItem } from '../ui'
 import { call, kbd } from '../api'
@@ -183,6 +183,7 @@ function SplitKid({ pid, node, path, grow, gutter }: { pid: string; node: Node; 
 
 /** Full size: every pane at full width in a snapped strip, so a sideways swipe reaches the others. */
 function ZoomStrip({ pid, sids, zoom }: { pid: string; sids: number[]; zoom: number }) {
+  const side = useContext(SideCtx)
   const ref = useRef<HTMLDivElement>(null)
   const kids = () => [...ref.current!.children] as HTMLElement[]
   // Jump only when zoom changed from elsewhere (a click, a shortcut); a swipe is already there.
@@ -197,11 +198,11 @@ function ZoomStrip({ pid, sids, zoom }: { pid: string; sids: number[]; zoom: num
       const cur = sids.indexOf(zoom), off = c.scrollLeft - (kids()[cur].offsetLeft - 10), step = c.clientWidth / 10
       const i = Math.min(sids.length - 1, Math.max(0, cur + (off > step ? 1 : off < -step ? -1 : 0)))
       c.scrollTo({ left: kids()[i].offsetLeft - 10, behavior: 'smooth' })
-      if (sids[i] !== zoom) toggleZoom(pid, sids[i])
+      if (sids[i] !== zoom) (focusSide(side), toggleZoom(pid, sids[i])) // toggleZoom edits the focused side's session
     }
     c.addEventListener('scrollend', settle)
     return () => c.removeEventListener('scrollend', settle)
-  }, [pid, zoom, sids.join()])
+  }, [pid, zoom, side, sids.join()])
   return <div className="tiles zoomstrip" ref={ref}>{sids.map((sid) => <PaneBox key={sid} pid={pid} sid={sid} />)}</div>
 }
 

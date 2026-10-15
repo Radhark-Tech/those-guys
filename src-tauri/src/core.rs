@@ -720,21 +720,126 @@ fn skills_list(data_dir: &Path, account_id: &str) -> Result<Value, String> {
         let Ok(text) = fs::read_to_string(file) else {
             continue;
         };
-        let frontmatter = text
-            .strip_prefix("---\n")
-            .and_then(|text| text.split_once("\n---"));
-        let description = frontmatter
-            .and_then(|(frontmatter, _)| {
-                frontmatter
-                    .lines()
-                    .find_map(|line| line.strip_prefix("description:").map(str::trim))
-            })
-            .unwrap_or("")
-            .trim_matches(['\'', '"'])
-            .to_string();
+        let description = description_of(&text);
         out.push(json!({ "name": name, "description": description }));
     }
     Ok(json!(out))
+}
+
+/// A `.tg` file: the skill's whole folder (links followed, junk left out) as JSON, with the agent it was made for.
+fn skill_pack(data_dir: &Path, account_id: &str, name: &str) -> Result<Value, String> {
+    fn walk(dir: &Path, rel: &str, depth: u8, files: &mut serde_json::Map<String, Value>) -> Result<(), String> {
+        if depth > 16 {
+            return Err("Skill folder nests too deep".into()); // a link back to itself
+        }
+        for entry in fs::read_dir(dir).map_err(|error| error.to_string())?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if matches!(name.as_str(), ".git" | "node_modules" | ".DS_Store") {
+                continue;
+            }
+            let path = entry.path();
+            let key = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+            if fs::metadata(&path).map(|meta| meta.is_dir()).unwrap_or(false) {
+                walk(&path, &key, depth + 1, files)?;
+            } else if let Ok(bytes) = fs::read(&path) {
+                files.insert(key, Value::String(STANDARD.encode(bytes)));
+            }
+        }
+        Ok(())
+    }
+    let dir = skill_path(data_dir, account_id, Some(name))?;
+    let dir = dir.parent().ok_or("Bad skill path")?;
+    let mut files = serde_json::Map::new();
+    walk(dir, "", 0, &mut files)?;
+    let provider = load_accounts(data_dir)
+        .into_iter()
+        .find(|account| account.get("id").and_then(Value::as_str) == Some(account_id))
+        .and_then(|account| account.get("provider").and_then(Value::as_str).map(str::to_string))
+        .or_else(|| account_id.split('-').next().map(str::to_string));
+    let exported = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    Ok(json!({ "tg": 1, "kind": "skill", "name": name, "provider": provider, "app": env!("CARGO_PKG_VERSION"), "exported": exported, "files": files }))
+}
+
+/// Saves the `.tg` to Downloads and shows it in Finder, ready to drop into a message.
+fn skill_export(data_dir: &Path, account_id: &str, name: &str) -> Result<Value, String> {
+    let tg = skill_pack(data_dir, account_id, name)?;
+    let out = dirs::download_dir().or_else(dirs::home_dir).ok_or("No Downloads folder")?.join(format!("{name}.tg"));
+    fs::write(&out, serde_json::to_vec_pretty(&tg).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
+    let _ = crate::native::reveal(&out.display().to_string());
+    Ok(Value::String(out.display().to_string()))
+}
+
+/// Unpacks a `.tg` as skill `name`. Nothing lands outside that folder, and a half-written import never shows up as a skill.
+fn skill_import(data_dir: &Path, account_id: &str, text: &str, name: &str, replace: bool) -> Result<Value, String> {
+    let tg: Value = serde_json::from_str(text).map_err(|_| "Not a those guys file".to_string())?;
+    if tg.get("tg").and_then(Value::as_u64) != Some(1) || tg.get("kind").and_then(Value::as_str) != Some("skill") {
+        return Err("Not a skill shared from those guys".into());
+    }
+    let files = tg.get("files").and_then(Value::as_object).ok_or("The file has no skill in it")?;
+    if !files.contains_key("SKILL.md") {
+        return Err("The file has no SKILL.md".into());
+    }
+    let mut decoded = Vec::new();
+    let mut total = 0usize;
+    for (rel, data) in files {
+        let path = Path::new(rel);
+        if rel.is_empty() || !path.components().all(|part| matches!(part, std::path::Component::Normal(_))) {
+            return Err(format!("Bad file path in skill: {rel}"));
+        }
+        let bytes = STANDARD.decode(data.as_str().unwrap_or("")).map_err(|_| format!("Damaged file in skill: {rel}"))?;
+        total += bytes.len();
+        if total > 200 << 20 {
+            return Err("Skill is over 200 MB".into());
+        }
+        decoded.push((path.to_path_buf(), bytes));
+    }
+    let dir = skill_path(data_dir, account_id, Some(name))?;
+    let dir = dir.parent().ok_or("Bad skill path")?.to_path_buf();
+    if dir.exists() && !replace {
+        return Err(format!("A skill named {name} already exists"));
+    }
+    let temp = dir.with_file_name(format!(".{name}.importing"));
+    let _ = fs::remove_dir_all(&temp);
+    let written = (|| {
+        for (rel, bytes) in &decoded {
+            let path = temp.join(rel);
+            fs::create_dir_all(path.parent().unwrap_or(&temp)).map_err(|error| error.to_string())?;
+            fs::write(path, bytes).map_err(|error| error.to_string())?;
+        }
+        if dir.exists() {
+            crate::native::trash_item(&dir)?;
+        }
+        fs::rename(&temp, &dir).map_err(|error| error.to_string())
+    })();
+    if written.is_err() {
+        let _ = fs::remove_dir_all(&temp);
+    }
+    written.map(|_| Value::Null)
+}
+
+/// The frontmatter's description on one line, also when it's a YAML block (`description: >`) or wraps onto indented lines.
+fn description_of(text: &str) -> String {
+    let Some((frontmatter, _)) = text
+        .strip_prefix("---\n")
+        .and_then(|text| text.split_once("\n---"))
+    else {
+        return String::new();
+    };
+    let mut lines = frontmatter.lines();
+    let Some(first) = lines.find_map(|line| line.strip_prefix("description:")) else {
+        return String::new();
+    };
+    let first = first.trim();
+    let block = first.starts_with(['>', '|'])
+        && first[1..].trim_start_matches(['+', '-']).chars().all(|c| c.is_ascii_digit());
+    let rest = lines.take_while(|line| line.is_empty() || line.starts_with([' ', '\t']));
+    std::iter::once(if block { "" } else { first })
+        .chain(rest.map(str::trim))
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim_matches(['\'', '"'])
+        .to_string()
 }
 
 fn safe_path(root: &Path, path: &str) -> Result<PathBuf, String> {
@@ -1267,7 +1372,7 @@ fn js_expand(caps: &regex::Captures, text: &str, template: &str) -> String {
     let (bytes, mut out, mut i) = (template.as_bytes(), String::new(), 0);
     while i < bytes.len() {
         if bytes[i] != b'$' {
-            let next = template[i + 1..].find('$').map_or(bytes.len(), |at| i + 1 + at);
+            let next = template[i..].find('$').map_or(bytes.len(), |at| i + at);
             out.push_str(&template[i..next]);
             i = next;
             continue;
@@ -1910,7 +2015,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 return Some(Err("fs:trash: missing path".into()));
             };
             (|| {
-                trash::delete(safe_path(&root, path)?).map_err(|error| error.to_string())?;
+                crate::native::trash_item(safe_path(&root, path)?)?;
                 Ok(Value::Null)
             })()
         }
@@ -1993,10 +2098,29 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
             };
             skill_path(data_dir, account_id, Some(name)).and_then(|path| {
                 let dir = path.parent().ok_or_else(|| "Bad skill path".to_string())?;
-                trash::delete(dir)
-                    .map_err(|error| error.to_string())
+                crate::native::trash_item(dir)
                     .map(|_| Value::Null)
             })
+        }
+        "skills:export" => {
+            let (Some(account_id), Some(name)) = (
+                args.first().and_then(Value::as_str),
+                args.get(1).and_then(Value::as_str),
+            ) else {
+                return Some(Err("skills:export: missing arguments".into()));
+            };
+            skill_export(data_dir, account_id, name)
+        }
+        "skills:import" => {
+            let (Some(account_id), Some(text), Some(name)) = (
+                args.first().and_then(Value::as_str),
+                args.get(1).and_then(Value::as_str),
+                args.get(2).and_then(Value::as_str),
+            ) else {
+                return Some(Err("skills:import: missing arguments".into()));
+            };
+            let replace = args.get(3).and_then(Value::as_bool).unwrap_or(false);
+            skill_import(data_dir, account_id, text, name, replace)
         }
         "accounts:rename" => {
             let (Some(id), Some(label)) = (
@@ -2186,7 +2310,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                         })
                         .and_then(|_| path.parent())
                         .unwrap_or(&path);
-                    crate::native::trash_item(&trash_path.display().to_string())
+                    crate::native::trash_item(trash_path)
                         .map(|_| Value::Null)
                 }
                 "copy" => (|| {
@@ -2340,7 +2464,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 return None;
             }
             Ok(match provider_path(data_dir, path, false) {
-                Ok(full) => trash::delete(full)
+                Ok(full) => crate::native::trash_item(full)
                     .map(|_| provider_ok(Value::Null))
                     .unwrap_or_else(|error| provider_error(error.to_string())),
                 Err(error) => provider_error(error),
@@ -2495,7 +2619,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 .unwrap_or_default();
             let result = (|| {
                 for path in untracked.iter().filter_map(Value::as_str) {
-                    trash::delete(safe_path(&root, path)?).map_err(|error| error.to_string())?;
+                    crate::native::trash_item(safe_path(&root, path)?)?;
                 }
                 Ok::<_, String>(git_discard(&root, tracked))
             })();
@@ -2525,6 +2649,14 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn description_of_reads_folded_and_wrapped() {
+        use super::description_of;
+        assert_eq!(description_of("---\nname: a\ndescription: >\n  Line one\n  two\nother: x\n---\n"), "Line one two");
+        assert_eq!(description_of("---\ndescription: \"Plain\"\n---\n"), "Plain");
+        assert_eq!(description_of("---\ndescription: Starts\n  wraps\n---\n"), "Starts wraps");
+        assert_eq!(description_of("no frontmatter"), "");
+    }
     use super::{project_root, safe_path};
     use std::{fs, path::PathBuf};
 
@@ -2545,6 +2677,9 @@ mod tests {
         assert_eq!(swap(r"(?<word>\w+)", "<$<word>>", "hi"), "<hi>");
         assert_eq!(swap(r"b", "($`|$')", "abc"), "a(a|c)c");
         assert_eq!(swap(r"x", "$9 $", "x"), "$9 $");
+        assert_eq!(swap(r"x", "ção", "x"), "ção"); // multibyte right after a non-$ byte
+        assert_eq!(swap(r"(x)", "$1é", "x"), "xé");
+        assert_eq!(swap(r"x", "a$&ñ", "x"), "axñ");
     }
 
     #[test]
@@ -2899,6 +3034,38 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(!home.join("skills/demo").exists());
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_shared_skill_unpacks_with_its_assets_and_stays_inside_its_folder() {
+        let data = temp_dir("core-skill-share");
+        let (claude, codex) = (data.join("claude"), data.join("codex"));
+        fs::create_dir_all(claude.join("skills/demo/assets/.git")).unwrap();
+        fs::write(claude.join("skills/demo/SKILL.md"), "---\ndescription: Demo\n---").unwrap();
+        fs::write(claude.join("skills/demo/assets/logo.png"), [0u8, 159, 146, 150]).unwrap();
+        fs::write(claude.join("skills/demo/assets/.git/HEAD"), "x").unwrap();
+        fs::write(
+            data.join("accounts.json"),
+            format!(
+                r#"[{{"id":"claude-a","provider":"claude","configDir":{}}},{{"id":"codex-b","provider":"codex","configDir":{}}}]"#,
+                serde_json::to_string(&claude).unwrap(),
+                serde_json::to_string(&codex).unwrap()
+            ),
+        )
+        .unwrap();
+        let tg = super::skill_pack(&data, "claude-a", "demo").unwrap();
+        assert_eq!(tg["provider"], "claude");
+        assert!(tg["files"].get("assets/.git/HEAD").is_none());
+        let text = tg.to_string();
+        super::skill_import(&data, "codex-b", &text, "demo", false).unwrap();
+        assert_eq!(fs::read(codex.join("skills/demo/assets/logo.png")).unwrap(), [0u8, 159, 146, 150]);
+        assert!(super::skill_import(&data, "codex-b", &text, "demo", false).is_err());
+        super::skill_import(&data, "codex-b", &text, "demo", true).unwrap();
+        let mut evil = tg.clone();
+        evil["files"]["../../escape.md"] = serde_json::json!("eA==");
+        assert!(super::skill_import(&data, "codex-b", &evil.to_string(), "evil", false).is_err());
+        assert!(!codex.join("skills/evil").exists() && !data.join("escape.md").exists());
         let _ = fs::remove_dir_all(data);
     }
 

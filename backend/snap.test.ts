@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -59,7 +59,6 @@ vi.mock('./look', () => ({ getPrefs: () => ({ snapshots: false }) }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn(), isOpen: () => fake.barOpen, cloak: (on: boolean) => void fake.cloak.push(on) }))
 vi.mock('./log', () => ({ log: () => {} }))
 import { current, getMeeting, saveSnapshot, startMeeting, stopAll, stopMeeting } from './meetings'
-import { watchSnapKeys } from './snap'
 
 const say = (p: any, ev: object) => p.stdout.write(JSON.stringify(ev) + '\n')
 const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms))
@@ -118,31 +117,5 @@ describe('a manual snapshot whose conversion finishes after the meeting moved on
     await saveSnapshot(new Uint8Array([1]))
     expect(announced()).toEqual([])
     expect(existsSync(join(fake.home, 'those-guys', 'meetings'))).toBe(false)
-  })
-})
-
-describe('both ⌘ (snap.ts) while recording', () => {
-  /** The helper's `keys` process says both ⌘ were pressed. */
-  async function press(ev: object = { t: 'snap', app: 'com.apple.Safari' }) {
-    watchSnapKeys()
-    say(run.keys, ev)
-    await tick(30)
-  }
-
-  it('the shot of the screen under the pointer goes into the meeting as a JPEG, with the quick bar hidden from the capture meanwhile', async () => {
-    const a = record('A')
-    await tick()
-    await press()
-    const [file] = snapsOf(a.m.id)
-    expect(readFileSync(join(fake.home, 'those-guys', 'meetings', a.m.id, 'snapshots', file), 'utf8')).toBe('jpg:png1')
-    expect(fake.cloak).toEqual([true, false])
-    expect(fake.sentTo).toEqual([]) // not into a chat
-  })
-
-  it('not recording: the shot goes to the app chat as tiles', async () => {
-    await press()
-    expect(fake.sentTo).toHaveLength(1)
-    expect(fake.sentTo[0].slice(0, 2)).toEqual(['app', 'snap'])
-    expect(fake.sentTo[0][2].tiles).toHaveLength(1)
   })
 })

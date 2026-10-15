@@ -32,6 +32,11 @@ export const LIGHT_THEMES = {
   newsprint: { chrome: '#DCDCDC', bg: '#E6E6E6', pane: '#EFEFEF', raised: '#E1E1E1', sunk: '#EBEBEB', line: '#D4D4D4', line2: '#BEBEBE', text: '#111111', muted: '#4D4D4D', faint: '#808080', term: '#1A1A1A', icon: '#B91C1C' },
   ash: { chrome: '#D0D0D0', bg: '#D9D9D9', pane: '#E3E3E3', raised: '#D4D4D4', sunk: '#DEDEDE', line: '#CACACA', line2: '#B3B3B3', text: '#141414', muted: '#4F4F4F', faint: '#7D7D7D', term: '#222222', icon: '#1D4ED8' },
   contrast: { chrome: '#F2F2F2', bg: '#FFFFFF', pane: '#FFFFFF', raised: '#F2F2F2', sunk: '#FFFFFF', line: '#D4D4D4', line2: '#A3A3A3', text: '#000000', muted: '#404040', faint: '#737373', term: '#111111', icon: '#000000' },
+  chalk: { chrome: '#EFEFEF', bg: '#F8F8F8', pane: '#FFFFFF', raised: '#F3F3F3', sunk: '#FCFCFC', line: '#E8E8E8', line2: '#D4D4D4', text: '#121212', muted: '#575757', faint: '#929292', term: '#202020', icon: '#B45309' },
+  smoke: { chrome: '#DFDFDF', bg: '#E8E8E8', pane: '#F6F6F6', raised: '#E4E4E4', sunk: '#F0F0F0', line: '#D9D9D9', line2: '#C3C3C3', text: '#1E1E1E', muted: '#5A5A5A', faint: '#8E8E8E', term: '#2C2C2C', icon: '#047857' },
+  pewter: { chrome: '#C9C9C9', bg: '#D2D2D2', pane: '#DDDDDD', raised: '#CDCDCD', sunk: '#D8D8D8', line: '#C2C2C2', line2: '#ABABAB', text: '#101010', muted: '#474747', faint: '#737373', term: '#1C1C1C', icon: '#0369A1' },
+  mist: { chrome: '#E9E9E9', bg: '#F1F1F1', pane: '#FBFBFB', raised: '#ECECEC', sunk: '#F6F6F6', line: '#E4E4E4', line2: '#D0D0D0', text: '#262626', muted: '#6E6E6E', faint: '#A3A3A3', term: '#333333', icon: '#A21CAF' },
+  cement: { chrome: '#D6D6D6', bg: '#DFDFDF', pane: '#F9F9F9', raised: '#E7E7E7', sunk: '#F2F2F2', line: '#D0D0D0', line2: '#B6B6B6', text: '#0F0F0F', muted: '#4A4A4A', faint: '#7F7F7F', term: '#1A1A1A', icon: '#BE123C' },
 } satisfies Record<string, Surfaces>
 export const DARK_THEMES = {
   indigo: { chrome: '#181A2C', bg: '#151626', pane: '#1C1E31', raised: '#272A44', sunk: '#11121F', line: '#2C2F48', line2: '#3E4263', text: '#F1EFFA', muted: '#AEADC8', faint: '#72739A', term: '#D8D6EA', icon: '#9AA6FF' },
@@ -44,6 +49,11 @@ export const DARK_THEMES = {
   charcoal: { chrome: '#1F1E1D', bg: '#1A1918', pane: '#232221', raised: '#2F2D2B', sunk: '#141312', line: '#2E2C2A', line2: '#43403D', text: '#EDEBE8', muted: '#B0ACA6', faint: '#78746E', term: '#D9D5CF', icon: '#E9B872' },
   dusk: { chrome: '#1E1A2B', bg: '#191624', pane: '#221E31', raised: '#2E2942', sunk: '#13111C', line: '#2D2840', line2: '#423B5C', text: '#EEEAF8', muted: '#B4ADCB', faint: '#7A7394', term: '#D9D3EC', icon: '#FF8FB3' },
   espresso: { chrome: '#1E1916', bg: '#191512', pane: '#231D19', raised: '#302823', sunk: '#13100E', line: '#2F2722', line2: '#463B33', text: '#F1E9E2', muted: '#BCAFA4', faint: '#85776C', term: '#DED2C7', icon: '#DCA563' },
+  dracula: { chrome: '#21222C', bg: '#1E1F29', pane: '#282A36', raised: '#343746', sunk: '#191A21', line: '#313341', line2: '#44475A', text: '#F8F8F2', muted: '#BFC0D0', faint: '#7A7D96', term: '#E6E6E0', icon: '#FF79C6' },
+  tokyo: { chrome: '#16161E', bg: '#13131A', pane: '#1A1B26', raised: '#24283B', sunk: '#0F0F14', line: '#232433', line2: '#3B3F5C', text: '#C0CAF5', muted: '#A9B1D6', faint: '#565F89', term: '#B4BDE6', icon: '#7AA2F7' },
+  gruvbox: { chrome: '#1D2021', bg: '#1A1C1D', pane: '#282828', raised: '#3C3836', sunk: '#141617', line: '#32302F', line2: '#504945', text: '#EBDBB2', muted: '#BDAE93', faint: '#7C6F64', term: '#D5C4A1', icon: '#FABD2F' },
+  rosepine: { chrome: '#1B1928', bg: '#191724', pane: '#1F1D2E', raised: '#26233A', sunk: '#14121D', line: '#2A273F', line2: '#403D52', text: '#E0DEF4', muted: '#B4B1CC', faint: '#6E6A86', term: '#D3D0EA', icon: '#EBBCBA' },
+  midnight: { chrome: '#0D1424', bg: '#0A101E', pane: '#111A2E', raised: '#1A2640', sunk: '#070C17', line: '#1B2640', line2: '#2B3A5C', text: '#E4EBF7', muted: '#A0AEC8', faint: '#62708E', term: '#CDD7EA', icon: '#38BDF8' },
 } satisfies Record<string, Surfaces>
 export type LightTheme = keyof typeof LIGHT_THEMES
 export type DarkTheme = keyof typeof DARK_THEMES

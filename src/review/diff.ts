@@ -1,7 +1,7 @@
 import type { ReviewState } from '../../shared/types'
 import { t } from '../../shared/i18n'
 
-export interface DiffLine { k: ' ' | '+' | '-'; old?: number; new?: number; text: string }
+export interface DiffLine { k: ' ' | '+' | '-'; old?: number; new?: number; text: string; ctx?: boolean } // ctx: filled in from the file, outside the PR's diff (GitHub rejects comments there)
 export interface DiffHunk { oldStart: number; oldCount: number; newStart: number; header: string; lines: DiffLine[] }
 export interface DiffFile { path: string; from?: string; status: 'added' | 'deleted' | 'renamed' | 'modified'; binary: boolean; additions: number; deletions: number; hunks: DiffHunk[]; version: string }
 
@@ -97,7 +97,7 @@ export function withLines(f: DiffFile, lines: number[], text: string, around = 3
   if (!ranges.length) return f
   const extra = ranges.map(([a, b]): DiffHunk => {
     const shift = f.hunks.filter((h) => h.newStart < a).reduce((n, h) => n + newEnd(h) - h.newStart + 1 - h.oldCount, 0) // lines added before it
-    return { oldStart: a - shift, oldCount: b - a + 1, newStart: a, header: '', lines: src.slice(a - 1, b).map((text, i) => ({ k: ' ', old: a - shift + i, new: a + i, text })) }
+    return { oldStart: a - shift, oldCount: b - a + 1, newStart: a, header: '', lines: src.slice(a - 1, b).map((text, i) => ({ k: ' ', old: a - shift + i, new: a + i, text, ctx: true })) }
   })
   return { ...f, hunks: [...f.hunks, ...extra].sort((x, y) => x.newStart - y.newStart) }
 }

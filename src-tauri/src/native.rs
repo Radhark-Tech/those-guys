@@ -62,14 +62,18 @@ pub fn notify(app: &AppHandle, params: &Value) -> Result<(), String> {
             notification.title(&title).message(&body).wait_for_click(true);
             // the system sound, as Electron's notifications had, unless asked for none
             if !silent {
-                notification.sound(mac_notification_sys::Sound::Default).delivery_date(0.0);
+                notification.sound(mac_notification_sys::Sound::Default);
             }
-            if let Ok(mac_notification_sys::NotificationResponse::Click) = notification.send() {
-                tauri::async_runtime::spawn(async move {
-                    if let Some(state) = app.try_state::<crate::Shared>() {
-                        state.sidecar.notify("notify.click", json!({ "id": id })).await;
-                    }
-                });
+            match notification.send() {
+                Ok(mac_notification_sys::NotificationResponse::Click) => {
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(state) = app.try_state::<crate::Shared>() {
+                            state.sidecar.notify("notify.click", json!({ "id": id })).await;
+                        }
+                    });
+                }
+                Ok(_) => {}
+                Err(error) => eprintln!("those-guys: notification not shown: {error}"),
             }
         });
         Ok(())
@@ -192,7 +196,12 @@ pub fn reveal(path: &str) -> Result<(), String> {
     opener::reveal(path).map_err(|e| e.to_string())
 }
 
-pub fn trash_item(path: &str) -> Result<(), String> {
+/// Already gone counts as trashed: on macOS `trash` asks Finder, which pops its own -43 dialog for a missing path.
+pub fn trash_item(path: impl AsRef<std::path::Path>) -> Result<(), String> {
+    let path = path.as_ref();
+    if path.symlink_metadata().is_err() {
+        return Ok(());
+    }
     trash::delete(path).map_err(|e| e.to_string())
 }
 

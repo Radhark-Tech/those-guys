@@ -4,7 +4,6 @@
 mod assets;
 mod card;
 mod core;
-mod dev;
 mod dialogs;
 mod host;
 mod lsp;
@@ -723,8 +722,7 @@ pub fn run() {
             tg_boot,
             tg_call,
             open_external,
-            bench_ready,
-            dev::dev_result
+            bench_ready
         ])
         .on_menu_event(|app, event| menus::click(app, &event))
         .setup(|app| {
@@ -764,8 +762,6 @@ pub fn run() {
                         .to_string(),
                 ));
             }
-            #[cfg(debug_assertions)]
-            dev::serve(handle.clone());
             rpc::spawn(&handle, &state.sidecar, env, host::handle)?;
             // started by HostApp for a phone: serve the page there too
             if let Some((port, secret)) = web::requested() {

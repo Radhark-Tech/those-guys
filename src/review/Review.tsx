@@ -140,46 +140,83 @@ export function ReviewView() {
     const c = projects.find((p) => p.id === pid)?.color
     return { ['--cc' as any]: c ? `var(${c})` : 'var(--faint)' }
   }
+  const isSel = (p: Pr) => sel?.repo === p.repo && sel.number === p.number
+  // the open one again goes back to the table
+  const pick = (p: Pr) => (isSel(p) ? set({ prSel: null }) : openPr(p.repo, p.number))
+  const led = (p: Pr) => <span className={`led ${p.writing ? 'busy' : p.guide ? 'on' : 'off'}`} style={{ ['--sc' as any]: `var(${p.writing ? '--claude' : '--ok'})` }} />
+  const chip = (p: Pr) => (p.draft ? <span className="chip" style={{ ['--cc' as any]: 'var(--faint)' }}>{t('draft')}</span> : p.assignee && !p.reviewer && <span className="chip" style={{ ['--cc' as any]: 'var(--tunnel)' }}>{t('assigned')}</span>)
   const row = (p: Pr) => (
-    <button key={p.number} className={`sess pr${p.draft ? ' draft' : ''}`} aria-current={sel?.repo === p.repo && sel.number === p.number} onClick={() => openPr(p.repo, p.number)}>
-      <span className={`led ${p.writing ? 'busy' : p.guide ? 'on' : 'off'}`} style={{ ['--sc' as any]: `var(${p.writing ? '--claude' : '--ok'})` }} />
+    <button key={p.number} className={`sess pr${p.draft ? ' draft' : ''}`} aria-current={isSel(p)} onClick={() => pick(p)} title={isSel(p) ? t('Back to all PRs') : undefined}>
+      {led(p)}
       <span className="nm">
         {p.title}
         <em>#{p.number} · {p.author} · {ago(p.updatedAt)}{p.writing ? ` · ${t('writing the guide…')}` : p.guide ? ` · ${t('{done} of {n} steps', { done: p.guide.done, n: p.guide.steps })}` : ''}</em>
       </span>
-      {p.draft ? <span className="chip" style={{ ['--cc' as any]: 'var(--faint)' }}>{t('draft')}</span> : p.assignee && !p.reviewer && <span className="chip" style={{ ['--cc' as any]: 'var(--tunnel)' }}>{t('assigned')}</span>}
+      {chip(p)}
     </button>
   )
-  return (
-    <div className="view skills wf">
-      <nav className="slist" aria-label={t('Review')}>
-        <div className="shead">
-          <b>{t('Review')}</b>
-          <button className="pa" title={t('Refresh')} aria-label={t('Refresh')} disabled={loading} onClick={() => void load(true)}><Ic d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" /></button>
+  const live = (prs ?? []).filter((p) => !p.draft)
+  const refresh = <button className="pa" title={t('Refresh')} aria-label={t('Refresh')} disabled={loading} onClick={() => void load(true)}><Ic d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" /></button>
+  const scope = (
+    <div className="seg" role="radiogroup" aria-label={t('Which PRs')}>
+      <button role="radio" aria-checked={f.scope === 'mine'} title={t('Asked to review or assigned to you')} onClick={() => filter({ scope: 'mine' })}>{t('For me')}</button>
+      <button role="radio" aria-checked={f.scope === 'repos'} title={t('Every open PR in the repos open here, yours too')} onClick={() => filter({ scope: 'repos' })}>{t('Opened here')}</button>
+    </div>
+  )
+  const search = (
+    <div>
+      <input className="sfind" type="search" value={q} placeholder={t('GitHub filter: -author:dependabot[bot]')} aria-label={t('GitHub filter')} title={t('GitHub’s search syntax, like -author:dependabot[bot] label:bug draft:false. Enter applies it.')}
+        onChange={(e) => (setQ(e.target.value), !e.target.value && filter({ q: '' }))} onKeyDown={(e) => e.key === 'Enter' && filter({ q: q.trim() })} onBlur={() => filter({ q: q.trim() })} />
+      <button className="rfbtn" aria-pressed={!!f.q} title={t('Filters')} aria-label={t('Filters')} onClick={pickFilters}><Ic d="M3 4h18l-7 8.5V19l-4 2v-8.5z" /></button>
+    </div>
+  )
+  // GitHub not ready, nothing found, still asking: the same in the list and the table
+  const status = (
+    <>
+      {(gh === 'missing' || gh === 'login') && (
+        <div className="sempty rgh">
+          {gh === 'missing' ? t('Reviewing needs the GitHub CLI. Install it, then log in:') : t('Log in to the GitHub CLI:')}
+          {gh === 'missing' && <code>{isWin ? 'winget install GitHub.cli' : isLinux ? 'sudo apt install gh' : 'brew install gh'}</code>}
+          <code>gh auth login</code>
+          <button className="btn" onClick={() => void load(true)}>{t('Check again')}</button>
         </div>
-        {gh === 'ready' && (
-          <div className="rfilter">
-            <div className="seg" role="radiogroup" aria-label={t('Which PRs')}>
-              <button role="radio" aria-checked={f.scope === 'mine'} title={t('Asked to review or assigned to you')} onClick={() => filter({ scope: 'mine' })}>{t('For me')}</button>
-              <button role="radio" aria-checked={f.scope === 'repos'} title={t('Every open PR in the repos open here, yours too')} onClick={() => filter({ scope: 'repos' })}>{t('Opened here')}</button>
-            </div>
-            <div>
-              <input className="sfind" type="search" value={q} placeholder={t('GitHub filter: -author:dependabot[bot]')} aria-label={t('GitHub filter')} title={t('GitHub’s search syntax, like -author:dependabot[bot] label:bug draft:false. Enter applies it.')}
-                onChange={(e) => (setQ(e.target.value), !e.target.value && filter({ q: '' }))} onKeyDown={(e) => e.key === 'Enter' && filter({ q: q.trim() })} onBlur={() => filter({ q: q.trim() })} />
-              <button className="rfbtn" aria-pressed={!!f.q} title={t('Filters')} aria-label={t('Filters')} onClick={pickFilters}><Ic d="M3 4h18l-7 8.5V19l-4 2v-8.5z" /></button>
-            </div>
-          </div>
-        )}
-        <div className="sscroll">
-          {gh === 'missing' || gh === 'login' ? (
-            <div className="sempty rgh">
-              {gh === 'missing' ? t('Reviewing needs the GitHub CLI. Install it, then log in:') : t('Log in to the GitHub CLI:')}
-              {gh === 'missing' && <code>{isWin ? 'winget install GitHub.cli' : isLinux ? 'sudo apt install gh' : 'brew install gh'}</code>}
-              <code>gh auth login</code>
-              <button className="btn" onClick={() => void load(true)}>{t('Check again')}</button>
-            </div>
-          ) : (
-            groups.map(([repo, list]) => (
+      )}
+      {gh === 'ready' && prs?.length === 0 && <p className="sempty">{f.q ? t('No PR matches this filter.') : f.scope === 'repos' ? t('No open PRs in the repos open here.') : t('Nothing waiting for your review.')}</p>}
+      {(gh === null || (gh === 'ready' && !prs)) && <Loader label={t('those guys are asking GitHub')} />}
+    </>
+  )
+  // Esc with a PR open goes back to the table, unless something on top of it (a menu, a drawer, a dialog, a field) takes it.
+  // On the window: opening a PR drops the focus to the page, outside this view.
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!sel) return
+    const esc = (e: KeyboardEvent) => {
+      const el = e.target as Element
+      if (e.key !== 'Escape' || e.defaultPrevented || !root.current?.offsetParent) return
+      if (el !== document.body && (!root.current.contains(el) || el.closest('input, textarea, select, [contenteditable], .monaco-editor, .xterm'))) return
+      if (document.querySelector('.pop, .rbig, .rdrawer, [role="dialog"]')) return
+      set({ prSel: null })
+    }
+    addEventListener('keydown', esc)
+    return () => removeEventListener('keydown', esc)
+  }, [sel])
+  // j/k (or the arrows) walk the table's rows; Enter opens the focused one
+  const walk = (e: ReactKeyboardEvent<HTMLElement>) => {
+    const step = ({ j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 } as Record<string, number>)[e.key]
+    if (!step || (e.target as Element).closest('input')) return
+    e.preventDefault()
+    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('.rtrow')]
+    rows[Math.max(0, Math.min(rows.length - 1, rows.indexOf(document.activeElement as HTMLElement) + step))]?.focus()
+  }
+  return (
+    <div ref={root} className={`view skills wf${sel ? '' : ' rall'}`}>
+      {sel && (
+        <nav className="slist" aria-label={t('Review')}>
+          <div className="shead"><b>{t('Review')}</b>{refresh}</div>
+          {gh === 'ready' && <div className="rfilter">{scope}{search}</div>}
+          <button className="rallrow" onClick={() => set({ prSel: null })}><Ic d="M3 5h18M3 12h18M3 19h18" />{t('All PRs')}<small>Esc</small></button>
+          <div className="sscroll">
+            {gh === 'ready' && groups.map(([repo, list]) => (
               <div key={repo} className="sgroup">
                 <button className="sh" style={tint(list[0].projectId)} aria-expanded={!folded[repo]} onClick={() => fold({ ...folded, [repo]: !folded[repo] })}
                   title={list[0].projectId ? kbd(t('Fold · ⌥⌘[ folds all, ⌥⌘] opens all')) : t('Open its folder to check its PRs out')}>
@@ -187,21 +224,55 @@ export function ReviewView() {
                 </button>
                 {!folded[repo] && list.map(row)}
               </div>
-            ))
-          )}
-          {gh === 'ready' && prs?.length === 0 && <p className="sempty">{f.q ? t('No PR matches this filter.') : f.scope === 'repos' ? t('No open PRs in the repos open here.') : t('Nothing waiting for your review.')}</p>}
-          {(gh === null || (gh === 'ready' && !prs)) && <Loader label={t('those guys are asking GitHub')} />}
-        </div>
-        <div className="sfoot"><span>~/those-guys/reviews</span>{!!prs?.length && <small>{f.scope === 'repos' ? t('{n} open', { n: prs.length }) : t('{n} waiting', { n: prs.length })}</small>}</div>
-      </nav>
+            ))}
+            {status}
+          </div>
+          <div className="sfoot"><span>~/those-guys/reviews</span>{!!live.length && <small>{f.scope === 'repos' ? t('{n} open', { n: live.length }) : t('{n} waiting', { n: live.length })}</small>}</div>
+        </nav>
+      )}
       {sel ? (
         <Detail key={`${sel.repo}#${sel.number}`} repo={sel.repo} number={sel.number} first={sel.tab} />
       ) : (
-        <div className="welcome">
-          <div>
-            <p>{t('Every open PR on GitHub where you’re asked to review or assigned.')}<br />{t('An agent writes a guide to read it by and can test it in a checkout. You send the review from here.')}</p>
+        <main className="rall-main" onKeyDown={walk}>
+          <div className="rtop">
+            <div>
+              <h2>{f.scope === 'mine' ? t('{n} PRs waiting on you', { n: live.length }) : t('{n} open PRs', { n: live.length })}</h2>
+              <p>{f.scope === 'mine' ? t('Asked to review or assigned to you, on GitHub') : t('Every open PR in the repos open here')}</p>
+            </div>
+            {gh === 'ready' && <div className="rfilter">{scope}{search}</div>}
+            {!!prs?.length && (
+              <dl className="rstats">
+                {([[live.filter((p) => !p.guide && !p.writing).length, t('not started')], [live.filter((p) => p.guide || p.writing).length, t('in progress')], [prs.length - live.length, t('drafts')]] as const)
+                  .map(([n, label]) => <div key={label}><dt>{n}</dt><dd>{label}</dd></div>)}
+              </dl>
+            )}
+            {refresh}
           </div>
-        </div>
+          {!!prs?.length && (
+            <div className="rtable" role="table">
+              <div className="rtr rhd" role="row"><span /><span>{t('PR')}</span><span>{t('Author')}</span><span>{t('Updated')}</span><span>{t('Guide')}</span><span /></div>
+              {groups.map(([repo, list]) => (
+                <Fragment key={repo}>
+                  <div className="rtr rgrp" style={tint(list[0].projectId)} title={list[0].projectId ? undefined : t('Open its folder to check its PRs out')}>
+                    <span className="dot" />{repo}{!list[0].projectId && <em>{t('not open here')}</em>}<small>{t('{n} open', { n: list.length })}</small>
+                  </div>
+                  {list.map((p) => (
+                    <button key={p.number} className={`rtr rtrow${p.draft ? ' draft' : ''}`} role="row" onClick={() => pick(p)}>
+                      {led(p)}
+                      <span className="ttl">{p.title} <small>#{p.number}</small></span>
+                      <span className="who"><Avatar login={p.author} size={20} />{p.author}</span>
+                      <span className="age">{ago(p.updatedAt)}</span>
+                      <span className="rprog">{p.writing ? t('writing…') : p.guide ? <><span className="rbar"><b style={{ width: `${(p.guide.done / Math.max(1, p.guide.steps)) * 100}%` }} /></span>{p.guide.done}/{p.guide.steps}</> : '—'}</span>
+                      <span>{chip(p)}</span>
+                    </button>
+                  ))}
+                </Fragment>
+              ))}
+            </div>
+          )}
+          {status}
+          {!!prs?.length && <div className="rtfoot"><span>{t('{n} open in {r} repos', { n: prs.length, r: groups.length })}</span><span>~/those-guys/reviews</span><span>{t('j/k to move, Enter to open')}</span></div>}
+        </main>
       )}
     </div>
   )
@@ -453,6 +524,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
   return (
     <div className="rmain">
       <div className="tbar">
+        <button className="rback" title={t('Back to all PRs (Esc)')} onClick={() => set({ prSel: null })}><Ic d="M15 18l-6-6 6-6" />{t('All PRs')}</button>
         <div className="stitle">
           <b>{d?.title ?? pr?.title ?? `#${number}`}</b>
           <small>
@@ -893,7 +965,7 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: 
   const [name, dir] = split(f.path)
   /** The new side's lines a..b as the diff shows them, for a question about them. */
   const codeOf = (a: number, b: number) => f.hunks.flatMap((h) => h.lines).filter((l) => l.k !== '-' && l.new! >= a && l.new! <= b).map((l) => l.k + l.text).join('\n')
-  const note = (c: Check, unchanged: boolean, line?: number) => (
+  const note = (c: Check, unchanged: boolean, line?: number, ctx?: boolean) => (
     <div className="gnote">
       <header>
         <Ic d={LOOK} />
@@ -901,28 +973,28 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: 
         <small>{[c.title && t('spot-check'), unchanged && t('unchanged line'), !line && c.line && `${t('line')} ${c.line}`].filter(Boolean).join(' · ')}</small>
         <span className="grow" />
         {cm && c.line && <button className="btn ghost sm" title={t('Ask about this spot-check')} onClick={() => cm.ask({ path: f.path, from: c.line!, to: last(c), text: codeOf(c.line!, last(c)), note: `spot-check${c.title ? ` "${c.title}"` : ''}: ${plain(c.claim)}` })}><Ic d={LOOK} />{t('Ask')}</button>}
-        {cm && onTick && line && <button className="btn ghost sm" onClick={() => setForm({ side: 'RIGHT', line })}><Ic d={CHAT} />{t('Comment')}</button>}
+        {cm && onTick && line && !ctx && <button className="btn ghost sm" onClick={() => setForm({ side: 'RIGHT', line })}><Ic d={CHAT} />{t('Comment')}</button>}
       </header>
       <p>{inline(c.claim)}</p>
     </div>
   )
-  const [form, setForm] = useState<{ side: Side; line: number; edit?: number } | null>(null)
+  const [form, setForm] = useState<{ side: Side; line: number; edit?: Drafts[number] } | null>(null) // edit: the draft itself, as the list's indexes shift when another is deleted
   const on = (c: LineComment, side: Side, line: number) => c.path === f.path && c.side === side && c.line === line
   /** Under a line: its comments on GitHub, yours waiting for the review, and the box to write one. */
   const thread = (side: Side, line?: number) => {
     if (!cm || !onTick || !line) return null
     const posted = cm.posted.filter((c) => on(c, side, line))
     const mine = cm.drafts.flatMap((c, i) => (c.sha === cm.sha && on(c, side, line) ? [{ c, i }] : []))
-    const here = form && form.side === side && form.line === line ? form : null
+    const edit = form?.edit ? cm.drafts.indexOf(form.edit) : undefined
+    const here = form && form.side === side && form.line === line && edit !== -1 ? form : null // -1: the draft was deleted meanwhile
     if (!posted.length && !mine.length && !here) return null
     const close = () => setForm(null)
-    const edit = here?.edit
     return (
       <tr className="cmt">
         <td colSpan={4}>
           <div className="cthread">
             {posted.map((c) => <Note key={c.id} who={c.author} at={c.at} body={c.body} />)}
-            {mine.map(({ c, i }) => (i === edit ? null : <Note key={`d${i}`} body={c.body} onEdit={() => setForm({ side, line, edit: i })} onDelete={() => cm.put((ds) => ds.filter((_, j) => j !== i))} />))}
+            {mine.map(({ c, i }) => (i === edit ? null : <Note key={`d${i}`} body={c.body} onEdit={() => setForm({ side, line, edit: c })} onDelete={() => cm.put((ds) => ds.filter((_, j) => j !== i))} />))}
             {here && (
               <CommentForm start={edit === undefined ? '' : (cm.drafts[edit]?.body ?? '')} label={edit !== undefined ? t('Update comment') : cm.drafts.some((c) => c.sha === cm.sha) ? t('Add review comment') : t('Start a review')}
                 onCancel={close}
@@ -978,11 +1050,11 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: 
                             <td className="sg">
                               {l.k === ' ' ? '' : l.k}
                               {toCode && <button className="go2" onClick={toCode}><Ic d={SPLIT} />{cm!.inCode ? t('In Code') : t('Code beside')}</button>}
-                              {cm && onTick && line && <button className="addc" title={t('Comment on this line')} aria-label={t('Comment on this line')} onClick={() => setForm({ side, line })}><Ic d="M12 5v14M5 12h14" /></button>}
+                              {cm && onTick && line && !l.ctx && <button className="addc" title={t('Comment on this line')} aria-label={t('Comment on this line')} onClick={() => setForm({ side, line })}><Ic d="M12 5v14M5 12h14" /></button>}
                             </td>
                             {html?.[hi] ? <td className="cd" dangerouslySetInnerHTML={{ __html: html[hi]![li] }} /> : <td className="cd">{l.text}</td>}
                           </tr>
-                          {spots.map((c, ci) => <tr key={`s${ci}`} className="gn"><td colSpan={4}>{note(c, l.k === ' ', raw.status === 'deleted' ? undefined : line)}</td></tr>)}
+                          {spots.map((c, ci) => <tr key={`s${ci}`} className="gn"><td colSpan={4}>{note(c, l.k === ' ', raw.status === 'deleted' ? undefined : line, l.ctx)}</td></tr>)}
                           {thread(side, line)}
                         </Fragment>
                       )

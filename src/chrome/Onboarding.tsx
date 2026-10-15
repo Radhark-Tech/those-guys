@@ -44,6 +44,7 @@ export const useRailIcons = (): RailIconSet => {
 /** The next calendar meeting at the rail's bottom; on unless turned off. */
 /** The Console in the rail and on ⌘8; off until turned on in Settings. */
 export const useConsole = () => useProfile((s) => s.prefs?.console) === true
+export const usePrefsLoaded = () => useProfile((s) => s.prefs !== null)
 export const consoleOn = () => useProfile.getState().prefs?.console === true
 const SHOWN: RailSection[] = []
 /** The sidebar sections turned off in Settings. */

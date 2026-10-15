@@ -14,7 +14,23 @@ declare global {
   }
 }
 
-export const call = window.tg.call
+/** Answers to an agent's prompts: only the user gives them, never a ui_* MCP tool clicking for another agent. */
+const HUMAN_ONLY = new Set<string>(['chats:permission', 'chats:plan', 'chats:answer'])
+let driving: { blocked: boolean } | null = null
+/** Runs a ui_* tool's click or keypress; true if it tried to answer a prompt (refused). */
+export const asAgent = (act: () => void) => {
+  driving = { blocked: false }
+  try {
+    act()
+    return driving.blocked
+  } finally {
+    driving = null
+  }
+}
+export const call: Window['tg']['call'] = (name, ...args) => {
+  if (driving && HUMAN_ONLY.has(name)) return (driving.blocked = true), Promise.reject(new Error('Only the user answers this'))
+  return window.tg.call(name, ...args)
+}
 export const isWin = window.tg.platform === 'win32'
 export const isLinux = window.tg.platform === 'linux'
 export const canRecordMeetings = window.tg.platform === 'darwin'

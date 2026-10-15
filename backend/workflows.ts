@@ -232,7 +232,7 @@ function warnGone(w: Workflow, to: string) {
 
 /**
  * Run now: one chat per folder (the one asked for, else every attached project, else the workflow's workspace).
- * A folder whose last run is still going is skipped, so a slow run never piles up behind itself.
+ * A folder whose last run is still going is skipped, so a slow run never piles up behind itself (not when `extra` says why: a meeting-triggered run is never dropped).
  */
 export function runWorkflow(id: string, only?: string, extra = ''): string[] {
   const w = listWorkflows().find((x) => x.id === id)
@@ -245,7 +245,7 @@ export function runWorkflow(id: string, only?: string, extra = ''): string[] {
   const targets = only ? [only] : w.projects.length ? w.projects : [workspaceOf(id)]
   const started: string[] = []
   for (const cwd of targets) {
-    if (w.runs?.some((x) => x.cwd === cwd && (x.status === 'running' || x.status === 'needs'))) continue
+    if (!extra && w.runs?.some((x) => x.cwd === cwd && (x.status === 'running' || x.status === 'needs'))) continue
     if (cwd === workspaceOf(id)) mkdirSync(cwd, { recursive: true })
     else if (isKey(cwd) || !existsSync(cwd)) {
       notify(t("{workflow} didn't run", { workflow: w.name }), isKey(cwd) ? t("{folder} isn't open on this computer.", { folder: cwd }) : t("{folder} doesn't exist anymore.", { folder: cwd }), id)

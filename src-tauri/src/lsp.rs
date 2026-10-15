@@ -56,6 +56,9 @@ impl Servers {
             command.args(&args);
             command
         };
+        if let Some(path) = crate::pty::login_path() {
+            command.env("PATH", path);
+        }
         let spawned = command
             .current_dir(root)
             .stdin(Stdio::piped())
@@ -146,21 +149,23 @@ impl Servers {
 
     pub fn stop_project(&self, project_id: &str) {
         let prefix = format!("{project_id}:");
-        for key in self
+        // collected first so the guard drops before stop() re-locks
+        let keys: Vec<String> = self
             .0
             .lock()
             .unwrap()
             .keys()
             .filter(|key| key.starts_with(&prefix))
             .cloned()
-            .collect::<Vec<_>>()
-        {
+            .collect();
+        for key in keys {
             self.stop(&key);
         }
     }
 
     pub fn stop_all(&self) {
-        for key in self.0.lock().unwrap().keys().cloned().collect::<Vec<_>>() {
+        let keys: Vec<String> = self.0.lock().unwrap().keys().cloned().collect();
+        for key in keys {
             self.stop(&key);
         }
     }
@@ -193,7 +198,13 @@ fn command(app: &tauri::AppHandle, server_id: &str) -> Option<(PathBuf, Vec<Stri
 
 fn which(program: &str) -> Option<PathBuf> {
     let lookup = if cfg!(windows) { "where" } else { "which" };
-    let output = Command::new(lookup).arg(program).output().ok()?;
+    let mut probe = Command::new(lookup);
+    probe.arg(program);
+    // a Finder launch only has launchd's bare PATH
+    if let Some(path) = crate::pty::login_path() {
+        probe.env("PATH", path);
+    }
+    let output = probe.output().ok()?;
     if !output.status.success() {
         return None;
     }

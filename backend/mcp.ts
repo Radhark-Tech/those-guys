@@ -4,8 +4,8 @@
 // Answering permission prompts is deliberately not a tool: an agent must never approve another agent's actions.
 // Turning control off drops every connected client; a tool call already running finishes, nothing new starts.
 import { createServer, type Server, type Socket } from 'node:net'
-import { chmodSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { chmodSync, readFileSync, rmSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Page } from '../sidecar/host'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -25,10 +25,13 @@ export const socketPath = () => (isWin ? `\\\\.\\pipe\\those-guys-${createHash('
 /** How an agent CLI starts a stdio MCP client for a socket (a named pipe on Windows) here: nc, or the sidecar's own exe as a relay. */
 export const stdioFor = (path: string): { command: string; args: string[]; env?: Record<string, string> } =>
   isWin ? { command: process.execPath, args: ['--relay', path] } : { command: 'nc', args: ['-U', path] }
-export const setupCommand = () =>
+/** The line that connects Claude Code or Codex to this app (`claude mcp add` and `codex mcp add` take the same shape). */
+export const setupCommand = (cli: 'claude' | 'codex' = 'claude') =>
   isWin
-    ? `claude mcp add those-guys -- ${[process.execPath, '--relay', socketPath()].map((a) => shq(a, true)).join(' ')}`
-    : `claude mcp add those-guys -- nc -U ${JSON.stringify(socketPath())}`
+    ? `${cli} mcp add those-guys -- ${[process.execPath, '--relay', socketPath()].map((a) => shq(a, true)).join(' ')}`
+    : `${cli} mcp add those-guys -- nc -U ${JSON.stringify(socketPath())}`
+/** The app run from source (bun run dev): its MCP server is always on and also drives the UI (ui_* tools). */
+export const devBuild = process.env.TG_PACKAGED === '0'
 
 interface Deps {
   projects: () => Project[]
@@ -187,6 +190,19 @@ function build(d: Deps, live: () => boolean): McpServer {
     (await ports.list()).list.map((l) => ({ port: l.port, url: `http://localhost:${l.port}`, project: l.project, process: l.process, bind: l.bind, ...(l.docker && { docker: l.docker.name }), ...(l.share && { shared: l.share }), ...(l.dead && { leftBehind: true }) })))
 
   tool('pane_close', 'Close a pane, the same as in the app: a chat is stopped and saved; a shell keeps running in the background (shell_kill it first to stop it).', { projectId: pid, paneId: z.number().int() }, (a) => ui('pane_close', a))
+
+  if (devBuild) {
+    // Drive the page like a user, for checking a change in the running app. Prompts for other agents (permissions, plans, questions) stay the user's: those clicks are refused.
+    const ref = z.string().describe('A ref like r12 from the latest ui_snapshot')
+    const after = ' Returns a fresh ui_snapshot.'
+    tool('ui_snapshot', "What's on screen in the app window: each button, link, field, select, tab and dialog with a ref to act on, its label and state; plus the open dialog's text and the toast. Refs change with every snapshot.", { within: z.string().optional().describe('CSS selector to look inside, e.g. ".dlg"') }, (a) => ui('ui_snapshot', a))
+    tool('ui_click', 'Click an element.' + after, { ref }, (a) => ui('ui_click', a))
+    tool('ui_type', "Replace a field's text (input, textarea, contenteditable), optionally pressing Enter." + after, { ref, text: z.string(), enter: z.boolean().optional() }, (a) => ui('ui_type', a))
+    tool('ui_key', 'Press a key on the focused element, e.g. Escape, Enter, or s with meta for ⌘S.' + after, { key: z.string(), meta: z.boolean().optional(), shift: z.boolean().optional(), alt: z.boolean().optional(), ctrl: z.boolean().optional() }, (a) => ui('ui_key', a))
+    tool('ui_file', 'Give a file input a file from disk, as if picked in the Open dialog (which tools cannot reach).' + after, { ref, path: z.string().describe('Absolute path of the file') }, ({ ref, path }) =>
+      ui('ui_file', { ref, name: basename(path), b64: readFileSync(path).toString('base64') }))
+    tool('ui_eval', "Run a JavaScript expression in the page (await allowed) and return its JSON value. For what the other ui_* tools can't see; never use it to answer an agent's prompt.", { code: z.string() }, (a) => ui('ui_eval', a))
+  }
 
   return s
 }

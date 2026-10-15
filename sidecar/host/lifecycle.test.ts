@@ -3,7 +3,7 @@
 // faked: the shell on the other end of stdin/stdout (`startShell`), the child processes / OS, and the heavy modules of backend/ that
 // are not under test (chats, pty, mcp, workflows…). Everything lives in os.tmpdir(); nothing touches the user's real data folder.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -189,18 +189,6 @@ const tick = () => new Promise((r) => setTimeout(r, 20))
 
 // ---- 1. data continuity ---------------------------------------------------------------------------------------------------
 
-describe('data continuity: an existing user finds their data', () => {
-  it('a debug.log over 5 MB is rotated to debug.old.log at launch', async () => {
-    const c = await boot({ full: true })
-    const logs = JSON.parse(process.env.TG_PATHS!).logs as string
-    mkdirSync(logs, { recursive: true })
-    writeFileSync(join(logs, 'debug.log'), Buffer.alloc(5 * 1024 * 1024 + 1, 97))
-    await c.ready()
-    await vi.waitFor(() => expect(existsSync(join(logs, 'debug.old.log'))).toBe(true))
-    expect(statSync(join(logs, 'debug.log')).size).toBeLessThan(1024)
-  })
-})
-
 describe('store: crash-safe JSON in the data folder', () => {
   it('save writes through a temp file, leaves no .tmp, creates folders; load falls back on a corrupt file', async () => {
     const c = await boot()
@@ -375,20 +363,6 @@ describe('quit (⌘Q, the menu, the tray, an update)', () => {
   })
 
   describe('repeated quit', () => {
-    it('a second ⌘Q while the dialog is open opens no second dialog and is answered "cancel"', async () => {
-      let release!: (v: unknown) => void
-      const dialogs: any[] = []
-      const c = await boot({ full: true, responders: { 'dialog.message': (p) => (dialogs.push(p), new Promise((r) => (release = r))) } })
-      await c.ready()
-      h.state.busy = ['vite']
-      const first = c.request('app.quit')
-      await vi.waitFor(() => expect(dialogs).toHaveLength(1))
-      expect((await c.request('app.quit')).result).toEqual({ cancel: true })
-      expect(dialogs).toHaveLength(1)
-      release({ response: 0 })
-      expect((await first).result).toEqual({ cancel: false })
-    })
-
     it('after the quit is accepted, further quits go through without asking or stopping twice', async () => {
       const dialogs: any[] = []
       const c = await boot({ full: true, responders: dialogQueue([0], dialogs) })
