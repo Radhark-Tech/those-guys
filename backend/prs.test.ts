@@ -291,3 +291,15 @@ describe('a PR over 300 files', () => {
     gh.mockReset()
   })
 })
+
+describe('repro: PR checkout cleanup', () => {
+  it('#3 keeps a checkout whose detached HEAD has commits the PR ref lacks (sweep runs cleanup on its own)', async () => {
+    const { dirs, git } = await fixture()
+    writeFileSync(join(dirs[3], 'f'), 'my fix')
+    git(dirs[3], 'commit', '-q', '-am', 'my fix') // clean tree, but a commit only this detached HEAD has
+    const mine = git(dirs[3], 'rev-parse', 'HEAD')
+    await cleanup('acme/app', 4).catch(() => {})
+    expect(existsSync(dirs[3])).toBe(true)
+    expect(git(dirs[3], 'rev-parse', 'HEAD')).toBe(mine)
+  }, 30_000)
+})

@@ -74,6 +74,7 @@ function ruleOf(action: string | undefined, p: any = {}, error = ''): string {
   return target ? `${action}(${target})` : ''
 }
 
+const always = new Set<string>() // rules approved permanently since start
 const ADDED = 'agy-rules.json' // the one-time rules in agy's settings.json, so ones a crash left behind go at the next start
 
 /**
@@ -82,17 +83,22 @@ const ADDED = 'agy-rules.json' // the one-time rules in agy's settings.json, so 
  */
 // ponytail: one file for every chat; two chats approving the same rule at once may drop each other's one-time rule
 function allowRule(rule: string, on: boolean, once = true): boolean {
+  const added = load<string[]>(ADDED, []).filter((r) => r !== rule)
+  if (on && !once) always.add(rule)
+  else if (!on && always.has(rule)) return false // an 'always' took it over: a one-time cleanup keeps it
   const file = join(AGY_HOME, 'settings.json')
   let s: any = {}
   try { s = JSON.parse(readFileSync(file, 'utf8')) } catch (e: any) { if (e?.code !== 'ENOENT') return false } // never clobber a file we can't read
   const allow: string[] = (s.permissions ??= {}).allow ??= []
-  if (on === allow.includes(rule)) return false
+  if (on === allow.includes(rule)) {
+    if (on && !once) save(ADDED, added) // already there: an 'always' clears its one-time note, anything else leaves the notes alone
+    return false
+  }
   const next = on ? [...allow, rule] : allow.filter((r) => r !== rule)
   if (next.length) s.permissions.allow = next
   else if (delete s.permissions.allow && !Object.keys(s.permissions).length) delete s.permissions // leave no trace in the user's own settings
   writeFileSync(file + '.tmp', JSON.stringify(s, null, 2) + '\n', { mode: 0o600 })
   replaceFile(file + '.tmp', file)
-  const added = load<string[]>(ADDED, []).filter((r) => r !== rule)
   save(ADDED, on && once ? [...added, rule] : added)
   return true
 }
@@ -146,12 +152,14 @@ type Ran = { rule: string; tool: string; target: string; id: string; looks: numb
  */
 export async function runAntigravity(o: RunOptions): Promise<void> {
   // o.disallow only comes with mcp (an orchestrator), so it is moot here
+  // agy's plan mode is only a hint to the model and deny rules would need its global settings.json, so nothing makes it read-only
+  if (o.mode === 'review') return o.emit({ t: 'error', text: t("Antigravity can't do read-only work: it has no way to stop edits. Pick another agent.") })
   if (o.mcp) return o.emit({ t: 'error', text: t("Antigravity can't run a team's crew tools. Pick another agent for the orchestrator.") })
   let session = o.resume
   let ctx: number | undefined
   let send: ((text: string, images?: string[]) => boolean) | undefined
   o.onLive?.({ steer: async (text, images) => !!send?.(text, images) })
-  const asks = !!o.askBlocked && o.mode !== 'dontAsk' && o.mode !== 'review' // what's blocked is put to the user at the end
+  const asks = !!o.askBlocked && o.mode !== 'dontAsk' // what's blocked is put to the user at the end
   const once: string[] = [] // rules allowed for this turn only
   const tried = new Set<string>()
   let skipAll = false
@@ -170,6 +178,7 @@ export async function runAntigravity(o: RunOptions): Promise<void> {
       images = []
       if ('instead' in a) {
         prompt = a.instead
+        await exited // one agy at a time, as after an approval
         continue
       }
       await exited // agy rewrites settings.json as it exits: a rule written before could be lost
@@ -273,6 +282,7 @@ export async function runAntigravity(o: RunOptions): Promise<void> {
       async function result(r: any) {
         if (r.status !== 'SUCCESS') {
           if (!o.signal.aborted) o.emit({ t: 'error', text: `Antigravity: ${r.error || r.status}` })
+          if (prompts > 1 && !o.signal.aborted) o.emit({ t: 'notice', text: t('Antigravity stopped, so the messages sent after the failed one were not answered.') })
           return finish(null)
         }
         // the source of truth for denials: a denied command's step can still say DONE

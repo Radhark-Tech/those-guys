@@ -145,7 +145,7 @@ export function addAccount(provider: Provider, label: string, cwd?: string): { a
   const account: Account = { id, provider, label: label.trim() || 'new', configDir }
   accounts = [...listAccounts(), account]
   save('accounts.json', accounts)
-  whenLoggedIn(provider, configDir, () => void refreshModels([id])) // until now it showed the models of no login
+  whenLoggedIn(provider, provider === 'opencode' ? join(configDir, 'opencode') : configDir, () => void refreshModels([id])) // until now it showed the models of no login
   const dir = cwd ? pathFor(cwd, configDir) : configDir
   const ps = isWin && !wslOf(cwd)
   const loginCmd = {

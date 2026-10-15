@@ -300,7 +300,7 @@ function Builder({ f, isNew, onDraft }: { f: Workflow; isNew: boolean; onDraft: 
         placeholder={fresh ? t('Describe it: “every Friday at 5pm, draft release notes from this week’s merged PRs”') : t('Ask for a change: “also on Mondays”, “post the summary as a GitHub issue”')}
         onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && mod(e)) { e.preventDefault(); build() } }} />
       <div className="wbrow">
-        <button className="agent" title={t('The agent that writes the workflow')} onClick={(e) => popAt(e.currentTarget, <ModelPicker value={model} onPick={setModel} />)}>
+        <button className="agent" title={t('The agent that writes the workflow')} onClick={(e) => popAt(e.currentTarget, <ModelPicker readOnly value={model} onPick={setModel} />)}>
           <span className="ag">{model && acctLogo(model.accountId)}</span>
           <span className="agt"><small>{model ? `${modelLabel(model)} · ${effortLabel(model.effort).toLowerCase()}` : t('Pick an agent')}</small></span>
           <Chevron />

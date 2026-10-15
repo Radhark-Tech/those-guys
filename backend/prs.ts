@@ -334,6 +334,9 @@ export const cleanup = (repo: string, n: number) => serial(async () => {
   if (!p) throw new Error(t('Open {repo} as a project first.', { repo }))
   const dir = await treeDir(p, repo, n)
   if (busyIn(dir)) throw new Error(BUSY())
+  // ponytail: a ref already gone (merged PR) reads as "not contained", so that checkout stays too
+  if (existsSync(dir) && await gitIn(dir, 'merge-base', '--is-ancestor', 'HEAD', prRef(n)).then(() => false, () => true))
+    throw new Error(t('The checkout has commits the PR lacks, so it stays. Push or move them first: {dir}', { dir }))
   if (existsSync(dir)) await gitIn(p.path, 'worktree', 'remove', pathFor(p.path, dir)).catch(() => {
     throw new Error(t('The checkout has changes or new files, so it stays. Commit, move or delete them first: {dir}', { dir }))
   })

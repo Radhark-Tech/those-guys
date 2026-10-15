@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { readFileSync, writeFileSync } from 'node:fs'
+import { save } from '../store'
 import { firstPrompt, parseModels, runAntigravity } from './antigravity'
 import type { Live, RunOptions } from './claude'
 import type { AgentEvent, BlockedAction } from '../../shared/types'
@@ -243,4 +244,96 @@ test('`agy models` groups each model\'s levels into its efforts', () => {
     { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', description: 'Claude Opus 5.5, 1M context.', efforts: ['low'], contextWindow: 1_000_000 },
     { id: 'gpt-oss-120b', label: 'GPT-OSS 120B', description: 'GPT-OSS 120B, 200k context.', efforts: ['medium'], contextWindow: 200_000 },
   ])
+})
+
+test('repro #4: a review run is refused, since agy has no way to stop edits', async () => {
+  vi.mocked(spawn).mockReset()
+  const events: AgentEvent[] = []
+  await runAntigravity(options({ mode: 'review', emit: (e) => events.push(e) }))
+  expect(spawn).not.toHaveBeenCalled()
+  expect(events).toEqual([{ t: 'error', text: "Antigravity can't do read-only work: it has no way to stop edits. Pick another agent." }])
+})
+
+test('repro #5: chat B approving a rule "always" outlives chat A dropping its one-time copy of it', async () => {
+  vi.mocked(spawn).mockReset()
+  let settings = '{}'
+  vi.mocked(readFileSync).mockImplementation(() => settings)
+  vi.mocked(writeFileSync).mockImplementation((_f, data) => void (settings = String(data)))
+  const deny = (x: ReturnType<typeof agy>) => {
+    x.step({ step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'npm test' } } })
+    x.out('result', { status: 'SUCCESS', denied_actions: [{ action: 'command' }] })
+  }
+  const a1 = agy()
+  const doneA = runAntigravity(options({ askBlocked: async (items) => ({ allow: [items[0].rule], always: false }) }))
+  await vi.waitFor(() => expect(a1.got).toHaveLength(1))
+  const b1 = agy()
+  const doneB = runAntigravity(options({ askBlocked: async (items) => ({ allow: [items[0].rule], always: true }) }))
+  await vi.waitFor(() => expect(b1.got).toHaveLength(1))
+  const a2 = agy()
+  deny(a1) // A: approved once
+  await vi.waitFor(() => expect(a2.got).toHaveLength(1))
+  const b2 = agy()
+  deny(b1) // B: approved always, while A's one-time rule is in
+  await vi.waitFor(() => expect(b2.got).toHaveLength(1))
+  a2.out('result', { status: 'SUCCESS' })
+  await doneA
+  b2.out('result', { status: 'SUCCESS' })
+  await doneB
+  await new Promise((r) => setTimeout(r, 30))
+  vi.mocked(readFileSync).mockReset()
+  vi.mocked(writeFileSync).mockReset()
+  expect(JSON.parse(settings).permissions?.allow).toEqual(['command(npm test)'])
+})
+
+test('a one-time approval of a rule already in settings.json is not noted as one-time', async () => {
+  vi.mocked(spawn).mockReset()
+  vi.mocked(save).mockClear()
+  vi.mocked(readFileSync).mockImplementation(() => JSON.stringify({ permissions: { allow: ['command(make)'] } }))
+  vi.mocked(writeFileSync).mockReset()
+  const a1 = agy()
+  const done = runAntigravity(options({ askBlocked: async (items) => ({ allow: [items[0].rule], always: false }) }))
+  await vi.waitFor(() => expect(a1.got).toHaveLength(1))
+  const a2 = agy()
+  a1.step({ step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'make' } } })
+  a1.out('result', { status: 'SUCCESS', denied_actions: [{ action: 'command' }] })
+  await vi.waitFor(() => expect(a2.got).toHaveLength(1))
+  a2.out('result', { status: 'SUCCESS' })
+  await done
+  await new Promise((r) => setTimeout(r, 30))
+  vi.mocked(readFileSync).mockReset()
+  expect(vi.mocked(save).mock.calls.filter(([, v]) => Array.isArray(v) && v.includes('command(make)'))).toEqual([])
+  expect(vi.mocked(writeFileSync)).not.toHaveBeenCalled() // and the cleanup leaves the user's own rule
+})
+
+test('repro #8: an error result while a sent message is queued does not drop that message silently', async () => {
+  vi.mocked(spawn).mockReset()
+  const events: AgentEvent[] = []
+  let live!: Live
+  const a = agy()
+  const done = runAntigravity(options({ emit: (e) => events.push(e), onLive: (l) => (live = l) }))
+  await vi.waitFor(() => expect(a.got).toHaveLength(1))
+  a.out('init', { conversation_id: 'c1' })
+  expect(await live.steer('also this', [])).toBe(true) // the composer shows it as sent
+  a.out('result', { status: 'ERROR', error: 'quota exceeded' }) // the first line's turn failed; agy would answer 'also this' next
+  await done
+  // either agy is left to answer it, or the user is told it went unanswered
+  const told = events.some((e) => e.t === 'notice')
+  expect({ stdinClosed: a.child.stdin.writableEnded, told }).not.toEqual({ stdinClosed: true, told: false })
+})
+
+test('repro #9: "instead" starts the next agy only after the last one has exited, like an approval does', async () => {
+  vi.mocked(spawn).mockReset()
+  const a = agy()
+  a.child.stdin.removeAllListeners('finish') // this agy takes its time to exit after stdin closes
+  const done = runAntigravity(options({ askBlocked: async () => ({ instead: 'use the cache' }) }))
+  await vi.waitFor(() => expect(a.got).toHaveLength(1))
+  const b = agy()
+  a.out('result', { status: 'SUCCESS', denied_actions: [{ action: 'command' }] })
+  await new Promise((r) => setTimeout(r, 30))
+  expect(a.child.exitCode).toBeNull() // still running
+  expect(spawn).toHaveBeenCalledTimes(1)
+  a.child.kill()
+  await vi.waitFor(() => expect(b.got).toEqual(['use the cache']))
+  b.out('result', { status: 'SUCCESS' })
+  await done
 })

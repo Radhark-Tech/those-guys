@@ -163,7 +163,7 @@ function Editor({ initial }: { initial: Team }) {
 
 /** The orchestrator on top, its workers under it: each a role, a model on any account, permissions and one line on what it's for. */
 function Organogram({ f, upd, setWorker }: { f: Team; upd: (p: Partial<Team>) => void; setWorker: (i: number, p: Partial<Worker>) => void }) {
-  const pick = (el: Element, value: ModelChoice, onPick: (m: ModelChoice) => void, lead?: boolean) => popAt(el, <ModelPicker value={value} onPick={onPick} lead={lead} />)
+  const pick = (el: Element, value: ModelChoice, onPick: (m: ModelChoice) => void, lead?: boolean, readOnly?: boolean) => popAt(el, <ModelPicker value={value} onPick={onPick} lead={lead} readOnly={readOnly} />)
   const free = (role: string) => {
     let r = role
     for (let n = 2; f.workers.some((w) => w.role.toLowerCase() === r.toLowerCase()); n++) r = `${role} ${n}`
@@ -198,7 +198,7 @@ function Organogram({ f, upd, setWorker }: { f: Team; upd: (p: Partial<Team>) =>
             <div className="oc">
               <button className="x" title={t('Remove')} aria-label={t('Remove')} onClick={() => upd({ workers: f.workers.filter((_, j) => j !== i) })}><G><path d="M6 6l12 12M18 6L6 18" /></G></button>
               <input className="rolein" type="text" value={w.role} aria-label={t('Role')} onChange={(e) => setWorker(i, { role: oneLine(e.target.value) })} />
-              {chip(w.model, (el) => pick(el, w.model, (m) => setWorker(i, { model: m })))}
+              {chip(w.model, (el) => pick(el, w.model, (m) => setWorker(i, { model: m }), false, w.mode === 'review'))}
               <button className="pchip" title={t('Permissions: click to change')} onClick={() => setWorker(i, { mode: w.mode === 'review' ? 'lead' : 'review' })}>
                 {w.mode === 'review' ? t('Read only') : t('{mode}, like the orchestrator', { mode: modeName(f.mode) })}
               </button>
@@ -265,7 +265,7 @@ function Builder({ f, onDraft }: { f: Team; onDraft: (d: TeamDraft) => void }) {
         placeholder={fresh ? t('Describe it: “Codex leads and checks every step, Opus builds, a GPT reviewer reads each diff”') : t('Ask for a change: “add a tester on Sonnet”, “reviewer on Opus”, “no tester”')}
         onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && mod(e)) { e.preventDefault(); build() } }} />
       <div className="wbrow">
-        <button className="agent" title={t('The model that drafts the team')} onClick={(e) => popAt(e.currentTarget, <ModelPicker value={model} onPick={setModel} />)}>
+        <button className="agent" title={t('The model that drafts the team')} onClick={(e) => popAt(e.currentTarget, <ModelPicker readOnly value={model} onPick={setModel} />)}>
           <span className="ag">{model && acctLogo(model.accountId)}</span>
           <span className="agt"><small>{model ? `${modelLabel(model)} · ${effortLabel(model.effort).toLowerCase()}` : t('Pick an agent')}</small></span>
           <Chevron />

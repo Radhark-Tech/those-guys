@@ -365,6 +365,8 @@ export type CallName = keyof Calls
  * What main accepts for each call's arguments, checked before the handler runs.
  * s string · n number · b boolean · o object · s[] strings · u8 bytes · a|b|c one of those words · trailing ? optional
  */
+const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions', 'plan', 'review'] as const
+
 export const ARGS: { [K in CallName]: string } = {
   'projects:list': '',
   'projects:open': 's?',
@@ -447,7 +449,7 @@ export const ARGS: { [K in CallName]: string } = {
   'skills:read': 's s',
   'skills:write': 's s s',
   'skills:trash': 's s',
-  'chats:create': 's o agent|default|acceptEdits|auto|plan|review?',
+  'chats:create': `s o ${MODES.join('|')}?`,
   'chats:get': 's',
   'chats:flush': '',
   'chats:send': 's s s[]?',
@@ -460,7 +462,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:openOutDir': 's',
   'chats:artifact': 's s s',
   'chats:model': 's o',
-  'chats:mode': 's agent|default|acceptEdits|auto|plan|review',
+  'chats:mode': `s ${MODES.join('|')}`,
   'chats:work': 's default|acceptEdits|auto|dontAsk|bypassPermissions',
   'chats:title': 's s',
   'chats:interrupt': 's',
@@ -642,7 +644,6 @@ export const PrefsPatchSchema = z.object({
   autocomplete: z.boolean(),
 }).partial().strict()
 
-const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions', 'plan', 'review'] as const
 export const WorkflowSchema = z.object({
   id: z.string().regex(/^\w[\w.-]*$/, { error: () => t('use letters, digits, - and _ in the file name') }).or(z.literal('')), // the file name; '' = new
   name: z.string().trim().min(1).max(120),

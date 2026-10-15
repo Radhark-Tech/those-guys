@@ -163,6 +163,11 @@ fn valid_pref(key: &str, value: &Value) -> bool {
         | "snapshots" | "console" | "portSuggest" | "autocomplete" => value.is_boolean(),
         "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "monoFont" | "sound"
         | "railIcons" | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
+        "hidden" => value.as_array().is_some_and(|values| {
+            values.iter().all(|value| {
+                matches!(value.as_str(), Some("code" | "review" | "skills" | "artifacts" | "workflows" | "meetings"))
+            })
+        }),
         "installAsked" => value.as_array().is_some_and(|values| {
             values
                 .iter()
@@ -3082,5 +3087,16 @@ mod tests {
         let names: Vec<_> = files.iter().map(|f| f["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["task/a.png"]);
         let _ = fs::remove_dir_all(out);
+    }
+
+    #[test]
+    fn repro_2_prefs_set_takes_the_sidebar_hidden_sections() {
+        let data = temp_dir("prefs-hidden");
+        // Settings' Sidebar card sends this (Onboarding.tsx setPref({ hidden })); shared/api.ts PrefsPatchSchema allows it
+        let patch = serde_json::json!({ "hidden": ["review", "meetings"] });
+        assert!(super::set_prefs(&data, &patch).is_ok());
+        let saved: serde_json::Value = serde_json::from_str(&fs::read_to_string(data.join("prefs.json")).unwrap()).unwrap();
+        assert_eq!(saved["hidden"], patch["hidden"]);
+        let _ = fs::remove_dir_all(data);
     }
 }

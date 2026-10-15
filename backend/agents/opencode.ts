@@ -263,8 +263,9 @@ export function runOpencode(o: RunOptions): Promise<void> {
       resolve()
     })
     child.on('close', () => {
-      waiting.forEach((w) => w.reject(new Error('opencode exited')))
       if (!over && !o.signal.aborted) o.emit({ t: 'error', text: `${t('opencode exited before the turn finished.')} ${stderr.split('\n').filter(Boolean).slice(-3).join(' ')}` })
+      over = true // the rejections below reach fail(), which must not report the exit twice
+      waiting.forEach((w) => w.reject(new Error('opencode exited')))
       resolve()
     })
   })

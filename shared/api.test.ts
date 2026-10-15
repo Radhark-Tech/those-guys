@@ -38,3 +38,13 @@ describe('bug: agent JSON uses null for "leave out" in a review guide', () => {
   it('after mark: null', () => expect(ReviewGuideSchema.safeParse(guide({}, {}, { mark: null })).success).toBe(true))
   it('after step: null', () => expect(ReviewGuideSchema.safeParse(guide({}, {}, { step: null })).success).toBe(true))
 })
+
+describe('repro: work modes', () => {
+  it('#1 chats:create and chats:mode take every work mode chats:work does (ChatPane sends meta.work to chats:mode)', () => {
+    for (const work of ['dontAsk', 'bypassPermissions']) {
+      expect(badArgs(ARGS['chats:work'], ['c1', work])).toBeNull()
+      expect(badArgs(ARGS['chats:mode'], ['c1', work])).toBeNull()
+      expect(badArgs(ARGS['chats:create'], ['p1', { accountId: 'a', model: 'm', effort: '' }, work])).toBeNull()
+    }
+  })
+})

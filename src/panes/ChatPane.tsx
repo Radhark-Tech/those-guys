@@ -73,11 +73,11 @@ async function pastPrompts(project?: string): Promise<string[]> {
 }
 
 /** Build or Plan (neither while read only); how Build edits (ask or auto-approve) lives in the model picker. */
-function ModeSwitch({ stage, onPick }: { stage?: Stage; onPick: (s: Stage) => void }) {
+function ModeSwitch({ stage, onPick, agy }: { stage?: Stage; onPick: (s: Stage) => void; agy?: boolean }) {
   return (
     <div className="modes" role="radiogroup" aria-label={t('Mode')} data-stage={stage}>
       <span className="pill" />
-      {STAGES.map(([s, label, title]) => <button key={s} role="radio" aria-checked={stage === s} title={title} onClick={() => onPick(s)}>{label}</button>)}
+      {STAGES.map(([s, label, title]) => <button key={s} role="radio" aria-checked={stage === s} title={agy && s === 'plan' ? t("Antigravity's plan is a request, not a lock: it may still run what you allowed with 'always'.") : title} onClick={() => onPick(s)}>{label}</button>)}
     </div>
   )
 }
@@ -1196,13 +1196,13 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
         {rest && <div className="ghost" ref={ghostEl} aria-hidden>{text}<span>{rest}</span><kbd>tab</kbd></div>}
         </div>
         <div className="crow">
-          <button className="agent" onClick={(e) => popAt(e.currentTarget, <ModelPicker value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'auto')} onWork={(m) => call('chats:work', chatId, m)} />)}>
+          <button className="agent" onClick={(e) => popAt(e.currentTarget, <ModelPicker readOnly={readOnly} value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'auto')} onWork={(m) => call('chats:work', chatId, m)} />)}>
             <span className="ag">{acctLogo(meta.model.accountId)}</span>
             <span className="agt"><b>{acctName(meta.model.accountId)}</b><small>{modelLabel(meta.model)} · {effortLabel(meta.model.effort).toLowerCase()}{meta.model.ultracode && acct(meta.model.accountId)?.account.provider === 'claude' && <> · <span className="uct">Ultracode</span></>}</small></span>
             <span style={{ color: 'var(--faint)' }}>⌄</span>
           </button>
           <span className="vr" />
-          <ModeSwitch stage={readOnly ? undefined : stage} onPick={setStage} />
+          <ModeSwitch stage={readOnly ? undefined : stage} onPick={setStage} agy={agy} />
           <span className="grow" />
           {busy
             ? <button className={`interrupt${stopping ? ' stopping' : ''}`} onClick={stop} disabled={stopping} title={agy ? t("Stopping ends agy's run: it has no soft interrupt. Finished steps are kept.") : t('Stop (esc or ⌃C)')}>

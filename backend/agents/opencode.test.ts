@@ -113,3 +113,16 @@ test('`opencode models --verbose` becomes the picker list, efforts from its vari
     { id: 'deepseek/deepseek-v4-pro', label: 'DeepSeek V4 Pro', description: 'deepseek', efforts: ['low', 'high'], contextWindow: 1000000 },
   ])
 })
+
+test('repro #7: opencode exiting mid-turn is one error, not two', async () => {
+  const events: AgentEvent[] = []
+  const s = server((r) => (r.method === 'session/prompt' ? undefined : r.method === 'session/new' ? { sessionId: 'ses' } : {}))
+  const done = runOpencode(options({ emit: (e) => events.push(e) }))
+  await vi.waitFor(() => expect(s.got.some((m) => m.method === 'session/prompt')).toBe(true))
+  s.child.stderr.write('panic: out of memory\n')
+  s.child.exitCode = 1
+  s.child.emit('close', 1) // the prompt is still waiting for its answer
+  await done
+  await new Promise((r) => setTimeout(r, 10))
+  expect(events.filter((e) => e.t === 'error')).toHaveLength(1)
+})

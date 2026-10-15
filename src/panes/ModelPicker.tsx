@@ -43,7 +43,7 @@ const modelsOf = (a: Entry | undefined, latest?: boolean): ModelInfo[] => {
 }
 
 /** One column per choice (agent, model, effort, permissions); each click applies at once. Build/Plan/Review stays in the composer. */
-export function ModelPicker({ value, onPick, work, onWork, latest, lead }: { value: ModelChoice | null; onPick: (m: ModelChoice) => void; work?: PermissionMode; onWork?: (m: PermissionMode) => void; latest?: boolean; lead?: boolean }) {
+export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnly }: { value: ModelChoice | null; onPick: (m: ModelChoice) => void; work?: PermissionMode; onWork?: (m: PermissionMode) => void; latest?: boolean; lead?: boolean; readOnly?: boolean }) {
   const accounts = useApp((s) => s.accounts)
   const complete = useAutocomplete()
   const limits = useApp((s) => s.limits)
@@ -162,11 +162,11 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead }: { val
             const models = listOf(entry)
             const on = sel?.accountId === a.id
             const agy = a.provider === 'antigravity'
-            const off = lead && agy // agy takes no per-run MCP server, so no crew tools
+            const off = (lead || readOnly) && agy // agy takes no per-run MCP server, so no crew tools, and has no way to stop edits
             return (
               <div key={a.id}>
                 <button className={`arow${a.id === hi ? ' hi' : ''}${on ? ' on' : ''}`} style={{ ['--c' as any]: `var(${acctColor(a.id)})` }} aria-disabled={off || undefined}
-                  title={off ? t('An orchestrator runs the crew tools through a per-run MCP server. agy can only add MCP servers globally, so it can join a team but not lead one.') : undefined}
+                  title={off ? readOnly ? t("Antigravity can't do read-only work: it has no way to stop edits.") : t('An orchestrator runs the crew tools through a per-run MCP server. agy can only add MCP servers globally, so it can join a team but not lead one.') : undefined}
                   onMouseEnter={() => !off && setHi(a.id)} onClick={() => { if (renaming === a.id || off) return; if (sheet === 'models' && sheetFor !== a.id) setSheet(null); on ? setHi(a.id) : models[0] && pick(a.id, models[0].id) }}
                   onContextMenu={(e) => {
                     e.preventDefault()
@@ -183,7 +183,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead }: { val
                       onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRenaming(null) }}
                       onKeyUp={(e) => e.key === ' ' && e.preventDefault()} /> // inside the row's button: Space's keyup would click it
                   ) : <b className="agt">{acctName(a.id)}</b>}
-                  {off && <span className="why">{t("can't lead a team")}</span>}
+                  {off && <span className="why">{readOnly ? t('no read-only') : t("can't lead a team")}</span>}
                   <span className="ck">{on ? '✓' : ''}</span>
                 </button>
                 {on && (agy ? <span className="nobar">{t("No usage numbers: agy doesn't report limits or cost")}</span> : bars(a.id))}
