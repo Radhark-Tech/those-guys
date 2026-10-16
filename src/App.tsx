@@ -11,6 +11,7 @@ import { Loader } from './panes/AgentMark'
 import { SkillsView } from './chrome/Skills'
 import { ArtifactsView } from './chrome/Artifacts'
 import { PortAsk, loadPorts } from './chrome/Ports'
+import { McpAsk } from './chrome/Mcp'
 import { Onboarding, Settings, loadProfile, WslPrompt, InstallPrompt, consoleOn, useConsole, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
 import { CONSOLE, FILES, QUICK, prPid } from '../shared/types'
 import { t } from '../shared/i18n'
@@ -95,7 +96,7 @@ function useShortcuts() {
     const cycle = (e: KeyboardEvent) => {
       const { sides, focus, active } = get()
       // ⌘\ splits the project: its Code beside its Sessions (Sessions beside the rest); again, back to one side
-      if (mod(e) && e.key === '\\') {
+      if (mod(e) && e.key === '\\' && !document.activeElement?.closest('.cterms')) { // in Code's panel terminal it splits that terminal
         e.preventDefault()
         e.stopImmediatePropagation()
         if (sides.length > 1) set({ sides: [{ ...sides[focus], tabs: undefined }], focus: 0 })
@@ -240,6 +241,7 @@ export function App() {
       <UpdatePrompt />
       <WhatsNew />
       <PortAsk />
+      <McpAsk />
       <Onboarding />
     </div>
   )

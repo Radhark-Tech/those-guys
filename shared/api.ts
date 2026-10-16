@@ -1,12 +1,15 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, GuideInstruction, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, GuideInstruction, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t } from './i18n'
-import type { Detected, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release } from './contracts'
+import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release } from './contracts'
 
 /** The editor's file provider gets errors as values, so VS Code can map them to its own codes. */
 export type Provided<T> = { ok: true; value: T } | { ok: false; code: string; message: string }
+
+/** A linter's finding, 1-based (Monaco clamps an end past the line). */
+export interface LintDiag { line: number; col: number; endLine: number; endCol: number; severity: 'error' | 'warning' | 'info'; message: string; code: string; source: string }
 
 export interface Calls {
   'projects:list': () => Project[]
@@ -58,6 +61,14 @@ export interface Calls {
   /** Open the folder a listener runs in (from the last scan) as a project. */
   'ports:openFolder': (port: number) => Project
 
+  /**
+   * One account's MCP servers in a project, or in a chat's own folder with chatId (Claude or Codex; [] for others).
+   * Also pushed as `mcpsrv:status` { projectId, accountId, servers }, projectId being the chatId for a chat's folder.
+   */
+  'mcpsrv:list': (projectId: string, accountId: string, chatId?: string) => McpServer[]
+  /** Reconnect, sign in (opens the browser, resolves once done), sign out, or turn a server on or off for the project; the list afterwards. */
+  'mcpsrv:act': (projectId: string, accountId: string, name: string, action: McpAction, chatId?: string) => McpServer[]
+
   'git:status': (projectId: string) => GitStatus | null
   'git:head': (projectId: string, path: string) => string
   'git:branches': (projectId: string) => string[]
@@ -75,14 +86,24 @@ export interface Calls {
   /** Tracked files go back to their staged version; untracked ones go to the Trash. */
   'git:discard': (projectId: string, tracked: string[], untracked: string[]) => string | null
   /** `all` stages everything first (nothing was staged). */
-  'git:commit': (projectId: string, message: string, all: boolean) => string | null
-  'git:log': (projectId: string, skip: number) => Commit[]
+  'git:commit': (projectId: string, message: string, all: boolean, amend?: boolean) => string | null
+  'git:stageContent': (projectId: string, path: string, text: string) => string | null
+  'git:stash': (projectId: string) => string | null
+  /** i: which stash, 0 the newest */
+  'git:stashPop': (projectId: string, i?: number) => string | null
+  'git:stashApply': (projectId: string, i: number) => string | null
+  'git:stashDrop': (projectId: string, i: number) => string | null
+  /** each stash's message, newest first */
+  'git:stashList': (projectId: string) => string[]
+  'git:log': (projectId: string, skip: number, path?: string) => Commit[] // path: only commits touching it
   'git:commitFiles': (projectId: string, sha: string) => Change[]
   /** A file at a commit; `<sha>^` for the commit's parent. */
   'git:show': (projectId: string, path: string, ref: string) => string
-  'fs:list': (projectId: string, dir?: string) => DirEntry[]
+  'fs:list': (projectId: string, dir?: string, all?: boolean) => DirEntry[]
   'fs:create': (projectId: string, path: string, dir: boolean) => void
   'fs:rename': (projectId: string, from: string, to: string) => void
+  /** Copy a file or folder to a new path; refuses to overwrite or to copy a folder into itself. */
+  'fs:copy': (projectId: string, from: string, to: string) => void
   'fs:trash': (projectId: string, path: string) => void
   'fs:all': (projectId: string) => string[]
   'fs:search': (projectId: string, q: string, o?: SearchOpts) => SearchHit[]
@@ -96,15 +117,18 @@ export interface Calls {
   'fsp:stat': (p: string) => Provided<ProviderStat>
   'fsp:readdir': (p: string) => Provided<[string, number][]>
   'fsp:read': (p: string) => Provided<Uint8Array>
+  'fsp:probe': (p: string) => Provided<{ size: number; binary: boolean }>
   'fsp:write': (p: string, data: Uint8Array) => Provided<void>
   'fsp:mkdir': (p: string) => Provided<void>
   'fsp:delete': (p: string) => Provided<void>
   'fsp:rename': (from: string, to: string) => Provided<void>
 
-  'lsp:server': (language: string) => string | null
+  'lsp:servers': (language: string, projectId: string) => { id: string; languages: string[]; install: string }[]
   'lsp:start': (projectId: string, serverId: string) => boolean
   'lsp:send': (key: string, msg: object) => void
   'lsp:stop': (key: string) => void
+  /** The installed linters for a saved file (tflint, shellcheck, ruff…); null when a newer run of the same file took over. */
+  'lint:run': (projectId: string, path: string, off?: string[]) => { ran: { tool: string; n?: number; error?: string }[]; items: LintDiag[] } | null
 
   /** `default` is the model the agent itself picks when none is named (what a workflow on "Default" runs). */
   'accounts:list': () => { account: Account; models: ModelInfo[]; default: string }[]
@@ -182,6 +206,8 @@ export interface Calls {
   'look:import': (product: string) => Look
   'look:get': () => Look | null
   'look:remove': () => void
+  'look:themes': () => EditorTheme[]
+  'look:theme': (id: string) => { name?: string; type?: string; colors?: Record<string, string>; tokenColors?: unknown[]; semanticTokenColors?: unknown }
   'prefs:get': () => Prefs
   'prefs:set': (patch: Partial<Prefs>) => void
   /** Show a test notification; the first one makes macOS ask for permission. */
@@ -403,6 +429,8 @@ export const ARGS: { [K in CallName]: string } = {
   'ports:openFolder': 'n',
   'ports:dockerDisk': '',
   'ports:dockerPrune': 'containers|images|allImages|cache|networks|volumes|system',
+  'mcpsrv:list': 's s s?',
+  'mcpsrv:act': 's s s reconnect|login|logout|enable|disable s?',
   'git:status': 's',
   'git:head': 's s',
   'git:branches': 's',
@@ -416,13 +444,20 @@ export const ARGS: { [K in CallName]: string } = {
   'git:stage': 's s[]',
   'git:unstage': 's s[]',
   'git:discard': 's s[] s[]',
-  'git:commit': 's s b',
-  'git:log': 's n',
+  'git:commit': 's s b b?',
+  'git:stageContent': 's s s',
+  'git:stash': 's',
+  'git:stashPop': 's n?',
+  'git:stashApply': 's n',
+  'git:stashDrop': 's n',
+  'git:stashList': 's',
+  'git:log': 's n s?',
   'git:commitFiles': 's s',
   'git:show': 's s s',
-  'fs:list': 's s?',
+  'fs:list': 's s? b?',
   'fs:create': 's s b',
   'fs:rename': 's s s',
+  'fs:copy': 's s s',
   'fs:trash': 's s',
   'fs:all': 's',
   'fs:search': 's s o?',
@@ -433,14 +468,16 @@ export const ARGS: { [K in CallName]: string } = {
   'fsp:stat': 's',
   'fsp:readdir': 's',
   'fsp:read': 's',
+  'fsp:probe': 's',
   'fsp:write': 's u8',
   'fsp:mkdir': 's',
   'fsp:delete': 's',
   'fsp:rename': 's s',
-  'lsp:server': 's',
+  'lsp:servers': 's s',
   'lsp:start': 's s',
   'lsp:send': 's o',
   'lsp:stop': 's',
+  'lint:run': 's s s[]?',
   'accounts:list': '',
   'accounts:add': 'claude|codex|opencode|antigravity s s?',
   'accounts:rename': 's s',
@@ -489,6 +526,8 @@ export const ARGS: { [K in CallName]: string } = {
   'look:import': 's',
   'look:get': '',
   'look:remove': '',
+  'look:themes': '',
+  'look:theme': 's',
   'prefs:get': '',
   'prefs:set': 'o',
   'notify:test': 's s?',

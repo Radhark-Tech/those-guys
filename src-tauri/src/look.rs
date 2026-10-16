@@ -577,9 +577,92 @@ fn import(data_dir: &Path, product_id: &str) -> Result<Value, String> {
     Ok(look)
 }
 
+/// Every color theme the installed editors have (their extensions and built-ins), for the Code tab's theme picker.
+/// A theme is known by its file; the same extension in two editors shows once.
+fn themes() -> Value {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for product in products().iter().filter(|product| installed(product)) {
+        for root in &product.ext_dirs {
+            let Ok(entries) = fs::read_dir(root) else {
+                continue;
+            };
+            let mut dirs = entries
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                .map(|entry| entry.path())
+                .collect::<Vec<_>>();
+            dirs.sort_by(|a, b| b.cmp(a)); // newest version of an extension first
+            for dir in dirs {
+                let Some(package) = fs::read_to_string(dir.join("package.json"))
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                else {
+                    continue;
+                };
+                let Some(items) = package.pointer("/contributes/themes").and_then(Value::as_array) else {
+                    continue;
+                };
+                let nls = fs::read_to_string(dir.join("package.nls.json"))
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                    .and_then(|value| value.as_object().cloned())
+                    .unwrap_or_default();
+                let ext_id = format!(
+                    "{}.{}",
+                    package.get("publisher").and_then(Value::as_str).unwrap_or(""),
+                    package.get("name").and_then(Value::as_str).unwrap_or("")
+                );
+                let ext = package
+                    .get("displayName")
+                    .and_then(|name| localized(name, &nls))
+                    .unwrap_or_else(|| ext_id.clone());
+                for item in items {
+                    let (Some(label), Some(path)) = (
+                        item.get("label").and_then(|label| localized(label, &nls)).or_else(|| item.get("id").and_then(Value::as_str).map(str::to_string)),
+                        item.get("path").and_then(Value::as_str),
+                    ) else {
+                        continue;
+                    };
+                    if !seen.insert(format!("{ext_id}\n{label}")) {
+                        continue;
+                    }
+                    out.push(json!({
+                        "id": dir.join(path).to_string_lossy(),
+                        "label": label,
+                        "uiTheme": item.get("uiTheme").and_then(Value::as_str).unwrap_or("vs-dark"),
+                        "ext": ext,
+                        "product": product.name,
+                    }));
+                }
+            }
+        }
+    }
+    Value::Array(out)
+}
+
+/// One theme from `themes`, flattened (its `include`s and token files folded in). Only files inside an editor's
+/// extension folders are read.
+fn theme(file: &str) -> Result<Value, String> {
+    let file = fs::canonicalize(file).map_err(|error| error.to_string())?;
+    let inside = products().iter().filter(|product| installed(product)).any(|product| {
+        product
+            .ext_dirs
+            .iter()
+            .filter_map(|dir| fs::canonicalize(dir).ok())
+            .any(|dir| file.starts_with(dir))
+    });
+    if !inside || file.extension().is_none_or(|ext| ext != "json") {
+        return Err("Not an editor theme".into());
+    }
+    flatten_theme(&file, 0)
+}
+
 pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value, String>> {
     match name {
         "look:detect" => Some(Ok(detected(data_dir))),
+        "look:themes" => Some(Ok(themes())),
+        "look:theme" => Some(theme(args.first().and_then(Value::as_str).unwrap_or(""))),
         "look:import" => Some(import(
             data_dir,
             args.first().and_then(Value::as_str).unwrap_or(""),

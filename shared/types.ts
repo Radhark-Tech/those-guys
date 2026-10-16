@@ -168,8 +168,27 @@ export type AgentEvent =
   | { t: 'turn_end'; ctx?: number; costUsd?: number }
   | { t: 'workflow'; wf: WorkflowView } // kept in the log once the workflow ends; while it runs, sent live only
   | { t: 'error'; text: string }
+  | { t: 'mcp'; accountId: string } // /mcp: a card listing that account's MCP servers for the chat's folder
 
 export type PermissionDecision = 'allow' | 'always' | 'deny'
+
+/** An MCP server of one account in one project, as /mcp shows it. */
+export interface McpServer {
+  name: string
+  status: 'connected' | 'failed' | 'needs-auth' | 'pending' | 'disabled'
+  error?: string
+  /** where it's set up: project, user, local, claude.ai… (Claude); config.toml or its plugin (Codex) */
+  scope?: string
+  /** its tools' names */
+  tools: string[]
+  /** a claude.ai connector: signed in and out on claude.ai */
+  managed?: boolean
+  /** a remote server that may hold a sign-in: Sign out applies */
+  oauth?: boolean
+  /** a Codex plugin's or app's: turned on or off there, not here */
+  fixed?: boolean
+}
+export type McpAction = 'reconnect' | 'login' | 'logout' | 'enable' | 'disable'
 
 /** What Antigravity skipped for want of an OK: the allow rule it needs (empty when agy named none: approving it allows everything for that rerun). */
 export interface BlockedAction {

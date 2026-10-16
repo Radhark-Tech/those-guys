@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { canRecordMeetings, errText, isLinux, isWin, kbd, OS } from '../api'
 import { create } from 'zustand'
 import { marked } from 'marked'
@@ -10,6 +10,7 @@ import { LANGS, dateLocale, notesIn, t, type Lang, type LangPref } from '../../s
 import { AgentMark } from '../panes/AgentMark'
 import { SettingIcon, type RailIconSet, type SettingIconName } from './RailIcons'
 import { reloadApp } from '../ui'
+import { editorPrefs, onEditorPrefs, setEditorPref, LINTERS } from '../code/editorPrefs'
 import { CalendarSettings } from '../meetings/Calendar'
 import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts, updateAgent } from '../state/actions'
 import { set, toast, useApp } from '../state/store'
@@ -573,6 +574,41 @@ export function Avatar() {
 }
 
 /** Settings as an app view: every section on one board, as cards in columns, so it fits with little or no scroll. */
+/** The Code tab's editor: over the imported look, applied live. */
+function EditorSettings() {
+  const e = useSyncExternalStore(onEditorPrefs, editorPrefs)
+  const num = (key: 'fontSize' | 'tabSize', label: string, min: number, max: number, dflt: number) => (
+    <label className="tgl">
+      <span>{label}</span>
+      <input type="number" min={min} max={max} value={e[key] ?? ''} placeholder={String(dflt)} style={{ width: 64 }}
+        onChange={(ev) => { const n = ev.target.valueAsNumber; setEditorPref({ [key]: n >= min && n <= max ? n : undefined }) }} />
+    </label>
+  )
+  return (
+    <div className="tgls">
+      {num('fontSize', t('Font size'), 8, 32, 12.5)}
+      {num('tabSize', t('Tab size'), 1, 8, 2)}
+      <Toggle on={!!e.wordWrap} set={(v) => setEditorPref({ wordWrap: v })} label={t('Word wrap')} hint={t('⌥Z in the editor.')} />
+      <Toggle on={e.minimap !== false} set={(v) => setEditorPref({ minimap: v })} label={t('Minimap')} />
+      <label className="tgl">
+        <span>{t('Auto save')}</span>
+        <select value={e.autoSave ?? 'off'} onChange={(ev) => setEditorPref({ autoSave: ev.target.value as 'off' })}>
+          <option value="off">{t('Off')}</option>
+          <option value="afterDelay">{t('After a delay')}</option>
+          <option value="onFocusChange">{t('When the editor loses focus')}</option>
+        </select>
+      </label>
+      <Toggle on={!!e.formatOnSave} set={(v) => setEditorPref({ formatOnSave: v })} label={t('Format on save')} hint={t('With the language server’s formatter; ⇧⌥F formats any time.')} />
+      <Toggle on={!!e.trimTrailingWhitespace} set={(v) => setEditorPref({ trimTrailingWhitespace: v })} label={t('Trim trailing whitespace on save')} />
+      <Toggle on={!!e.insertFinalNewline} set={(v) => setEditorPref({ insertFinalNewline: v })} label={t('Insert final newline on save')} />
+      <p style={{ marginTop: 8 }}>{t('Linters: run on save and open when installed')}</p>
+      {LINTERS.map((id) => (
+        <Toggle key={id} on={!e.lintOff?.includes(id)} set={(v) => setEditorPref({ lintOff: v ? e.lintOff?.filter((x) => x !== id) : [...(e.lintOff ?? []), id] })} label={id} />
+      ))}
+    </div>
+  )
+}
+
 export function Settings() {
   const name = useProfile((s) => s.prefs?.name) ?? ''
   const [draft, setDraft] = useState(name)
@@ -580,7 +616,7 @@ export function Settings() {
   const icons = useRailIcons()
   useEffect(() => setDraft(name), [name])
   const card = (icon: SettingIconName, c: string, title: string, body: ReactNode) => (
-    <section className="card" style={{ ['--c' as any]: `var(${c})` }}><h4><SettingIcon name={icon} set={icons} />{title}</h4>{body}</section>
+    <section className="card" data-card={icon} style={{ ['--c' as any]: `var(${c})` }}><h4><SettingIcon name={icon} set={icons} />{title}</h4>{body}</section>
   )
   return (
     <div className="view setv">
@@ -599,6 +635,7 @@ export function Settings() {
             </div>
           </>)}
           {card('theme', '--dev', t('Appearance'), <><ThemePick /><LangPick /><FontPick /></>)}
+          {card('code', '--claude', t('Editor'), <EditorSettings />)}
           {card('sidebar', '--codex', t('Sidebar'), <SidebarSettings />)}
           {card('app', '--brand', 'App', <AppSettings />)}
           {card('review', '--ok', t('Review'), <ReviewSettings />)}

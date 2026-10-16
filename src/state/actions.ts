@@ -757,6 +757,7 @@ export function enqueue(chatId: string, text: string, imgs: string[]) {
 /** Enter while the agent works: hand the message to the running turn. Commands, or a turn that just ended, fall back to the queue. */
 export async function steer(chatId: string, text: string, imgs: string[]) {
   if (!text.trim() && !imgs.length) return
+  if (/^\/mcp\b/.test(text.trim())) return send(chatId, text, imgs) // its card acts on the running turn
   if (text.trimStart().startsWith('/') || !(await call('chats:steer', chatId, text, imgs))) enqueue(chatId, text, imgs)
 }
 

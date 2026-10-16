@@ -397,6 +397,24 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .termhost .xterm-viewport { background:transparent !important }
 .deadpane { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:var(--sunk); color:var(--muted) }
 .deadpane .btn code { color:inherit; background:color-mix(in srgb, currentColor 18%, transparent); padding:1px 5px; border-radius:3px }
+/* The Console packs its terminals like tmux: no cards or gaps, a 1px line between panes (still a wide drag target), a slim
+   header whose buttons show on the focused or hovered pane, and the focused pane marked by a line in its color. */
+.console .tiles { padding:0 }
+.console .zoomstrip { gap:0; scroll-padding:0 }
+.console .gut { width:1px; background:var(--line); z-index:1 }
+.console .split.col > .gut { width:auto; height:1px }
+.console .gut::before { content:""; position:absolute; inset:0 -4px }
+.console .split.col > .gut::before { inset:-4px 0 }
+.console .gut::after, .console .split.col > .gut::after { inset:-1px; border-radius:0 }
+.console .pane { border:0; border-radius:0 }
+.console .ph { height:26px; gap:8px; padding:0 4px 0 8px }
+.console .ph .ix { width:16px; height:16px; font-size:10px }
+.console .ph b { font-size:12px }
+.console .ph .pa { width:20px; height:20px; opacity:0 }
+.console .ph:hover .pa, .console .pane.focus .pa { opacity:1 }
+.console .pane.focus .ph { box-shadow:inset 0 -2px var(--sc) }
+.console .tiles > .pane.focus .ph { box-shadow:none }
+.console .termhost { padding:2px 4px 0 6px }
 
 /* ---------- chat ---------- */
 .tui { flex:1; min-height:0; overflow:auto; padding:4px 14px 16px; font-size:12px; line-height:1.6; color:var(--term); white-space:pre-wrap; word-break:break-word; display:flex; flex-direction:column; gap:10px; user-select:text }
@@ -806,17 +824,15 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .side .sh { font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); padding:6px 8px }
 .fl { display:flex; gap:6px; align-items:center; width:100%; text-align:left; padding:2px 6px; border-radius:4px; font-size:11.5px; white-space:nowrap }
 .fl:hover { background:var(--raised) }
+.fl.sel { background:var(--raised) }
+.fl.drop, .sidehead.drop { outline:1px solid var(--brand); outline-offset:-1px }
+.sidehead .pa.on { color:var(--brand) }
 .fl.on { background:color-mix(in srgb, var(--codex) 16%, var(--raised)) }
 .fl .tw { width:10px; color:var(--faint); font-size:9px; flex:none }
 .fl .nm { overflow:hidden; text-overflow:ellipsis }
 .fl .gs { margin-left:auto; font-weight:700; font-size:10px }
 .gs.M { color:var(--warn) } .gs.A { color:var(--ok) } .gs.D { color:var(--err) }
 .editor { display:grid; grid-template-rows:34px minmax(0,1fr) 200px; min-height:0; min-width:0; background:var(--pane) }
-.etabs { display:flex; align-items:stretch; border-bottom:1px solid var(--line); background:var(--bg); overflow-x:auto; scrollbar-width:none }
-.etab { display:flex; align-items:center; gap:8px; padding:0 8px 0 14px; border-right:1px solid var(--line); color:var(--muted); white-space:nowrap; font-size:11.5px }
-.etab[aria-selected="true"] { background:var(--pane); color:var(--text); box-shadow:inset 0 2px 0 var(--codex) }
-.etab .dot { width:7px; height:7px; border-radius:50%; background:var(--text) }
-.etab .x { color:var(--faint); padding:0 3px }
 .monaco-host { min-height:0 }
 .editor .empty { display:grid; place-items:center; color:var(--faint) }
 .bshell { border-top:1px solid var(--line); display:flex; min-height:0 }
@@ -829,10 +845,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .welcome p { color:var(--muted); margin:0 0 18px }
 
 /* ---------- code: VS Code-ish QOL ---------- */
-.code { grid-template-rows:minmax(0,1fr) }
-.acts { display:flex; flex-direction:column; align-items:center; gap:4px; padding:8px 0; background:var(--pane); border-right:1px solid var(--line) }
-.acts .pa { width:32px; height:32px; font-size:14px; color:var(--muted) }
-.acts .pa[aria-pressed="true"] { color:var(--text); background:var(--raised) }
 .side { padding:0 6px 12px } /* no top padding: rows would show through it above the sticky .sidehead */
 .sidehead { display:flex; align-items:center; gap:2px; font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); padding:6px 4px 6px 8px; position:sticky; top:0; background:var(--pane); z-index:1 }
 .sidehead .pa { width:22px; height:22px; font-size:12px }
@@ -841,20 +853,9 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .rz-x { cursor:col-resize } .rz-y { cursor:row-resize }
 .rz:hover, .rz:active { background:var(--brand) }
 .editor { grid-template-rows:34px 26px minmax(0,1fr) 24px; grid-template-columns:minmax(0,1fr) } /* an auto column grows to its widest nowrap row and spills over a narrow split side's rail */
-.etab.preview { font-style:italic }
-.etab .dk { color:var(--warn); font-style:normal }
-.etab .x { width:16px; text-align:center; border-radius:3px; opacity:0 }
-.etab:hover .x, .etab[aria-selected="true"] .x, .etab .x.dirty { opacity:1 }
-.etab .x:hover { background:var(--raised); color:var(--text) }
-.etab .x.dirty { color:var(--text); font-size:9px }
-.crumbs { display:flex; align-items:center; gap:4px; padding:0 14px; color:var(--faint); font-size:11px; border-bottom:1px solid var(--line); white-space:nowrap; overflow:hidden }
-.crumbs i { font-style:normal; margin:0 4px }
-.crumbs b { color:var(--text); font-weight:500 }
 .crumbs .dnote { margin-left:auto; font-family:var(--sans); color:var(--muted) }
 .crumbs .stale { margin-left:auto; display:flex; gap:8px; align-items:center; color:var(--warn); font-family:var(--sans) }
 .crumbs .stale button { padding:1px 8px; border-radius:4px; border:1px solid var(--line2); color:var(--text) }
-.efoot { display:flex; align-items:center; gap:14px; padding:0 14px; border-top:1px solid var(--line); font-size:10.5px; color:var(--faint); white-space:nowrap; overflow:hidden }
-.efoot .dy { color:var(--warn) }
 .editor .empty .hints { display:flex; flex-direction:column; gap:10px; align-items:center; font-size:13px; color:var(--muted) }
 .bshell { border-top:0 }
 .search .sbox { display:flex; gap:4px; padding:4px; align-items:center }
@@ -868,14 +869,27 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .sline { padding-left:26px; color:var(--muted) }
 .sline .ln { color:var(--faint); width:32px; text-align:right; flex:none }
 .qscrim { background:rgba(0,0,0,.25) }
-.qopen { margin-top:70px; width:620px; background:var(--pane); border:1px solid var(--line2); border-radius:9px; box-shadow:var(--shadow); overflow:hidden }
-.qopen input { width:100%; border:0; border-bottom:1px solid var(--line); padding:12px 14px; background:transparent; outline:none; font-size:14px }
-.qlist { max-height:420px; overflow:auto; padding:5px }
-.qitem { display:flex; align-items:baseline; gap:10px; width:100%; text-align:left; padding:6px 10px; border-radius:5px; white-space:nowrap }
-.qitem.on { background:var(--raised) }
-.qitem b { font-size:12px; font-weight:500 }
-.qitem small { color:var(--faint); overflow:hidden; text-overflow:ellipsis; font-size:11.5px }
-.qitem em { margin-left:auto; font-style:normal; font-size:10.5px; color:var(--faint) }
+.qopen { margin-top:52px; width:620px; background:var(--pane); border:1px solid var(--line2); border-radius:8px; box-shadow:var(--shadow); overflow:hidden }
+.qopen input { display:block; width:calc(100% - 16px); height:30px; margin:8px; padding:0 8px; border-radius:5px; border:1px solid var(--brand); background:var(--sunk); outline:none; font-size:13px }
+.qhint { display:flex; gap:12px; padding:0 14px 6px; font-size:11.5px; color:var(--faint) }
+.qhint button { color:inherit } .qhint button:hover { color:var(--muted) } .qhint b { color:var(--muted); font-weight:500 }
+.qlist { max-height:420px; overflow:auto; padding-bottom:4px; border-top:1px solid var(--line) }
+.qfoot { display:flex; padding:4px 8px; border-top:1px solid var(--line) }
+.qfoot button { display:flex; align-items:center; gap:6px; height:24px; padding:0 8px; border-radius:5px; font-size:12px; color:var(--muted) }
+.qfoot button:hover { background:var(--raised); color:var(--text) }
+.qfoot .cdi { font-size:14px }
+.qgrp { padding:6px 14px 2px; font-size:11px; color:var(--faint) }
+.qgrp + .qitem, .qlist > .qitem:first-child { margin-top:2px }
+.qgrp:not(:first-child) { border-top:1px solid var(--line); margin-top:4px }
+.qitem { display:flex; align-items:center; gap:8px; width:100%; height:26px; text-align:left; padding:0 14px; white-space:nowrap; color:var(--term); font-size:13px }
+.qitem.on { background:color-mix(in srgb, var(--codex) 25%, var(--pane)); color:var(--text) }
+.qitem > .cdi { font-size:15px; width:16px; color:var(--muted) }
+.qitem b { font-weight:400; overflow:hidden; text-overflow:ellipsis }
+.qitem mark { background:none; color:var(--brand); font-weight:700 }
+.qitem small { color:var(--faint); overflow:hidden; text-overflow:ellipsis; font-size:12px; min-width:0 }
+.qitem em { margin-left:auto; font-style:normal; font-size:11px; color:var(--faint) }
+.qitem kbd { margin-left:auto; display:flex; gap:3px; flex:none }
+.qitem kbd span { font:11px var(--mono); color:var(--muted); padding:0 5px; border:1px solid var(--line2); border-bottom-width:2px; border-radius:4px; background:var(--raised) }
 .monaco-host { position:relative; min-height:0 }
 .monaco-host .mh { position:absolute; inset:0 }
 .monaco-host > .empty { position:absolute; inset:0; display:grid; place-items:center; color:var(--faint) }
@@ -886,7 +900,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 /* ---------- imported VS Code look ---------- */
 .ficon { width:16px; height:16px; flex:none; display:inline-grid; place-items:center; object-fit:contain }
 .ficon.glyph { font-size:16px; line-height:16px; font-style:normal; -webkit-font-smoothing:antialiased }
-.etab .ficon { width:14px; height:14px }
+.ficon.folder { fill:color-mix(in srgb, var(--muted) 75%, var(--tunnel)); opacity:.85 }
 .qitem .ficon { align-self:center }
 .lookdlg { width:560px }
 .lookopts { display:flex; flex-direction:column; gap:8px }
@@ -1028,6 +1042,34 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .po-lnk:hover:not(:disabled) { background:var(--raised) }
 .po-lnk:disabled { color:var(--faint) }
 .po-lnk span { color:var(--warn); font:11px var(--mono) }
+/* MCP: the plug button, its popover and the /mcp card reuse the ports list */
+.portsbtn.mcp .n { background:var(--err); color:#fff }
+.portsbtn + .portsbtn { margin-left:0 }
+.po-grp .acct { font:500 11.5px var(--sans) }
+.po-grp .acct:hover { background:none; color:var(--muted) }
+.ports.mcp .po-mark svg { stroke:none } /* pixel logos: the .ports svg stroke would blur them */
+.ports.mcp .po-lnk span { color:var(--err) }
+.po-row.mcp .who { color:var(--text) }
+.po-row.mcp .det { padding-left:0 }
+.po-row.failed .st { color:var(--err) } .po-row.failed .st .d { background:var(--err) }
+.po-row.failed .det { display:block; color:color-mix(in srgb, var(--err) 75%, var(--faint)); white-space:normal }
+.po-row.auth .st { color:var(--warn) } .po-row.auth .st .d { background:var(--warn) }
+.po-row.pending .st .d { background:var(--faint); animation:rec-pulse 1.2s ease-in-out infinite }
+.po-row.mcp.off .who { color:var(--faint) } .po-row.off .st .d { background:transparent; box-shadow:inset 0 0 0 1px var(--faint) }
+.po-row.mcp.stopping .who { color:var(--muted) }
+.po-row.mcp:focus-within .x { display:flex }
+.po-row.mcp:focus-within > .st { visibility:hidden }
+.po-ft .hint { flex:1; font-size:11.5px; color:var(--faint) }
+.tui .mcpc .ports { width:auto; background:none; font-size:12px; --po-bg:var(--sunk) }
+.tui .mcpc .po-list { padding:6px 0; max-height:none; border-top:1px dashed var(--line2); border-bottom:1px dashed var(--line2) }
+.tui .mcpc .po-row { font-family:var(--sans) }
+.tui .mcpc .po-row:focus { outline:none; background:var(--po-hover) }
+.mcpask { position:fixed; z-index:39; top:48px; right:12px; width:340px; max-height:calc(3 * 52px + 10px); overflow-y:auto; border:1px solid color-mix(in srgb, var(--line2) 55%, var(--text)); border-radius:10px; box-shadow:var(--shadow) }
+.mcpask .ports { width:auto; padding:4px }
+.mcpask .po-row { column-gap:8px; padding-top:4px }
+.mcpask .po-row > svg { color:var(--err) }
+.mcpask .po-row.auth > svg { color:var(--warn) }
+.mcpask .po-row .det { display:block; white-space:nowrap; padding:0 0 6px 22px }
 .portask { position:fixed; z-index:45; right:16px; bottom:40px; width:420px; background:var(--pane); border:1px solid var(--line2); border-left:3px solid var(--warn); border-radius:8px; padding:10px 12px; box-shadow:var(--shadow) }
 .portask .pk-th { display:flex; align-items:center; gap:7px }
 .portask .pk-th svg { width:15px; height:15px; color:var(--warn); fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
@@ -1357,10 +1399,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 
 /* ---------- Code: activity icons, search & replace, source control, image and Markdown views ---------- */
 .ic { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; flex:none }
-.acts .pa { position:relative }
-.acts .pa .ic { width:18px; height:18px }
-.acts .pa .badge { position:absolute; right:1px; bottom:1px; min-width:14px; height:14px; padding:0 3px; border-radius:7px; background:var(--brand); color:#fff; font-size:9px; line-height:14px; font-weight:700 }
-.etab .ref { color:var(--faint); font-size:10px; margin-left:-3px }
 .crumbs .mdtoggle { padding:1px 8px; border-radius:4px; border:1px solid var(--line2); color:var(--text) }
 .crumbs .dnote + .mdtoggle { margin-left:8px }
 
@@ -1382,36 +1420,35 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .sline del { background:color-mix(in srgb, var(--err) 26%, transparent); color:var(--text) }
 .sline ins { background:color-mix(in srgb, var(--ok) 26%, transparent); color:var(--text); text-decoration:none }
 
-.scm .scbranch { display:flex; align-items:center; gap:6px; padding:2px 4px 6px 8px; font-size:11.5px; color:var(--muted) }
-.scm .scbranch .nm { color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.scm .scbranch .pa, .scm .sidehead .pa, .scm .acts-h .pa { width:22px; height:22px; display:grid; place-items:center; color:var(--muted) }
-.scm .scmsg { display:block; width:calc(100% - 8px); margin:0 4px; resize:none; padding:6px 8px; border-radius:5px; border:1px solid var(--line2); background:var(--sunk); color:var(--text); outline:none; font:12px/1.45 var(--sans) }
+.scm .scmsg { flex:none; display:block; width:calc(100% - 24px); margin:8px 12px 6px; resize:none; padding:6px 8px; border-radius:5px; border:1px solid var(--line2); background:var(--sunk); color:var(--text); outline:none; font:12.5px/1.45 var(--sans) }
 .scm .scmsg:focus { border-color:var(--brand) }
-.scm .scmbtn { display:block; width:calc(100% - 8px); margin:6px 4px 10px; padding:5px; border-radius:5px; background:var(--codex); color:#fff; font-weight:600; font-size:12px }
-.scm .scmbtn:disabled { opacity:.45 }
-.scm .scgroup { display:flex; align-items:center; gap:4px; padding:4px 4px 2px 8px; font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint) }
-.scm .cnt { font-size:10px; color:var(--pane); background:var(--faint); border-radius:6px; padding:0 5px; letter-spacing:0 }
+.scm .scmsg::placeholder { color:var(--faint) }
+.scm .scmrow { flex:none; display:flex; margin:0 12px 10px }
+.scm .scmbtn { flex:1; height:28px; display:flex; align-items:center; justify-content:center; gap:6px; border-radius:5px 0 0 5px; background:var(--brand); color:#fff; font-weight:600; font-size:13px }
+.scm .scmbtn:only-child { border-radius:5px }
+.scm .scmbtn .cdi { font-size:15px }
+.scm .scmbtn:disabled { opacity:.5 }
+.scm .scmrow .scmchev { flex:none; width:28px; border-radius:0 5px 5px 0; border-left:1px solid #0003 }
+.scm .sech .cnt { margin-left:6px; min-width:16px; height:16px; padding:0 5px; border-radius:8px; background:var(--raised); color:var(--text); font:600 10.5px/16px var(--sans); letter-spacing:0; text-align:center; flex:none }
+.scm .sec.open[data-sec="changes"] { max-height:45% }
+.scm .sec.open[data-sec="graph"] { flex:1 1 0; max-height:none; min-height:66px }
+.scm .sec:is([data-sec="graph"], [data-sec="changes"]) .tb { opacity:1 }
 .scm .fl { cursor:pointer }
-.scm .fl small { color:var(--faint); overflow:hidden; text-overflow:ellipsis; font-size:10.5px; min-width:0 }
-.scm .acts-h { display:none; margin-left:auto; gap:0 }
-.scm .scrow:hover .acts-h, .scm .scgroup:hover .acts-h { display:flex }
-.scm .scrow:hover .acts-h + .gs { margin-left:4px }
-.scm .scrow .gs { width:12px; text-align:center; flex:none }
+.scm .fl.scrow { padding-left:20px }
+.scm .sti { font-size:15px; color:var(--muted) }
 .gs.U { color:var(--ok) } .gs.R { color:var(--codex) } .gs.C { color:var(--err) }
-.scm .shint { font-size:11.5px; color:var(--faint); padding:4px 8px }
-.scm .scgraph { margin-top:12px }
+.scm .shint { font-size:12px; color:var(--faint); padding:6px 16px }
 .graph { position:relative }
-.graph .commit { position:relative; padding-left:22px }
-.graph .commit::before { content:''; position:absolute; left:11px; top:0; bottom:0; width:2px; background:color-mix(in srgb, var(--codex) 45%, transparent) }
-.graph .commit .dot { position:absolute; left:8px; width:8px; height:8px; border-radius:50%; background:var(--pane); border:2px solid var(--codex) }
+.scm .graph .commit { padding-left:28px; font-size:12.5px; gap:8px }
+.graph .commit::before { content:''; position:absolute; left:16px; top:0; bottom:0; width:2px; background:var(--codex); opacity:.55 }
+.graph .commit .dot { position:absolute; left:12px; width:10px; height:10px; border-radius:50%; background:var(--pane); border:2px solid var(--codex) }
 .graph .commit:first-child .dot { background:var(--codex) }
-.graph .commit .nm { flex:1 1 auto; min-width:40px }
-.graph .commit small { color:var(--faint); font-size:10.5px; flex:none }
-.graph .refb { flex:none; font-size:9.5px; padding:0 5px; border-radius:7px; border:1px solid var(--line2); color:var(--muted); max-width:110px; overflow:hidden; text-overflow:ellipsis }
-.graph .refb.head { border-color:var(--codex); color:var(--codex) }
-.graph .refb.tag { border-color:var(--warn); color:var(--warn) }
-.graph .cfile { padding-left:30px }
-.graph .cfile .gs { width:12px; text-align:center }
+.graph .commit .nm { flex:0 1 auto; min-width:40px }
+.graph .commit small { margin-left:auto; color:var(--faint); font-size:11.5px; flex:none }
+.graph .refb { flex:none; font-size:10.5px; line-height:16px; padding:0 6px; border-radius:9px; background:color-mix(in srgb, var(--codex) 25%, transparent); color:var(--text); max-width:110px; overflow:hidden; text-overflow:ellipsis }
+.graph .refb.head { background:color-mix(in srgb, var(--brand) 25%, transparent) }
+.graph .refb.tag { background:color-mix(in srgb, var(--warn) 25%, transparent) }
+.scm .graph .cfile { padding-left:36px }
 .graph .more { justify-content:center; color:var(--muted) }
 
 .imgview { position:absolute; inset:0; display:flex; flex-direction:column; background:var(--bg) }
@@ -1969,3 +2006,211 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .skimport .field select { flex:1; padding:5px 8px; border-radius:6px; border:1px solid var(--line2); background:var(--sunk); color:var(--text) }
 .skimport p.warn { color:var(--warn); background:color-mix(in srgb, var(--warn) 10%, transparent); border:1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius:8px; padding:8px 10px; font-size:12px }
 .skimport .chk { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--muted) }
+
+/* Code: tab drag, status buttons, breadcrumbs, bottom panel tabs, Problems, gutter change bars */
+.etab[data-over] { box-shadow:inset 2px 0 0 var(--brand) }
+.probs { flex:1; min-height:0; overflow:auto; padding:4px 6px; font-size:11.5px }
+.probs .pempty { color:var(--faint); padding:10px 8px }
+.pfile { display:flex; align-items:center; gap:6px; padding:4px 6px }
+.pfile small { color:var(--faint) }
+.pfile em { margin-left:auto; font-style:normal; color:var(--faint) }
+.prob { display:flex; align-items:baseline; gap:8px; width:100%; text-align:left; padding:3px 6px 3px 26px; border-radius:4px }
+.prob:hover { background:var(--raised) }
+.prob .pm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.prob small { color:var(--faint); white-space:nowrap }
+.prob .pd { width:7px; height:7px; border-radius:50%; flex:none; align-self:center; background:var(--faint) }
+.prob .pd.err { background:var(--err) }
+.prob .pd.warn { background:var(--warn) }
+.monaco-editor .qd-add, .monaco-editor .qd-mod { margin-left:3px; width:3px !important }
+.monaco-editor .qd-add { background:var(--vscode-editorGutter-addedBackground) }
+.monaco-editor .qd-mod { background:var(--vscode-editorGutter-modifiedBackground) }
+.monaco-editor .qd-del { margin-left:3px; width:3px !important; background:linear-gradient(var(--vscode-editorGutter-deletedBackground), var(--vscode-editorGutter-deletedBackground)) bottom / 100% 2px no-repeat }
+
+/* ---------- split editor ---------- */
+.groups { display:flex; min-height:0; min-width:0 }
+
+/* ---------- Code: VS Code chrome (codicons, activity bar, tab strips, breadcrumbs, status bar) ---------- */
+.cdi { font:normal normal normal 16px/1 codicon; display:inline-block; flex:none; text-rendering:auto; -webkit-font-smoothing:antialiased; user-select:none; font-style:normal }
+.cdi.spin { animation:spin 1s linear infinite }
+.sym-f { color:var(--db) } .sym-c { color:#EE9D28 } .sym-v { color:var(--tunnel) } .sym-p { color:var(--muted) }
+.code { grid-template-rows:minmax(0,1fr) 24px }
+.code > .acts { display:flex; flex-direction:column; align-items:center; gap:2px; padding:6px 0; background:var(--c-acts, var(--sunk)); border-right:1px solid var(--line) }
+.act { position:relative; width:44px; height:44px; flex:none; display:grid; place-items:center; color:var(--faint) }
+.act .cdi { font-size:22px }
+.act:hover, .act[aria-pressed="true"] { color:var(--text) }
+.act[aria-pressed="true"]::before { content:''; position:absolute; left:0; top:8px; bottom:8px; width:2px; border-radius:2px; background:var(--brand) }
+.act .badge { position:absolute; right:6px; bottom:7px; min-width:15px; height:15px; padding:0 4px; border-radius:8px; background:var(--brand); color:#fff; font:600 9.5px/15px var(--sans); text-align:center }
+.tbi { width:24px; height:22px; flex:none; display:grid; place-items:center; border-radius:5px; color:var(--muted) }
+.tbi:hover { background:var(--raised); color:var(--text) }
+.tbi[aria-pressed="true"] { background:var(--raised); color:var(--text); box-shadow:inset 0 0 0 1px var(--line2) }
+.grp { position:relative; flex:1 1 0; min-width:0; min-height:0; display:grid; grid-template-rows:35px 22px minmax(0,1fr); grid-template-columns:minmax(0,1fr) }
+.grp + .grp, .groups > .rz + .grp { border-left:1px solid var(--line) }
+.groups > .rz { flex:none; width:4px; margin:0 -2px }
+/* VS Code's drop overlay: the half (or whole) of the editor area a dragged tab or file would land in */
+.edrop { position:absolute; top:57px; bottom:0; left:0; right:0; z-index:10; pointer-events:none; background:var(--vscode-editorGroup-dropBackground, rgba(83,89,93,.5)); transition:left .1s, right .1s }
+.edrop[data-z="left"] { right:50% } .edrop[data-z="right"] { left:50% }
+.etabs { display:flex; align-items:center; background:var(--c-tabs, var(--sunk)); min-width:0; box-shadow:inset 0 -1px var(--line) }
+.etscroll { flex:1; min-width:0; align-self:stretch; display:flex; align-items:flex-end; gap:2px; padding:5px 8px 0; overflow-x:auto; scrollbar-width:none }
+.etab { position:relative; display:flex; align-items:center; gap:6px; padding:0 6px 0 11px; height:30px; flex:none; color:var(--faint); border-radius:8px 8px 0 0; white-space:nowrap; font-size:13px }
+.etab:hover { background:color-mix(in srgb, var(--raised) 55%, transparent); color:var(--muted) }
+.etab[aria-selected="true"] { z-index:1; color:var(--text); background:linear-gradient(var(--brand), var(--brand)) top / 100% 2px no-repeat, var(--c-tab, var(--pane)); box-shadow:inset 1px 0 var(--line), inset -1px 0 var(--line) }
+.etab[aria-selected="true"]::before, .etab[aria-selected="true"]::after { content:""; position:absolute; bottom:0; width:8px; height:8px; pointer-events:none }
+.etab[aria-selected="true"]::before { left:-8px; background:radial-gradient(circle at 0 0, transparent 7.5px, var(--line) 7.5px, var(--line) 8.5px, var(--c-tab, var(--pane)) 8.5px) }
+.etab[aria-selected="true"]::after { right:-8px; background:radial-gradient(circle at 100% 0, transparent 7.5px, var(--line) 7.5px, var(--line) 8.5px, var(--c-tab, var(--pane)) 8.5px) }
+.grp:not([data-live]) .etab[aria-selected="true"] { background:linear-gradient(var(--line2), var(--line2)) top / 100% 2px no-repeat, var(--c-tab, var(--pane)) }
+.etab.preview .lbl { font-style:italic }
+.etab .lbl small { color:var(--faint); margin-left:6px; font-size:11.5px; font-style:normal }
+.etab[data-git="M"] .lbl { color:var(--warn) } .etab[data-git="A"] .lbl { color:var(--ok) } .etab[data-git="D"] .lbl { color:var(--err); text-decoration:line-through } .etab.err .lbl { color:var(--err) }
+.etab .dk { color:var(--tunnel) }
+.etab .ficon { width:15px; height:15px }
+.etab .x { width:20px; height:20px; display:grid; place-items:center; border-radius:4px; color:var(--muted); opacity:0 }
+.etab .x .cdi { font-size:14px }
+.etab:hover .x, .etab[aria-selected="true"] .x, .etab .x.dirty { opacity:1 }
+.etab .x:hover { background:var(--raised); color:var(--text) }
+.etab .x.dirty::before { content:''; width:8px; height:8px; border-radius:50%; background:var(--text) }
+.etab .x.dirty .cdi, .etab:hover .x.dirty::before { display:none } .etab:hover .x.dirty .cdi { display:block }
+.etb { display:flex; align-items:center; gap:1px; padding:0 6px; flex:none }
+.crumbs { display:flex; align-items:center; gap:2px; padding:0 12px; background:var(--pane); color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden }
+.crumbs > span { display:flex; align-items:center; gap:2px }
+.crumbs .crumb { display:flex; align-items:center; gap:4px; color:inherit; font:inherit; padding:1px 3px; border-radius:4px }
+.crumbs button.crumb:hover { color:var(--text); background:var(--raised) }
+.crumbs .cdi { font-size:14px } .crumbs .ficon { width:14px; height:14px }
+.crumbs .sep { font-size:12px; color:var(--faint) }
+.cstatus { grid-column:1/-1; display:flex; align-items:center; gap:2px; padding:0 6px; min-width:0; overflow:hidden; background:var(--c-status, var(--sunk)); border-top:1px solid var(--line); color:var(--c-status-fg, var(--muted)); font-size:12px }
+.cstatus .sb { display:flex; align-items:center; gap:4px; height:22px; padding:0 7px; border-radius:4px; white-space:nowrap; color:inherit; font:inherit }
+.cstatus button.sb:hover:not(:disabled) { background:var(--raised); color:var(--text) }
+.cstatus .sb .cdi { font-size:14px } .cstatus .sb .ficon { width:14px; height:14px }
+.cstatus .sb.remote { background:var(--brand); color:#fff; margin-right:4px }
+.cstatus .sb .e { color:var(--c-status-fg, var(--err)) } .cstatus .sb .w { color:var(--c-status-fg, var(--warn)); margin-left:4px } /* a themed status bar: its own color, like VS Code */
+.cstatus .sb.lsp .dot { width:6px; height:6px; border-radius:50%; background:var(--faint) }
+.cstatus .sb.lsp .dot[data-up="true"] { background:var(--ok) } .cstatus .sb.lsp .dot[data-up="null"] { background:var(--warn) } .cstatus .sb.lsp .dot[data-up="false"] { background:var(--err) } .cstatus .sb.lsp .dot[data-up="missing"] { background:none; box-shadow:inset 0 0 0 1px var(--warn) }
+.fl .tw, .sidehead.fold .tw { width:14px; display:grid; place-items:center } .tw .cdi { font-size:14px; color:var(--muted) }
+.pa .cdi { font-size:15px }
+
+/* ---------- Code: side bar views (Explorer sections, Search) ---------- */
+.side:has(> .explorer) { padding:0; overflow:hidden }
+.code { padding-top:7px; background:linear-gradient(var(--chrome) 0 6px, var(--line) 6px 7px, transparent 7px) }
+.code > .side { background:var(--sunk) }
+.code > .rz:not(:hover, :active) { background:var(--sunk) }
+.code > .side .vhead { background:var(--sunk) }
+.code > .editor { box-shadow:-1px 0 var(--line) }
+.explorer { display:flex; flex-direction:column; height:100%; min-height:0 }
+.vhead { height:35px; flex:none; display:flex; align-items:center; gap:1px; padding:0 8px 0 16px; font-size:12.5px; font-weight:600; color:var(--text); background:var(--pane); position:sticky; top:0; z-index:2 }
+.sec { display:flex; flex-direction:column; min-height:0; flex:none }
+.sec.open { flex:0 1 auto; max-height:35% }
+.sec.open[data-sec="tree"] { flex:1 1 0; max-height:none; min-height:66px }
+.sec.open[data-sec="open"] { max-height:25% }
+.sech { height:24px; flex:none; display:flex; align-items:center; gap:2px; padding:0 6px 0 2px; font-size:12.5px; font-weight:600; color:var(--text); border-top:1px solid var(--line); cursor:pointer; white-space:nowrap; overflow:hidden }
+.sec:first-of-type .sech { border-top-color:transparent }
+.sech > .cdi { font-size:14px; color:var(--muted) }
+.sech .st { overflow:hidden; text-overflow:ellipsis }
+.sech small { margin-left:6px; font-weight:500; text-transform:none; letter-spacing:0; color:var(--faint) }
+.sech .tb { display:flex; gap:1px; opacity:0; transition:opacity .12s; cursor:default }
+.sec:hover .sech .tb, .sech:focus-within .tb { opacity:1 }
+.sech.drop { outline:1px solid var(--brand); outline-offset:-1px }
+.sec .list { overflow:auto; min-height:0; padding-bottom:4px }
+.sec .tree { min-height:100% }
+.sec .sh { font-size:12px; letter-spacing:0; text-transform:none; padding:4px 22px; color:var(--faint) }
+.explorer .fl { position:relative; height:22px; padding:0 8px 0 6px; gap:5px; border-radius:0; font-size:13px; color:var(--term) }
+.explorer .fl:hover { background:color-mix(in srgb, var(--raised) 70%, transparent) }
+.explorer .fl.sel { background:var(--raised) }
+.explorer .fl.cut { opacity:.55 }
+.explorer .fl.on { background:color-mix(in srgb, var(--codex) 22%, var(--pane)); outline:1px solid color-mix(in srgb, var(--codex) 60%, transparent); outline-offset:-1px }
+.explorer .fl .tw { width:16px }
+.explorer .fl .ficon { width:15px; height:15px }
+.explorer .fl small { color:var(--faint); font-size:12px; overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.explorer .fl .gs { margin-left:0; width:12px; text-align:center; flex:none; font:600 11px var(--mono) }
+.explorer .fl .gs.fdot { font-size:9px }
+.explorer .fl.gM .nm { color:var(--warn) } .explorer .fl:is(.gA, .gU) .nm { color:var(--ok) } .explorer .fl.gD .nm { color:var(--err); text-decoration:line-through } .explorer .fl.err .nm { color:var(--err) }
+.explorer .fl .ecount { min-width:16px; height:16px; padding:0 5px; border-radius:8px; background:color-mix(in srgb, var(--err) 25%, transparent); color:var(--err); font:600 10.5px/16px var(--sans); text-align:center; flex:none }
+.explorer .fl .dk { font-size:15px; color:var(--tunnel) }
+.explorer .guide { position:absolute; top:0; bottom:0; width:1px; background:var(--line) }
+.explorer .rh { display:none; gap:1px } .explorer .fl:hover .rh { display:flex }
+.explorer .rh .tbi, .explorer .oe .x { width:20px; height:20px } .explorer .rh .cdi, .explorer .oe .x .cdi { font-size:14px }
+.explorer .oe { padding-left:14px }
+.explorer :is(.oe, [data-sec="outline"] .fl).on { background:var(--raised); outline:0 } /* the active editor and the symbol at the cursor: raised, not selected */
+.explorer .oe .x { color:var(--faint); opacity:0 }
+.explorer .oe:hover .x, .explorer .oe.on .x, .explorer .oe .x.dirty { opacity:1 }
+.explorer .oe .x .dot { display:none; font-size:9px; color:var(--text) }
+.explorer .oe .x.dirty .dot { display:block } .explorer .oe .x.dirty .cdi:first-child, .explorer .oe:hover .x.dirty .dot { display:none } .explorer .oe:hover .x.dirty .cdi:first-child { display:block }
+.explorer .fl-input { margin:1px 0; font-size:13px }
+.side:has(> .search) { padding-top:0 }
+.search > .vhead { margin:0 -6px 4px -6px }
+
+.search .fl { min-height:22px; padding:0 8px 0 6px; border-radius:0; font-size:13px }
+.search .sfile { font-weight:600 }
+.search .stw .cdi { font-size:14px }
+.search .fl.sline { padding-left:26px }
+
+/* ---------- Code: bottom panel (Problems, Output, Terminal, Ports) ---------- */
+.cpanel { display:grid; grid-template-rows:35px minmax(0,1fr); background:var(--c-panel, var(--pane)); min-height:0; min-width:0; border-top:1px solid var(--line); overflow:hidden }
+.cptb { display:flex; align-items:center; gap:2px; padding:0 8px 0 10px; min-width:0 }
+.cpt { height:24px; display:flex; align-items:center; gap:6px; padding:0 9px; border-radius:6px; font-size:12.5px; font-weight:500; color:var(--faint); white-space:nowrap }
+.cpt:hover { color:var(--text) }
+.cpt[aria-selected="true"] { color:var(--text); background:var(--raised) }
+.cpt .cnt { min-width:16px; height:16px; padding:0 5px; border-radius:8px; background:var(--raised); color:var(--text); font:600 10px/16px var(--sans); letter-spacing:0; text-align:center }
+.cptb .dd { display:flex; align-items:center } .cptb .dd .tbi:last-child { width:16px } .cptb .dd .tbi:last-child .cdi { font-size:12px }
+.cptb .vsep { width:1px; height:16px; background:var(--line2); margin:0 6px; flex:none }
+.cpbody { display:flex; min-height:0 } .cpbody[hidden] { display:none }
+.pfilter { display:flex; align-items:center; gap:4px; height:24px; width:220px; min-width:80px; flex:0 1 auto; padding:0 6px; margin-right:4px; border-radius:5px; background:var(--sunk); border:1px solid var(--line2); color:var(--faint) }
+.pfilter:focus-within { border-color:var(--brand) }
+.pfilter .cdi { font-size:13px }
+.pfilter input { flex:1; min-width:0; background:none; border:0; outline:none; font-size:12px; color:var(--text) }
+.cptb .tbi .cdi { font-size:15px }
+.cptb .tbi[aria-pressed="true"] .cdi { color:var(--err) }
+/* terminals */
+.cterms { flex:1; min-width:0; display:flex }
+.tsplit { flex:1; min-width:0; display:flex }
+.tsplit .termhost { flex:1 1 0; min-width:0; padding:6px 4px 4px 12px }
+.tsplit .termhost + .termhost { border-left:1px solid var(--line) }
+.tsplit .termhost[data-on] { box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--brand) 40%, transparent) }
+.tlist { width:190px; flex:none; border-left:1px solid var(--line); padding:4px 0; overflow:auto }
+.tl { height:24px; display:flex; align-items:center; gap:6px; padding:0 6px 0 10px; color:var(--muted); font-size:12.5px; cursor:pointer; white-space:nowrap }
+.tl:hover, .tl[aria-selected="true"] { background:var(--raised) } .tl[aria-selected="true"] { color:var(--text) }
+.tl .tree { color:var(--faint); font:12px var(--mono); width:10px; flex:none }
+.tl .cdi { font-size:15px }
+.tl .nm { overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.tl .rh { margin-left:auto; display:none } .tl:hover .rh { display:flex }
+.tl .rh .tbi { width:20px; height:20px } .tl .rh .cdi { font-size:14px }
+.tl .st { margin-left:auto; width:7px; height:7px; border-radius:50%; flex:none; background:var(--ok); box-shadow:0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent) } .tl:hover .st { display:none }
+/* problems */
+.cpanel .probs { padding:2px 0; font-size:13px }
+.cpanel .pfile { height:22px; gap:5px; padding:0 8px 0 6px; cursor:pointer; white-space:nowrap; color:var(--term) }
+.cpanel .pfile:hover, .cpanel .prob:hover { background:color-mix(in srgb, var(--raised) 70%, transparent) }
+.cpanel .pfile .tw { font-size:14px; color:var(--muted) }
+.cpanel .pfile .ficon { width:15px; height:15px }
+.cpanel .pfile b { font-weight:400 }
+.cpanel .pfile small { color:var(--faint); font-size:12px; margin-left:4px }
+.cpanel .pfile em { margin-left:8px; min-width:16px; height:16px; padding:0 5px; border-radius:8px; font:600 10.5px/16px var(--sans); text-align:center; background:var(--raised); color:var(--muted) }
+.cpanel .pfile em.e { background:color-mix(in srgb, var(--err) 25%, transparent); color:var(--err) }
+.cpanel .pfile em.w { background:color-mix(in srgb, var(--warn) 25%, transparent); color:var(--warn) }
+.cpanel .pfile em.i { background:color-mix(in srgb, var(--tunnel) 25%, transparent); color:var(--tunnel) }
+.cpanel .prob { height:22px; align-items:center; gap:5px; padding:0 8px 0 36px; border-radius:0; cursor:pointer; color:var(--term) }
+.cpanel .prob > .cdi { font-size:15px } .cpanel .prob .e { color:var(--err) } .cpanel .prob .w { color:var(--warn) } .cpanel .prob .i { color:var(--tunnel) }
+.cpanel .prob small { font-size:12px; margin-left:4px } .cpanel .prob .pos { font-family:var(--mono); margin-left:6px }
+.cpanel .prob .rh { margin-left:auto; display:none; gap:1px } .cpanel .prob:hover .rh { display:flex }
+.cpanel .prob .rh .tbi { width:20px; height:20px } .cpanel .prob .rh .cdi { font-size:14px } .cpanel .prob .rh .tbi:first-child .cdi { color:var(--warn) }
+/* output, ports */
+.pout { margin:0; padding:8px 12px; overflow:auto; font:12px/18px var(--mono); color:var(--muted); white-space:pre-wrap }
+.pports { overflow:auto; padding:6px 0; font:12px/18px var(--mono); color:var(--muted) }
+.pport { display:grid; grid-template-columns:70px minmax(0,180px) 110px auto; align-items:center; gap:8px; padding:2px 12px }
+.pport:hover { background:color-mix(in srgb, var(--raised) 70%, transparent) }
+.pport .n { color:var(--text) } .pport .who { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.pport .lnk { display:flex; align-items:center; gap:4px; color:var(--tunnel); font:12px var(--sans); justify-self:start }
+.pport .lnk:hover { text-decoration:underline } .pport .lnk .cdi { font-size:13px }
+.pports .pempty { color:var(--faint); padding:4px 12px; font-family:var(--sans) }
+.editor > .groups { overflow:hidden }
+
+/* ---------- Code: motion (transform and opacity only, so nothing re-lays out the editor or resizes a terminal mid-way) ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  .code > .side { animation:side-in .16s cubic-bezier(.2,.8,.2,1) }
+  .code > .side.out { animation:side-out .12s ease-in forwards; pointer-events:none }
+  .cdi.chev { transition:transform .12s ease }
+  .explorer .kids > div { animation:rows-in .14s ease-out }
+  .fold-in { animation:fold-in .22s ease-out }
+}
+.cdi.chev.open { transform:rotate(90deg) }
+@keyframes side-in { from { opacity:0; transform:translateX(-10px) } }
+@keyframes side-out { to { opacity:0; transform:translateX(-10px) } }
+@keyframes rows-in { from { opacity:0; transform:translateY(-3px) } }
+@keyframes fold-in { from { opacity:0 } }

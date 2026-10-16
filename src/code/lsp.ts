@@ -2,6 +2,7 @@ import * as vscode from 'vscode'
 import { MonacoLanguageClient } from 'monaco-languageclient'
 import { CloseAction, ErrorAction } from 'vscode-languageclient/browser'
 import { AbstractMessageReader, AbstractMessageWriter, type DataCallback, type Message, type Disposable } from 'vscode-jsonrpc/browser'
+import { create } from 'zustand'
 import { toast } from '../state/store'
 import { projectOf } from './codeStore'
 import { t } from '../../shared/i18n'
@@ -26,11 +27,12 @@ class IpcReader extends AbstractMessageReader {
 }
 
 class IpcWriter extends AbstractMessageWriter {
+  dead = false // a restarted server's old client must not talk to its replacement (same key)
   constructor(private key: string) {
     super()
   }
   async write(msg: Message) {
-    await window.tg.call('lsp:send', this.key, msg)
+    if (!this.dead) await window.tg.call('lsp:send', this.key, msg)
   }
   end() {}
 }
@@ -57,28 +59,78 @@ class TgLanguageClient extends MonacoLanguageClient {
 }
 
 const readers = new Map<string, IpcReader>()
+const writers = new Map<string, IpcWriter>()
 const clients = new Map<string, Promise<TgLanguageClient | null>>()
+export interface Srv { server: string; up: boolean | null; install?: string; missing?: boolean } // up null: starting
+/** Language servers by `${projectId}:${serverId}`, and which serve each `${projectId}:${languageId}`, for the status bar. */
+export const useLsp = create<{ servers: Record<string, Srv>; langs: Record<string, string[]> }>(() => ({ servers: {}, langs: {} }))
+/** What the language servers did (started, failed, stopped), for the Code panel's Output. */
+export const useLspLog = create<{ lines: string[] }>(() => ({ lines: [] }))
+export const lspLog = (line: string) => useLspLog.setState((s) => ({ lines: [...s.lines.slice(-199), `[${new Date().toLocaleTimeString()}] ${line}`] }))
+const setSrv = (key: string, v: Partial<Srv>) => useLsp.setState((s) => ({ servers: { ...s.servers, [key]: { ...s.servers[key], ...v } as Srv } }))
+/** A server's short name: tsc, eslint, terraform… */
+export const serverName = (id: string) => (id === 'typescript' ? 'tsc' : id)
 window.tg.on((ch, p) => {
   if (ch === 'lsp:msg') readers.get(p.key)?.push(p.msg)
   if (ch === 'lsp:exit') {
-    if (p.error) toast(t("The {name} language server didn't start ({error}), so those files get highlighting only.", { name: p.key.split(':').pop(), error: p.error }))
+    const name = serverName(p.key.split(':').pop())
+    const msg = p.error ? t("The {name} language server didn't start ({error}), so those files get highlighting only.", { name, error: p.error }) : t('{name} language server stopped', { name })
+    if (p.error) toast(msg)
+    lspLog(msg)
     readers.get(p.key)?.close()
     readers.delete(p.key)
+    const w = writers.get(p.key)
+    if (w) w.dead = true // its client must not talk to the server the next file open starts under the same key
+    writers.delete(p.key)
     clients.delete(p.key) // the next file open starts it again
+    if (useLsp.getState().servers[p.key]) setSrv(p.key, { up: false })
   }
 })
 
-/** Make sure the right language server is running for this project and language. */
+const noticed = new Set<string>() // servers whose missing-install notice showed this run
+
+/** Make sure the right language servers are running for this project and language. */
 export async function ensureLanguageClient(projectId: string, languageId: string): Promise<void> {
-  const serverId: string | null = await window.tg.call('lsp:server', languageId)
-  if (!serverId) return
-  const key = `${projectId}:${serverId}`
-  if (clients.has(key)) return void (await clients.get(key))
-  clients.set(key, start(projectId, serverId, key))
-  await clients.get(key)
+  const servers = await window.tg.call('lsp:servers', languageId, projectId)
+  useLsp.setState((s) => ({ langs: { ...s.langs, [`${projectId}:${languageId}`]: servers.map((x) => x.id) } }))
+  await Promise.all(servers.map(async ({ id, languages, install }) => {
+    const key = `${projectId}:${id}`
+    if (!clients.has(key)) {
+      setSrv(key, { server: id, up: null, install: install || undefined, missing: false })
+      clients.set(key, start(projectId, id, key, languages))
+    }
+    const c = await clients.get(key)!.catch(() => null)
+    if (useLsp.getState().servers[key]?.missing) return
+    setSrv(key, { up: !!c })
+  }))
 }
 
-async function start(projectId: string, serverId: string, key: string): Promise<TgLanguageClient | null> {
+/** Stop a language's servers and start them again (after installing one, or when one is stuck). */
+export async function restartLanguageServers(projectId: string, languageId: string) {
+  for (const id of useLsp.getState().langs[`${projectId}:${languageId}`] ?? []) {
+    const key = `${projectId}:${id}`
+    const old = clients.get(key)
+    clients.delete(key)
+    const w = writers.get(key)
+    if (w) w.dead = true
+    writers.delete(key)
+    await window.tg.call('lsp:stop', key).catch(() => {})
+    readers.get(key)?.close()
+    readers.delete(key)
+    void old?.then((c) => c?.dispose(200)).catch(() => {})
+  }
+  lspLog(t('Restarting language servers for {lang}', { lang: languageId }))
+  await ensureLanguageClient(projectId, languageId)
+}
+
+/** ESLint's server asks for the settings VS Code's ESLint extension would send. */
+const eslintSettings = (root: string, name: string) => ({
+  validate: 'on', packageManager: null, useESLintClass: false, codeActionOnSave: { enable: false, mode: 'all' }, format: false, quiet: false, onIgnoredFiles: 'off',
+  rulesCustomizations: [], run: 'onType', problems: { shortenToSingleLine: false }, nodePath: null, workingDirectory: { mode: 'location' },
+  workspaceFolder: { uri: vscode.Uri.file(root).toString(), name }, codeAction: { disableRuleComment: { enable: true, location: 'separateLine' }, showDocumentation: { enable: true } },
+})
+
+async function start(projectId: string, serverId: string, key: string, languages: string[]): Promise<TgLanguageClient | null> {
   const project = projectOf(projectId)
   if (!project) return null
   const reader = new IpcReader()
@@ -86,28 +138,33 @@ async function start(projectId: string, serverId: string, key: string): Promise<
   const ok: boolean = await window.tg.call('lsp:start', projectId, serverId)
   if (!ok) {
     readers.delete(key)
-    toast(serverId === 'typescript' ? t('The bundled TypeScript language server is missing, so TS and JS files get highlighting only.') : t('No {id} language server found on your PATH, so {id} files get highlighting only.', { id: serverId }))
+    setSrv(key, { up: false, missing: true })
+    const msg = serverId === 'typescript' ? t('The bundled TypeScript language server is missing, so TS and JS files get highlighting only.') : t('No {id} language server found on your PATH, so {id} files get highlighting only.', { id: serverName(serverId) })
+    lspLog(msg)
+    if (!noticed.has(serverId)) {
+      noticed.add(serverId)
+      toast(useLsp.getState().servers[key]?.install ? t('{id} language server not installed. Click it in the status bar to install.', { id: serverName(serverId) }) : msg)
+    }
     return null
   }
-  const languages: Record<string, string[]> = {
-    typescript: ['typescript', 'typescriptreact', 'javascript', 'javascriptreact'],
-    python: ['python'],
-    go: ['go'],
-    rust: ['rust'],
-  }
+  lspLog(t('{name} language server started · {project}', { name: serverName(serverId), project: project.name }))
+  const writer = new IpcWriter(key)
+  writers.set(key, writer)
   const client = new TgLanguageClient({
-    name: `${serverId} · ${project.name}`,
+    name: `${serverName(serverId)} · ${project.name}`,
     id: key,
     clientOptions: {
-      documentSelector: languages[serverId].map((language) => ({ scheme: 'file', language, pattern: { baseUri: vscode.Uri.file(project.path).toString(), pattern: '**/*' } })), // not a path glob: Windows paths don't match one
+      documentSelector: languages.map((language) => ({ scheme: 'file', language, pattern: { baseUri: vscode.Uri.file(project.path).toString(), pattern: '**/*' } })), // not a path glob: Windows paths don't match one
       workspaceFolder: { uri: vscode.Uri.file(project.path), name: project.name, index: 0 },
       diagnosticPullOptions: { onChange: true, onSave: true },
+      initializationOptions: ['json', 'css', 'html'].includes(serverId) ? { provideFormatter: true } : undefined,
+      ...(serverId === 'eslint' && { middleware: { workspace: { configuration: (params: { items: unknown[] }) => params.items.map(() => eslintSettings(project.path, project.name)) } } }),
       errorHandler: {
         error: () => ({ action: ErrorAction.Continue }),
         closed: () => ({ action: CloseAction.DoNotRestart }),
       },
     },
-    messageTransports: { reader, writer: new IpcWriter(key) },
+    messageTransports: { reader, writer },
   })
   await client.start()
   return client

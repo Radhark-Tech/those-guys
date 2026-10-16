@@ -6,6 +6,7 @@ mod card;
 mod core;
 mod dialogs;
 mod host;
+mod lint;
 mod lsp;
 mod look;
 mod menus;
@@ -149,9 +150,16 @@ const LOCAL_FALLBACKS: &[&str] = &[
     "git:commit",
     "git:log",
     "git:commitFiles",
+    "git:stageContent",
+    "git:stash",
+    "git:stashPop",
+    "git:stashApply",
+    "git:stashDrop",
+    "git:stashList",
     "fs:list",
     "fs:create",
     "fs:rename",
+    "fs:copy",
     "fs:trash",
     "fs:all",
     "fs:search",
@@ -162,6 +170,7 @@ const LOCAL_FALLBACKS: &[&str] = &[
     "fsp:stat",
     "fsp:readdir",
     "fsp:read",
+    "fsp:probe",
     "fsp:write",
     "fsp:mkdir",
     "fsp:delete",
@@ -169,6 +178,7 @@ const LOCAL_FALLBACKS: &[&str] = &[
     "lsp:start",
     "lsp:send",
     "lsp:stop",
+    "lint:run",
     "chats:image",
     "chats:file",
     "chats:pastes",
@@ -232,6 +242,11 @@ async fn tg_call(
     }
     if let Some(result) = direct_lsp_call(&state, &window, &name, &args) {
         return result;
+    }
+    if name == "lint:run" {
+        if let Some(result) = lint::call(&state.data_dir, &args).await {
+            return result;
+        }
     }
     if name == "fs:watch" {
         if let Some(project_id) = args.first().and_then(Value::as_str) {
@@ -379,11 +394,17 @@ fn direct_lsp_call(
     args: &[Value],
 ) -> Option<Result<Value, String>> {
     match name {
-        "lsp:server" => Some(Ok(lsp::server_for(
-            args.first().and_then(Value::as_str).unwrap_or(""),
-        )
-        .map(|id| Value::String(id.to_string()))
-        .unwrap_or(Value::Null))),
+        "lsp:servers" => {
+            let root = args
+                .get(1)
+                .and_then(Value::as_str)
+                .and_then(|id| core::project_root(&state.data_dir, id));
+            let language = args.first().and_then(Value::as_str).unwrap_or("");
+            Some(Ok(json!(lsp::servers_for(language, root.as_deref())
+                .iter()
+                .map(|s| json!({ "id": s.id, "languages": s.languages, "install": s.install }))
+                .collect::<Vec<_>>())))
+        }
         "lsp:start" => {
             let (Some(project_id), Some(server_id)) = (
                 args.first().and_then(Value::as_str),

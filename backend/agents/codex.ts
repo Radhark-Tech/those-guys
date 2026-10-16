@@ -136,8 +136,11 @@ export async function expandCodexSkill(a: Account, cwd: string, text: string): P
   return s ? { text: `$${s.name}${rest ? ' ' + rest : ''}`, skill: { name: s.name, path: s.path } } : null
 }
 
-/** One JSON-RPC request to a short-lived `codex app-server`. */
-function appServerCall(a: Account, method: string, cwd?: string, params: object = {}): Promise<any> {
+/**
+ * One JSON-RPC request to a short-lived `codex app-server`. With `until`, it hands the result to `until.result` and
+ * resolves with the params of the `until.method` notification instead (a sign-in finishing).
+ */
+export function appServerCall(a: Account, method: string, cwd?: string, params: object = {}, until?: { method: string; result: (r: any) => void; ms: number }): Promise<any> {
   const child = spawnCodex(a, ['app-server'], cwd)
   child.stderr.resume() // unread, it would fill and stall the server
   child.stdin.on('error', () => {})
@@ -145,15 +148,31 @@ function appServerCall(a: Account, method: string, cwd?: string, params: object 
     createInterface({ input: child.stdout }).on('line', (l) => {
       let m: any
       try { m = JSON.parse(l) } catch { return }
-      if (m.id === 2) m.error ? reject(new Error(m.error.message)) : resolve(m.result)
+      if (m.id === 2) m.error ? reject(new Error(m.error.message)) : until ? until.result(m.result) : resolve(m.result)
+      else if (until && m.method === until.method) resolve(m.params)
     })
     child.on('error', reject)
     child.on('exit', () => reject(new Error('codex app-server exited')))
-    setTimeout(() => reject(new Error(`codex ${method} timed out`)), 30_000).unref()
+    setTimeout(() => reject(new Error(`codex ${method} timed out`)), until?.ms ?? 30_000).unref()
   })
   for (const msg of [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'those-guys', version: '0' } } }, { method: 'initialized' }, { id: 2, method, params }])
     child.stdin.write(JSON.stringify(msg) + '\n')
   return done.finally(() => killTree(child))
+}
+
+/** `codex <args>`'s output; fails with its last error line. */
+export function codexCli(a: Account, args: string[], cwd?: string): Promise<string> {
+  const child = spawnCodex(a, args, cwd)
+  child.stdin.on('error', () => {})
+  child.stdin.end()
+  let out = ''
+  let err = ''
+  child.stdout.on('data', (d) => (out += d))
+  child.stderr.on('data', (d) => (err = (err + d).slice(-2000)))
+  return new Promise((resolve, reject) => {
+    child.on('error', reject)
+    child.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(err.trim().split('\n').at(-1) || `codex exited ${code}`))))
+  })
 }
 
 /** The model list comes from Codex's server-side cache, which can name models newer than the installed CLI. Stays English: the chat pane parses "Update it with:". */

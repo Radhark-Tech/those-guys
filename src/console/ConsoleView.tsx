@@ -84,7 +84,7 @@ export function ConsoleView() {
   useEffect(() => { void loadWs(CONSOLE) }, [])
   if (!ready) return <div className="view sessions" />
   return (
-    <div className={`view sessions${listOpen ? '' : ' folded'}`}>
+    <div className={`view sessions console${listOpen ? '' : ' folded'}`}>
       {listOpen && <ConsoleList fold={fold} />}
       <ConsoleBar listOpen={listOpen} fold={fold} />
       <PaneTree pid={CONSOLE} />

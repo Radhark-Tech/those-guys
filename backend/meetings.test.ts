@@ -28,6 +28,7 @@ vi.mock('./chats', () => ({
   send: (ch: string, payload: unknown) => void fake.sent.push([ch, payload]),
   getChat: (id: string) => ({ meta: fake.created.find((c) => c.id === id) }),
   markDone: vi.fn(),
+  setMode: (id: string, mode: string) => void (fake.created.find((c) => c.id === id).mode = mode),
   showApp: () => true,
   setTitle: (id: string, title: string) => void fake.titles.push([id, title]),
   createChat: (projectId: string, model: unknown, mode: string, extra: any) => {
@@ -196,6 +197,7 @@ describe('meeting chats', () => {
 
     const sum = summarize(m.id, model)
     expect(sum).not.toBe(live)
+    expect(fake.created[1].mode).toBe('auto') // writing summary.md never waits on a prompt
     expect(getMeeting(m.id).meta.chatIds).toEqual({ live, summary: sum })
     await tick()
     expect(fake.messages[0]).toMatch(/summary\.md .* in English/)

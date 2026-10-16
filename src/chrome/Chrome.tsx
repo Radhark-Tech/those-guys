@@ -10,6 +10,7 @@ import { WinControls } from './WinControls'
 import { Avatar, setPref, pickPalette, useRailIcons, useCalRail, useConsole, useHidden, usePrefsLoaded } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
 import { PortsButton } from './Ports'
+import { McpButton } from './Mcp'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
 import type { RailSection } from '../../shared/contracts'
 import { CONSOLE, DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../shared/types'
@@ -172,7 +173,7 @@ export function ProjectTabs({ i }: { i: number }) {
       ])}>
         <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
       </button>
-      {i === n - 1 && <><PortsButton /><Avatar /></>}
+      {i === n - 1 && <><McpButton /><PortsButton /><Avatar /></>}
       {isWin && i === n - 1 && <WinControls />}
       {creating && <NewProject onClose={() => setCreating(false)} />}
       {/* a tab dragged onto the window's left or right half opens there as a side; split, onto the other side it moves there */}
@@ -618,7 +619,7 @@ function UsagePop() {
 }
 
 /** Switch or create branches; runs git directly in the project folder. */
-function BranchPop({ pid }: { pid: string }) {
+export function BranchPop({ pid }: { pid: string }) {
   const cur = useApp((s) => s.git[pid]?.branch)
   const [branches, setBranches] = useState<string[]>([])
   const [q, setQ] = useState('')

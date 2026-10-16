@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useState, type ReactElement } from 'react'
 import { create } from 'zustand'
 import type { DockerDisk, DockerPrune, Listener, PortConflict, Ports } from '../../shared/types'
 import { call, errText, isWin } from '../api'
@@ -10,7 +10,7 @@ import { t } from '../../shared/i18n'
 
 /* The ports button beside the avatar, its popover, and the "port in use" prompt (main/ports.ts does the work). */
 
-const usePorts = create<{ ports: Ports; asks: PortConflict[]; stopping: Record<string, number>; sharing: Record<number, boolean> }>(() => ({
+export const usePorts = create<{ ports: Ports; asks: PortConflict[]; stopping: Record<string, number>; sharing: Record<number, boolean> }>(() => ({
   ports: { list: [], tunnel: null, docker: false },
   asks: [],
   stopping: {}, // row → when the polite stop turns into a forced one (0: a container, which docker stops on its own)
@@ -249,7 +249,7 @@ export function PortsButton() {
   if (isWin) return null
   return (
     <button className={live ? 'portsbtn live' : 'portsbtn'} title={live ? t('Ports in use · {n} live', { n: live }) : t('Ports in use')} aria-label={t('Ports in use')}
-      onMouseDownCapture={() => (wasOpen = !!useUi.getState().pop)} // a click on the button again closes it (the outside click already did)
+      onMouseDownCapture={() => (wasOpen = (useUi.getState().pop?.node as ReactElement | undefined)?.type === PortsPop)} // a click on the button again closes it (the outside click already did)
       onClick={(e) => !wasOpen && popAt(e.currentTarget, <PortsPop />)}>
       <svg viewBox="0 0 24 24" aria-hidden><path className="base" d={BEAT} /><path className="trace" d={BEAT} pathLength={100} /></svg>
       {dead > 0 && <span className="n" title={t('Left behind by closed shells')}>{dead}</span>}

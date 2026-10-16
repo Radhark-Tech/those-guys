@@ -6,7 +6,7 @@ import { load, save, appendLine, appendLineAsync, flushAppends, readLines, dataD
 import { log } from './log'
 import { getAccount, listAccounts } from './accounts'
 import { buildPack, toTurns } from './agents/handoff'
-import { claudeMcp, claudeOnce, claudeUsage, type Live, type RunOptions } from './agents/claude'
+import { claudeOnce, claudeUsage, type Live, type RunOptions } from './agents/claude'
 import { codexOnce, codexUsage, expandCodexSkill } from './agents/codex'
 import { runAgent } from './agents/turn'
 import { codexHome, modelsFor } from './agents/models'
@@ -48,6 +48,9 @@ const steers = new Map<string, Live['steer']>()
 const stoppers = new Map<string, NonNullable<Live['stopTask']>>()
 /** Stops a background task (a workflow) of the chat's running turn. */
 export const stopTask = (id: string, taskId: string) => stoppers.get(id)?.(taskId)
+const mcps = new Map<string, { accountId: string; cwd: string; mcp: NonNullable<Live['mcp']> }>()
+/** The MCP controls of the running Claude turns of this account in this folder. */
+export const liveMcp = (accountId: string, cwd: string) => [...mcps.values()].filter((m) => m.accountId === accountId && m.cwd === cwd).map((m) => m.mcp)
 const pendingPerms = new Map<string, (d: PermissionDecision) => void>()
 const asks = new Map<string, (reply: any) => void>() // questions and plans waiting on the user
 let limits: Record<string, RateLimit> = {}
@@ -390,20 +393,10 @@ async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: str
   say(t('Added {dir}. Claude can use it from the next message.', { dir }))
 }
 
-/** Claude /mcp: the CLI only runs it in its terminal UI, so the app lists the servers and runs any sign-in itself. */
-async function mcpCommand(id: string, account: Account, cwd: string) {
+/** /mcp: the CLIs only run it in their terminal UI, so the chat shows a card of the servers to reconnect, sign in or switch. Never stops a running turn. */
+function mcpCommand(id: string, account: Account) {
   append(id, { t: 'user', text: '/mcp', ts: Date.now() })
-  const ctrl = new AbortController()
-  const run = startRunning(id, ctrl)
-  const say = (text: string) => append(id, { t: 'notice', text, ts: Date.now() })
-  try {
-    await claudeMcp(account, cwd, ctrl.signal, say, (url) => void desktop.open(url))
-  } catch (err: any) {
-    if (!ctrl.signal.aborted) say(t('/mcp failed: {error}', { error: err?.message ?? String(err) }))
-  } finally {
-    running.delete(id)
-    try { send('chat:busy', { chatId: id, busy: false }) } finally { run.finish() }
-  }
+  append(id, { t: 'mcp', accountId: account.id, ts: Date.now() })
 }
 
 export function setModel(id: string, model: ModelChoice) {
@@ -604,6 +597,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
   if (!meta || !account) return send('chat:error', { chatId: id, text: t('That account no longer exists. Pick another model.') })
+  if (!opts.raw && (account.provider === 'claude' || account.provider === 'codex') && /^\/mcp\b/.test(text.trim())) return mcpCommand(id, account)
   const active = running.get(id)
   if (active) {
     if (active.busy) return send('chat:error', { chatId: id, text: t('Still working on the last message. Press esc to interrupt.') })
@@ -627,7 +621,6 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     setMode(id, meta.mode === 'plan' ? meta.work ?? 'auto' : 'plan')
     return append(id, { t: 'notice', text: meta.mode === 'plan' ? t('Left plan mode.') : t('Plan mode: the agent plans and makes no edits. /plan again to leave.'), ts: Date.now() })
   }
-  if (slash && account.provider === 'claude' && /^\/mcp\b/.test(text.trim())) return mcpCommand(id, account, cwd)
   const [, cmd, arg = ''] = text.trim().match(/^\/(help|memory|export|add-dir)(?:\s+([\s\S]*))?$/) ?? []
   if (slash && cmd) return appCommand(id, meta, account, cwd, cmd, arg.trim())
   let body = text
@@ -717,6 +710,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     emit,
     onSession: (sid) => update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0 } } }),
     onRateLimit: saveLimit,
+    onMcp: (servers) => void send('mcpsrv:status', { projectId: meta.cwd ? id : meta.projectId, accountId: account.id, servers }), // a chat in its own folder lists under its id
     onBusy: (value) => {
       if (!value && handoff) return false // close this agent's connection before handing the plan off
       try { if (!value) delivered() } finally { busy(value) }
@@ -726,6 +720,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       if (live.setMode) liveMode.set(id, live.setMode)
       steers.set(id, live.steer)
       if (live.stopTask) stoppers.set(id, live.stopTask)
+      if (live.mcp) mcps.set(id, { accountId: account.id, cwd, mcp: live.mcp })
       if (run) run.next = async (text, images) => {
         const current = all()[id]
         if (direct || text.trimStart().startsWith('/') || current.mode !== o.mode || current.model.accountId !== account.id || current.model.model !== o.model || current.model.effort !== o.effort || !!current.model.ultracode !== !!o.ultracode) {
@@ -788,6 +783,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     liveMode.delete(id)
     steers.delete(id)
     stoppers.delete(id)
+    mcps.delete(id)
     // A failed log or save below must not leave the renderer showing the chat as busy.
     try {
       if (ctrl.signal.aborted && run?.busy) emit({ t: 'notice', text: 'Interrupted.' })
@@ -936,6 +932,11 @@ let projectPathOf: (projectId: string) => string = () => process.cwd()
 export const setProjectResolver = (f: (projectId: string) => string) => (projectPathOf = f)
 /** Workflow runs carry their own folder (a project that isn't open, or the workflow's workspace). */
 const cwdOf = (m: ChatMeta) => m.cwd ?? projectPathOf(m.projectId)
+export function cwdOfChat(id: string) {
+  const m = all()[id]
+  if (!m) throw new Error(t('That chat no longer exists.'))
+  return cwdOf(m)
+}
 
 export const stopAll = () => running.forEach((r) => r.ctrl.abort())
 export const workingCount = () => [...running.values()].filter((r) => r.busy).length

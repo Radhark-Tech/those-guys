@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { join, basename, dirname, normalize, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { CONSOLE, FILES, QUICK, isPrPid, type Project } from '../shared/types'
 import { ARGS, badArgs, GuideInstructionsSchema, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, QuickSendSchema, ReviewMarkSchema, ShipFlowSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
@@ -11,13 +11,14 @@ import { load, save, withLock } from './store'
 import { onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
 import * as pty from './pty'
 import * as ports from './ports'
-import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, isSha } from './git'
-import { inside, insideAny, listDir, createPath, renamePath, trashPath, allFiles, search, replaceIn, headText, watchProject, viaProvider, pStat, pReaddir, pRead, pWrite, pMkdir, pDelete, pRename } from './files'
+import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitStageContent, gitStash, gitStashPop, gitStashApply, gitStashDrop, gitStashList, gitLog, gitCommitFiles, isSha } from './git'
+import { inside, insideAny, listDir, createPath, renamePath, copyPath, trashPath, allFiles, search, replaceIn, headText, watchProject, viaProvider, pStat, pReaddir, pRead, pProbe, pWrite, pMkdir, pDelete, pRename } from './files'
 import * as lsp from './lsp'
 import { getPrefs, setPrefs, lookAssetPath, type Prefs } from './look'
 import * as accounts from './accounts'
 import * as chats from './chats'
 import * as mcp from './mcp'
+import * as mcpServers from './mcpServers'
 import * as history from './history'
 import * as workflows from './workflows'
 import * as teams from './teams'
@@ -206,7 +207,7 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
   }
 })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:notes', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:notes', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
 const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build'])
 
@@ -255,9 +256,10 @@ function registerIpc() {
   fallback('git:push', (_e, projectId) => gitPush(projectPath(projectId)))
   fallback('git:pull', (_e, projectId) => gitPull(projectPath(projectId)))
   fallback('git:remote', (_e, projectId) => gitWebUrl(projectPath(projectId)))
-  fallback('fs:list', (_e, projectId: string, dir?: string) => listDir(projectPath(projectId), dir ?? projectPath(projectId)))
+  fallback('fs:list', (_e, projectId: string, dir?: string, all?: boolean) => listDir(projectPath(projectId), dir ?? projectPath(projectId), all))
   fallback('fs:create', (_e, projectId: string, path: string, dir: boolean) => createPath(projectPath(projectId), path, dir))
   fallback('fs:rename', (_e, projectId: string, from: string, to: string) => renamePath(projectPath(projectId), from, to))
+  fallback('fs:copy', (_e, projectId: string, from: string, to: string) => copyPath(projectPath(projectId), from, to))
   fallback('fs:trash', (_e, projectId: string, path: string) => trashPath(projectPath(projectId), path))
   fallback('fs:all', (_e, projectId: string) => allFiles(projectPath(projectId)))
   fallback('fs:search', (_e, projectId: string, q: string, o) => search(projectPath(projectId), q, o ?? {}))
@@ -276,6 +278,9 @@ function registerIpc() {
   handle('ports:takeover', (_e, ptyId, port, cmd) => ports.takeover(ptyId, port, cmd))
   handle('ports:dockerDisk', () => ports.dockerDisk())
   handle('ports:dockerPrune', (_e, what) => ports.dockerPrune(what))
+  // a chat in its own folder lists that folder's servers, under its chatId
+  handle('mcpsrv:list', (_e, projectId, accountId, chatId) => mcpServers.list(chatId ?? projectId, chatId ? chats.cwdOfChat(chatId) : projectPath(projectId), accountId))
+  handle('mcpsrv:act', (_e, projectId, accountId, name, action, chatId) => mcpServers.act(chatId ?? projectId, chatId ? chats.cwdOfChat(chatId) : projectPath(projectId), accountId, name, action))
   handle('ports:openFolder', (_e, port) => {
     const f = ports.folderOf(port)
     if (!f) throw new Error(t('That server isn’t running anymore.'))
@@ -294,7 +299,7 @@ function registerIpc() {
   fallback('fs:watch', (e, projectId: string) => watchProject(e, projectId, projectPath(projectId)))
   fallback('git:head', (_e, projectId: string, path: string) => headText(projectPath(projectId), path))
   fallback('git:show', (_e, projectId, path, ref) => {
-    if (!isSha(ref.replace(/\^$/, ''))) throw new Error('Not a commit')
+    if (ref && !isSha(ref.replace(/\^$/, ''))) throw new Error('Not a commit')
     return headText(projectPath(projectId), path, ref)
   })
   fallback('git:changes', (_e, projectId) => gitChanges(projectPath(projectId)))
@@ -306,8 +311,20 @@ function registerIpc() {
     for (const path of untracked) await trashPath(root, join(root, path))
     return tracked.length ? gitDiscard(root, tracked) : null
   })
-  fallback('git:commit', (_e, projectId, message, all) => gitCommit(projectPath(projectId), message, all))
-  fallback('git:log', (_e, projectId, skip) => gitLog(projectPath(projectId), skip))
+  fallback('git:commit', (_e, projectId, message, all, amend) => gitCommit(projectPath(projectId), message, all, amend))
+  fallback('git:stageContent', async (_e, projectId, path, text) => {
+    const root = projectPath(projectId)
+    return gitStageContent(root, slash(relative(await realpath(root), await inside(root, path))), text)
+  })
+  fallback('git:stash', (_e, projectId) => gitStash(projectPath(projectId)))
+  fallback('git:stashPop', (_e, projectId, i) => gitStashPop(projectPath(projectId), i))
+  fallback('git:stashApply', (_e, projectId, i) => gitStashApply(projectPath(projectId), i))
+  fallback('git:stashDrop', (_e, projectId, i) => gitStashDrop(projectPath(projectId), i))
+  fallback('git:stashList', (_e, projectId) => gitStashList(projectPath(projectId)))
+  fallback('git:log', async (_e, projectId, skip, path) => {
+    const root = projectPath(projectId)
+    return gitLog(root, skip, path && slash(relative(await realpath(root), await inside(root, path))))
+  })
   fallback('git:commitFiles', (_e, projectId, sha) => gitCommitFiles(projectPath(projectId), sha))
   fallback('fs:replace', (_e, projectId, files, q, replacement, o) => replaceIn(projectPath(projectId), files, q, replacement, o))
 
@@ -321,6 +338,7 @@ function registerIpc() {
   fallback('fsp:stat', (_e, path: string) => viaProvider(() => pStat(roots(), path)))
   fallback('fsp:readdir', (_e, path: string) => viaProvider(() => pReaddir(roots(), path)))
   fallback('fsp:read', (_e, path: string) => viaProvider(() => pRead(roots(), path)))
+  fallback('fsp:probe', (_e, path: string) => viaProvider(() => pProbe(roots(), path)))
   fallback('fsp:write', (_e, path: string, data: Uint8Array) => viaProvider(() => pWrite(roots(), path, data)))
   fallback('fsp:mkdir', (_e, path: string) => viaProvider(() => pMkdir(roots(), path)))
   fallback('fsp:delete', (_e, path: string) => viaProvider(() => pDelete(roots(), path)))
@@ -329,6 +347,8 @@ function registerIpc() {
   fallback('lsp:start', (e, projectId: string, serverId: string) => lsp.startServer(e, projectId, projectPath(projectId), serverId))
   fallback('lsp:send', (_e, key, msg) => lsp.sendToServer(key, msg as Parameters<typeof lsp.sendToServer>[1]))
   fallback('lsp:stop', (_e, key: string) => lsp.stopServer(key))
+  // ponytail: PR checkouts and WSL projects go unlinted; port src-tauri/src/lint.rs here if they need it
+  fallback('lint:run', () => ({ ran: [], items: [] }))
 
   fallback('chats:image', (_e, projectId, data, ext) => chats.saveImage(projectId, data, ext))
   fallback('chats:file', (_e, projectId, name, data) => chats.saveFile(projectId, name, data))

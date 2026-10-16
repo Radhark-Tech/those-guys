@@ -4,6 +4,7 @@ import { create } from 'zustand'
 import { useLook, loadLook, type Detected } from '../look'
 import { toast } from '../state/store'
 import { t } from '../../shared/i18n'
+import { setEditorPref } from '../code/editorPrefs'
 
 const useLookPrompt = create<{ open: boolean; found: Detected[] }>(() => ({ open: false, found: [] }))
 
@@ -27,8 +28,9 @@ export async function importEditorLook(product: string) {
 async function applyImported() {
   await loadLook()
   const look = useLook.getState().look
-  // match the app's light/dark chrome to the imported theme
-  if (look?.colorTheme) document.documentElement.dataset.theme = look.colorTheme.uiTheme === 'vs' || look.colorTheme.uiTheme === 'hc-light' ? 'light' : 'dark'
+  // its color theme becomes the editor's theme (the app keeps its own)
+  const th = look?.colorTheme && !look.colorTheme.builtin && (await window.tg.call('look:themes')).find((x) => x.label === look.colorTheme!.label)
+  if (th) await setEditorPref({ theme: { id: th.id, label: th.label, uiTheme: th.uiTheme } })
   const { applyLook } = await import('../code/vscode') // only loads the editor bundle if the Code tab is used
   await applyLook()
 }
@@ -57,7 +59,6 @@ export function LookPrompt() {
   const remove = async () => {
     await window.tg.call('look:remove')
     await loadLook()
-    delete document.documentElement.dataset.theme
     const { applyLook } = await import('../code/vscode')
     await applyLook()
     toast(t('Back to the those guys look'))

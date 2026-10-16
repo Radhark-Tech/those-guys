@@ -10,12 +10,6 @@ import { isWin, killTree, viaShell, which, wslOf } from './platform'
  * The renderer's language client still talks to them through IPC; the normal local path is in src-tauri/src/lsp.rs.
  */
 
-export interface ServerSpec {
-  id: string
-  languages: string[]
-  command: () => string[] | null
-}
-
 // TypeScript 7 is native and ships its own LSP server: `tsc --lsp --stdio`. We bundle it, so every project gets it.
 const TSC = isWin ? 'tsc.exe' : 'tsc'
 const tsExe = () => {
@@ -31,35 +25,47 @@ const tsExe = () => {
   }
 }
 
-// ponytail: other languages use whatever server is on PATH; an installer UI can come later
-export const SERVERS: ServerSpec[] = [
-  { id: 'typescript', languages: ['typescript', 'typescriptreact', 'javascript', 'javascriptreact'], command: () => { const exe = tsExe(); return exe ? [exe, '--lsp', '--stdio'] : null } },
-  { id: 'python', languages: ['python'], command: () => { const b = which('pyright-langserver') ?? which('basedpyright-langserver'); return b ? [b, '--stdio'] : null } },
-  { id: 'go', languages: ['go'], command: () => { const b = which('gopls'); return b ? [b] : null } },
-  { id: 'rust', languages: ['rust'], command: () => { const b = which('rust-analyzer'); return b ? [b] : null } },
-]
+// id → the command line, or null when it isn't installed; the languages each serves and how to install it are in src-tauri/src/lsp.rs
+const onPath = (programs: string[], args: string[]) => () => {
+  for (const p of programs) { const b = which(p); if (b) return [b, ...args] }
+  return null
+}
+export const SERVERS: Record<string, () => string[] | null> = {
+  typescript: () => { const exe = tsExe(); return exe ? [exe, '--lsp', '--stdio'] : null },
+  eslint: onPath(['vscode-eslint-language-server'], ['--stdio']),
+  python: onPath(['pyright-langserver', 'basedpyright-langserver'], ['--stdio']),
+  go: onPath(['gopls'], []),
+  rust: onPath(['rust-analyzer'], []),
+  terraform: onPath(['terraform-ls'], ['serve']),
+  yaml: onPath(['yaml-language-server'], ['--stdio']),
+  bash: onPath(['bash-language-server'], ['start']),
+  docker: onPath(['docker-langserver'], ['--stdio']),
+  json: onPath(['vscode-json-language-server'], ['--stdio']),
+  css: onPath(['vscode-css-language-server'], ['--stdio']),
+  html: onPath(['vscode-html-language-server'], ['--stdio']),
+  lua: onPath(['lua-language-server'], []),
+  clangd: onPath(['clangd'], []),
+  ruby: onPath(['ruby-lsp'], []),
+  swift: onPath(['sourcekit-lsp'], []),
+  java: onPath(['jdtls'], []),
+  toml: onPath(['taplo'], ['lsp', 'stdio']),
+  markdown: onPath(['marksman'], ['server']),
+}
 
 interface Running {
   proc: ChildProcess
   writer: StreamMessageWriter
 }
 const running = new Map<string, Running>() // key: `${projectId}:${serverId}`
-const commands = new Map<string, string[] | null>()
-
-export function serverFor(language: string) {
-  return SERVERS.find((s) => s.languages.includes(language)) ?? null
-}
 
 /** Start (or reuse) a server for a project. Returns false when it isn't installed. */
 export function startServer(wc: Page, projectId: string, root: string, serverId: string): boolean {
   const key = `${projectId}:${serverId}`
   // A client asking again means the renderer reloaded; its new client must initialize a fresh server.
   if (running.has(key)) stopServer(key)
-  const spec = SERVERS.find((s) => s.id === serverId)
   // ponytail: no language servers for a project inside WSL yet (they'd have to run in that Linux)
-  if (!spec || wslOf(root)) return false
-  if (!commands.has(serverId)) commands.set(serverId, spec.command())
-  const cmd = commands.get(serverId)
+  if (wslOf(root)) return false
+  const cmd = SERVERS[serverId]?.() // not cached: a server installed since must be found
   if (!cmd) return false
 
   const shell = viaShell(cmd[0])

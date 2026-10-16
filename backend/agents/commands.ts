@@ -22,6 +22,7 @@ const app = (): SlashCommand[] => [
 const addDir = (): SlashCommand => ({ name: 'add-dir', description: t('Let Claude read and edit a folder outside this project'), argumentHint: t('<folder>') })
 // Codex exec has no /status; the app reads Codex's usage log instead (chats.ts).
 const codexStatus = (): SlashCommand => ({ name: 'status', description: t('Your 5h and weekly Codex usage'), argumentHint: '' })
+const codexMcp = (): SlashCommand => ({ name: 'mcp', description: t('MCP servers: reconnect, sign in, turn on or off'), argumentHint: '' })
 // Claude built-ins whose state the app owns (model picker, chat list); running them in the session would desync the pane.
 const HIDDEN = new Set(['compact', 'plan', 'model', 'effort', 'clear'])
 
@@ -84,7 +85,7 @@ function agySkills(): SlashCommand[] {
 const cache = new Map<string, { at: number; p: Promise<SlashCommand[]> }>()
 export function commandsFor(a: Account, cwd: string): Promise<SlashCommand[]> {
   if (a.provider === 'codex') {
-    const base = [...app(), codexStatus(), ...codexPrompts(a).map(({ body, ...c }) => c)]
+    const base = [...app(), codexStatus(), codexMcp(), ...codexPrompts(a).map(({ body, ...c }) => c)]
     return codexSkills(a, cwd)
       .then((ss) => [...base, ...ss.filter((s) => !base.some((c) => c.name === s.name)).map(({ name, description }) => ({ name, description, argumentHint: '[prompt]' }))])
       .catch(() => base)

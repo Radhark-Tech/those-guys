@@ -117,6 +117,8 @@ function theme(name: string, c: Surfaces & typeof DARK, dark: boolean) {
 }
 
 const root = document.documentElement.dataset
+/** The app's own palettes, also offered as editor themes. */
+export const APP_THEMES = ALL.map(({ n, dark }) => ({ id: `app:${n}`, label: `those guys ${n}`, uiTheme: dark ? 'vs-dark' : 'vs' }))
 export const themeName = (dark: boolean) => `those guys ${dark ? (root.dark ?? 'indigo') : (root.light ?? 'porcelain')}`
 
 export const THEME_EXTENSION = {

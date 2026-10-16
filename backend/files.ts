@@ -1,7 +1,7 @@
-import { readdir, readFile, realpath, mkdir, rename, stat, lstat, open as openFile } from 'node:fs/promises'
+import { readdir, readFile, realpath, mkdir, rename, stat, lstat, cp, open as openFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { watch, type FSWatcher } from 'node:fs'
-import { join, relative, isAbsolute, dirname, basename } from 'node:path'
+import { join, relative, isAbsolute, dirname, basename, sep } from 'node:path'
 import { desktop, type Page } from '../sidecar/host'
 import type { DirEntry } from '../shared/types'
 import type { ProviderStat, SearchHit, SearchOpts } from '../shared/contracts'
@@ -37,11 +37,11 @@ export async function inside(root: string, p: string): Promise<string> {
   throw new Error(t('Refusing to touch {path}: it is outside the project', { path: p }))
 }
 
-export async function listDir(root: string, dir: string): Promise<DirEntry[]> {
+export async function listDir(root: string, dir: string, all = false): Promise<DirEntry[]> {
   const full = await inside(root, dir)
   const items = await readdir(full, { withFileTypes: true })
   return items
-    .filter((d) => !HIDDEN.has(d.name))
+    .filter((d) => (all ? d.name !== '.git' && d.name !== '.DS_Store' : !HIDDEN.has(d.name)))
     .map((d) => ({ name: d.name, path: slash(join(full, d.name)), dir: d.isDirectory() }))
     .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1))
 }
@@ -74,6 +74,14 @@ export async function renamePath(root: string, from: string, to: string): Promis
     if (s.ino !== there.ino || s.dev !== there.dev) throw new Error(t('{name} already exists', { name: basename(dst) }))
   }
   await rename(src, dst)
+}
+
+/** Copy a file or folder (links stay links), never over what's there or a folder into itself. */
+export async function copyPath(root: string, from: string, to: string): Promise<void> {
+  const [src, dst] = [await inside(root, from), await inside(root, to)]
+  if (await lstat(dst).then(() => true, () => false)) throw new Error(t('{name} already exists', { name: basename(dst) }))
+  if (dst === src || dst.startsWith(src + sep)) throw new Error(t('A folder cannot go inside itself'))
+  await cp(src, dst, { recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true })
 }
 
 /** Delete goes to the macOS Trash, so it can be undone from Finder. */
@@ -241,6 +249,16 @@ export async function pReaddir(roots: string[], p: string): Promise<[string, num
 }
 export async function pRead(roots: string[], p: string): Promise<Uint8Array> {
   return readFile(await insideAny(roots, p))
+}
+export async function pProbe(roots: string[], p: string): Promise<{ size: number; binary: boolean }> {
+  const full = await insideAny(roots, p)
+  const f = await openFile(full, 'r')
+  try {
+    const { bytesRead, buffer } = await f.read(Buffer.alloc(8192), 0, 8192, 0)
+    return { size: (await f.stat()).size, binary: buffer.subarray(0, bytesRead).includes(0) }
+  } finally {
+    await f.close()
+  }
 }
 export async function pWrite(roots: string[], p: string, data: Uint8Array): Promise<void> {
   await writeSafe(await insideAny(roots, p), data)

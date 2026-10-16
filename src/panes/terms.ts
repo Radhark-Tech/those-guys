@@ -22,9 +22,14 @@ const css = (v: string) => getComputedStyle(document.documentElement).getPropert
 /** Our palette, unless an imported VS Code theme brings its own terminal colors. */
 const theme = () => {
   const c = useLook.getState().themeColors
+  const t = xtermTheme(c, css)
+  document.documentElement.style.setProperty('--term-bg', t.background)
+  return t
+}
+/** xterm's colors from a VS Code theme's `colors`, the rest from CSS variables (`v`). */
+export function xtermTheme(c: Record<string, string>, css: (name: string) => string) {
   const t = (k: string, fallback: string) => c[`terminal.${k}`] ?? fallback
   const bg = t('background', c['editor.background'] ?? css('--pane'))
-  document.documentElement.style.setProperty('--term-bg', bg)
   return {
     background: bg,
     foreground: t('foreground', c['editor.foreground'] ?? css('--term')),
@@ -41,16 +46,28 @@ const theme = () => {
     white: t('ansiWhite', css('--muted')), brightWhite: t('ansiBrightWhite', css('--text')),
   }
 }
-/** Terminal font: your VS Code terminal font, else your editor font, else the app's code font. */
+/** Terminal font: your VS Code terminal font, else your editor font, else the app's code font; its size, the one ⌘+/⌘- picked. */
+let size = 0
 const font = () => {
   const s = useLook.getState().look?.settings ?? {}
   return {
     fontFamily: [s['terminal.integrated.fontFamily'] ?? s['editor.fontFamily'], css('--mono')].filter(Boolean).join(', '),
-    fontSize: Number(s['terminal.integrated.fontSize'] ?? s['editor.fontSize'] ?? 12) || 12,
+    fontSize: size || Number(s['terminal.integrated.fontSize'] ?? s['editor.fontSize'] ?? 12) || 12,
   }
 }
+/** ⌘+ / ⌘- in a terminal: every terminal's text one point bigger or smaller (not the whole window); 0 goes back to the default. */
+export function zoomTerms(step: number) {
+  size = step ? Math.min(32, Math.max(8, font().fontSize + step)) : 0
+  retheme()
+  void call('prefs:set', { termFont: size })
+}
+// View › Zoom In/Out/Actual Size (⌘+ ⌘- ⌘0, src-tauri menus.rs) ask here first: a focused terminal takes them, else the window zooms
+;(window as unknown as { tgZoomTerms: (step: number) => boolean }).tgZoomTerms = (step) =>
+  !!document.activeElement?.closest('.xterm') && (zoomTerms(step), true)
 
+void call('prefs:get').then((p) => p.termFont && ((size = p.termFont), retheme()))
 window.tg.on((ch, p) => {
+  if (ch === 'prefs:changed' && p.termFont !== undefined) ((size = p.termFont), retheme()) // another window, or another computer
   if (ch === 'pty:data') {
     const e = terms.get(p.id)
     if (e && !e.replaying) e.term.write(p.data)
@@ -71,9 +88,19 @@ window.tg.on((ch, p) => {
   }
 })
 // Re-theme open terminals when the OS or the app switches light/dark.
+/** The Code tab's terminals follow its theme (the palette button), not the app's: `f` gives their colors, null the app's. */
+let codeTheme: (() => ReturnType<typeof theme>) | null = null
+const codeIds = new Set<string>()
+export const setCodeTermTheme = (f: typeof codeTheme) => ((codeTheme = f), retheme())
+export function markCodeTerm(id: string) {
+  codeIds.add(id)
+  const e = terms.get(id)
+  if (e && codeTheme) e.term.options.theme = codeTheme()
+}
+const themeFor = (id: string) => (codeTheme && codeIds.has(id) ? codeTheme() : theme())
 const retheme = () =>
-  terms.forEach((e) => {
-    e.term.options.theme = theme()
+  terms.forEach((e, id) => {
+    e.term.options.theme = themeFor(id)
     Object.assign(e.term.options, font())
     try {
       e.fit.fit()
@@ -151,6 +178,7 @@ export function getTerm(ptyId: string): Entry {
 export const peekTerm = (ptyId: string) => terms.get(ptyId)
 
 export function disposeTerm(ptyId: string) {
+  codeIds.delete(ptyId)
   const e = terms.get(ptyId)
   if (!e) return
   if (e.disposeTimer) clearTimeout(e.disposeTimer)

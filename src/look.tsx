@@ -105,6 +105,15 @@ function resolveIcon(t: IconTheme, name: string, dir: boolean, open: boolean, la
   }
 }
 
+/** Seti (VS Code's default) has no folder icons: a plain folder, filled like the ones most icon themes draw. */
+const FolderIcon = ({ open }: { open: boolean }) => (
+  <svg className="ficon folder" viewBox="0 0 16 16" aria-hidden>
+    {open
+      ? <path d="M1.5 4A1.5 1.5 0 0 1 3 2.5h3l1.5 1.5H12A1.5 1.5 0 0 1 13.5 5.5V6H4.6a1.5 1.5 0 0 0-1.4 1L1.5 11.6zM4.6 7h10.2a.7.7 0 0 1 .66.93l-1.7 4.6a1.5 1.5 0 0 1-1.4.97H2.3a.7.7 0 0 1-.66-.93l1.6-4.6A1.5 1.5 0 0 1 4.6 7z" />
+      : <path d="M1.5 4A1.5 1.5 0 0 1 3 2.5h3l1.5 1.5H13A1.5 1.5 0 0 1 14.5 5.5V12A1.5 1.5 0 0 1 13 13.5H3A1.5 1.5 0 0 1 1.5 12z" />}
+  </svg>
+)
+
 /** A file or folder icon from the imported icon theme, or VS Code's Seti icons by default. */
 export const FileIcon = memo(function FileIcon({ name, dir = false, open = false }: { name: string; dir?: boolean; open?: boolean }) {
   const t = useLook((s) => s.icons)
@@ -113,7 +122,7 @@ export const FileIcon = memo(function FileIcon({ name, dir = false, open = false
   if (!t) return null
   const id = resolveIcon(t, name, dir, open, langs)
   const def = id ? t.iconDefinitions[id] : undefined
-  if (!def) return <span className="ficon" />
+  if (!def) return dir ? <FolderIcon open={open} /> : <span className="ficon" />
   if (def.iconPath) return <img className="ficon" src={`${ASSET}icons/${def.iconPath}`} alt="" draggable={false} />
   if (def.fontCharacter) {
     const fontId = def.fontId ?? t.fonts?.[0]?.id

@@ -5,7 +5,7 @@ import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { MEETING_LANGS, SNAPSHOT_LINE, fold, meetingClock, transcriptLine, withoutSnapshots, type ActionItem, type CalEvent, type ChatMeta, type Meeting, type MeetingBrief, type MeetingHit, type MeetingLang, type MeetingState, type MicList, type ModelChoice } from '../shared/types'
-import { allChats, createChat, getChat, markDone, send, sendMessage, setTitle, showApp } from './chats'
+import { allChats, createChat, getChat, markDone, send, sendMessage, setMode, setTitle, showApp } from './chats'
 import * as quick from './quick'
 import { postCard, renderCard } from './slack'
 import { fireMeeting, home, slug } from './workflows'
@@ -271,7 +271,7 @@ export function meetingChat(id: string, model: ModelChoice, kind: 'live' | 'summ
   const m = readMeta(known(id))
   const had = m.chatIds[kind]
   if (had && getChat(had).meta) return had
-  const chat = createChat('', model, 'acceptEdits', { title: `${kind === 'live' ? 'Ask' : 'Summary'} · ${m.title}`, cwd: dirOf(id), meetingId: id })
+  const chat = createChat('', model, kind === 'summary' ? 'auto' : 'acceptEdits', { title: `${kind === 'live' ? 'Ask' : 'Summary'} · ${m.title}`, cwd: dirOf(id), meetingId: id })
   update(id, { chatIds: { ...m.chatIds, [kind]: chat.id } })
   changed()
   return chat.id
@@ -339,6 +339,7 @@ function rename(id: string) {
 
 export function summarize(id: string, model: ModelChoice): string {
   const chatId = meetingChat(id, model, 'summary')
+  setMode(chatId, 'auto') // writing summary.md must not stop on a prompt, also in chats made before this
   const file = join(dirOf(id), 'summary.md')
   const before = mtime(file)
   const m = readMeta(id)

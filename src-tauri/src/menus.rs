@@ -182,9 +182,29 @@ pub fn click(app: &AppHandle, event: &MenuEvent) {
                     window.open_devtools();
                 }
             }
-            "resetZoom" => crate::zoom(&window, |_| 1.0),
-            "zoomIn" => crate::zoom(&window, |z| (z + 0.1).min(3.0)),
-            "zoomOut" => crate::zoom(&window, |z| (z - 0.1).max(0.3)),
+            // a focused terminal sizes its text instead (terms.ts tgZoomTerms); else the whole window zooms
+            "resetZoom" | "zoomIn" | "zoomOut" => {
+                let step = match role {
+                    "zoomIn" => 1,
+                    "zoomOut" => -1,
+                    _ => 0,
+                };
+                let target = window.clone();
+                let _ = window.eval_with_callback(
+                    format!("!!window.tgZoomTerms?.({step})"),
+                    move |taken| {
+                        if taken != "true" {
+                            crate::zoom(&target, |z| {
+                                if step == 0 {
+                                    1.0
+                                } else {
+                                    (z + 0.1 * step as f64).clamp(0.3, 3.0)
+                                }
+                            });
+                        }
+                    },
+                );
+            }
             "close" => {
                 let _ = window.close();
             }

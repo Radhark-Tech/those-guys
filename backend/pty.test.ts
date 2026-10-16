@@ -236,18 +236,18 @@ describe('lsp relay: messages and errors keep their shapes', () => {
   let wc: ReturnType<typeof page>
   beforeEach(() => {
     wc = page()
-    SERVERS.push({ id: 'fake', languages: ['fake'], command: () => [process.execPath, '-e', echo] }, { id: 'broken', languages: ['broken'], command: () => ['/nonexistent/tg-lsp'] })
+    Object.assign(SERVERS, { fake: () => [process.execPath, '-e', echo], broken: () => ['/nonexistent/tg-lsp'] })
   })
   afterEach(() => {
     stopAllServers()
-    SERVERS.splice(SERVERS.findIndex((s) => s.id === 'fake'), 2)
+    delete SERVERS.fake, delete SERVERS.broken
   })
 
   it('an unknown or uninstalled server: false, nothing started', () => {
     expect(startServer(wc, 'p', tmpdir(), 'nope')).toBe(false)
-    SERVERS.push({ id: 'absent', languages: [], command: () => null })
+    SERVERS.absent = () => null
     expect(startServer(wc, 'p', tmpdir(), 'absent')).toBe(false)
-    SERVERS.pop()
+    delete SERVERS.absent
   })
 
   it('server messages reach the page as lsp:msg {key, msg}, and its exit as lsp:exit {key, code}', async () => {
@@ -276,7 +276,7 @@ describe('lsp relay: messages and errors keep their shapes', () => {
   })
 
   it('the bundled TypeScript server (dev: from node_modules) resolves to a real binary', () => {
-    const ts = SERVERS.find((s) => s.id === 'typescript')!.command()
+    const ts = SERVERS.typescript()
     expect(existsSync(ts![0])).toBe(true)
   })
 })

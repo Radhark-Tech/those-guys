@@ -1,7 +1,7 @@
-import { query, type SDKMessage, type SDKUserMessage, type PermissionResult, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import { query, type McpServerStatus, type SDKMessage, type SDKUserMessage, type PermissionResult, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import type { Account, AgentEvent, BlockedAction, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit, WorkflowView } from '../../shared/types'
+import type { Account, AgentEvent, BlockedAction, McpServer, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit, WorkflowView } from '../../shared/types'
 import { readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -48,6 +48,8 @@ export interface RunOptions {
   ultracode?: boolean
   /** hands back controls for the running turn: its permission mode (Claude only), and steering */
   onLive?: (live: Live) => void
+  /** the MCP servers' state at the end of a turn (Claude only) */
+  onMcp?: (servers: McpServer[]) => void
 }
 
 export interface Live {
@@ -56,6 +58,8 @@ export interface Live {
   steer: (text: string, images: string[]) => Promise<boolean>
   /** Stops one background task (a workflow) and leaves the turn going (Claude only). */
   stopTask?: (taskId: string) => void
+  /** Reconnects, or turns on or off, one of the running turn's MCP servers (Claude only). */
+  mcp?: { reconnect: (name: string) => void; toggle: (name: string, on: boolean) => void }
 }
 
 /** The SDK's workflow_progress: phase entries, then one entry per agent with its latest state. */
@@ -199,48 +203,27 @@ export async function claudeOnce(account: Account, system: string, prompt: strin
   return out.trim()
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 /** account:server pairs the user was already told need sign-in, so every turn doesn't repeat it */
-const toldAuth = new Set<string>()
+export const toldAuth = new Set<string>()
 
-/**
- * /mcp, which the CLI only runs in its terminal UI: lists this folder's MCP servers and signs in to those that need it.
- * The CLI catches the OAuth redirect on localhost and reconnects; a claude.ai connector is authorized on claude.ai, so it's reconnected here.
- */
-export async function claudeMcp(account: Account, cwd: string, signal: AbortSignal, say: (text: string) => void, open: (url: string) => void): Promise<void> {
+/** A CLI for this folder that runs no prompt: only its control channel (MCP status and actions) is used. */
+export function controlQuery(account: Account, cwd: string) {
   const abortController = new AbortController()
-  const input = inbox() // held open and never written: only the control channel is used
-  const stop = () => abortController.abort()
-  signal.addEventListener('abort', stop)
+  const input = inbox() // held open and never written
   const q = query({ prompt: input, options: { cwd, pathToClaudeCodeExecutable: claudeBin, abortController, settingSources: ['user', 'project', 'local'], env: envOf(account) } })
-  try {
-    let all = await q.mcpServerStatus()
-    for (let i = 0; i < 30 && all.some((s) => s.status === 'pending') && !signal.aborted; i++) all = (await sleep(500), await q.mcpServerStatus())
-    if (!all.length) return say(t('No MCP servers are set up for this folder.'))
-    say(all.map((s) => `${s.name}: ${s.status}${s.error ? ` (${s.error})` : ''}`).join('\n'))
-    for (const s of all.filter((x) => x.status === 'needs-auth')) {
-      if (signal.aborted) return
-      // ponytail: mcpAuthenticate is in the SDK but not its types; if it goes away, /mcp still lists servers.
-      const r: { authUrl?: string; callbackExpected?: boolean } = await (q as any).mcpAuthenticate(s.name)
-      if (r.authUrl) {
-        open(r.authUrl)
-        say(t("Sign in to {server} in your browser. If it didn't open: {url}", { server: s.name, url: r.authUrl }))
-      }
-      let status = s.status
-      for (const until = Date.now() + 5 * 60_000; status === 'needs-auth' && Date.now() < until && !signal.aborted; ) {
-        await sleep(3000)
-        if (r.authUrl && !r.callbackExpected) await q.reconnectMcpServer(s.name).catch(() => {})
-        status = (await q.mcpServerStatus()).find((x) => x.name === s.name)?.status ?? status
-      }
-      if (status === 'connected') toldAuth.delete(`${account.id}:${s.name}`)
-      if (!signal.aborted) say(status === 'connected' ? t('{server}: connected.', { server: s.name }) : t('{server}: still {status}. Run /mcp to try again.', { server: s.name, status }))
-    }
-  } finally {
-    signal.removeEventListener('abort', stop)
-    input.close()
-    abortController.abort()
-  }
+  return { q, close: () => (input.close(), abortController.abort()) }
 }
+
+/** One server as the MCP list and the /mcp card show it. */
+export const claudeServer = (s: McpServerStatus): McpServer => ({
+  name: s.name,
+  status: s.status,
+  ...(s.error && { error: s.error }),
+  ...(s.scope && { scope: s.scope === 'claudeai' ? 'claude.ai' : s.scope }),
+  tools: (s.tools ?? []).map((x) => x.name),
+  ...((s.scope === 'claudeai' || s.config?.type === 'claudeai-proxy') && { managed: true }),
+  ...((s.config?.type === 'http' || s.config?.type === 'sse') && { oauth: true }),
+})
 
 export async function runClaude(o: RunOptions): Promise<void> {
   const abortController = new AbortController()
@@ -306,6 +289,10 @@ export async function runClaude(o: RunOptions): Promise<void> {
   // 'agent' defers to the user's settings, which can't be re-applied mid-turn; it takes effect next turn.
   o.onLive?.({
     stopTask: (id) => void q.stopTask(id).catch(() => {}),
+    mcp: {
+      reconnect: (name) => void q.reconnectMcpServer(name).catch(() => {}),
+      toggle: (name, on) => void q.toggleMcpServer(name, on).catch(() => {}),
+    },
     setMode: (m) => {
       const s = sdkMode(m)
       if (s) q.setPermissionMode(s).catch(() => {})
@@ -396,11 +383,13 @@ export async function runClaude(o: RunOptions): Promise<void> {
       if (m.subtype !== 'success') o.emit({ t: 'error', text: t('Claude stopped: {reason}', { reason: m.subtype.replace(/_/g, ' ') }) })
       if (pending.size) continue
       // The CLI's own "needs auth" hint only shows in its terminal UI, and a skill whose server isn't signed in just fails.
-      const auth = (await Promise.resolve().then(() => q.mcpServerStatus()).catch(() => [])).filter((s) => s.status === 'needs-auth' && !toldAuth.has(`${o.account.id}:${s.name}`))
+      const mcp = (await Promise.resolve().then(() => q.mcpServerStatus()).catch(() => [])).filter((s) => !(o.mcp && s.name === 'crew'))
+      if (mcp.length) o.onMcp?.(mcp.map(claudeServer))
+      const auth = mcp.filter((s) => s.status === 'needs-auth' && !toldAuth.has(`${o.account.id}:${s.name}`))
       auth.forEach((s) => toldAuth.add(`${o.account.id}:${s.name}`))
       if (auth.length) {
         const servers = auth.map((s) => s.name).join(', ')
-        o.emit({ t: 'notice', text: auth.length > 1 ? t('{servers} need sign-in. Run /mcp to sign in.', { servers }) : t('{servers} needs sign-in. Run /mcp to sign in.', { servers }) })
+        o.emit({ t: 'notice', text: auth.length > 1 ? t('{servers} need sign-in. Run /mcp or use the MCP button.', { servers }) : t('{servers} needs sign-in. Run /mcp or use the MCP button.', { servers }) })
       }
       const ctx = lastInput ? Math.round((lastInput / contextWindowOf(o.account, o.model)) * 100) : undefined
       o.emit({ t: 'turn_end', ctx, costUsd: m.total_cost_usd })

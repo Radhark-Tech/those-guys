@@ -43,6 +43,7 @@ describe('source control', () => {
     const log = await gitLog(r, 0)
     expect(log.map((x) => x.subject)).toEqual(['second', 'first'])
     expect(log[0].refs).toContain('HEAD -> main')
+    expect((await gitLog(r, 0, 'new.md')).map((x) => x.subject)).toEqual(['second'])
     expect(await gitCommitFiles(r, log[0].sha)).toEqual([{ code: 'R', path: 'd/c.txt' }, { code: 'A', path: 'new.md' }])
     expect(await gitCommitFiles(r, log[1].sha)).toEqual([{ code: 'A', path: 'a b.txt' }]) // root commit
     await expect(gitCommitFiles(r, '--all')).rejects.toThrow()

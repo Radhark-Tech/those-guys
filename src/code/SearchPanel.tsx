@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { call, errText, mod, kbd } from '../api'
 import { toast } from '../state/store'
-import { openFile, abs } from './codeStore'
+import { openFile, abs, dragFiles } from './codeStore'
 import { FileIcon } from '../look'
+import { Ci, Ib } from './Ci'
 import type { SearchOpts } from '../../shared/contracts'
 import { t } from '../../shared/i18n'
 
@@ -79,14 +80,16 @@ export function SearchPanel({ pid }: { pid: string }) {
 
   return (
     <div className="search">
-      <div className="sidehead">
-        <span>{t('Search')}</span>
+      <div className="vhead">
+        {t('Search')}
         <span className="grow" />
-        {s.q && <button className="pa" title={t('Clear')} onClick={() => set({ q: '', repl: '' })}>{t('Clear')}</button>}
+        <Ib icon="refresh" title={t('Refresh')} onClick={() => setRun((r) => r + 1)} />
+        {s.q && <Ib icon="clear-all" title={t('Clear search results')} onClick={() => set({ q: '', repl: '' })} />}
+        {groups.size > 0 && <Ib icon="collapse-all" title={t('Collapse all')} onClick={() => setFolded(Object.fromEntries([...groups.keys()].map((p) => [p, true])))} />}
       </div>
       <div className="srow">
         <button className="pa stw" title={t('Toggle replace')} aria-expanded={s.showRepl} onClick={() => set({ showRepl: !s.showRepl })}>
-          <svg className="ic" viewBox="0 0 24 24" aria-hidden style={{ transform: s.showRepl ? 'rotate(90deg)' : undefined }}><path d="M9 6l6 6-6 6" /></svg>
+          <Ci name="chevron-right" className={`chev${s.showRepl ? ' open' : ''}`} />
         </button>
         <div className="scol">
           <div className="sbox">
@@ -114,8 +117,8 @@ export function SearchPanel({ pid }: { pid: string }) {
       {hits && <div className="shint">{err || (hits.length ? t('{n} results in {files} files', { n: `${hits.length}${hits.length >= 2000 ? '+' : ''}`, files: groups.size }) : t('No results'))}</div>}
       {[...groups].map(([path, hs]) => (
         <div key={path}>
-          <div className="fl sfile" role="button" tabIndex={0} onClick={() => setFolded((f) => ({ ...f, [path]: !f[path] }))} title={path}>
-            <span className="tw">{folded[path] ? '▸' : '▾'}</span>
+          <div className="fl sfile" role="button" tabIndex={0} onClick={() => setFolded((f) => ({ ...f, [path]: !f[path] }))} title={path} draggable onDragStart={(e) => dragFiles(e, [abs(pid, path)])}>
+            <span className="tw"><Ci name="chevron-right" className={`chev${folded[path] ? '' : ' open'}`} /></span>
             <FileIcon name={path.split('/').pop()!} />
             <span className="nm">{path.split('/').pop()}</span>
             <small>{path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''}</small>
@@ -123,7 +126,7 @@ export function SearchPanel({ pid }: { pid: string }) {
             <span className="cnt">{hs.length}</span>
           </div>
           {!folded[path] && hs.map((h) => (
-            <button key={`${h.line}:${h.col}`} className="fl sline" onClick={() => openFile(pid, abs(pid, h.path), { preview: true, line: h.line, col: h.col })} onDoubleClick={() => openFile(pid, abs(pid, h.path), { line: h.line, col: h.col })}>
+            <button key={`${h.line}:${h.col}`} className="fl sline" draggable onDragStart={(e) => dragFiles(e, [abs(pid, h.path)])} onClick={() => openFile(pid, abs(pid, h.path), { preview: true, line: h.line, col: h.col })} onDoubleClick={() => openFile(pid, abs(pid, h.path), { line: h.line, col: h.col })}>
               <span className="ln">{h.line}</span>
               <Line h={h} repl={repl} />
             </button>

@@ -163,6 +163,8 @@ fn valid_pref(key: &str, value: &Value) -> bool {
         | "snapshots" | "console" | "portSuggest" | "autocomplete" => value.is_boolean(),
         "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "monoFont" | "sound"
         | "railIcons" | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
+        "editor" => value.is_object(),
+        "termFont" => value.as_u64().is_some_and(|size| size <= 40),
         "hidden" => value.as_array().is_some_and(|values| {
             values.iter().all(|value| {
                 matches!(value.as_str(), Some("code" | "review" | "skills" | "artifacts" | "workflows" | "meetings"))
@@ -1000,8 +1002,8 @@ fn git_discard(root: &Path, paths: &[Value]) -> Value {
     git_result(root, &args)
 }
 
-fn git_commit(root: &Path, message: &str, all: bool) -> Value {
-    if message.trim().is_empty() {
+fn git_commit(root: &Path, message: &str, all: bool, amend: bool) -> Value {
+    if message.trim().is_empty() && !amend {
         return Value::String("Write a commit message first.".into());
     }
     if all {
@@ -1010,10 +1012,97 @@ fn git_commit(root: &Path, message: &str, all: bool) -> Value {
             return error;
         }
     }
-    git_result(
-        root,
-        &["commit".into(), "-q".into(), "-m".into(), message.into()],
-    )
+    let mut args = vec!["commit".into(), "-q".into()];
+    if amend {
+        args.push("--amend".into());
+    }
+    if message.trim().is_empty() {
+        args.push("--no-edit".into());
+    } else {
+        args.extend(["-m".into(), message.into()]);
+    }
+    git_result(root, &args)
+}
+
+/// Put `text` in the index as the file's staged version (the gutter's Stage change), without touching the working copy.
+fn git_stage_content(root: &Path, path: &str, text: &str) -> Result<Value, String> {
+    use std::io::Write;
+    let root = fs::canonicalize(root).map_err(|error| error.to_string())?;
+    let full = safe_new_path(&root, path)?;
+    let relative = slash(
+        full.strip_prefix(&root)
+            .map_err(|error| error.to_string())?,
+    );
+    let mode = git(
+        &root,
+        &["ls-files", "-s", "--", &format!(":(literal){relative}")],
+    )?
+    .split_whitespace()
+    .next()
+    .unwrap_or("100644")
+    .to_string();
+    let prefix = git(&root, &["rev-parse", "--show-prefix"])?
+        .trim()
+        .to_string();
+    let mut child = Command::new("git")
+        .args(["hash-object", "-w", "--stdin"])
+        .current_dir(&root)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    child
+        .stdin
+        .take()
+        .ok_or("no stdin")?
+        .write_all(text.as_bytes())
+        .map_err(|error| error.to_string())?;
+    let output = child
+        .wait_with_output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Ok(Value::String(git_failure(&output)));
+    }
+    let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok(git_result(
+        &root,
+        &[
+            "update-index".into(),
+            "--add".into(),
+            "--cacheinfo".into(),
+            format!("{mode},{sha},{prefix}{relative}"),
+        ],
+    ))
+}
+
+/// Copy a file or folder (recursively; links stay links) to a new path in the project: never over what's there, never a folder into itself.
+fn copy_path(root: &Path, from: &str, to: &str) -> Result<(), String> {
+    let source = safe_path(root, from)?;
+    let destination = safe_new_path(root, to)?;
+    if fs::symlink_metadata(&destination).is_ok() {
+        return Err(format!("{to} already exists"));
+    }
+    if destination.starts_with(&source) {
+        return Err("A folder cannot go inside itself".into());
+    }
+    fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+        let kind = fs::symlink_metadata(from)?.file_type();
+        if kind.is_symlink() {
+            #[cfg(unix)]
+            return std::os::unix::fs::symlink(fs::read_link(from)?, to);
+        }
+        if kind.is_dir() {
+            fs::create_dir(to)?;
+            for entry in fs::read_dir(from)? {
+                let entry = entry?;
+                copy(&entry.path(), &to.join(entry.file_name()))?;
+            }
+            return Ok(());
+        }
+        fs::copy(from, to).map(|_| ())
+    }
+    copy(&source, &destination).map_err(|error| error.to_string())
 }
 
 fn rename_path(root: &Path, from: &str, to: &str) -> Result<(), String> {
@@ -1412,19 +1501,28 @@ fn git_text(root: &Path, path: &str, reference: &str) -> Result<Value, String> {
         .into())
 }
 
-fn git_log(root: &Path, skip: u64) -> Value {
+/// The last 100 commits from `skip`; with a path, only those touching it.
+fn git_log(root: &Path, skip: u64, path: Option<&str>) -> Value {
     let skip = format!("--skip={skip}");
-    let Ok(stdout) = git(
-        root,
-        &[
-            "log",
-            "-n",
-            "100",
-            &skip,
-            "--format=%H%x1f%s%x1f%an%x1f%ct%x1f%D%x1e",
-            "HEAD",
-        ],
-    ) else {
+    let mut args = vec![
+        "log".to_string(),
+        "-n".into(),
+        "100".into(),
+        skip,
+        "--format=%H%x1f%s%x1f%an%x1f%ct%x1f%D%x1e".into(),
+        "HEAD".into(),
+    ];
+    if let Some(path) = path {
+        let Some(relative) = fs::canonicalize(root)
+            .ok()
+            .and_then(|r| Some(slash(safe_new_path(&r, path).ok()?.strip_prefix(&r).ok()?)))
+        else {
+            return json!([]);
+        };
+        args.extend(["--".into(), format!("./{relative}")]);
+    }
+    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    let Ok(stdout) = git(root, &args) else {
         return json!([]);
     };
     json!(stdout
@@ -1871,12 +1969,17 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 } else {
                     safe_path(&root, dir)?
                 };
+                let all = args.get(2).and_then(Value::as_bool).unwrap_or(false);
                 let mut entries = fs::read_dir(&full)
                     .map_err(|e| e.to_string())?
                     .flatten()
                     .filter_map(|entry| {
                         let name = entry.file_name().to_string_lossy().into_owned();
-                        if HIDDEN.contains(&name.as_str()) {
+                        if if all {
+                            matches!(name.as_str(), ".git" | ".DS_Store")
+                        } else {
+                            HIDDEN.contains(&name.as_str())
+                        } {
                             return None;
                         }
                         Some(json!({ "name": name, "path": slash(&entry.path()), "dir": entry.file_type().ok()?.is_dir() }))
@@ -2008,6 +2111,16 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 return Some(Err("fs:rename: missing to".into()));
             };
             rename_path(&root, from, to).map(|_| Value::Null)
+        }
+        "fs:copy" => {
+            let Some(root) = project() else { return None };
+            let Some(from) = args.get(1).and_then(Value::as_str) else {
+                return Some(Err("fs:copy: missing from".into()));
+            };
+            let Some(to) = args.get(2).and_then(Value::as_str) else {
+                return Some(Err("fs:copy: missing to".into()));
+            };
+            copy_path(&root, from, to).map(|_| Value::Null)
         }
         "fs:trash" => {
             let Some(root) = project() else { return None };
@@ -2423,6 +2536,26 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 Err(error) => provider_error(error),
             })
         }
+        "fsp:probe" => {
+            let Some(path) = args.first().and_then(Value::as_str) else {
+                return Some(Ok(provider_error("fsp:probe: missing path".into())));
+            };
+            if !provider_scope(data_dir, path) {
+                return None;
+            }
+            Ok(match provider_path(data_dir, path, false) {
+                Ok(full) => (|| {
+                    use std::io::Read;
+                    let size = fs::metadata(&full)?.len();
+                    let mut head = Vec::new();
+                    fs::File::open(&full)?.take(8192).read_to_end(&mut head)?;
+                    Ok::<_, std::io::Error>(json!({ "size": size, "binary": head.contains(&0) }))
+                })()
+                .map(provider_ok)
+                .unwrap_or_else(|error| provider_error(error.to_string())),
+                Err(error) => provider_error(error),
+            })
+        }
         "fsp:write" => {
             let Some(path) = args.first().and_then(Value::as_str) else {
                 return Some(Ok(provider_error("fsp:write: missing path".into())));
@@ -2561,10 +2694,12 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 return Some(Err("git:show: missing ref".into()));
             };
             let sha = reference.strip_suffix('^').unwrap_or(reference);
-            if !(7..=40).contains(&sha.len())
-                || !sha
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            // empty ref = the index copy, for the gutter's change bars
+            if !reference.is_empty()
+                && (!(7..=40).contains(&sha.len())
+                    || !sha
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
             {
                 return Some(Err("Not a commit".into()));
             }
@@ -2575,6 +2710,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
             Ok(git_log(
                 &root,
                 args.get(1).and_then(Value::as_u64).unwrap_or(0),
+                args.get(2).and_then(Value::as_str),
             ))
         }
         "git:changes" => {
@@ -2634,6 +2770,47 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 &root,
                 message,
                 args.get(2).and_then(Value::as_bool).unwrap_or(false),
+                args.get(3).and_then(Value::as_bool).unwrap_or(false),
+            ))
+        }
+        "git:stageContent" => {
+            let Some(root) = project() else { return None };
+            let (Some(path), Some(text)) = (
+                args.get(1).and_then(Value::as_str),
+                args.get(2).and_then(Value::as_str),
+            ) else {
+                return Some(Err("git:stageContent: missing path or text".into()));
+            };
+            git_stage_content(&root, path, text)
+        }
+        "git:stash" => {
+            let Some(root) = project() else { return None };
+            Ok(git_result(
+                &root,
+                &["stash".into(), "push".into(), "-u".into()],
+            ))
+        }
+        "git:stashPop" | "git:stashApply" | "git:stashDrop" => {
+            let Some(root) = project() else { return None };
+            let verb = match name {
+                "git:stashPop" => "pop",
+                "git:stashApply" => "apply",
+                _ => "drop",
+            };
+            let index = args.get(1).and_then(Value::as_u64).unwrap_or(0);
+            Ok(git_result(
+                &root,
+                &["stash".into(), verb.into(), format!("stash@{{{index}}}")],
+            ))
+        }
+        "git:stashList" => {
+            let Some(root) = project() else { return None };
+            let out = git(&root, &["stash", "list", "--format=%gs"]).unwrap_or_default();
+            Ok(Value::Array(
+                out.lines()
+                    .filter(|line| !line.is_empty())
+                    .map(|line| Value::String(line.into()))
+                    .collect(),
             ))
         }
         "git:commitFiles" => {
@@ -2704,10 +2881,96 @@ mod tests {
         git(&["init", "-q", "-b", "main"]);
         git(&["commit", "-q", "--allow-empty", "-m", "one"]);
         git(&["commit", "-q", "--allow-empty", "-m", "two"]);
-        let log = super::git_log(&repo, 0);
+        let log = super::git_log(&repo, 0, None);
         assert_eq!(log[0]["refs"], serde_json::json!(["HEAD -> main"]));
         assert_eq!(log[1]["refs"], serde_json::json!([]));
+        fs::write(repo.join("a.txt"), "a").unwrap();
+        git(&["add", "a.txt"]);
+        git(&["commit", "-q", "-m", "three"]);
+        let only = super::git_log(&repo, 0, Some(repo.join("a.txt").to_str().unwrap()));
+        assert_eq!(
+            (only.as_array().unwrap().len(), only[0]["subject"].as_str()),
+            (1, Some("three"))
+        );
         let _ = fs::remove_dir_all(repo);
+    }
+
+    #[test]
+    fn probe_flags_nul_bytes_and_empty_ref_reads_the_index() {
+        let data = temp_dir("core-probe");
+        let project = data.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(
+            data.join("projects.json"),
+            format!(
+                r#"[{{"id":"p","path":{}}}]"#,
+                serde_json::to_string(&project).unwrap()
+            ),
+        )
+        .unwrap();
+        fs::write(project.join("a.bin"), [1u8, 0, 2]).unwrap();
+        fs::write(project.join("a.txt"), "staged\n").unwrap();
+        let probe = |name: &str| {
+            super::call(&data, "fsp:probe", &[serde_json::json!(project.join(name))])
+                .unwrap()
+                .unwrap()["value"]
+                .clone()
+        };
+        assert_eq!(probe("a.bin")["binary"], true);
+        assert_eq!(probe("a.txt")["binary"], false);
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&project)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok);
+        };
+        git(&["init", "-q"]);
+        git(&["add", "a.txt"]);
+        fs::write(project.join("a.txt"), "edited\n").unwrap();
+        let shown = super::call(
+            &data,
+            "git:show",
+            &[
+                serde_json::json!("p"),
+                serde_json::json!("a.txt"),
+                serde_json::json!(""),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(shown, serde_json::json!("staged\n"));
+        let stage = super::call(
+            &data,
+            "git:stageContent",
+            &[
+                serde_json::json!("p"),
+                serde_json::json!("a.txt"),
+                serde_json::json!("hunk\n"),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert!(stage.is_null());
+        let shown = super::call(
+            &data,
+            "git:show",
+            &[
+                serde_json::json!("p"),
+                serde_json::json!("a.txt"),
+                serde_json::json!(""),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(shown, serde_json::json!("hunk\n"));
+        assert_eq!(
+            fs::read_to_string(project.join("a.txt")).unwrap(),
+            "edited\n"
+        );
+        let _ = fs::remove_dir_all(data);
     }
 
     #[test]
@@ -2876,6 +3139,45 @@ mod tests {
                 .unwrap()["tabs"],
             2
         );
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn copies_files_and_folders_without_overwriting_or_nesting() {
+        let data = temp_dir("core-copy");
+        let project = data.join("project");
+        fs::create_dir_all(project.join("dir/sub")).unwrap();
+        fs::write(project.join("dir/a.txt"), "a").unwrap();
+        fs::write(project.join("dir/sub/b.txt"), "b").unwrap();
+        fs::write(
+            data.join("projects.json"),
+            format!(
+                r#"[{{"id":"p","path":{}}}]"#,
+                serde_json::to_string(&project).unwrap()
+            ),
+        )
+        .unwrap();
+        let copy = |from: &str, to: &str| {
+            super::call(
+                &data,
+                "fs:copy",
+                &[
+                    serde_json::json!("p"),
+                    serde_json::json!(project.join(from)),
+                    serde_json::json!(project.join(to)),
+                ],
+            )
+            .unwrap()
+        };
+        copy("dir/a.txt", "a copy.txt").unwrap();
+        assert_eq!(fs::read_to_string(project.join("a copy.txt")).unwrap(), "a");
+        copy("dir", "dir copy").unwrap();
+        assert_eq!(fs::read_to_string(project.join("dir copy/sub/b.txt")).unwrap(), "b");
+        assert!(copy("dir/sub/b.txt", "a copy.txt").unwrap_err().contains("already exists"));
+        assert_eq!(fs::read_to_string(project.join("a copy.txt")).unwrap(), "a");
+        assert!(copy("dir", "dir/sub/dir").unwrap_err().contains("inside itself"));
+        assert!(!project.join("dir/sub/dir").exists());
+        assert!(copy("dir/a.txt", "../outside.txt").is_err());
         let _ = fs::remove_dir_all(data);
     }
 

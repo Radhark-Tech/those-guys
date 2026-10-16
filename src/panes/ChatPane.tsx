@@ -13,6 +13,7 @@ import { envCmd, shq } from '../../shared/os'
 import { t } from '../../shared/i18n'
 import { showArtifact } from '../chrome/Artifacts'
 import { useAutocomplete } from '../chrome/Onboarding'
+import { McpCard } from '../chrome/Mcp'
 
 /** How long the running prompt has been going, in minutes; ticks while shown. */
 function Elapsed({ since }: { since?: number }) {
@@ -382,6 +383,9 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
       }
       case 'turn_end':
         out.push(<Fragment key={k} />)
+        break
+      case 'mcp':
+        out.push(<McpCard key={k} pid={pid} aid={e.accountId} chat={cwd ? chatId : undefined} />)
         break
     }
   })

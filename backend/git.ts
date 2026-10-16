@@ -2,6 +2,9 @@ import type { GitStatus } from '../shared/types'
 import type { Change, Changes, Commit } from '../shared/contracts'
 export type { Change, Changes, Commit } from '../shared/contracts'
 import { execIn } from './platform'
+import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { t } from '../shared/i18n'
 
 const run = execIn // a project inside WSL uses that Linux's git
@@ -143,19 +146,47 @@ export async function gitUnstage(cwd: string, ps: string[]) {
 export const gitDiscard = (cwd: string, ps: string[]) => tryGit(cwd, ['restore', '--worktree', ...paths(ps)])
 
 /** Commit what's staged; with nothing staged, everything (VS Code's "smart commit"). */
-export async function gitCommit(cwd: string, message: string, all: boolean) {
-  if (!message.trim()) return t('Write a commit message first.')
+export async function gitCommit(cwd: string, message: string, all: boolean, amend = false) {
+  if (!message.trim() && !amend) return t('Write a commit message first.')
   if (all) {
     const err = await tryGit(cwd, ['add', '-A', '--', '.']) // what the panel lists
     if (err) return err
   }
-  return tryGit(cwd, ['commit', '-q', '-m', message])
+  return tryGit(cwd, ['commit', '-q', ...(amend ? ['--amend'] : []), ...(message.trim() ? ['-m', message] : ['--no-edit'])])
+}
+
+export const gitStash = (cwd: string) => tryGit(cwd, ['stash', 'push', '-u'])
+export const gitStashPop = (cwd: string, i = 0) => tryGit(cwd, ['stash', 'pop', `stash@{${i | 0}}`])
+export const gitStashApply = (cwd: string, i: number) => tryGit(cwd, ['stash', 'apply', `stash@{${i | 0}}`])
+export const gitStashDrop = (cwd: string, i: number) => tryGit(cwd, ['stash', 'drop', `stash@{${i | 0}}`])
+/** Each stash's message, newest (stash@{0}) first. */
+export async function gitStashList(cwd: string): Promise<string[]> {
+  const { stdout } = await run('git', ['stash', 'list', '--format=%gs'], { cwd }).catch(() => ({ stdout: '' }))
+  return stdout.split('\n').filter(Boolean)
+}
+
+/** `text` as the file's staged version (the gutter's Stage change); the working copy stays as it is. `rel` is from the project. */
+export async function gitStageContent(cwd: string, rel: string, text: string) {
+  const dir = await mkdtemp(join(tmpdir(), 'tg-stage-'))
+  try {
+    const tmp = join(dir, 'blob')
+    await writeFile(tmp, text)
+    const mode = (await run('git', ['ls-files', '-s', '--', `:(literal)${rel}`], { cwd })).stdout.split(/\s/)[0] || '100644'
+    const prefix = (await run('git', ['rev-parse', '--show-prefix'], { cwd })).stdout.trim()
+    const sha = (await run('git', ['hash-object', '-w', tmp], { cwd })).stdout.trim()
+    return await tryGit(cwd, ['update-index', '--add', '--cacheinfo', `${mode},${sha},${prefix}${rel}`])
+  } catch (e: any) {
+    return String(e.stderr || e.message).trim()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 }
 
 
-export async function gitLog(cwd: string, skip: number): Promise<Commit[]> {
+/** The last 100 commits from `skip`; with a path (relative to cwd), only those touching it. */
+export async function gitLog(cwd: string, skip: number, path?: string): Promise<Commit[]> {
   try {
-    const { stdout } = await run('git', ['log', '-n', '100', `--skip=${Math.max(0, skip | 0)}`, '--format=%H%x1f%s%x1f%an%x1f%ct%x1f%D%x1e', 'HEAD'], { cwd, maxBuffer: 64 * 1024 * 1024 })
+    const { stdout } = await run('git', ['log', '-n', '100', `--skip=${Math.max(0, skip | 0)}`, '--format=%H%x1f%s%x1f%an%x1f%ct%x1f%D%x1e', 'HEAD', ...(path ? ['--', `./${path}`] : [])], { cwd, maxBuffer: 64 * 1024 * 1024 })
     return stdout.split('\x1e').map((l) => l.trim()).filter(Boolean).map((l) => {
       const [sha, subject, author, ct, refs] = l.split('\x1f')
       return { sha, subject, author, date: +ct * 1000, refs: refs ? refs.split(', ').filter((r) => r !== 'HEAD') : [] }

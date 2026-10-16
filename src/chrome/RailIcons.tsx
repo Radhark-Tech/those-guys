@@ -57,10 +57,10 @@ const SETTINGS = {
   sync: <><circle className="f" cx="12" cy="12" r="5" /><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3" /><path d="M18 3v3.7h-3.7M6 21v-3.7h3.7" /></>,
   history: <><path className="f" d="M4 10h16v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" /><path d="M3 6.5h18V10H3z" /><path d="M12 13v5M9.5 15.5L12 18l2.5-2.5" /></>,
 }
-export type SettingIconName = keyof typeof SETTINGS | 'theme' | 'review'
+export type SettingIconName = keyof typeof SETTINGS | 'theme' | 'review' | 'code'
 
 /** A Settings section's icon in the picked set; Appearance and Review are the rail's own. */
 export function SettingIcon({ name, set = 'critters' }: { name: SettingIconName; set?: RailIconSet }) {
-  if (name === 'theme' || name === 'review') return <RailIcon name={name} set={set} />
+  if (name === 'theme' || name === 'review' || name === 'code') return <RailIcon name={name} set={set} />
   return <svg className={`g ${set}`} viewBox="0 0 24 24" aria-hidden>{SETTINGS[name]}</svg>
 }

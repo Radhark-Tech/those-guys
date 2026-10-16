@@ -12,6 +12,15 @@ export interface Detected {
   found: { color: boolean; icons: boolean }
 }
 
+/** A color theme an installed editor has (an extension's or a built-in), for the Code tab's theme picker: `id` is its file. */
+export interface EditorTheme {
+  id: string
+  label: string
+  uiTheme: string
+  ext: string
+  product: string
+}
+
 export interface Look {
   product: string
   name: string
@@ -30,6 +39,8 @@ export interface Prefs {
   darkTheme?: DarkTheme
   lightTheme?: LightTheme
   monoFont?: 'jetbrains' | 'fira'
+  editor?: { fontSize?: number; tabSize?: number; wordWrap?: boolean; minimap?: boolean; lintOff?: string[]; autoSave?: 'off' | 'afterDelay' | 'onFocusChange'; formatOnSave?: boolean; trimTrailingWhitespace?: boolean; insertFinalNewline?: boolean; theme?: { id: string; label: string; uiTheme: string } } /* theme: the editor's own color theme (the Code tab's palette button); `id` is 'app:<name>' or an editor's theme file */ // the Code tab's editor, over the imported look
+  termFont?: number // the terminals' font size (⌘+/⌘- in one); 0 or unset: your editor's
   notify?: boolean
   soundDecision?: boolean
   sound?: Sound

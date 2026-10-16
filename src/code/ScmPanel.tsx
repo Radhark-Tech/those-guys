@@ -2,44 +2,36 @@ import { useEffect, useState } from 'react'
 import { call, errText, mod, kbd } from '../api'
 import { ago, toast } from '../state/store'
 import { refreshGit } from '../state/actions'
-import { confirmDlg } from '../ui'
+import { confirmDlg, menuAt } from '../ui'
 import { FileIcon } from '../look'
-import { useCode, openFile, abs } from './codeStore'
+import { Ci, Ib, type CiName } from './Ci'
+import { Fold } from './Explorer'
+import { useCode, openFile, abs, dragFiles } from './codeStore'
 import type { Changes, Change, Commit } from '../../shared/contracts'
 import { t, dateLocale } from '../../shared/i18n'
 
-const ICON = {
-  plus: <path d="M12 5v14M5 12h14" />,
-  minus: <path d="M5 12h14" />,
-  undo: <><path d="M9 14L4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></>,
-  file: <><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z" /><path d="M14 2v5h6" /></>,
-  refresh: <><path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" /></>,
-  down: <path d="M12 5v14M6 13l6 6 6-6" />,
-  up: <path d="M12 19V5M6 11l6-6 6 6" />,
-  branch: <><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="8" r="2.5" /><path d="M6 8.5v7M18 10.5c0 4-6 3-11 5.5" /></>,
-}
-const Btn = ({ i, title, onClick }: { i: keyof typeof ICON; title: string; onClick: () => void }) => (
-  <button className="pa" title={title} aria-label={title} onClick={(e) => { e.stopPropagation(); onClick() }}>
-    <svg className="ic" viewBox="0 0 24 24" aria-hidden>{ICON[i]}</svg>
-  </button>
-)
-
+/** A row's icon button: the row itself opens the diff, so the click stops here. */
+const B = ({ i, title, f }: { i: CiName; title: string; f: () => void }) => <Ib icon={i} title={title} onClick={(e) => { e.stopPropagation(); f() }} />
+const dirOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')
+const nameOf = (p: string) => p.split('/').pop()!
 
 // the message you were writing survives switching panels
 const drafts = new Map<string, string>()
 
-/** VS Code's Source Control: stage, unstage, discard, commit, pull/push, and the commit history. */
+/** VS Code's Source Control: stage, unstage, discard, commit, stashes, pull/push, and the commit graph. */
 export function ScmPanel({ pid }: { pid: string }) {
   const [ch, setCh] = useState<Changes | null | undefined>(undefined)
   const [msg, setMsg] = useState(drafts.get(pid) ?? '')
   const [busy, setBusy] = useState('')
   const [log, setLog] = useState<Commit[]>([])
-  const [graph, setGraph] = useState(true)
+  const [stashes, setStashes] = useState<string[]>([])
+  const [folded, setFolded] = useState<Record<string, boolean>>({})
   const rev = useCode((s) => s.treeRev) // files changed on disk
 
   const load = async () => {
     setCh(await call('git:changes', pid).catch(() => null))
     setLog(await call('git:log', pid, 0).catch(() => []))
+    setStashes(await call('git:stashList', pid).catch(() => []))
     refreshGit()
   }
   useEffect(() => {
@@ -66,37 +58,71 @@ export function ScmPanel({ pid }: { pid: string }) {
     }
   }
 
-  if (ch === undefined) return <div className="scm"><div className="sidehead"><span>{t('Source Control')}</span></div></div>
-  if (!ch) return <div className="scm"><div className="sidehead"><span>{t('Source Control')}</span></div><div className="shint">{t('This folder is not a git repository.')}</div>
-      <button className="scmbtn" disabled={!!busy} onClick={() => act('init', () => call('git:init', pid), t('Initialized a git repository'))}>{busy ? t('Initializing…') : t('Initialize repository')}</button></div>
+  const head = (tools?: React.ReactNode) => <div className="vhead">{t('Source Control')}<span className="grow" />{tools}</div>
+  if (ch === undefined) return <div className="explorer scm">{head()}</div>
+  if (!ch) return <div className="explorer scm">{head()}<div className="shint">{t('This folder is not a git repository.')}</div>
+      <div className="scmrow"><button className="scmbtn" disabled={!!busy} onClick={() => act('init', () => call('git:init', pid), t('Initialized a git repository'))}>{busy ? t('Initializing…') : t('Initialize repository')}</button></div></div>
 
   const all = ch.staged.length + ch.unstaged.length
-  const commit = async () => {
-    if (!msg.trim() || !all || busy) return
-    if (await act('commit', () => call('git:commit', pid, msg, !ch.staged.length), t('Committed on {branch}', { branch: ch.branch }))) setMsg('')
+  const commit = async (amend = false) => {
+    if (busy || (!amend && (!msg.trim() || !all))) return false
+    // an amend takes what's staged; an empty message keeps the old one
+    const ok = await act('commit', () => call('git:commit', pid, msg, !amend && !ch.staged.length, amend), amend ? t('Amended {branch}', { branch: ch.branch }) : t('Committed on {branch}', { branch: ch.branch }))
+    if (ok) setMsg('')
+    return ok
   }
+  const pull = () => act('pull', () => call('git:pull', pid), t('Pulled'))
+  const push = () => act('push', () => call('git:push', pid), ch.upstream ? t('Pushed') : t('Published'))
+  const fetch = () => act('fetch', () => call('git:fetch', pid), t('Fetched'))
+  const stash = () => act('stash', () => call('git:stash', pid), t('Stashed'))
+  const pop = (i = 0) => act('stash', () => call('git:stashPop', pid, i), t('Popped the stash'))
+  const commitMenu = (e: React.MouseEvent<HTMLButtonElement>) => menuAt(e.currentTarget, [
+    { icon: <Ci name="check" />, label: t('Commit'), onClick: () => commit(), disabled: !msg.trim() || !all },
+    { icon: <Ci name="edit" />, label: t('Commit (Amend)'), onClick: () => commit(true) },
+    { icon: <Ci name="cloud-upload" />, label: t('Commit & Push'), onClick: async () => (await commit()) && push(), disabled: !msg.trim() || !all },
+    { sep: true },
+    { icon: <Ci name="git-stash" />, label: t('Stash all'), onClick: stash, disabled: !all },
+  ])
+  const moreMenu = (e: React.MouseEvent<HTMLButtonElement>) => menuAt(e.currentTarget, [
+    { icon: <Ci name="repo-pull" />, label: t('Pull'), onClick: pull },
+    { icon: <Ci name="repo-push" />, label: ch.upstream ? t('Push') : t('Publish branch'), onClick: push },
+    { icon: <Ci name="repo-fetch" />, label: t('Fetch'), onClick: fetch },
+    { sep: true },
+    { icon: <Ci name="git-stash" />, label: t('Stash all'), onClick: stash, disabled: !all },
+    { icon: <Ci name="git-stash-pop" />, label: t('Pop latest stash'), onClick: () => pop(), disabled: !stashes.length },
+  ])
   const discard = (cs: Change[]) =>
     confirmDlg({
-      title: cs.length === 1 ? t('Discard changes to {name}?', { name: cs[0].path.split('/').pop()! }) : t('Discard all {n} changes?', { n: cs.length }),
+      title: cs.length === 1 ? t('Discard changes to {name}?', { name: nameOf(cs[0].path) }) : t('Discard all {n} changes?', { n: cs.length }),
       body: cs.some((c) => c.code === 'U') ? t('Edits go back to the last staged or committed version; new files go to the Trash.') : t('Edits go back to the last staged or committed version. This cannot be undone.'),
       yes: t('Discard'),
       onYes: () => act('discard', () => call('git:discard', pid, cs.filter((c) => c.code !== 'U').map((c) => c.path), cs.filter((c) => c.code === 'U').map((c) => c.path))),
     })
+  const drop = (i: number) =>
+    confirmDlg({
+      title: t('Drop the stash "{name}"?', { name: stashes[i] }),
+      body: t('Its changes are gone for good.'),
+      yes: t('Drop'),
+      onYes: () => act('stash', () => call('git:stashDrop', pid, i), t('Dropped the stash')),
+    })
   const sync = ch.upstream ? (ch.behind ? 'pull' : ch.ahead ? 'push' : null) : 'publish'
+  const fold = (id: string) => ({ id, open: !folded[id], toggle: () => setFolded((f) => ({ ...f, [id]: !f[id] })) })
+  const cnt = (n: number) => <span className="cnt">{n}</span>
 
   const row = (c: Change, staged: boolean) => (
     // a div, not a button: it holds buttons
-    <div key={(staged ? 's:' : 'u:') + c.path} className="fl scrow" role="button" tabIndex={0} title={t('{path} · open changes', { path: c.path })}
+    <div key={(staged ? 's:' : 'u:') + c.path} className={`fl scrow${c.code === 'D' ? ' gD' : ''}`} role="button" tabIndex={0} title={t('{path} · open changes', { path: c.path })} draggable={c.code !== 'D'} onDragStart={(e) => dragFiles(e, [abs(pid, c.path)])}
       onClick={() => c.code === 'D' ? toast(t('That file is deleted; its old version is in the commit history')) : openFile(pid, abs(pid, c.path), { kind: 'diff' })}>
-      <FileIcon name={c.path.split('/').pop()!} />
-      <span className="nm">{c.path.split('/').pop()}</span>
-      <small>{c.path.includes('/') ? c.path.slice(0, c.path.lastIndexOf('/')) : ''}</small>
-      <span className="acts-h">
-        {c.code !== 'D' && <Btn i="file" title={t('Open file')} onClick={() => openFile(pid, abs(pid, c.path))} />}
-        {staged ? <Btn i="minus" title={t('Unstage')} onClick={() => act('unstage', () => call('git:unstage', pid, [c.path]))} />
+      <FileIcon name={nameOf(c.path)} />
+      <span className="nm">{nameOf(c.path)}</span>
+      <small>{dirOf(c.path)}</small>
+      <span className="grow" />
+      <span className="rh">
+        {c.code !== 'D' && <B i="go-to-file" title={t('Open file')} f={() => openFile(pid, abs(pid, c.path))} />}
+        {staged ? <B i="remove" title={t('Unstage')} f={() => act('unstage', () => call('git:unstage', pid, [c.path]))} />
           : <>
-              <Btn i="undo" title={t('Discard changes')} onClick={() => discard([c])} />
-              <Btn i="plus" title={t('Stage')} onClick={() => act('stage', () => call('git:stage', pid, [c.path]))} />
+              <B i="discard" title={t('Discard changes')} f={() => discard([c])} />
+              <B i="add" title={t('Stage')} f={() => act('stage', () => call('git:stage', pid, [c.path]))} />
             </>}
       </span>
       <span className={`gs ${c.code}`}>{c.code}</span>
@@ -104,57 +130,67 @@ export function ScmPanel({ pid }: { pid: string }) {
   )
 
   return (
-    <div className="scm">
-      <div className="sidehead">
-        <span>{t('Source Control')}</span>
-        <span className="grow" />
-        <Btn i="refresh" title={t('Refresh')} onClick={load} />
-      </div>
-      <div className="scbranch">
-        <svg className="ic" viewBox="0 0 24 24" aria-hidden>{ICON.branch}</svg>
-        <span className="nm">{ch.branch}</span>
-        {!!ch.behind && <span title={t('{n} to pull', { n: ch.behind })}>↓{ch.behind}</span>}
-        {!!ch.ahead && <span title={t('{n} to push', { n: ch.ahead })}>↑{ch.ahead}</span>}
-        <span className="grow" />
-        <Btn i="down" title={t('Pull')} onClick={() => act('pull', () => call('git:pull', pid), t('Pulled'))} />
-        <Btn i="up" title={ch.upstream ? t('Push') : t('Publish branch')} onClick={() => act('push', () => call('git:push', pid), t('Pushed'))} />
-      </div>
-      <textarea className="scmsg" value={msg} rows={Math.min(8, Math.max(2, msg.split('\n').length))} placeholder={t('Message ({keys} to commit on "{branch}")', { keys: kbd('⌘Enter'), branch: ch.branch })}
+    <div className="explorer scm">
+      {head(<>
+        <Ib icon="check" title={kbd(t('Commit ⌘Enter'))} onClick={() => commit()} />
+        <Ib icon="refresh" title={t('Refresh')} onClick={load} />
+        <Ib icon="ellipsis" title={t('Pull, push, stash…')} onClick={moreMenu} />
+      </>)}
+      <textarea className="scmsg" value={msg} rows={Math.min(8, Math.max(3, msg.split('\n').length))} placeholder={t('Message ({keys} to commit on "{branch}")', { keys: kbd('⌘Enter'), branch: ch.branch })}
         onChange={(e) => setMsg(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && mod(e) && (e.preventDefault(), commit())} />
-      {all > 0 || !sync ? (
-        <button className="scmbtn" disabled={!msg.trim() || !all || !!busy} onClick={commit} title={ch.staged.length ? t('Commit the staged changes') : t('Stage everything and commit')}>
-          {busy === 'commit' ? t('Committing…') : ch.staged.length ? t('Commit') : t('Commit all')}
-        </button>
-      ) : (
-        <button className="scmbtn" disabled={!!busy} onClick={() => (sync === 'pull' ? act('pull', () => call('git:pull', pid), t('Pulled')) : act('push', () => call('git:push', pid), sync === 'publish' ? t('Published') : t('Pushed')))}>
-          {busy ? t('Working…') : sync === 'publish' ? t('Publish branch') : sync === 'pull' ? t('Pull {n}', { n: ch.behind }) : t('Push {n}', { n: ch.ahead })}
-        </button>
-      )}
+      <div className="scmrow">
+        {all > 0 || !sync ? (
+          <button className="scmbtn" disabled={!msg.trim() || !all || !!busy} onClick={() => commit()} title={ch.staged.length ? t('Commit the staged changes') : t('Stage everything and commit')}>
+            <Ci name={busy === 'commit' ? 'sync' : 'check'} className={busy === 'commit' ? 'spin' : undefined} />{busy === 'commit' ? t('Committing…') : ch.staged.length ? t('Commit') : t('Commit all')}
+          </button>
+        ) : (
+          <button className="scmbtn" disabled={!!busy} onClick={sync === 'pull' ? pull : push}>
+            <Ci name={busy ? 'sync' : sync === 'pull' ? 'repo-pull' : sync === 'publish' ? 'cloud-upload' : 'repo-push'} className={busy ? 'spin' : undefined} />
+            {busy ? t('Working…') : sync === 'publish' ? t('Publish branch') : sync === 'pull' ? t('Pull {n}', { n: ch.behind }) : t('Push {n}', { n: ch.ahead })}
+          </button>
+        )}
+        <button className="scmbtn scmchev" disabled={!!busy} title={t('More commit actions')} aria-label={t('More commit actions')} onClick={commitMenu}><Ci name="chevron-down" /></button>
+      </div>
 
       {ch.staged.length > 0 && (
-        <>
-          <div className="scgroup"><span>{t('Staged Changes')}</span><span className="grow" /><span className="acts-h"><Btn i="minus" title={t('Unstage all')} onClick={() => act('unstage', () => call('git:unstage', pid, ch.staged.map((c) => c.path)))} /></span><span className="cnt">{ch.staged.length}</span></div>
+        <Fold {...fold('staged')} title={t('Staged Changes')} end={cnt(ch.staged.length)} tools={<B i="remove" title={t('Unstage all')} f={() => act('unstage', () => call('git:unstage', pid, ch.staged.map((c) => c.path)))} />}>
           {ch.staged.map((c) => row(c, true))}
-        </>
+        </Fold>
       )}
-      {ch.unstaged.length > 0 && (
-        <>
-          <div className="scgroup"><span>{t('Changes')}</span><span className="grow" /><span className="acts-h"><Btn i="undo" title={t('Discard all changes')} onClick={() => discard(ch.unstaged)} /><Btn i="plus" title={t('Stage all')} onClick={() => act('stage', () => call('git:stage', pid, ch.unstaged.map((c) => c.path)))} /></span><span className="cnt">{ch.unstaged.length}</span></div>
-          {ch.unstaged.map((c) => row(c, false))}
-        </>
+      <Fold {...fold('changes')} title={t('Changes')} end={cnt(ch.unstaged.length)} tools={!!ch.unstaged.length && <>
+        <B i="discard" title={t('Discard all changes')} f={() => discard(ch.unstaged)} />
+        <B i="add" title={t('Stage all')} f={() => act('stage', () => call('git:stage', pid, ch.unstaged.map((c) => c.path)))} />
+      </>}>
+        {ch.unstaged.map((c) => row(c, false))}
+        {!all && <div className="sh">{t('No changes.')}</div>}
+      </Fold>
+      {stashes.length > 0 && (
+        <Fold {...fold('stashes')} title={t('Stashes')} note={String(stashes.length)}>
+          {stashes.map((s, i) => (
+            <div key={i + s} className="fl scrow" title={`stash@{${i}} · ${s}`}>
+              <Ci name="archive" className="sti" />
+              <span className="nm">{s}</span>
+              <span className="grow" />
+              <span className="rh">
+                <B i="check" title={t('Apply')} f={() => act('stash', () => call('git:stashApply', pid, i), t('Applied the stash'))} />
+                <B i="git-stash-pop" title={t('Pop')} f={() => pop(i)} />
+                <B i="trash" title={t('Drop')} f={() => drop(i)} />
+              </span>
+            </div>
+          ))}
+        </Fold>
       )}
-      {!all && <div className="shint">{t('No changes.')}</div>}
-
-      <button className="sidehead fold scgraph" aria-expanded={graph} onClick={() => setGraph(!graph)}>
-        <span className="tw">{graph ? '▾' : '▸'}</span><span>{t('Graph')}</span>
-      </button>
-      {graph && (
+      <Fold {...fold('graph')} title={t('Graph')} tools={<>
+        <B i="repo-fetch" title={t('Fetch')} f={fetch} />
+        <B i="repo-pull" title={t('Pull')} f={pull} />
+        <B i="repo-push" title={ch.upstream ? t('Push') : t('Publish branch')} f={push} />
+      </>}>
         <div className="graph">
           {log.map((c) => <CommitRow key={c.sha} pid={pid} c={c} />)}
           {log.length > 0 && log.length % 100 === 0 && <button className="fl more" onClick={async () => setLog([...log, ...(await call('git:log', pid, log.length))])}>{t('Load more')}</button>}
-          {!log.length && <div className="shint">{t('No commits yet.')}</div>}
+          {!log.length && <div className="sh">{t('No commits yet.')}</div>}
         </div>
-      )}
+      </Fold>
     </div>
   )
 }
@@ -175,10 +211,11 @@ function CommitRow({ pid, c }: { pid: string; c: Commit }) {
         <small>{c.author.split(' ')[0]} · {ago(c.date)}</small>
       </button>
       {open && files?.map((f) => (
-        <button key={f.path} className="fl cfile" title={t('{path} · changes in this commit', { path: f.path })} onClick={() => openFile(pid, abs(pid, f.path), { kind: 'commit', ref: c.sha })}>
-          <FileIcon name={f.path.split('/').pop()!} />
-          <span className="nm">{f.path.split('/').pop()}</span>
-          <small>{f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : ''}</small>
+        <button key={f.path} className={`fl cfile${f.code === 'D' ? ' gD' : ''}`} title={t('{path} · changes in this commit', { path: f.path })} onClick={() => openFile(pid, abs(pid, f.path), { kind: 'commit', ref: c.sha })}>
+          <FileIcon name={nameOf(f.path)} />
+          <span className="nm">{nameOf(f.path)}</span>
+          <small>{dirOf(f.path)}</small>
+          <span className="grow" />
           <span className={`gs ${f.code}`}>{f.code}</span>
         </button>
       ))}
