@@ -5,6 +5,8 @@ import { execIn, freshPath, which } from './platform'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { cloneName } from '../shared/os'
 import { t } from '../shared/i18n'
 
 const run = execIn // a project inside WSL uses that Linux's git
@@ -240,4 +242,18 @@ export async function gitCommitFiles(cwd: string, sha: string): Promise<Change[]
     out.push({ code, path: f[i++] })
   }
   return out
+}
+
+
+/** Clones a repo into parent and returns the new folder; owner/repo goes through gh, so private repos use its login. */
+export async function gitClone(parent: string, url: string): Promise<string> {
+  url = url.trim()
+  const name = cloneName(url)
+  if (!name || name.startsWith('-')) throw new Error(t('That doesn’t look like a repo URL.'))
+  const dir = join(parent, name)
+  if (existsSync(dir)) throw new Error(t('{dir} already exists.', { dir }))
+  const short = /^[\w.-]+\/[\w.-]+$/.test(url)
+  await run(short ? 'gh' : 'git', short ? ['repo', 'clone', url, dir] : ['clone', '--', url, dir], { timeout: 15 * 60_000 })
+    .catch((e) => { throw new Error(String(e?.stderr || e?.message || e).replace(/^Cloning into.*\n/, '').trim()) })
+  return dir
 }

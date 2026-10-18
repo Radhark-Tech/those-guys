@@ -17,6 +17,7 @@ import { CONSOLE, DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../shared/
 import { CHAT_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from '../panes/ChatPane'
 import { leaves } from '../panes/tree'
 import { dateLocale, t } from '../../shared/i18n'
+import { cloneName } from '../../shared/os'
 import { SHIP_ON } from '../workflows/Teams'
 
 // The project tab being dragged and the side it's from, for every side's strip: tabs reorder live as it passes their
@@ -45,7 +46,7 @@ export function ProjectTabs({ i }: { i: number }) {
   const [editing, setEditing] = useState<string | null>(null)
   const drag = useDrag()
   const dragging = drag.pid && drag.from === i ? drag.pid : null
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState<'new' | 'clone' | null>(null)
   const [drop, setDrop] = useState<'left' | 'right' | null>(null)
   // Tab lefts captured right before a reorder, so the layout effect can slide each tab from where it was (FLIP).
   const lefts = useRef(new Map<string, number>())
@@ -169,14 +170,15 @@ export function ProjectTabs({ i }: { i: number }) {
         </button>
       )}
       <button className="padd" title={t('New project or open a folder')} aria-label={t('New project or open a folder')} onClick={(e) => menuAt(e.currentTarget, [
-        { icon: <Stroke d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5zM12 10.5v5M9.5 13h5" />, label: t('New project…'), onClick: here(() => setCreating(true)) },
+        { icon: <Stroke d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5zM12 10.5v5M9.5 13h5" />, label: t('New project…'), onClick: here(() => setCreating('new')) },
+        { icon: <Stroke d="M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9" />, label: t('Clone a repo…'), onClick: here(() => setCreating('clone')) },
         { icon: <Stroke d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" />, label: t('Open a folder…'), onClick: here(addProject) },
       ])}>
         <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
       </button>
       {i === n - 1 && <><McpButton /><PortsButton /><Avatar /></>}
       {isWin && i === n - 1 && <WinControls />}
-      {creating && <NewProject onClose={() => setCreating(false)} />}
+      {creating && <NewProject clone={creating === 'clone'} onClose={() => setCreating(null)} />}
       {/* a tab dragged onto the window's left or right half opens there as a side; split, onto the other side it moves there */}
       {zones.length > 0 && (
         <div className={split ? 'tabdrop here' : 'tabdrop'}>
@@ -210,11 +212,12 @@ const Stroke = ({ d }: { d: string }) => (
   <svg className="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
 )
 
-/** A new, empty folder opened as a project: just its name and where it goes. */
-function NewProject({ onClose }: { onClose: () => void }) {
+/** A new, empty folder opened as a project: just its name and where it goes. With clone, a repo cloned there instead. */
+function NewProject({ clone, onClose }: { clone?: boolean; onClose: () => void }) {
   const [name, setName] = useState('')
   const [dir, setDir] = useState('')
   const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
   useEffect(() => void call('projects:startDir').then(setDir), [])
   const pick = async () => {
     const d = await call('projects:pickDir', dir, t('Where should the project live?'))
@@ -222,26 +225,30 @@ function NewProject({ onClose }: { onClose: () => void }) {
   }
   const create = async (e: FormEvent) => {
     e.preventDefault()
+    setBusy(true)
     try {
-      await showProject(await call('projects:create', dir, name, t('A folder name can’t have / \\ : * ? " < > |')))
+      await showProject(await (clone ? call('projects:clone', dir, name) : call('projects:create', dir, name, t('A folder name can’t have / \\ : * ? " < > |'))))
       onClose()
     } catch (x) {
       setErr(errText(x))
+    } finally {
+      setBusy(false)
     }
   }
+  const folder = (clone ? cloneName(name) : name.trim()) ?? ''
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <form className="dlg newproj" role="dialog" aria-label={t('New project')} onSubmit={create} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
-        <h3>{t('New project')}</h3>
-        <input className="onbin" autoFocus placeholder={t('Name')} aria-label={t('Name')} value={name} onChange={(e) => { setName(e.target.value); setErr('') }} />
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
+      <form className="dlg newproj" role="dialog" aria-label={clone ? t('Clone a repo') : t('New project')} onSubmit={create} onKeyDown={(e) => e.key === 'Escape' && !busy && onClose()}>
+        <h3>{clone ? t('Clone a repo') : t('New project')}</h3>
+        <input className="onbin" autoFocus placeholder={clone ? t('https://github.com/owner/repo, git@… or owner/repo') : t('Name')} aria-label={clone ? t('Repo URL') : t('Name')} value={name} onChange={(e) => { setName(e.target.value); setErr('') }} />
         <div className="onbrow">
-          <code title={dir}><span>{dir}/</span><b>{name.trim()}</b></code>
-          <button type="button" className="btn" onClick={pick}>{t('Change…')}</button>
+          <code title={dir}><span>{dir}/</span><b>{folder}</b></code>
+          <button type="button" className="btn" onClick={pick} disabled={busy}>{t('Change…')}</button>
         </div>
         {err && <p className="bad">{err}</p>}
         <div className="acts">
-          <button type="button" className="btn ghost" onClick={onClose}>{t('Cancel')}</button>
-          <button className="btn go" disabled={!name.trim() || !dir}>{t('Create')}</button>
+          <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>{t('Cancel')}</button>
+          <button className="btn go" disabled={!folder || !dir || busy}>{clone ? (busy ? t('Cloning…') : t('Clone')) : t('Create')}</button>
         </div>
       </form>
     </div>

@@ -15,3 +15,6 @@ export const keysFor = (s: string, win: boolean) =>
     ? s.replace(/([⌘⌃⌥⇧]+)(↩|↵|[^\s-])?/g, (_, m: string, k?: string) =>
         [...new Set(MODS.filter(([g]) => m.includes(g)).map(([, w]) => w)), k === '↩' || k === '↵' ? 'Enter' : k].filter(Boolean).join('+'))
     : s
+
+/** The folder a repo URL (https, ssh or owner/repo) clones into: its last part, without .git. */
+export const cloneName = (url: string) => /([^/:\s]+?)(?:\.git)?\/?$/.exec(url.trim())?.[1]

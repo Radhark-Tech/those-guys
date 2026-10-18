@@ -20,6 +20,8 @@ export interface Calls {
   'projects:pickDir': (from: string, message?: string) => string | null
   /** Make the folder `name` inside `parent` and open it; throws when it exists. */
   'projects:create': (parent: string, name: string, errorMessage?: string) => Project
+  /** git clone (gh repo clone for owner/repo) into parent, opened as a project */
+  'projects:clone': (parent: string, url: string) => Project
   'projects:close': (id: string) => void
   /** Display name only; the folder is untouched. Empty resets to the folder name. */
   'projects:rename': (id: string, name: string) => Project[]
@@ -410,6 +412,7 @@ export const ARGS: { [K in CallName]: string } = {
   'projects:startDir': '',
   'projects:pickDir': 's s?',
   'projects:create': 's s s?',
+  'projects:clone': 's s',
   'projects:close': 's',
   'projects:rename': 's s',
   'projects:order': 's[]',

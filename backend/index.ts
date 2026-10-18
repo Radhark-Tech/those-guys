@@ -11,7 +11,7 @@ import { load, save, withLock } from './store'
 import { onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
 import * as pty from './pty'
 import * as ports from './ports'
-import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitCleanBranches, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitStageContent, gitStash, gitStashPop, gitStashApply, gitStashDrop, gitStashList, gitLog, gitCommitFiles, isSha } from './git'
+import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitCleanBranches, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitStageContent, gitStash, gitStashPop, gitStashApply, gitStashDrop, gitStashList, gitLog, gitCommitFiles, gitClone, isSha } from './git'
 import { inside, insideAny, listDir, createPath, renamePath, copyPath, trashPath, allFiles, search, replaceIn, headText, watchProject, viaProvider, pStat, pReaddir, pRead, pProbe, pWrite, pMkdir, pDelete, pRename } from './files'
 import * as lsp from './lsp'
 import { getPrefs, setPrefs, lookAssetPath, type Prefs } from './look'
@@ -283,6 +283,7 @@ function registerIpc() {
   // a chat in its own folder lists that folder's servers, under its chatId
   handle('mcpsrv:list', (_e, projectId, accountId, chatId) => mcpServers.list(chatId ?? projectId, chatId ? chats.cwdOfChat(chatId) : projectPath(projectId), accountId))
   handle('mcpsrv:act', (_e, projectId, accountId, name, action, chatId) => mcpServers.act(chatId ?? projectId, chatId ? chats.cwdOfChat(chatId) : projectPath(projectId), accountId, name, action))
+  handle('projects:clone', async (_e, parent: string, url: string) => openPath(await gitClone(parent, url)))
   handle('ports:openFolder', (_e, port) => {
     const f = ports.folderOf(port)
     if (!f) throw new Error(t('That server isn’t running anymore.'))

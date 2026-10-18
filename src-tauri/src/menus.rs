@@ -142,7 +142,9 @@ pub fn set_tray(app: &AppHandle, icon: Option<&str>, tooltip: Option<&str>, temp
     let tray = match app.tray_by_id(TRAY) {
         Some(tray) => tray,
         None => {
-            let mut builder = TrayIconBuilder::with_id(TRAY).icon_as_template(true).on_menu_event(|app, event| click(app, &event));
+            // no on_menu_event here: Tauri hands a tray's handler every menu's clicks, and the app's (lib.rs) already
+            // gets them all, so each click ran twice (two "You're up to date" dialogs)
+            let mut builder = TrayIconBuilder::with_id(TRAY).icon_as_template(true);
             if let Some(path) = icon {
                 builder = builder.icon(Image::from_path(path).map_err(|e| e.to_string())?);
             }
