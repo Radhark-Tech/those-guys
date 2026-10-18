@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, readFileSync, realpathSync, mkdirSync, rena
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, gitWebUrl, gitStatus } from './git'
+import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, gitWebUrl, gitStatus, gitCleanBranches } from './git'
 import { headText } from './files'
 
 vi.mock('../sidecar/host', () => ({ desktop: {} }))
@@ -92,5 +92,39 @@ describe('source control', () => {
     expect(await gitWebUrl(r)).toBe('https://github.com/org/repo')
     git(r, 'remote', 'set-url', 'origin', 'https://gitlab.com/group/sub/repo')
     expect(await gitWebUrl(r)).toBe('https://gitlab.com/group/sub/repo')
+  })
+})
+
+describe('clean up branches', () => {
+  it('deletes local branches merged or gone on the remote, keeping unpushed work, the default and checked-out ones', async () => {
+    const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'tg-clean-')))
+    const o = join(tmp, 'origin.git'), r = join(tmp, 'r')
+    git(tmp, 'init', '-q', '--bare', '-b', 'main', o)
+    git(tmp, 'init', '-q', '-b', 'main', r)
+    git(r, 'remote', 'add', 'origin', o)
+    const commit = (m: string) => git(r, 'commit', '-q', '--allow-empty', '-m', m)
+    commit('root')
+    git(r, 'push', '-q', '-u', 'origin', 'main')
+    git(r, 'remote', 'set-head', 'origin', 'main')
+    const branch = (b: string, push = true) => {
+      git(r, 'switch', '-q', '-c', b, 'main')
+      commit(b)
+      if (push) git(r, 'push', '-q', '-u', 'origin', b)
+    }
+    branch('merged') // merged into main
+    branch('deleted') // its remote branch deleted, every commit still on main
+    branch('deleted-unique') // remote deleted, its commit nowhere else
+    branch('local-only', false) // never pushed
+    branch('open') // pushed, not merged
+    git(r, 'switch', '-q', 'main')
+    git(r, 'merge', '-q', '--ff-only', 'merged')
+    git(r, 'merge', '-q', 'deleted', '-m', 'm')
+    git(r, 'push', '-q', 'origin', 'main', ':deleted', ':deleted-unique')
+    git(r, 'fetch', '-q', '--prune')
+    git(r, 'switch', '-q', 'merged') // checked out: kept even though it's merged
+    expect((await gitCleanBranches(r)).sort()).toEqual(['deleted'])
+    git(r, 'switch', '-q', 'open')
+    expect(await gitCleanBranches(r)).toEqual(['merged'])
+    expect(String(git(r, 'branch', '--format=%(refname:short)')).split('\n').filter(Boolean).sort()).toEqual(['deleted-unique', 'local-only', 'main', 'open'])
   })
 })

@@ -55,7 +55,7 @@ export function killTerm(pid: string, id = pc(pid).termAt) {
 
 export const splitTerm = (pid: string) => newTerm(pid, { nextTo: pc(pid).termAt })
 
-/** Drop saved shells that are gone (the app restarted); open one when there are none. */
+/** Bring back saved shells that are gone (the app restarted) where they were, with their output, as plain shells; open one when there are none. */
 function ensureTerms(pid: string) {
   if (!checking.has(pid)) checking.set(pid, (async () => {
     if (!checked.has(pid)) {
@@ -63,7 +63,9 @@ function ensureTerms(pid: string) {
       const alive = await Promise.all(ids.map((id) => call('pty:alive', id).catch(() => false)))
       const dead = ids.filter((_, i) => !alive[i])
       dead.forEach(disposeTerm)
-      if (dead.length) upd(pid, (p) => ({ ...p, terms: (p.terms ?? []).map((g) => g.filter((x) => !dead.includes(x.id))).filter((g) => g.length) }))
+      const now = new Map(await Promise.all(dead.map(async (id) => [id, await call('pty:create', pid, undefined, id).catch(() => '')] as const)))
+      const swap = (x: Term): Term[] => (!now.has(x.id) ? [x] : now.get(x.id) ? [{ id: now.get(x.id)! }] : [])
+      if (dead.length) upd(pid, (p) => ({ ...p, terms: (p.terms ?? []).map((g) => g.flatMap(swap)).filter((g) => g.length), termAt: (p.termAt && now.get(p.termAt)) || p.termAt }))
       checked.add(pid)
     }
     if (!all(pc(pid)).length) await newTerm(pid, { quiet: pc(pid).panel !== 'term' }) // the panel open on Problems stays there

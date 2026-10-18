@@ -2,9 +2,9 @@
 // actions as the UI, so an agent's pane goes through the same lifecycle as one opened by hand.
 import { asAgent, call } from '../api'
 import { get, curSession } from './store'
-import { addPane, closePane, flushWs, loadWs, showProject, switchSession } from './actions'
+import { addPane, closePane, flushWs, loadWs, openInCode, showProject, switchSession } from './actions'
 import { leaves } from '../panes/tree'
-import type { ModelChoice, Project } from '../../shared/types'
+import { FILES, type ModelChoice, type Project } from '../../shared/types'
 
 async function workspace(projectId: string) {
   if (!get().projects.some((p) => p.id === projectId)) throw new Error(`No open project ${projectId}. See projects_list.`)
@@ -151,6 +151,7 @@ const tools: Record<string, (a: any) => Promise<unknown> | unknown> = {
     const pane = await addPane(projectId, 'shell', { cmd, name })
     return { paneId: pane!.sid, ptyId: pane!.ptyId }
   },
+  file_open: ({ projectId, path, line }: { projectId?: string; path: string; line?: number }) => openInCode(projectId ?? FILES, path, line),
   chat_start: async ({ projectId, prompt, model }: { projectId: string; prompt: string; model?: ModelChoice }) => {
     await workspace(projectId)
     const pane = await addPane(projectId, 'chat', { model })

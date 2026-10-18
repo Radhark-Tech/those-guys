@@ -5,7 +5,7 @@ import { popAt, confirmDlg, NewButton } from '../ui'
 import { call, errText, mod, kbd } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane } from '../panes/ChatPane'
-import { TeamsView, WfTabs } from './Teams'
+import { TeamsView, WfTabs, SHIP_ON } from './Teams'
 import { ShipView } from './Ship'
 import { t, dateLocale } from '../../shared/i18n'
 import type { MeetingEvent, ModelChoice, PermissionMode, Workflow, WorkflowDraft, WorkflowRun } from '../../shared/types'
@@ -42,7 +42,7 @@ function blank(): Workflow {
 /** The view's tabs: workflows, teams (global, kept out of the workflow list) and each project's Ship questions. */
 export const WorkflowsView = () => {
   const tab = useApp((s) => s.wfTab)
-  return tab === 'teams' ? <TeamsView /> : tab === 'ship' ? <ShipView /> : <FlowsView />
+  return tab === 'teams' ? <TeamsView /> : tab === 'ship' && SHIP_ON ? <ShipView /> : <FlowsView />
 }
 
 /** Every workflow, grouped by the projects it runs in (the active one on top), each opening its recipe and runs. */

@@ -3,12 +3,15 @@
 //! only receives lifecycle notices while the incremental migration still keeps its ownership map.
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
+    fs,
     io::{Read, Write},
+    path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -25,9 +28,57 @@ struct Shell {
     buffer: Mutex<String>,
 }
 
+/// A shell as it was at quit. `pty:create` with its old id starts a new one there, with this output above its prompt
+/// (VS Code's persistent sessions: the output and folder come back, the processes don't).
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    cwd: Option<String>,
+    buffer: String,
+    at: u64,
+}
+
+/// Saved shells whose pane never came back (a project not opened since) are dropped after this.
+const KEEP_SAVED: u64 = 14 * 24 * 3600;
+
 #[derive(Default)]
 pub struct Ptys {
     shells: Mutex<HashMap<String, Arc<Shell>>>,
+    saved: Mutex<HashMap<String, Saved>>,
+    file: Mutex<Option<PathBuf>>,
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// The folder a shell is in now (after its `cd`s).
+#[cfg(target_os = "macos")]
+fn cwd_of(pid: u32) -> Option<String> {
+    let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as i32;
+    let n = unsafe { libc::proc_pidinfo(pid as i32, libc::PROC_PIDVNODEPATHINFO, 0, &mut info as *mut _ as *mut libc::c_void, size) };
+    if n != size {
+        return None;
+    }
+    let path = unsafe { std::ffi::CStr::from_ptr(info.pvi_cdir.vip_path.as_ptr() as *const libc::c_char) };
+    Some(path.to_string_lossy().into_owned()).filter(|p| !p.is_empty())
+}
+#[cfg(target_os = "linux")]
+fn cwd_of(pid: u32) -> Option<String> {
+    fs::read_link(format!("/proc/{pid}/cwd")).ok().map(|p| p.display().to_string())
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn cwd_of(_pid: u32) -> Option<String> {
+    None
+}
+
+/// What a restored shell shows first: its old output, out of a full-screen program it was left in, colors reset.
+fn revived(mut buffer: String) -> String {
+    if buffer.rfind("\x1b[?1049h") > buffer.rfind("\x1b[?1049l") {
+        buffer.push_str("\x1b[?1049l");
+    }
+    buffer.push_str("\x1b[0m\x1b[?25h\r\n");
+    buffer
 }
 
 fn text<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -83,7 +134,15 @@ impl Ptys {
         {
             command.arg(arg);
         }
-        command.cwd(text(params, "cwd")?);
+        let saved = params
+            .get("from")
+            .and_then(Value::as_str)
+            .and_then(|from| self.saved.lock().unwrap().remove(from));
+        let cwd = saved
+            .as_ref()
+            .and_then(|s| s.cwd.clone())
+            .filter(|dir| std::path::Path::new(dir).is_dir());
+        command.cwd(cwd.as_deref().unwrap_or(text(params, "cwd")?));
         command.env_clear();
         for (key, value) in params
             .get("env")
@@ -127,7 +186,7 @@ impl Ptys {
                 .get("cmd")
                 .and_then(Value::as_str)
                 .map(str::to_string),
-            buffer: Mutex::new(String::new()),
+            buffer: Mutex::new(saved.map(|s| revived(s.buffer)).unwrap_or_default()),
         });
         self.shells
             .lock()
@@ -207,6 +266,31 @@ impl Ptys {
         Ok(id)
     }
 
+    /// Loads the shells saved at the last quit from `file`, which the next quit writes.
+    pub fn restore_from(&self, file: PathBuf) {
+        let saved: HashMap<String, Saved> = fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let fresh = now().saturating_sub(KEEP_SAVED);
+        *self.saved.lock().unwrap() = saved.into_iter().filter(|(_, s)| s.at >= fresh).collect();
+        *self.file.lock().unwrap() = Some(file);
+    }
+
+    /// Quit: each shell's output and folder, with the ones saved before whose panes haven't come back yet.
+    fn save(&self, shells: &[(String, Arc<Shell>)]) {
+        let Some(file) = self.file.lock().unwrap().clone() else { return };
+        let mut saved = self.saved.lock().unwrap();
+        let at = now();
+        for (id, shell) in shells {
+            let buffer = shell.buffer.lock().unwrap().clone();
+            saved.insert(id.clone(), Saved { cwd: shell.pid.and_then(cwd_of), buffer, at });
+        }
+        if let Ok(text) = serde_json::to_string(&*saved) {
+            let _ = fs::write(file, text);
+        }
+    }
+
     fn get(&self, id: &str) -> Option<Arc<Shell>> {
         self.shells.lock().unwrap().get(id).cloned()
     }
@@ -267,6 +351,7 @@ impl Ptys {
 
     /// Hangs up the shell and everything it started (its whole process group, so `make dev` children die with it).
     pub fn kill(&self, id: &str) {
+        self.saved.lock().unwrap().remove(id); // a closed pane's history goes with it
         let Some(shell) = self.shells.lock().unwrap().remove(id) else {
             return;
         };
@@ -275,13 +360,9 @@ impl Ptys {
 
     /// Quit: hang up every shell, then SIGKILL any group that ignored it (servers that trap SIGHUP).
     pub fn kill_all(&self) {
-        let shells: Vec<Arc<Shell>> = self
-            .shells
-            .lock()
-            .unwrap()
-            .drain()
-            .map(|(_, shell)| shell)
-            .collect();
+        let shells: Vec<(String, Arc<Shell>)> = self.shells.lock().unwrap().drain().collect();
+        self.save(&shells);
+        let shells: Vec<Arc<Shell>> = shells.into_iter().map(|(_, shell)| shell).collect();
         for shell in &shells {
             hang_up(shell);
         }
@@ -567,6 +648,29 @@ mod tests {
             }
         }
         all
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn quit_saves_each_shells_folder_and_output_for_the_next_launch() {
+        let dir = std::env::temp_dir().join(format!("those-guys-shells-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let file = dir.join("shells.json");
+        let ptys = Ptys::default();
+        ptys.restore_from(file.clone());
+        let (id, shell, rx) = spawn(&ptys, "/bin/sh", &[]);
+        ptys.write(&id, &format!("cd '{}'; echo here$((0+1))\n", dir.display()));
+        read_until(&rx, "here1\r\n");
+        shell.buffer.lock().unwrap().push_str("old output\x1b[?1049h");
+        ptys.kill_all();
+
+        let next = Ptys::default();
+        next.restore_from(file);
+        let saved = next.saved.lock().unwrap().remove(&id).expect("saved at quit");
+        assert_eq!(saved.cwd.as_deref(), Some(dir.to_str().unwrap()));
+        assert!(revived(saved.buffer).ends_with("old output\x1b[?1049h\x1b[?1049l\x1b[0m\x1b[?25h\r\n"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

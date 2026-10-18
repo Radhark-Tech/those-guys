@@ -78,7 +78,7 @@ function inOrder(id: string, method: string, params: object) {
   void next.then(() => queues.get(id) === next && queues.delete(id))
 }
 
-export async function createShell(wc: Page, owner: string, cwd: string, cmd?: string): Promise<string> {
+export async function createShell(wc: Page, owner: string, cwd: string, cmd?: string, from?: string): Promise<string> {
   const w = wslOf(cwd)
   const shell = w ? 'wsl.exe' : isWin ? winShell() : process.env.SHELL || '/bin/zsh'
   // A command pane runs the command inside a login shell, and stays a shell after it exits.
@@ -89,7 +89,7 @@ export async function createShell(wc: Page, owner: string, cwd: string, cmd?: st
   const env = { ...process.env, TERM_PROGRAM: 'those-guys', COLORTERM: 'truecolor', TERM: 'xterm-256color' } as Record<string, string>
   // Unique across restarts: the shell makes ids that saved panes can never match.
   creating++
-  const id = await host<string>('pty.create', { window: wc.id, shell, args, cwd: w ? homedir() : cwd, env, cmd: cmd ?? null }).finally(() => creating--)
+  const id = await host<string>('pty.create', { window: wc.id, shell, args, cwd: w ? homedir() : cwd, env, cmd: cmd ?? null, from: w ? null : (from ?? null) }).finally(() => creating--)
   if (!early.delete(id)) {
     live.set(id, owner)
     shellInfo.set(id, { owner, cmd })

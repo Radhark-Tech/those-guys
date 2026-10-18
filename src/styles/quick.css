@@ -66,6 +66,9 @@ html.quick body { background:var(--pane) }
 
 /* a meeting recording */
 .qb.meet .qh b { flex:1 }
+.qh b.grip { display:block; line-height:38px } /* a block, so a long title ends in an ellipsis */
+.qchip.fit { flex:0 1 auto; min-width:0; overflow:hidden } /* the model gives way so Send stays on screen */
+.qchip.fit > span:not(.qmk) { overflow:hidden; text-overflow:ellipsis }
 .qrec { width:9px; height:9px; border-radius:50%; background:var(--faint); flex:none }
 .qrec.on { --sc:var(--rec); background:var(--rec); animation:led-breathe 1.4s ease-in-out infinite }
 .qtime { font-variant-numeric:tabular-nums; color:var(--muted); flex:none }

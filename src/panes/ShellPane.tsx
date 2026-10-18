@@ -20,8 +20,8 @@ export function ShellPane({ pid, pane, focused }: { pid: string; pane: Pane; foc
       if (cancelled) return
       if (alive) return setStatus('live')
       disposeTerm(pane.ptyId!)
-      // Shells don't survive an app restart or a project close. A plain shell just comes back; a command waits for you.
-      if (!pane.cmd) replacePty(pid, pane.sid, await call('pty:create', pid))
+      // Shells don't survive an app restart or a project close. A plain shell comes back where it was, with its output; a command waits for you.
+      if (!pane.cmd) replacePty(pid, pane.sid, await call('pty:create', pid, undefined, pane.ptyId))
       else setStatus('dead')
     })
     return () => {
@@ -57,7 +57,7 @@ export function ShellPane({ pid, pane, focused }: { pid: string; pane: Pane; foc
     return (
       <div className="deadpane">
         <span>{t('This shell isn’t running anymore.')}</span>
-        <button className="btn go" onClick={async () => replacePty(pid, pane.sid, await call('pty:create', pid, pane.cmd))}>
+        <button className="btn go" onClick={async () => replacePty(pid, pane.sid, await call('pty:create', pid, pane.cmd, pane.ptyId))}>
           ▶ {before}<code>{pane.cmd}</code>{after}
         </button>
       </div>

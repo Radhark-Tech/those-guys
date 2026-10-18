@@ -11,7 +11,11 @@ vi.mock('./pty', () => ({}))
 vi.mock('./ports', () => ({ list: async () => ({ list: [{ port: 5173, project: 'p', process: 'vite', bind: 'local' }], tunnel: null }) }))
 vi.mock('./chats', () => ({}))
 vi.mock('./accounts', () => ({}))
-import { startMcp, stopMcp, socketPath } from './mcp'
+vi.mock('./meetings', () => ({
+  listMeetings: () => [{ id: 'm1', title: 'Kickoff', startedAt: 0 }],
+  getMeeting: () => ({ meta: { title: 'Kickoff', startedAt: 0 }, summary: '# Decisions', transcript: '**Me** hi' }),
+}))
+import { startMcp, stopMcp, socketPath, startCli, cliSocketPath } from './mcp'
 
 const deps = { projects: () => [{ id: 'p1', name: 'p', path: '/p', color: '' }], openPath: () => { throw new Error('no') }, window: () => undefined }
 
@@ -60,5 +64,20 @@ describe('agent control off', () => {
     const b = await client()
     expect((await b.call('projects_list')).result.content[0].text).toContain('p1')
     stopMcp()
+  })
+})
+
+describe('the tg command', () => {
+  it('works over its own socket with agent control off', async () => {
+    startCli(deps)
+    await new Promise((r) => setTimeout(r, 50))
+    process.env.TG_SOCK = cliSocketPath()
+    const { main } = await import('../sidecar/cli')
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    await main(['projects', '--json'])
+    await main(['meeting'])
+    await main(['meeting', 'latest', '--transcript'])
+    expect(log.mock.calls.map((c) => c[0])).toEqual([JSON.stringify([{ id: 'p1', name: 'p', path: '/p' }], null, 2), '# Decisions', '**Me** hi'])
+    log.mockRestore()
   })
 })

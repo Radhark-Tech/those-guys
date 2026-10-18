@@ -5,7 +5,7 @@
 // Turning control off drops every connected client; a tool call already running finishes, nothing new starts.
 import { createServer, type Server, type Socket } from 'node:net'
 import { chmodSync, readFileSync, rmSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, isAbsolute, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Page } from '../sidecar/host'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -16,6 +16,7 @@ import { dataDir } from './store'
 import * as pty from './pty'
 import * as ports from './ports'
 import * as chats from './chats'
+import * as meetings from './meetings'
 import { accountsWithModels, getAccount } from './accounts'
 import { isWin } from './platform'
 import { shq } from '../shared/os'
@@ -189,6 +190,29 @@ function build(d: Deps, live: () => boolean): McpServer {
   tool('ports_list', 'Listening TCP ports on this computer: the project and process of each (the app\'s shells, else the folder it runs in), Docker mappings and shared URLs. Check it before picking a port for a dev server.', {}, async () =>
     (await ports.list()).list.map((l) => ({ port: l.port, url: `http://localhost:${l.port}`, project: l.project, process: l.process, bind: l.bind, ...(l.docker && { docker: l.docker.name }), ...(l.share && { shared: l.share }), ...(l.dead && { leftBehind: true }) })))
 
+  tool('file_open', 'Open a file in the app: in the Code tab of the open project it belongs to, else in the Files view.', {
+    path: z.string().describe('Absolute file path'),
+    line: z.number().int().min(1).optional(),
+  }, ({ path, line }) => {
+    if (!isAbsolute(path)) throw new Error('The path must be absolute.')
+    const p = d.projects().filter((x) => !x.closed && (path + '/').startsWith(x.path.replace(/\/?$/, '/'))).sort((a, b) => b.path.length - a.path.length)[0]
+    return ui('file_open', { projectId: p?.id, path, line })
+  })
+
+  tool('meetings_list', 'Recorded meetings, newest first.', { limit: z.number().int().min(1).max(200).optional() }, ({ limit }) =>
+    meetings.listMeetings().slice(0, limit ?? 20).map((m) => ({ id: m.id, title: m.title, label: m.label, startedAt: new Date(m.startedAt).toISOString(), endedAt: m.endedAt && new Date(m.endedAt).toISOString() })))
+
+  tool('meeting_read', "A recorded meeting's summary, transcript or the user's notes (markdown). `latest` is the newest meeting.", {
+    id: z.string().describe('Meeting id from meetings_list, or latest'),
+    part: z.enum(['summary', 'transcript', 'notes']).optional().describe('Default: the summary, else the transcript'),
+  }, ({ id, part }) => {
+    const mid = id === 'latest' ? meetings.listMeetings()[0]?.id : id
+    if (!mid) throw new Error('No meetings recorded yet.')
+    const m = meetings.getMeeting(mid)
+    const text = part ? m[part] : m.summary || m.transcript
+    return { id: mid, title: m.meta.title, startedAt: new Date(m.meta.startedAt).toISOString(), part: part ?? (m.summary ? 'summary' : 'transcript'), text: text ?? '' }
+  })
+
   tool('pane_close', 'Close a pane, the same as in the app: a chat is stopped and saved; a shell keeps running in the background (shell_kill it first to stop it).', { projectId: pid, paneId: z.number().int() }, (a) => ui('pane_close', a))
 
   if (devBuild) {
@@ -210,18 +234,28 @@ function build(d: Deps, live: () => boolean): McpServer {
 let server: Server | null = null
 const socks = new Set<Socket>()
 
-export function startMcp(d: Deps) {
-  if (server) return
-  const path = socketPath()
+/** The same tools on a socket at path; a client stays live while it's in socks. */
+function serve(path: string, d: Deps, socks: Set<Socket>) {
   if (!isWin) rmSync(path, { force: true }) // left over from a crash
-  server = createServer((sock) => {
+  const srv = createServer((sock) => {
     socks.add(sock)
     const mcp = build(d, () => socks.has(sock))
     mcp.connect(new StdioServerTransport(sock, sock)).catch(() => sock.destroy())
     sock.on('close', () => (socks.delete(sock), void mcp.close()))
     sock.on('error', () => sock.destroy())
   })
-  server.listen(path, () => !isWin && chmodSync(path, 0o600)) // only this user can connect (a pipe is the user's by default)
+  srv.listen(path, () => !isWin && chmodSync(path, 0o600)) // only this user can connect (a pipe is the user's by default)
+  return srv
+}
+
+export function startMcp(d: Deps) {
+  if (!server) server = serve(socketPath(), d, socks)
+}
+
+/** The `tg` command's socket (sidecar/cli.ts): always on, since it's the user typing, not an agent asking. */
+export const cliSocketPath = () => join(dataDir(), 'cli.sock')
+export function startCli(d: Deps) {
+  if (!isWin) serve(cliSocketPath(), d, new Set())
 }
 
 export function stopMcp() {

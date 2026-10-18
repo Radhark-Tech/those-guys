@@ -31,7 +31,8 @@ export interface Calls {
   /** Stop everything a finished session owned: kill its shells, stop and close its chats. */
   'session:end': (ptyIds: string[], chatIds: string[]) => void
 
-  'pty:create': (projectId: string, cmd?: string) => string
+  /** from: a saved pane's old shell id, to start in its folder with its output (src-tauri pty.rs Saved) */
+  'pty:create': (projectId: string, cmd?: string, from?: string) => string
   'pty:write': (id: string, data: string) => void
   'pty:resize': (id: string, cols: number, rows: number) => void
   'pty:kill': (id: string) => void
@@ -73,6 +74,8 @@ export interface Calls {
   'git:head': (projectId: string, path: string) => string
   'git:branches': (projectId: string) => string[]
   'git:fetch': (projectId: string) => string | null
+  /** deletes local branches whose PR or remote branch is merged, closed or gone; the deleted names */
+  'git:cleanBranches': (projectId: string) => string[]
   /** null when it worked, else git's message */
   'git:switch': (projectId: string, name: string, create: boolean) => string | null
   'git:push': (projectId: string) => string | null
@@ -215,6 +218,10 @@ export interface Calls {
   'notify:settings': () => void
   /** What the macOS menu has, for Windows (no menu bar): the command that connects Claude Code, and the debug log. */
   'app:mcpSetup': (cli?: 'claude' | 'codex') => string
+  /** the command line tool's name (tg, or thoseguys when tg is taken), and its folder once installed */
+  'app:cli': () => { name: string; dir?: string }
+  /** puts the command line tool on PATH: tg, or thoseguys when tg is taken */
+  'app:installCli': () => { name: string; dir: string }
   'app:revealLog': () => void
   /** Release notes since the version the user ran last; empty after the first ask per version. */
   'app:whatsNew': () => Release[]
@@ -410,7 +417,7 @@ export const ARGS: { [K in CallName]: string } = {
   'ws:get': 's',
   'ws:set': 's o',
   'session:end': 's[] s[]',
-  'pty:create': 's s?',
+  'pty:create': 's s? s?',
   'pty:write': 's s',
   'pty:resize': 's n n',
   'pty:kill': 's',
@@ -435,6 +442,7 @@ export const ARGS: { [K in CallName]: string } = {
   'git:head': 's s',
   'git:branches': 's',
   'git:fetch': 's',
+  'git:cleanBranches': 's',
   'git:switch': 's s b',
   'git:push': 's',
   'git:pull': 's',
@@ -533,6 +541,8 @@ export const ARGS: { [K in CallName]: string } = {
   'notify:test': 's s?',
   'notify:settings': '',
   'app:mcpSetup': 'claude|codex?',
+  'app:cli': '',
+  'app:installCli': '',
   'app:revealLog': '',
   'app:whatsNew': '',
   'sound:play': 's',
@@ -753,7 +763,7 @@ export const ReviewGuideSchema = z.object({
     title: z.string().trim().min(1).max(160),
     text: z.array(z.string()).min(1).max(4),
     files: z.array(z.string()),
-    checks: z.array(z.object({ title: absent(z.string().trim().max(80)), claim: z.string().trim().min(1), file: z.string(), line: absent(z.number().int().positive()), end: absent(z.number().int().positive()) })).default([]),
+    checks: z.array(z.object({ title: absent(z.string().trim().max(80)), claim: z.string().trim().min(1), file: z.string(), line: absent(z.number().int().positive()), end: absent(z.number().int().positive()), priority: absent(z.preprocess((v) => (typeof v === 'string' ? Number(v.replace(/^p/i, '')) : v), z.number().int().min(0).max(3))) })).default([]), // priority: "P1" as agents write it too
     preview: absent(z.string().trim()),
   })).min(1).max(15),
   highlight: absent(z.string().trim()),

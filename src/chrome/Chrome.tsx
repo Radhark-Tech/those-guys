@@ -17,6 +17,7 @@ import { CONSOLE, DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../shared/
 import { CHAT_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from '../panes/ChatPane'
 import { leaves } from '../panes/tree'
 import { dateLocale, t } from '../../shared/i18n'
+import { SHIP_ON } from '../workflows/Teams'
 
 // The project tab being dragged and the side it's from, for every side's strip: tabs reorder live as it passes their
 // midpoint, and the other side becomes where it drops.
@@ -321,6 +322,8 @@ function themeMenu(icons: RailIconSet): MenuItem[] {
     ...Object.entries(list).map(([n, p]) => ({
       icon: <span className="sw" style={{ background: `linear-gradient(135deg, ${p.bg} 50%, ${p.raised} 50%)` }} />,
       label: bold(n === cur, PALETTES[n as LightTheme | DarkTheme]),
+      on: n === cur,
+      onFocus: () => pickPalette(dark ? 'dark' : 'light', n),
       onClick: () => pickPalette(dark ? 'dark' : 'light', n),
     })),
     { sep: true },
@@ -573,9 +576,9 @@ export function Toolbar({ pid }: { pid: string }) {
       <button className="ib addp" style={{ ['--c' as any]: 'var(--tunnel)' }} title={kbd(t('Add a chat, shell or team ⌘T'))} onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="2" y="4" width="20" height="16" rx="3" /><path d="M7 10l3 2-3 2M13 15h4" /></svg>{t('New terminal')}
       </button>
-      <button className={`ib ship${shipping ? ' busy' : ''}`} aria-label={t('Ship')} title={repo ? undefined : t('Not a git repo')} onClick={() => s && shipFrom(pid, s.id)} disabled={!s || s.done || !repo}>
+      {SHIP_ON && <button className={`ib ship${shipping ? ' busy' : ''}`} aria-label={t('Ship')} title={repo ? undefined : t('Not a git repo')} onClick={() => s && shipFrom(pid, s.id)} disabled={!s || s.done || !repo}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><path d={SAILBOAT} /></svg><span className="lbl">{t('SHIP!')}</span>
-      </button>
+      </button>}
       <button className="ib go" style={{ ['--c' as any]: 'var(--ok)' }} title={t('Finish this session and stop its shells')} onClick={() => askDone(pid)} disabled={!s || s.done}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><path d={CHECK} /></svg>{t('Done::button')}
       </button>
@@ -647,6 +650,16 @@ export function BranchPop({ pid }: { pid: string }) {
   }
   const needle = q.trim().toLowerCase()
   const shown = branches.filter((b) => b.toLowerCase().includes(needle))
+  const clean = () => {
+    setBusy(true)
+    call('git:cleanBranches', pid)
+      .then((gone) => {
+        toast(gone.length ? t('Deleted {n} done branches: {names}', { n: gone.length, names: gone.join(', ') }) : t('No local branch is merged, closed or gone on the remote.'))
+        return call('git:branches', pid).then(setBranches)
+      })
+      .catch((e) => toast(errText(e)))
+      .finally(() => setBusy(false))
+  }
   const create = () => q.trim() && run(call('git:switch', pid, q.trim(), true), t('Created and switched to {branch}.', { branch: q.trim() }))
   return (
     <div className="brpop">
@@ -674,7 +687,10 @@ export function BranchPop({ pid }: { pid: string }) {
       <hr />
       {creating
         ? <button className="brnew" disabled={busy || !q.trim()} onClick={create}>{q.trim() ? t('+ Create “{name}” from {from}', { name: q.trim(), from: cur ?? '' }) : t('+ Create branch from {from}', { from: cur ?? '' })}</button>
-        : <button className="brnew" onClick={() => setCreating(true)}>{t('+ New branch…')}</button>}
+        : <div className="brfoot">
+            <button className="brnew" onClick={() => setCreating(true)}>{t('+ New branch…')}</button>
+            <button className="brnew" disabled={busy || fetching} onClick={clean} title={t('Delete local branches whose PR was merged or closed, or whose remote branch is merged or deleted. Keeps any with commits found nowhere else.')}>{t('Clean up')}</button>
+          </div>}
     </div>
   )
 }

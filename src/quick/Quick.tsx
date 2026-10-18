@@ -512,8 +512,8 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
           </button>
         )}
         <span className="grow grip" />
-        <button className={`qchip${menu === 'model' ? ' on' : ''}`} onClick={() => setMenu(menu === 'model' ? null : 'model')}>
-          <span className="qmk">{acctIcon(q.accountId)}</span>{modelLabel(q)} · {effortLabel(q.effort).toLowerCase()}{CHEV}
+        <button className={`qchip fit${menu === 'model' ? ' on' : ''}`} onClick={() => setMenu(menu === 'model' ? null : 'model')}>
+          <span className="qmk">{acctIcon(q.accountId)}</span><span>{modelLabel(q)} · {effortLabel(q.effort).toLowerCase()}</span>{CHEV}
         </button>
         {chat?.busy
           ? <button className="qsend" title={t('Stop')} aria-label={t('Stop')} onClick={() => call('chats:interrupt', chatId!)}>{STOP}</button>

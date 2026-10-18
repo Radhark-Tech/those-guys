@@ -18,7 +18,7 @@ vi.mock('./log', () => ({ log: () => {} }))
 import { runClaude } from './agents/claude'
 import { searchWords } from '../shared/types'
 import { parseDiff } from '../src/review/diff'
-import { base, buildGuide, checkOf, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, mark, mergePrs, parseGuide, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt } from './prs'
+import { base, buildGuide, checkOf, discussion, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, mark, mergePrs, parseGuide, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt } from './prs'
 
 const found = (repo: string, number: number, updatedAt: string) => ({ number, title: `t${number}`, repository: { nameWithOwner: repo }, author: { login: 'ana' }, updatedAt, url: '', isDraft: false })
 
@@ -50,6 +50,7 @@ describe('prs', () => {
   it('takes the last JSON block as the guide, with the commit it was written for', () => {
     const g = parseGuide('Here:\n```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":["a.ts"]}],"tests":{"manual":[],"agent":"run"}}\n```', 'sha1')
     expect(g).toMatchObject({ headSha: 'sha1', overview: 'o', steps: [{ title: 'A', checks: [] }] })
+    expect(parseGuide('```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":[],"checks":[{"claim":"c","file":"a.ts","priority":"P1"},{"claim":"d","file":"a.ts","priority":null}]}],"tests":{"manual":[],"agent":"a"}}\n```', 's').steps[0]!.checks.map((c) => c.priority)).toEqual([1, undefined])
     expect(() => parseGuide('no json here', 's')).toThrow(/no json here/)
     // the slip seen live, twice: "agent" closed out of "tests", then a stray brace
     expect(parseGuide('```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":[]}],"tests":{"manual":[]},"agent":"a"}}\n```', 's').tests.agent).toBe('a')
@@ -135,6 +136,24 @@ describe('prs', () => {
     expect(prompt).not.toContain('Off one')
     expect(g.instructions).toEqual(['Skip src/gen', 'Check the\nmigration'])
   }, 30_000)
+  it("hands the guide's agent everything said on the PR: conversation, reviews and line threads, outdated too", async () => {
+    gh.mockReset()
+    gh.mockImplementation(async (...a: string[]) => {
+      const url = a[2]!
+      if (url.endsWith('/issues/1/comments')) return '{"who":"ana","bot":false,"at":"2026-10-02T00:00:00Z","body":"Why a new table?"}\n'
+      if (url.endsWith('/reviews')) return '{"who":"chatgpt-codex-connector","bot":true,"at":"2026-10-01T00:00:00Z","body":"Codex Review","state":"COMMENTED"}\n'
+      return ['{"who":"chatgpt-codex-connector","bot":true,"at":"2026-10-01T00:00:00Z","body":"P1 purchase ID twice","id":7,"reply":null,"path":"a.py","line":null,"was":824}',
+        '{"who":"bo","bot":false,"at":"2026-10-03T00:00:00Z","body":"Fixed","id":8,"reply":7,"path":"a.py","line":null,"was":824}'].join('\n')
+    })
+    const md = await discussion('acme/app', 1)
+    expect(md).toMatch(/### @chatgpt-codex-connector \(bot\), 2026-10-01, review: commented\nCodex Review\n\n### @ana, 2026-10-02\nWhy a new table\?/)
+    expect(md).toMatch(/### On a\.py:824 \(outdated[^\n]*\n\n@chatgpt-codex-connector \(bot\), 2026-10-01:\nP1 purchase ID twice\n\n@bo, 2026-10-03:\nFixed/)
+    gh.mockResolvedValue('')
+    expect(await discussion('acme/app', 1)).toBe('')
+    const d = { repo: 'a/x', number: 1, title: 't', author: 'a', head: 'h', base: 'm', additions: 0, deletions: 0, files: [], body: '' } as unknown as Parameters<typeof guidePrompt>[0]
+    expect(guidePrompt(d, '/r/pr-1.diff', '/c', [], '/r/pr-1.comments.md')).toMatch(/pr-1\.comments\.md[^\n]*Raised by @ana/)
+    expect(guidePrompt(d, '/r/pr-1.diff', '/c')).not.toMatch(/comments\.md/)
+  })
   it('tests alone with a report, or together waiting for the user; both keep evidence for the PR', () => {
     const d = { number: 12, title: 't', repo: 'a/x', head: 'h', base: 'main', body: '' } as Parameters<typeof testPrompt>[0]
     const g = { headSha: 's', overview: 'o', steps: [], tests: { manual: ['sign in'], agent: 'run it' } }

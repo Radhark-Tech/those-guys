@@ -698,6 +698,9 @@ function Instructions({ repo, label, icon, disabled, run, children }: { repo: st
   )
 }
 
+/** A bug the guide's agent found, ranked like Codex's review: P0 worst. */
+const Prio = ({ p }: { p: number }) => <span className={`prio p${p}`}>P{p}</span>
+
 function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewState; files: DiffFile[]; tick: Tick; go: Go; jump?: string }) {
   const toStep = (i: number) => document.getElementById(`rs-${i}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   // a spot-check's file the PR doesn't change (a config the change relies on): shown in its step around the line
@@ -705,6 +708,8 @@ function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewSta
     .map((c): [string, DiffFile] => [c.file, { path: c.file, status: 'modified', binary: false, additions: 0, deletions: 0, hunks: [], version: '' }])), [g, files])
   const [code, setCode] = useState<Record<number, boolean>>({}) // a step with a preview shows its spot-checks instead
   const [peek, setPeek] = useState<Record<number, string | undefined>>({}) // a step's file opened whole in its right column, over the rest
+  const open = (i: number, c: Check) => (setCode((x) => ({ ...x, [i]: true })), setPeek((x) => ({ ...x, [i]: undefined })), go(c.file, c.line, `rs-${i}`))
+  const issues = g.steps.flatMap((s, i) => s.checks.flatMap((c) => (c.priority === undefined ? [] : [{ c, i }]))).sort((a, b) => a.c.priority! - b.c.priority!)
   return (
     <>
       {!!g.instructions?.length && (
@@ -714,6 +719,18 @@ function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewSta
         </details>
       )}
       {g.purpose && <section className="rpur"><h6>{t('Purpose of the PR')}</h6><blockquote className="rpurpose">{prose(g.purpose)}</blockquote></section>}
+      {issues.length > 0 && (
+        <section className="rbugs">
+          <h6>{t('Issues found')} <small>{issues.length}</small></h6>
+          <div className="jl">
+            {issues.map(({ c, i }, j) => (
+              <button key={j} title={`${plain(c.claim)}\n${c.file}${c.line ? `:${c.line}` : ''}`} onClick={() => open(i, c)}>
+                <Prio p={c.priority!} /><span>{c.title ?? plain(c.claim)}</span><small>{c.file.split('/').pop()}{c.line ? `:${c.line}` : ''}</small>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       <section className="rov">
         <div>
           <h2>{t('Overview')}</h2>
@@ -749,8 +766,8 @@ function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewSta
                   <h6>{t('In the diff')} <small>{t('{n} spot-checks', { n: s.checks.length })}</small></h6>
                   <div className="jl">
                     {s.checks.map((c, j) => (
-                      <button key={j} title={`${plain(c.claim)}\n${c.file}${c.line ? `:${c.line}` : ''}`} onClick={() => (setCode((x) => ({ ...x, [i]: true })), setPeek((x) => ({ ...x, [i]: undefined })), go(c.file, c.line, `rs-${i}`))}>
-                        <Ic d={LOOK} /><span>{c.title ?? plain(c.claim)}</span><small>{c.line}</small>
+                      <button key={j} title={`${plain(c.claim)}\n${c.file}${c.line ? `:${c.line}` : ''}`} onClick={() => open(i, c)}>
+                        {c.priority === undefined ? <Ic d={LOOK} /> : <Prio p={c.priority} />}<span>{c.title ?? plain(c.claim)}</span><small>{c.line}</small>
                       </button>
                     ))}
                   </div>
@@ -966,13 +983,13 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: 
   /** The new side's lines a..b as the diff shows them, for a question about them. */
   const codeOf = (a: number, b: number) => f.hunks.flatMap((h) => h.lines).filter((l) => l.k !== '-' && l.new! >= a && l.new! <= b).map((l) => l.k + l.text).join('\n')
   const note = (c: Check, unchanged: boolean, line?: number, ctx?: boolean) => (
-    <div className="gnote">
+    <div className={`gnote${c.priority === undefined ? '' : ` p${c.priority}`}`}>
       <header>
-        <Ic d={LOOK} />
+        {c.priority === undefined ? <Ic d={LOOK} /> : <Prio p={c.priority} />}
         <b>{c.title ?? t('Spot-check')}</b>
-        <small>{[c.title && t('spot-check'), unchanged && t('unchanged line'), !line && c.line && `${t('line')} ${c.line}`].filter(Boolean).join(' · ')}</small>
+        <small>{[c.title && (c.priority === undefined ? t('spot-check') : t('issue')), unchanged && t('unchanged line'), !line && c.line && `${t('line')} ${c.line}`].filter(Boolean).join(' · ')}</small>
         <span className="grow" />
-        {cm && c.line && <button className="btn ghost sm" title={t('Ask about this spot-check')} onClick={() => cm.ask({ path: f.path, from: c.line!, to: last(c), text: codeOf(c.line!, last(c)), note: `spot-check${c.title ? ` "${c.title}"` : ''}: ${plain(c.claim)}` })}><Ic d={LOOK} />{t('Ask')}</button>}
+        {cm && c.line && <button className="btn ghost sm" title={t('Ask about this spot-check')} onClick={() => cm.ask({ path: f.path, from: c.line!, to: last(c), text: codeOf(c.line!, last(c)), note: `${c.priority === undefined ? 'spot-check' : `P${c.priority} issue`}${c.title ? ` "${c.title}"` : ''}: ${plain(c.claim)}` })}><Ic d={LOOK} />{t('Ask')}</button>}
         {cm && onTick && line && !ctx && <button className="btn ghost sm" onClick={() => setForm({ side: 'RIGHT', line })}><Ic d={CHAT} />{t('Comment')}</button>}
       </header>
       <p>{inline(c.claim)}</p>

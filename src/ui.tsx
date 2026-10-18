@@ -14,6 +14,10 @@ export interface MenuItem {
   heading?: string
   sep?: boolean
   disabled?: boolean
+  /** Where ↑/↓ start from when nothing in the menu has focus yet (the current pick). */
+  on?: boolean
+  /** Runs as ↑/↓ land on it: the theme menu tries each palette on as you arrow through. */
+  onFocus?: () => void
   /** Returning items opens them in place, as a second menu (pick a team after Orchestrate…). */
   onClick?: () => unknown
 }
@@ -79,11 +83,27 @@ function useClamp(x: number, y: number, mode: 'point' | 'above' | 'below', ancho
 function Menu() {
   const m = useUi((s) => s.menu)!
   const { ref, style } = useClamp(m.x, m.y, 'point')
+  // ↑/↓ walk the items (Enter picks, Esc closes); captured so the list underneath doesn't move too
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      const btns = [...ref.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+      if (!btns.length) return
+      e.preventDefault()
+      e.stopPropagation()
+      const down = e.key === 'ArrowDown'
+      let i = btns.indexOf(document.activeElement as HTMLButtonElement)
+      if (i < 0) i = btns.findIndex((b) => b.dataset.on)
+      btns[i < 0 ? (down ? 0 : btns.length - 1) : (i + (down ? 1 : -1) + btns.length) % btns.length].focus()
+    }
+    addEventListener('keydown', key, true)
+    return () => removeEventListener('keydown', key, true)
+  }, [m])
   return (
     <div className="pop menu" ref={ref} style={style} role="menu">
       {m.items.map((it, i) =>
         it.sep ? <hr key={i} /> : it.heading ? <span key={i} className="h">{it.heading}</span> : (
-          <button key={i} role="menuitem" className={it.danger ? 'danger' : ''} disabled={it.disabled} onClick={() => { closeMenu(); const next = it.onClick?.(); if (Array.isArray(next)) openMenu(m.x, m.y, next) }}>
+          <button key={i} role="menuitem" className={it.danger ? 'danger' : ''} disabled={it.disabled} data-on={it.on || undefined} onFocus={it.onFocus} onClick={() => { closeMenu(); const next = it.onClick?.(); if (Array.isArray(next)) openMenu(m.x, m.y, next) }}>
             {it.icon != null && <i>{it.icon}</i>}
             {it.label}
             {it.kbd && <kbd>{kbd(it.kbd)}</kbd>}

@@ -584,6 +584,7 @@ fn direct_pty_call(
                 .get(1)
                 .and_then(Value::as_str)
                 .filter(|cmd| !cmd.is_empty());
+            let from = args.get(2).and_then(Value::as_str);
             let (shell, shell_args, cwd) = if cfg!(windows) {
                 let shell = if Command::new("where")
                     .arg("pwsh.exe")
@@ -635,6 +636,7 @@ fn direct_pty_call(
                 "cwd": cwd,
                 "env": env,
                 "cmd": cmd,
+                "from": from,
             });
             let id = match state.ptys.create(window.app_handle(), &params) {
                 Ok(id) => id,
@@ -723,6 +725,7 @@ pub fn run() {
         awake: native::Awake::default(),
         quitting: AtomicBool::new(false),
     };
+    shared.ptys.restore_from(shared.data_dir.join("shells.json"));
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

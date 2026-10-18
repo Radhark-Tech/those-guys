@@ -375,7 +375,7 @@ export interface ReviewGuide {
   headSha: string // the commit it was written for; newer commits make it stale
   purpose?: string // the PR's point in one plain sentence, shown big atop the guide
   overview: string
-  steps: { title: string; text: string[]; files: string[]; checks: { title?: string; claim: string; file: string; line?: number; end?: number }[]; preview?: string }[] // claim: what to do and what to see; line..end: the section to read; preview: HTML of the UI it changes
+  steps: { title: string; text: string[]; files: string[]; checks: { title?: string; claim: string; file: string; line?: number; end?: number; priority?: number }[]; preview?: string }[] // claim: what to do and what to see; line..end: the section to read; priority: 0-3, a bug the agent found (P0 worst); preview: HTML of the UI it changes
   highlight?: string // HTML: a mock-up or diagram of the PR's most valuable change
   flow?: { title?: string; before: string[]; after: { name: string; mark?: 'added' | 'changed'; step?: number }[] }
   tests: { run?: string[]; manual: string[]; agent: string }

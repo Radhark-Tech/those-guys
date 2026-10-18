@@ -246,6 +246,32 @@ async function filesDiff(repo: string, n: number): Promise<string> {
 }
 
 /**
+ * Everything said on the PR so far, people's and bots' (Codex, Copilot…), as markdown beside the diff for the guide's
+ * agent, or '' when nobody said anything: the conversation, each review's summary, and the line threads, outdated ones
+ * too. ponytail: a resolved thread reads like an open one (that's only in the GraphQL API); the agent checks the code.
+ */
+export async function discussion(repo: string, n: number): Promise<string> {
+  const pick = '{who: .user.login, bot: (.user.type == "Bot"), at: (.submitted_at // .created_at), body}'
+  const [talk, reviews, lines] = await Promise.all([
+    gh('api', '--paginate', `repos/${repo}/issues/${n}/comments`, '--jq', `.[] | ${pick}`),
+    gh('api', '--paginate', `repos/${repo}/pulls/${n}/reviews`, '--jq', `.[] | select(.body != "") | ${pick} + {state}`),
+    gh('api', '--paginate', `repos/${repo}/pulls/${n}/comments`, '--jq', `.[] | ${pick} + {id, reply: .in_reply_to_id, path, line, was: .original_line}`),
+  ])
+  type C = { who: string; bot: boolean; at: string; body: string; state?: string; id?: number; reply?: number; path?: string; line?: number | null; was?: number }
+  const read = (out: string): C[] => out.split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  const head = (c: C) => `### @${c.who}${c.bot ? ' (bot)' : ''}, ${c.at.slice(0, 10)}`
+  const top = [...read(talk), ...read(reviews)].sort((a, b) => a.at.localeCompare(b.at))
+    .map((c) => `${head(c)}${c.state ? `, review: ${c.state.toLowerCase().replace('_', ' ')}` : ''}\n${c.body.trim()}`)
+  const threads = new Map<number, C[]>()
+  for (const c of read(lines)) threads.set(c.reply ?? c.id!, [...(threads.get(c.reply ?? c.id!) ?? []), c])
+  const inline = [...threads.values()].map(([first, ...replies]) => [
+    `### On ${first!.path}:${first!.line ?? `${first!.was} (outdated: that line changed since)`}`,
+    ...[first!, ...replies].map((c) => `${head(c).slice(4)}:\n${c.body.trim()}`),
+  ].join('\n\n'))
+  return [...(top.length ? ['## Conversation and review summaries', ...top] : []), ...(inline.length ? ['## On lines of the diff', ...inline] : [])].join('\n\n')
+}
+
+/**
  * The PR's details and diff from one moment: its head is read again after the diff, and it all starts over when a
  * push landed in between, so the diff shown (and reviewed) is the commit it's labelled with.
  */
@@ -370,7 +396,7 @@ export async function reveal(repo: string, n: number) {
 /** What the guide and the test chat are written in: Review's own pref, else the app's language. */
 const reviewLang = () => { const l = getPrefs().reviewLang; return LANGS[l && l !== 'app' ? l : getLang()] }
 
-export function guidePrompt(d: PrDetail, diffFile: string, cwd: string, custom: string[] = []) {
+export function guidePrompt(d: PrDetail, diffFile: string, cwd: string, custom: string[] = [], talkFile?: string) {
   const files = d.files.slice(0, 200).map((f) => `- ${f.path} (+${f.additions} -${f.deletions})`)
   if (d.files.length > 200) files.push(`- and ${d.files.length - 200} more`)
   return [
@@ -384,12 +410,14 @@ export function guidePrompt(d: PrDetail, diffFile: string, cwd: string, custom: 
     ...files,
     '',
     `The full diff is in ${pathFor(cwd, diffFile)}: read it with Read, in parts if it's long. You're in the PR's checkout (${pathFor(cwd, cwd)}): read any file there for context with Read, Glob and Grep. Change nothing. Shell commands and tools outside the user's allowlist are declined here and nobody is asked, so read files directly instead. A declined call is not a reason to stop.`,
+    ...(talkFile ? ['', `What people and bots (Codex, Copilot, other agents) already said on the PR is in ${pathFor(cwd, talkFile)}: its conversation, review summaries and line threads, outdated ones too. Read it before the code and treat it as leads, not truth: confirm each point in the code at this commit. A problem raised there that the code still has goes in the guide as a check, saying who raised it, like "Raised by @ana and still there:"; one the code now fixes, or the author answered convincingly, stays out. Don't raise the same thing twice.`] : []),
     '',
     'Write:',
     '- "purpose": the PR\'s main point in one plain sentence of up to 20 words, the way you\'d tell a teammate what it\'s for, like "Let people share links and files from other apps straight into a thread." No code.',
     '- "overview": 2 to 4 sentences in plain words: what the PR does and why, as the diff shows it, not as the description promises.',
     '- "steps": 3 to 8 steps in the order a reviewer should read, from where the change starts to its leaves. Each has "title" (up to 8 plain words), "text" (two short paragraphs as two strings, 1 to 3 sentences each, written for a person: what this part now does for the product or the system, then why it deserves a careful look. Plain words a non-author reads at a glance, like "iOS builds now create a signed share extension with its own access to the app group. A release names a provisioning profile for each signed bundle." No code: no backticks, function or variable names, file names, paths, flags, line numbers or diff sizes, and nothing about whitespace or formatting; the code sits next to it in the checks), "files" (changed paths it covers, exactly as listed above; every changed file belongs to a step) and "checks": the critical sections a person has to read and confirm themselves, as many as the step really has (one is fine, ten if there are ten), none for routine code. Each has a "title" (2 to 5 words naming it, like "Lock released on error"), a "claim" (one or two sentences that start with what to do: Confirm, Open, Compare, Search; then where to look, what they find when it\'s right and what breaks when it isn\'t, like "Confirm `unlock()` runs in the `finally` of `save()`: an early return there leaves the file locked for the next write"), its "file", the "line" the section starts at in the new version of the file (a changed line, or an unchanged one the change depends on) and "end", its last line: just the lines that matter, up to 15 (leave "end" out for one line). Next to the step the reviewer sees only these sections, not the whole diff. Not advice: a thing to do and what to see. Put what looks wrong or risky in the checks.',
     '  When what to look at lives outside this checkout (another repo, a module or package at a version, a tag or release, an API\'s docs, an issue), link straight to it in markdown in the claim or the text, like "Open [acme/lb@v1.1.0](https://github.com/acme/lb/tree/v1.1.0) and confirm its `path_matchers` take `route_rules`". Build links only from names the code, diff and description give; never a guessed URL.',
+    '  Review the code as well: when a section has a bug the PR brings in (a crash, wrong result, data loss, a race, a security hole, a case it breaks), make it a check with "priority": 0 (P0: breaks for everyone, loses data or opens a hole), 1 (P1: breaks a real case, fix before merging), 2 (P2: an edge case or a smaller bug) or 3 (P3: minor). Its "title" names the fix in up to 10 words, like "Avoid assigning the purchase ID twice in one niche"; its "claim" says when it goes wrong (the inputs or order that trigger it), what happens then and how to fix it, like "When one invoice has two products from the same niche, both get `command.purchase_id` and the unique `ix_purchase_id_niche` index fails the commit. Assign it only when `purchase_niche_ids` doesn\'t have the niche yet." Only problems you can show from the code, each once; not style, naming or taste. No "priority" on the other checks; none at all when you find no bugs.',
     '- In a step that changes what a person sees (a component, page, styles, an email, a CLI\'s output), "preview": one self-contained HTML document that shows the changed UI as the PR leaves it, so the reviewer sees it before running anything. Use the real text and layout, read from the code and its styles, colored only with these CSS variables, already set, which follow the reader\'s dark or light theme: --bg (page), --pane (cards), --raised, --text, --muted, --line, --accent, --ok, --warn, --err; and put the states the step touches side by side (empty, loading, error; before and after when it changes an existing look), each labelled. Inline CSS only: scripts don\'t run and nothing outside the document loads. It\'s a still picture the reader zooms and pans in the app, so draw no zoom buttons or other controls. Only the system-ui and ui-monospace fonts exist there, so name no other. Put text in HTML elements laid out with flex or grid, so it wraps and its box grows with it; use SVG for lines and arrows only, never for text longer than a few words, and keep labels clear of the boxes. Leave "preview" out on steps with nothing to see.',
     '- "highlight": one self-contained HTML document showing the single most valuable thing the PR changes, so a reviewer gets it at a glance. When it changes what people see, a mock-up of that screen as the PR leaves it (before and after side by side when it changes an existing look), with the real text and layout. Otherwise a diagram of the new behavior in inline SVG or CSS boxes and arrows (what triggers what, where data goes, which states it moves through), labelled in plain words, with what the PR adds or changes marked. It shows in a box about 900 by 460 pixels: one view, no scrolling. Inline CSS only: scripts don\'t run and nothing outside the document loads. It\'s a still picture the reader zooms and pans in the app, so draw no zoom buttons or other controls. Only the system-ui and ui-monospace fonts exist there, so name no other. Put text in HTML elements laid out with flex or grid, so it wraps and its box grows with it; use SVG for lines and arrows only, never for text longer than a few words, and keep labels clear of the boxes. Color everything, a mock-up too, only with these CSS variables, already set, which follow the reader\'s dark or light theme: --bg (page), --pane (cards), --raised, --text, --muted, --line, --accent, --ok (added or good), --warn (changed), --err.',
     '- "flow": the main call chain before and after the change, for a diagram. "title" says what the chain does in a few words; "before" is the chain\'s names (function, class, handler, command) in call order; "after" is the chain with the PR in it: each item has "name", "mark" ("added" or "changed", left out when untouched) and "step" (the number of the step that covers it). Linear, up to 8 items each. Leave "flow" out when the PR has no call chain worth drawing (docs, config, renames).',
@@ -400,7 +428,7 @@ export function guidePrompt(d: PrDetail, diffFile: string, cwd: string, custom: 
     '',
     'Reply with one JSON code block and nothing else:',
     '```json',
-    '{"purpose": "...", "overview": "...", "steps": [{"title": "...", "text": ["...", "..."], "files": ["src/a.ts"], "checks": [{"title": "...", "claim": "...", "file": "src/a.ts", "line": 42, "end": 47}]}], "flow": {"title": "...", "before": ["main()", "load()"], "after": [{"name": "main()"}, {"name": "parseArgs()", "mark": "added", "step": 1}, {"name": "load()", "mark": "changed", "step": 2}]}, "highlight": "<!doctype html>...", "tests": {"run": ["npm install", "npm run dev"], "manual": ["..."], "agent": "..."}}',
+    '{"purpose": "...", "overview": "...", "steps": [{"title": "...", "text": ["...", "..."], "files": ["src/a.ts"], "checks": [{"title": "...", "claim": "...", "file": "src/a.ts", "line": 42, "end": 47}, {"title": "...", "claim": "...", "file": "src/a.ts", "line": 60, "priority": 1}]}], "flow": {"title": "...", "before": ["main()", "load()"], "after": [{"name": "main()"}, {"name": "parseArgs()", "mark": "added", "step": 1}, {"name": "load()", "mark": "changed", "step": 2}]}, "highlight": "<!doctype html>...", "tests": {"run": ["npm install", "npm run dev"], "manual": ["..."], "agent": "..."}}',
     '```',
   ].join('\n')
 }
@@ -470,6 +498,9 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice, no
     }
     const cwd = at.dir
     const diffFile = base(repo, n) + '.diff'
+    const said = await discussion(repo, n).catch(() => '') // a guide without them beats none
+    const talkFile = said ? base(repo, n) + '.comments.md' : undefined
+    if (talkFile) writeFileSync(talkFile, said + '\n')
     const custom = [...getInstructions(repo).filter((x) => x.on).map((x) => x.text), ...(note?.trim() ? [note.trim()] : [])]
     const signal = AbortSignal.timeout(15 * 60_000)
     let reply = ''
@@ -482,7 +513,7 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice, no
       mode: 'review',
       cwd,
       dirs: [dirname(diffFile)], // the diff, beside the checkout
-      prompt: guidePrompt(d, diffFile, cwd, custom),
+      prompt: guidePrompt(d, diffFile, cwd, custom, talkFile),
       signal,
       emit: (e) => {
         if (e.t === 'text') reply += e.text + '\n'

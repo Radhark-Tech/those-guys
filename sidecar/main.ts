@@ -2,6 +2,12 @@
 // shell. What only the OS can give comes from ./host, which asks the shell on the other end of stdin/stdout.
 import { listen, onShellGone, serve, tell } from './rpc'
 
+// The command line tool (`tg`, sidecar/cli.ts): this binary, run from a terminal. Before anything takes stdout over.
+if (process.argv[2] === '--cli') {
+  await (await import('./cli')).main(process.argv.slice(3))
+  process.exit(0)
+}
+
 const t0 = performance.now()
 /** Where the start spends its time, on stderr (`TG_BENCH=1`). */
 const trace = (what: string) => process.env.TG_BENCH && console.error(`[sidecar] ${Math.round(performance.now() - t0).toString().padStart(6)} ms  ${what}`)

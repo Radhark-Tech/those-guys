@@ -11,13 +11,14 @@ import { load, save, withLock } from './store'
 import { onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
 import * as pty from './pty'
 import * as ports from './ports'
-import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitStageContent, gitStash, gitStashPop, gitStashApply, gitStashDrop, gitStashList, gitLog, gitCommitFiles, isSha } from './git'
+import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitCleanBranches, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitStageContent, gitStash, gitStashPop, gitStashApply, gitStashDrop, gitStashList, gitLog, gitCommitFiles, isSha } from './git'
 import { inside, insideAny, listDir, createPath, renamePath, copyPath, trashPath, allFiles, search, replaceIn, headText, watchProject, viaProvider, pStat, pReaddir, pRead, pProbe, pWrite, pMkdir, pDelete, pRename } from './files'
 import * as lsp from './lsp'
 import { getPrefs, setPrefs, lookAssetPath, type Prefs } from './look'
 import * as accounts from './accounts'
 import * as chats from './chats'
 import * as mcp from './mcp'
+import { cliStatus, installCli } from './cliInstall'
 import * as mcpServers from './mcpServers'
 import * as history from './history'
 import * as workflows from './workflows'
@@ -241,7 +242,7 @@ function registerIpc() {
   // Local projects, files, Git, PTYs, the file provider, LSP and look import are handled in Tauri/Rust.
 
   // PR checkouts and WSL paths are not native filesystem roots, so retain an internal Bun fallback.
-  fallback('pty:create', (e, projectId: string, cmd?: string) => pty.createShell(e, projectId, projectPath(projectId), cmd))
+  fallback('pty:create', (e, projectId: string, cmd?: string, from?: string) => pty.createShell(e, projectId, projectPath(projectId), cmd, from))
   fallback('pty:write', (_e, id: string, data: string) => pty.writeShell(id, data))
   fallback('pty:resize', (_e, id: string, cols: number, rows: number) => pty.resizeShell(id, cols, rows))
   fallback('pty:kill', (_e, id: string) => pty.killShell(id))
@@ -252,6 +253,7 @@ function registerIpc() {
   fallback('git:status', (_e, projectId: string) => gitStatus(projectPath(projectId)))
   fallback('git:branches', (_e, projectId) => gitBranches(projectPath(projectId)))
   fallback('git:fetch', (_e, projectId) => gitFetch(projectPath(projectId)))
+  handle('git:cleanBranches', (_e, projectId) => gitCleanBranches(projectPath(projectId)))
   fallback('git:switch', (_e, projectId, name, create) => gitSwitch(projectPath(projectId), name, create))
   fallback('git:push', (_e, projectId) => gitPush(projectPath(projectId)))
   fallback('git:pull', (_e, projectId) => gitPull(projectPath(projectId)))
@@ -422,6 +424,8 @@ function registerIpc() {
 
   // Preferences, look import, clipboard/audio and other OS-local calls are handled in Tauri/Rust.
   handle('app:mcpSetup', (_e, cli) => mcp.setupCommand(cli))
+  handle('app:cli', () => cliStatus())
+  handle('app:installCli', () => installCli())
   handle('app:whatsNew', whatsNew)
   // Straight to this app's row in Notifications is handled in Tauri/Rust.
 
@@ -679,6 +683,7 @@ app.ready().then(() => {
   chats.onTurnEnd(sync.syncLater)
   registerIpc()
   if (getPrefs().mcp || mcp.devBuild) mcp.startMcp(mcpDeps)
+  mcp.startCli(mcpDeps)
   pty.writeShellHooks() // before the window: its shells start with the hook
   ports.startPorts(mcpDeps)
   if (getPrefs().awake) setAwake(true)

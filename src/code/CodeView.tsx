@@ -25,13 +25,11 @@ import { useCodeTheme } from './codeTheme'
 import { setCodeTermTheme, xtermTheme } from '../panes/terms'
 import { FILES } from '../../shared/types'
 import { t } from '../../shared/i18n'
+import { openSettings } from '../chrome/Onboarding'
 
 const SIDES = { files: kbd(t('Explorer ⌘⇧E')), search: kbd(t('Search ⌘⇧F')), git: kbd(t('Source Control ⌘⇧G')), outline: t('Outline') } // Outline is a section of the Explorer
 const ACTS: [keyof typeof SIDES, CiName][] = [['files', 'files'], ['search', 'search'], ['git', 'source-control'], ['outline', 'list-tree']]
-const openEditorSettings = () => {
-  useApp.setState({ view: 'settings' })
-  setTimeout(() => document.querySelector('[data-card="code"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60)
-}
+const openEditorSettings = () => openSettings('code')
 
 /** A drag handle that reports the pointer's travel since the drag began. */
 function Resizer({ dir, onDrag }: { dir: 'x' | 'y'; onDrag: (delta: number, start: boolean) => void }) {

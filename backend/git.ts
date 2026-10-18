@@ -1,7 +1,7 @@
 import type { GitStatus } from '../shared/types'
 import type { Change, Changes, Commit } from '../shared/contracts'
 export type { Change, Changes, Commit } from '../shared/contracts'
-import { execIn } from './platform'
+import { execIn, freshPath, which } from './platform'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -88,6 +88,34 @@ async function tryGit(cwd: string, args: string[], timeout?: number): Promise<st
 export function gitSwitch(cwd: string, name: string, create: boolean): Promise<string | null> {
   if (!name.trim() || name.startsWith('-')) return Promise.resolve(t('Not a valid branch name.'))
   return tryGit(cwd, create ? ['switch', '-c', name.trim()] : ['switch', name])
+}
+
+/**
+ * Deletes the local branches whose remote side is done (as of the last fetch): its PR merged or closed, its remote branch deleted,
+ * or merged into the default branch. Only when nothing would be lost (every commit is on a remote, or the tip is the PR's head);
+ * never the default branch or one checked out in a worktree. Returns the deleted names.
+ */
+export async function gitCleanBranches(cwd: string): Promise<string[]> {
+  const git = async (...args: string[]) => (await run('git', args, { cwd })).stdout.trim()
+  const base = await git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD').catch(() => '') // origin/main
+  const prs = await (async () => {
+    if (!which('gh')) freshPath()
+    const { stdout } = await run('gh', ['pr', 'list', '--state', 'all', '--limit', '1000', '--json', 'headRefName,headRefOid,state'], { cwd, timeout: 60_000 })
+    return JSON.parse(stdout) as { headRefName: string; headRefOid: string; state: string }[]
+  })().catch(() => []) // no gh, not GitHub, offline: git alone decides
+  const open = new Set(prs.filter((p) => p.state === 'OPEN').map((p) => p.headRefName))
+  const gone: string[] = []
+  for (const line of (await git('for-each-ref', '--format=%(refname:short)%00%(objectname)%00%(upstream)%00%(upstream:track)%00%(worktreepath)', 'refs/heads')).split('\n')) {
+    const [b, sha, up, track, wt] = line.split('\0')
+    if (!b || wt || open.has(b) || `origin/${b}` === base) continue
+    const closed = prs.filter((p) => p.headRefName === b && p.state !== 'OPEN') // merged or closed
+    const merged = !!up && !!base && (await git('merge-base', '--is-ancestor', sha, base).then(() => true, () => false))
+    if (!(closed.length || track === '[gone]' || merged)) continue
+    // nothing lost: the tip is the closed PR's head, or every commit is on a remote
+    if (closed.some((p) => p.headRefOid === sha) || !(await git('rev-list', '--max-count=1', sha, '--not', '--remotes'))) gone.push(b)
+  }
+  if (gone.length) await git('branch', '-D', ...gone)
+  return gone
 }
 
 export const gitPush = (cwd: string) => tryGit(cwd, ['push', '-u', 'origin', 'HEAD'])
