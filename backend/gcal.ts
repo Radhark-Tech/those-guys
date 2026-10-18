@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { createHash, randomBytes } from 'node:crypto'
 import { load, save } from './store'
 import { send, showApp } from './chats'
-import { getPrefs } from './look'
+import { getPrefs, setPrefs } from './look'
 import { log } from './log'
 import * as meetings from './meetings'
 import * as quick from './quick'
@@ -23,7 +23,7 @@ const ID: string | undefined = import.meta.env.MAIN_VITE_GOOGLE_CLIENT_ID
 const SECRET: string | undefined = import.meta.env.MAIN_VITE_GOOGLE_CLIENT_SECRET
 export const configured = () => !!(ID && SECRET)
 const CALENDARS = ['https://www.googleapis.com/auth/calendar.calendarlist.readonly', 'https://www.googleapis.com/auth/calendar.events']
-const SCOPES = ['openid', 'email', ...CALENDARS]
+const SCOPES = ['openid', 'email', 'profile', ...CALENDARS] // profile: the account's picture, for the app's avatar
 const FAKE = process.env.TG_GOOGLE_API // a local fake Google in tests
 const AUTH = FAKE ? `${FAKE}/auth` : 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN = FAKE ? `${FAKE}/token` : 'https://oauth2.googleapis.com/token'
@@ -33,8 +33,8 @@ const API = FAKE ? `${FAKE}/calendar/v3` : 'https://www.googleapis.com/calendar/
 const seal = async (s: string) => (FAKE ? s : secrets.seal(s))
 const unseal = async (s: string) => (FAKE ? s : secrets.unseal(s))
 
-/** An account as kept: its refresh token (encrypted) and the calendars switched on or off by hand. */
-type Saved = { email: string; token: string; on?: Record<string, boolean> }
+/** An account as kept: its refresh token (encrypted), the calendars switched on or off by hand, and its picture's URL. */
+type Saved = { email: string; token: string; on?: Record<string, boolean>; picture?: string }
 const FILE = 'google.json'
 const CACHE = 'calendar.json' // the last read, so the app opens with it before Google answers
 const saved = () => load<Saved[]>(FILE, [])
@@ -129,12 +129,13 @@ export async function connect(): Promise<GAccount[]> {
   const r = await post(TOKEN, { code, client_id: ID!, client_secret: SECRET!, redirect_uri: redirect, grant_type: 'authorization_code', code_verifier: verifier })
   const granted = String(r.scope ?? '').split(' ')
   if (!CALENDARS.every((s) => granted.includes(s))) throw new Error(t('Google didn’t give access to your calendars: connect again and tick both calendar boxes.'))
-  const email: string = JSON.parse(Buffer.from(String(r.id_token).split('.')[1], 'base64url').toString()).email
+  const { email, picture } = JSON.parse(Buffer.from(String(r.id_token).split('.')[1], 'base64url').toString()) as { email?: string; picture?: string }
   if (!email || !r.refresh_token) throw new Error(t('Google sign-in failed.'))
   const list = saved()
   const had = list.find((s) => s.email === email)
   const sealed = await seal(r.refresh_token)
-  save(FILE, [...list.filter((s) => s.email !== email), { email, token: sealed, ...(had?.on ? { on: had.on } : {}) }])
+  save(FILE, [...list.filter((s) => s.email !== email), { email, token: sealed, ...(had?.on ? { on: had.on } : {}), ...(picture ? { picture } : {}) }])
+  void usePhoto()
   access.set(email, { token: r.access_token, exp: Date.now() + r.expires_in * 1000 })
   delete errors[email]
   await refresh()
@@ -150,7 +151,29 @@ export async function remove(email: string) {
   access.delete(email)
   events = events.filter((e) => e.account !== email)
   persist()
+  void usePhoto()
   if (s) await post(REVOKE, { token: await unseal(s.token) }).catch((err) => log('gcal', `revoke: ${err}`))
+}
+
+/**
+ * The avatar shows the picture of the first account that has one (signed in before pictures were asked for: none until
+ * it connects again), kept in the prefs as a small data URL so it shows offline and syncs; '' when no account has one.
+ */
+async function usePhoto() {
+  const url = saved().find((s) => s.picture)?.picture
+  let photo = ''
+  try {
+    if (url) {
+      const res = await fetch(url.replace(/=s\d+(-c)?$/, '') + '=s192-c') // 192px: sharp at 2x in the Settings header
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      photo = `data:${res.headers.get('content-type')?.split(';')[0] ?? 'image/jpeg'};base64,${Buffer.from(await res.arrayBuffer()).toString('base64')}`
+    }
+  } catch (err) {
+    return log('gcal', `picture: ${err}`) // keeps the one there is
+  }
+  if (photo === (getPrefs().photo ?? '')) return
+  setPrefs({ photo })
+  send('prefs:changed', { photo })
 }
 
 /** Count a calendar's meetings or not. */

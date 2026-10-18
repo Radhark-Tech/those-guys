@@ -678,6 +678,7 @@ export const PrefsPatchSchema = z.object({
   mcp: z.boolean(),
   awake: z.boolean(),
   name: z.string(),
+  photo: z.string().max(300_000).regex(/^(data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+)?$/), // only a picture, synced from settings.json
   onboard: z.enum(['name', 'notify', 'look', 'sync', 'import', 'done']),
   theme: z.enum(['system', 'light', 'dark']),
   darkTheme: z.enum(Object.keys(DARK_THEMES) as [DarkTheme, ...DarkTheme[]]),

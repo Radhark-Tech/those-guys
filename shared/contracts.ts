@@ -34,6 +34,8 @@ export interface Prefs {
   mcp?: boolean
   awake?: boolean
   name?: string
+  /** the avatar's picture, from a connected Google account (backend/gcal.ts): a data URL, '' for none */
+  photo?: string
   onboard?: 'name' | 'notify' | 'look' | 'sync' | 'import' | 'done'
   theme?: 'system' | 'light' | 'dark'
   darkTheme?: DarkTheme

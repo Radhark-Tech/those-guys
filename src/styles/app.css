@@ -976,6 +976,8 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 /* ---------- onboarding + profile ---------- */
 .avatar { align-self:center; margin:-8px 12px 0 auto; width:26px; height:26px; border-radius:50%; display:grid; place-items:center; background:var(--brand); color:#fff; font-weight:700; font-size:12px; -webkit-app-region:no-drag }
 .avatar.big { width:40px; height:40px; font-size:17px; border-radius:8px; flex:none; margin:0 }
+.avatar img { width:100%; height:100%; border-radius:inherit; object-fit:cover }
+.avatar:has(img) { background:none }
 
 /* ---------- ports (chrome/Ports.tsx) ---------- */
 .portsbtn { position:relative; align-self:center; margin:-8px 8px 0 auto; width:26px; height:26px; flex:none; display:grid; place-items:center; border-radius:7px; color:var(--muted); background:var(--raised); border:1px solid var(--line2) }
@@ -1153,6 +1155,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .setv .card { background:var(--pane); border:1px solid var(--line); border-radius:10px; padding:10px 16px 14px; display:flex; flex-direction:column; gap:8px; --kb:var(--pane) }
 .setv .card p { margin:0; color:var(--muted) }
 .setv .card .onbin { width:240px }
+.setv .card .avatar.big { width:44px; height:44px; border-radius:50%; font-size:18px }
 /* the command line tool's commands: Settings › Command line and What's new */
 .clicmds { display:flex; flex-direction:column; gap:12px }
 .clicmds dl { margin:0; display:grid; grid-template-columns:max-content 1fr; column-gap:18px }

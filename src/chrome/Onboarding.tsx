@@ -155,6 +155,11 @@ const withEl = (text: string, slot: string, el: ReactNode) => {
 }
 
 const initial = (name?: string) => (name?.trim()[0] ?? '?').toUpperCase()
+/** Inside an .avatar: the Google picture when there is one (backend/gcal.ts), else the name's initial. */
+function Face({ name }: { name?: string }) {
+  const photo = useProfile((s) => s.prefs?.photo)
+  return photo ? <img src={photo} alt="" /> : <>{initial(name)}</>
+}
 
 /** Sync with GitHub through gh: on another computer already, its name, settings, chats, workflows and meetings come over. */
 function SyncStep({ fresh }: { fresh: () => void }) {
@@ -629,7 +634,7 @@ function CliCommands() {
 /** The avatar in the top bar that opens Settings. */
 export function Avatar() {
   const name = useProfile((s) => s.prefs?.name)
-  return <button className="avatar" title={kbd(name ? t('{name} · settings ⌘,', { name }) : t('Settings ⌘,'))} aria-label={t('Settings')} onClick={() => set({ view: 'settings' })}>{initial(name)}</button>
+  return <button className="avatar" title={kbd(name ? t('{name} · settings ⌘,', { name }) : t('Settings ⌘,'))} aria-label={t('Settings')} onClick={() => set({ view: 'settings' })}><Face name={name} /></button>
 }
 
 /** The Code tab's editor: over the imported look, applied live. */
@@ -679,18 +684,23 @@ export function openSettings(tab: SettingsTab) {
 export function Settings() {
   const name = useProfile((s) => s.prefs?.name) ?? ''
   const tab = useProfile((s) => s.tab)
+  const photo = useProfile((s) => s.prefs?.photo)
   const [draft, setDraft] = useState(name)
   const agy = useApp((s) => s.accounts.some((a) => a.account.provider === 'antigravity'))
   const icons = useRailIcons()
   useEffect(() => setDraft(name), [name])
   type Tab = [SettingsTab, string, string, () => ReactNode]
   const tabs = ([
-    ['profile', '--claude', t('Profile'), () => (
+    ['profile', '--claude', t('Profile'), () => <>
       <label className="tgl">
         <span>{t('Your name')}</span>
         <input className="onbin" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => draft.trim() && setPref({ name: draft.trim() })} maxLength={40} aria-label={t('Your name')} />
       </label>
-    )],
+      <div className="tgl" style={{ cursor: 'default' }}>
+        <span>{t('Picture')}<small>{photo ? t('From your Google account.') : t('Connect Google in Google Calendar (again, if it was connected before) to use your Google picture.')}</small></span>
+        <span className="avatar big"><Face name={draft || name} /></span>
+      </div>
+    </>],
     ['notify', '--warn', t('Notifications & sounds'), () => <>
       <NotifySettings />
       <div className="onbrow">
@@ -712,7 +722,7 @@ export function Settings() {
     </>],
   ] as (Tab | false)[]).filter((x): x is Tab => !!x)
   const cur = tabs.find((x) => x[0] === tab) ?? tabs[0]
-  const icon = (id: SettingsTab) => (id === 'profile' ? <span className="avatar">{initial(draft || name)}</span> : <SettingIcon name={id === 'cli' ? 'console' : id} set={icons} />)
+  const icon = (id: SettingsTab) => (id === 'profile' ? <span className="avatar"><Face name={draft || name} /></span> : <SettingIcon name={id === 'cli' ? 'console' : id} set={icons} />)
   return (
     <div className="view setv">
       <nav className="setnav" role="tablist" aria-label={t('Settings')}>

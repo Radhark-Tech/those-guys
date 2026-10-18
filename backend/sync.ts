@@ -191,7 +191,7 @@ export function missingHere(): { provider: Provider; on: string }[] {
 /* ---------- settings: the folder's settings.json ↔ prefs ---------- */
 
 // What follows you; the rest (sync itself, onboarding, offers answered, mcp, awake) is this computer's.
-const SETTINGS = ['name', 'theme', 'darkTheme', 'lightTheme', 'monoFont', 'notify', 'soundDecision', 'sound', 'railIcons', 'lang'] as const
+const SETTINGS = ['name', 'photo', 'theme', 'darkTheme', 'lightTheme', 'monoFont', 'notify', 'soundDecision', 'sound', 'railIcons', 'lang'] as const
 const settingsFile = () => join(home(), 'settings.json')
 // Set by index.ts: what a pref change does in main, and telling the window.
 let settingsChanged: (p: Partial<Prefs>) => void = () => {}
