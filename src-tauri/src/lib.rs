@@ -13,6 +13,8 @@ mod menus;
 #[cfg(target_os = "macos")]
 mod mic;
 mod native;
+#[cfg(target_os = "macos")]
+mod notify_mac;
 mod pty;
 mod rpc;
 mod watch;
@@ -752,6 +754,10 @@ pub fn run() {
         .setup(|app| {
             trace("setup");
             let handle = app.handle().clone();
+            #[cfg(target_os = "macos")]
+            if notify_mac::bundled() {
+                notify_mac::init(&handle);
+            }
             let state = app.state::<Shared>();
             let displays = native::displays(&handle);
             let resources = app

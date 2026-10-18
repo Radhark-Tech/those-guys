@@ -53,7 +53,13 @@ pub fn notify(app: &AppHandle, params: &Value) -> Result<(), String> {
     let body = params.get("body").and_then(Value::as_str).unwrap_or("").to_string();
     let silent = params.get("silent").and_then(Value::as_bool).unwrap_or(false);
     #[cfg(target_os = "macos")]
+    if crate::notify_mac::bundled() {
+        crate::notify_mac::show(id, &title, &body, silent);
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
     {
+        // dev (no app bundle): the old API, which current macOS mostly ignores
         let app = app.clone();
         // Waits for the click on its own thread; the click is told to the app's logic, which brings the window up.
         std::thread::spawn(move || {
