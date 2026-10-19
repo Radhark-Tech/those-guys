@@ -18,7 +18,8 @@ const swiftc = (...args) => run('xcrun', ['swiftc', '-O', '-swift-version', '5',
 
 rmSync(appex, { recursive: true, force: true })
 mkdirSync(`${appex}/Contents/MacOS`, { recursive: true })
-swiftc('-parse-as-library', '-application-extension', '-framework', 'WidgetKit', '-framework', 'SwiftUI', `${dir}/Widgets.swift`, '-o', `${appex}/Contents/MacOS/TGWidgets`)
+// an extension starts in NSExtensionMain (as Xcode links it), which finds the @main bundle; Swift's own main traps
+swiftc('-parse-as-library', '-application-extension', '-Xlinker', '-e', '-Xlinker', '_NSExtensionMain', '-framework', 'WidgetKit', '-framework', 'SwiftUI', `${dir}/Widgets.swift`, '-o', `${appex}/Contents/MacOS/TGWidgets`)
 writeFileSync(`${appex}/Contents/Info.plist`, readFileSync(`${dir}/Info.plist`, 'utf8').replaceAll('VERSION', version))
 run('codesign', ['-f', '-s', identity, '--entitlements', `${dir}/Widgets.entitlements`, appex])
 
