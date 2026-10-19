@@ -16,24 +16,28 @@ const keyOf = (pid: string, aid: string) => `${pid}:${aid}`
 const failing = (s?: McpServer) => s?.status === 'failed' || s?.status === 'needs-auth'
 // an ask stays while its server is still not up: a pending mid-reconnect keeps the row, so a failed result shows
 const unsettled = (s?: McpServer) => !!s && s.status !== 'connected' && s.status !== 'disabled'
-/** The servers in a fresh list to prompt for, once per failure: a connected one is forgotten, a failing one not in prompted (keyed list key:server) is added and returned. */
-export function newlyFailing(k: string, list: McpServer[], prompted: Set<string>): McpServer[] {
+/**
+ * The servers in a fresh list to prompt for, once per failure: a connected one is forgotten, a failing one not in prompted (keyed list key:server) is added and returned.
+ * A failed one prompts only once it was seen connected (up): one that never came up, like a dev app's socket while the dev app is off, just stays in the popover.
+ */
+export function newlyFailing(k: string, list: McpServer[], prompted: Set<string>, up: Set<string>): McpServer[] {
   return list.filter((s) => {
     const p = `${k}:${s.name}`
-    if (s.status === 'connected') prompted.delete(p)
-    if (!failing(s) || prompted.has(p)) return false
+    if (s.status === 'connected') (prompted.delete(p), up.add(p))
+    if (!failing(s) || prompted.has(p) || (s.status === 'failed' && !up.has(p))) return false
     prompted.add(p)
     return true
   })
 }
 const PROMPTED = 'tg.mcpPrompted' // survives restarts, so a server still failing then doesn't prompt again
 let prompted: Set<string> | undefined
+const up = new Set<string>() // this run's servers seen connected
 function setList(id: string, aid: string, servers: McpServer[] | false) {
   const k = keyOf(id, aid)
   useMcp.setState((s) => ({ lists: { ...s.lists, [k]: servers } }))
   if (!servers) return
   prompted ??= new Set(JSON.parse(localStorage.getItem(PROMPTED) ?? '[]'))
-  const fresh = newlyFailing(k, servers, prompted)
+  const fresh = newlyFailing(k, servers, prompted, up)
   localStorage.setItem(PROMPTED, JSON.stringify([...prompted]))
   useMcp.setState((s) => ({
     asks: [...s.asks.filter((a) => keyOf(a.id, a.aid) !== k || (unsettled(servers.find((x) => x.name === a.name)) && !fresh.some((x) => x.name === a.name))), ...fresh.map((x) => ({ id, aid, name: x.name }))],
