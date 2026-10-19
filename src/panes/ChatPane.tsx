@@ -1059,6 +1059,8 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   // Stop takes a moment to land; the button says so until the chat goes idle.
   const [stopping, setStopping] = useState(false)
   const laterBtn = useRef<HTMLButtonElement>(null)
+  // a time picked before the prompt is written: Enter then schedules it for then
+  const [armed, setArmed] = useState<number | null>(null)
   const busyNow = !!useApp((s) => s.chats[chatId]?.busy)
   // the team chips only make sense while a worker is on it (busy covers waiting on your OK too)
   const workerBusy = useApp((s) => Object.values(s.chats[chatId]?.meta.team?.chats ?? {}).some((id) => s.chats[id]?.busy))
@@ -1110,17 +1112,24 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
     remember(t, path)
     walk.current = past.current = null
     peak.current = lost.current = ''
-    if (busy && !/^\/new\s*$/.test(t.trim())) steer(chatId, t, imgs)
+    if (armed != null && t.trim()) {
+      call('chats:schedule', chatId, armed, t, imgs)
+      setArmed(null)
+    } else if (busy && !/^\/new\s*$/.test(t.trim())) steer(chatId, t, imgs)
     else send(chatId, t, imgs)
     setText('')
     setImgs([])
   }
   // Send later: the backend keeps it on the chat and sends it then; one per chat, a new one replaces it
-  const later = () => laterBtn.current && text.trim() && popAt(laterBtn.current, <SendLater accountId={meta.model.accountId} onPick={(at) => {
-    remember(text, path)
-    call('chats:schedule', chatId, at, text, imgs)
-    setText('')
-    setImgs([])
+  // with nothing typed yet the time waits for the prompt; with one, it's scheduled right away
+  const later = () => laterBtn.current && popAt(laterBtn.current, <SendLater accountId={meta.model.accountId} onPick={(at) => {
+    if (!text.trim()) setArmed(at)
+    else {
+      remember(text, path)
+      call('chats:schedule', chatId, at, text, imgs)
+      setText('')
+      setImgs([])
+    }
     ta.current?.focus()
   }} />)
   const scheduled = meta.scheduled
@@ -1218,7 +1227,15 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
             {chat.queue.map((m, i) => <li key={i}><span>{m.text}</span>{m.imgs.length > 0 && <small>+{m.imgs.length} img</small>}<button title={t('Remove from queue')} onClick={() => unqueue(chatId, i)}>×</button></li>)}
           </ol>
         ) : null}
-        {scheduled && (
+        {armed != null && (
+          <div className="sched">
+            <G><path d={CLOCK} /></G>
+            <span>{t('Enter schedules it for {when}', { when: whenText(armed) })}</span>
+            <button onClick={later}>{t('Change')}</button>
+            <button className="x" title={t('Cancel')} aria-label={t('Cancel')} onClick={() => setArmed(null)}>×</button>
+          </div>
+        )}
+        {scheduled && armed == null && (
           <div className="sched">
             <G><path d={CLOCK} /></G>
             <span title={scheduled.text}>{t('Sends {when}', { when: whenText(scheduled.at) })} · <i>{scheduled.text}</i></span>
@@ -1274,6 +1291,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
             if (e.key === 'Tab' && text.trim()) { e.preventDefault(); queue(); return }
             if (e.key === 'Enter' && e.shiftKey && e.metaKey) { e.preventDefault(); later(); return }
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() }
+            if (e.key === 'Escape' && armed != null) { setArmed(null); return }
             if (e.key === 'Escape' && busy) stop()
             const caret = e.currentTarget.selectionStart
             if (!menu.length && !e.shiftKey && !e.altKey && !e.metaKey && e.currentTarget.selectionEnd === caret) {
@@ -1301,8 +1319,8 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
                 {stopping ? t('interrupting…') : <span><b>esc</b> {agy ? t('to stop') : t('to interrupt')}</span>}
               </button>
             : <span className="split">
-                <button className="sendb" onClick={() => submit()} aria-label={t('Send')} title={t('Send')}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>
-                <button className="later" ref={laterBtn} onClick={later} disabled={!text.trim()} aria-label={t('Send later')} title={kbd(t('Send later ⇧⌘↩'))}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg></button>
+                <button className="sendb" onClick={() => submit()} aria-label={armed != null ? t('Schedule') : t('Send')} title={armed != null ? t('Schedule') : t('Send')}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d={armed != null ? CLOCK : 'M12 19V5M6 11l6-6 6 6'} /></svg></button>
+                <button className="later" ref={laterBtn} onClick={later} aria-label={t('Send later')} title={kbd(t('Send later ⇧⌘↩'))}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg></button>
               </span>}
         </div>
       </div>

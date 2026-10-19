@@ -540,7 +540,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .queue span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .queue small { color:var(--faint) }
 .queue button { color:var(--faint); padding:0 4px } .queue button:hover { color:var(--err) }
-.comp:has(.queue) .cph { display:none }
+.comp:has(.queue) .cph, .comp:has(.sched) .cph { display:none }
 .comp .thumbs { padding:10px 12px 0 }
 .thumbs em { position:absolute; left:4px; bottom:4px; max-width:88px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:10px var(--mono); font-style:normal; padding:0 4px; border-radius:3px; background:rgb(0 0 0 / .6); color:#fff; pointer-events:none }
 .comp:has(.thumbs) .cph { top:88px }
@@ -606,7 +606,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .split .later { width:24px; display:grid; place-items:center; padding-right:3px; border-left:1px solid color-mix(in srgb, var(--pane) 30%, transparent) }
 .split .later .g { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2.6; stroke-linecap:round; stroke-linejoin:round }
 .split button:hover:not(:disabled) { background:rgb(255 255 255 / .1) }
-.split .later:disabled { cursor:default } .split .later:disabled .g { opacity:.45 }
 .sendlater { min-width:250px }
 .sendlater button small { margin-left:auto; padding-left:12px; color:var(--faint) }
 .sendlater form { display:flex; gap:6px; padding:4px 5px }

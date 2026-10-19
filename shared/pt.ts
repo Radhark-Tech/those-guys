@@ -1928,4 +1928,6 @@ export const PT: Record<string, string> = {
   'Schedule': 'Agendar',
   'Send now': 'Enviar agora',
   'Send later ⇧⌘↩': 'Enviar depois ⇧⌘↩',
+  'Enter schedules it for {when}': 'Enter agenda para {when}',
+  'Change': 'Trocar',
 }
