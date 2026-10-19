@@ -1,5 +1,5 @@
 import { Fragment, memo, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { useApp, get, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
+import { useApp, get, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, effortsOf, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
 import { addPane, enqueue, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
 import { call, errText, isWin, slash, kbd, mod, OS } from '../api'
 import { popAt, closePop, menuAt, openMenu, noAutocorrect, type MenuItem } from '../ui'
@@ -397,7 +397,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
           <span className="pet" style={{ color: `var(${acctColor(model.accountId)})` }}><AgentPet provider={acct(model.accountId)?.account.provider} /></span>
           <b>{hello()}</b>
           <span>{t('{model} is here and ready when you are.', { model: modelLabel(model) })}</span>
-          <span className="keys"><span><kbd>/</kbd> {t('commands')}</span><span><kbd>↑</kbd> {t('past prompts')}</span><span><kbd>⇧Tab</kbd> {t('plan')}</span></span>
+          <span className="keys"><span><kbd>/</kbd> {t('commands')}</span><span><kbd>↑</kbd> {t('past prompts')}</span><span><kbd>⇧Tab</kbd> {t('plan')}</span><span><kbd>⌘↑↓</kbd> {t('effort')}</span></span>
         </div>
       )}
       {out}
@@ -1180,6 +1180,13 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
           onKeyDown={(e) => {
             if (e.ctrlKey && e.key === 'c' && busy) { e.preventDefault(); stop(); return }
             if (e.ctrlKey && e.key === 'r') { e.preventDefault(); setSearch({ q: '', i: 0, list: [] }); pastPrompts().then((list) => setSearch((s) => s && { ...s, list })); return }
+            if (e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+              // ⌘↑ / ⌘↓: this chat's effort one step up or down
+              const es = effortsOf(meta.model)
+              const next = es[es.indexOf(meta.model.effort) + (e.key === 'ArrowUp' ? 1 : -1)]
+              if (next) { e.preventDefault(); const m = { ...meta.model, effort: next }; rememberModel(m); setChatModel(pid, chatId, m) }
+              return
+            }
             if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); setStage(STAGES[(STAGES.findIndex(([s]) => s === stage) + 1) % STAGES.length][0]); return }
             if (menu.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setPick((sel + (e.key === 'ArrowDown' ? 1 : menu.length - 1)) % menu.length); return }
             if (menu.length && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey))) { e.preventDefault(); choose(menu[sel], e.key === 'Enter'); return }

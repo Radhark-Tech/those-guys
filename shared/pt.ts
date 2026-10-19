@@ -331,6 +331,7 @@ export const PT: Record<string, string> = {
   'commands': 'comandos',
   'past prompts': 'prompts anteriores',
   'plan': 'planejar',
+  'effort': 'esforço',
   'Working…': 'Trabalhando…',
   '(enter to steer · tab to queue · esc to interrupt)': '(enter para redirecionar · tab para enfileirar · esc para interromper)',
   'done': 'concluído',
