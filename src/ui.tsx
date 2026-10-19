@@ -26,8 +26,9 @@ interface UiState {
   menu: { x: number; y: number; items: MenuItem[] } | null
   pop: { x: number; y: number; below?: boolean; node: ReactNode } | null
   confirm: { title: string; body: ReactNode; yes: string; onYes: () => void } | null
+  view: { images: { src: string; alt: string }[]; i: number } | null
 }
-export const useUi = create<UiState>(() => ({ menu: null, pop: null, confirm: null }))
+export const useUi = create<UiState>(() => ({ menu: null, pop: null, confirm: null, view: null }))
 
 /** Leaves an open popover alone, so a popover can have its own right-click menu. */
 export const openMenu = (x: number, y: number, items: MenuItem[]) => useUi.setState({ menu: { x, y, items } })
@@ -45,6 +46,8 @@ export const noAutocorrect = { autoCorrect: 'off', spellCheck: false, writingsug
 export const closePop = () => useUi.setState({ pop: null })
 export const closeMenu = () => useUi.setState({ menu: null })
 export const confirmDlg = (c: UiState['confirm']) => useUi.setState({ confirm: c })
+/** Show images full size over the app, starting at `i`; ← → go through them. */
+export const viewImages = (images: { src: string; alt: string }[], i = 0) => useUi.setState({ view: { images, i } })
 
 /** Whether the editor has unsaved files: set by the code store once it loads (none before). */
 let unsaved = () => false
@@ -137,6 +140,28 @@ function Confirm() {
   )
 }
 
+function Viewer() {
+  const { images, i } = useUi((s) => s.view)!
+  const close = () => useUi.setState({ view: null })
+  const go = (d: number) => useUi.setState({ view: { images, i: (i + d + images.length) % images.length } })
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => images.length > 1 && (e.key === 'ArrowRight' ? go(1) : e.key === 'ArrowLeft' && go(-1))
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  })
+  const img = images[i]
+  return (
+    <div className="scrim imgbox" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <img src={img.src} alt={img.alt} onClick={close} />
+      <p>{img.alt}{images.length > 1 && ` · ${i + 1}/${images.length}`}</p>
+      {images.length > 1 && <>
+        <button className="ibprev" aria-label={t('Previous')} onClick={() => go(-1)}><svg viewBox="0 0 24 24" aria-hidden><path d="M15 6l-6 6 6 6" /></svg></button>
+        <button className="ibnext" aria-label={t('Next')} onClick={() => go(1)}><svg viewBox="0 0 24 24" aria-hidden><path d="M9 6l6 6-6 6" /></svg></button>
+      </>}
+    </div>
+  )
+}
+
 /** A sidebar header's "+ New" button, styled like the toolbar's .ib buttons. */
 export const NewButton = ({ title, onClick }: { title: string; onClick: () => void }) => (
   <button className="ib" style={{ ['--c' as any]: 'var(--brand)' }} title={title} onClick={onClick}>
@@ -145,14 +170,14 @@ export const NewButton = ({ title, onClick }: { title: string; onClick: () => vo
 )
 
 export function Overlays() {
-  const { menu, pop, confirm } = useUi()
+  const { menu, pop, confirm, view } = useUi()
   const toast = useApp((s) => s.toast)
   useEffect(() => {
     const down = (e: MouseEvent) => {
       const t = e.target as Element
       if (!t.closest('.pop')) useUi.setState({ menu: null, pop: null })
     }
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && useUi.setState({ menu: null, pop: null, confirm: null })
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && useUi.setState({ menu: null, pop: null, confirm: null, view: null })
     const blur = () => useUi.setState({ menu: null, pop: null }) // a click in another app
     addEventListener('mousedown', down)
     addEventListener('keydown', key)
@@ -170,6 +195,7 @@ export function Overlays() {
       {pop && <Pop />}
       {menu && <Menu />}
       {confirm && <Confirm />}
+      {view && <Viewer />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </>
   )

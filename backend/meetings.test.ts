@@ -30,6 +30,7 @@ vi.mock('./chats', () => ({
   markDone: vi.fn(),
   setMode: (id: string, mode: string) => void (fake.created.find((c) => c.id === id).mode = mode),
   showApp: () => true,
+  sendTo: (_to: string, ch: string, payload: unknown) => void fake.sent.push([ch, payload]),
   setTitle: (id: string, title: string) => void fake.titles.push([id, title]),
   createChat: (projectId: string, model: unknown, mode: string, extra: any) => {
     const meta = { id: `c${fake.created.length}`, projectId, model, mode, ...extra }
@@ -52,7 +53,7 @@ vi.mock('./workflows', async () => ({
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
-import { actionItems, askChat, brief, getMeeting, listMeetings, meetingChat, nameFrom, openItems, pauseMeeting, previous, saveNotes, saveSnapshot, searchMeetings, setLabel, snapshotPath, startMeeting, stopMeeting, summarize, current } from './meetings'
+import { actionItems, askChat, brief, getMeeting, listMeetings, meetingChat, nameFrom, openItems, pauseMeeting, previous, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, startMeeting, stopMeeting, summarize, current } from './meetings'
 import { transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
 
@@ -84,7 +85,7 @@ describe('a recording', () => {
     say(p, { t: 'seg', who: 'them', text: 'Bom dia.', final: true, began: m.startedAt + 2000 })
     say(p, { t: 'seg', who: 'me', text: '', final: true, began: m.startedAt + 3000 })
     await tick()
-    expect(current()).toEqual({ id: m.id, status: 'recording' })
+    expect(current()).toEqual({ id: m.id, status: 'recording', mic: '' })
     const { transcript } = getMeeting(m.id)
     expect(transcript).toMatch(/^# Weekly Sync\n\n_.* · Português_\n\n\*\*Them\*\* \[00:00:02\]: Bom dia\.\n\n$/)
     expect(fake.sent.filter(([c]) => c === 'meeting:segment').map(([, s]) => [s.final, s.text.trim()])).toEqual([[false, 'Bom'], [true, expect.stringMatching(/Bom dia/)], [true, '']])
@@ -96,6 +97,7 @@ describe('a recording', () => {
     expect(listMeetings()[0].endedAt).toBeGreaterThanOrEqual(m.startedAt)
     expect(fake.fired).toEqual([['meeting-transcript', join(fake.home, 'those-guys', 'meetings', m.id)]])
     expect(fake.sent).toContainEqual(['meeting:state', { id: m.id, status: 'stopped', error: undefined }])
+    expect(fake.sent).toContainEqual(['meetings:open', { id: m.id }]) // the finished meeting comes up in Meetings
   })
 
   it('records from the picked mic and passes its levels and warnings on', async () => {
@@ -166,11 +168,18 @@ describe('snapshots', () => {
     expect(shots.stdin.end).toHaveBeenCalled()
     say(rec, { t: 'status', s: 'paused' })
     await tick()
-    expect(current()).toEqual({ id: m.id, status: 'paused' })
+    expect(current()).toEqual({ id: m.id, status: 'paused', mic: '' })
     pauseMeeting(true)
     expect(rec.stdin.write).toHaveBeenCalledTimes(1)
     pauseMeeting(false)
     expect(rec.stdin.write).toHaveBeenLastCalledWith('resume\n')
+    // the mic switches without stopping, and the page hears which one it is now ('' the system default)
+    setMeetingMic('usb-mic')
+    expect(rec.stdin.write).toHaveBeenLastCalledWith('mic usb-mic\n')
+    expect(current()).toMatchObject({ mic: 'usb-mic' })
+    setMeetingMic()
+    expect(rec.stdin.write).toHaveBeenLastCalledWith('mic default\n')
+    expect(fake.sent.at(-1)).toEqual(['meeting:state', expect.objectContaining({ mic: '' })])
     expect(fake.procs).toHaveLength(3) // a new watcher
     rec.emit('close', 0)
     expect(fake.procs[2].stdin.end).toHaveBeenCalled()

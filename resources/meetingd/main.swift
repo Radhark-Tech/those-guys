@@ -5,7 +5,8 @@
 //                                     the other language listens too until it's clear which one the meeting is in
 //                                     (lines come out once it is), and takes over if it's that one;
 //                                     "lang <pt-BR|en-US>" on stdin switches the language without a gap;
-//                                     "pause" / "resume" stop and restart transcribing (the devices stay open)
+//                                     "pause" / "resume" stop and restart transcribing (the devices stay open);
+//                                     "mic <uid>" / "mic default" switches the microphone
 //   meetingd mics                     {"t":"mics","default":uid,"list":[{"uid","name"}]}: the microphones
 //   meetingd watch                    {"t":"mic","on":bool} when the default mic starts/stops being used
 //   meetingd file <locale> <path>     transcribe an audio file (self-check of the speech pipeline)
@@ -390,13 +391,14 @@ func relang(_ ears: Ears, _ lang: String) async {
 }
 
 /** Resolves on "stop", stdin EOF, SIGTERM or SIGINT; "lang <code>" lines go to onLang, "pause"/"resume" to onPause. */
-func stopRequested(onLang: @escaping @Sendable (String) -> Void, onPause: @escaping @Sendable (Bool) -> Void) async {
+func stopRequested(onLang: @escaping @Sendable (String) -> Void, onMic: @escaping @Sendable (String?) -> Void, onPause: @escaping @Sendable (Bool) -> Void) async {
   let (stream, cont) = AsyncStream.makeStream(of: Void.self)
   Thread {
     while let line = readLine() {
       let l = line.trimmingCharacters(in: .whitespaces)
       if l == "stop" { break }
       if l.hasPrefix("lang ") { onLang(String(l.dropFirst(5))) }
+      if l.hasPrefix("mic ") { onMic(l == "mic default" ? nil : String(l.dropFirst(4))) }
       if l == "pause" || l == "resume" { onPause(l == "pause") }
     }
     cont.yield()
@@ -411,6 +413,72 @@ func stopRequested(onLang: @escaping @Sendable (String) -> Void, onPause: @escap
   }
   for await _ in stream { break }
   withExtendedLifetime(sources) {}
+}
+
+/**
+ * "Me": the system default through the engine, with echo cancellation, or a picked mic read straight from its device.
+ * Switchable mid-meeting (`use`, on the main queue). The default's input changing under the engine stops it for good
+ * (Bluetooth headphones a call switches to their call mode: AirPods go to 24 kHz once Meet takes the mic; another
+ * default mic): it's set up again on the new format.
+ */
+final class MicInput: @unchecked Sendable {
+  let engine = AVAudioEngine()
+  let feed: (AVAudioPCMBuffer) -> Void
+  var device: Capture?
+  var name = defaultMic().flatMap { text($0, kAudioObjectPropertyName) } ?? "The microphone"
+  var on = false
+
+  init(_ feed: @escaping (AVAudioPCMBuffer) -> Void) {
+    self.feed = feed
+    _ = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [self] _ in
+      if device == nil, on { on = tapDefault() }
+    }
+  }
+
+  /** nil: the system default. */
+  func use(_ uid: String?) {
+    stop()
+    let chosen = uid.flatMap { uid in mics().first { $0.uid == uid } }
+    name = defaultMic().flatMap { text($0, kAudioObjectPropertyName) } ?? "The microphone"
+    if uid != nil, chosen == nil { emit(["t": "warn", "text": "The microphone you picked isn't connected. Using the system default (\(name))."]) }
+    if let chosen, let fmt = inputFormat(chosen.id) {
+      name = chosen.name
+      do {
+        device = try Capture(chosen.id, fmt, feed)
+        on = true
+      } catch { emit(["t": "warn", "text": "\(chosen.name) didn't start: \(error). Recording the others only."]) }
+    } else {
+      // Echo cancellation: without headphones the mic hears the speakers, and "me" would repeat "them".
+      try? engine.inputNode.setVoiceProcessingEnabled(ProcessInfo.processInfo.environment["MEETINGD_NO_AEC"] == nil)
+      engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+      on = tapDefault()
+    }
+  }
+
+  private func tapDefault() -> Bool {
+    engine.inputNode.removeTap(onBus: 0)
+    let fmt = engine.inputNode.outputFormat(forBus: 0)
+    guard fmt.channelCount > 0 else {
+      emit(["t": "warn", "text": "No microphone found. Recording the others only."])
+      return false
+    }
+    engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [feed] b, _ in feed(b) }
+    do {
+      try engine.start()
+      return true
+    } catch {
+      emit(["t": "warn", "text": "\(name) didn't start: \(error.localizedDescription). Recording the others only."])
+      return false
+    }
+  }
+
+  func stop() {
+    device?.stop()
+    device = nil
+    engine.inputNode.removeTap(onBus: 0)
+    engine.stop()
+    on = false
+  }
 }
 
 func record(_ lang: String, _ micUID: String?) async {
@@ -435,39 +503,15 @@ func record(_ lang: String, _ micUID: String?) async {
   let sys: SystemTap
   do { sys = try SystemTap { ears.feedThem($0) } } catch { fail("\(error) Allow System Audio Recording for Those guys in System Settings → Privacy & Security.") }
 
-  let engine = AVAudioEngine()
-  var mic: Capture?
-  var micName = defaultMic().flatMap { text($0, kAudioObjectPropertyName) } ?? "The microphone"
-  var micOn = false
+  let mic = MicInput { ears.feedMe($0) }
   if await AVAudioApplication.requestRecordPermission() {
-    let chosen = micUID.flatMap { uid in mics().first { $0.uid == uid } }
-    if micUID != nil, chosen == nil { emit(["t": "warn", "text": "The microphone you picked isn't connected. Using the system default (\(micName))."]) }
-    if let chosen, let fmt = inputFormat(chosen.id) {
-      // A picked mic is read straight from its device: voice processing only follows the system default.
-      micName = chosen.name
-      do {
-        mic = try Capture(chosen.id, fmt) { ears.feedMe($0) }
-        micOn = true
-      } catch { emit(["t": "warn", "text": "\(chosen.name) didn't start: \(error). Recording the others only."]) }
-    } else {
-      // Echo cancellation: without headphones the mic hears the speakers, and "me" would repeat "them".
-      try? engine.inputNode.setVoiceProcessingEnabled(ProcessInfo.processInfo.environment["MEETINGD_NO_AEC"] == nil)
-      engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
-      let fmt = engine.inputNode.outputFormat(forBus: 0)
-      if fmt.channelCount > 0 {
-        engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: fmt) { b, _ in ears.feedMe(b) }
-        do {
-          try engine.start()
-          micOn = true
-        } catch { emit(["t": "warn", "text": "\(micName) didn't start: \(error.localizedDescription). Recording the others only."]) }
-      } else { emit(["t": "warn", "text": "No microphone found. Recording the others only."]) }
-    }
+    mic.use(micUID)
   } else { emit(["t": "warn", "text": "Microphone access is off for Those guys (System Settings → Privacy & Security → Microphone). Recording the others only."]) }
 
   emit(["t": "status", "s": "recording"])
   let began = Date()
   let meter = Task {
-    var warned = !micOn
+    var warned = !mic.on
     while !Task.isCancelled {
       try? await Task.sleep(for: .milliseconds(250))
       emit(["t": "level", "me": ears.me.takePeak(), "them": ears.them.takePeak()])
@@ -477,13 +521,13 @@ func record(_ lang: String, _ micUID: String?) async {
       // pure zeros, not a quiet room: a closed MacBook lid, a muted interface, a device that delivers nothing
       if !warned, !ears.paused, !ears.me.heard, Date().timeIntervalSince(began) > 6 {
         warned = true
-        emit(["t": "warn", "text": "\(micName) is sending only silence (a closed MacBook lid turns its mic off). Stop and pick another microphone."])
+        emit(["t": "warn", "text": "\(mic.name) is sending only silence (a closed MacBook lid turns its mic off). Stop and pick another microphone."])
       }
     }
   }
   let (langs, next) = AsyncStream.makeStream(of: String.self)
   let switcher = Task { for await l in langs { await relang(ears, l) } } // one switch at a time, in order
-  await stopRequested(onLang: { next.yield($0) }, onPause: { p in
+  await stopRequested(onLang: { next.yield($0) }, onMic: { uid in DispatchQueue.main.async { mic.use(uid) } }, onPause: { p in
     // ponytail: devices stay open (mic indicator stays on) so resuming has no gap; close them if users want the dot off
     ears.paused = p
     emit(["t": "status", "s": p ? "paused" : "recording"])
@@ -492,9 +536,7 @@ func record(_ lang: String, _ micUID: String?) async {
   switcher.cancel()
   meter.cancel()
   sys.stop()
-  mic?.stop()
-  engine.inputNode.removeTap(onBus: 0)
-  engine.stop()
+  mic.stop()
   for s in ears.all { await s.finish() }
   // still working it out (a short meeting, or one long monologue): whichever it sounded more like, now that both heard it all
   if let l = ears.verdict(0) { _ = await settle(ears, l, auto: true) }

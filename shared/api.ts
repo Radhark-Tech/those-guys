@@ -332,15 +332,14 @@ export interface Calls {
   'meetings:pause': (paused: boolean) => void
   /** Switch the meeting being recorded to another language, without stopping. */
   'meetings:lang': (lang: MeetingLang) => void
+  /** Record "me" from another mic (none: the system default), without stopping. */
+  'meetings:mic': (uid?: string) => void
   /** The meeting's live or summary chat (created on first use), working in its folder; returns its id. */
   'meetings:chat': (id: string, model: ModelChoice, kind: 'live' | 'summary') => string
   /** Start (or restart) the summary chat: the agent writes summary.md; returns the chat id. */
   'meetings:summarize': (id: string, model: ModelChoice) => string
   /** Move the meeting folder to the Trash. */
   'meetings:delete': (id: string) => void
-  'meetings:reveal': (id: string) => void
-  /** Open one of its snapshots in the image viewer. */
-  'meetings:openSnapshot': (id: string, file: string) => void
   /** Meetings whose name, label, guests, summary or transcript have the words, newest first. */
   'meetings:search': (q: string) => MeetingHit[]
   /** A read-only chat across the meetings `ids` (none = all), `scope` naming them; the first question goes through chats:send. */
@@ -603,11 +602,10 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:stop': '',
   'meetings:pause': 'b',
   'meetings:lang': 'pt-BR|en-US',
+  'meetings:mic': 's?',
   'meetings:chat': 's o live|summary',
   'meetings:summarize': 's o',
   'meetings:delete': 's',
-  'meetings:reveal': 's',
-  'meetings:openSnapshot': 's s',
   'meetings:search': 's',
   'meetings:ask': 's[] s o b?',
   'meetings:asks': '',

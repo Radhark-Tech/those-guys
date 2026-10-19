@@ -5,7 +5,7 @@ import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { MEETING_LANGS, SNAPSHOT_LINE, fold, meetingClock, transcriptLine, withoutSnapshots, type ActionItem, type CalEvent, type ChatMeta, type Meeting, type MeetingBrief, type MeetingHit, type MeetingLang, type MeetingState, type MicList, type ModelChoice } from '../shared/types'
-import { allChats, createChat, getChat, markDone, send, sendMessage, setMode, setTitle, showApp } from './chats'
+import { allChats, createChat, getChat, markDone, send, sendMessage, sendTo, setMode, setTitle, showApp } from './chats'
 import * as quick from './quick'
 import { postCard, renderCard } from './slack'
 import { fireMeeting, home, slug } from './workflows'
@@ -84,15 +84,17 @@ export function snapshotPath(id: string, file: string): string | null {
 
 /* ---------- recording: one meetingd process per meeting ---------- */
 
-let cur: { id: string; proc: ChildProcess; shots?: ChildProcess; startedAt: number; status: MeetingState['status']; error?: string } | null = null
+let cur: { id: string; proc: ChildProcess; shots?: ChildProcess; startedAt: number; status: MeetingState['status']; error?: string; mic?: string } | null = null
 /** The meeting being recorded, so a reloaded window picks it back up. */
-export const current = (): MeetingState | null => cur && { id: cur.id, status: cur.status }
+export const current = (): MeetingState | null => cur && { id: cur.id, status: cur.status, mic: cur.mic ?? '' }
 
 function state(s: MeetingState) {
   if (cur?.id === s.id) cur.status = s.status
-  send('meeting:state', s)
+  send('meeting:state', cur?.id === s.id ? { ...s, mic: cur.mic ?? '' } : s)
   if (s.status === 'stopped' || s.status === 'error') quick.meetingOff()
   else quick.meetingOn()
+  // a finished recording comes up in Meetings, ready for notes and the summary
+  if (s.status === 'stopped' && showApp()) sendTo('app', 'meetings:open', { id: s.id })
 }
 
 /** The microphones, and the system default's uid; empty when the recorder isn't built. */
@@ -134,7 +136,7 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
 
   const proc = spawn(helper(), ['record', lang, ...(mic ? [mic] : [])], { stdio: ['pipe', 'pipe', 'pipe'] })
   const shots = getPrefs().snapshots !== false && screenOk() ? watchScreens(id, meta.startedAt) : undefined
-  cur = { id, proc, shots, startedAt: meta.startedAt, status: 'starting' } // 'installing' only once meetingd says it's downloading a model
+  cur = { id, proc, shots, startedAt: meta.startedAt, status: 'starting', mic } // 'installing' only once meetingd says it's downloading a model
   quick.meetingOn() // now rather than on its first status: a calendar nudge hands its corner straight over
   let lines = 0
   let heard = Date.now() // last time anyone spoke; 5 quiet minutes suggest stopping, 10 stop
@@ -263,6 +265,14 @@ export function pauseMeeting(paused: boolean) {
 /** Mid-meeting: the recorder carries on in the new language, no gap (meeting.json follows once it has switched). */
 export function setMeetingLang(lang: MeetingLang) {
   if (cur && cur.status !== 'stopping') cur.proc.stdin?.write(`lang ${lang}\n`)
+}
+
+/** Mid-meeting: "me" comes from another mic (none: the system default) from now on. */
+export function setMeetingMic(uid?: string) {
+  if (!cur || cur.status === 'stopping') return
+  cur.proc.stdin?.write(`mic ${uid || 'default'}\n`)
+  cur.mic = uid || undefined
+  state({ id: cur.id, status: cur.status })
 }
 
 /* ---------- chats about a meeting: ordinary chats that work in its folder, outside any project ---------- */
@@ -511,7 +521,6 @@ export function brief(ev: CalEvent): MeetingBrief | null {
   return m && open?.items.length ? { id: m.id, title: m.title, startedAt: m.startedAt, ...open } : null
 }
 
-export const revealMeeting = (id: string) => desktop.reveal(join(dirOf(known(id)), 'transcript.md'))
 
 /* ---------- "Meeting started?": the mic went live while nothing is being recorded ---------- */
 

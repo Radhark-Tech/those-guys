@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
 import { useApp, set, acct, acctLogo, modelLabel, defaultModel, effortLabel, shown, toast } from '../state/store'
-import { openMeeting, refreshMeetings, startMeeting, meetingChat, discussMeeting, loadChat } from '../state/actions'
-import { popAt, closePop, confirmDlg, NewButton } from '../ui'
+import { openMeeting, refreshMeetings, startMeeting, meetingChat, loadChat } from '../state/actions'
+import { popAt, closePop, confirmDlg, NewButton, viewImages } from '../ui'
 import { useShallow } from 'zustand/react/shallow'
-import { call, canRecordMeetings, errText, isWin, OS } from '../api'
+import { call, canRecordMeetings, errText, isWin } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane, md } from '../panes/ChatPane'
 import { bubbles, fromNotes, lineAt } from './bubbles'
@@ -17,6 +17,7 @@ export const MODEL_KEY = 'tg.meetModel'
 const MIC_KEY = 'tg.meetMic'
 const GROUP_KEY = 'tg.meetByLabel' // the list grouped by label instead of by date
 const TX_KEY = 'tg.meetTx' // the transcript shown beside the notes
+const SNAPS_KEY = 'tg.meetSnaps' // the shared screens strip folded away
 export const stored = <T,>(k: string): T | null => {
   try {
     return JSON.parse(localStorage.getItem(k) ?? 'null')
@@ -379,6 +380,21 @@ export function MeetingsView() {
   )
 }
 
+/** The meeting being recorded: which mic is "me", switchable without stopping. */
+function LiveMic({ mic }: { mic: string }) {
+  const [mics, setMics] = useState<MicList | null>(null)
+  // asked again on focus: headsets and iPhones come and go
+  const loadMics = () => void call('meetings:mics').then(setMics).catch(() => {})
+  useEffect(loadMics, [])
+  const fallback = mics?.list.find((m) => m.uid === mics.default)?.name
+  return (
+    <select className="mmic" title={t('Your microphone: switch it without stopping')} value={mic} onFocus={loadMics} onChange={(e) => void call('meetings:mic', e.target.value || undefined)}>
+      <option value="">{t('System default')}{fallback ? ` · ${fallback}` : ''}</option>
+      {mics?.list.map((m) => <option key={m.uid} value={m.uid}>{m.name}</option>)}
+    </select>
+  )
+}
+
 function Start({ title: initial }: { title?: string }) {
   const liveId = useApp((s) => s.meetLive?.id)
   const [title, setTitle] = useState(initial ?? '')
@@ -447,7 +463,7 @@ const summaryDoc = (id: string, text: string, mine?: (line: string) => boolean) 
   text.replace(/^\s*#\s+.*\n+/, '').split('\n').map((l, i) => { // its name is already atop the page
     const s = SNAPSHOT_LINE.exec(l)
     return s
-      ? <img key={i} className="mshot" src={`tg-asset://meet/${id}/${s[2]}`} alt={s[1]} title={`${s[1]}\n${t('Open in {app}', { app: OS.viewer })}`} onClick={() => call('meetings:openSnapshot', id, s[2])} />
+      ? <img key={i} className="mshot" src={`tg-asset://meet/${id}/${s[2]}`} alt={s[1]} title={s[1]} onClick={() => viewImages([{ src: `tg-asset://meet/${id}/${s[2]}`, alt: s[1] }])} />
       : mine && !mine(l) ? <div key={i} className="mai">{md(l)}</div> : <Fragment key={i}>{md(l)}</Fragment>
   })
 
@@ -483,12 +499,14 @@ function NotesPad({ id, text, live, onSaved }: { id: string; text: string; live:
   )
 }
 
+/** Busy: the app's tg with a brand arc going round it. */
+const TgSpin = () => <span className="tgspin" aria-hidden>tg</span>
+
 function Detail({ m }: { m: Meeting }) {
   const live = useApp((s) => (s.meetLive?.id === m.id ? s.meetLive : null))
   const sel = useApp((s) => s.meetSel)
   const chat = useApp((s) => (sel.chatId ? s.chats[sel.chatId] : undefined))
   const summaryBusy = useApp((s) => !!(m.chatIds.summary && s.chats[m.chatIds.summary]?.busy))
-  const project = useApp((s) => s.projects.find((p) => p.id === s.active))
   const [doc, setDoc] = useState<{ transcript: string; notes: string; summary: string; snapshots: string[] } | null>(null)
   // Granola's way: your notes (or the summary that enhanced them) in front, the transcript beside when asked for
   const [tab, setTab] = useState<'notes' | 'summary'>(() => (m.chatIds.summary && !live ? 'summary' : 'notes'))
@@ -612,6 +630,7 @@ function Detail({ m }: { m: Meeting }) {
         <small className={live ? 'mrec' : ''}>{live && <span className="led busy" style={{ ['--sc' as any]: 'var(--err)' }} />}{status}</small>
         {live?.status === 'recording' && <Meters />}
         <span className="grow" />
+        {(live?.status === 'recording' || live?.status === 'paused') && <LiveMic mic={live.mic ?? ''} />}
         {(live?.status === 'recording' || live?.status === 'paused') && <button className="btn" onClick={() => call('meetings:pause', live.status === 'recording')}>{live.status === 'paused' ? t('Resume') : t('Pause')}</button>}
         {live && <button className="btn go" disabled={live.status === 'stopping'} onClick={() => call('meetings:stop')}>{t('Stop')}</button>}
         <button className="agent" title={t('The agent for this meeting’s chats')} onClick={(e) => pick(e.currentTarget)}>
@@ -621,9 +640,9 @@ function Detail({ m }: { m: Meeting }) {
         </button>
         <button className="btn" title={live ? t('Ask about what was said so far; the recording keeps going') : t('Ask about this meeting')} onClick={() => withModel((x) => meetingChat(m.id, x, 'live'))}>{t('Ask')}</button>
         {!live && (m.chatIds.summary
-          ? <button className="btn" title={t('The chat that wrote the summary: ask it for changes')} onClick={() => withModel((x) => meetingChat(m.id, x, 'summary'))}>{summaryBusy ? t('Summarizing…') : t('Summary chat')}</button>
+          ? <button className="btn" title={t('The chat that wrote the summary: ask it for changes')} onClick={() => withModel((x) => meetingChat(m.id, x, 'summary'))}>{summaryBusy ? <><TgSpin />{t('Summarizing…')}</> : t('Summary chat')}</button>
           : !hasNotes && <button className="btn" onClick={summarize}>{t('Summarize')}</button>)}
-        {project && <button className="btn" title={t('A new chat in {project} about this meeting', { project: project.name })} onClick={() => discussMeeting(m)}>{t('Discuss in {project}', { project: project.name })}</button>}
+        {!live && <button className="btn trash" title={t('Delete meeting')} aria-label={t('Delete meeting')} onClick={del}><Icon d="M4 7h16M10 11v6m4-6v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" /></button>}
         {!live && (
           <button className="btn" disabled={!hasSummary} title={hasSummary ? t('Post its card and summary to a Slack channel') : t('Summarize it first: the summary goes in the Slack thread')}
             onClick={(e) => popAt(e.currentTarget, <SlackSend m={m} />)}><SlackLogo />{t('Send')}</button>
@@ -633,8 +652,6 @@ function Detail({ m }: { m: Meeting }) {
             title={!m.event.editable ? t('Only the organizer can change this event, and its guests can’t edit it.') : hasSummary ? t('Add its summary to the calendar event') : t('Summarize it first')}
             onClick={(e) => popAt(e.currentTarget, <EventNotes m={m} />)}>{t('Add to event')}</button>
         )}
-        <button className="btn" onClick={() => call('meetings:reveal', m.id)}>{t('Show folder')}</button>
-        {!live && <button className="btn" onClick={del}>{t('Delete')}</button>}
         {m.event && <EventLine m={m} />}
       </div>
       {live && (live.warn || live.status === 'installing') && (
@@ -671,7 +688,7 @@ function Detail({ m }: { m: Meeting }) {
               {doc && (
                 <div className="mnotes" hidden={showSummary}>
                   <NotesPad id={m.id} text={doc.notes} live={!!live} onSaved={(notes) => setDoc((d) => d && { ...d, notes })} />
-                  {!live && hasNotes && <button className="btn go" disabled={summaryBusy} onClick={summarize}>{summaryBusy ? t('Enhancing…') : t('Enhance notes')}</button>}
+                  {!live && hasNotes && <button className="btn go" disabled={summaryBusy} onClick={summarize}>{summaryBusy ? <><TgSpin />{t('Enhancing…')}</> : t('Enhance notes')}</button>}
                 </div>
               )}
               {showSummary && <div className="msum">{summaryDoc(m.id, doc!.summary, mine)}</div>}
@@ -689,17 +706,20 @@ function Detail({ m }: { m: Meeting }) {
             )}
           </div>
           {!!doc?.snapshots.length && (
+            <details className="msnapsf" open={stored<boolean>(SNAPS_KEY) !== false} onToggle={(e) => keep(SNAPS_KEY, e.currentTarget.open)}>
+            <summary><svg className="ico" viewBox="0 0 24 24" aria-hidden><path d="M9 6l6 6-6 6" /></svg>{t('Shared screens')} · {doc.snapshots.length}</summary>
             <div className="msnaps">
               {doc.snapshots.map((f) => {
                 const at = f.slice(0, 8).replace(/-/g, ':')
                 return (
                   <figure key={f}>
-                    <img src={`tg-asset://meet/${m.id}/${f}`} alt={t('Shared screen at {at}', { at })} title={t('Open in {app}', { app: OS.viewer })} onClick={() => call('meetings:openSnapshot', m.id, f)} />
+                    <img src={`tg-asset://meet/${m.id}/${f}`} alt={t('Shared screen at {at}', { at })} onClick={() => viewImages(doc.snapshots.map((g) => ({ src: `tg-asset://meet/${m.id}/${g}`, alt: t('Shared screen at {at}', { at: g.slice(0, 8).replace(/-/g, ':') }) })), doc.snapshots.indexOf(f))} />
                     <button title={t('What was said then')} onClick={() => openMeeting(m.id, sel.chatId ?? undefined, { at })}>{at.replace(/^00:/, '')}</button>
                   </figure>
                 )
               })}
             </div>
+            </details>
           )}
         </div>
         {side && (

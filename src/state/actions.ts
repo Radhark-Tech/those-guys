@@ -1,7 +1,7 @@
 import { call, errText } from '../api'
 import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, tabsOf, type AppState, type Pane, type Session, type Side as WinSide } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
-import { AGENT_NAME, CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
+import { AGENT_NAME, CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
 import { disposeTerm, getTerm } from '../panes/terms'
 import { closeProjectCode } from '../code/lifecycle'
 import { loadLook } from '../look'
@@ -412,18 +412,6 @@ export async function meetingChat(id: string, model: ModelChoice, kind: 'live' |
   } catch (err) {
     toast(errText(err))
   }
-}
-
-/** A new chat in the active project with the meeting's folder already in its composer. */
-export async function discussMeeting(m: Meeting) {
-  const pid = get().active
-  if (!pid) return toast(t('Open a project first.'))
-  await newSession(pid)
-  const w = get().ws[pid]
-  const chatId = curSession(w)?.panes.map((sid) => w.panes[sid]?.chatId).find(Boolean)
-  if (!chatId) return toast(t('Couldn’t open a chat there.'))
-  drafts.set(chatId, { text: `About the meeting “${m.title}” (~/those-guys/meetings/${m.id}: transcript.md, summary.md): `, imgs: [] })
-  set({ view: 'sessions' })
 }
 
 /** A new session in `pid` whose chat (the default model) has `text` in its composer, ready for a question. */

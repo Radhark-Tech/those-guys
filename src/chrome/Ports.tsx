@@ -217,6 +217,7 @@ function PortsPop() {
               <button className="po-tog" onClick={() => setFolded((s) => ({ ...s, [g.key]: !s[g.key] }))} aria-expanded={open(g.key)}>
                 <Ic d={open(g.key) ? 'M6 9l6 6 6-6' : 'M9 6l6 6-6 6'} />{g.title}<span>{g.rows.length}</span>
               </button>
+              {g.key === 'docker' && g.rows.length > 1 && <button className="po-clean po-stopall" title={t('Stop every container listed here')} onClick={() => [...new Map(g.rows.map((l) => [l.docker!.id, l])).values()].forEach(stop)}><Ic d="M7 7h10v10H7z" />{t('Stop all')}</button>}
               {g.key === 'docker' && ports.docker && <button className="po-clean" title={t('Remove what Docker keeps but no longer uses')} onClick={(e) => cleanupMenu(e.currentTarget)}>{t('Clean up')}<Ic d="M6 9l6 6 6-6" /></button>}
             </div>
             {open(g.key) && g.rows.map((l) => <Row key={`${l.pid}:${l.port}`} l={l} tunnel={ports.tunnel} />)}

@@ -394,6 +394,8 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .led.busy { background:transparent; border:1.5px solid var(--sc); border-right-color:transparent; animation:spin .9s linear infinite }
 .led.off { background:transparent; border:1.5px solid var(--faint) }
 @keyframes spin { to { transform:rotate(360deg) } }
+.tgspin { position:relative; display:inline-grid; place-items:center; width:18px; height:18px; font:700 8px/1 var(--mono); letter-spacing:-.3px }
+.tgspin::before { content:''; position:absolute; inset:0; border-radius:50%; border:2px solid color-mix(in srgb, currentColor 15%, transparent); border-top-color:var(--brand); border-right-color:var(--brand); animation:spin .8s cubic-bezier(.5,.1,.5,.9) infinite }
 
 .termhost { flex:1; min-height:0; padding:6px 4px 4px 12px; background:var(--term-bg, var(--pane)) }
 .termhost .xterm { height:100% }
@@ -817,6 +819,11 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .btn:hover { border-color:var(--muted) }
 .btn.go { background:var(--text); color:var(--pane); border-color:var(--text); font-weight:600 }
 .btn.danger { background:var(--err); border-color:var(--err); color:#fff; font-weight:650 }
+.btn.trash { color:var(--err); padding:5px 7px }
+.mmic { max-width:190px; padding:5px 8px; border:1px solid var(--line2); border-radius:6px; background:var(--pane); text-overflow:ellipsis }
+.mmic:hover { border-color:var(--muted) }
+.btn.trash .ico { color:inherit; width:15px; height:15px }
+.btn.trash:hover { border-color:var(--err); background:color-mix(in srgb, var(--err) 10%, var(--pane)) }
 .btn.ghost { border-color:transparent; color:var(--muted) }
 
 .toast { position:fixed; z-index:60; left:50%; bottom:40px; transform:translateX(-50%); background:var(--text); color:var(--pane); padding:7px 14px; border-radius:6px; font-size:12px; font-weight:600; max-width:70vw }
@@ -1050,6 +1057,8 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .po-clean { margin-left:auto; display:inline-flex; align-items:center; gap:4px; padding:4px 10px; border-radius:5px; font:500 11.5px var(--sans); text-transform:none; letter-spacing:0; color:var(--muted) }
 .po-clean:hover { background:var(--raised); color:var(--text) }
 .po-clean svg { width:11px; height:11px }
+.po-clean + .po-clean { margin-left:0 }
+.po-stopall:hover { color:var(--err) }
 .po-mi { flex:1; display:flex; align-items:baseline; justify-content:space-between; gap:18px }
 .po-mi small { font:11px var(--mono); color:var(--faint) }
 .po-empty { padding:18px 10px; text-align:center; color:var(--faint) }
@@ -1101,6 +1110,13 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .portask .pk-acts .sp { flex:1 }
 .portask .pk-note { margin-top:7px; font-size:11px; color:var(--faint) }
 .scrim.onb { z-index:55; background:var(--bg); align-items:center }
+.scrim.imgbox { z-index:58; background:rgba(0,0,0,.82); flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:40px 72px }
+.imgbox img { max-width:100%; max-height:calc(100% - 30px); object-fit:contain; border-radius:6px; box-shadow:0 20px 60px rgba(0,0,0,.5); cursor:zoom-out }
+.imgbox p { color:#ddd; font-size:12px }
+.imgbox button { position:absolute; top:50%; translate:0 -50%; width:40px; height:40px; border-radius:50%; background:rgba(255,255,255,.12); display:grid; place-items:center }
+.imgbox button:hover { background:rgba(255,255,255,.24) }
+.imgbox button svg { width:20px; height:20px; fill:none; stroke:#fff; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+.ibprev { left:18px } .ibnext { right:18px }
 .scrim.cfm { z-index:60 } /* a confirm asked from a dialog (Settings) goes over it */
 .onbdlg { margin:0; width:560px; max-height:calc(100vh - 80px); padding:28px; gap:14px }
 .onbdlg form { display:flex; flex-direction:column; gap:14px }
@@ -1257,6 +1273,12 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mdrow .mtxb[aria-pressed="true"] { background:var(--raised); color:var(--text) }
 /* screens shared in the meeting, under the summary or transcript, and in the summary where it put them */
 .msum .mshot { display:block; max-width:min(100%, 720px); max-height:420px; margin:6px 0 10px; border-radius:7px; border:1px solid var(--line2); cursor:zoom-in }
+.msnapsf { flex:none }
+.msnapsf summary { display:flex; align-items:center; gap:4px; width:max-content; margin-bottom:6px; font-size:11px; color:var(--faint); cursor:pointer; list-style:none; user-select:none }
+.msnapsf summary::-webkit-details-marker { display:none }
+.msnapsf summary:hover { color:var(--text) }
+.msnapsf summary .ico { width:12px; height:12px; color:inherit; transition:rotate .15s }
+.msnapsf[open] summary .ico { rotate:90deg }
 .msnaps { flex:none; display:flex; gap:8px; overflow-x:auto; padding-bottom:2px }
 .msnaps figure { flex:none; margin:0; display:flex; flex-direction:column; gap:2px }
 .msnaps img { display:block; width:128px; height:80px; object-fit:cover; object-position:top left; border-radius:7px; border:1px solid var(--line2); cursor:pointer }
