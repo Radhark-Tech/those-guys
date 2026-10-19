@@ -840,6 +840,15 @@ pub fn run() {
         }
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
+            // thoseguys:// links (the widgets) go to the sidecar once it's up: a click can be what launched the app
+            for url in urls.iter().filter(|u| u.scheme() == "thoseguys") {
+                let (app, url) = (app.clone(), url.to_string());
+                tauri::async_runtime::spawn(async move {
+                    let sidecar = Arc::clone(&app.state::<Shared>().sidecar);
+                    sidecar.when_up().await;
+                    sidecar.notify("app.open-url", serde_json::json!({ "url": url })).await;
+                });
+            }
             let paths: Vec<String> = urls
                 .iter()
                 .filter_map(|u| u.to_file_path().ok())

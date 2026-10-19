@@ -51,4 +51,7 @@ const early: string[] = []
 onNotice('app.open-file', ({ path }: { path: string }) => void (app.listenerCount('open-file') ? app.emit('open-file', path) : early.push(path)))
 app.on('newListener', (name) => name === 'open-file' && queueMicrotask(() => early.splice(0).forEach((p) => app.emit('open-file', p))))
 onNotice('app.activate', () => app.emit('activate'))
+const earlyUrls: string[] = []
+onNotice('app.open-url', ({ url }: { url: string }) => void (app.listenerCount('open-url') ? app.emit('open-url', url) : earlyUrls.push(url)))
+app.on('newListener', (name) => name === 'open-url' && queueMicrotask(() => earlyUrls.splice(0).forEach((u) => app.emit('open-url', u))))
 onNotice('app.second-instance', ({ argv }: { argv: string[] }) => app.emit('second-instance', argv))

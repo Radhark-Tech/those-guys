@@ -689,6 +689,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     skill,
     instructions: [
       // a chat outside any project (global workflow runs, meeting chats) has no Artifacts folder
+      'Text the user will paste into a document, email or message (a section, a draft, a write-up) goes in a ```markdown code block: the app shows it formatted and copies it so it pastes formatted.',
       meta.projectId && meta.projectId !== QUICK ? `Save files you download or produce for the user (images, docs, exports) in ${pathFor(cwd, outDir(meta.projectId))} — they show in the app's Artifacts view. When you hand the user such files, tell them they're in Artifacts.` : '',
       // an agent inside WSL has its own ~: the meetings are on the Windows side
       wslOf(cwd) ? MEETINGS_NOTE.replace('~/those-guys/meetings', pathFor(cwd, join(homedir(), 'those-guys', 'meetings'))) : MEETINGS_NOTE,

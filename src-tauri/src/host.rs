@@ -50,6 +50,14 @@ pub async fn handle(app: AppHandle, method: String, params: Value) -> Result<Val
             crate::pty::set_login_path(text(&params, "path")?);
             Ok(Value::Null)
         }
+        // the macOS widgets: redraw them from widgets.json, and how many are on screen
+        #[cfg(target_os = "macos")]
+        "widgets.reload" => crate::native::widgets(&app, "tg_widgets_reload").map(|_| Value::Null),
+        #[cfg(target_os = "macos")]
+        "widgets.installed" => {
+            let app = app.clone();
+            blocking(move || crate::native::widgets(&app, "tg_widgets_installed")).await?.map(Value::from)
+        }
         // the app
         "app.requestQuit" => {
             crate::request_quit(&app);

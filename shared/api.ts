@@ -384,6 +384,8 @@ export interface Calls {
 
   /** Files opened from Finder since the last ask, now readable by the editor. */
   'files:take': () => string[]
+  /** What a widget link asked the page to open before it had loaded: [channel, payload] each. */
+  'links:take': () => [string, unknown][]
   /** Files with unsaved edits, so quitting can offer to save them. */
   'code:dirty': (paths: string[]) => void
   /** The renderer's answer to an MCP tool call that main forwarded as an `mcp:call` event. */
@@ -627,6 +629,7 @@ export const ARGS: { [K in CallName]: string } = {
   'prs:file': 's n s s',
   'prs:reveal': 's n',
   'files:take': '',
+  'links:take': '',
   'code:dirty': 's[]',
   'mcp:reply': 's o',
   'chats:quick': '',

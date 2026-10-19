@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 vi.hoisted(() => Object.assign(globalThis, { addEventListener: () => {} })) // ChatPane listens on window at import
 vi.mock('../state/store', () => ({}))
 vi.mock('../state/actions', () => ({}))
+vi.mock('dompurify', () => ({ default: { sanitize: (s: string) => s } })) // needs a DOM; marked's output is what's checked
 vi.mock('../api', () => ({ kbd: (s: string) => s, isWin: false }))
 vi.mock('../ui', () => ({}))
 vi.mock('./ModelPicker', () => ({}))
@@ -31,7 +32,13 @@ it('links Artifacts and the files agents saved there to the Artifacts view', () 
 
 it('renders fenced code verbatim in a block with its language, without the blank lines around it', () => {
   const html = renderToStaticMarkup(<>{prose('Roles:\n\n```bash\nP=e2e \\\n  --format="x" src/a.ts\n```\n\nDone.\n  ```\n  indented\n    more\n  ```\nstreaming:\n```py\nx = 1')}</>)
-  expect(html).toContain('Roles:<div class="mdc"><div class="mdch">bash<button>Copy</button></div><pre>P=e2e \\\n  --format=&quot;x&quot; src/a.ts</pre></div>Done.')
+  expect(html).toContain('Roles:<div class="mdc"><div class="mdch">bash<button title="Put it at the prompt of this session’s terminal, a new one if there’s none; Enter runs it">Send to terminal</button><button>Copy</button></div><pre>P=e2e \\\n  --format=&quot;x&quot; src/a.ts</pre></div>Done.')
   expect(html).toContain('<pre>indented\n  more</pre></div>streaming:')
   expect(html).toMatch(/py<button>Copy<\/button><\/div><pre>x = 1<\/pre><\/div>$/)
+})
+
+it('shows a markdown block, text for a document, formatted', () => {
+  const html = renderToStaticMarkup(<>{prose('```markdown\n### 4.9.4 Cronograma\n- **fontes** de dados\n```')}</>)
+  expect(html).toContain('<button aria-pressed="true">Formatted</button>')
+  expect(html).toContain('<div class="mdbody mdcdoc"><h3>4.9.4 Cronograma</h3>\n<ul>\n<li><strong>fontes</strong> de dados</li>')
 })

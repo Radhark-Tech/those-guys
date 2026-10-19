@@ -2,7 +2,7 @@ import { call, errText } from '../api'
 import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, tabsOf, type AppState, type Pane, type Session, type Side as WinSide } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
 import { AGENT_NAME, CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type Meeting, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
-import { disposeTerm } from '../panes/terms'
+import { disposeTerm, getTerm } from '../panes/terms'
 import { closeProjectCode } from '../code/lifecycle'
 import { loadLook } from '../look'
 import { answerMcp } from './mcp'
@@ -78,6 +78,7 @@ export async function boot() {
   window.tg.on(onEvent)
   void call('agents:outdated').then((outdated) => set({ outdated })) // asks npm: not in the way of the window
   void takeFiles()
+  for (const [channel, payload] of await call('links:take')) onEvent(channel, payload) // a widget link that launched the app
   setInterval(pollGit, 3000)
   // back from a terminal: pick up what was run in the CLIs meanwhile
   window.addEventListener('focus', () => (refreshGit(), get().active && syncHistory(get().active!)))
@@ -403,11 +404,11 @@ export async function quickMeeting() {
   await startMeeting('', lang, mic)
 }
 
-/** The meeting's live or summary chat (made on first use with the model given), opened beside it. */
+/** The meeting's live or summary chat (made on first use with the model given), opened beside it; `summarize` runs in the background instead. */
 export async function meetingChat(id: string, model: ModelChoice, kind: 'live' | 'summary', summarize = false) {
   try {
-    const chatId = summarize ? await call('meetings:summarize', id, model) : await call('meetings:chat', id, model, kind)
-    openMeeting(id, chatId)
+    if (summarize) return void loadChat(await call('meetings:summarize', id, model)) // loaded so the page sees it busy, then rereads summary.md
+    openMeeting(id, await call('meetings:chat', id, model, kind))
   } catch (err) {
     toast(errText(err))
   }
@@ -589,6 +590,30 @@ export async function addPane(pid: string, kind: 'shell' | 'chat', o: { nextTo?:
   const pane = kind === 'shell' ? await makeShell(pid, o.cmd, o.name) : await makeChat(pid, o.model)
   if (pane) place(pid, pane.sid, o.nextTo, o.dir)
   return pane
+}
+
+/** Resolves once a new shell has printed something and gone quiet for a moment: its prompt, most likely. */
+const settled = (ptyId: string) => new Promise<void>((done) => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const end = setTimeout(() => (sub.dispose(), done()), 5000) // ponytail: no prompt marker from the hook, so quiet output stands in for one
+  const sub = getTerm(ptyId).term.onWriteParsed(() => {
+    clearTimeout(timer)
+    timer = setTimeout(() => (clearTimeout(end), sub.dispose(), done()), 300)
+  })
+})
+
+/** Put `text` at the prompt of the current session's shell (a new one if it has none), not run: bracketed paste keeps its lines from running one by one. */
+export async function sendToShell(text: string) {
+  const pid = get().active
+  if (!pid) return toast(t('Open a project first.'))
+  const w = get().ws[pid]
+  const sid = curSession(w)?.panes.find((x) => w.panes[x]?.kind === 'shell' && !w.panes[x].cmd) // a command pane is busy with its command
+  const pane = sid != null ? w.panes[sid] : await addPane(pid, 'shell')
+  if (!pane?.ptyId) return
+  if (sid == null) await settled(pane.ptyId) // before zle is up the tty echoes the paste markers raw
+  await call('pty:write', pane.ptyId, `\x1b[200~${text.replace(/\n+$/, '')}\x1b[201~`)
+  focusPane(pid, pane.sid)
+  set({ view: 'sessions' })
 }
 
 /** A chat someone talked in is a session: closing its pane keeps it under Done in the sidebar instead of losing it. */
@@ -981,6 +1006,8 @@ export function onEvent(channel: string, payload: any) {
   else if (channel === 'quick:send') void quickSend(payload)
   else if (channel === 'prs:changed') refreshPrs()
   else if (channel === 'meetings:open') openMeeting(payload.id)
+  else if (channel === 'cal:record') void recordEvent(payload)
+  else if (channel === 'prs:open') payload.repo ? openPr(payload.repo, payload.number) : set({ view: 'review' })
   else if (channel === 'meetings:prompt') set({ view: 'meetings', meetSel: { id: 'new', title: payload.title || undefined } })
   else if (channel === 'meeting:state') {
     const s = payload as MeetingState

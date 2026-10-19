@@ -2,6 +2,7 @@
 @font-face { font-family:'Fira Code'; src:url(../assets/FiraCode.woff2) format('woff2'); font-weight:300 700; font-display:block }
 /* Tokens straight from design/prototype.html. Light on bare :root, dark via system or data-theme. */
 :root {
+  color-scheme:light; /* native bits (selected text in inputs, scrollbars) follow the theme, not the light default */
   --chrome:#EDEDED; --bg:#F5F5F5; --pane:#FFFFFF; --raised:#F0F0F0; --sunk:#FAFAFA; --line:#E5E5E5; --line2:#D1D1D1;
   --text:#171717; --muted:#5E5E5E; --faint:#969696; --term:#262626; --icon:#C2410C;
   --lift:0 1px 2px rgba(40,30,20,.05), 0 6px 18px -8px rgba(40,30,20,.10);
@@ -22,6 +23,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme:dark;
+    color-scheme:dark;
     --chrome:#181A2C; --lift:none; --top-mix:55%; /* 12% black barely shows on dark; the tab strip needs more */
     --bg:#151626; --pane:#1C1E31; --raised:#272A44; --sunk:#11121F; --line:#2C2F48; --line2:#3E4263;
     --text:#F1EFFA; --muted:#AEADC8; --faint:#72739A; --term:#D8D6EA; --icon:#9AA6FF;
@@ -35,6 +37,7 @@
 }
 /* Other palettes (graphite, stone, nord…) come from the table in shared/types.ts; see paletteCss in state/actions.ts. */
 :root[data-theme="dark"] {
+  color-scheme:dark;
   color-scheme:dark;
   --chrome:#181A2C; --lift:none; --top-mix:55%; /* 12% black barely shows on dark; the tab strip needs more */
   --bg:#151626; --pane:#1C1E31; --raised:#272A44; --sunk:#11121F; --line:#2C2F48; --line2:#3E4263;
@@ -454,8 +457,10 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tui .mdt th { color:var(--text); font-weight:600; background:color-mix(in srgb, var(--text) 5%, transparent) }
 .tui .mdc { margin:6px 0; border:1px solid var(--line); border-radius:6px; background:color-mix(in srgb, var(--text) 4%, transparent); white-space:normal }
 .tui .mdch { display:flex; align-items:center; min-height:24px; padding:0 4px 0 10px; border-bottom:1px solid var(--line); color:var(--faint); font-size:11px; user-select:none }
-.tui .mdch button { margin-left:auto; font:11px var(--sans); color:var(--muted); padding:1px 8px; border-radius:4px; border:1px solid transparent; cursor:pointer }
-.tui .mdch button:hover { color:var(--text); border-color:var(--line2) }
+.tui .mdch button:first-of-type { margin-left:auto }
+.tui .mdch button { font:11px var(--sans); color:var(--muted); padding:1px 8px; border-radius:4px; border:1px solid transparent; cursor:pointer }
+.tui .mdch button:hover, .tui .mdch button[aria-pressed="true"] { color:var(--text); border-color:var(--line2) }
+.tui .mdcdoc { max-width:none; margin:0; padding:10px 16px 2px; font-family:var(--sans); white-space:normal } /* text for a document, as it'll look there */
 .tui .mdc pre { margin:0; padding:8px 10px; overflow-x:auto; white-space:pre; color:var(--text); font:inherit }
 .tui .spin { color:var(--ac) }
 .tui .spin i { display:inline-block; font-style:normal; animation:spin 1.6s linear infinite }

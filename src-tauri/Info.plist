@@ -8,6 +8,13 @@
   <string>Those guys takes a picture of the screen when you send one to an agent, and of screens shared in a meeting.</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>Those guys asks the browser for its current page when you send it to an agent.</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>com.thoseguys.app</string>
+      <key>CFBundleURLSchemes</key><array><string>thoseguys</string></array>
+    </dict>
+  </array>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>

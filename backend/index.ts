@@ -31,6 +31,7 @@ import { watchSnapKeys } from './snap'
 import * as quick from './quick'
 import * as slack from './slack'
 import * as gcal from './gcal'
+import * as widgets from './widgets'
 import * as sync from './sync'
 import * as wsl from './wsl'
 import { modelsFor } from './agents/models'
@@ -151,6 +152,7 @@ function createWindow() {
     backgroundColor: '#151626',
   }))
   chats.attach(win.page)
+  widgets.pageLoading()
   // The red close button hides the window: the app keeps running (quick bar, calendar, schedules), back from the Dock or
   // the menu bar icon; ⌘Q quits. Windows quits, asking first like ⌘Q.
   win.onClose(() => {
@@ -542,7 +544,12 @@ function registerIpc() {
   })
 
   // review: GitHub PRs asked of you, through gh (prs.ts); each read with an agent's guide and tested in its checkout
-  handle('prs:list', (_e, scope, q) => prs.listPrs(scope, q))
+  handle('links:take', () => widgets.takeLinks())
+  handle('prs:list', async (_e, scope, q) => {
+    const list = await prs.listPrs(scope, q)
+    if (scope !== 'repos' && !q) widgets.keepPrs(list)
+    return list
+  })
   handle('prs:get', (_e, repo, n) => prs.snapshot(repo, n))
   handle('prs:checkout', (_e, repo, n) => prs.checkout(repo, n))
   handle('prs:cleanup', (_e, repo, n) => prs.cleanup(repo, n))
@@ -698,6 +705,7 @@ app.ready().then(() => {
   workflows.startScheduler()
   meetings.watchMic()
   gcal.start()
+  widgets.start()
   watchSnapKeys()
   agySweep()
   // Fresh model lists from the CLIs, then say which workflows lost their model; again daily, with whether the CLIs are behind.
@@ -711,6 +719,7 @@ app.ready().then(() => {
     void pushOutdated()
   }, 24 * 3600_000).unref()
   app.on('activate', showWindow)
+  app.on('open-url', (url: string) => widgets.route(url, showWindow, (ch, payload) => chats.sendTo('app', ch, payload)))
 })
 
 const showWindow = () => void (chats.showApp() || createWindow())

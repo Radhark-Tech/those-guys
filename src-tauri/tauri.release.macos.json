@@ -4,10 +4,14 @@
       "../resources/tray": "tray",
       "../out/tsc": "tsc",
       "../out/meetingd/meetingd": "meetingd",
-      "../out/claude": "claude"
+      "../out/claude": "claude",
+      "../out/widgets/libtgwidgets.dylib": "widgets/libtgwidgets.dylib"
     },
     "macOS": {
-      "signingIdentity": "Those guys Dev"
+      "signingIdentity": "Those guys Dev",
+      "files": {
+        "PlugIns/TGWidgets.appex": "../out/widgets/TGWidgets.appex"
+      }
     }
   }
 }

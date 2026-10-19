@@ -227,3 +227,25 @@ pub fn play_sound(sound: &str) {
     #[cfg(not(target_os = "macos"))]
     let _ = sound;
 }
+
+/// Calls one of the widget library's functions (resources/widgets/Reload.swift). WidgetKit only takes these from the
+/// app's own process, so the library is loaded into it; the dev app has none and gets an error.
+#[cfg(target_os = "macos")]
+pub fn widgets(app: &AppHandle, name: &str) -> Result<i32, String> {
+    static LIB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let lib = *LIB.get_or_init(|| {
+        let path = app.path().resource_dir().map(|d| d.join("widgets/libtgwidgets.dylib")).unwrap_or_default();
+        let path = std::ffi::CString::new(path.display().to_string()).unwrap_or_default();
+        unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW) as usize }
+    });
+    if lib == 0 {
+        return Err("no widget library".into());
+    }
+    let name = std::ffi::CString::new(name).map_err(|e| e.to_string())?;
+    let f = unsafe { libc::dlsym(lib as *mut libc::c_void, name.as_ptr()) };
+    if f.is_null() {
+        return Err("no such widget function".into());
+    }
+    let f: extern "C" fn() -> i32 = unsafe { std::mem::transmute(f) };
+    Ok(f())
+}

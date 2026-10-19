@@ -621,7 +621,7 @@ function Detail({ m }: { m: Meeting }) {
         </button>
         <button className="btn" title={live ? t('Ask about what was said so far; the recording keeps going') : t('Ask about this meeting')} onClick={() => withModel((x) => meetingChat(m.id, x, 'live'))}>{t('Ask')}</button>
         {!live && (m.chatIds.summary
-          ? <button className="btn" title={t('The chat that wrote the summary: ask it for changes')} onClick={() => withModel((x) => meetingChat(m.id, x, 'summary'))}>{t('Summary chat')}</button>
+          ? <button className="btn" title={t('The chat that wrote the summary: ask it for changes')} onClick={() => withModel((x) => meetingChat(m.id, x, 'summary'))}>{summaryBusy ? t('Summarizing…') : t('Summary chat')}</button>
           : !hasNotes && <button className="btn" onClick={summarize}>{t('Summarize')}</button>)}
         {project && <button className="btn" title={t('A new chat in {project} about this meeting', { project: project.name })} onClick={() => discussMeeting(m)}>{t('Discuss in {project}', { project: project.name })}</button>}
         {!live && (

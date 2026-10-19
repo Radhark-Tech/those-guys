@@ -1,8 +1,10 @@
-import { Fragment, memo, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useApp, get, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, effortsOf, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
-import { addPane, enqueue, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
+import { addPane, enqueue, sendToShell, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
 import { call, errText, isWin, slash, kbd, mod, OS } from '../api'
 import { popAt, closePop, menuAt, openMenu, noAutocorrect, type MenuItem } from '../ui'
+import DOMPurify from 'dompurify'
+import { marked } from 'marked'
 import { ModelPicker } from './ModelPicker'
 import { WorkflowBars, WorkflowCard } from './WorkflowCard'
 import { AgentPet } from './AgentMark'
@@ -178,13 +180,33 @@ const cells = (l: string) => l.trim().replace(/^\||\|$/g, '').split('|').map((c)
 const isRow = (l?: string) => !!l?.trim().startsWith('|')
 const SEP = /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-*:?\s*$/ // |---|:--:|
 const FENCE = /^(\s*)```\s*([\w+#.-]*)/
-/** A fenced code block: verbatim, its language and a copy button above it. Unclosed (still streaming) it runs to the end. */
-const CodeBlock = ({ lang, code }: { lang: string; code: string }) => (
-  <div className="mdc">
-    <div className="mdch">{lang}<button onClick={() => navigator.clipboard.writeText(code).then(() => toast(t('Copied')))}>{t('Copy')}</button></div>
-    <pre>{code}</pre>
-  </div>
-)
+const SHELL_LANG = /^(sh|bash|zsh|shell|console|shellsession|terminal)$/i
+const DOC_LANG = /^(markdown|md)$/i
+/** Copy text/html (docs, Slack, Notion keep the formatting) and text/plain (editors get the source) at once. */
+function copyRich(html: string, plain: string) {
+  // WebKit inlines each element's computed style into copied HTML: on a dark theme the text would paste white
+  html = `<div style="color:#000;background:transparent;font-family:Arial,sans-serif">${html}</div>`
+  const on = (e: ClipboardEvent) => (e.clipboardData?.setData('text/html', html), e.clipboardData?.setData('text/plain', plain), e.preventDefault())
+  document.addEventListener('copy', on, { once: true })
+  document.execCommand('copy') // ClipboardItem asks for permission in the webview; the copy event doesn't
+  toast(t('Copied: formatted for docs, Markdown for editors'))
+}
+/** A fenced code block: verbatim, its language and a copy button above it (a shell one also goes to the terminal; a markdown one, text for a document, shows formatted and copies so). Unclosed (still streaming) it runs to the end. */
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const doc = DOC_LANG.test(lang)
+  const [raw, setRaw] = useState(false)
+  const html = useMemo(() => (doc ? DOMPurify.sanitize(marked.parse(code, { gfm: true, async: false }) as string) : ''), [doc, code])
+  return (
+    <div className="mdc">
+      <div className="mdch">{lang}
+        {doc && <><button aria-pressed={!raw} onClick={() => setRaw(false)}>{t('Formatted')}</button><button aria-pressed={raw} onClick={() => setRaw(true)}>{t('Markdown')}</button></>}
+        {SHELL_LANG.test(lang) && <button title={t('Put it at the prompt of this session’s terminal, a new one if there’s none; Enter runs it')} onClick={() => void sendToShell(code)}>{t('Send to terminal')}</button>}
+        <button title={doc ? t('Pastes formatted in docs, Slack or Notion, as Markdown in an editor') : undefined} onClick={() => (doc ? copyRich(html, code) : navigator.clipboard.writeText(code).then(() => toast(t('Copied'))))}>{t('Copy')}</button>
+      </div>
+      {doc && !raw ? <div className="mdbody mdcdoc" dangerouslySetInnerHTML={{ __html: html }} /> : <pre>{code}</pre>}
+    </div>
+  )
+}
 
 /** Agent text with its fenced code blocks and markdown tables (a header row, a |---| line, rows) as such; the rest as terminal text. */
 export const prose = (text: string): ReactNode[] => {
