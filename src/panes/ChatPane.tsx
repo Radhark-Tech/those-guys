@@ -1318,7 +1318,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
                 <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" /></svg>
                 {stopping ? t('interrupting…') : <span><b>esc</b> {agy ? t('to stop') : t('to interrupt')}</span>}
               </button>
-            : <span className="split">
+            : <span className="sendpair">
                 <button className="sendb" onClick={() => submit()} aria-label={armed != null ? t('Schedule') : t('Send')} title={armed != null ? t('Schedule') : t('Send')}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d={armed != null ? CLOCK : 'M12 19V5M6 11l6-6 6 6'} /></svg></button>
                 <button className="later" ref={laterBtn} onClick={later} aria-label={t('Send later')} title={kbd(t('Send later ⇧⌘↩'))}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg></button>
               </span>}

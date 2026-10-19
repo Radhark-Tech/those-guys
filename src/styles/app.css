@@ -600,12 +600,12 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .sendb:hover:not(:disabled) { filter:brightness(1.08) }
 .sendb:active:not(:disabled) { transform:scale(.86) }
 /* Send and Send later share one pill, like Slack's */
-.split { display:flex; height:32px; border-radius:16px; background:var(--ac); color:var(--pane); flex:none; overflow:hidden }
-.split .sendb { width:34px; padding-left:2px; border-radius:0; background:none }
-.split .sendb:active:not(:disabled) { transform:none } .split .sendb:active:not(:disabled) .g { transform:scale(.86) }
-.split .later { width:24px; display:grid; place-items:center; padding-right:3px; border-left:1px solid color-mix(in srgb, var(--pane) 30%, transparent) }
-.split .later .g { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2.6; stroke-linecap:round; stroke-linejoin:round }
-.split button:hover:not(:disabled) { background:rgb(255 255 255 / .1) }
+.sendpair { display:flex; height:32px; border-radius:16px; background:var(--ac); color:var(--pane); flex:none; overflow:hidden }
+.sendpair .sendb { width:34px; padding-left:2px; border-radius:0; background:none }
+.sendpair .sendb:active:not(:disabled) { transform:none } .sendpair .sendb:active:not(:disabled) .g { transform:scale(.86) }
+.sendpair .later { width:24px; display:grid; place-items:center; padding-right:3px; border-left:1px solid color-mix(in srgb, var(--pane) 30%, transparent) }
+.sendpair .later .g { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2.6; stroke-linecap:round; stroke-linejoin:round }
+.sendpair button:hover:not(:disabled) { background:rgb(255 255 255 / .1) }
 .sendlater { min-width:250px }
 .sendlater button small { margin-left:auto; padding-left:12px; color:var(--faint) }
 .sendlater form { display:flex; gap:6px; padding:4px 5px }
