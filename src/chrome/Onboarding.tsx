@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { canRecordMeetings, errText, isLinux, isWin, kbd, OS } from '../api'
+import { call, canRecordMeetings, errText, isLinux, isWin, kbd, OS } from '../api'
 import { create } from 'zustand'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -13,7 +13,7 @@ import { reloadApp } from '../ui'
 import { editorPrefs, onEditorPrefs, setEditorPref, LINTERS } from '../code/editorPrefs'
 import { CalendarSettings } from '../meetings/Calendar'
 import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts, updateAgent } from '../state/actions'
-import { set, toast, useApp } from '../state/store'
+import { acctName, set, toast, useApp } from '../state/store'
 import { importEditorLook } from './LookPrompt'
 
 /* First run: sync with GitHub (it brings the rest from another computer), or who you are, notifications and the app's look; then your CLI projects. Each step is saved, so a restart resumes it. */
@@ -136,6 +136,33 @@ function FontPick() {
           <option value="jetbrains">JetBrains Mono</option>
         </select>
       </label>
+    </div>
+  )
+}
+
+/** Each account's color (its composer, Send, Working): its agent's until another is picked. Shows live as it's dragged, saved once it settles. */
+function AccountColors() {
+  const accounts = useApp((s) => s.accounts)
+  const [timer] = useState(() => new Map<string, ReturnType<typeof setTimeout>>())
+  if (!accounts.length) return null
+  const paint = (id: string, color: string | undefined) => set({ accounts: useApp.getState().accounts.map((e) => (e.account.id === id ? { ...e, account: { ...e.account, color } } : e)) })
+  const save = (id: string, color: string) => {
+    paint(id, color || undefined)
+    clearTimeout(timer.get(id))
+    timer.set(id, setTimeout(() => void call('accounts:color', id, color).catch((err) => toast(errText(err))).then(refreshAccounts), 400))
+  }
+  const own = (p: Provider) => getComputedStyle(document.documentElement).getPropertyValue(`--${p}`).trim().toLowerCase()
+  return (
+    <div className="tgls">
+      {accounts.map(({ account: a }) => (
+        <label key={a.id} className="tgl">
+          <span>{acctName(a.id)}<small>{a.color ? t('Your color') : t("{agent}'s color", { agent: AGENT_NAME[a.provider] })}</small></span>
+          <span className="acolor">
+            {a.color && <button className="btn ghost" onClick={(e) => { e.preventDefault(); save(a.id, '') }}>{t('Reset')}</button>}
+            <input type="color" value={a.color ?? own(a.provider)} onChange={(e) => save(a.id, e.target.value)} aria-label={t('Color of {account}', { account: acctName(a.id) })} />
+          </span>
+        </label>
+      ))}
     </div>
   )
 }
@@ -708,7 +735,7 @@ export function Settings() {
         <button className="btn ghost" onClick={() => window.tg.call('notify:settings')}>{t('Open notification settings ↗')}</button>
       </div>
     </>],
-    ['theme', '--dev', t('Appearance'), () => <><ThemePick /><LangPick /><FontPick /></>],
+    ['theme', '--dev', t('Appearance'), () => <><ThemePick /><LangPick /><FontPick /><AccountColors /></>],
     ['code', '--claude', t('Editor'), () => <EditorSettings />],
     ['sidebar', '--codex', t('Sidebar'), () => <SidebarSettings />],
     ['app', '--brand', 'App', () => <AppSettings />],

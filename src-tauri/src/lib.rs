@@ -553,7 +553,7 @@ async fn notify_sidecar_change(state: &Shared, name: &str, args: &[Value]) {
                 sidecar.notify("projects.changed", Value::Null).await
             }
             "prefs:set" => sidecar.notify("prefs.changed", patch).await,
-            "accounts:rename" | "accounts:remove" => {
+            "accounts:rename" | "accounts:remove" | "accounts:color" => {
                 sidecar.notify("accounts.changed", Value::Null).await
             }
             _ => {}

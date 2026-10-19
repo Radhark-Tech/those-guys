@@ -212,7 +212,7 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
 const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:notes', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
-const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'slack:connect', 'chats:send', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build'])
+const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'slack:connect', 'chats:send', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build'])
 
 // Imports run one at a time, so two at once can't bring in the same session twice.
 let queue: Promise<unknown> = Promise.resolve()
@@ -406,6 +406,7 @@ function registerIpc() {
   handle('chats:get', (_e, id) => chats.getChat(id))
   handle('chats:flush', () => chats.flushLogs())
   handle('chats:send', (_e, id, text, images) => chats.sendSafe(id, text, images))
+  handle('chats:schedule', (_e, id, at, text, images) => chats.schedule(id, at, text, images))
   handle('chats:model', (_e, id, model) => chats.setModel(id, ModelChoiceSchema.parse(model)))
   handle('chats:mode', (_e, id, mode) => chats.setMode(id, mode))
   handle('chats:work', (_e, id, mode) => chats.setWork(id, mode))
@@ -416,6 +417,7 @@ function registerIpc() {
   handle('chats:compact', (_e, id) => chats.compactSafe(id))
   handle('chats:commands', (_e, id) => chats.commands(id))
   handle('chats:complete', (_e, id, text) => chats.complete(id, text))
+  handle('chats:find', (_e, query, sessions) => chats.findSessions(query, sessions))
   handle('chats:permission', (_e, reqId, decision) => chats.answerPermission(reqId, decision))
   handle('chats:answer', (_e, reqId, answers) => chats.answerAsk(reqId, answers ?? null))
   handle('chats:plan', (_e, reqId, reply) => chats.answerAsk(reqId, PlanReplySchema.parse(reply)))
@@ -685,6 +687,7 @@ app.ready().then(() => {
   prs.setProjects(() => projects)
   sync.onSettings((p) => (prefsChanged(p), chats.send('prefs:changed', p))) // another computer's
   chats.onTurnEnd(sync.syncLater)
+  chats.armSchedules()
   registerIpc()
   if (getPrefs().mcp || mcp.devBuild) mcp.startMcp(mcpDeps)
   mcp.startCli(mcpDeps)

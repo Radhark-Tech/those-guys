@@ -2267,6 +2267,38 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
             )
             .map(|_| Value::Null)
         }
+        "accounts:color" => {
+            let (Some(id), Some(color)) = (
+                args.first().and_then(Value::as_str),
+                args.get(1).and_then(Value::as_str),
+            ) else {
+                return Some(Err("accounts:color: missing arguments".into()));
+            };
+            let hex = color.len() == 7
+                && color.starts_with('#')
+                && color[1..].chars().all(|c| c.is_ascii_hexdigit());
+            if !color.is_empty() && !hex {
+                return Some(Err(format!("Not a color: {color}")));
+            }
+            // account_list: a default account found on disk gets written down with its color
+            let mut accounts = account_list(data_dir);
+            let Some(account) = accounts
+                .iter_mut()
+                .find(|account| account.get("id").and_then(Value::as_str) == Some(id))
+            else {
+                return Some(Err("No such account".into()));
+            };
+            match account.as_object_mut() {
+                Some(o) if color.is_empty() => {
+                    o.remove("color");
+                }
+                Some(o) => {
+                    o.insert("color".into(), json!(color));
+                }
+                None => return Some(Err("No such account".into())),
+            }
+            save_json(data_dir, "accounts.json", &json!(accounts)).map(|_| Value::Null)
+        }
         "accounts:list" => Ok(accounts_with_models(data_dir)),
         "prefs:get" => Ok(fs::read_to_string(data_dir.join("prefs.json"))
             .ok()
@@ -3408,6 +3440,17 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(super::load_accounts(&data)[0]["label"], "new");
+        super::call(&data, "accounts:color", &[serde_json::json!("codex-a"), serde_json::json!("#12ab34")])
+            .unwrap()
+            .unwrap();
+        assert_eq!(super::load_accounts(&data)[0]["color"], "#12ab34");
+        assert!(super::call(&data, "accounts:color", &[serde_json::json!("codex-a"), serde_json::json!("red")])
+            .unwrap()
+            .is_err());
+        super::call(&data, "accounts:color", &[serde_json::json!("codex-a"), serde_json::json!("")])
+            .unwrap()
+            .unwrap();
+        assert!(super::load_accounts(&data)[0].get("color").is_none());
         super::call(&data, "accounts:remove", &[serde_json::json!("codex-a")])
             .unwrap()
             .unwrap();

@@ -140,6 +140,8 @@ export interface Calls {
   'accounts:add': (provider: Provider, label: string, projectId?: string) => { account: Account; loginCmd: string }
   'accounts:rename': (id: string, label: string) => void
   'accounts:remove': (id: string) => void
+  /** The account's own color (#rrggbb) in place of its agent's; '' goes back to the agent's. */
+  'accounts:color': (id: string, color: string) => void
   /** Ask the CLIs for their models again unless that was moments ago; `accounts:changed` follows once they answer. */
   'accounts:refresh': () => void
   /** The agent CLIs behind what's out, where the user's agents run. `agents:outdated` brings changes. */
@@ -165,6 +167,8 @@ export interface Calls {
   'chats:quick': () => ChatMeta[]
   /** `images` are names from chats:image. */
   'chats:send': (id: string, text: string, images?: string[]) => void
+  /** Send `text` at `at` (ms) instead of now, replacing any already set; `at` 0 cancels it. */
+  'chats:schedule': (id: string, at: number, text?: string, images?: string[]) => void
   /** Save a pasted image in <repo>/.those-guys/pastes; returns its name, served at tg-asset://img/<name>. */
   'chats:image': (projectId: string, data: Uint8Array, ext: string) => string
   /** Copy a dropped file from outside the project into <repo>/.those-guys/pastes; returns its path from the project root. */
@@ -194,6 +198,8 @@ export interface Calls {
   'chats:commands': (id: string) => SlashCommand[]
   /** Ghost text for the line being typed in the chat's composer, from its agent's cheapest model; '' when there's none. */
   'chats:complete': (id: string, text: string) => string
+  /** The sidebar's search by meaning: the sessions (each with its chats) that fit what `query` describes, best first, each with why. */
+  'chats:find': (query: string, sessions: { id: string; name: string; chats: string[] }[]) => { id: string; why: string }[]
   /** Three follow-up prompts from the agent behind the project's latest reply; [] when there's none yet. */
   'chats:permission': (reqId: string, decision: PermissionDecision) => void
   'chats:answer': (reqId: string, answers?: Record<string, string>) => void
@@ -494,6 +500,7 @@ export const ARGS: { [K in CallName]: string } = {
   'accounts:add': 'claude|codex|opencode|antigravity s s?',
   'accounts:rename': 's s',
   'accounts:remove': 's',
+  'accounts:color': 's s',
   'accounts:refresh': '',
   'agents:outdated': '',
   'agents:update': 'claude|codex|opencode|antigravity s b?',
@@ -508,6 +515,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:get': 's',
   'chats:flush': '',
   'chats:send': 's s s[]?',
+  'chats:schedule': 's n s? s[]?',
   'chats:image': 's u8 png|jpeg|gif|webp',
   'chats:file': 's s u8',
   'chats:pastes': 's',
@@ -526,6 +534,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:compact': 's',
   'chats:commands': 's',
   'chats:complete': 's s',
+  'chats:find': 's o[]',
   'chats:permission': 's allow|always|deny',
   'chats:answer': 's o?',
   'chats:plan': 's o',

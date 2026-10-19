@@ -291,10 +291,17 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .rfbtn .ico { color:inherit }
 .rfmenu { min-width:280px; overflow:auto }
 .rfmenu button code { margin-left:auto; padding-left:12px; font-size:11px; color:var(--faint) }
-.sfilt { display:flex; gap:10px; padding:10px 14px 0; border-bottom:1px solid var(--line); overflow-x:auto; scrollbar-width:none }
-.sfilt button { padding:4px 0 7px; font-size:11.5px; color:var(--muted); white-space:nowrap; border-bottom:2px solid transparent }
-.sfilt button small { color:var(--faint) }
-.sfilt button[aria-selected="true"] { color:var(--text); border-bottom-color:var(--text) }
+/* Search by meaning: a line while the model reads, then each hit says why it fits */
+.slist .meaning { display:flex; align-items:center; gap:7px; margin:6px 10px 0; padding:5px 8px; border-radius:6px; font-size:11.5px; color:var(--muted); background:color-mix(in srgb, var(--brand) 8%, transparent) }
+.slist .meaning .spin { width:11px; height:11px; border:1.5px solid var(--brand); border-right-color:transparent; border-radius:50%; animation:spin .8s linear infinite }
+.sess .nm .why { display:block; white-space:normal; font-size:11px; line-height:1.35; color:var(--faint); margin-top:2px }
+/* Done folds under its header */
+.sscroll button.sh.fold { display:flex; align-items:center; gap:5px; text-align:left }
+.sscroll button.sh.fold:hover { color:var(--muted) }
+.sscroll .sh.fold small { letter-spacing:0 }
+.sscroll .sh.fold .g { width:11px; height:11px; transition:transform .15s }
+.sscroll .sh.fold.shut .g { transform:rotate(-90deg) }
+.sess .chip .g { width:10px; height:10px; vertical-align:-1px; margin-right:3px }
 .sscroll { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:2px; padding:8px }
 .sscroll .sh { font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); padding:12px 10px 4px }
 .sscroll .sgroup { display:flex; flex-direction:column; gap:2px; min-width:0 }
@@ -592,6 +599,25 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .sendb .g { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round }
 .sendb:hover:not(:disabled) { filter:brightness(1.08) }
 .sendb:active:not(:disabled) { transform:scale(.86) }
+/* Send and Send later share one pill, like Slack's */
+.split { display:flex; height:32px; border-radius:16px; background:var(--ac); color:var(--pane); flex:none; overflow:hidden }
+.split .sendb { width:34px; padding-left:2px; border-radius:0; background:none }
+.split .sendb:active:not(:disabled) { transform:none } .split .sendb:active:not(:disabled) .g { transform:scale(.86) }
+.split .later { width:24px; display:grid; place-items:center; padding-right:3px; border-left:1px solid color-mix(in srgb, var(--pane) 30%, transparent) }
+.split .later .g { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2.6; stroke-linecap:round; stroke-linejoin:round }
+.split button:hover:not(:disabled) { background:rgb(255 255 255 / .1) }
+.split .later:disabled { cursor:default } .split .later:disabled .g { opacity:.45 }
+.sendlater { min-width:250px }
+.sendlater button small { margin-left:auto; padding-left:12px; color:var(--faint) }
+.sendlater form { display:flex; gap:6px; padding:4px 5px }
+.sendlater input { flex:1; min-width:0; padding:4px 6px; border:1px solid var(--line); border-radius:5px; background:var(--raised); font-size:12px; color-scheme:light dark }
+/* A prompt set to send later, above the text */
+.sched { display:flex; align-items:center; gap:8px; margin:8px 8px 0; padding:4px 4px 4px 10px; border-radius:6px; font-size:12px; color:var(--muted); background:color-mix(in srgb, var(--ac) 10%, var(--raised)) }
+.sched > .g { width:14px; height:14px; flex:none; fill:none; stroke:var(--ac); stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+.sched span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.sched span i { font-style:normal; color:var(--text) }
+.sched button { padding:2px 8px; border-radius:5px; font-size:11.5px; color:var(--muted) }
+.sched button:hover { background:var(--raised); color:var(--text) } .sched button.x:hover { color:var(--err) }
 /* Working: Send gives way to Claude Code's own line, which is the stop button; red on hover, grey and spinning faster once pressed. */
 .interrupt { display:inline-flex; align-items:center; gap:8px; height:32px; padding:0 10px; border-radius:6px; color:var(--faint); font-size:12px; white-space:nowrap; flex:none; transition:color .15s, background .15s }
 .interrupt .g { width:14px; height:14px; fill:none; stroke:var(--ac); stroke-width:2; stroke-linecap:round; animation:spin 2.4s linear infinite }
@@ -1136,6 +1162,11 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tgl input::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition:transform .15s }
 .tgl input:checked { background:var(--brand) } .tgl input:checked::after { transform:translateX(16px) }
 .tgl input:focus-visible { outline:2px solid var(--brand); outline-offset:2px }
+.acolor { display:flex; align-items:center; gap:8px }
+.tgl input[type=color] { width:26px; height:26px; padding:0; border-radius:50%; border:1px solid var(--line2); background:none; overflow:hidden }
+.tgl input[type=color]::after { content:none }
+.tgl input[type=color]::-webkit-color-swatch-wrapper { padding:0 }
+.tgl input[type=color]::-webkit-color-swatch { border:0; border-radius:50% }
 .themes { display:grid; grid-template-columns:repeat(3,1fr); gap:10px }
 .themeopt { display:flex; flex-direction:column; gap:7px; padding:8px; border-radius:7px; border:1px solid var(--line2); color:var(--muted); font-size:12px }
 .themeopt[aria-checked="true"] { border-color:var(--brand); color:var(--text); box-shadow:0 0 0 3px color-mix(in srgb, var(--brand) 16%, transparent) }

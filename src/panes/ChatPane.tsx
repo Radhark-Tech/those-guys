@@ -12,7 +12,7 @@ import { EDITS, toolDigest } from './digest'
 import type { BlockedAction, LogEntry, ModelChoice, PlanReply, Question, SlashCommand, Team, WorkflowView } from '../../shared/types'
 import type { PastPrompt } from '../../shared/contracts'
 import { envCmd, shq } from '../../shared/os'
-import { t } from '../../shared/i18n'
+import { dateLocale, t } from '../../shared/i18n'
 import { showArtifact } from '../chrome/Artifacts'
 import { useAutocomplete } from '../chrome/Onboarding'
 import { McpCard } from '../chrome/Mcp'
@@ -741,6 +741,44 @@ export function Thumbs({ names, onRemove, at }: { names: string[]; onRemove?: (n
 /* ---------- teams: an orchestrator chat shows its workers beside it; a worker's chat is read only ---------- */
 
 const G = ({ children }: { children: ReactNode }) => <svg className="g" viewBox="0 0 24 24" aria-hidden>{children}</svg>
+export const CLOCK = 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2'
+/** When a scheduled prompt goes: the time today, the weekday and time this week, else the date and time. */
+export function whenText(at: number) {
+  const d = new Date(at)
+  const days = Math.round((new Date(at).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5)
+  return d.toLocaleString(dateLocale(), days === 0 ? { hour: '2-digit', minute: '2-digit' } : days < 7 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+}
+
+/** Send later's times: when the account's usage window resets (the fullest one, when it reports any), the usual ones, or any time. */
+function SendLater({ accountId, onPick }: { accountId: string; onPick: (at: number) => void }) {
+  const limits = useApp((s) => s.limits)
+  const [custom, setCustom] = useState('')
+  const now = Date.now()
+  const reset = Object.values(limits).filter((l) => l.accountId === accountId && (l.resetsAt ?? 0) * 1000 > now).sort((a, b) => (b.utilization ?? 0) - (a.utilization ?? 0))[0]?.resetsAt
+  const day = (days: number, h: number) => new Date(new Date().setDate(new Date().getDate() + days)).setHours(h, 0, 0, 0)
+  const opts: [string, number][] = [
+    ...(reset ? [[t('When my limit resets'), reset * 1000] as [string, number]] : []),
+    [t('In 30 minutes'), now + 30 * 6e4],
+    [t('In 1 hour'), now + 36e5],
+    ...(day(0, 22) - now > 36e5 ? [[t('Tonight'), day(0, 22)] as [string, number]] : []),
+    [t('Tomorrow morning'), day(1, 9)],
+  ]
+  const pick = (at: number) => (closePop(), onPick(at))
+  // datetime-local speaks local time with no zone: yyyy-mm-ddThh:mm
+  const local = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 6e4).toISOString().slice(0, 16)
+  return (
+    <div className="menu sendlater" role="menu">
+      <span className="h">{t('Send later')}</span>
+      {opts.map(([label, at]) => <button key={label} role="menuitem" onClick={() => pick(at)}>{label}<small>{whenText(at)}</small></button>)}
+      <hr />
+      <form onSubmit={(e) => { e.preventDefault(); const at = new Date(custom).getTime(); if (at > Date.now()) pick(at) }}>
+        <input type="datetime-local" value={custom || local(day(1, 9))} min={local(now)} onChange={(e) => setCustom(e.target.value)} aria-label={t('Send at')} />
+        <button className="btn" disabled={!custom}>{t('Schedule')}</button>
+      </form>
+    </div>
+  )
+}
+
 export const CHAT_ICON = <G><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /></G>
 export const SHELL_ICON = <G><path d="M5 7l5 5-5 5M12 17h7" /></G>
 export const TEAM_ICON = <G><rect x="9" y="3" width="6" height="5" rx="1.2" /><rect x="3" y="16" width="6" height="5" rx="1.2" /><rect x="15" y="16" width="6" height="5" rx="1.2" /><path d="M12 8v4M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2" /></G>
@@ -1020,6 +1058,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const [pick, setPick] = useState(0)
   // Stop takes a moment to land; the button says so until the chat goes idle.
   const [stopping, setStopping] = useState(false)
+  const laterBtn = useRef<HTMLButtonElement>(null)
   const busyNow = !!useApp((s) => s.chats[chatId]?.busy)
   // the team chips only make sense while a worker is on it (busy covers waiting on your OK too)
   const workerBusy = useApp((s) => Object.values(s.chats[chatId]?.meta.team?.chats ?? {}).some((id) => s.chats[id]?.busy))
@@ -1076,6 +1115,15 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
     setText('')
     setImgs([])
   }
+  // Send later: the backend keeps it on the chat and sends it then; one per chat, a new one replaces it
+  const later = () => laterBtn.current && text.trim() && popAt(laterBtn.current, <SendLater accountId={meta.model.accountId} onPick={(at) => {
+    remember(text, path)
+    call('chats:schedule', chatId, at, text, imgs)
+    setText('')
+    setImgs([])
+    ta.current?.focus()
+  }} />)
+  const scheduled = meta.scheduled
   const queue = () => {
     remember(text, path)
     walk.current = past.current = null
@@ -1170,6 +1218,15 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
             {chat.queue.map((m, i) => <li key={i}><span>{m.text}</span>{m.imgs.length > 0 && <small>+{m.imgs.length} img</small>}<button title={t('Remove from queue')} onClick={() => unqueue(chatId, i)}>×</button></li>)}
           </ol>
         ) : null}
+        {scheduled && (
+          <div className="sched">
+            <G><path d={CLOCK} /></G>
+            <span title={scheduled.text}>{t('Sends {when}', { when: whenText(scheduled.at) })} · <i>{scheduled.text}</i></span>
+            <button onClick={() => { call('chats:schedule', chatId, 0); (busy ? steer : send)(chatId, scheduled.text, scheduled.images ?? []) }}>{t('Send now')}</button>
+            <button onClick={() => { call('chats:schedule', chatId, 0); setText(scheduled.text); setImgs(scheduled.images ?? []); ta.current?.focus() }}>{t('Edit')}</button>
+            <button className="x" title={t('Cancel')} aria-label={t('Cancel')} onClick={() => call('chats:schedule', chatId, 0)}>×</button>
+          </div>
+        )}
         {team && (team.paused || workerBusy) && (
           <div className="chips">
             <button className="chip" onClick={() => submit('Status? Where does each worker stand, and what are you doing now?')}><G><path d="M3 12h4l2-6 4 12 2-6h6" /></G>{t('Status?')}</button>
@@ -1215,6 +1272,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
             if (e.key === 'Escape' && menu.length) { setText(''); return }
             if (e.key === 'Tab' && rest && e.currentTarget.selectionStart === text.length) { e.preventDefault(); setText(text + rest); return }
             if (e.key === 'Tab' && text.trim()) { e.preventDefault(); queue(); return }
+            if (e.key === 'Enter' && e.shiftKey && e.metaKey) { e.preventDefault(); later(); return }
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() }
             if (e.key === 'Escape' && busy) stop()
             const caret = e.currentTarget.selectionStart
@@ -1242,7 +1300,10 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
                 <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" /></svg>
                 {stopping ? t('interrupting…') : <span><b>esc</b> {agy ? t('to stop') : t('to interrupt')}</span>}
               </button>
-            : <button className="sendb" onClick={() => submit()} aria-label={t('Send')}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>}
+            : <span className="split">
+                <button className="sendb" onClick={() => submit()} aria-label={t('Send')} title={t('Send')}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>
+                <button className="later" ref={laterBtn} onClick={later} disabled={!text.trim()} aria-label={t('Send later')} title={kbd(t('Send later ⇧⌘↩'))}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg></button>
+              </span>}
         </div>
       </div>
     </>

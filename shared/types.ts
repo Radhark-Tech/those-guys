@@ -64,6 +64,7 @@ export interface Account {
   label: string // "work", "personal"
   configDir?: string // CLAUDE_CONFIG_DIR / CODEX_HOME; undefined = the CLI's default home
   wsl?: string // the distro, for a WSL home read only to import its history (main/wsl.ts)
+  color?: string // #rrggbb the user picked, in place of its agent's color
 }
 
 export interface ModelInfo {
@@ -254,6 +255,8 @@ export interface ChatMeta {
   ask?: { repo: string; number: number }
   /** A question across recorded meetings (Meetings' Ask), read only in ~/those-guys/meetings: what it's about (All meetings, a label…) and the meetings it reads; `all`: every one, the new ones too (an empty `ids` otherwise is a scope with no meetings). */
   meetingsAsk?: { scope: string; ids: string[]; all?: true }
+  /** A prompt set to send later (the composer's Send later): at `at` (ms), sent as a normal message. */
+  scheduled?: { text: string; images?: string[]; at: number }
 }
 
 /** A recorded meeting: ~/those-guys/meetings/<id>/ holds meeting.json, transcript.md and (once summarized) summary.md. */

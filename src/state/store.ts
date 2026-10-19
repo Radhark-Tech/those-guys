@@ -279,7 +279,16 @@ export function shownModels(e: { account: Account; models: ModelInfo[] }, keep?:
   const shown = e.models.filter((m) => !m.free || on.includes(m.id) || m.id === keep)
   return shown.some((m) => !m.free) || on.length ? shown : e.models
 }
-export const acctColor = (id: string) => `--${acct(id)?.account.provider ?? 'claude'}`
+/** The CSS variable an account is drawn in: its own color when the user picked one (--acct-<id>), else its agent's. */
+export const acctColor = (id: string) => {
+  const a = acct(id)?.account
+  return a?.color ? `--acct-${a.id.replace(/[^\w-]/g, '_')}` : `--${a?.provider ?? 'claude'}`
+}
+// every window paints the picked colors on :root, so var(--acct-<id>) resolves wherever acctColor is used
+useApp.subscribe((s, p) => {
+  if (s.accounts === p.accounts) return
+  for (const { account: a } of s.accounts) if (a.color) document.documentElement.style.setProperty(acctColor(a.id), a.color)
+})
 export const acctIcon = (id: string) => createElement(AgentMark, { provider: acct(id)?.account.provider })
 export const acctLogo = (id: string) => createElement(AgentLogo, { provider: acct(id)?.account.provider })
 export const acctName = (id: string) => {

@@ -812,6 +812,30 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
  */
 /** For fire-and-forget callers (IPC, MCP): a failure shows in the chat instead of vanishing as an unhandled rejection. */
 export const sendSafe = (id: string, text: string, images?: string[]) => void sendMessage(id, text, { images }).catch((err) => send('chat:error', { chatId: id, text: err?.message ?? String(err) }))
+const timers = new Map<string, ReturnType<typeof setTimeout>>()
+/** Send later: keeps the prompt on the chat (so it outlives a restart) and sends it at `at`; `at` 0 cancels. */
+export function schedule(id: string, at: number, text = '', images?: string[]) {
+  clearTimeout(timers.get(id))
+  timers.delete(id)
+  if (!all()[id]) return
+  update(id, { scheduled: at && text.trim() ? { text, ...(images?.length && { images }), at } : undefined })
+  arm(id)
+}
+function arm(id: string) {
+  const s = all()[id]?.scheduled
+  if (!s) return
+  // setTimeout tops out at ~24.8 days; a farther one re-arms on the way
+  timers.set(id, setTimeout(() => {
+    const now = all()[id]?.scheduled
+    if (!now || now.at !== s.at) return
+    if (Date.now() < s.at) return arm(id)
+    if (isBusy(id)) return timers.set(id, setTimeout(() => arm(id), 30_000)) // the turn running goes first
+    update(id, { scheduled: undefined })
+    sendSafe(id, s.text, s.images)
+  }, Math.min(Math.max(0, s.at - Date.now()), 2 ** 31 - 1)))
+}
+/** At launch: each chat's prompt set for later, one that came due while the app was closed goes now. */
+export const armSchedules = () => Object.keys(all()).forEach(arm)
 export const compactSafe = (id: string) => void compact(id).catch((err) => send('chat:error', { chatId: id, text: err?.message ?? String(err) }))
 
 export async function compact(id: string) {
@@ -871,6 +895,34 @@ export async function complete(id: string, text: string): Promise<string> {
     log('chats', `complete ${id}: ${err?.message ?? err}`)
     return ''
   }
+}
+
+const FIND = "You find a developer's past sessions with coding agents. Given what they're looking for and a numbered list of sessions (title, what they asked, files changed), " +
+  'pick the ones that fit what they mean, not just their words, best first, at most 6. One per line as: <number> | <why it fits, under 12 words, naming the concrete thing>. ' +
+  'Reply none when nothing fits. No other text.'
+/**
+ * Search by meaning: the cheapest model there is (Haiku, else Codex's Luna) reads each session's title, first prompts and changed files and
+ * picks the ones `query` describes. [] with no account that can.
+ */
+export async function findSessions(query: string, sessions: { id: string; name: string; chats: string[] }[]): Promise<{ id: string; why: string }[]> {
+  const claude = listAccounts().find((a) => a.provider === 'claude')
+  const codex = claude ? undefined : listAccounts().find((a) => a.provider === 'codex')
+  const luna = codex && modelsFor(codex).find((m) => /luna/i.test(m.id))
+  if (!claude && !luna) return []
+  // ponytail: reads every log on each search; keep a per-chat digest if it gets slow
+  const list = sessions.slice(0, 400).map((s, i) => {
+    const log = s.chats.flatMap((c) => (all()[c] ? logOf(c) : []))
+    const asks = log.flatMap((e) => (e.t === 'user' ? [e.text.replace(/\s+/g, ' ').slice(0, 160)] : [])).slice(0, 4)
+    const files = [...new Set(log.flatMap((e) => (e.t === 'tool_start' && /edit|write|patch/i.test(e.name) ? [e.summary.slice(0, 80)] : [])))].slice(0, 6)
+    return `${i + 1}. ${s.name}\n   asked: ${asks.join(' / ') || '(nothing yet)'}${files.length ? `\n   changed: ${files.join(', ')}` : ''}`
+  })
+  const prompt = `Looking for: ${query}\n\nSessions:\n${list.join('\n')}`
+  const out = luna ? await codexOnce(codex!, luna.id, luna.efforts[0] ?? 'low', `${FIND}\n\n${prompt}`, AbortSignal.timeout(30_000)) : await claudeOnce(claude!, FIND, prompt)
+  return out.split('\n').flatMap((l) => {
+    const m = /^\s*(\d+)\s*\|\s*(.+)$/.exec(l)
+    const s = m && sessions[Number(m[1]) - 1]
+    return s ? [{ id: s.id, why: m[2].trim() }] : []
+  })
 }
 
 // Set by index.ts so chats can resolve a project's folder without importing the project store.

@@ -14,7 +14,7 @@ import { McpButton } from './Mcp'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
 import type { RailSection } from '../../shared/contracts'
 import { CONSOLE, DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../shared/types'
-import { CHAT_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from '../panes/ChatPane'
+import { CHAT_ICON, CLOCK, SHELL_ICON, TEAM_ICON, teamMenu, whenText } from '../panes/ChatPane'
 import { leaves } from '../panes/tree'
 import { dateLocale, t } from '../../shared/i18n'
 import { cloneName } from '../../shared/os'
@@ -393,14 +393,10 @@ export function askDone(pid: string) {
   })
 }
 
-type Filter = 'all' | 'needs' | 'working' | 'unread'
-// tab label, then what the list says when none match
-const FILTERS: [Filter, string, string][] = [
-  ['all', t('All'), t('No sessions yet.')],
-  ['needs', t('Needs you'), t('Nothing needs you.')],
-  ['working', t('Working'), t('Nothing working.')],
-  ['unread', t('Unread'), t('Nothing unread.')],
-]
+// what the list says when nothing's in it; the groups it sorts sessions into, top first, done last
+const GROUPS = [['needs', t('Needs you'), '--warn'], ['working', t('Working'), '--claude'], ['unread', t('Unread'), '--brand']] as const
+/** A search reads as a description (asked by meaning) from three words on; Enter asks for any. */
+const described = (q: string) => q.trim().split(/\s+/).length >= 3
 
 export function SessionList({ pid }: { pid: string }) {
   const side = useContext(SideCtx)
@@ -413,12 +409,13 @@ export function SessionList({ pid }: { pid: string }) {
   })
   const chats = useApp((s) => s.chats)
   const [q, setQ] = useState('')
-  const [filter, setFilter] = useState<Filter>('all')
-  const [showDone, setShowDone] = useState(() => {
+  // by meaning: the query asked, and what came back (null while it's out)
+  const [meant, setMeant] = useState<{ q: string; hits: { id: string; why: string }[] | null } | null>(null)
+  const [doneShut, setDoneShut] = useState(() => {
     try {
-      return localStorage.getItem('tg.showDone') !== '0'
+      return localStorage.getItem('tg.doneShut') === '1'
     } catch {
-      return true
+      return false
     }
   })
   // a new session stays out of the list until its first message
@@ -432,6 +429,7 @@ export function SessionList({ pid }: { pid: string }) {
     return {
       x,
       ask: cs.find((c) => c.meta.ask)?.meta.ask, // a PR's Ask chat
+      at: cs.find((c) => c.meta.scheduled)?.meta.scheduled?.at, // a prompt set to send later
       shells: x.panes.filter((sid) => w.panes[sid]?.kind === 'shell').length,
       preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '',
       needs: all.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId)),
@@ -440,48 +438,73 @@ export function SessionList({ pid }: { pid: string }) {
       unread: x.id !== here && x.id !== there && (all.at(-1)?.ts ?? 0) > (x.seen ?? 0),
     }
   })
-  const counts = { all: rows.length, needs: rows.filter((r) => r.needs).length, working: rows.filter((r) => r.working).length, unread: rows.filter((r) => r.unread).length }
   const needle = q.trim().toLowerCase()
-  const visible = rows.filter((r) => (filter === 'all' || r[filter]) && (showDone || !r.x.done) && (!needle || `${r.x.name} ${r.preview}`.toLowerCase().includes(needle)))
-  const row = (r: (typeof rows)[number]) => (
+  const ask = (query: string) => {
+    if (!query.trim() || meant?.q === query.trim()) return
+    const sessions = rows.map((r) => ({ id: r.x.id, name: shown(r.x.name), chats: r.x.panes.flatMap((sid) => w.panes[sid]?.chatId ?? []) }))
+    setMeant({ q: query.trim(), hits: null })
+    call('chats:find', query.trim(), sessions).catch(() => []).then((hits) => setMeant((m) => (m?.q === query.trim() ? { ...m, hits } : m)))
+  }
+  // a description is asked once typing pauses
+  useEffect(() => {
+    if (!described(q)) return
+    const timer = setTimeout(() => ask(q), 700)
+    return () => clearTimeout(timer)
+  }, [q])
+  const row = (r: (typeof rows)[number], why?: string) => (
     <button key={r.x.id} className={`sess${r.x.done ? ' done' : ''}${r.unread ? ' unread' : ''}`} aria-current={r.x.id === here} onClick={() => switchSession(pid, r.x.id)}>
       {r.x.done ? <span className="ck">✓</span> : <span className={`led on${r.working && !r.needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${r.needs ? '--warn' : r.working ? r.run : '--ok'})` }} />}
-      <span className="nm">{shown(r.x.name)}{r.preview && <em>{r.needs ? t('Waiting for your permission') : r.preview}</em>}</span>
+      <span className="nm">{shown(r.x.name)}{r.preview && <em>{r.needs ? t('Waiting for your permission') : r.preview}</em>}{why && <span className="why">{why}</span>}</span>
       {r.needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : r.working ? <span className="chip" style={{ ['--cc' as any]: `var(${r.run})` }}>{t('Working')}</span>
+        : r.at ? <span className="chip" title={t('Sends {when}', { when: whenText(r.at) })} style={{ ['--cc' as any]: 'var(--muted)' }}><Stroke d={CLOCK} />{whenText(r.at)}</span>
         : r.ask && <span className="chip" title={`${r.ask.repo} #${r.ask.number}`} style={{ ['--cc' as any]: r.x.done ? 'var(--faint)' : 'var(--ok)' }}>#{r.ask.number}</span>}
       {r.shells > 0 && <small title={r.shells > 1 ? t('{n} shells running', { n: r.shells }) : t('1 shell running')}>❯ {r.shells}</small>}
       {r.x.id === there && <span className="there" title={side === 0 ? t('Open on the right side') : t('Open on the left side')}><Stroke d={side === 0 ? SIDE_R : SIDE_L} /></span>}
       {r.x.done && <span className="x" role="button" aria-label={t('Close session')} title={t('Close')} onClick={(e) => { e.stopPropagation(); closeSession(pid, r.x.id) }}>×</span>}
     </button>
   )
-  const open = visible.filter((r) => !r.x.done)
-  const done = visible.filter((r) => r.x.done)
+  const exact = rows.filter((r) => !needle || `${shown(r.x.name)} ${r.preview}`.toLowerCase().includes(needle))
+  const asked = needle && meant?.q.toLowerCase() === needle ? meant : null
+  const byMeaning = (asked?.hits ?? []).flatMap((h) => {
+    const r = rows.find((r) => r.x.id === h.id)
+    return r && !exact.includes(r) ? [{ r, why: h.why }] : []
+  })
+  // needs you, working, unread on top under their own headers, then the rest, then done (folds)
+  const kind = (r: (typeof rows)[number]) => (r.x.done ? 'done' : r.needs ? 'needs' : r.working ? 'working' : r.unread ? 'unread' : 'rest')
+  const open = exact.filter((r) => !r.x.done)
+  const rest = open.filter((r) => kind(r) === 'rest')
+  const done = exact.filter((r) => r.x.done)
+  const fold = () => {
+    setDoneShut(!doneShut)
+    try {
+      localStorage.setItem('tg.doneShut', doneShut ? '0' : '1')
+    } catch {}
+  }
   return (
     <nav className="slist" aria-label={t('Sessions')}>
       <div className="shead">
         <b>{t('Sessions')}</b>
         <NewButton title={kbd(t('New session ⌘N'))} onClick={() => newSession(pid)} />
       </div>
-      <input className="sfind" type="search" placeholder={t('Search sessions…')} value={q} onChange={(e) => setQ(e.target.value)} />
-      <div className="sfilt" role="tablist">
-        {FILTERS.map(([k, label]) => (
-          <button key={k} role="tab" aria-selected={filter === k} onClick={() => setFilter(k)}>{label} <small>{counts[k]}</small></button>
-        ))}
-      </div>
+      <input className="sfind" type="search" placeholder={t('Search, or describe it…')} value={q} onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter') ask(q); if (e.key === 'Escape') setQ('') }} />
+      {asked && !asked.hits && <div className="meaning"><span className="spin" />{t('Reading {n} sessions…', { n: rows.length })}</div>}
       <div className="sscroll">
-        {open.map(row)}
-        {done.length > 0 && <div className="sh">{t('Done::header')}</div>}
-        {done.map(row)}
-        {!visible.length && <p className="sempty">{needle ? t('No session matches.') : FILTERS.find(([k]) => k === filter)![2]}</p>}
-      </div>
-      <div className="sfoot">
-        <span>{rows.length === 1 ? t('1 session') : t('{n} sessions', { n: rows.length })}</span>
-        <label><input type="checkbox" checked={showDone} onChange={(e) => {
-          setShowDone(e.target.checked)
-          try {
-            localStorage.setItem('tg.showDone', e.target.checked ? '1' : '0')
-          } catch {}
-        }} /> {t('Show completed')}</label>
+        {GROUPS.map(([k, label, color]) => {
+          const g = open.filter((r) => kind(r) === k)
+          return g.length > 0 && <div key={k} className="sgroup" style={{ ['--cc' as any]: `var(${color})` }}><div className="sh">{label} <small>{g.length}</small></div>{g.map((r) => row(r))}</div>
+        })}
+        {rest.length > 0 && rest.length < open.length && <div className="sh">{t('Earlier')}</div>}
+        {rest.map((r) => row(r))}
+        {byMeaning.length > 0 && <div className="sh">{t('By meaning')}</div>}
+        {byMeaning.map(({ r, why }) => row(r, why))}
+        {done.length > 0 && (
+          <button className={`sh fold${doneShut && !needle ? ' shut' : ''}`} onClick={fold} aria-expanded={!doneShut || !!needle}>
+            <Stroke d="M6 9l6 6 6-6" />{t('Done::header')} <small>{done.length}</small>
+          </button>
+        )}
+        {(!doneShut || needle) && done.map((r) => row(r))}
+        {!exact.length && !byMeaning.length && (!asked || asked.hits) && <p className="sempty">{needle ? asked ? t('No session matches.') : t('No session matches. Enter searches by meaning.') : t('No sessions yet.')}</p>}
       </div>
     </nav>
   )
