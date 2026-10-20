@@ -367,10 +367,12 @@ export interface Calls {
   /** Its guide, and what you ticked and noted. */
   'prs:state': (repo: string, n: number) => ReviewState
   /** Tick or untick (`done`) and note: merged into what's saved. */
-  'prs:mark': (repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string> }) => ReviewState
+  'prs:mark': (repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: ReviewState['drafts']; drop?: string[] }) => ReviewState
   /** The picked agent reads the PR in its checkout and writes the guide. */
   'prs:guide': (repo: string, n: number, model: ModelChoice, note?: string) => ReviewGuide
-  /** The custom instructions saved for a repo, sent with every guide of it. */
+  /** An agent reviews the PR in its checkout: its line comments land in the state as suggestions while it reads. How many. */
+  'prs:suggest': (repo: string, n: number, model: ModelChoice, note?: string) => number
+  /** The custom instructions saved for a repo, sent with every guide and review of it. */
   'prs:instructions': (repo: string) => GuideInstruction[]
   'prs:setInstructions': (repo: string, list: GuideInstruction[]) => void
   /** A chat that builds, runs and tests the PR in its checkout; returns its id. */
@@ -628,6 +630,7 @@ export const ARGS: { [K in CallName]: string } = {
   'prs:state': 's n',
   'prs:mark': 's n o',
   'prs:guide': 's n o s?',
+  'prs:suggest': 's n o s?',
   'prs:instructions': 's',
   'prs:setInstructions': 's o[]',
   'prs:testChat': 's n o s',
@@ -771,6 +774,17 @@ export const TeamDraftSchema = z.object({
 
 /** Left out, or null as agents often write it: either way absent. */
 const absent = <T extends z.ZodType>(s: T) => z.preprocess((v) => v ?? undefined, s.optional())
+/** A bug's priority, 0 to 3: "P1" as agents write it too. */
+const priority = absent(z.preprocess((v) => (typeof v === 'string' ? Number(v.replace(/^p/i, '')) : v), z.number().int().min(0).max(3)))
+/** One line comment of an agent's review, as it writes it; rule: the custom instruction's number. */
+export const SuggestionSchema = z.object({
+  file: z.string().trim().min(1),
+  line: z.coerce.number().int().positive(),
+  priority,
+  title: z.string().trim().min(1).max(160),
+  body: z.string().trim().min(1),
+  rule: absent(z.coerce.number().int().positive()),
+})
 /** What the agent replies with for a review guide; main adds the commit it was written for. */
 export const ReviewGuideSchema = z.object({
   purpose: absent(z.string().trim().min(1)),
@@ -779,7 +793,7 @@ export const ReviewGuideSchema = z.object({
     title: z.string().trim().min(1).max(160),
     text: z.array(z.string()).min(1).max(4),
     files: z.array(z.string()),
-    checks: z.array(z.object({ title: absent(z.string().trim().max(80)), claim: z.string().trim().min(1), file: z.string(), line: absent(z.number().int().positive()), end: absent(z.number().int().positive()), priority: absent(z.preprocess((v) => (typeof v === 'string' ? Number(v.replace(/^p/i, '')) : v), z.number().int().min(0).max(3))) })).default([]), // priority: "P1" as agents write it too
+    checks: z.array(z.object({ title: absent(z.string().trim().max(80)), claim: z.string().trim().min(1), file: z.string(), line: absent(z.number().int().positive()), end: absent(z.number().int().positive()), priority })).default([]),
     preview: absent(z.string().trim()),
   })).min(1).max(15),
   highlight: absent(z.string().trim()),
@@ -795,4 +809,5 @@ export const ReviewMarkSchema = z.object({
   done: z.record(z.string(), z.boolean()).optional(),
   notes: z.record(z.string(), z.string()).optional(),
   drafts: z.array(LineCommentSchema.extend({ sha: z.string() })).optional(),
+  drop: z.array(z.string()).optional(),
 }).strict()

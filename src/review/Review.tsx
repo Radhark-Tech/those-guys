@@ -12,7 +12,7 @@ import { FileIcon } from '../look'
 import { stored, keep } from '../meetings/Meetings'
 import { parseDiff, findFile, fileKey, reviewBody, withLines, excerpt, zoomAt, type DiffFile, type DiffLine, type Quote, type View } from './diff'
 import { Ask } from './Ask'
-import { prPid, searchWords, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type GuideInstruction, type ReviewState, type TestMode } from '../../shared/types'
+import { prPid, searchWords, suggestionKey, type Suggestion, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type GuideInstruction, type ReviewState, type TestMode } from '../../shared/types'
 import { t } from '../../shared/i18n'
 
 type Tab = 'overview' | 'guide' | 'diff' | 'test'
@@ -21,6 +21,7 @@ type Go = (path: string, line?: number, within?: string) => void // within: the 
 type Drafts = NonNullable<ReviewState['drafts']>
 type Side = LineComment['side']
 type Check = ReviewGuide['steps'][number]['checks'][number]
+type Sug = Suggestion & { key: string } // path: as the diff names it; key: as the saved review does
 /**
  * What goes on a diff's lines: comments on GitHub, yours waiting for the review (on the diff at `sha`) and how to add
  * one, and the guide's spot-checks, with the file at `sha` for those on lines the diff doesn't show, and asking about them.
@@ -29,7 +30,20 @@ const Lines = createContext<{
   posted: PrDetail['comments']; drafts: Drafts; sha: string; put: (f: (d: Drafts) => Drafts) => void; send: (c: LineComment) => Promise<void>
   checks: Check[]; fileAt: (path: string) => Promise<string>; ask: (q: Quote) => void
   beside?: (path: string, line?: number) => void; inCode: boolean // Code beside, at a line; Code shows this PR already
+  sg: Suggested
 } | null>(null)
+/**
+ * The agent's review on the diff: its comments not accepted or dismissed yet, the one picked (n, N, a, e, d act on it) and
+ * the one being edited. outdated: written for an older commit, so none can be accepted until a re-review.
+ */
+type Suggested = {
+  list: Sug[]; outdated: boolean; running: boolean; logo?: ReactNode; focus?: string; editing?: string
+  pick: (key?: string) => void; edit: (key?: string) => void; accept: (list: Sug[], body?: string) => void; dismiss: (list: Sug[]) => void; rerun: () => void
+}
+/** A suggestion as your comment: its priority and title in bold, then what it says. */
+const asComment = (s: Suggestion) => `**${s.priority === undefined ? '' : `P${s.priority} · `}${s.title}**\n\n${s.body}`
+const RULE = 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'
+const SPARK = 'M12 3l1.9 5.6 5.6 1.4-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z'
 const LOOK = 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5'
 const CHAT = 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z'
 const SCREEN = 'M3 4h18v12H3zM8 20h8M12 16v4'
@@ -337,13 +351,16 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     const k = stored<ModelChoice>(MODEL_KEY)
     return k && acct(k.accountId) ? k : defaultModel()
   })
-  const [busy, setBusy] = useState<'guide' | 'checkout' | 'test' | 'cleanup' | null>(null)
+  const [busy, setBusy] = useState<'guide' | 'review' | 'checkout' | 'test' | 'cleanup' | null>(null)
   const [err, setErr] = useState('')
   const [jump, setJump] = useState<{ path: string; line?: number; old?: boolean; within?: string; at: number } | null>(null)
   const [asking, setAsking] = useState(false) // the Ask card is open
   const [quote, setQuote] = useState<Quote>() // the lines it's asked about
   const body = useRef<HTMLDivElement>(null)
   const writing = busy === 'guide' || !!pr?.writing
+  const reviewing = busy === 'review' || !!pr?.reviewing
+  const [focus, setFocus] = useState<string>() // the suggestion picked
+  const [editing, setEditing] = useState<string>()
 
   useEffect(() => {
     if (first) setTab(first)
@@ -368,9 +385,23 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
   // again when GitHub says it changed (new commits), once a guide is written, and when its project opens
   useEffect(() => void (!writing && load()), [writing, projects.length, pr?.updatedAt])
 
-  const save = (patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: Drafts }) => {
+  // the agent's comments as it finds them: they land in the saved state, read again while it reviews
+  useEffect(() => {
+    if (!reviewing) return
+    const id = setInterval(() => void call('prs:state', repo, number).then((x) => {
+      const s = now.current
+      if (s) setSt((now.current = { ...s, suggested: x.suggested, dropped: x.dropped }))
+    }, () => {}), 1500)
+    return () => clearInterval(id)
+  }, [reviewing, repo, number])
+
+  const save = (patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: Drafts; drop?: string[] }) => {
     const s = now.current
-    if (s) setSt((now.current = { ...s, done: { ...s.done, ...patch.done }, notes: { ...s.notes, ...patch.notes }, ...(patch.drafts ? { drafts: patch.drafts } : {}) }))
+    const drop = new Set(patch.drop)
+    if (s) setSt((now.current = {
+      ...s, done: { ...s.done, ...patch.done }, notes: { ...s.notes, ...patch.notes }, ...(patch.drafts ? { drafts: patch.drafts } : {}),
+      ...(s.suggested && drop.size ? { suggested: { ...s.suggested, list: s.suggested.list.filter((x) => !drop.has(suggestionKey(x))) } } : {}),
+    }))
     call('prs:mark', repo, number, patch).catch((e) => toast(errText(e)))
   }
   const tick: Tick = (k, on) => save({ done: { [k]: on } })
@@ -392,6 +423,22 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
       <b>{t('Rewrite the guide')}</b>
       <small>{t('With the agent picked, at the PR’s latest commit. Steps start over; reviewed files stay.')}</small>
       <Instructions repo={repo} label={t('Rewrite')} icon="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" run={(note) => (closePop(), writeGuide(note))}>
+        <button className="btn ghost" onClick={closePop}>{t('Cancel')}</button>
+      </Instructions>
+    </div>
+  ))
+  const review = (note?: string) => withModel((m) => act('review', async () => {
+    setTab('diff')
+    const n = await call('prs:suggest', repo, number, m, note)
+    const x = await call('prs:state', repo, number)
+    setSt((s) => s && (now.current = { ...s, suggested: x.suggested, dropped: x.dropped }))
+    toast(n ? (n === 1 ? t('1 suggestion on the diff: n goes through them') : t('{n} suggestions on the diff: n goes through them', { n })) : t('The agent found nothing to comment on.'))
+  }))
+  const reviewPop = (el: Element) => popAt(el, (
+    <div className="rsub rwp">
+      <b>{t('Review with the agent')}</b>
+      <small>{t('It reads the PR in its checkout and comments on the diff. Its comments are suggestions: nothing goes to GitHub until you accept them and submit your review.')}</small>
+      <Instructions repo={repo} label={t('Review')} icon={SPARK} run={(note) => (closePop(), review(note))}>
         <button className="btn ghost" onClick={closePop}>{t('Cancel')}</button>
       </Instructions>
     </div>
@@ -489,6 +536,22 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     ask: (q: Quote) => (setQuote(q), setAsking(true)),
     beside: d.projectId ? beside : undefined,
     inCode,
+    sg: {
+      list: (st.suggested?.list ?? []).map((x) => ({ ...x, key: suggestionKey(x), path: (files && findFile(files, x.path)?.path) ?? x.path })),
+      outdated: !!st.suggested && st.suggested.sha !== d.headSha,
+      running: reviewing,
+      logo: st.suggested && acct(st.suggested.model.accountId) ? acctLogo(st.suggested.model.accountId) : model ? acctLogo(model.accountId) : undefined,
+      focus, editing,
+      pick: setFocus,
+      edit: setEditing,
+      accept: (list: Sug[], body?: string) => {
+        save({ drafts: [...(now.current?.drafts ?? []), ...list.map((x) => ({ path: x.path, line: x.line, side: 'RIGHT' as const, body: body ?? asComment(x), sha: d.headSha }))], drop: list.map((x) => x.key) })
+        setEditing(undefined)
+        toast(list.length === 1 ? t('Added to your review as a pending comment') : t('{n} added to your review as pending comments', { n: list.length }))
+      },
+      dismiss: (list: Sug[]) => save({ drop: list.map((x) => x.key) }),
+      rerun: () => review(),
+    },
   }
   /** An Ask answer as your pending comment on the line it cites, shown there to edit. */
   const comment = (path: string, line: number, body: string) => {
@@ -529,13 +592,16 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
           <b>{d?.title ?? pr?.title ?? `#${number}`}</b>
           <small>
             {repo} #{number}
-            {d && <> · {d.author} · <code>{d.head}</code> {t('into')} <code>{d.base}</code> · <Nums a={d.additions} d={d.deletions} /></>}
+            {d && <> · {d.author} · <code title={d.head}>{d.head}</code> {t('into')} <code title={d.base}>{d.base}</code> · <Nums a={d.additions} d={d.deletions} /></>}
             {d && d.checks.length > 0 && (
               <span className={`ci ${failing ? 'fail' : running ? 'run' : 'pass'}`}>{failing ? t('Checks: {n} failing', { n: failing }) : running ? t('Checks: {n} running', { n: running }) : <><Ic d={CHECK} />{t('Checks pass')}</>}</span>
             )}
           </small>
         </div>
         <ModelButton model={model} setModel={setModel} />
+        <button className="ib" disabled={!d?.projectId || !!busy || reviewing || writing} title={t('The agent reviews the PR and comments on the diff, following your custom instructions')} onClick={(e) => reviewPop(e.currentTarget)}>
+          {reviewing ? <span className="sgspin" /> : <Ic d={SPARK} />}{reviewing ? t('Reviewing…') : t('Review')}
+        </button>
         {g && !writing && (
           <button className={`ib${stale ? ' stale' : ''}`} disabled={!d?.projectId || !!busy} onClick={(e) => rewrite(e.currentTarget)}
             title={stale ? `${t('New commits since this guide was written')}: ${g.headSha.slice(0, 7)} → ${d!.headSha.slice(0, 7)}` : t('With the agent picked, at the PR’s latest commit. Steps start over; reviewed files stay.')}>
@@ -681,7 +747,7 @@ function Instructions({ repo, label, icon, disabled, run, children }: { repo: st
           <h6>{t('Custom instructions')} <small>{repo}</small></h6>
           <div className="rrules">{list.map((x, i) => (
             <div key={i} className={`rrule${x.on ? '' : ' off'}`}>
-              <input type="checkbox" checked={x.on} title={t('Sent with every guide while ticked')} onChange={() => put(list.map((y, j) => (j === i ? { ...y, on: !y.on } : y))).catch((e) => toast(errText(e)))} />
+              <input type="checkbox" checked={x.on} title={t('Sent with every guide and review while ticked')} onChange={() => put(list.map((y, j) => (j === i ? { ...y, on: !y.on } : y))).catch((e) => toast(errText(e)))} />
               <span>{x.text}</span>
               <button title={t('Forget it')} aria-label={t('Forget it')} onClick={() => put(list.filter((_, j) => j !== i)).catch((e) => toast(errText(e)))}><Ic d={CLOSE} /></button>
             </div>
@@ -978,6 +1044,11 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: 
   const inF = f === raw ? inRaw : shown(f)
   const loading = missing && text?.of !== raw
   const loose = checks.filter((c) => !c.line || (!inF.has(c.line) && !loading)) // no line, or one past the file's end
+  // the agent's comments, only in the Diff tab and on the PR's files: under a line GitHub takes comments on, else at the top
+  const sugs = !only && onTick ? (cm?.sg.list ?? []).filter((x) => x.path === raw.path) : []
+  const commentable = new Set(raw.hunks.flatMap((h) => h.lines.flatMap((l) => (l.k === '-' ? [] : [l.new!]))))
+  const offDiff = sugs.filter((x) => !commentable.has(x.line))
+  useEffect(() => void (sugs.some((x) => x.key === cm?.sg.focus) && setOpen(true)), [cm?.sg.focus])
   const html = useColors(f, open)
   const [name, dir] = split(f.path)
   /** The new side's lines a..b as the diff shows them, for a question about them. */
@@ -1034,7 +1105,7 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: 
         {cm?.beside && f.status !== 'deleted' && <button className="btn ghost sm" onClick={() => cm.beside!(f.path)}><Ic d={SPLIT} />{t('Open in Code')}</button>}
         {onClose && <button className="pa" title={t('Close')} aria-label={t('Close')} onClick={onClose}><Ic d={CLOSE} /></button>}
       </div>
-      {open && loose.length > 0 && <div className="gloose">{loose.map((c, i) => <Fragment key={i}>{note(c, false)}</Fragment>)}</div>}
+      {open && (loose.length > 0 || offDiff.length > 0) && <div className="gloose">{loose.map((c, i) => <Fragment key={i}>{note(c, false)}</Fragment>)}{offDiff.map((x) => <SuggestionCard key={x.key} s={x} onLine={false} />)}</div>}
       {open && !(loading && !f.hunks.length) && (f.binary || !f.hunks.length ? (
         <p className="dnote">{f.binary ? t('A binary file.') : f.status === 'renamed' ? t('Renamed from {from}, unchanged.', { from: f.from ?? '' }) : t('Nothing to show.')}</p>
       ) : (
@@ -1072,6 +1143,7 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: 
                             {html?.[hi] ? <td className="cd" dangerouslySetInnerHTML={{ __html: html[hi]![li] }} /> : <td className="cd">{l.text}</td>}
                           </tr>
                           {spots.map((c, ci) => <tr key={`s${ci}`} className="gn"><td colSpan={4}>{note(c, l.k === ' ', raw.status === 'deleted' ? undefined : line, l.ctx)}</td></tr>)}
+                          {l.k !== '-' && !l.ctx && sugs.filter((x) => x.line === l.new).map((x) => <tr key={x.key} className="gn"><td colSpan={4}><SuggestionCard s={x} onLine /></td></tr>)}
                           {thread(side, line)}
                         </Fragment>
                       )
@@ -1083,6 +1155,41 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: 
           </table>
         </div>
       ))}
+    </div>
+  )
+}
+
+/** A line comment the agent suggests: yours once accepted (as it is, or edited first), gone once dismissed. onLine: GitHub takes a comment there. */
+function SuggestionCard({ s, onLine }: { s: Sug; onLine: boolean }) {
+  const cm = useContext(Lines)!
+  const sg = cm.sg
+  const el = useRef<HTMLDivElement>(null)
+  const on = sg.focus === s.key
+  useEffect(() => void (on && el.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })), [on])
+  const can = onLine && !sg.outdated
+  return (
+    <div ref={el} className={`sgc${s.priority === undefined ? '' : ` p${s.priority}`}${on ? ' on' : ''}${sg.outdated ? ' old' : ''}`} onClick={() => sg.pick(s.key)}>
+      <header>
+        <span className="sglogo">{sg.logo}</span>
+        {s.priority !== undefined && <Prio p={s.priority} />}
+        <b>{s.title}</b>
+        <span className="grow" />
+        <small>{sg.outdated ? t('outdated') : onLine ? t('suggestion') : t('line {n}, outside the diff', { n: s.line })}</small>
+      </header>
+      {sg.editing === s.key ? (
+        <CommentForm start={asComment(s)} label={t('Add review comment')} onCancel={() => sg.edit(undefined)} onDraft={(body) => sg.accept([s], body)}
+          onSend={async (body) => (await cm.send({ path: s.path, line: s.line, side: 'RIGHT', body }), sg.dismiss([s]))} />
+      ) : (
+        <>
+          <Md text={s.body} />
+          {s.rule && <div className="sgrule"><Ic d={RULE} /><span>{t('Follows: {rule}', { rule: s.rule })}</span></div>}
+          <footer>
+            <button className="btn sm ok" disabled={!can} title={can ? undefined : sg.outdated ? t('Written for an older commit: review again') : t('GitHub takes comments only on lines the diff shows')} onClick={() => sg.accept([s])}><Ic d={CHECK} />{t('Accept')}<kbd>a</kbd></button>
+            <button className="btn ghost sm" disabled={!can} onClick={() => sg.edit(s.key)}><Ic d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />{t('Edit')}<kbd>e</kbd></button>
+            <button className="btn ghost sm" onClick={() => sg.dismiss([s])}><Ic d={CLOSE} />{t('Dismiss')}<kbd>d</kbd></button>
+          </footer>
+        </>
+      )}
     </div>
   )
 }
@@ -1135,6 +1242,34 @@ function CommentForm({ start, label, onCancel, onDraft, onSend }: { start: strin
 function DiffTab({ files, st, tick, go, jump }: { files: DiffFile[]; st: ReviewState; tick: Tick; go: Go; jump?: string }) {
   const [hide, setHide] = useState(false)
   const done = (f: DiffFile) => !!st.done[fileKey(f)]
+  const sg = useContext(Lines)?.sg
+  // in the diff's order, so n goes down the page
+  const order = new Map(files.map((f, i) => [f.path, i]))
+  const list = [...(sg?.list ?? [])].sort((a, b) => (order.get(a.path) ?? 1e9) - (order.get(b.path) ?? 1e9) || a.line - b.line)
+  const step = (by: number) => {
+    if (!sg || !list.length) return
+    const i = list.findIndex((x) => x.key === sg.focus)
+    sg.pick(list[i < 0 ? (by > 0 ? 0 : list.length - 1) : (i + by + list.length) % list.length].key)
+  }
+  const now = list.find((x) => x.key === sg?.focus)
+  const accepts = list.filter((x) => files.some((f) => f.path === x.path && f.hunks.some((h) => h.lines.some((l) => l.k !== '-' && l.new === x.line)))) // on a line GitHub takes comments on
+  /** After a, d: the next one, or none left. */
+  const after = (x: Sug) => { const rest = list.filter((y) => y !== x); sg!.pick(rest[Math.min(list.indexOf(x), rest.length - 1)]?.key) }
+  useEffect(() => {
+    if (!sg) return
+    const key = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, textarea, [contenteditable]')) return
+      if (e.key === 'n' || e.key === 'N') step(e.key === 'n' ? 1 : -1)
+      else if (now && !sg.outdated && accepts.includes(now) && e.key === 'a') (sg.accept([now]), after(now))
+      else if (now && !sg.outdated && accepts.includes(now) && e.key === 'e') sg.edit(now.key)
+      else if (now && e.key === 'd') (sg.dismiss([now]), after(now))
+      else return
+      e.preventDefault()
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  })
+  const per = (f: DiffFile) => list.filter((x) => x.path === f.path).length
   return (
     <div className="rdiff">
       <nav>
@@ -1143,11 +1278,27 @@ function DiffTab({ files, st, tick, go, jump }: { files: DiffFile[]; st: ReviewS
           <div key={f.path} className={`dl${done(f) ? ' rv' : ''}`} aria-selected={jump === f.path}>
             <input type="checkbox" checked={done(f)} aria-label={t('Reviewed')} onChange={(e) => tick(fileKey(f), e.target.checked)} />
             <button title={f.path} onClick={() => go(f.path)}><b>{split(f.path)[0]}</b> <span className="dir">{split(f.path)[1]}</span></button>
+            {per(f) > 0 && <span className="sgn" title={t('Suggestions from the agent')}>{per(f)}</span>}
             <Nums a={f.additions} d={f.deletions} />
           </div>
         ))}
       </nav>
       <div className="rdcards">
+        {sg && (sg.running || st.suggested) && (
+          <div className="sgbar">
+            {sg.running ? <span className="sgspin" /> : <span className="sglogo">{sg.logo}</span>}
+            <b>{sg.running ? t('Reviewing') : list.length === 1 ? t('1 suggestion') : t('{n} suggestions', { n: list.length })}</b>
+            <small>{sg.running ? t('{n} found so far', { n: list.length }) : sg.outdated ? t('New commits since this review') : list.length ? t('n and N go through them') : t('All handled')}</small>
+            <span className="grow" />
+            {list.length > 0 && <>
+              <button className="btn ghost sm" title={t('Previous (N)')} aria-label={t('Previous (N)')} onClick={() => step(-1)}><Ic d="M18 15l-6-6-6 6" /></button>
+              <button className="btn ghost sm" title={t('Next (n)')} aria-label={t('Next (n)')} onClick={() => step(1)}><Ic d="M6 9l6 6 6-6" /></button>
+              <button className="btn sm" onClick={() => sg.dismiss(list)}><Ic d={CLOSE} />{t('Dismiss all')}</button>
+              {!sg.outdated && accepts.length > 0 && <button className="btn sm ok" title={accepts.length < list.length ? t('Those on lines outside the diff stay: GitHub takes no comments there') : undefined} onClick={() => sg.accept(accepts)}><Ic d={CHECK} />{t('Accept all')}</button>}
+            </>}
+            {sg.outdated && !sg.running && <button className="btn sm" onClick={sg.rerun}><Ic d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />{t('Review again')}</button>}
+          </div>
+        )}
         {files.filter((f) => !hide || !done(f) || f.path === jump).map((f) => <FileDiff key={f.path} f={f} done={done(f)} onTick={(on) => tick(fileKey(f), on)} focus={jump === f.path} />)}
         {hide && files.every(done) && <p className="sempty">{t('Every file is reviewed.')}</p>}
       </div>

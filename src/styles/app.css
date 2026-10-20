@@ -845,7 +845,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .btn.go { background:var(--text); color:var(--pane); border-color:var(--text); font-weight:600 }
 .btn.danger { background:var(--err); border-color:var(--err); color:#fff; font-weight:650 }
 .btn.trash { color:var(--err); padding:5px 7px }
-.mmic { max-width:190px; padding:5px 8px; border:1px solid var(--line2); border-radius:6px; background:var(--pane); text-overflow:ellipsis }
+.mmic { max-width:300px; padding:5px 8px; border:1px solid var(--line2); border-radius:6px; background:var(--pane); text-overflow:ellipsis }
 .mmic:hover { border-color:var(--muted) }
 .btn.trash .ico { color:inherit; width:15px; height:15px }
 .btn.trash:hover { border-color:var(--err); background:color-mix(in srgb, var(--err) 10%, var(--pane)) }
@@ -1721,7 +1721,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .sscroll > .loader { background:none; padding:40px 0 }
 .sscroll > .loader .guys { gap:10px } .sscroll > .loader .pet { width:34px } .sscroll > .loader p { font-size:12px }
 .rbody > .loader { height:100%; background:none }
-.rmain .stitle small code { font-size:11px; padding:0 5px; color:var(--muted) }
+.rmain .stitle small code { font-size:11px; padding:0 5px; color:var(--muted); max-width:100%; overflow:hidden; text-overflow:ellipsis } /* long branch names cut instead of running under the agent button */
 .rmain .ci { display:inline-flex; align-items:center; gap:4px; color:var(--ok) } .rmain .ci.fail { color:var(--err) } .rmain .ci.run { color:var(--warn) }
 .rmain .ci .ico, .rmain .ib .ico { color:inherit; width:13px; height:13px }
 .rmain .ib .ico { stroke:var(--c) } .rmain .ib.go .ico { stroke:currentColor }
@@ -1848,6 +1848,28 @@ table.dt tr.gn .gnote { position:sticky; left:0; margin:8px 14px 10px; width:min
 .rbugs { padding:4px 0 0 } .rbugs .jl { max-width:900px }
 .gnote p { margin:2px 0 0; padding:0 12px 10px; font-size:13px; line-height:1.6 }
 .gnote a, .rtext a, .rov a { color:var(--codex); text-decoration:none } .gnote a:hover, .rtext a:hover, .rov a:hover { text-decoration:underline }
+/* the agent's review: its comments as suggestions under their lines, until you accept or dismiss them */
+.sgc { max-width:760px; border:1px solid var(--line); border-left:3px solid var(--claude); border-radius:8px; background:var(--pane); box-shadow:var(--lift); cursor:default; scroll-margin:80px }
+.sgc.p0 { border-left-color:var(--err) } .sgc.p1 { border-left-color:color-mix(in srgb, var(--err) 45%, var(--warn)) } .sgc.p2 { border-left-color:var(--warn) }
+.sgc.on { outline:2px solid color-mix(in srgb, var(--claude) 55%, transparent); outline-offset:2px }
+.sgc.old { opacity:.65 }
+.sgc header { display:flex; align-items:center; gap:8px; padding:8px 10px 0 12px; font-size:12.5px }
+.sgc header b { font-weight:600 } .sgc header small { color:var(--faint); font-size:11.5px }
+.sglogo { display:inline-flex; flex:none } .sglogo svg { width:15px; height:15px }
+.sgc .mdbody { max-width:none; margin:0; padding:4px 12px 2px; font-size:13px; line-height:1.6 }
+.sgc .mdbody p { margin:4px 0 }
+.sgrule { display:flex; align-items:flex-start; gap:6px; margin:2px 12px 0; font-size:11.5px; color:var(--plan) }
+.sgrule .ico { width:12px; height:12px; flex:none; margin-top:2px }
+.sgc footer { display:flex; gap:6px; padding:8px 10px 10px 12px }
+.sgc footer .btn .ico, .sgbar .btn .ico { width:13px; height:13px }
+.sgc kbd { font:10.5px var(--mono); padding:0 4px; border:1px solid var(--line2); border-radius:4px; color:var(--faint) }
+.sgc .cform { margin:8px 12px 12px; max-width:none }
+.btn.ok { color:var(--ok); border-color:color-mix(in srgb, var(--ok) 55%, var(--line2)) } .btn.ok:hover:not(:disabled) { background:color-mix(in srgb, var(--ok) 10%, var(--pane)) }
+.sgc .btn:disabled { opacity:.45; cursor:default }
+.sgbar { position:sticky; top:-14px; z-index:3; display:flex; align-items:center; gap:8px; margin:-14px -20px 14px; padding:9px 20px; background:color-mix(in srgb, var(--pane) 92%, transparent); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); font-size:12.5px }
+.sgbar b { font-weight:600 } .sgbar small { color:var(--faint) }
+.sgspin { width:12px; height:12px; flex:none; border:1.5px solid var(--line2); border-top-color:var(--claude); border-radius:50%; animation:spin .8s linear infinite }
+.sgn { flex:none; font:600 10.5px/1.5 var(--sans); padding:0 6px; border-radius:8px; color:var(--claude); background:color-mix(in srgb, var(--claude) 16%, transparent) }
 /* a step's preview: the agent's HTML of the UI it changes, in a sandboxed frame */
 .rprev { margin:0 0 14px; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--pane) }
 .rprev figcaption { display:flex; align-items:center; gap:8px; padding:7px 12px; font-size:12.5px; border-bottom:1px solid var(--line) }

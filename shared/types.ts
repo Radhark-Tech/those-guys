@@ -347,6 +347,7 @@ export interface Pr {
   projectId?: string // the open project whose remote is this repo
   guide?: { steps: number; done: number } // once a guide is written: its steps, and how many are ticked
   writing?: boolean // an agent is writing its guide right now
+  reviewing?: boolean // an agent is reviewing it right now
 }
 /** A comment on a line of a PR's diff: the new side (RIGHT), or the old one (LEFT) for a removed line. */
 export interface LineComment { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string }
@@ -384,7 +385,11 @@ export interface ReviewGuide {
   tests: { run?: string[]; manual: string[]; agent: string }
   instructions?: string[] // the custom instructions it was written with
 }
-/** A custom instruction saved for a repo: sent to the agent with every guide of it while `on`. */
+/** A line comment an agent suggests for your review, on the new side of the diff; `rule`: the custom instruction it enforces. */
+export interface Suggestion { path: string; line: number; priority?: number; title: string; body: string; rule?: string }
+/** What a suggestion is known by across reviews: a re-review doesn't raise one the user accepted or dismissed. */
+export const suggestionKey = (s: Pick<Suggestion, 'path' | 'title'>) => `${s.path} — ${s.title}`
+/** A custom instruction saved for a repo: sent to the agent with every guide and review of it while `on`. */
 export interface GuideInstruction { text: string; on: boolean }
 /**
  * ~/those-guys/reviews/<owner>/<repo>/pr-N.json. `done` keys: s<i> a step (its spot-checks with it), t<i> a manual test,
@@ -399,6 +404,9 @@ export interface ReviewState {
   asks?: string[]
   submitted?: { at: number; event: string }
   drafts?: (LineComment & { sha: string })[] // line comments waiting for the review, each on the diff of its commit
+  /** The agent's last review of the diff at `sha`: its comments not accepted or dismissed yet. */
+  suggested?: { sha: string; at: number; model: ModelChoice; list: Suggestion[]; instructions?: string[] }
+  dropped?: string[] // suggestionKey of each one accepted or dismissed
 }
 export type ReviewEvent = 'approve' | 'request-changes' | 'comment'
 /** How a PR is tested: with the user saying what to check, or by the agent alone. */

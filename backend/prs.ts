@@ -7,8 +7,8 @@ import { desktop } from '../sidecar/host'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import { QUICK, prPid, searchWords, type LineComment, type ModelChoice, type Pr, type ChatMeta, type PrDetail, type GuideInstruction, type Project, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../shared/types'
-import { ReviewGuideSchema } from '../shared/api'
+import { QUICK, prPid, searchWords, suggestionKey, type Suggestion, type LineComment, type ModelChoice, type Pr, type ChatMeta, type PrDetail, type GuideInstruction, type Project, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../shared/types'
+import { ReviewGuideSchema, SuggestionSchema } from '../shared/api'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
 import type { RunOptions } from './agents/claude'
@@ -78,13 +78,17 @@ function putState(repo: string, n: number, s: ReviewState): ReviewState {
   replaceFile(f + '.tmp', f)
   return s
 }
-/** Ticks and notes, merged into what's saved; drafts replace the saved ones. */
-export function mark(repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: ReviewState['drafts'] }): ReviewState {
+/** Ticks and notes, merged into what's saved; drafts replace the saved ones; drop: the suggestions accepted or dismissed, by key. */
+export function mark(repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: ReviewState['drafts']; drop?: string[] }): ReviewState {
   const s = getState(repo, n)
-  return putState(repo, n, { ...s, done: { ...s.done, ...patch.done }, notes: { ...s.notes, ...patch.notes }, ...(patch.drafts ? { drafts: patch.drafts } : {}) })
+  const drop = new Set(patch.drop)
+  return putState(repo, n, {
+    ...s, done: { ...s.done, ...patch.done }, notes: { ...s.notes, ...patch.notes }, ...(patch.drafts ? { drafts: patch.drafts } : {}),
+    ...(drop.size ? { dropped: [...new Set([...(s.dropped ?? []), ...drop])], ...(s.suggested ? { suggested: { ...s.suggested, list: s.suggested.list.filter((x) => !drop.has(suggestionKey(x))) } } : {}) } : {}),
+  })
 }
 
-/* ---------- custom instructions: saved per repo, sent with every guide of it ---------- */
+/* ---------- custom instructions: saved per repo, sent with every guide and review of it ---------- */
 
 const instructionsFile = (repo: string) => join(dirname(base(repo, 1)), 'instructions.json') // base checks repo's shape
 export function getInstructions(repo: string): GuideInstruction[] {
@@ -131,6 +135,7 @@ export function repoBatches(repos: string[], room: number): string[][] {
 const openRepos = () => [...new Set(projects().filter((p) => !p.closed && /github/i.test(p.remote?.split('/')[0] ?? '')).map((p) => ownerRepo(p.remote)!))]
 
 const writing = new Set<string>() // PRs whose guide an agent is writing
+const reviewing = new Set<string>() // PRs an agent is reviewing
 const changed = () => send('prs:changed', null)
 
 /**
@@ -169,6 +174,7 @@ export async function listPrs(scope: 'mine' | 'repos' = 'mine', q = ''): Promise
       ...(projectId ? { projectId } : {}),
       ...(s.guide ? { guide: { steps: s.guide.steps.length, done: s.guide.steps.filter((_, i) => s.done[`s${i}`]).length } } : {}),
       ...(writing.has(key(p.repo, p.number)) ? { writing: true } : {}),
+      ...(reviewing.has(key(p.repo, p.number)) ? { reviewing: true } : {}),
     }
   })
 }
@@ -396,12 +402,11 @@ export async function reveal(repo: string, n: number) {
 /** What the guide and the test chat are written in: Review's own pref, else the app's language. */
 const reviewLang = () => { const l = getPrefs().reviewLang; return LANGS[l && l !== 'app' ? l : getLang()] }
 
-export function guidePrompt(d: PrDetail, diffFile: string, cwd: string, custom: string[] = [], talkFile?: string) {
+/** The PR, its files, and where its diff and checkout are: what a guide's and a review's agent both start from. */
+function prContext(d: PrDetail, diffFile: string, cwd: string) {
   const files = d.files.slice(0, 200).map((f) => `- ${f.path} (+${f.additions} -${f.deletions})`)
   if (d.files.length > 200) files.push(`- and ${d.files.length - 200} more`)
   return [
-    `You're writing a review guide for a GitHub pull request in the app "those guys". A reviewer reads it before the diff: what changed, in what order to read it, what to confirm by looking, and how to test it.`,
-    '',
     `The PR: ${d.repo} #${d.number} "${d.title}" by ${d.author}, ${d.head} into ${d.base}, +${d.additions} -${d.deletions} in ${d.files.length} files.`,
     'Its description:',
     d.body.trim() || '(none)',
@@ -410,7 +415,19 @@ export function guidePrompt(d: PrDetail, diffFile: string, cwd: string, custom: 
     ...files,
     '',
     `The full diff is in ${pathFor(cwd, diffFile)}: read it with Read, in parts if it's long. You're in the PR's checkout (${pathFor(cwd, cwd)}): read any file there for context with Read, Glob and Grep. Change nothing. Shell commands and tools outside the user's allowlist are declined here and nobody is asked, so read files directly instead. A declined call is not a reason to stop.`,
-    ...(talkFile ? ['', `What people and bots (Codex, Copilot, other agents) already said on the PR is in ${pathFor(cwd, talkFile)}: its conversation, review summaries and line threads, outdated ones too. Read it before the code and treat it as leads, not truth: confirm each point in the code at this commit. A problem raised there that the code still has goes in the guide as a check, saying who raised it, like "Raised by @ana and still there:"; one the code now fixes, or the author answered convincingly, stays out. Don't raise the same thing twice.`] : []),
+  ]
+}
+/** Where what people already said on the PR is, and how to use it: `where` says what a point still standing becomes. */
+const talkLines = (cwd: string, talkFile: string | undefined, where: string) => talkFile
+  ? ['', `What people and bots (Codex, Copilot, other agents) already said on the PR is in ${pathFor(cwd, talkFile)}: its conversation, review summaries and line threads, outdated ones too. Read it before the code and treat it as leads, not truth: confirm each point in the code at this commit. ${where}; one the code now fixes, or the author answered convincingly, stays out. Don't raise the same thing twice.`]
+  : []
+
+export function guidePrompt(d: PrDetail, diffFile: string, cwd: string, custom: string[] = [], talkFile?: string) {
+  return [
+    `You're writing a review guide for a GitHub pull request in the app "those guys". A reviewer reads it before the diff: what changed, in what order to read it, what to confirm by looking, and how to test it.`,
+    '',
+    ...prContext(d, diffFile, cwd),
+    ...talkLines(cwd, talkFile, 'A problem raised there that the code still has goes in the guide as a check, saying who raised it, like "Raised by @ana and still there:"'),
     '',
     'Write:',
     '- "purpose": the PR\'s main point in one plain sentence of up to 20 words, the way you\'d tell a teammate what it\'s for, like "Let people share links and files from other apps straight into a thread." No code.',
@@ -475,74 +492,175 @@ export function parseGuide(reply: string, headSha: string): ReviewGuide {
   }
 }
 
+/** What a guide's or a review's agent reads: the PR at the commit checked out, its diff and talk beside it, and the instructions. */
+type Reading = { d: PrDetail; cwd: string; diffFile: string; talkFile?: string; custom: string[] }
 /**
  * Check the PR out, then one read-only turn on the picked agent there; it may read anything but change nothing, and
- * whatever it asks for is declined. A rewrite starts the step, spot-check and test ticks over; file ticks and notes stay.
- * ponytail: the reply is parsed from a fenced JSON block, like the workflow builder.
+ * whatever it asks for is declined. `start` runs once it's checked out, `text` on the reply so far as it comes.
+ * A reply `parse` throws on with a cause (a slip in a long JSON: a stray brace, a field in the wrong object) gets one
+ * more turn in the same session to fix it.
  */
-export async function buildGuide(repo: string, n: number, model: ModelChoice, note?: string): Promise<ReviewGuide> {
+async function readPr<T>(repo: string, n: number, model: ModelChoice, note: string | undefined, o: {
+  prompt: (x: Reading) => string; parse: (reply: string, x: Reading) => T; fix: (cause: unknown) => string; start?: (x: Reading) => void; text?: (reply: string, x: Reading) => void
+}): Promise<{ out: T; x: Reading }> {
   const account = getAccount(model.accountId)
   if (!account) throw new Error(t('That agent account is gone. Pick another.'))
+  // the checkout, the diff and the reply all at one commit: a push in between checks out again
+  let at = await checkoutAt(repo, n)
+  let d = await snapshot(repo, n)
+  for (let i = 0; d.headSha !== at.sha; i++) {
+    if (i === 2) throw new Error(t('The PR keeps changing. Try again in a minute.'))
+    at = await checkoutAt(repo, n)
+    d = await snapshot(repo, n)
+  }
+  const cwd = at.dir
+  const diffFile = base(repo, n) + '.diff'
+  const said = await discussion(repo, n).catch(() => '') // a reply without them beats none
+  const talkFile = said ? base(repo, n) + '.comments.md' : undefined
+  if (talkFile) writeFileSync(talkFile, said + '\n')
+  const custom = [...getInstructions(repo).filter((x) => x.on).map((x) => x.text), ...(note?.trim() ? [note.trim()] : [])]
+  const x: Reading = { d, cwd, diffFile, talkFile, custom }
+  o.start?.(x)
+  const signal = AbortSignal.timeout(15 * 60_000)
+  let reply = ''
+  let failed = ''
+  let session = ''
+  const opts: RunOptions = {
+    account,
+    model: resolveModel(account, model.model).model,
+    effort: model.effort,
+    mode: 'review',
+    cwd,
+    dirs: [dirname(diffFile)], // the diff, beside the checkout
+    prompt: o.prompt(x),
+    signal,
+    emit: (e) => {
+      if (e.t === 'text') (reply += e.text + '\n'), o.text?.(reply, x)
+      if (e.t === 'error') failed = e.text
+    },
+    onSession: (id) => (session = id),
+    onRateLimit: () => {},
+    askPermission: async () => 'deny',
+    askQuestions: async () => null,
+    askPlan: async () => ({ feedback: 'No plan needed. Reply as asked.' }),
+  }
+  const run = async (r: RunOptions) => {
+    reply = ''
+    reading.add(cwd)
+    await runAgent(r).finally(() => reading.delete(cwd))
+    if (!reply.trim()) throw new Error(failed || (signal.aborted ? t('The agent took too long.') : t('The agent sent no reply.')))
+    return o.parse(reply, x)
+  }
+  const out = await run(opts).catch((err: Error) => {
+    if (!err.cause || !session || signal.aborted) throw err // only a reply that didn't parse
+    return run({ ...opts, resume: session, prompt: o.fix(err.cause) })
+  })
+  return { out, x }
+}
+
+/** Writes the guide; a rewrite starts the step, spot-check and test ticks over; file ticks and notes stay. ponytail: the reply is parsed from a fenced JSON block, like the workflow builder. */
+export async function buildGuide(repo: string, n: number, model: ModelChoice, note?: string): Promise<ReviewGuide> {
   const k = key(repo, n)
-  if (writing.has(k)) throw new Error(t('An agent is already writing this guide.'))
+  if (writing.has(k) || reviewing.has(k)) throw new Error(t('An agent is already reading this PR.'))
   writing.add(k)
   changed()
   try {
-    // the checkout, the diff and the guide all at one commit: a push in between checks out again
-    let at = await checkoutAt(repo, n)
-    let d = await snapshot(repo, n)
-    for (let i = 0; d.headSha !== at.sha; i++) {
-      if (i === 2) throw new Error(t('The PR keeps changing. Try again in a minute.'))
-      at = await checkoutAt(repo, n)
-      d = await snapshot(repo, n)
-    }
-    const cwd = at.dir
-    const diffFile = base(repo, n) + '.diff'
-    const said = await discussion(repo, n).catch(() => '') // a guide without them beats none
-    const talkFile = said ? base(repo, n) + '.comments.md' : undefined
-    if (talkFile) writeFileSync(talkFile, said + '\n')
-    const custom = [...getInstructions(repo).filter((x) => x.on).map((x) => x.text), ...(note?.trim() ? [note.trim()] : [])]
-    const signal = AbortSignal.timeout(15 * 60_000)
-    let reply = ''
-    let failed = ''
-    let session = ''
-    const o: RunOptions = {
-      account,
-      model: resolveModel(account, model.model).model,
-      effort: model.effort,
-      mode: 'review',
-      cwd,
-      dirs: [dirname(diffFile)], // the diff, beside the checkout
-      prompt: guidePrompt(d, diffFile, cwd, custom, talkFile),
-      signal,
-      emit: (e) => {
-        if (e.t === 'text') reply += e.text + '\n'
-        if (e.t === 'error') failed = e.text
-      },
-      onSession: (id) => (session = id),
-      onRateLimit: () => {},
-      askPermission: async () => 'deny',
-      askQuestions: async () => null,
-      askPlan: async () => ({ feedback: 'No plan needed. Reply with the JSON block only.' }),
-    }
-    const run = async (x: RunOptions) => {
-      reply = ''
-      reading.add(cwd)
-      await runAgent(x).finally(() => reading.delete(cwd))
-      if (!reply.trim()) throw new Error(failed || (signal.aborted ? t('The agent took too long.') : t('The agent sent no reply.')))
-      return parseGuide(reply, d.headSha)
-    }
-    // a slip in a long JSON (a stray brace, a field in the wrong object) gets one more turn in the same session to fix it
-    const written = await run(o).catch((err: Error) => {
-      if (!err.cause || !session || signal.aborted) throw err // only a reply that didn't parse
-      return run({ ...o, resume: session, prompt: `Your JSON isn't a valid guide: ${err.cause}. Reply with the whole guide again as one corrected JSON code block and nothing else.` })
+    const { out: written, x } = await readPr(repo, n, model, note, {
+      prompt: (x) => guidePrompt(x.d, x.diffFile, x.cwd, x.custom, x.talkFile),
+      parse: (reply, x) => parseGuide(reply, x.d.headSha),
+      fix: (cause) => `Your JSON isn't a valid guide: ${cause}. Reply with the whole guide again as one corrected JSON code block and nothing else.`,
     })
-    const guide: ReviewGuide = custom.length ? { ...written, instructions: custom } : written
+    const guide: ReviewGuide = x.custom.length ? { ...written, instructions: x.custom } : written
     const s = getState(repo, n)
-    putState(repo, n, { ...s, guide, done: Object.fromEntries(Object.entries(s.done).filter(([x]) => x.startsWith('f:'))) })
+    putState(repo, n, { ...s, guide, done: Object.fromEntries(Object.entries(s.done).filter(([k]) => k.startsWith('f:'))) })
     return guide
   } finally {
     writing.delete(k)
+    changed()
+  }
+}
+
+/* ---------- the agent's review: line comments for yours ---------- */
+
+export function reviewPrompt(d: PrDetail, diffFile: string, cwd: string, custom: string[] = [], talkFile?: string, skip: string[] = []) {
+  return [
+    `You're reviewing a GitHub pull request in the app "those guys", like a careful teammate leaving line comments on it. The reviewer sees each comment on its line of the diff and keeps, edits or drops it before anything goes to GitHub.`,
+    '',
+    ...prContext(d, diffFile, cwd),
+    ...talkLines(cwd, talkFile, 'A problem raised there that the code still has gets a comment, saying who raised it, like "Raised by @ana and still there:"'),
+    '',
+    'Comment on what a good reviewer would raise: bugs the PR brings in (a crash, a wrong result, data loss, a race, a security hole, a case it breaks), risky changes, a case the change creates that nothing handles or tests, and what the custom instructions below ask for. Only what you can show from the code at this commit, each once. Not style, naming or taste unless the instructions ask for it; no praise, no summary. No comment at all is fine when the PR is sound.',
+    ...(custom.length ? ['', "The reviewer's custom instructions. Comment wherever the PR goes against one and give its number in \"rule\":", ...custom.map((c, i) => `${i + 1}. ${c.replace(/\s*\n\s*/g, ' ')}`)] : []),
+    ...(skip.length ? ['', 'Already raised in an earlier review (the reviewer kept or dropped them), so leave these out:', ...skip.map((k) => `- ${k}`)] : []),
+    '',
+    'Each time you confirm a problem, write it right away as its own JSON code block, then keep reading: the reviewer sees each one as it comes.',
+    '```json',
+    '{"file": "src/a.ts", "line": 42, "priority": 1, "title": "...", "body": "...", "rule": 2}',
+    '```',
+    '- "file": a changed path exactly as listed above.',
+    '- "line": the line in the new version of the file the comment is about, one the diff shows (an added line, or an unchanged one inside a hunk). For a removed line, the nearest line the diff shows on the new side.',
+    '- "priority": for a bug, 0 (breaks for everyone, loses data or opens a hole), 1 (breaks a real case, fix before merging), 2 (an edge case or a smaller bug) or 3 (minor). Left out for the rest.',
+    '- "title": up to 10 words naming the fix, like "Stop retrying after 8 attempts".',
+    '- "body": the comment as you\'d post it on GitHub, in markdown, 1 to 4 sentences: when it goes wrong (the inputs or order that trigger it), what happens then and how to fix it. Inline `code` in backticks, no code blocks.',
+    '- "rule": the number of the custom instruction it enforces, left out otherwise.',
+    `Write titles and bodies in ${reviewLang()}, though these instructions are in English. Keys, code, names and paths stay as they are.`,
+    '',
+    'Outside the blocks write nothing but, at the very end, one line like "Done: 3 comments."',
+  ].join('\n')
+}
+
+/** Every comment in the agent's reply so far, each a JSON block (an array of them too); a slip skips that one. rule: its instruction's text. */
+export function parseSuggestions(reply: string, custom: string[]): Suggestion[] {
+  const out = new Map<string, Suggestion>()
+  for (const [, raw] of reply.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)) {
+    let v: unknown
+    try {
+      v = lenient(raw)
+    } catch {
+      continue
+    }
+    for (const c of Array.isArray(v) ? v : [v]) {
+      const r = SuggestionSchema.safeParse(c)
+      if (!r.success) continue
+      const { file, rule, priority, ...rest } = r.data
+      const s: Suggestion = { path: file, ...rest, ...(priority !== undefined ? { priority } : {}), ...(rule && custom[rule - 1] ? { rule: custom[rule - 1] } : {}) }
+      if (!out.has(suggestionKey(s))) out.set(suggestionKey(s), s)
+    }
+  }
+  return [...out.values()]
+}
+
+/**
+ * The picked agent reviews the PR and its comments land in the state as suggestions while it reads (Review polls
+ * it), replacing the last review's; none it raised before and the user accepted or dismissed. How many it found.
+ */
+export async function buildReview(repo: string, n: number, model: ModelChoice, note?: string): Promise<number> {
+  const k = key(repo, n)
+  if (writing.has(k) || reviewing.has(k)) throw new Error(t('An agent is already reading this PR.'))
+  reviewing.add(k)
+  changed()
+  let seen = 0
+  /** The found ones the user hasn't accepted or dismissed meanwhile, as the review of x's commit. */
+  const put = (list: Suggestion[], x: Reading) => {
+    const s = getState(repo, n)
+    const dropped = new Set(s.dropped)
+    putState(repo, n, { ...s, suggested: { sha: x.d.headSha, at: Date.now(), model, list: list.filter((c) => !dropped.has(suggestionKey(c))), ...(x.custom.length ? { instructions: x.custom } : {}) } })
+    return list.length
+  }
+  try {
+    const { out } = await readPr(repo, n, model, note, {
+      prompt: (x) => reviewPrompt(x.d, x.diffFile, x.cwd, x.custom, x.talkFile, getState(repo, n).dropped),
+      start: (x) => put([], x),
+      text: (reply, x) => {
+        const list = parseSuggestions(reply, x.custom)
+        if (list.length > seen) seen = put(list, x)
+      },
+      parse: (reply, x) => put(parseSuggestions(reply, x.custom), x),
+      fix: () => '',
+    })
+    return out
+  } finally {
+    reviewing.delete(k)
     changed()
   }
 }

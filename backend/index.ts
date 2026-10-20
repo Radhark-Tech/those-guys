@@ -555,6 +555,7 @@ function registerIpc() {
   handle('prs:state', (_e, repo, n) => prs.getState(repo, n))
   handle('prs:mark', (_e, repo, n, patch) => prs.mark(repo, n, ReviewMarkSchema.parse(patch)))
   handle('prs:guide', (_e, repo, n, model, note) => prs.buildGuide(repo, n, ModelChoiceSchema.parse(model), note))
+  handle('prs:suggest', (_e, repo, n, model, note) => prs.buildReview(repo, n, ModelChoiceSchema.parse(model), note))
   handle('prs:instructions', (_e, repo) => prs.getInstructions(repo))
   handle('prs:setInstructions', (_e, repo, list) => prs.setInstructions(repo, GuideInstructionsSchema.parse(list)))
   handle('prs:testChat', (_e, repo, n, model, mode) => prs.testChat(repo, n, ModelChoiceSchema.parse(model), mode === 'together' ? 'together' : 'alone'))

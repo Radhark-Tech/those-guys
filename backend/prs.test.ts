@@ -18,7 +18,7 @@ vi.mock('./log', () => ({ log: () => {} }))
 import { runClaude } from './agents/claude'
 import { searchWords } from '../shared/types'
 import { parseDiff } from '../src/review/diff'
-import { base, buildGuide, checkOf, discussion, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, mark, mergePrs, parseGuide, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt } from './prs'
+import { base, buildGuide, checkOf, discussion, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, mark, mergePrs, parseGuide, parseSuggestions, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt } from './prs'
 
 const found = (repo: string, number: number, updatedAt: string) => ({ number, title: `t${number}`, repository: { nameWithOwner: repo }, author: { login: 'ana' }, updatedAt, url: '', isDraft: false })
 
@@ -46,6 +46,22 @@ describe('prs', () => {
     expect(repoBatches([], 25)).toEqual([])
     const f = { number: 1, title: 't', repository: { nameWithOwner: 'a/x' }, author: { login: 'me' }, updatedAt: '2026-01-01T00:00:00Z', url: '', isDraft: false }
     expect(mergePrs([], [], [f])[0]).toMatchObject({ repo: 'a/x', reviewer: false, assignee: false })
+  })
+  it("reads the review's comments block by block, skipping a broken one and repeats, rule as the instruction's text", () => {
+    const reply = 'One:\n```json\n{"file":"a.ts","line":"4","priority":"P1","title":"Cap retries","body":"b","rule":2}\n```\n```json\n{"file":"a.ts","line":\n```\n```json\n[{"file":"a.ts","line":9,"title":"Cap retries","body":"again"},{"file":"b.ts","line":1,"title":"T","body":"x","rule":7}]\n```\nDone: 2 comments.'
+    expect(parseSuggestions(reply, ['cents', 'timeouts'])).toEqual([
+      { path: 'a.ts', line: 4, priority: 1, title: 'Cap retries', body: 'b', rule: 'timeouts' },
+      { path: 'b.ts', line: 1, title: 'T', body: 'x' },
+    ])
+  })
+  it('drops an accepted or dismissed suggestion and remembers it', () => {
+    const s = { sha: 'a'.repeat(40), at: 1, model: { accountId: 'x', model: 'm', effort: 'high' }, list: [{ path: 'a.ts', line: 4, title: 'A', body: 'b' }, { path: 'a.ts', line: 5, title: 'B', body: 'c' }] }
+    fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
+    mkdirSync(join(fake.home, 'those-guys', 'reviews', 'acme', 'app'), { recursive: true })
+    writeFileSync(base('acme/app', 77) + '.json', JSON.stringify({ done: {}, notes: {}, suggested: s }))
+    const after = mark('acme/app', 77, { drop: ['a.ts — A'] })
+    expect(after.suggested?.list.map((x) => x.title)).toEqual(['B'])
+    expect(after.dropped).toEqual(['a.ts — A'])
   })
   it('takes the last JSON block as the guide, with the commit it was written for', () => {
     const g = parseGuide('Here:\n```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":["a.ts"]}],"tests":{"manual":[],"agent":"run"}}\n```', 'sha1')
