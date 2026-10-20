@@ -131,9 +131,25 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
   mkdirSync(dirOf(id), { recursive: true })
   const meta: Meeting = { id, title, lang, startedAt: now.getTime(), chatIds: {}, ...(untitled ? { untitled } : {}), label: cleanLabel(label), ...(event ? { event: { ...event, label: undefined } } : {}) }
   writeMeta(meta)
-  const transcript = join(dirOf(id), 'transcript.md')
-  writeFileSync(transcript, `# ${title}\n\n_${now.toLocaleString()} · ${MEETING_LANGS[lang]}_\n\n`)
+  writeFileSync(join(dirOf(id), 'transcript.md'), `# ${title}\n\n_${now.toLocaleString()} · ${MEETING_LANGS[lang]}_\n\n`)
+  record(meta, mic)
+  return meta
+}
 
+/** Record into a finished meeting again: its transcript goes on after a "Resumed" line, its clock from where it started. */
+export function resumeMeeting(id: string, mic?: string): Meeting {
+  if (cur) throw new Error(t('A meeting is already being recorded.'))
+  if (process.platform !== 'darwin' || !existsSync(helper())) throw new Error(t("The recorder isn't built: run pnpm meetingd (needs macOS 26 and Xcode)."))
+  const meta = { ...readMeta(known(id)), endedAt: undefined }
+  writeMeta(meta)
+  appendFileSync(join(dirOf(id), 'transcript.md'), `_${t('Resumed')} ${new Date().toLocaleTimeString()}_\n\n`)
+  record(meta, mic)
+  return meta
+}
+
+function record(meta: Meeting, mic?: string) {
+  const { id, title, lang } = meta
+  const transcript = join(dirOf(id), 'transcript.md')
   const proc = spawn(helper(), ['record', lang, ...(mic ? [mic] : [])], { stdio: ['pipe', 'pipe', 'pipe'] })
   const shots = getPrefs().snapshots !== false && screenOk() ? watchScreens(id, meta.startedAt) : undefined
   cur = { id, proc, shots, startedAt: meta.startedAt, status: 'starting', mic } // 'installing' only once meetingd says it's downloading a model
@@ -209,7 +225,6 @@ export function startMeeting(title: string, lang: MeetingLang, mic?: string, lab
     if (lines) fireMeeting('meeting-transcript', dirOf(id))
   })
   changed()
-  return meta
 }
 
 const screenOk = () => permissions.status('screen') === 'granted'

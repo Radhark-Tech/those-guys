@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
 import { useApp, set, acct, acctLogo, modelLabel, defaultModel, effortLabel, shown, toast } from '../state/store'
-import { openMeeting, refreshMeetings, startMeeting, meetingChat, loadChat } from '../state/actions'
+import { openMeeting, refreshMeetings, startMeeting, resumeMeeting, meetingChat, loadChat } from '../state/actions'
 import { popAt, closePop, confirmDlg, NewButton, viewImages } from '../ui'
 import { useShallow } from 'zustand/react/shallow'
 import { call, canRecordMeetings, errText, isWin } from '../api'
@@ -504,6 +504,7 @@ const TgSpin = () => <span className="tgspin" aria-hidden>tg</span>
 
 function Detail({ m }: { m: Meeting }) {
   const live = useApp((s) => (s.meetLive?.id === m.id ? s.meetLive : null))
+  const busy = useApp((s) => !!s.meetLive) // another one recording
   const sel = useApp((s) => s.meetSel)
   const chat = useApp((s) => (sel.chatId ? s.chats[sel.chatId] : undefined))
   const summaryBusy = useApp((s) => !!(m.chatIds.summary && s.chats[m.chatIds.summary]?.busy))
@@ -633,6 +634,7 @@ function Detail({ m }: { m: Meeting }) {
         {(live?.status === 'recording' || live?.status === 'paused') && <LiveMic mic={live.mic ?? ''} />}
         {(live?.status === 'recording' || live?.status === 'paused') && <button className="btn" onClick={() => call('meetings:pause', live.status === 'recording')}>{live.status === 'paused' ? t('Resume') : t('Pause')}</button>}
         {live && <button className="btn go" disabled={live.status === 'stopping'} onClick={() => call('meetings:stop')}>{t('Stop')}</button>}
+        {!live && <button className="btn" disabled={busy} title={busy ? t('Another meeting is being recorded.') : t('Record more into this meeting: the transcript goes on')} onClick={() => void resumeMeeting(m.id)}>{t('Resume recording')}</button>}
         <button className="agent" title={t('The agent for this meeting’s chats')} onClick={(e) => pick(e.currentTarget)}>
           <span className="ag">{model && acctLogo(model.accountId)}</span>
           <span className="agt"><small>{model ? `${modelLabel(model)} · ${effortLabel(model.effort).toLowerCase()}` : t('Pick an agent')}</small></span>

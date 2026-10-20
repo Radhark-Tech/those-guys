@@ -302,6 +302,7 @@ export interface Calls {
   'meetings:current': () => MeetingState | null
   /** Start recording system audio and the mic; the transcript streams as `meeting:segment` events. `event`: a calendar event's key. */
   'meetings:start': (title: string, lang: MeetingLang, mic?: string, label?: string, event?: string) => Meeting
+  'meetings:resume': (id: string, mic?: string) => Meeting
   /** Add the summary (or just its action items) to the description of the calendar event it was recorded from. */
   'meetings:toEvent': (id: string, next: boolean) => void
   /** Google Calendar: the connected accounts and their events (main/gcal.ts). */
@@ -590,6 +591,7 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:get': 's',
   'meetings:current': '',
   'meetings:start': 's pt-BR|en-US s? s? s?',
+  'meetings:resume': 's s?',
   'meetings:toEvent': 's b',
   'cal:get': '',
   'cal:connect': '',

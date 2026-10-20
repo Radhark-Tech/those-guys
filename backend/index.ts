@@ -507,6 +507,7 @@ function registerIpc() {
     gcal.dismiss()
     return m
   })
+  handle('meetings:resume', (_e, id, mic) => meetings.resumeMeeting(id, mic))
   handle('meetings:toEvent', (_e, id, next) => gcal.addToEvent(id, next))
   // Google Calendar (gcal.ts): accounts signed in through the browser, their events in Meetings, the rail and the quick bar
   handle('cal:get', () => gcal.get())

@@ -369,9 +369,10 @@ export function openPr(repo: string, number: number, tab?: NonNullable<AppState[
   set({ view: 'review', prSel: { repo, number, tab } })
 }
 
-export async function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: string) {
+/** `resume`: a finished meeting's id, recorded into again. */
+export async function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: string, resume?: string) {
   try {
-    const m = await call('meetings:start', title, lang, mic, label, event)
+    const m = await (resume ? call('meetings:resume', resume, mic) : call('meetings:start', title, lang, mic, label, event))
     set({ meetLive: { id: m.id, status: 'starting', vol: { me: '', them: '' }, lines: [] }, meetLevel: { me: 0, them: 0 }, meetSel: { id: m.id } })
   } catch (err) {
     toast(errText(err))
@@ -401,6 +402,12 @@ export async function recordEvent(ev: CalEvent, join = false) {
   if (join && ev.meetUrl) window.open(ev.meetUrl)
   const { lang, mic } = await lastSetup()
   await startMeeting(ev.title, lang, mic, ev.label, ev.key)
+}
+
+/** Record into a finished meeting again, with the mic last used. */
+export async function resumeMeeting(id: string) {
+  const { mic } = await lastSetup()
+  await startMeeting('', 'en-US', mic, undefined, undefined, id)
 }
 
 /** Record one that's not on the calendar, right away: untitled (its summary names it), sorted out later in Meetings. */

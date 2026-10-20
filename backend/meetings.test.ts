@@ -53,7 +53,7 @@ vi.mock('./workflows', async () => ({
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
-import { actionItems, askChat, brief, getMeeting, listMeetings, meetingChat, nameFrom, openItems, pauseMeeting, previous, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, startMeeting, stopMeeting, summarize, current } from './meetings'
+import { actionItems, askChat, brief, getMeeting, listMeetings, meetingChat, nameFrom, openItems, pauseMeeting, previous, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current } from './meetings'
 import { transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
 
@@ -98,6 +98,22 @@ describe('a recording', () => {
     expect(fake.fired).toEqual([['meeting-transcript', join(fake.home, 'those-guys', 'meetings', m.id)]])
     expect(fake.sent).toContainEqual(['meeting:state', { id: m.id, status: 'stopped', error: undefined }])
     expect(fake.sent).toContainEqual(['meetings:open', { id: m.id }]) // the finished meeting comes up in Meetings
+  })
+
+  it('resumes a finished one: the same transcript goes on, timed from its start', async () => {
+    const m = startMeeting('Sync', 'pt-BR')
+    say(fake.procs[0], { t: 'seg', who: 'them', text: 'Antes.', final: true, began: m.startedAt + 1000 })
+    await tick()
+    fake.procs[0].emit('close', 0)
+    expect(resumeMeeting(m.id, 'BuiltInMicrophoneDevice')).toMatchObject({ id: m.id, endedAt: undefined })
+    expect(vi.mocked(spawn).mock.lastCall?.[1]).toEqual(['record', 'pt-BR', 'BuiltInMicrophoneDevice'])
+    expect(() => resumeMeeting(m.id)).toThrow(/already/)
+    say(fake.procs[1], { t: 'seg', who: 'me', text: 'Depois.', final: true, began: m.startedAt + 61_000 })
+    await tick()
+    fake.procs[1].emit('close', 0)
+    expect(getMeeting(m.id).transcript).toMatch(/Antes\.\n\n_Resumed .*_\n\n\*\*Me\*\* \[00:01:01\]: Depois\.\n\n$/)
+    expect(listMeetings()).toHaveLength(1)
+    expect(() => resumeMeeting('nope')).toThrow(/gone/)
   })
 
   it('records from the picked mic and passes its levels and warnings on', async () => {
