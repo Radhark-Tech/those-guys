@@ -95,6 +95,7 @@ describe('prs', () => {
     expect(firm[0]).toMatchObject({ firm: true, why: "ternaries don't matter / still no" })
     expect(againstRules([{ ...s!, against: 1 }], [firm[0]!])).toEqual([])
     expect(reviewPrompt(d, '/x.diff', '/w', [], undefined, [], firm)).toContain('R1. Firm, never raise this, no exception:')
+    expect(guidePrompt({ ...d, author: 'a', url: '', draft: false, createdAt: 0, additions: 0, deletions: 0, checks: [] }, '/x.diff', '/w', [], undefined, firm)).toContain(`- They dismissed "Use if over ternary" (b). Their reason: ternaries don't matter / still no`)
   })
   it('takes the last JSON block as the guide, with the commit it was written for', () => {
     const g = parseGuide('Here:\n```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":["a.ts"]}],"tests":{"manual":[],"agent":"run"}}\n```', 'sha1')

@@ -1260,6 +1260,7 @@ export const PT: Record<string, string> = {
   'Kept': 'Mantido',
   'Kept, rewritten': 'Mantido, reescrito',
   'Rule': 'Regra',
+  'Later guides and reviews of this repo learn from why': 'Os próximos guias e revisões deste repo aprendem com o motivo',
   'Never again': 'Nunca mais',
   'Against your rule': 'Contra sua regra',
   'You dismissed this kind before. Dismiss it again and it never comes back.': 'Você já dispensou esse tipo antes. Dispense de novo e ele não volta mais.',

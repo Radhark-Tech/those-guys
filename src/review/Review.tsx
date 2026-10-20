@@ -21,6 +21,13 @@ type Go = (path: string, line?: number, within?: string) => void // within: the 
 type Drafts = NonNullable<ReviewState['drafts']>
 type Side = LineComment['side']
 type Check = ReviewGuide['steps'][number]['checks'][number]
+/** An issue the guide raised, known like a suggestion: one dismissed is gone from the guide and the agent's reviews. */
+const issueKey = (c: Check) => suggestionKey({ path: c.file, title: c.title ?? '' })
+/** The guide without the issues you dismissed. */
+const shownGuide = (st: ReviewState) => {
+  const out = new Set(st.dropped)
+  return st.guide && { ...st.guide, steps: st.guide.steps.map((s) => ({ ...s, checks: s.checks.filter((c) => c.priority === undefined || !out.has(issueKey(c))) })) }
+}
 type Sug = Suggestion & { key: string } // path: as the diff names it; key: as the saved review does
 /**
  * What goes on a diff's lines: comments on GitHub, yours waiting for the review (on the diff at `sha`) and how to add
@@ -28,7 +35,7 @@ type Sug = Suggestion & { key: string } // path: as the diff names it; key: as t
  */
 const Lines = createContext<{
   posted: PrDetail['comments']; drafts: Drafts; sha: string; put: (f: (d: Drafts) => Drafts) => void; send: (c: LineComment) => Promise<void>
-  checks: Check[]; fileAt: (path: string) => Promise<string>; ask: (q: Quote) => void
+  checks: Check[]; fileAt: (path: string) => Promise<string>; ask: (q: Quote) => void; drop: (c: Check, why: string) => void
   beside?: (path: string, line?: number) => void; inCode: boolean // Code beside, at a line; Code shows this PR already
   sg: Suggested
 } | null>(null)
@@ -535,9 +542,13 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     sha: d.headSha,
     put: (f: (x: Drafts) => Drafts) => save({ drafts: f(now.current?.drafts ?? []) }),
     send: async (c: LineComment) => (await call('prs:comment', repo, number, d.headSha, c), toast(t('Comment sent to GitHub')), await load()),
-    checks: st.guide?.steps.flatMap((x) => x.checks) ?? [],
+    checks: shownGuide(st)?.steps.flatMap((x) => x.checks) ?? [],
     fileAt: (path: string) => texts.get(path) ?? texts.set(path, call('prs:file', repo, number, d.headSha, path)).get(path)!,
     ask: (q: Quote) => (setQuote(q), setAsking(true)),
+    drop: (c: Check, why: string) => {
+      setSt((s) => s && (now.current = { ...s, dropped: [...(s.dropped ?? []), issueKey(c)] }))
+      save({ drop: [issueKey(c)], learn: [{ kind: 'dismissed', title: c.title ?? '', body: plain(c.claim), ...(why.trim() ? { why: why.trim() } : {}) }] })
+    },
     beside: d.projectId ? beside : undefined,
     inCode,
     sg: {
@@ -570,7 +581,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     toast(t('Added to your review as a pending comment'))
   }
   const pending = (st?.drafts ?? []).filter((c) => c.sha === d?.headSha).length
-  const g = st?.guide
+  const g = st ? shownGuide(st) : undefined
   const behind = !!(d?.checkoutSha && d.checkoutSha !== d.headSha) // the PR moved on since it was checked out
   const stale = !!(g && d && g.headSha !== d.headSha)
   const since = stale ? d!.commits.length - 1 - d!.commits.findIndex((c) => c.sha === g!.headSha) : 0 // the guide's commit isn't there after a force-push: no count
@@ -1098,10 +1109,13 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut, co
         <span className="grow" />
         {cm && c.line && <button className="btn ghost sm" title={t('Ask about this spot-check')} onClick={() => cm.ask({ path: f.path, from: c.line!, to: last(c), text: codeOf(c.line!, last(c)), note: `${c.priority === undefined ? 'spot-check' : `P${c.priority} issue`}${c.title ? ` "${c.title}"` : ''}: ${plain(c.claim)}` })}><Ic d={LOOK} />{t('Ask')}</button>}
         {cm && onTick && line && !ctx && <button className="btn ghost sm" onClick={() => setForm({ side: 'RIGHT', line })}><Ic d={CHAT} />{t('Comment')}</button>}
+        {cm && c.priority !== undefined && c.title && why !== c && <button className="btn ghost sm" title={t('Later guides and reviews of this repo learn from why')} onClick={() => setWhy(c)}><Ic d={CLOSE} />{t('Dismiss')}</button>}
       </header>
       <p>{inline(c.claim)}</p>
+      {cm && why === c && <WhyForm onCancel={() => setWhy(null)} onDismiss={(x) => (setWhy(null), cm.drop(c, x))} />}
     </div>
   )
+  const [why, setWhy] = useState<Check | null>(null) // the issue being dismissed, asking why
   const [form, setForm] = useState<{ side: Side; line: number; edit?: Drafts[number] } | null>(null) // edit: the draft itself, as the list's indexes shift when another is deleted
   const on = (c: LineComment, side: Side, line: number) => c.path === f.path && c.side === side && c.line === line
   /** Under a line: its comments on GitHub, yours waiting for the review, and the box to write one. */

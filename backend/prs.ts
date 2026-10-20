@@ -464,7 +464,8 @@ const talkLines = (cwd: string, talkFile: string | undefined, where: string) => 
   ? ['', `What people and bots (Codex, Copilot, other agents) already said on the PR is in ${pathFor(cwd, talkFile)}: its conversation, review summaries and line threads, outdated ones too. Read it before the code and treat it as leads, not truth: confirm each point in the code at this commit. ${where}; one the code now fixes, or the author answered convincingly, stays out. Don't raise the same thing twice.`]
   : []
 
-export function guidePrompt(d: PrDetail, diffFile: string, cwd: string, custom: string[] = [], talkFile?: string) {
+export function guidePrompt(d: PrDetail, diffFile: string, cwd: string, custom: string[] = [], talkFile?: string, learned: ReviewLesson[] = []) {
+  const rules = learned.filter(isRule)
   return [
     `You're writing a review guide for a GitHub pull request in the app "those guys". A reviewer reads it before the diff: what changed, in what order to read it, what to confirm by looking, and how to test it.`,
     '',
@@ -483,6 +484,7 @@ export function guidePrompt(d: PrDetail, diffFile: string, cwd: string, custom: 
     '- "tests": "run" (the commands that start it, from the repo\'s own scripts, if it runs), "manual" (3 to 8 one-sentence steps a person follows to check the PR by hand: what to do and what to expect) and "agent" (one paragraph for a coding agent working alone in this checkout: how to build and run it, what to exercise, what to report).',
     '',
     ...(custom.length ? ["The reviewer's custom instructions for this guide. Follow them where they don't change the reply's format:", ...custom.map((x) => `- ${x.replace(/\s*\n\s*/g, ' ')}`), ''] : []),
+    ...(rules.length ? ["The reviewer's rules: issues they dismissed before, with their reason. Raise no issue (a check with a priority) that a rule's reason rules out, however it's worded or wherever it is:", ...rules.map((l) => `- They dismissed "${flat(l.title, 120)}" (${flat(l.body, 200)}). Their reason: ${flat(l.why!, 600)}`), ''] : []),
     `Write all of the guide's text (purpose, overview, titles, paragraphs, checks, previews, highlight, tests) in ${reviewLang()}, though these instructions are in English. JSON keys, code, names, paths and commands stay as they are.`,
     '',
     'Reply with one JSON code block and nothing else:',
@@ -608,7 +610,7 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice, no
   changed()
   try {
     const { out: guide } = await readPr(repo, n, model, note, {
-      prompt: (x) => guidePrompt(x.d, x.diffFile, x.cwd, x.custom, x.talkFile),
+      prompt: (x) => guidePrompt(x.d, x.diffFile, x.cwd, x.custom, x.talkFile, learned(repo)),
       parse: (reply, x) => parseGuide(reply, x.d.headSha),
       fix: (cause) => `Your JSON isn't a valid guide: ${cause}. Reply with the whole guide again as one corrected JSON code block and nothing else.`,
     })
