@@ -12,7 +12,7 @@ import { FileIcon } from '../look'
 import { stored, keep } from '../meetings/Meetings'
 import { parseDiff, findFile, fileKey, reviewBody, withLines, excerpt, zoomAt, type DiffFile, type DiffLine, type Quote, type View } from './diff'
 import { Ask } from './Ask'
-import { prPid, searchWords, suggestionKey, type Suggestion, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type GuideInstruction, type ReviewState, type TestMode } from '../../shared/types'
+import { prPid, searchWords, suggestionKey, type Suggestion, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type GuideInstruction, type ReviewLesson, type ReviewMemory, type ReviewState, type TestMode } from '../../shared/types'
 import { t } from '../../shared/i18n'
 
 type Tab = 'overview' | 'guide' | 'diff' | 'test'
@@ -34,14 +34,18 @@ const Lines = createContext<{
 } | null>(null)
 /**
  * The agent's review on the diff: its comments not accepted or dismissed yet, the one picked (n, N, a, e, d act on it) and
- * the one being edited. outdated: written for an older commit, so none can be accepted until a re-review.
+ * the one being edited or dismissed (asking why). outdated: written for an older commit, so none can be accepted until a re-review.
+ * One accepted, sent or dismissed on its own goes into the repo's review memory; the all buttons teach nothing.
  */
 type Suggested = {
-  list: Sug[]; outdated: boolean; running: boolean; logo?: ReactNode; focus?: string; editing?: string
-  pick: (key?: string) => void; edit: (key?: string) => void; accept: (list: Sug[], body?: string) => void; dismiss: (list: Sug[]) => void; rerun: () => void
+  list: Sug[]; outdated: boolean; running: boolean; logo?: ReactNode; focus?: string; editing?: string; why?: string
+  pick: (key?: string) => void; edit: (key?: string) => void; ask: (key?: string) => void; rerun: () => void
+  accept: (list: Sug[], body?: string) => void; sent: (s: Sug, body: string) => void; dismiss: (list: Sug[], why?: string) => void
 }
 /** A suggestion as your comment: its priority and title in bold, then what it says. */
 const asComment = (s: Suggestion) => `**${s.priority === undefined ? '' : `P${s.priority} · `}${s.title}**\n\n${s.body}`
+/** A suggestion you kept, for the review memory: as you rewrote it, if you did. */
+const kept = (s: Suggestion, body?: string): Omit<ReviewLesson, 'at'> => ({ kind: 'kept', title: s.title, body: s.body, ...(body && body !== asComment(s) ? { edited: body } : {}) })
 const SPARK = 'M12 3l1.9 5.6 5.6 1.4-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z'
 const LOOK = 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5'
 const CHAT = 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z'
@@ -360,6 +364,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
   const reviewing = busy === 'review' || !!pr?.reviewing
   const [focus, setFocus] = useState<string>() // the suggestion picked
   const [editing, setEditing] = useState<string>()
+  const [why, setWhy] = useState<string>() // the suggestion being dismissed, asking why
 
   useEffect(() => {
     if (first) setTab(first)
@@ -394,7 +399,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     return () => clearInterval(id)
   }, [reviewing, repo, number])
 
-  const save = (patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: Drafts; drop?: string[] }) => {
+  const save = (patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: Drafts; drop?: string[]; learn?: Omit<ReviewLesson, 'at'>[] }) => {
     const s = now.current
     const drop = new Set(patch.drop)
     if (s) setSt((now.current = {
@@ -437,7 +442,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     <div className="rsub rwp">
       <b>{t('Review with the agent')}</b>
       <small>{t('It reads the PR in its checkout and comments on the diff. Its comments are suggestions: nothing goes to GitHub until you accept them and submit your review.')}</small>
-      <Instructions repo={repo} label={t('Review')} icon={SPARK} run={(note) => (closePop(), review(note))}>
+      <Instructions repo={repo} memory label={t('Review')} icon={SPARK} run={(note) => (closePop(), review(note))}>
         <button className="btn ghost" onClick={closePop}>{t('Cancel')}</button>
       </Instructions>
     </div>
@@ -540,15 +545,20 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
       outdated: !!st.suggested && st.suggested.sha !== d.headSha,
       running: reviewing,
       logo: st.suggested && acct(st.suggested.model.accountId) ? acctLogo(st.suggested.model.accountId) : model ? acctLogo(model.accountId) : undefined,
-      focus, editing,
+      focus, editing, why,
       pick: setFocus,
       edit: setEditing,
+      ask: setWhy,
       accept: (list: Sug[], body?: string) => {
-        save({ drafts: [...(now.current?.drafts ?? []), ...list.map((x) => ({ path: x.path, line: x.line, side: 'RIGHT' as const, body: body ?? asComment(x), sha: d.headSha }))], drop: list.map((x) => x.key) })
+        save({ drafts: [...(now.current?.drafts ?? []), ...list.map((x) => ({ path: x.path, line: x.line, side: 'RIGHT' as const, body: body ?? asComment(x), sha: d.headSha }))], drop: list.map((x) => x.key), learn: list.length === 1 ? [kept(list[0], body)] : [] })
         setEditing(undefined)
         toast(list.length === 1 ? t('Added to your review as a pending comment') : t('{n} added to your review as pending comments', { n: list.length }))
       },
-      dismiss: (list: Sug[]) => save({ drop: list.map((x) => x.key) }),
+      sent: (x: Sug, body: string) => save({ drop: [x.key], learn: [kept(x, body)] }),
+      dismiss: (list: Sug[], reason?: string) => {
+        save({ drop: list.map((x) => x.key), learn: list.length === 1 ? [{ kind: 'dismissed', title: list[0].title, body: list[0].body, ...(reason?.trim() ? { why: reason.trim() } : {}), ...(list[0].against ? { against: list[0].against } : {}) }] : [] })
+        setWhy(undefined)
+      },
       rerun: () => review(),
     },
   }
@@ -731,9 +741,9 @@ function FileRow({ f, done, on, onClick }: { f: DiffFile; done: boolean; on?: bo
 
 /**
  * Custom instructions for the agent that writes the guide: the repo's saved ones, each sent while ticked, and an optional
- * one for this run, saved for the repo when asked. `children` sit left of the run button.
+ * one for this run, saved for the repo when asked; for a review, the repo's memory too. `children` sit left of the run button.
  */
-function Instructions({ repo, label, icon, disabled, run, children }: { repo: string; label: string; icon: string; disabled?: boolean; run: (note: string) => void; children?: ReactNode }) {
+function Instructions({ repo, label, icon, disabled, memory, run, children }: { repo: string; label: string; icon: string; disabled?: boolean; memory?: boolean; run: (note: string) => void; children?: ReactNode }) {
   const [list, setList] = useState<GuideInstruction[]>([])
   const [note, setNote] = useState('')
   const [save, setSave] = useState(false)
@@ -758,6 +768,7 @@ function Instructions({ repo, label, icon, disabled, run, children }: { repo: st
           ))}</div>
         </>
       )}
+      {memory && <Memory repo={repo} />}
       <div className="rinsbox">
         <textarea value={note} rows={3} placeholder={t('Custom instructions (optional), like: focus on the migration, skip the generated client')} onChange={(e) => setNote(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !disabled && (e.preventDefault(), void go())} />
@@ -765,6 +776,33 @@ function Instructions({ repo, label, icon, disabled, run, children }: { repo: st
       </div>
       <div className="rrow">{children}<button className="ib go" style={{ ['--c' as any]: 'var(--text)' }} disabled={disabled} onClick={() => void go()}><Ic d={icon} />{label}</button></div>
     </div>
+  )
+}
+
+/**
+ * The repo's review memory: while on, the agent's comments you keep (or rewrite) or dismiss (and why) and the changes you request are learned
+ * and sent with every review of it. Each lesson can be forgotten.
+ */
+function Memory({ repo }: { repo: string }) {
+  const [m, setM] = useState<ReviewMemory>()
+  useEffect(() => void call('prs:memory', repo).then(setM, () => {}), [repo])
+  if (!m) return null
+  const put = (x: ReviewMemory) => (setM(x), call('prs:setMemory', repo, x).catch((e) => toast(errText(e))))
+  return (
+    <>
+      <h6>{t('Memory')} <small>{m.list.length}</small></h6>
+      <label className="wchk" title={t('Later reviews of {repo} learn from the comments you keep, rewrite or dismiss, and from why you request changes', { repo })}>
+        <input type="checkbox" role="switch" checked={m.on} onChange={(e) => put({ ...m, on: e.target.checked })} />{t('Learn from how I review')}
+      </label>
+      {m.on && m.list.length > 0 && (
+        <div className="rrules">{[...m.list].reverse().map((x: ReviewLesson, i) => (
+          <div key={i} className="rrule">
+            <span><b>{x.kind === 'changes' ? t('Requested changes') : x.kind === 'dismissed' ? (x.firm ? t('Never again') : x.why ? t('Rule') : t('Dismissed')) : x.edited ? t('Kept, rewritten') : t('Kept')}</b> · {x.title}{x.kind === 'changes' && x.body ? ` — ${x.body}` : x.why ? ` — ${x.why}` : ''}</span>
+            <button title={t('Forget it')} aria-label={t('Forget it')} onClick={() => put({ ...m, list: m.list.filter((y) => y !== x) })}><Ic d={CLOSE} /></button>
+          </div>
+        ))}</div>
+      )}
+    </>
   )
 }
 
@@ -1171,22 +1209,44 @@ function SuggestionCard({ s, onLine }: { s: Sug; onLine: boolean }) {
         <span className="sglogo">{sg.logo}</span>
         {s.priority !== undefined && <Prio p={s.priority} />}
         <b>{s.title}</b>
+        {s.against && <span className="sgagainst" title={t('You dismissed this kind before. Dismiss it again and it never comes back.')}>{t('Against your rule')}</span>}
         <span className="grow" />
         <small>{sg.outdated ? t('outdated') : onLine ? t('suggestion') : t('line {n}, outside the diff', { n: s.line })}</small>
       </header>
       {sg.editing === s.key ? (
         <CommentForm start={asComment(s)} label={t('Add review comment')} onCancel={() => sg.edit(undefined)} onDraft={(body) => sg.accept([s], body)}
-          onSend={async (body) => (await cm.send({ path: s.path, line: s.line, side: 'RIGHT', body }), sg.dismiss([s]))} />
+          onSend={async (body) => (await cm.send({ path: s.path, line: s.line, side: 'RIGHT', body }), sg.sent(s, body))} />
+      ) : sg.why === s.key ? (
+        <>
+          <Md text={s.body} />
+          <WhyForm onCancel={() => sg.ask(undefined)} onDismiss={(why) => sg.dismiss([s], why)} />
+        </>
       ) : (
         <>
           <Md text={s.body} />
           <footer>
             <button className="btn sm ok" disabled={!can} title={can ? undefined : sg.outdated ? t('Written for an older commit: review again') : t('GitHub takes comments only on lines the diff shows')} onClick={() => sg.accept([s])}><Ic d={CHECK} />{t('Accept')}<kbd>a</kbd></button>
             <button className="btn ghost sm" disabled={!can} onClick={() => sg.edit(s.key)}><Ic d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />{t('Edit')}<kbd>e</kbd></button>
-            <button className="btn ghost sm" onClick={() => sg.dismiss([s])}><Ic d={CLOSE} />{t('Dismiss')}<kbd>d</kbd></button>
+            <button className="btn ghost sm" onClick={() => sg.ask(s.key)}><Ic d={CLOSE} />{t('Dismiss')}<kbd>d</kbd></button>
           </footer>
         </>
       )}
+    </div>
+  )
+}
+
+/** Why a suggestion is dismissed, optional: the agent's later reviews of the repo learn from it. */
+function WhyForm({ onCancel, onDismiss }: { onCancel: () => void; onDismiss: (why: string) => void }) {
+  const [text, setText] = useState('')
+  return (
+    <div className="cform">
+      <textarea autoFocus rows={2} value={text} placeholder={t('Why not? Optional: later reviews of this repo learn from it, like: we validate this at the API layer')} onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => (e.key === 'Escape' ? onCancel() : e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (e.preventDefault(), onDismiss(text)))} />
+      <div className="racts">
+        <button className="btn ghost" onClick={onCancel}>{t('Cancel')}</button>
+        <span className="grow" />
+        <button className="btn go" onClick={() => onDismiss(text)}><Ic d={CLOSE} />{t('Dismiss')}</button>
+      </div>
     </div>
   )
 }
@@ -1270,7 +1330,7 @@ function DiffTab({ repo, n, commits, files: all, st, tick, go, jump }: { repo: s
       if (e.key === 'n' || e.key === 'N') step(e.key === 'n' ? 1 : -1)
       else if (now && !sg.outdated && accepts.includes(now) && e.key === 'a') (sg.accept([now]), after(now))
       else if (now && !sg.outdated && accepts.includes(now) && e.key === 'e') sg.edit(now.key)
-      else if (now && e.key === 'd') (sg.dismiss([now]), after(now))
+      else if (now && e.key === 'd') sg.ask(now.key)
       else return
       e.preventDefault()
     }

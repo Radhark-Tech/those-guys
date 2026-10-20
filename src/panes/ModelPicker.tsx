@@ -144,10 +144,10 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnl
     (['five_hour', 'seven_day'] as const).map((k) => {
       const u = limits[`${id}:${k}`]?.utilization
       if (u == null) return null
-      const left = Math.max(0, Math.round((1 - u) * 100))
+      const used = Math.min(100, Math.round(u * 100)) // as used, like the status bar's
       return (
-        <span key={k} className={`ubar${left < 30 ? ' hot' : ''}`} style={{ ['--v' as any]: `${left}%` }}>
-          <small>{k === 'five_hour' ? t('5 hours') : t('Weekly')}</small><small>{t('{n}% left', { n: left })}</small><em />
+        <span key={k} className={`ubar${used > 70 ? ' hot' : ''}`} style={{ ['--v' as any]: `${used}%` }}>
+          <small>{k === 'five_hour' ? t('5 hours') : t('Weekly')}</small><small>{t('{n}% used', { n: used })}</small><em />
         </span>
       )
     })

@@ -1,6 +1,6 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, GuideInstruction, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t } from './i18n'
 import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release } from './contracts'
@@ -367,7 +367,8 @@ export interface Calls {
   /** Its guide, and what you ticked and noted. */
   'prs:state': (repo: string, n: number) => ReviewState
   /** Tick or untick (`done`) and note: merged into what's saved. */
-  'prs:mark': (repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: ReviewState['drafts']; drop?: string[] }) => ReviewState
+  /** learn: the agent's comments you kept or dismissed, added to the repo's review memory. */
+  'prs:mark': (repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: ReviewState['drafts']; drop?: string[]; learn?: (Omit<ReviewLesson, 'at'> & { against?: number })[] }) => ReviewState
   /** The picked agent reads the PR in its checkout and writes the guide. */
   'prs:guide': (repo: string, n: number, model: ModelChoice, note?: string) => ReviewGuide
   /** An agent reviews the PR in its checkout: its line comments land in the state as suggestions while it reads. How many. */
@@ -375,6 +376,9 @@ export interface Calls {
   /** The custom instructions saved for a repo, sent with every guide and review of it. */
   'prs:instructions': (repo: string) => GuideInstruction[]
   'prs:setInstructions': (repo: string, list: GuideInstruction[]) => void
+  /** What the agent learned from how you handled its comments on a repo, sent with every review of it while on. */
+  'prs:memory': (repo: string) => ReviewMemory
+  'prs:setMemory': (repo: string, m: ReviewMemory) => void
   /** A chat that builds, runs and tests the PR in its checkout; returns its id. */
   'prs:testChat': (repo: string, n: number, model: ModelChoice, mode: TestMode) => string
   /** A chat in a worktree of its own on the PR's branch, with the test's report and screenshots to start it with. */
@@ -634,6 +638,8 @@ export const ARGS: { [K in CallName]: string } = {
   'prs:suggest': 's n o s?',
   'prs:instructions': 's',
   'prs:setInstructions': 's o[]',
+  'prs:memory': 's',
+  'prs:setMemory': 's o',
   'prs:testChat': 's n o s',
   'prs:followUp': 's n',
   'prs:ask': 's n o',
@@ -682,6 +688,8 @@ export function badArgs(spec: string, args: unknown[]): string | null {
 
 /* ---------- nested payloads: ARGS only checks "is an object", these check what's inside ---------- */
 
+export const ReviewLessonSchema = z.object({ kind: z.enum(['kept', 'dismissed', 'changes']), title: z.string().max(500), body: z.string().max(8000), edited: z.string().max(8000).optional(), why: z.string().max(4000).optional(), firm: z.boolean().optional(), comments: z.array(z.string().max(8000)).max(100).optional(), at: z.number() }).strict()
+export const ReviewMemorySchema = z.object({ on: z.boolean(), list: z.array(ReviewLessonSchema).max(500) }).strict()
 export const GuideInstructionsSchema = z.array(z.object({ text: z.string().trim().min(1).max(4000), on: z.boolean() })).max(100)
 export const ModelChoiceSchema = z.object({ accountId: z.string(), model: z.string(), effort: z.string(), ultracode: z.boolean().optional() })
 /** From the quick bar: into a running session (`chatId`), or a new session in project `pid` on `model`. */
@@ -785,6 +793,7 @@ export const SuggestionSchema = z.object({
   priority,
   title: z.string().trim().min(1).max(160),
   body: z.string().trim().min(1),
+  against: z.preprocess((v) => (typeof v === 'string' ? Number(v.replace(/\D/g, '')) || undefined : v ?? undefined), z.number().int().positive().optional()), // R2 or 2: the rule's number in the prompt
 })
 /** What the agent replies with for a review guide; main adds the commit it was written for. */
 export const ReviewGuideSchema = z.object({
@@ -811,4 +820,5 @@ export const ReviewMarkSchema = z.object({
   notes: z.record(z.string(), z.string()).optional(),
   drafts: z.array(LineCommentSchema.extend({ sha: z.string() })).optional(),
   drop: z.array(z.string()).optional(),
+  learn: z.array(ReviewLessonSchema.omit({ at: true }).extend({ against: z.number().optional() })).max(100).optional(),
 }).strict()

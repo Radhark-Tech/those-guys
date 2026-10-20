@@ -385,9 +385,20 @@ export interface ReviewGuide {
   tests: { run?: string[]; manual: string[]; agent: string }
 }
 /** A line comment an agent suggests for your review, on the new side of the diff. */
-export interface Suggestion { path: string; line: number; priority?: number; title: string; body: string }
+export interface Suggestion { path: string; line: number; priority?: number; title: string; body: string; against?: number } // against: the `at` of the rule (ReviewLesson) it goes against
 /** What a suggestion is known by across reviews: a re-review doesn't raise one the user accepted or dismissed. */
 export const suggestionKey = (s: Pick<Suggestion, 'path' | 'title'>) => `${s.path} — ${s.title}`
+/**
+ * Something learned of how you review, kept per repo for the agent's later reviews of it: one of its comments you kept
+ * (title, body; edited: as you rewrote it) or dismissed (why: your reason, if you gave one), or a PR you requested changes
+ * on (title: the PR's, body: why, comments: yours). One dismissed with a reason is a rule the agent may go against only
+ * once, for a real bug; dismissed again then, it's firm: never raised again.
+ */
+export interface ReviewLesson { kind: 'kept' | 'dismissed' | 'changes'; title: string; body: string; edited?: string; why?: string; firm?: boolean; comments?: string[]; at: number }
+/** A rule: a comment dismissed with a reason. */
+export const isRule = (l: ReviewLesson) => l.kind === 'dismissed' && !!l.why?.trim()
+/** A repo's review memory: its lessons, learned and sent with every review while `on`. */
+export interface ReviewMemory { on: boolean; list: ReviewLesson[] }
 /** A custom instruction saved for a repo: sent to the agent with every guide and review of it while `on`. */
 export interface GuideInstruction { text: string; on: boolean }
 /**

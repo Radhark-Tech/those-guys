@@ -2,12 +2,13 @@
 // out (a worktree of its project, or the project's own branch), read with a guide an agent writes from that checkout,
 // tested by an agent there, and reviewed back on GitHub.
 // ~/those-guys/reviews/<owner>/<repo>/: pr-N.json (the guide, ticks and notes), pr-N.diff (for the agent), pr-N/ (the worktree),
-// instructions.json (the custom instructions sent with every guide of the repo).
+// instructions.json (the custom instructions sent with every guide of the repo), memory.json (the agent's comments you kept
+// or dismissed and the changes you requested, sent with every review of the repo while on).
 import { desktop } from '../sidecar/host'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import { QUICK, prPid, searchWords, suggestionKey, type Suggestion, type LineComment, type ModelChoice, type Pr, type ChatMeta, type PrDetail, type GuideInstruction, type Project, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../shared/types'
+import { QUICK, isRule, prPid, searchWords, suggestionKey, type Suggestion, type LineComment, type ModelChoice, type Pr, type ChatMeta, type PrDetail, type GuideInstruction, type ReviewLesson, type ReviewMemory, type Project, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../shared/types'
 import { ReviewGuideSchema, SuggestionSchema } from '../shared/api'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
@@ -78,8 +79,9 @@ function putState(repo: string, n: number, s: ReviewState): ReviewState {
   replaceFile(f + '.tmp', f)
   return s
 }
-/** Ticks and notes, merged into what's saved; drafts replace the saved ones; drop: the suggestions accepted or dismissed, by key. */
-export function mark(repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: ReviewState['drafts']; drop?: string[] }): ReviewState {
+/** Ticks and notes, merged into what's saved; drafts replace the saved ones; drop: the suggestions accepted or dismissed, by key; learn: into the repo's memory. */
+export function mark(repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: ReviewState['drafts']; drop?: string[]; learn?: (Omit<ReviewLesson, 'at'> & { against?: number })[] }): ReviewState {
+  if (patch.learn?.length) learn(repo, patch.learn)
   const s = getState(repo, n)
   const drop = new Set(patch.drop)
   return putState(repo, n, {
@@ -104,6 +106,44 @@ export function setInstructions(repo: string, list: GuideInstruction[]) {
   writeFileSync(f + '.tmp', JSON.stringify(list, null, 2))
   replaceFile(f + '.tmp', f)
 }
+
+/* ---------- review memory: the agent's comments you kept or dismissed and the changes you requested, per repo, learned and sent with every review of it while on ---------- */
+
+const MEMORY = 40 // ponytail: every rule plus the newest 40 other lessons, all in the prompt; summarise older ones if reviewers want more kept
+const memoryFile = (repo: string) => join(dirname(base(repo, 1)), 'memory.json')
+export function getMemory(repo: string): ReviewMemory {
+  try {
+    return { on: true, list: [], ...JSON.parse(readFileSync(memoryFile(repo), 'utf8')) }
+  } catch {
+    return { on: true, list: [] }
+  }
+}
+export function setMemory(repo: string, m: ReviewMemory) {
+  const f = memoryFile(repo)
+  mkdirSync(dirname(f), { recursive: true })
+  const recent = new Set(m.list.filter((l) => !isRule(l)).slice(-MEMORY))
+  writeFileSync(f + '.tmp', JSON.stringify({ ...m, list: m.list.filter((l) => isRule(l) || recent.has(l)) }, null, 2))
+  replaceFile(f + '.tmp', f)
+}
+/** Into the repo's memory, unless it's off. A comment that went against a rule (against: its `at`), dismissed again, makes the rule firm. */
+function learn(repo: string, list: (Omit<ReviewLesson, 'at'> & { against?: number })[]) {
+  const m = getMemory(repo)
+  if (!m.on) return
+  let out = m.list
+  for (const { against, ...x } of list) {
+    const rule = against !== undefined && x.kind === 'dismissed' ? out.find((l) => l.at === against) : undefined
+    out = rule ? out.map((l) => (l === rule ? { ...l, firm: true, ...(x.why?.trim() ? { why: `${l.why} / ${x.why.trim()}` } : {}) } : l)) : [...out, { ...x, at: Date.now() }]
+  }
+  setMemory(repo, { ...m, list: out })
+}
+/** The lessons a review of the repo is sent: none while its memory is off. */
+const learned = (repo: string) => { const m = getMemory(repo); return m.on ? m.list : [] }
+/** A lesson as one prompt line: a comment kept (as rewritten) or dismissed and why, or changes requested on a PR and why. */
+const flat = (s: string, max = 300) => { const v = s.replace(/\s*\n\s*/g, ' ').trim(); return v.length > max ? v.slice(0, max) + '…' : v }
+export const lessonLine = (l: ReviewLesson) =>
+  l.kind === 'changes' ? `- Requested changes on the PR "${flat(l.title, 120)}"${l.body.trim() ? `, saying: ${flat(l.body, 600)}` : ''}${l.comments?.length ? ` Their line comments: ${l.comments.map((c) => flat(c, 200)).join(' | ')}` : ''}`
+    : l.kind === 'dismissed' ? `- Dismissed your "${flat(l.title, 120)}" without saying why, a weak hint: ${flat(l.body)}`
+    : l.edited ? `- Kept your "${flat(l.title, 120)}", rewritten as: ${flat(l.edited)}` : `- Kept your "${flat(l.title, 120)}": ${flat(l.body)}`
 
 /* ---------- the list ---------- */
 
@@ -583,7 +623,9 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice, no
 
 /* ---------- the agent's review: line comments for yours ---------- */
 
-export function reviewPrompt(d: PrDetail, diffFile: string, cwd: string, custom: string[] = [], talkFile?: string, skip: string[] = []) {
+export function reviewPrompt(d: PrDetail, diffFile: string, cwd: string, custom: string[] = [], talkFile?: string, skip: string[] = [], learned: ReviewLesson[] = []) {
+  const rules = learned.filter(isRule)
+  const rest = learned.filter((l) => !isRule(l))
   return [
     `You're reviewing a GitHub pull request in the app "those guys", like a careful teammate leaving line comments on it. The reviewer sees each comment on its line of the diff and keeps, edits or drops it before anything goes to GitHub.`,
     '',
@@ -592,6 +634,12 @@ export function reviewPrompt(d: PrDetail, diffFile: string, cwd: string, custom:
     '',
     'Comment on what a good reviewer would raise: bugs the PR brings in (a crash, a wrong result, data loss, a race, a security hole, a case it breaks), risky changes, a case the change creates that nothing handles or tests, and what the custom instructions below ask for. Only what you can show from the code at this commit, each once. Not style, naming or taste unless the instructions ask for it; no praise, no summary. No comment at all is fine when the PR is sound.',
     ...(custom.length ? ['', "The reviewer's custom instructions. Comment wherever the PR goes against one:", ...custom.map((c, i) => `${i + 1}. ${c.replace(/\s*\n\s*/g, ' ')}`)] : []),
+    ...(rules.length ? [
+      '', "The reviewer's rules: comments of yours they dismissed, with their reason. They outweigh your own judgement: leave out anything a rule's reason rules out, however it's worded or wherever it is.",
+      ...rules.map((l, i) => `R${i + 1}. ${l.firm ? 'Firm, never raise this, no exception: ' : ''}they dismissed "${flat(l.title, 120)}" (${flat(l.body, 200)}). Their reason: ${flat(l.why!, 600)}`),
+      `Only when the code here makes it a real bug the reason doesn't cover may you go against a rule that isn't firm, once: start the body with "You said <their reason, in short>, but I'm raising it because <what breaks>", and add "against": <the rule's number, like 2> to its JSON.`,
+    ] : []),
+    ...(rest.length ? ['', 'How else this reviewer reviewed this repo before, oldest first: your comments they kept or dismissed and the changes they requested themselves. Learn how they review: raise what they raise, the way they write it:', ...rest.map(lessonLine)] : []),
     ...(skip.length ? ['', 'Already raised in an earlier review (the reviewer kept or dropped them), so leave these out:', ...skip.map((k) => `- ${k}`)] : []),
     '',
     'Each time you confirm a problem, write it right away as its own JSON code block, then keep reading: the reviewer sees each one as it comes.',
@@ -600,6 +648,7 @@ export function reviewPrompt(d: PrDetail, diffFile: string, cwd: string, custom:
     '```',
     '- "file": a changed path exactly as listed above.',
     '- "line": the line in the new version of the file the comment is about, one the diff shows (an added line, or an unchanged one inside a hunk). For a removed line, the nearest line the diff shows on the new side.',
+    ...(rules.length ? ['- "against": only on a comment that goes against one of the reviewer\'s rules, its number.'] : []),
     '- "priority": for a bug, 0 (breaks for everyone, loses data or opens a hole), 1 (breaks a real case, fix before merging), 2 (an edge case or a smaller bug) or 3 (minor). Left out for the rest.',
     '- "title": up to 10 words naming the fix, like "Stop retrying after 8 attempts".',
     '- "body": the comment as you\'d post it on GitHub, in markdown, 1 to 4 sentences: when it goes wrong (the inputs or order that trigger it), what happens then and how to fix it. Inline `code` in backticks, no code blocks.',
@@ -630,6 +679,14 @@ export function parseSuggestions(reply: string): Suggestion[] {
   return [...out.values()]
 }
 
+/** Each comment's `against` from the rule's number in the prompt to its `at`; one against a firm rule is left out. */
+export function againstRules(list: Suggestion[], rules: ReviewLesson[]): Suggestion[] {
+  return list.flatMap(({ against, ...c }) => {
+    const r = against === undefined ? undefined : rules[against - 1]
+    return r?.firm ? [] : [r ? { ...c, against: r.at } : c]
+  })
+}
+
 /**
  * The picked agent reviews the PR and its comments land in the state as suggestions while it reads (Review polls
  * it), replacing the last review's; none it raised before and the user accepted or dismissed. How many it found.
@@ -640,16 +697,18 @@ export async function buildReview(repo: string, n: number, model: ModelChoice, n
   reviewing.add(k)
   changed()
   let seen = 0
+  const mem = learned(repo)
+  const rules = mem.filter(isRule)
   /** The found ones the user hasn't accepted or dismissed meanwhile, as the review of x's commit. */
   const put = (list: Suggestion[], x: Reading) => {
     const s = getState(repo, n)
     const dropped = new Set(s.dropped)
-    putState(repo, n, { ...s, suggested: { sha: x.d.headSha, at: Date.now(), model, list: list.filter((c) => !dropped.has(suggestionKey(c))) } })
+    putState(repo, n, { ...s, suggested: { sha: x.d.headSha, at: Date.now(), model, list: againstRules(list, rules).filter((c) => !dropped.has(suggestionKey(c))) } })
     return list.length
   }
   try {
     const { out } = await readPr(repo, n, model, note, {
-      prompt: (x) => reviewPrompt(x.d, x.diffFile, x.cwd, x.custom, x.talkFile, getState(repo, n).dropped),
+      prompt: (x) => reviewPrompt(x.d, x.diffFile, x.cwd, x.custom, x.talkFile, getState(repo, n).dropped, mem),
       start: (x) => put([], x),
       text: (reply, x) => {
         const list = parseSuggestions(reply)
@@ -771,7 +830,7 @@ export async function submitReview(repo: string, n: number, event: ReviewEvent, 
   commit(sha)
   const drafts = (getState(repo, n).drafts ?? []).filter((c) => c.sha === sha)
   if (event !== 'approve' && !body.trim() && !drafts.length) throw new Error(t('Write what to change, or your comment, first.'))
-  const head = JSON.parse(await gh('pr', 'view', String(n), '--repo', repo, '--json', 'headRefOid')).headRefOid
+  const { headRefOid: head, title } = JSON.parse(await gh('pr', 'view', String(n), '--repo', repo, '--json', 'headRefOid,title'))
   if (event === 'approve' && head !== sha) throw new Error(t('New commits came in after you opened this PR ({sha} is its head now). Reload it and look at them before approving.', { sha: String(head).slice(0, 7) }))
   const comments = drafts.map(({ path, line, side, body }) => ({ path, line, side, body }))
   mkdirSync(dirname(f), { recursive: true })
@@ -782,6 +841,7 @@ export async function submitReview(repo: string, n: number, event: ReviewEvent, 
     rmSync(f, { force: true })
   }
   putState(repo, n, { ...getState(repo, n), drafts: [], submitted: { at: Date.now(), event } })
+  if (event === 'request-changes') learn(repo, [{ kind: 'changes', title, body: body.trim(), ...(comments.length ? { comments: comments.map((c) => `${c.path}:${c.line} ${c.body}`) } : {}) }])
 }
 
 /** A file of the PR as it is at `sha`, as text: the lines around a spot-check the diff doesn't show. */
