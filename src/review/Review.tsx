@@ -679,13 +679,13 @@ function Instructions({ repo, label, icon, disabled, run, children }: { repo: st
       {list.length > 0 && (
         <>
           <h6>{t('Custom instructions')} <small>{repo}</small></h6>
-          {list.map((x, i) => (
+          <div className="rrules">{list.map((x, i) => (
             <div key={i} className={`rrule${x.on ? '' : ' off'}`}>
               <input type="checkbox" checked={x.on} title={t('Sent with every guide while ticked')} onChange={() => put(list.map((y, j) => (j === i ? { ...y, on: !y.on } : y))).catch((e) => toast(errText(e)))} />
               <span>{x.text}</span>
               <button title={t('Forget it')} aria-label={t('Forget it')} onClick={() => put(list.filter((_, j) => j !== i)).catch((e) => toast(errText(e)))}><Ic d={CLOSE} /></button>
             </div>
-          ))}
+          ))}</div>
         </>
       )}
       <div className="rinsbox">

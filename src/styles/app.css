@@ -1967,6 +1967,7 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .rins { width:min(520px, 100%); display:flex; flex-direction:column; gap:4px; text-align:left }
 .rins h6 { margin:6px 0 4px; display:flex; gap:6px; align-items:baseline }
 .rins h6 small { font-family:var(--mono); color:var(--muted) }
+.rrules { display:flex; flex-direction:column; gap:4px; max-height:40vh; overflow-y:auto } /* long ones scroll: Rewrite stays in reach */
 .rrule { display:flex; align-items:flex-start; gap:8px; padding:6px 6px 6px 10px; border-radius:7px; font-size:12.5px; line-height:1.5; color:var(--text); background:color-mix(in srgb, var(--raised) 60%, transparent) }
 .rrule input { accent-color:var(--claude); margin:3px 0 0; flex:none }
 .rrule span { flex:1; white-space:pre-wrap; overflow-wrap:anywhere }
