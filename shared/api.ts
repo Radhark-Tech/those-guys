@@ -385,6 +385,7 @@ export interface Calls {
   'prs:review': (repo: string, n: number, event: ReviewEvent, body: string, sha: string) => void
   /** A file of the PR at a commit, for the lines around a spot-check outside the diff. */
   'prs:file': (repo: string, n: number, sha: string, path: string) => string
+  'prs:commitDiff': (repo: string, n: number, sha: string) => string
   /** One line comment, posted now outside a review. */
   'prs:comment': (repo: string, n: number, sha: string, c: LineComment) => void
   /** Show its checkout (or the reviews folder) in Finder. */
@@ -639,6 +640,7 @@ export const ARGS: { [K in CallName]: string } = {
   'prs:review': 's n approve|request-changes|comment s s',
   'prs:comment': 's n s o',
   'prs:file': 's n s s',
+  'prs:commitDiff': 's n s',
   'prs:reveal': 's n',
   'files:take': '',
   'links:take': '',
@@ -776,14 +778,13 @@ export const TeamDraftSchema = z.object({
 const absent = <T extends z.ZodType>(s: T) => z.preprocess((v) => v ?? undefined, s.optional())
 /** A bug's priority, 0 to 3: "P1" as agents write it too. */
 const priority = absent(z.preprocess((v) => (typeof v === 'string' ? Number(v.replace(/^p/i, '')) : v), z.number().int().min(0).max(3)))
-/** One line comment of an agent's review, as it writes it; rule: the custom instruction's number. */
+/** One line comment of an agent's review, as it writes it. */
 export const SuggestionSchema = z.object({
   file: z.string().trim().min(1),
   line: z.coerce.number().int().positive(),
   priority,
   title: z.string().trim().min(1).max(160),
   body: z.string().trim().min(1),
-  rule: absent(z.coerce.number().int().positive()),
 })
 /** What the agent replies with for a review guide; main adds the commit it was written for. */
 export const ReviewGuideSchema = z.object({

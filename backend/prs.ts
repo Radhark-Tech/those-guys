@@ -214,7 +214,9 @@ export async function getPr(repo: string, n: number): Promise<PrDetail> {
     base: d.baseRefName, head: d.headRefName, headSha: d.headRefOid, additions: d.additions, deletions: d.deletions,
     files: (d.files ?? []).map((f: { path: string; additions: number; deletions: number }) => ({ path: f.path, additions: f.additions, deletions: f.deletions })),
     checks: (d.statusCheckRollup ?? []).map(checkOf),
-    commits: (d.commits ?? []).map((c: { oid: string }) => c.oid),
+    commits: (d.commits ?? []).map((c: { oid: string; messageHeadline: string; authoredDate: string; authors?: { login?: string; name?: string }[] }) => ({
+      sha: c.oid, title: c.messageHeadline, author: c.authors?.[0]?.login || c.authors?.[0]?.name || '', at: Date.parse(c.authoredDate),
+    })),
     comments,
     ...(p ? { projectId: p.id } : {}),
     ...(checkout ? { checkout } : {}),
@@ -565,12 +567,11 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice, no
   writing.add(k)
   changed()
   try {
-    const { out: written, x } = await readPr(repo, n, model, note, {
+    const { out: guide } = await readPr(repo, n, model, note, {
       prompt: (x) => guidePrompt(x.d, x.diffFile, x.cwd, x.custom, x.talkFile),
       parse: (reply, x) => parseGuide(reply, x.d.headSha),
       fix: (cause) => `Your JSON isn't a valid guide: ${cause}. Reply with the whole guide again as one corrected JSON code block and nothing else.`,
     })
-    const guide: ReviewGuide = x.custom.length ? { ...written, instructions: x.custom } : written
     const s = getState(repo, n)
     putState(repo, n, { ...s, guide, done: Object.fromEntries(Object.entries(s.done).filter(([k]) => k.startsWith('f:'))) })
     return guide
@@ -590,27 +591,26 @@ export function reviewPrompt(d: PrDetail, diffFile: string, cwd: string, custom:
     ...talkLines(cwd, talkFile, 'A problem raised there that the code still has gets a comment, saying who raised it, like "Raised by @ana and still there:"'),
     '',
     'Comment on what a good reviewer would raise: bugs the PR brings in (a crash, a wrong result, data loss, a race, a security hole, a case it breaks), risky changes, a case the change creates that nothing handles or tests, and what the custom instructions below ask for. Only what you can show from the code at this commit, each once. Not style, naming or taste unless the instructions ask for it; no praise, no summary. No comment at all is fine when the PR is sound.',
-    ...(custom.length ? ['', "The reviewer's custom instructions. Comment wherever the PR goes against one and give its number in \"rule\":", ...custom.map((c, i) => `${i + 1}. ${c.replace(/\s*\n\s*/g, ' ')}`)] : []),
+    ...(custom.length ? ['', "The reviewer's custom instructions. Comment wherever the PR goes against one:", ...custom.map((c, i) => `${i + 1}. ${c.replace(/\s*\n\s*/g, ' ')}`)] : []),
     ...(skip.length ? ['', 'Already raised in an earlier review (the reviewer kept or dropped them), so leave these out:', ...skip.map((k) => `- ${k}`)] : []),
     '',
     'Each time you confirm a problem, write it right away as its own JSON code block, then keep reading: the reviewer sees each one as it comes.',
     '```json',
-    '{"file": "src/a.ts", "line": 42, "priority": 1, "title": "...", "body": "...", "rule": 2}',
+    '{"file": "src/a.ts", "line": 42, "priority": 1, "title": "...", "body": "..."}',
     '```',
     '- "file": a changed path exactly as listed above.',
     '- "line": the line in the new version of the file the comment is about, one the diff shows (an added line, or an unchanged one inside a hunk). For a removed line, the nearest line the diff shows on the new side.',
     '- "priority": for a bug, 0 (breaks for everyone, loses data or opens a hole), 1 (breaks a real case, fix before merging), 2 (an edge case or a smaller bug) or 3 (minor). Left out for the rest.',
     '- "title": up to 10 words naming the fix, like "Stop retrying after 8 attempts".',
     '- "body": the comment as you\'d post it on GitHub, in markdown, 1 to 4 sentences: when it goes wrong (the inputs or order that trigger it), what happens then and how to fix it. Inline `code` in backticks, no code blocks.',
-    '- "rule": the number of the custom instruction it enforces, left out otherwise.',
     `Write titles and bodies in ${reviewLang()}, though these instructions are in English. Keys, code, names and paths stay as they are.`,
     '',
     'Outside the blocks write nothing but, at the very end, one line like "Done: 3 comments."',
   ].join('\n')
 }
 
-/** Every comment in the agent's reply so far, each a JSON block (an array of them too); a slip skips that one. rule: its instruction's text. */
-export function parseSuggestions(reply: string, custom: string[]): Suggestion[] {
+/** Every comment in the agent's reply so far, each a JSON block (an array of them too); a slip skips that one. */
+export function parseSuggestions(reply: string): Suggestion[] {
   const out = new Map<string, Suggestion>()
   for (const [, raw] of reply.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)) {
     let v: unknown
@@ -622,8 +622,8 @@ export function parseSuggestions(reply: string, custom: string[]): Suggestion[] 
     for (const c of Array.isArray(v) ? v : [v]) {
       const r = SuggestionSchema.safeParse(c)
       if (!r.success) continue
-      const { file, rule, priority, ...rest } = r.data
-      const s: Suggestion = { path: file, ...rest, ...(priority !== undefined ? { priority } : {}), ...(rule && custom[rule - 1] ? { rule: custom[rule - 1] } : {}) }
+      const { file, priority, ...rest } = r.data
+      const s: Suggestion = { path: file, ...rest, ...(priority !== undefined ? { priority } : {}) }
       if (!out.has(suggestionKey(s))) out.set(suggestionKey(s), s)
     }
   }
@@ -644,7 +644,7 @@ export async function buildReview(repo: string, n: number, model: ModelChoice, n
   const put = (list: Suggestion[], x: Reading) => {
     const s = getState(repo, n)
     const dropped = new Set(s.dropped)
-    putState(repo, n, { ...s, suggested: { sha: x.d.headSha, at: Date.now(), model, list: list.filter((c) => !dropped.has(suggestionKey(c))), ...(x.custom.length ? { instructions: x.custom } : {}) } })
+    putState(repo, n, { ...s, suggested: { sha: x.d.headSha, at: Date.now(), model, list: list.filter((c) => !dropped.has(suggestionKey(c))) } })
     return list.length
   }
   try {
@@ -652,10 +652,10 @@ export async function buildReview(repo: string, n: number, model: ModelChoice, n
       prompt: (x) => reviewPrompt(x.d, x.diffFile, x.cwd, x.custom, x.talkFile, getState(repo, n).dropped),
       start: (x) => put([], x),
       text: (reply, x) => {
-        const list = parseSuggestions(reply, x.custom)
+        const list = parseSuggestions(reply)
         if (list.length > seen) seen = put(list, x)
       },
-      parse: (reply, x) => put(parseSuggestions(reply, x.custom), x),
+      parse: (reply, x) => put(parseSuggestions(reply), x),
       fix: () => '',
     })
     return out
@@ -791,6 +791,13 @@ export function fileAt(repo: string, n: number, sha: string, path: string): Prom
   const parts = path.split('/')
   if (parts.some((x) => !x || x === '.' || x === '..')) throw new Error(t('Not a file in the PR: {path}', { path }))
   return ghRaw('api', '-H', 'Accept: application/vnd.github.raw', `repos/${repo}/contents/${parts.map(encodeURIComponent).join('/')}?ref=${sha}`)
+}
+
+/** One commit of the PR on its own, as a unified diff. ponytail: a commit too big for GitHub's diff (406) errors, rebuild from its files if that bites */
+export function commitDiff(repo: string, n: number, sha: string): Promise<string> {
+  base(repo, n)
+  commit(sha)
+  return ghRaw('api', '-H', 'Accept: application/vnd.github.diff', `repos/${repo}/commits/${sha}`)
 }
 
 /** One line comment, posted now outside a review, on the commit the user was shown. */

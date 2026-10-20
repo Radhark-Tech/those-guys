@@ -42,7 +42,6 @@ type Suggested = {
 }
 /** A suggestion as your comment: its priority and title in bold, then what it says. */
 const asComment = (s: Suggestion) => `**${s.priority === undefined ? '' : `P${s.priority} · `}${s.title}**\n\n${s.body}`
-const RULE = 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'
 const SPARK = 'M12 3l1.9 5.6 5.6 1.4-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z'
 const LOOK = 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5'
 const CHAT = 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z'
@@ -564,7 +563,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
   const g = st?.guide
   const behind = !!(d?.checkoutSha && d.checkoutSha !== d.headSha) // the PR moved on since it was checked out
   const stale = !!(g && d && g.headSha !== d.headSha)
-  const since = stale ? d!.commits.length - 1 - d!.commits.indexOf(g!.headSha) : 0 // the guide's commit isn't there after a force-push: no count
+  const since = stale ? d!.commits.length - 1 - d!.commits.findIndex((c) => c.sha === g!.headSha) : 0 // the guide's commit isn't there after a force-push: no count
   const filesDone = (files ?? []).filter((f) => st?.done[fileKey(f)]).length
   const project = projects.find((p) => p.id === d?.projectId)
   const failing = d?.checks.filter((c) => c.state === 'fail').length ?? 0
@@ -589,7 +588,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
       <div className="tbar">
         <button className="rback" title={t('Back to all PRs (Esc)')} onClick={() => set({ prSel: null })}><Ic d="M15 18l-6-6 6-6" />{t('All PRs')}</button>
         <div className="stitle">
-          <b>{d?.title ?? pr?.title ?? `#${number}`}</b>
+          <b title={d?.title ?? pr?.title}>{d?.title ?? pr?.title ?? `#${number}`}</b>
           <small>
             {repo} #{number}
             {d && <> · {d.author} · <code title={d.head}>{d.head}</code> {t('into')} <code title={d.base}>{d.base}</code> · <Nums a={d.additions} d={d.deletions} /></>}
@@ -598,6 +597,9 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
             )}
           </small>
         </div>
+      </div>
+      {/* every action on its own row, which wraps: the title and its line keep the whole width */}
+      <div className="rbar">
         <ModelButton model={model} setModel={setModel} />
         <button className="ib" disabled={!d?.projectId || !!busy || reviewing || writing} title={t('The agent reviews the PR and comments on the diff, following your custom instructions')} onClick={(e) => reviewPop(e.currentTarget)}>
           {reviewing ? <span className="sgspin" /> : <Ic d={SPARK} />}{reviewing ? t('Reviewing…') : t('Review')}
@@ -609,11 +611,13 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
             {stale && <small className="cnt">{since === 1 ? t('1 new commit') : since > 1 ? t('{n} new commits', { n: since }) : t('PR changed')}</small>}
           </button>
         )}
+        <span className="rsep" />
         <button className="ib" onClick={() => window.open(d?.url ?? pr?.url ?? `https://github.com/${repo}/pull/${number}`)}><Ic d="M15 3h6v6M10 14L21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />GitHub</button>
         {d?.projectId && (d.checkout
           ? <button className={`ib${behind ? ' behind' : ''}`} disabled={!!busy} title={d.checkout} onClick={(e) => checkoutMenu(e.currentTarget)}><Ic d="M6 3.5v12M18 9a6 6 0 0 1-6 6H8.5M6 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" />{busy === 'checkout' ? t('Checking out…') : behind ? t('Checkout is behind') : t('Checked out')}</button>
           : <button className="ib" disabled={!!busy} onClick={checkout}><Ic d="M6 3.5v12M18 9a6 6 0 0 1-6 6H8.5M6 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" />{busy === 'checkout' ? t('Checking out…') : t('Check out')}</button>)}
         <button className={`ib${inCode ? ' press' : ''}`} style={{ ['--c' as any]: 'var(--codex)' }} disabled={!d?.projectId || !!busy} title={t('The PR’s checkout in Code, on the right')} onClick={() => beside()}><Ic d={SPLIT} />{t('Code beside')}</button>
+        <span className="grow" />
         <button className="ib go" style={{ ['--c' as any]: 'var(--ok)' }} onClick={(e) => submit(e.currentTarget)}><Ic d={CHECK} />{t('Submit review')}{pending > 0 && <small className="cnt" title={t('Line comments waiting for the review')}>{pending}</small>}</button>
       </div>
       <div className="rtabs" role="tablist">
@@ -652,7 +656,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
             </div>
           )
         ) : tab === 'diff' ? (
-          <DiffTab files={files} st={st} tick={tick} go={go} jump={jump?.path} />
+          <DiffTab key={d.headSha} repo={repo} n={number} commits={d.commits} files={files} st={st} tick={tick} go={go} jump={jump?.path} />
         ) : (
           <TestTab repo={repo} g={g} st={st} tick={tick} pid={d.projectId} number={number} canRun={!!d.projectId && !busy} busy={busy === 'test'} model={model} setModel={setModel} run={test} />
         )}
@@ -778,12 +782,6 @@ function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewSta
   const issues = g.steps.flatMap((s, i) => s.checks.flatMap((c) => (c.priority === undefined ? [] : [{ c, i }]))).sort((a, b) => a.c.priority! - b.c.priority!)
   return (
     <>
-      {!!g.instructions?.length && (
-        <details className="rgins">
-          <summary>{g.instructions.length === 1 ? t('Written with 1 custom instruction') : t('Written with {n} custom instructions', { n: g.instructions.length })}</summary>
-          <ul>{g.instructions.map((x, i) => <li key={i}>{x}</li>)}</ul>
-        </details>
-      )}
       {g.purpose && <section className="rpur"><h6>{t('Purpose of the PR')}</h6><blockquote className="rpurpose">{prose(g.purpose)}</blockquote></section>}
       {issues.length > 0 && (
         <section className="rbugs">
@@ -1016,9 +1014,9 @@ const STATUS = () => ({ added: t('added'), deleted: t('deleted'), renamed: t('re
 /**
  * `only`: the spot-checks to show (a guide step's), else all the guide's in this file. No `onTick`: a file the PR doesn't
  * change, so no Reviewed tick and no comments (GitHub takes them only on the PR's files). `excerpt`: only the checks'
- * sections, with 2 lines around each.
+ * sections, with 2 lines around each. `commit`: a file of one commit's diff, read-only.
  */
-function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: { f: DiffFile; done?: boolean; onTick?: (on: boolean) => void; onClose?: () => void; focus?: boolean; only?: Check[]; excerpt?: boolean }) {
+function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut, commit }: { f: DiffFile; done?: boolean; onTick?: (on: boolean) => void; onClose?: () => void; focus?: boolean; only?: Check[]; excerpt?: boolean; commit?: boolean }) {
   const size = raw.hunks.reduce((n, h) => n + h.lines.length, 0)
   const [open, setOpen] = useState(cut || size <= 400)
   useEffect(() => void (focus && setOpen(true)), [focus])
@@ -1101,7 +1099,7 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut }: 
         <FileIcon name={name} /><b>{name}</b><span className="dir" title={f.path}>{dir}</span><span className="grow" />
         {f.status !== 'modified' && <span className="st">{STATUS()[f.status]}</span>}
         <Nums a={f.additions} d={f.deletions} />
-        {onTick ? <label><input type="checkbox" checked={done} onChange={(e) => onTick(e.target.checked)} /> {t('Reviewed')}</label> : <span className="st">{t('unchanged')}</span>}
+        {onTick ? <label><input type="checkbox" checked={done} onChange={(e) => onTick(e.target.checked)} /> {t('Reviewed')}</label> : !commit && <span className="st">{t('unchanged')}</span>}
         {cm?.beside && f.status !== 'deleted' && <button className="btn ghost sm" onClick={() => cm.beside!(f.path)}><Ic d={SPLIT} />{t('Open in Code')}</button>}
         {onClose && <button className="pa" title={t('Close')} aria-label={t('Close')} onClick={onClose}><Ic d={CLOSE} /></button>}
       </div>
@@ -1182,7 +1180,6 @@ function SuggestionCard({ s, onLine }: { s: Sug; onLine: boolean }) {
       ) : (
         <>
           <Md text={s.body} />
-          {s.rule && <div className="sgrule"><Ic d={RULE} /><span>{t('Follows: {rule}', { rule: s.rule })}</span></div>}
           <footer>
             <button className="btn sm ok" disabled={!can} title={can ? undefined : sg.outdated ? t('Written for an older commit: review again') : t('GitHub takes comments only on lines the diff shows')} onClick={() => sg.accept([s])}><Ic d={CHECK} />{t('Accept')}<kbd>a</kbd></button>
             <button className="btn ghost sm" disabled={!can} onClick={() => sg.edit(s.key)}><Ic d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />{t('Edit')}<kbd>e</kbd></button>
@@ -1239,8 +1236,19 @@ function CommentForm({ start, label, onCancel, onDraft, onSend }: { start: strin
   )
 }
 
-function DiffTab({ files, st, tick, go, jump }: { files: DiffFile[]; st: ReviewState; tick: Tick; go: Go; jump?: string }) {
+function DiffTab({ repo, n, commits, files: all, st, tick, go, jump }: { repo: string; n: number; commits: PrDetail['commits']; files: DiffFile[]; st: ReviewState; tick: Tick; go: Go; jump?: string }) {
   const [hide, setHide] = useState(false)
+  // one commit on its own, read-only: GitHub takes comments only on the whole PR's diff
+  const [sha, setSha] = useState('')
+  const [one, setOne] = useState<{ sha: string; files?: DiffFile[]; err?: string }>()
+  useEffect(() => {
+    if (!sha) return
+    let live = true
+    setOne({ sha })
+    call('prs:commitDiff', repo, n, sha).then((x) => live && setOne({ sha, files: parseDiff(x) }), (e) => live && setOne({ sha, err: errText(e) }))
+    return () => void (live = false)
+  }, [sha])
+  const files = sha ? (one?.sha === sha && one.files) || [] : all
   const done = (f: DiffFile) => !!st.done[fileKey(f)]
   const sg = useContext(Lines)?.sg
   // in the diff's order, so n goes down the page
@@ -1256,7 +1264,7 @@ function DiffTab({ files, st, tick, go, jump }: { files: DiffFile[]; st: ReviewS
   /** After a, d: the next one, or none left. */
   const after = (x: Sug) => { const rest = list.filter((y) => y !== x); sg!.pick(rest[Math.min(list.indexOf(x), rest.length - 1)]?.key) }
   useEffect(() => {
-    if (!sg) return
+    if (!sg || sha) return
     const key = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, textarea, [contenteditable]')) return
       if (e.key === 'n' || e.key === 'N') step(e.key === 'n' ? 1 : -1)
@@ -1273,10 +1281,16 @@ function DiffTab({ files, st, tick, go, jump }: { files: DiffFile[]; st: ReviewS
   return (
     <div className="rdiff">
       <nav>
-        <div className="rdtop"><span>{t('{done} of {n} reviewed', { done: files.filter(done).length, n: files.length })}</span><label><input type="checkbox" checked={hide} onChange={(e) => setHide(e.target.checked)} /> {t('Hide reviewed')}</label></div>
+        {commits.length > 1 && (
+          <select className="rdcommit" aria-label={t('Which commits to show')} value={sha} onChange={(e) => setSha(e.target.value)}>
+            <option value="">{t('All changes')}</option>
+            {commits.map((c) => <option key={c.sha} value={c.sha}>{`${c.sha.slice(0, 7)} ${c.title}${c.author ? ` · ${c.author}` : ''} · ${ago(c.at)}`}</option>)}
+          </select>
+        )}
+        {!sha && <div className="rdtop"><span>{t('{done} of {n} reviewed', { done: files.filter(done).length, n: files.length })}</span><label><input type="checkbox" checked={hide} onChange={(e) => setHide(e.target.checked)} /> {t('Hide reviewed')}</label></div>}
         {files.map((f) => (
-          <div key={f.path} className={`dl${done(f) ? ' rv' : ''}`} aria-selected={jump === f.path}>
-            <input type="checkbox" checked={done(f)} aria-label={t('Reviewed')} onChange={(e) => tick(fileKey(f), e.target.checked)} />
+          <div key={f.path} className={`dl${!sha && done(f) ? ' rv' : ''}`} aria-selected={jump === f.path}>
+            {!sha && <input type="checkbox" checked={done(f)} aria-label={t('Reviewed')} onChange={(e) => tick(fileKey(f), e.target.checked)} />}
             <button title={f.path} onClick={() => go(f.path)}><b>{split(f.path)[0]}</b> <span className="dir">{split(f.path)[1]}</span></button>
             {per(f) > 0 && <span className="sgn" title={t('Suggestions from the agent')}>{per(f)}</span>}
             <Nums a={f.additions} d={f.deletions} />
@@ -1284,6 +1298,17 @@ function DiffTab({ files, st, tick, go, jump }: { files: DiffFile[]; st: ReviewS
         ))}
       </nav>
       <div className="rdcards">
+        {sha ? (
+          <>
+            <div className="sgbar">
+              <b>{t('Commit {sha}', { sha: sha.slice(0, 7) })}</b>
+              <small>{one?.err ?? (one?.files ? t('Read-only: comment and tick files in All changes') : t('Loading…'))}</small>
+              <span className="grow" />
+              <button className="btn sm" onClick={() => setSha('')}>{t('All changes')}</button>
+            </div>
+            {files.map((f) => <FileDiff key={f.path} f={f} focus={jump === f.path} only={[]} commit />)}
+          </>
+        ) : <>
         {sg && (sg.running || st.suggested) && (
           <div className="sgbar">
             {sg.running ? <span className="sgspin" /> : <span className="sglogo">{sg.logo}</span>}
@@ -1301,6 +1326,7 @@ function DiffTab({ files, st, tick, go, jump }: { files: DiffFile[]; st: ReviewS
         )}
         {files.filter((f) => !hide || !done(f) || f.path === jump).map((f) => <FileDiff key={f.path} f={f} done={done(f)} onTick={(on) => tick(fileKey(f), on)} focus={jump === f.path} />)}
         {hide && files.every(done) && <p className="sempty">{t('Every file is reviewed.')}</p>}
+        </>}
       </div>
     </div>
   )

@@ -1713,15 +1713,20 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .rgh { display:flex; flex-direction:column; align-items:flex-start; gap:6px; text-align:left; padding:16px 10px; line-height:1.5 }
 .rgh .btn { margin-top:6px }
 .rmain { display:flex; flex-direction:column; min-height:0; min-width:0 }
-.rmain > .tbar { padding:14px 16px; gap:10px }
-.rmain > .tbar > :not(.stitle) { flex:none }
-.rmain .stitle { flex:1; margin-right:14px }
-.rmain .stitle small { flex-wrap:wrap; row-gap:3px } /* wraps under the buttons' left edge instead of running beneath them */
+.rmain > .tbar { align-items:flex-start; padding:14px 16px 8px; gap:12px }
+.rmain > .tbar > .rback { margin-top:1px }
+.rmain .stitle { flex:1; gap:5px; padding-top:0 }
+.rmain .stitle b { white-space:normal; line-height:1.3; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere } /* up to 2 lines, the rest in its tooltip */
+.rmain .stitle small { flex-wrap:wrap; row-gap:4px; white-space:normal }
+.rbar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:0 16px 12px }
+.rbar > * { flex:none }
+.rbar > .grow { flex:1 }
+.rsep { width:1px; height:18px; background:var(--line2) }
 .rmain .ib small.cnt { min-width:18px; padding:0 5px; border-radius:9px; background:color-mix(in srgb, currentColor 18%, transparent); font-size:11px; font-weight:700; text-align:center }
 .sscroll > .loader { background:none; padding:40px 0 }
 .sscroll > .loader .guys { gap:10px } .sscroll > .loader .pet { width:34px } .sscroll > .loader p { font-size:12px }
 .rbody > .loader { height:100%; background:none }
-.rmain .stitle small code { font-size:11px; padding:0 5px; color:var(--muted); max-width:100%; overflow:hidden; text-overflow:ellipsis } /* long branch names cut instead of running under the agent button */
+.rmain .stitle small code { font-size:11px; padding:0 5px; color:var(--muted); max-width:40ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap } /* a very long branch name cuts, its full name in the tooltip */
 .rmain .ci { display:inline-flex; align-items:center; gap:4px; color:var(--ok) } .rmain .ci.fail { color:var(--err) } .rmain .ci.run { color:var(--warn) }
 .rmain .ci .ico, .rmain .ib .ico { color:inherit; width:13px; height:13px }
 .rmain .ib .ico { stroke:var(--c) } .rmain .ib.go .ico { stroke:currentColor }
@@ -1858,8 +1863,6 @@ table.dt tr.gn .gnote { position:sticky; left:0; margin:8px 14px 10px; width:min
 .sglogo { display:inline-flex; flex:none } .sglogo svg { width:15px; height:15px }
 .sgc .mdbody { max-width:none; margin:0; padding:4px 12px 2px; font-size:13px; line-height:1.6 }
 .sgc .mdbody p { margin:4px 0 }
-.sgrule { display:flex; align-items:flex-start; gap:6px; margin:2px 12px 0; font-size:11.5px; color:var(--plan) }
-.sgrule .ico { width:12px; height:12px; flex:none; margin-top:2px }
 .sgc footer { display:flex; gap:6px; padding:8px 10px 10px 12px }
 .sgc footer .btn .ico, .sgbar .btn .ico { width:13px; height:13px }
 .sgc kbd { font:10.5px var(--mono); padding:0 4px; border:1px solid var(--line2); border-radius:4px; color:var(--faint) }
@@ -1933,6 +1936,7 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 /* diff tab */
 .rdiff { display:grid; grid-template-columns:280px minmax(0,1fr); min-height:0; flex:1 }
 .rdiff nav { overflow:auto; border-right:1px solid var(--line); padding:10px 10px 20px; background:var(--sunk) }
+.rdcommit { width:100%; margin:0 0 8px; border:1px solid var(--line2); border-radius:6px; background:var(--pane); padding:4px 6px; font-size:12px }
 .rdtop { display:flex; align-items:center; gap:8px; padding:2px 4px 8px; font-size:12px; color:var(--muted) }
 .rdtop label { margin-left:auto }
 .dl { display:flex; align-items:center; gap:7px; padding:3px 6px; border-radius:6px; font-size:12.5px; min-width:0 }
@@ -2005,9 +2009,6 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .rinsbox .wchk input { accent-color:var(--claude); margin:0 }
 .rins .rrow { justify-content:center }
 .rwp .rins { width:100% } .rwp .rins .rrow { justify-content:flex-end; margin-top:8px }
-.rgins { margin:18px 0 0; font-size:12px; color:var(--muted) }
-.rgins summary { cursor:pointer; width:fit-content }
-.rgins ul { margin:6px 0 0; padding-left:18px; color:var(--text) }
 
 /* Ask about the PR: a button at its bottom right, the chat card it opens over the PR, and Ask over picked diff lines */
 .rmain { position:relative }

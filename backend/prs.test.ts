@@ -47,10 +47,10 @@ describe('prs', () => {
     const f = { number: 1, title: 't', repository: { nameWithOwner: 'a/x' }, author: { login: 'me' }, updatedAt: '2026-01-01T00:00:00Z', url: '', isDraft: false }
     expect(mergePrs([], [], [f])[0]).toMatchObject({ repo: 'a/x', reviewer: false, assignee: false })
   })
-  it("reads the review's comments block by block, skipping a broken one and repeats, rule as the instruction's text", () => {
+  it("reads the review's comments block by block, skipping a broken one and repeats", () => {
     const reply = 'One:\n```json\n{"file":"a.ts","line":"4","priority":"P1","title":"Cap retries","body":"b","rule":2}\n```\n```json\n{"file":"a.ts","line":\n```\n```json\n[{"file":"a.ts","line":9,"title":"Cap retries","body":"again"},{"file":"b.ts","line":1,"title":"T","body":"x","rule":7}]\n```\nDone: 2 comments.'
-    expect(parseSuggestions(reply, ['cents', 'timeouts'])).toEqual([
-      { path: 'a.ts', line: 4, priority: 1, title: 'Cap retries', body: 'b', rule: 'timeouts' },
+    expect(parseSuggestions(reply)).toEqual([
+      { path: 'a.ts', line: 4, priority: 1, title: 'Cap retries', body: 'b' },
       { path: 'b.ts', line: 1, title: 'T', body: 'x' },
     ])
   })
@@ -150,7 +150,6 @@ describe('prs', () => {
     expect(g.headSha).toBe(git(dirs[0], 'rev-parse', 'HEAD'))
     expect(prompt).toMatch(/custom instructions[^\n]*\n- Skip src\/gen\n- Check the migration\n/)
     expect(prompt).not.toContain('Off one')
-    expect(g.instructions).toEqual(['Skip src/gen', 'Check the\nmigration'])
   }, 30_000)
   it("hands the guide's agent everything said on the PR: conversation, reviews and line threads, outdated too", async () => {
     gh.mockReset()

@@ -368,7 +368,7 @@ export interface PrDetail {
   deletions: number
   files: { path: string; additions: number; deletions: number }[]
   checks: { name: string; state: 'pass' | 'fail' | 'pending' }[]
-  commits: string[] // their shas, oldest first
+  commits: { sha: string; title: string; author: string; at: number }[] // oldest first
   comments: (LineComment & { id: number; author: string; at: number })[] // on GitHub, on lines of this diff
   projectId?: string
   checkout?: string // the folder it's checked out in, when it is
@@ -383,10 +383,9 @@ export interface ReviewGuide {
   highlight?: string // HTML: a mock-up or diagram of the PR's most valuable change
   flow?: { title?: string; before: string[]; after: { name: string; mark?: 'added' | 'changed'; step?: number }[] }
   tests: { run?: string[]; manual: string[]; agent: string }
-  instructions?: string[] // the custom instructions it was written with
 }
-/** A line comment an agent suggests for your review, on the new side of the diff; `rule`: the custom instruction it enforces. */
-export interface Suggestion { path: string; line: number; priority?: number; title: string; body: string; rule?: string }
+/** A line comment an agent suggests for your review, on the new side of the diff. */
+export interface Suggestion { path: string; line: number; priority?: number; title: string; body: string }
 /** What a suggestion is known by across reviews: a re-review doesn't raise one the user accepted or dismissed. */
 export const suggestionKey = (s: Pick<Suggestion, 'path' | 'title'>) => `${s.path} — ${s.title}`
 /** A custom instruction saved for a repo: sent to the agent with every guide and review of it while `on`. */
@@ -405,7 +404,7 @@ export interface ReviewState {
   submitted?: { at: number; event: string }
   drafts?: (LineComment & { sha: string })[] // line comments waiting for the review, each on the diff of its commit
   /** The agent's last review of the diff at `sha`: its comments not accepted or dismissed yet. */
-  suggested?: { sha: string; at: number; model: ModelChoice; list: Suggestion[]; instructions?: string[] }
+  suggested?: { sha: string; at: number; model: ModelChoice; list: Suggestion[] }
   dropped?: string[] // suggestionKey of each one accepted or dismissed
 }
 export type ReviewEvent = 'approve' | 'request-changes' | 'comment'
