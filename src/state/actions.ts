@@ -84,10 +84,15 @@ export async function boot() {
   window.addEventListener('focus', () => (refreshGit(), get().active && syncHistory(get().active!)))
 }
 
+/** Each project's last tab (Sessions, Code, Artifacts): switching back to it lands there again. */
+const lastView: Record<string, AppState['view']> = {}
+
 /** The project in the focused side (it joins that side's strip). */
 export async function openProject(pid: string) {
-  const v = get().view
-  set({ active: pid, ...(v === 'files' ? { view: 'code' as const } : v === 'quick' ? { view: 'sessions' as const } : {}) })
+  const { view: v, active } = get()
+  if (active && PROJECT_VIEWS.includes(v)) lastView[active] = v
+  const to = PROJECT_VIEWS.includes(v) ? lastView[pid] ?? v : v === 'files' ? 'code' : v === 'quick' ? 'sessions' : v
+  set({ active: pid, view: to })
   try {
     localStorage.setItem('tg.active', pid)
   } catch {}

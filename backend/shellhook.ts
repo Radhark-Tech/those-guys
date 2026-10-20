@@ -14,7 +14,9 @@ const zsource = (f: string) => `if [[ -f "\${TG_USER_ZDOTDIR:-$HOME}/${f}" && "\
 fi
 ZDOTDIR="$TG_ZDOTDIR"
 `
-const ZSHRC = `${zsource('.zshrc')}__tg_preexec() { builtin printf '\\e]633;E;%s\\a' "\${1//[[:cntrl:]]/ }"; }
+// /etc/zshrc set HISTFILE while ZDOTDIR was ours: point it back at the user's, so the pane shares Terminal's history.
+const ZSHRC = `[[ "$HISTFILE" == "$TG_ZDOTDIR"/* ]] && HISTFILE="\${TG_USER_ZDOTDIR:-$HOME}/.zsh_history"
+${zsource('.zshrc')}__tg_preexec() { builtin printf '\\e]633;E;%s\\a' "\${1//[[:cntrl:]]/ }"; }
 autoload -Uz add-zsh-hook && add-zsh-hook preexec __tg_preexec
 ZDOTDIR="\${TG_USER_ZDOTDIR:-$HOME}"
 `

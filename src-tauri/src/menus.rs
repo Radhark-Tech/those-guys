@@ -42,6 +42,8 @@ fn append(app: &AppHandle, menu: &Submenu<Wry>, items: &[Value], checks: &Checks
             continue;
         }
         match role {
+            "undo" => menu.append(&PredefinedMenuItem::undo(app, None)?)?,
+            "redo" => menu.append(&PredefinedMenuItem::redo(app, None)?)?,
             "cut" => menu.append(&PredefinedMenuItem::cut(app, None)?)?,
             "copy" => menu.append(&PredefinedMenuItem::copy(app, None)?)?,
             "paste" => menu.append(&PredefinedMenuItem::paste(app, None)?)?,

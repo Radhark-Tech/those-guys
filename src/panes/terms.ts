@@ -1,6 +1,7 @@
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
+import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
 import { call, isWin } from '../api'
 import { useLook } from '../look'
@@ -110,6 +111,9 @@ useLook.subscribe((s, prev) => s.rev !== prev.rev && retheme())
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', retheme)
 new MutationObserver(retheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-dark', 'data-light'] })
 
+/** A link in a terminal opens in the browser on ⌘-click (Ctrl-click on Windows), like Terminal and VS Code; a plain click selects. */
+const openLink = (ev: MouseEvent, uri: string) => void ((isWin ? ev.ctrlKey : ev.metaKey) && window.open(uri))
+
 export function getTerm(ptyId: string): Entry {
   let e = terms.get(ptyId)
   if (e) return e
@@ -121,9 +125,11 @@ export function getTerm(ptyId: string): Entry {
     scrollback: 2000,
     macOptionIsMeta: true,
     theme: theme(),
+    linkHandler: { activate: openLink }, // OSC 8 links (ls --hyperlink, gh, vite)
   })
   const fit = new FitAddon()
   term.loadAddon(fit)
+  term.loadAddon(new WebLinksAddon(openLink))
   const el = document.createElement('div')
   el.style.height = '100%'
   term.open(el)

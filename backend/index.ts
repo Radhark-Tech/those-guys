@@ -615,7 +615,7 @@ function setMenu() {
   }
   // Windows shows no menu bar (the top bar is the title bar), only its shortcuts work, and Ctrl+C/Ctrl+R there
   // belong to terminals and the composer: no Edit menu or reload; the Agents and Help items are in Profile too.
-  const mac: MenuItem[] = [{ role: 'appMenu' }, { label: t('Edit'), submenu: [{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }]
+  const mac: MenuItem[] = [{ role: 'appMenu' }, { label: t('Edit'), submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }]
   menu.set([
     ...(isWin ? [] : mac),
     { label: t('View'), submenu: [...(isWin ? [] : [{ role: 'reload' }]), { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },

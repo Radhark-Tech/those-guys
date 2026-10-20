@@ -327,6 +327,14 @@ func defaultMic() -> AudioObjectID? {
   return dev
 }
 
+func bluetooth(_ id: AudioObjectID) -> Bool {
+  var a = addr(kAudioDevicePropertyTransportType)
+  var t: UInt32 = 0
+  var size = UInt32(MemoryLayout<UInt32>.size)
+  guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, &t) == noErr else { return false }
+  return t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE
+}
+
 func inputFormat(_ id: AudioObjectID) -> AVAudioFormat? {
   var a = addr(kAudioDevicePropertyStreamFormat, kAudioObjectPropertyScopeInput)
   var asbd = AudioStreamBasicDescription()
@@ -416,10 +424,9 @@ func stopRequested(onLang: @escaping @Sendable (String) -> Void, onMic: @escapin
 }
 
 /**
- * "Me": the system default through the engine, with echo cancellation, or a picked mic read straight from its device.
- * Switchable mid-meeting (`use`, on the main queue). The default's input changing under the engine stops it for good
- * (Bluetooth headphones a call switches to their call mode: AirPods go to 24 kHz once Meet takes the mic; another
- * default mic): it's set up again on the new format.
+ * "Me": the system default through the engine, with echo cancellation, or a picked or Bluetooth mic read straight from
+ * its device. Switchable mid-meeting (`use`, on the main queue). The default's input changing under the engine stops it
+ * for good (another default mic): it's picked again.
  */
 final class MicInput: @unchecked Sendable {
   let engine = AVAudioEngine()
@@ -427,22 +434,28 @@ final class MicInput: @unchecked Sendable {
   var device: Capture?
   var name = defaultMic().flatMap { text($0, kAudioObjectPropertyName) } ?? "The microphone"
   var on = false
+  var since = Date() // when it last (re)started: the silence check counts from here
 
   init(_ feed: @escaping (AVAudioPCMBuffer) -> Void) {
     self.feed = feed
     _ = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [self] _ in
-      if device == nil, on { on = tapDefault() }
+      if device == nil, on { use(nil) } // picked again: headphones plugged in mid-meeting are read straight
     }
   }
 
   /** nil: the system default. */
   func use(_ uid: String?) {
     stop()
-    let chosen = uid.flatMap { uid in mics().first { $0.uid == uid } }
+    since = Date()
+    let picked = uid.flatMap { uid in mics().first { $0.uid == uid } }
     name = defaultMic().flatMap { text($0, kAudioObjectPropertyName) } ?? "The microphone"
-    if uid != nil, chosen == nil { emit(["t": "warn", "text": "The microphone you picked isn't connected. Using the system default (\(name))."]) }
+    if uid != nil, picked == nil { emit(["t": "warn", "text": "The microphone you picked isn't connected. Using the system default (\(name))."]) }
+    // Bluetooth headphones can't echo the speakers, and echo cancellation would route the output through itself:
+    // restarted while AirPods switch to call mode, it sent the sound to the MacBook's speakers. Read them straight.
+    let chosen = picked ?? defaultMic().flatMap { id in bluetooth(id) ? mics().first { $0.id == id } : nil }
     if let chosen, let fmt = inputFormat(chosen.id) {
       name = chosen.name
+      if engine.inputNode.isVoiceProcessingEnabled { try? engine.inputNode.setVoiceProcessingEnabled(false) }
       do {
         device = try Capture(chosen.id, fmt, feed)
         on = true
@@ -509,9 +522,8 @@ func record(_ lang: String, _ micUID: String?) async {
   } else { emit(["t": "warn", "text": "Microphone access is off for Those guys (System Settings → Privacy & Security → Microphone). Recording the others only."]) }
 
   emit(["t": "status", "s": "recording"])
-  let began = Date()
   let meter = Task {
-    var warned = !mic.on
+    var warned = false
     while !Task.isCancelled {
       try? await Task.sleep(for: .milliseconds(250))
       emit(["t": "level", "me": ears.me.takePeak(), "them": ears.them.takePeak()])
@@ -519,9 +531,13 @@ func record(_ lang: String, _ micUID: String?) async {
       // ponytail: decided once, early; a meeting that changes language halfway still needs the switch by hand
       if let l = ears.verdict(30) { Task { _ = await settle(ears, l, auto: true) } }
       // pure zeros, not a quiet room: a closed MacBook lid, a muted interface, a device that delivers nothing
-      if !warned, !ears.paused, !ears.me.heard, Date().timeIntervalSince(began) > 6 {
+      // Counted from the mic's last (re)start (AirPods take seconds to go to call mode), and taken back once it's heard.
+      if !warned, mic.on, !ears.paused, !ears.me.heard, Date().timeIntervalSince(mic.since) > 6 {
         warned = true
-        emit(["t": "warn", "text": "\(mic.name) is sending only silence (a closed MacBook lid turns its mic off). Stop and pick another microphone."])
+        emit(["t": "warn", "text": "\(mic.name) is sending only silence (a closed MacBook lid turns its mic off). Pick another microphone above."])
+      } else if warned, ears.me.heard {
+        warned = false
+        emit(["t": "warn", "text": ""])
       }
     }
   }
