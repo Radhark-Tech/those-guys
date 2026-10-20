@@ -1040,7 +1040,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
     pane.addEventListener('dragover', over)
     pane.addEventListener('drop', drop)
     return () => { pane.removeEventListener('dragover', over); pane.removeEventListener('drop', drop) }
-  }, [chatId])
+  }, [chatId, !chat]) // a chat still loading has no composer yet: attach once it shows
   const path = useApp((s) => s.projects.find((p) => p.id === s.chats[chatId]?.meta.projectId)?.path)
   // ↑/↓ walk this folder's past prompts; typing ends the walk. ctrl+r searches every prompt.
   const walk = useRef<Promise<{ list: string[]; i: number; draft: string }> | null>(null)

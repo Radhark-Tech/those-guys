@@ -287,7 +287,7 @@ export function MeetingsView() {
     ? [...new Set(list.map((m) => m.label ?? ''))].sort((a, b) => (!a ? 1 : !b ? -1 : shown(a).localeCompare(shown(b)))).map((l) => [l, list.filter((m) => (m.label ?? '') === l)])
     : [['', list]]
   const row = (m: Meeting) => (
-    <button key={m.id} className="sess" aria-current={sel.id === m.id} onClick={() => openMeeting(m.id)}>
+    <button key={m.id} className="sess" aria-current={sel.id === m.id} onClick={() => openMeeting(sel.id === m.id ? null : m.id)}>
       <span className={`led ${liveId === m.id ? 'busy' : m.chatIds.summary ? 'on' : 'off'}`} style={{ ['--sc' as any]: `var(${liveId === m.id ? '--err' : '--db'})` }} />
       <span className="nm">{shown(m.title)}<em>{liveId === m.id ? t('Recording') : `${when(m.startedAt)}${length(m)}`}</em></span>
       {m.label && !byLabel && <span className="chip" style={tint(m.label)}>{shown(m.label)}</span>}
@@ -296,7 +296,7 @@ export function MeetingsView() {
   const hitRow = (h: MeetingHit) => {
     const m = list.find((x) => x.id === h.id)
     return m && (
-      <button key={h.id} className="sess mhit" aria-current={sel.id === h.id} onClick={() => openMeeting(h.id, undefined, { find: q, at: h.at })}>
+      <button key={h.id} className="sess mhit" aria-current={sel.id === h.id} onClick={() => (sel.id === h.id ? openMeeting(null) : openMeeting(h.id, undefined, { find: q, at: h.at }))}>
         <span className="mhtop">
           <span className={`led ${m.chatIds.summary ? 'on' : 'off'}`} style={{ ['--sc' as any]: 'var(--db)' }} />
           <span className="nm">{shown(m.title)}<em>{`${when(m.startedAt)}${length(m)}`}</em></span>

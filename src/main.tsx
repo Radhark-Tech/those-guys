@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 import './styles/app.css'
 import { App } from './App'
 import { boot } from './state/actions'
+import './state/nav'
 
 document.documentElement.dataset.platform = window.tg.platform
 document.documentElement.lang = window.tg.lang

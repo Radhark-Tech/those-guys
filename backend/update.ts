@@ -62,9 +62,11 @@ async function install(tag: string): Promise<void> {
   }
   const current = resolve(process.execPath, '../../..') // …/Those guys.app/Contents/MacOS/Those guys
   // Waits for the app to quit (the shell, our parent; the quit dialog can still cancel, the swap then happens on the next quit).
-  // Moves the old bundle aside first and puts it back if the new one can't take its place.
+  // Moves the old bundle aside first and puts it back if the new one can't take its place. Launch Services then forgets the
+  // staged copy and re-reads the installed one: a copy of another version known to it keeps WidgetKit from redrawing the widgets.
   const script = `while kill -0 ${process.ppid} 2>/dev/null; do sleep 0.2; done
-mv "$1" "$2.old" && { mv "$2" "$1" || mv "$2.old" "$1"; }; rm -rf "$2.old"; open "$1"`
+LS=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+mv "$1" "$2.old" && { mv "$2" "$1" || mv "$2.old" "$1"; }; rm -rf "$2.old"; "$LS" -u "$2"; "$LS" -f "$1"; open "$1"`
   spawn('/bin/sh', ['-c', script, 'sh', current, next], { detached: true, stdio: 'ignore' }).unref()
   app.quit()
 }

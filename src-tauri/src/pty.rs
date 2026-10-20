@@ -72,12 +72,13 @@ fn cwd_of(_pid: u32) -> Option<String> {
     None
 }
 
-/// What a restored shell shows first: its old output, out of a full-screen program it was left in, colors reset.
+/// What a restored shell shows first: its old output, out of a full-screen program it was left in, colors reset, and
+/// mouse and focus reporting off (a TUI left them on: the new shell would get the reports typed at its prompt).
 fn revived(mut buffer: String) -> String {
     if buffer.rfind("\x1b[?1049h") > buffer.rfind("\x1b[?1049l") {
         buffer.push_str("\x1b[?1049l");
     }
-    buffer.push_str("\x1b[0m\x1b[?25h\r\n");
+    buffer.push_str("\x1b[0m\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\r\n");
     buffer
 }
 
@@ -669,7 +670,7 @@ mod tests {
         next.restore_from(file);
         let saved = next.saved.lock().unwrap().remove(&id).expect("saved at quit");
         assert_eq!(saved.cwd.as_deref(), Some(dir.to_str().unwrap()));
-        assert!(revived(saved.buffer).ends_with("old output\x1b[?1049h\x1b[?1049l\x1b[0m\x1b[?25h\r\n"));
+        assert!(revived(saved.buffer).ends_with("old output\x1b[?1049h\x1b[?1049l\x1b[0m\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\r\n"));
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -16,7 +16,7 @@
     "bench": "bun scripts/bench/report.mjs",
     "meetingd": "bun scripts/meetingd.mjs",
     "tauri": "tauri",
-    "dist:mac": "bun scripts/sync-version.mjs && bun scripts/meetingd.mjs && bun scripts/widgets.mjs && bun scripts/bundle-tsc.mjs && bun scripts/bundle-claude.mjs && bun run build:sidecar && tauri build --config src-tauri/tauri.release.json --config src-tauri/tauri.release.macos.json",
+    "dist:mac": "bun scripts/sync-version.mjs && bun scripts/meetingd.mjs && bun scripts/widgets.mjs && bun scripts/bundle-tsc.mjs && bun scripts/bundle-claude.mjs && bun run build:sidecar && tauri build --config src-tauri/tauri.release.json --config src-tauri/tauri.release.macos.json && bun scripts/lsclean.mjs",
     "sync-version": "bun scripts/sync-version.mjs"
   },
   "dependencies": {

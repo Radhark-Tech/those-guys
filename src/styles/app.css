@@ -291,6 +291,10 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .rfbtn .ico { color:inherit }
 .rfmenu { min-width:280px; overflow:auto }
 .rfmenu button code { margin-left:auto; padding-left:12px; font-size:11px; color:var(--faint) }
+.sfilt { display:flex; gap:10px; padding:10px 14px 0; border-bottom:1px solid var(--line); overflow-x:auto; scrollbar-width:none }
+.sfilt button { padding:4px 0 7px; font-size:11.5px; color:var(--muted); white-space:nowrap; border-bottom:2px solid transparent }
+.sfilt button small { color:var(--faint) }
+.sfilt button[aria-selected="true"] { color:var(--text); border-bottom-color:var(--text) }
 /* Search by meaning: a line while the model reads, then each hit says why it fits */
 .slist .meaning { display:flex; align-items:center; gap:7px; margin:6px 10px 0; padding:5px 8px; border-radius:6px; font-size:11.5px; color:var(--muted); background:color-mix(in srgb, var(--brand) 8%, transparent) }
 .slist .meaning .spin { width:11px; height:11px; border:1.5px solid var(--brand); border-right-color:transparent; border-radius:50%; animation:spin .8s linear infinite }
