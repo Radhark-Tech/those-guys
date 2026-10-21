@@ -160,10 +160,12 @@ function SplitView({ pid, node, path, style }: { pid: string; node: Split; path:
     addEventListener('pointerup', up)
   }
 
+  // as shares of the split: flex-grow summing under 1 hands out only that much of the room, leaving a gap (a pane closed from three)
+  const sum = node.sizes.reduce((a, b) => a + b, 0) || 1
   return (
     <div className={`split ${node.dir}`} ref={ref} style={style}>
       {node.kids.map((k, i) => (
-        <SplitKid key={isLeaf(k) ? `p${k.sid}` : `s${i}`} pid={pid} node={k} path={[...path, i]} grow={node.sizes[i]}
+        <SplitKid key={isLeaf(k) ? `p${k.sid}` : `s${i}`} pid={pid} node={k} path={[...path, i]} grow={node.sizes[i] / sum}
           gutter={i > 0 ? <div className="gut" role="separator" title={t('Drag to resize · double-click to even out')} onPointerDown={(e) => startDrag(i, e)}
             onDoubleClick={() => { const tree = curSession(useApp.getState().ws[pid])?.tree; if (tree) setTree(pid, setSizes(tree, path, node.sizes.map(() => 1))) }} /> : null} />
       ))}

@@ -1178,6 +1178,16 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tgl input[type=color]::-webkit-color-swatch-wrapper { padding:0 }
 .tgl input[type=color]::-webkit-color-swatch { border:0; border-radius:50% }
 .themes { display:grid; grid-template-columns:repeat(3,1fr); gap:10px }
+/* onboarding: what the app is for, each card its role's drawing over a tint of its color */
+.roles { display:grid; grid-template-columns:repeat(2,1fr); gap:10px }
+.themeopt.role { position:relative; height:128px; padding:0; overflow:hidden; justify-content:flex-end; background:linear-gradient(160deg, color-mix(in srgb, var(--rc) 16%, var(--pane)), color-mix(in srgb, var(--rc) 4%, var(--pane))) }
+.themeopt.role svg { position:absolute; inset:4px 0 22px; width:100%; height:calc(100% - 26px); fill:none; stroke:var(--rc); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; opacity:.75; transition:transform .25s, opacity .25s }
+.themeopt.role svg .f { fill:color-mix(in srgb, var(--rc) 22%, transparent) } .themeopt.role svg .soft { opacity:.45 } .themeopt.role svg .eyes { fill:var(--rc); stroke:none }
+.themeopt.role b { position:relative; padding:8px 12px; font-size:13px; font-weight:600; text-align:left; background:linear-gradient(transparent, color-mix(in srgb, var(--pane) 85%, transparent) 40%) }
+.themeopt.role:hover svg, .themeopt.role[aria-checked="true"] svg { opacity:1; transform:scale(1.04) }
+.themeopt.role[aria-checked="true"] { border-color:var(--rc); box-shadow:0 0 0 3px color-mix(in srgb, var(--rc) 20%, transparent) }
+@media (prefers-reduced-motion: reduce) { .themeopt.role svg { transition:none } }
+.onbnote { margin:0; padding:10px 12px; border-radius:8px; background:var(--sunk); color:var(--muted); font-size:12.5px }
 .themeopt { display:flex; flex-direction:column; gap:7px; padding:8px; border-radius:7px; border:1px solid var(--line2); color:var(--muted); font-size:12px }
 .themeopt[aria-checked="true"] { border-color:var(--brand); color:var(--text); box-shadow:0 0 0 3px color-mix(in srgb, var(--brand) 16%, transparent) }
 .themeopt i { display:flex; gap:4px; height:46px; padding:6px; border-radius:4px; background:#F5F5F5 }

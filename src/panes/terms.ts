@@ -168,6 +168,14 @@ export function getTerm(ptyId: string): Entry {
       term.clearSelection()
       return false
     })
+  // ⌘K clears the screen and scrollback, like Terminal; the shell's prompt line stays
+  else
+    term.attachCustomKeyEventHandler((ev) => {
+      if (ev.type !== 'keydown' || !ev.metaKey || ev.altKey || ev.ctrlKey || ev.shiftKey || ev.key.toLowerCase() !== 'k') return true
+      ev.preventDefault()
+      term.clear()
+      return false
+    })
   term.onResize(({ cols, rows }) => call('pty:resize', ptyId, cols, rows))
   e = { term, fit, el, exited: false, replaying: true }
   terms.set(ptyId, e)

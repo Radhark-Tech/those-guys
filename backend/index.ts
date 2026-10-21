@@ -579,8 +579,8 @@ function registerIpc() {
 
   // review: GitHub PRs asked of you, through gh (prs.ts); each read with an agent's guide and tested in its checkout
   handle('links:take', () => widgets.takeLinks())
-  handle('prs:list', async (_e, scope, q) => {
-    const list = await prs.listPrs(scope, q)
+  handle('prs:list', async (_e, scope, q, fresh) => {
+    const list = await prs.listPrs(scope, q, fresh)
     if (scope !== 'repos' && !q) widgets.keepPrs(list)
     return list
   })

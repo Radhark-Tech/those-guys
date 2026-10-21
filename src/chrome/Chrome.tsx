@@ -611,7 +611,7 @@ export function Toolbar({ pid }: { pid: string }) {
         </small>
       </div>
       <span className="grow" />
-      <button className="ib addp" style={{ ['--c' as any]: 'var(--tunnel)' }} title={kbd(t('Add a chat, shell or team ⌘T'))} onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
+      <button className="ib addp" style={{ ['--c' as any]: 'var(--tunnel)' }} title={t('Add a chat, shell or team')} onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="2" y="4" width="20" height="16" rx="3" /><path d="M7 10l3 2-3 2M13 15h4" /></svg>{t('New terminal')}
       </button>
       {SHIP_ON && <button className={`ib ship${shipping ? ' busy' : ''}`} aria-label={t('Ship')} title={repo ? undefined : t('Not a git repo')} onClick={() => s && shipFrom(pid, s.id)} disabled={!s || s.done || !repo}>

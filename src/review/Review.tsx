@@ -123,19 +123,20 @@ export function ReviewView() {
   }
   const [loading, setLoading] = useState(false)
   const last = useRef(0)
-  // on open, every 5 minutes while open, back in the window (at most once a minute), and with the button
+  // on open and back in the window from the backend's 5-minute cache (at most once a minute); from GitHub every 5 minutes and with the button
   const load = async (force = false) => {
     if (!force && Date.now() - last.current < 60_000) return
     last.current = Date.now()
+    if (!force && get().prs) return void refreshPrs() // a list shown: gh was ready, and the cache answers without the network
     const st = await call('gh:status').catch(() => 'missing' as const)
     setGh(st)
     if (st !== 'ready') return
     setLoading(true)
-    await refreshPrs()
+    await refreshPrs(force)
     setLoading(false)
   }
   useEffect(() => {
-    void load(true)
+    void load()
     const every = setInterval(() => void load(true), 5 * 60_000)
     const focus = () => void load()
     addEventListener('focus', focus)
@@ -1553,7 +1554,7 @@ function SubmitPop({ repo, number, sha, body: start, comments, summary, onSent }
       closePop()
       toast(t('Review sent to GitHub'))
       onSent()
-      void refreshPrs()
+      void refreshPrs(true)
     } catch (e) {
       toast(errText(e))
     } finally {

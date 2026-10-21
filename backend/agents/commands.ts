@@ -14,7 +14,8 @@ import { t } from '../../shared/i18n'
 const app = (): SlashCommand[] => [
   { name: 'compact', description: t('Condense the conversation to free up context'), argumentHint: '' },
   { name: 'plan', description: t('Toggle plan mode: the agent plans and makes no edits'), argumentHint: '' },
-  { name: 'new', description: t('Start a new conversation in this pane; the current one stays saved'), argumentHint: '' },
+  { name: 'clear', description: t('Start a new conversation in this pane; the current one stays saved'), argumentHint: '' },
+  { name: 'new', description: t('Mark this session done and open a new one'), argumentHint: '' },
   { name: 'help', description: t('List the commands this chat understands'), argumentHint: '' },
   { name: 'memory', description: t("Open the project's CLAUDE.md / AGENTS.md (user: your own, for every project)"), argumentHint: '[user]' },
   { name: 'export', description: t('Save this chat as Markdown in Artifacts'), argumentHint: '' },

@@ -392,7 +392,7 @@ export interface Calls {
   'meetings:brief': (key: string) => MeetingBrief | null
 
   /** Open PRs on GitHub where you're asked to review or assigned, newest first (gh). */
-  'prs:list': (scope?: 'mine' | 'repos', q?: string) => Pr[]
+  'prs:list': (scope?: 'mine' | 'repos', q?: string, fresh?: boolean) => Pr[]
   /** One PR: its description, files, checks, where it's checked out, and its unified diff, all at one commit (headSha). */
   'prs:get': (repo: string, n: number) => PrDetail & { diff: string }
   /** Check it out: a worktree in ~/those-guys/reviews, or the project's branch (Profile → App); returns the folder. */
@@ -684,7 +684,7 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:ask': 's[] s o b?',
   'meetings:asks': '',
   'meetings:brief': 's',
-  'prs:list': 'mine|repos? s?',
+  'prs:list': 'mine|repos? s? b?',
   'prs:get': 's n',
   'prs:checkout': 's n',
   'prs:cleanup': 's n',
@@ -760,7 +760,7 @@ export const PrefsPatchSchema = z.object({
   awake: z.boolean(),
   name: z.string(),
   photo: z.string().max(300_000).regex(/^(data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+)?$/), // only a picture, synced from settings.json
-  onboard: z.enum(['name', 'notify', 'look', 'sync', 'import', 'done']),
+  onboard: z.enum(['name', 'role', 'notify', 'look', 'sync', 'import', 'done']),
   theme: z.enum(['system', 'light', 'dark']),
   darkTheme: z.enum(Object.keys(DARK_THEMES) as [DarkTheme, ...DarkTheme[]]),
   lightTheme: z.enum(Object.keys(LIGHT_THEMES) as [LightTheme, ...LightTheme[]]),

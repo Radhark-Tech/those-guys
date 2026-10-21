@@ -84,14 +84,14 @@ export async function boot() {
   window.addEventListener('focus', () => (refreshGit(), get().active && syncHistory(get().active!)))
 }
 
-/** Each project's last tab (Sessions, Code, Artifacts): switching back to it lands there again. */
+/** Each project's last tab (Sessions, Code, Meetings, Workflows…), kept as it changes: switching back to it lands there again. */
 const lastView: Record<string, AppState['view']> = {}
+useApp.subscribe((s) => void (s.active && s.view !== 'files' && s.view !== 'quick' && (lastView[s.active] = s.view)))
 
-/** The project in the focused side (it joins that side's strip). */
+/** The project in the focused side (it joins that side's strip), on its last tab; one not seen yet keeps the tab shown. */
 export async function openProject(pid: string) {
-  const { view: v, active } = get()
-  if (active && PROJECT_VIEWS.includes(v)) lastView[active] = v
-  const to = PROJECT_VIEWS.includes(v) ? lastView[pid] ?? v : v === 'files' ? 'code' : v === 'quick' ? 'sessions' : v
+  const v = get().view
+  const to = lastView[pid] ?? (v === 'files' ? 'code' : v === 'quick' ? 'sessions' : v)
   set({ active: pid, view: to })
   try {
     localStorage.setItem('tg.active', pid)
@@ -355,12 +355,12 @@ export function setPrFilter(f: PrFilter) {
   void refreshPrs()
 }
 let prsAsked = 0
-/** The PRs for the filter, again from GitHub; a failure keeps the list there was, and only the latest ask lands. */
-export async function refreshPrs() {
+/** The PRs for the filter: GitHub's answer of the last 5 minutes, or a new one when `fresh`; a failure keeps the list there was, and only the latest ask lands. */
+export async function refreshPrs(fresh = false) {
   const n = ++prsAsked
   const f = prFilter()
   try {
-    const prs = await call('prs:list', f.scope, f.q)
+    const prs = await call('prs:list', f.scope, f.q, fresh)
     if (n === prsAsked) set({ prs })
   } catch (err) {
     if (n === prsAsked) (set((s) => ({ prs: s.prs ?? [] })), toast(errText(err)))
@@ -753,12 +753,13 @@ export function send(chatId: string, text: string, images?: string[]) {
   if (!text.trim() && !images?.length) return
   const pid = get().chats[chatId]?.meta.projectId
   const sid = pid ? Object.values(get().ws[pid]?.panes ?? {}).find((p) => p.chatId === chatId)?.sid : undefined
-  if (/^\/new\s*$/.test(text.trim())) return pid && sid != null ? void freshChatIn(pid, sid, chatId) : undefined
+  if (/^\/clear\s*$/.test(text.trim())) return pid && sid != null ? void freshChatIn(pid, sid, chatId) : undefined
+  if (/^\/new\s*$/.test(text.trim())) return pid && sid != null ? void finishSession(pid, get().ws[pid].sessions.find((s) => s.panes.includes(sid))?.id) : undefined // Done, and a new session
   call('chats:send', chatId, text, images)
   if (pid && sid != null) updWs(pid, (w) => ({ ...w, sessions: w.sessions.map((s) => (s.done && s.panes.includes(sid) ? { ...s, done: false } : s)) }))
 }
 
-/** /new: like the CLI's, the pane starts a blank conversation on the same model and mode; the old chat stays saved. */
+/** /clear: like the CLI's, the pane starts a blank conversation on the same model and mode; the old chat stays saved. */
 async function freshChatIn(pid: string, sid: number, oldId: string) {
   const old = get().chats[oldId]
   if (old.busy) call('chats:interrupt', oldId)

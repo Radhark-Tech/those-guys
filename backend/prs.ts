@@ -191,31 +191,14 @@ const changed = () => send('prs:changed', null)
 
 /**
  * mine: the PRs asked of you or assigned; repos: every PR in the repos open here (yours too). q narrows either with
- * GitHub's own search (-author:x, label:y, draft:false); open only, unless q says otherwise.
+ * GitHub's own search (-author:x, label:y, draft:false); open only, unless q says otherwise. GitHub's answer is kept 5 minutes
+ * per filter (fresh: ask again now); what's local (guides, agents at work) is read every time.
  */
-export async function listPrs(scope: 'mine' | 'repos' = 'mine', q = ''): Promise<Pr[]> {
+export async function listPrs(scope: 'mine' | 'repos' = 'mine', q = '', fresh = false): Promise<Pr[]> {
   void sweep()
-  const words = searchWords(q)
-  const state = words.some((w) => /^(state|is):(open|closed|merged)$/i.test(w)) ? [] : ['--state=open']
-  // after --, a -author:x is GitHub's, not a flag of gh's
-  const search = async (...flags: string[]) =>
-    JSON.parse(await gh('search', 'prs', ...flags, ...state, '--limit=100', '--json=number,title,repository,author,updatedAt,url,isDraft', '--', ...words)) as Found[]
-  let prs: Pr[]
-  if (scope === 'mine') {
-    const [asked, assigned] = await Promise.all([search('--review-requested=@me'), search('--assignee=@me')])
-    prs = mergePrs(asked, assigned)
-  } else {
-    // a repo GitHub can't search (gone, no access) fails its whole batch: that batch goes again a repo at a time
-    const batch = (b: string[]) => search(...b.map((r) => `--repo=${r}`)).catch((err) =>
-      b.length === 1 ? Promise.reject(err) : Promise.allSettled(b.map((r) => search(`--repo=${r}`))).then((each) => {
-        if (each.every((x) => x.status === 'rejected')) throw err
-        return each.flatMap((x) => (x.status === 'fulfilled' ? x.value : []))
-      }))
-    const all = await Promise.allSettled(repoBatches(openRepos(), 240 - q.length).map(batch))
-    const bad = all.find((x) => x.status === 'rejected')
-    if (bad && all.every((x) => x.status === 'rejected')) throw bad.reason
-    prs = mergePrs([], [], all.flatMap((x) => (x.status === 'fulfilled' ? x.value : [])))
-  }
+  const k = `${scope} ${q}`, hit = found.get(k)
+  const prs = !fresh && hit && Date.now() - hit.at < 5 * 60_000 ? hit.prs : await searchPrs(scope, q)
+  if (prs !== hit?.prs) found.set(k, { at: Date.now(), prs })
   const ids = new Map(await Promise.all([...new Set(prs.map((p) => p.repo))].map(async (r) => [r, (await projectFor(r))?.id] as const)))
   return prs.map((p) => {
     const s = getState(p.repo, p.number)
@@ -228,6 +211,28 @@ export async function listPrs(scope: 'mine' | 'repos' = 'mine', q = ''): Promise
       ...(reviewing.has(key(p.repo, p.number)) ? { reviewing: true } : {}),
     }
   })
+}
+const found = new Map<string, { at: number; prs: Pr[] }>() // GitHub's last answer per filter
+async function searchPrs(scope: 'mine' | 'repos', q: string): Promise<Pr[]> {
+  const words = searchWords(q)
+  const state = words.some((w) => /^(state|is):(open|closed|merged)$/i.test(w)) ? [] : ['--state=open']
+  // after --, a -author:x is GitHub's, not a flag of gh's
+  const search = async (...flags: string[]) =>
+    JSON.parse(await gh('search', 'prs', ...flags, ...state, '--limit=100', '--json=number,title,repository,author,updatedAt,url,isDraft', '--', ...words)) as Found[]
+  if (scope === 'mine') {
+    const [asked, assigned] = await Promise.all([search('--review-requested=@me'), search('--assignee=@me')])
+    return mergePrs(asked, assigned)
+  }
+  // a repo GitHub can't search (gone, no access) fails its whole batch: that batch goes again a repo at a time
+  const batch = (b: string[]) => search(...b.map((r) => `--repo=${r}`)).catch((err) =>
+    b.length === 1 ? Promise.reject(err) : Promise.allSettled(b.map((r) => search(`--repo=${r}`))).then((each) => {
+      if (each.every((x) => x.status === 'rejected')) throw err
+      return each.flatMap((x) => (x.status === 'fulfilled' ? x.value : []))
+    }))
+  const all = await Promise.allSettled(repoBatches(openRepos(), 240 - q.length).map(batch))
+  const bad = all.find((x) => x.status === 'rejected')
+  if (bad && all.every((x) => x.status === 'rejected')) throw bad.reason
+  return mergePrs([], [], all.flatMap((x) => (x.status === 'fulfilled' ? x.value : [])))
 }
 
 /* ---------- one PR ---------- */

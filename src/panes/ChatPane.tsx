@@ -1118,7 +1118,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
     if (armed != null && t.trim()) {
       call('chats:schedule', chatId, armed, t, imgs)
       setArmed(null)
-    } else if (busy && !/^\/new\s*$/.test(t.trim())) steer(chatId, t, imgs)
+    } else if (busy && !/^\/(new|clear)\s*$/.test(t.trim())) steer(chatId, t, imgs)
     else send(chatId, t, imgs)
     setText('')
     setImgs([])

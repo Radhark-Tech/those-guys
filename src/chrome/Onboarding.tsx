@@ -16,10 +16,18 @@ import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccou
 import { acctName, set, toast, useApp } from '../state/store'
 import { importEditorLook } from './LookPrompt'
 
-/* First run: sync with GitHub (it brings the rest from another computer), or who you are, notifications and the app's look; then your CLI projects. Each step is saved, so a restart resumes it. */
+/* First run: who you are and what you use the app for (it picks the sidebar; engineers are offered sync with GitHub, which brings the rest from another computer), notifications and the app's look; then your CLI projects. Each step is saved, so a restart resumes it. */
 
 type Step = NonNullable<Prefs['onboard']>
-const STEPS: Step[] = ['sync', 'name', 'notify', 'look', 'import']
+type Role = 'engineer' | 'designer' | 'pm' | 'sales'
+const STEPS: Step[] = ['name', 'role', 'sync', 'notify', 'look', 'import']
+/** Each role's sidebar, Sessions always in it; engineers get everything. Only the sections are set: Settings › Sidebar changes them later. */
+const ROLES: [Role, string, RailSection[]][] = [
+  ['engineer', t('Software engineer'), []],
+  ['designer', t('Designer'), ['code', 'review']],
+  ['pm', t('Product manager'), ['code', 'review', 'skills', 'artifacts', 'workflows']],
+  ['sales', t('Sales'), ['code', 'review', 'workflows']],
+]
 
 // wslPending: the WSL offer may still come (Windows), so other offers wait for it
 const useProfile = create<{ prefs: Prefs | null; importing: boolean; wslPending: boolean; tab: SettingsTab }>(() => ({ prefs: null, importing: false, wslPending: isWin, tab: 'profile' }))
@@ -221,14 +229,69 @@ function SyncStep({ fresh }: { fresh: () => void }) {
   }
   return (
     <>
-      <h1 className="hi"><span>t</span><span>h</span><span>o</span><span>s</span><span>e</span>&nbsp;guys</h1>
       <h3>{t('Sync with GitHub?')}</h3>
       <p>{t('Your name, settings, chats, workflows and meetings on all your computers, kept in a private repo on your GitHub. Set up on another computer already? It all comes right over.')}</p>
       {gh === 'missing' && <p>{withEl(t("Needs the GitHub CLI: install it ({cmd} or cli.github.com), then run gh auth login. It's picked up when you're back here, no restart needed."), 'cmd', <span className="mono">{isWin ? 'winget install GitHub.cli' : isLinux ? 'sudo apt install gh' : 'brew install gh'}</span>)}</p>}
       {gh === 'login' && <p>{withEl(t("Sign in to GitHub first: run {cmd} in a terminal, then come back here."), 'cmd', <span className="mono">gh auth login</span>)}</p>}
       <div className="acts">
-        <button className="btn ghost" onClick={fresh} disabled={busy}>{t('Start fresh')}</button>
+        <button className="btn ghost" onClick={fresh} disabled={busy}>{t('Not now')}</button>
         <button className="btn go" onClick={run} disabled={busy} autoFocus>{busy ? t('Syncing…') : t('Sync with GitHub')}</button>
+      </div>
+    </>
+  )
+}
+
+// Each role's card art, drawn like the rail's critters (strokes, a tinted fill, eyes), in its own color
+const ROLE_ART: Record<Role, [string, ReactNode]> = {
+  engineer: ['--dev', <>
+    <rect className="f" x="34" y="18" width="92" height="64" rx="9" /><path d="M34 31h92" /><circle cx="43" cy="24.5" r="1.6" /><circle cx="50" cy="24.5" r="1.6" /><circle cx="57" cy="24.5" r="1.6" />
+    <path d="M46 45l9 7-9 7M62 60h14" /><path className="soft" d="M86 44h26M86 52h18M86 60h22M86 68h12" />
+    <g className="eyes"><circle cx="112" cy="12" r="2.2" /><circle cx="120" cy="12" r="2.2" /></g><path d="M108 18c3-5 13-5 16 0" />
+    <path className="soft" d="M14 40l-6 10 6 10M146 40l6 10-6 10" />
+  </>],
+  designer: ['--gemini', <>
+    <rect className="soft" x="28" y="16" width="70" height="56" rx="4" strokeDasharray="4 4" />
+    <path d="M24 78C42 30 76 92 110 34" /><rect className="f" x="20" y="74" width="8" height="8" rx="1.5" /><rect className="f" x="106" y="30" width="8" height="8" rx="1.5" />
+    <path className="soft" d="M110 34l22-14M110 34L88 48" /><circle cx="132" cy="20" r="3" /><circle cx="88" cy="48" r="3" />
+    <circle className="f" cx="126" cy="70" r="9" /><circle className="f" cx="142" cy="78" r="6" /><circle className="f" cx="134" cy="88" r="4" />
+    <g className="eyes"><circle cx="122" cy="68" r="1.6" /><circle cx="130" cy="68" r="1.6" /></g>
+  </>],
+  pm: ['--codex', <>
+    <rect className="soft" x="22" y="14" width="36" height="72" rx="6" /><rect className="soft" x="62" y="14" width="36" height="72" rx="6" /><rect className="soft" x="102" y="14" width="36" height="72" rx="6" />
+    <rect className="f" x="27" y="22" width="26" height="14" rx="3" /><rect className="f" x="27" y="40" width="26" height="14" rx="3" /><rect className="f" x="67" y="22" width="26" height="14" rx="3" />
+    <rect className="f" x="107" y="22" width="26" height="14" rx="3" /><path d="M113 29l4 4 7-8" /><rect className="f" x="107" y="40" width="26" height="14" rx="3" /><path d="M113 47l4 4 7-8" />
+    <g className="eyes"><circle cx="76" cy="29" r="1.6" /><circle cx="84" cy="29" r="1.6" /></g><path d="M80 36v10M75 41l5 5 5-5" />
+  </>],
+  sales: ['--claude', <>
+    <path className="soft" d="M18 86h124" /><rect className="f" x="28" y="62" width="16" height="24" rx="3" /><rect className="f" x="52" y="50" width="16" height="36" rx="3" /><rect className="f" x="76" y="36" width="16" height="50" rx="3" />
+    <path d="M30 52l22-12 20 6 30-26" /><path d="M92 18h12v12" />
+    <path className="f" d="M110 44h34a6 6 0 0 1 6 6v16a6 6 0 0 1-6 6h-20l-9 8v-8h-5a6 6 0 0 1-6-6V50a6 6 0 0 1 6-6z" />
+    <g className="eyes"><circle cx="122" cy="58" r="2" /><circle cx="132" cy="58" r="2" /></g>
+  </>],
+}
+
+/** What the app is for: the sidebar starts with that role's sections; the rest, and sync for non-engineers, wait in Settings. */
+function RoleStep({ back, next }: { back: () => void; next: (r: Role) => void }) {
+  const [role, setRole] = useState<Role>()
+  const off = ROLES.find(([r]) => r === role)?.[2] ?? []
+  return (
+    <>
+      <h3>{t('What will you use it for?')}</h3>
+      <p>{t('The sidebar starts with what fits your work.')}</p>
+      <div className="roles" role="radiogroup" aria-label={t('What will you use it for?')}>
+        {ROLES.map(([r, label]) => (
+          <button key={r} role="radio" aria-checked={role === r} className="themeopt role" style={{ ['--rc' as any]: `var(${ROLE_ART[r][0]})` }} onClick={() => setRole(r)}>
+            <svg viewBox="0 0 160 100" aria-hidden>{ROLE_ART[r][1]}</svg>
+            <b>{label}</b>
+          </button>
+        ))}
+      </div>
+      {role && role !== 'engineer' && (
+        <p className="onbnote">{t('{sections} stay hidden, and sync with GitHub is off. Turn them on anytime in Settings › Sidebar and Settings › Sync.', { sections: SECTIONS.filter(([s]) => off.includes(s)).map(([, l]) => l).join(', ') })}</p>
+      )}
+      <div className="acts">
+        <button className="btn ghost" onClick={back} style={{ marginRight: 'auto' }}>{t('Back')}</button>
+        <button className="btn go" disabled={!role} onClick={() => { setPref({ hidden: off }); next(role!) }}>{t('Continue')}</button>
       </div>
     </>
   )
@@ -311,19 +374,23 @@ export function Onboarding() {
     window.tg.call('look:detect').then(setEditors, () => {})
   }, [])
   if (!prefs) return null
-  let step: Step = importing ? 'import' : prefs.onboard ?? 'sync'
+  let step: Step = importing ? 'import' : prefs.onboard ?? 'name'
   if (step === 'sync' && prefs.sync && prefs.name) step = 'import' // settings came from another computer (a language change reloads mid-sync)
   if (step === 'done') return null
   const go = (next: Step) => setPref({ onboard: next })
+  const dev = !prefs.hidden?.length // engineers keep every section, and are offered sync
+  const steps = dev ? STEPS : STEPS.filter((s) => s !== 'sync')
   const finish = () => (importing ? useProfile.setState({ importing: false }) : go('done'))
 
   return (
     <div className="scrim onb">
       <div className="dlg onbdlg" role="dialog" aria-label={t('Welcome to those guys')}>
-        {!importing && <div className="dots">{STEPS.map((s) => <i key={s} className={s === step ? 'on' : STEPS.indexOf(s) < STEPS.indexOf(step) ? 'past' : ''} />)}</div>}
-        {step === 'sync' && <SyncStep fresh={() => go('name')} />}
+        {!importing && <div className="dots">{steps.map((s) => <i key={s} className={s === step ? 'on' : steps.indexOf(s) < steps.indexOf(step) ? 'past' : ''} />)}</div>}
+        {step === 'sync' && <SyncStep fresh={() => go('notify')} />}
+        {step === 'role' && <RoleStep back={() => go('name')} next={(r) => go(r === 'engineer' ? 'sync' : 'notify')} />}
         {step === 'name' && (
-          <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) { setPref({ name: name.trim() }); go('notify') } }}>
+          <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) { setPref({ name: name.trim() }); go('role') } }}>
+            <h1 className="hi"><span>t</span><span>h</span><span>o</span><span>s</span><span>e</span>&nbsp;guys</h1>
             <h3>{t('Hi! What should we call you?')}</h3>
             <p>{t('Just a name. No email, no password: everything stays on {machine}.', { machine: OS.machine })}</p>
             <input className="onbin" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={t('Your name')} maxLength={40} />
@@ -340,7 +407,7 @@ export function Onboarding() {
             </div>
             <NotifySettings />
             <div className="acts">
-              <button className="btn ghost" onClick={() => go('name')} style={{ marginRight: 'auto' }}>{t('Back')}</button>
+              <button className="btn ghost" onClick={() => go(dev ? 'sync' : 'role')} style={{ marginRight: 'auto' }}>{t('Back')}</button>
               <button className="btn go" onClick={() => go('look')}>{t('Continue')}</button>
             </div>
           </>

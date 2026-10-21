@@ -2,10 +2,10 @@ import { Component, Fragment, lazy, Suspense, useEffect, type CSSProperties, typ
 import { mod } from './api'
 import { useApp, set, get, curSession, modelLabel, shown, tabsOf, SideCtx, type Side } from './state/store'
 import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide, refreshMeetings, refreshTasks } from './state/actions'
-import { ProjectTabs, Rail, SessionList, QuickList, Toolbar, StatusBar, addPaneMenu, openEnv, toggleDark } from './chrome/Chrome'
+import { ProjectTabs, Rail, SessionList, QuickList, Toolbar, StatusBar, openEnv, toggleDark } from './chrome/Chrome'
 import { PaneTree } from './panes/PaneTree'
 import { ChatPane } from './panes/ChatPane'
-import { Overlays, menuAt } from './ui'
+import { Overlays } from './ui'
 import { LookPrompt } from './chrome/LookPrompt'
 import { Loader } from './panes/AgentMark'
 import { SkillsView } from './chrome/Skills'
@@ -87,7 +87,7 @@ function useShortcuts() {
       const focus = curSession(w)?.focus ?? null
       if (k === 'e' && !e.shiftKey && !inConsole) { e.preventDefault(); openEnv(pid, document.querySelector('.lane.focus .bar .envb')) }
       else if (get().view !== 'sessions' && !inConsole) return
-      else if (k === 't') { e.preventDefault(); const b = document.querySelector('.lane.focus .ib.addp'); if (b) menuAt(b, addPaneMenu(pid)) }
+      else if (k === 't' && !e.shiftKey) { e.preventDefault(); addPane(pid, 'shell') } // a shell right away; chats and teams from the + menu
       else if (k === 'n') { e.preventDefault(); newSession(pid, inConsole ? 'shell' : 'chat', inConsole) }
       else if (k === 'd' && focus != null) { e.preventDefault(); addPane(pid, w.panes[focus].kind, { nextTo: focus, dir: e.shiftKey ? 'col' : 'row' }) }
       else if (k === 'enter' && e.shiftKey && focus != null) { e.preventDefault(); toggleZoom(pid, focus) }
