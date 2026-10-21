@@ -16,6 +16,13 @@ vi.mock('./meetings', () => ({
   listMeetings: () => [{ id: 'm1', title: 'Kickoff', startedAt: 0 }],
   getMeeting: () => ({ meta: { title: 'Kickoff', startedAt: 0 }, summary: '# Decisions', transcript: '**Me** hi' }),
 }))
+const flow = { id: 'ship', name: 'Ship it', prompt: 'Release.', schedule: null, on: null, model: { accountId: 'a', model: 'default', effort: 'low' }, mode: 'auto', enabled: false, projects: [], runs: [] }
+const ran: string[] = []
+vi.mock('./workflows', () => ({
+  listWorkflows: () => [flow],
+  recipeFile: (id: string) => `/r/${id}.md`,
+  runWorkflow: (id: string) => (ran.push(id), ['c1']),
+}))
 import { startMcp, stopMcp, socketPath, startCli, cliSocketPath } from './mcp'
 
 const deps = { projects: () => [{ id: 'p1', name: 'p', path: '/p', color: '' }], openPath: () => { throw new Error('no') }, window: () => undefined }
@@ -55,6 +62,8 @@ describe('agent control off', () => {
     const a = await client()
     expect((await a.call('projects_list')).result.content[0].text).toContain('p1')
     expect((await a.call('ports_list')).result.content[0].text).toContain('http://localhost:5173')
+    expect((await a.call('workflows_list')).result.content[0].text).toContain('ship')
+    expect((await a.call('workflow_run')).result.isError).toBe(true) // agents can't run workflows
 
     stopMcp()
     await new Promise((r) => a.sock.destroyed ? r(null) : a.sock.once('close', r))
@@ -78,7 +87,10 @@ describe('the tg command', () => {
     await main(['projects', '--json'])
     await main(['meeting'])
     await main(['meeting', 'latest', '--transcript'])
-    expect(log.mock.calls.map((c) => c[0])).toEqual([JSON.stringify([{ id: 'p1', name: 'p', path: '/p' }], null, 2), '# Decisions', '**Me** hi'])
+    await main(['workflow', 'run', 'Ship', 'it'])
+    await main(['workflows'])
+    expect(log.mock.calls.map((c) => c[0])).toEqual([JSON.stringify([{ id: 'p1', name: 'p', path: '/p' }], null, 2), '# Decisions', '**Me** hi', 'c1', 'ship  Ship it  on demand  off  '])
+    expect(ran).toEqual(['ship'])
     log.mockRestore()
   })
 })

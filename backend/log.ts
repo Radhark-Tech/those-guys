@@ -3,6 +3,7 @@
 import { app } from '../sidecar/host'
 import { createWriteStream, existsSync, mkdirSync, renameSync, statSync, type WriteStream } from 'node:fs'
 import { join } from 'node:path'
+import { release, totalmem } from 'node:os'
 
 const MAX = 5 * 1024 * 1024 // ponytail: one rotated file (debug.old.log), checked at launch only
 let out: WriteStream | null = null
@@ -15,13 +16,14 @@ export function startLog(): void {
   if (existsSync(file) && statSync(file).size > MAX) renameSync(file, file.replace(/\.log$/, '.old.log'))
   out = createWriteStream(file, { flags: 'a' })
   out.on('error', () => (out = null)) // a full disk must not take the app down
-  log('app', `start v${app.version} tauri shell, bun ${process.versions.bun} ${process.platform} ${process.arch}`)
+  const { locale, timeZone } = Intl.DateTimeFormat().resolvedOptions()
+  log('app', `start v${app.version} tauri shell, bun ${process.versions.bun} ${process.platform} ${release()} ${process.arch}, ${Math.round(totalmem() / 2 ** 30)}GB, ${locale} ${timeZone}`)
   process.on('uncaughtException', (e) => log('crash', e.stack ?? String(e)))
   process.on('unhandledRejection', (e) => log('crash', e instanceof Error ? (e.stack ?? e.message) : String(e)))
 }
 
 export function log(tag: string, msg: string): void {
-  out?.write(`${Math.floor(Date.now() / 1000)} [${tag}] ${msg}\n`)
+  out?.write(`${new Date().toISOString()} [${tag}] ${msg}\n`)
 }
 
 /** Enough of an argument to follow the steps, without chat text, file contents or keystrokes. */

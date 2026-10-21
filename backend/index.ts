@@ -174,6 +174,7 @@ type Result<K extends CallName> = ReturnType<Calls[K]> | Promise<ReturnType<Call
 const handle = <K extends CallName>(name: K, fn: (e: Page, ...args: Parameters<Calls[K]>) => Result<K>) =>
   backend.handle(name, async (e: Page, ...args: unknown[]) => {
     if (!QUIET.has(name)) log('call', `${name}(${PRIVATE.has(name) ? '…' : args.map(brief).join(', ')})`)
+    const t0 = Date.now()
     try {
       // Only the app's own windows may call in (the shell checks: a frame inside the page has no bridge): it can run shells and write files.
       if (e !== mainWin?.page && e !== quick.contents()) throw new Error(`${name}: refused from another window`)
@@ -181,8 +182,10 @@ const handle = <K extends CallName>(name: K, fn: (e: Page, ...args: Parameters<C
       if (bad) throw new Error(`${name}: ${bad}`)
       return await fn(e, ...(args as Parameters<Calls[K]>))
     } catch (err) {
-      log('error', `${name}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`)
+      log('error', `${name} after ${Date.now() - t0}ms: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`)
       throw err
+    } finally {
+      if (Date.now() - t0 > 2000) log('slow', `${name} took ${Date.now() - t0}ms`) // the "app hangs" report
     }
   })
 
@@ -203,15 +206,18 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
   const bad = badArgs(ARGS[callName], normalized)
   if (bad) throw new Error(`${name}: ${bad}`)
   if (!QUIET.has(callName)) log('call', `${name}(${PRIVATE.has(callName) ? '…' : normalized.map(brief).join(', ')})`)
+  const t0 = Date.now()
   try {
     return toWire(await fn(page, ...normalized))
   } catch (err) {
-    log('error', `${name}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`)
+    log('error', `${name} after ${Date.now() - t0}ms: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`)
     throw err
+  } finally {
+    if (Date.now() - t0 > 2000) log('slow', `${name} took ${Date.now() - t0}ms`) // the "app hangs" report
   }
 })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename', 'history:sync', 'history:prompts', 'install:missing', 'chats:commands', 'chats:complete', 'agents:outdated', 'links:take', 'antigravity:noAuto'])
 // What the user typed stays out of the log.
 const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'tasks:connect', 'chats:send', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build'])
 
@@ -746,6 +752,10 @@ app.ready().then(() => {
   const models = () => accounts.refreshModels().then(workflows.checkModels).catch((err) => log('models', String(err)))
   void models()
   void pushOutdated()
+  // which agents the user has and their CLI versions: the first thing to ask about a chat that misbehaves
+  const providers = [...new Set(accounts.listAccounts().map((a) => a.provider))]
+  void Promise.all(providers.map(async (p) => `${p} ${(await versions.installedVersion(p)) ?? 'not on PATH'}`)).then((v) =>
+    log('app', `${accounts.listAccounts().length} accounts, ${projects.length} projects; ${v.join(', ') || 'no agents'}`))
   setInterval(() => {
     versions.recheck()
     void models()

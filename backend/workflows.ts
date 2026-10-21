@@ -17,7 +17,7 @@ import { dateLocale, t } from '../shared/i18n'
 /** ~/those-guys: recipes/ holds one <id>.md per workflow, workspaces/<id>/ is where a global one works. */
 export const home = () => join(homedir(), 'those-guys')
 export const recipesDir = () => join(home(), 'recipes')
-const recipeFile = (id: string) => join(recipesDir(), `${id}.md`)
+export const recipeFile = (id: string) => join(recipesDir(), `${id}.md`)
 const workspaceOf = (id: string) => join(home(), 'workspaces', id)
 
 /* ---------- recipes: a flat key: value header (plus `- item` lists) and the prompt below it ---------- */

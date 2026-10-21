@@ -1,7 +1,7 @@
 // The command line tool (put on PATH from Settings, backend/cliInstall.ts runs this as `sidecar --cli`): talks to the app over
 // its CLI socket with the same MCP tools agents use, and starts the app when it isn't running.
 import { connect, type Socket } from 'node:net'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -21,6 +21,10 @@ const HELP = `those guys from the terminal
   ${NAME} meetings            recent meetings
   ${NAME} meeting [id]        a meeting's summary, the latest by default (--transcript, --notes)
   ${NAME} tasks               open tasks from meetings and Tasks (--mine for yours)
+  ${NAME} workflows           workflows, their triggers and last runs
+  ${NAME} workflow <id>       a workflow's settings and prompt (the id or its name)
+  ${NAME} workflow run <id>   run it now
+  ${NAME} workflow edit <id>  edit its recipe in $EDITOR, else in the app
 
   --json                 lists as JSON, for scripts
 `
@@ -87,6 +91,9 @@ async function here(call: Call): Promise<{ id: string; path: string }> {
   const ps: { id: string; path: string }[] = await call('projects_list')
   return ps.filter((p) => cwd.startsWith(p.path.replace(/\/?$/, '/'))).sort((a, b) => b.path.length - a.path.length)[0] ?? call('project_open', { path: process.cwd() })
 }
+
+/** A date as local YYYY-MM-DD HH:mm. */
+const when = (d: string | number) => new Date(d).toLocaleString('sv-SE').slice(0, 16)
 
 const table = (rows: (string | number | undefined)[][]) => {
   const w = rows[0]?.map((_, i) => Math.max(...rows.map((r) => String(r[i] ?? '').length))) ?? []
@@ -162,12 +169,41 @@ export async function main(argv: string[]) {
     }
     case 'meetings': {
       const ms: { id: string; title: string; label?: string; startedAt: string }[] = await call('meetings_list')
-      return out(ms, () => ms.map((m) => [new Date(m.startedAt).toLocaleString('sv-SE').slice(0, 16), // local YYYY-MM-DD HH:mm
-         m.title, m.label ?? '', m.id]))
+      return out(ms, () => ms.map((m) => [when(m.startedAt), m.title, m.label ?? '', m.id]))
     }
     case 'tasks': {
       const ts: { text: string; owner?: string; due?: string; label?: string; meeting?: string }[] = await call('tasks_list', { mine: flag('--mine') })
       return out(ts, () => ts.map((x) => [x.due?.slice(0, 10) ?? '', x.text, x.owner ?? '', x.label ?? x.meeting ?? '']))
+    }
+    case 'workflows': {
+      type W = { id: string; name: string; schedule: string | null; on: string | null; enabled: boolean; error?: string; lastRun?: { status: string; at: string } }
+      const ws: W[] = await call('workflows_list')
+      return out(ws, () => ws.map((w) => [w.id, w.name, w.schedule ?? (w.on ? `on ${w.on}` : 'on demand'),
+        w.error ? 'broken' : w.enabled ? 'on' : 'off', w.lastRun ? `${w.lastRun.status} ${when(w.lastRun.at)}` : '']))
+    }
+    case 'workflow': {
+      const [sub, ...ref] = rest
+      const act = sub === 'run' || sub === 'edit' ? sub : undefined
+      const id = (act ? ref : rest).join(' ') || fail(`Which workflow? ${NAME} workflows lists them.`)
+      if (act === 'run') {
+        const { chatIds }: { chatIds: string[] } = await call('workflow_run', { id })
+        return console.log(chatIds.length ? chatIds.join('\n') : 'Already running.')
+      }
+      const w = await call('workflow_read', { id })
+      if (act === 'edit') {
+        const editor = process.env.VISUAL || process.env.EDITOR
+        // the app watches the recipes folder: saving is enough
+        if (editor) return void spawnSync('sh', ['-c', `${editor} "$1"`, 'sh', w.file], { stdio: 'inherit' })
+        await call('file_open', { path: w.file })
+        return focus()
+      }
+      if (json) return console.log(JSON.stringify(w, null, 2))
+      const trigger = w.schedule ?? (w.on ? `on ${w.on}` : 'on demand')
+      console.log(`${w.name} (${w.id})\n${trigger}, ${w.error ? `broken: ${w.error}` : w.enabled ? 'on' : 'off'}`)
+      console.log(`${w.model.accountId} ${w.model.model} ${w.model.effort}, ${w.mode} mode`)
+      if (w.projects.length) console.log(w.projects.join('\n'))
+      for (const r of w.runs) console.log(`${when(r.at)}  ${r.status}  ${r.chatId}`)
+      return console.log(`${w.file}\n\n${w.prompt}`)
     }
     case 'meeting': {
       const m = await call('meeting_read', { id: rest[0] ?? 'latest', part: flag('--transcript') ? 'transcript' : flag('--notes') ? 'notes' : undefined })

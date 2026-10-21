@@ -31,7 +31,8 @@ const POLICY: Record<PermissionMode, object> = {
   // these ask you, not the auto-reviewer a config.toml may name
   default: { sandbox: 'read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user' },
   acceptEdits: { sandbox: 'workspace-write', approvalPolicy: 'untrusted', approvalsReviewer: 'user' }, // edits run, commands outside Codex's trusted set ask
-  auto: { sandbox: 'workspace-write', approvalPolicy: 'on-request', approvalsReviewer: 'auto_review' }, // leaving the sandbox goes to Codex's auto-reviewer, like Claude's auto
+  // leaving the sandbox goes to Codex's auto-reviewer, like Claude's auto; network on, else gh/npm/git fetch fail on DNS and Codex goes reading docs instead
+  auto: { sandbox: 'workspace-write', approvalPolicy: 'on-request', approvalsReviewer: 'auto_review', config: { 'sandbox_workspace_write.network_access': true } },
   dontAsk: {}, // the user's config.toml decides what runs; whatever would ask is declined (answer)
   bypassPermissions: { sandbox: 'danger-full-access', approvalPolicy: 'never' },
   plan: { sandbox: 'read-only', approvalPolicy: 'never' },

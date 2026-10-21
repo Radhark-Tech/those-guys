@@ -18,6 +18,7 @@ import * as ports from './ports'
 import * as chats from './chats'
 import * as meetings from './meetings'
 import { listTasks } from './tasks'
+import * as workflows from './workflows'
 import { accountsWithModels, getAccount } from './accounts'
 import { isWin } from './platform'
 import { shq } from '../shared/os'
@@ -99,7 +100,8 @@ export function chatView(id: string, since?: number) {
 const out = (v: unknown) => ({ content: [{ type: 'text' as const, text: v === undefined ? 'ok' : JSON.stringify(v, null, 2) }] })
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-function build(d: Deps, live: () => boolean): McpServer {
+/** cli: the tg socket, where the user is typing; it alone can run workflows. */
+function build(d: Deps, live: () => boolean, cli: boolean): McpServer {
   const s = new McpServer({ name: 'those-guys', version: '0.1.0' })
   const tool = <T extends z.ZodRawShape>(name: string, description: string, inputSchema: T, fn: (a: z.infer<z.ZodObject<T>>, signal: AbortSignal) => unknown) =>
     // the SDK's callback type doesn't follow a generic shape through, hence the cast
@@ -222,7 +224,31 @@ function build(d: Deps, live: () => boolean): McpServer {
     })
   })
 
-  tool('pane_close', 'Close a pane, the same as in the app: a chat is stopped and saved; a shell keeps running in the background (shell_kill it first to stop it).', { projectId: pid, paneId: z.number().int() }, (a) => ui('pane_close', a))
+  const workflow = (ref: string) => {
+    const ws = workflows.listWorkflows()
+    const w = ws.find((x) => x.id === ref) ?? ws.find((x) => x.name.toLowerCase() === ref.toLowerCase())
+    if (!w) throw new Error(`No workflow ${ref}. See workflows_list.`)
+    return w
+  }
+  const iso = (at: number) => new Date(at).toISOString()
+
+  tool('workflows_list', 'Workflows: saved prompts an agent runs unattended, on demand, on a schedule (cron) or after a meeting.', {}, () =>
+    workflows.listWorkflows().map(({ id, name, schedule, on, enabled, projects, error, runs }) => ({
+      id, name, schedule, on, enabled, projects, error, lastRun: runs?.[0] && { status: runs[0].status, at: iso(runs[0].at), chatId: runs[0].chatId },
+    })))
+
+  tool('workflow_read', "A workflow's settings, prompt, recent runs and the recipe file it's saved in.", { id: z.string().describe('Workflow id or name from workflows_list') }, ({ id }) => {
+    const { runs, ...w } = workflow(id)
+    return { ...w, file: workflows.recipeFile(w.id), runs: (runs ?? []).slice(0, 5).map((r) => ({ ...r, at: iso(r.at) })) }
+  })
+
+  // Not for agents: a workflow runs unattended in its own permission mode.
+  if (cli)
+    tool('workflow_run', 'Run a workflow now: one chat per project it works in. A project whose last run is still going is skipped.', { id: z.string().describe('Workflow id or name') }, ({ id }) =>
+      ({ chatIds: workflows.runWorkflow(workflow(id).id) }))
+
+  tool('pane_close',
+ 'Close a pane, the same as in the app: a chat is stopped and saved; a shell keeps running in the background (shell_kill it first to stop it).', { projectId: pid, paneId: z.number().int() }, (a) => ui('pane_close', a))
 
   if (devBuild) {
     // Drive the page like a user, for checking a change in the running app. Prompts for other agents (permissions, plans, questions) stay the user's: those clicks are refused.
@@ -244,11 +270,11 @@ let server: Server | null = null
 const socks = new Set<Socket>()
 
 /** The same tools on a socket at path; a client stays live while it's in socks. */
-function serve(path: string, d: Deps, socks: Set<Socket>) {
+function serve(path: string, d: Deps, socks: Set<Socket>, cli = false) {
   if (!isWin) rmSync(path, { force: true }) // left over from a crash
   const srv = createServer((sock) => {
     socks.add(sock)
-    const mcp = build(d, () => socks.has(sock))
+    const mcp = build(d, () => socks.has(sock), cli)
     mcp.connect(new StdioServerTransport(sock, sock)).catch(() => sock.destroy())
     sock.on('close', () => (socks.delete(sock), void mcp.close()))
     sock.on('error', () => sock.destroy())
@@ -264,7 +290,7 @@ export function startMcp(d: Deps) {
 /** The `tg` command's socket (sidecar/cli.ts): always on, since it's the user typing, not an agent asking. */
 export const cliSocketPath = () => join(dataDir(), 'cli.sock')
 export function startCli(d: Deps) {
-  if (!isWin) serve(cliSocketPath(), d, new Set())
+  if (!isWin) serve(cliSocketPath(), d, new Set(), true)
 }
 
 export function stopMcp() {

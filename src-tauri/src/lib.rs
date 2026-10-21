@@ -489,11 +489,38 @@ fn write_log(tag: &str, message: &str) -> Result<(), String> {
 }
 
 fn chrono_like_timestamp() -> String {
-    // Keep the renderer log useful without adding a date/time crate to the shell.
-    std::time::SystemTime::now()
+    // ISO 8601 UTC like the backend's lines, without adding a date/time crate to the shell.
+    let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs().to_string())
-        .unwrap_or_else(|_| "0".into())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    iso_utc(ms)
+}
+
+/// Howard Hinnant's days-to-civil date.
+fn iso_utc(ms: i64) -> String {
+    let (days, rem) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let (h, mi, s, milli) = (rem / 3_600_000, rem / 60_000 % 60, rem / 1000 % 60, rem % 1000);
+    format!("{y:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{milli:03}Z")
+}
+
+#[cfg(test)]
+mod iso_tests {
+    #[test]
+    fn iso_utc() {
+        assert_eq!(super::iso_utc(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(super::iso_utc(1_792_604_841_123), "2026-10-21T17:47:21.123Z");
+        assert_eq!(super::iso_utc(951_782_400_000), "2000-02-29T00:00:00.000Z");
+    }
 }
 
 async fn direct_project_call(

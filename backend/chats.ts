@@ -654,6 +654,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const ctrl = new AbortController()
   let ended = false
   let failed = false
+  let why: string | undefined, cost: number | undefined // for the turn's debug log line
   let handoff: ModelChoice | undefined
   let implement = false // Codex ends its plan turn on approval; the chat sends the implement turn
   let run: Running | undefined
@@ -670,8 +671,8 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const emit = (e: AgentEvent) => {
     // a running workflow reports many times a second: only its final state is kept in the log
     if (e.t === 'workflow' && e.wf.status === 'running') return send('chat:workflow', { chatId: id, wf: e.wf })
-    if (e.t === 'turn_end') ended = true
-    if (e.t === 'error') failed = true
+    if (e.t === 'turn_end') (ended = true), (cost = e.costUsd)
+    if (e.t === 'error') (failed = true), (why = e.text)
     append(id, { ...e, ts: Date.now() } as LogEntry)
     if (e.t === 'turn_end' && e.ctx != null) update(id, { ctx: e.ctx })
   }
@@ -772,14 +773,17 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
         return { mode, model: handoff }
       }),
   }
+  const t0 = Date.now()
   try {
     run = startRunning(id, ctrl)
     append(id, { t: 'turn_start', accountId: account.id, model: meta.model.model, effort: meta.model.effort, ...(o.ultracode && { ultracode: true }), ts: Date.now() })
     await runAgent(o)
   } catch (err: any) {
-    log('agent:error', `${id} ${account.provider}: ${err?.stack ?? err}`)
+    if (!ctrl.signal.aborted) log('agent:error', `${id} ${account.provider}: ${err?.stack ?? err}`) // a stop throws too: not an error
     if (!ctrl.signal.aborted) emit({ t: 'error', text: err?.message ?? String(err) })
   } finally {
+    const how = ctrl.signal.aborted ? 'interrupted' : failed ? `failed: ${why}` : ended ? 'done' : 'no end'
+    log('turn', `${id} ${account.provider} ${o.model ?? ''} ${o.effort ?? ''} ${o.mode} ${((Date.now() - t0) / 1000).toFixed(1)}s ${cost != null ? `$${cost.toFixed(3)} ` : ''}${how}`)
     running.delete(id)
     liveMode.delete(id)
     steers.delete(id)
