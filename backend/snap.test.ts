@@ -71,7 +71,11 @@ beforeEach(() => {
   run.keys = null
 })
 
-afterEach(() => stopAll()) // a test's recording must not leak into the next
+afterEach(() => {
+  const done = stopAll() // a test's recording must not leak into the next
+  fake.procs.at(-1)?.emit('close', 0) // it waits for the recorder to flush and exit
+  return done
+})
 
 /** A recording that is up (status recording) and stopped. */
 const record = (title: string) => {

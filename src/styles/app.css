@@ -526,6 +526,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tui .empty .pet { margin-bottom:8px }
 .tui .empty .keys { display:flex; flex-wrap:wrap; justify-content:center; gap:6px 16px; margin-top:14px; font-size:12px }
 .tui .empty .keys kbd { margin-right:4px }
+.mbody .tui .empty .keys { display:none } /* a meeting's chats: no coding hints */
 
 .comp { margin:10px; border:1px solid var(--line2); border-radius:12px; background:var(--sunk); display:flex; flex-direction:column; transition:border-color .28s; flex:none }
 .comp:focus-within { border-color:color-mix(in srgb, var(--ac) 60%, var(--line2)) }
@@ -849,7 +850,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .btn.go { background:var(--text); color:var(--pane); border-color:var(--text); font-weight:600 }
 .btn.danger { background:var(--err); border-color:var(--err); color:#fff; font-weight:650 }
 .btn.trash { color:var(--err); padding:5px 7px }
-.mmic { max-width:300px; padding:5px 8px; border:1px solid var(--line2); border-radius:6px; background:var(--pane); text-overflow:ellipsis }
+.mmic { max-width:180px; padding:5px 8px; border:1px solid var(--line2); border-radius:6px; background:var(--pane); text-overflow:ellipsis }
 .mmic:hover { border-color:var(--muted) }
 .btn.trash .ico { color:inherit; width:15px; height:15px }
 .btn.trash:hover { border-color:var(--err); background:color-mix(in srgb, var(--err) 10%, var(--pane)) }
@@ -1232,10 +1233,17 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .wmain .tbar b { font-size:15px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex-shrink:1; min-width:0 }
 .wmain .tbar small { color:var(--faint); font-size:11.5px; white-space:nowrap }
 .wmain .tbar .btn { padding:4px 10px; font-size:12px }
+.wmain .tbar b.mname { cursor:text }
+.wmain .tbar.live b.mname { flex:0 1 160px; min-width:80px } /* recording: the name truncates before Ask wraps */
+.wmain .tbar b.mname[contenteditable]:not([contenteditable="false"]) { outline:1px solid var(--brand); border-radius:3px; padding:0 3px; text-overflow:clip }
+.msplit { display:flex }
+.msplit .btn:first-child { border-radius:6px 0 0 6px }
+.msplit .btn + .btn { border-radius:0 6px 6px 0; margin-left:-1px; padding-inline:5px }
 .wsw { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); cursor:pointer; margin-right:4px }
 .wsw input { accent-color:var(--ok) }
 .wban { margin:0 12px 10px; padding:8px 12px; border-radius:7px; font-size:12.5px; display:flex; align-items:center; gap:10px }
 .wban .btn { margin-left:auto; padding:3px 10px; font-size:12px }
+.wban .btn + .btn { margin-left:0 }
 .wban.warn { background:color-mix(in srgb, var(--warn) 14%, transparent); border:1px solid color-mix(in srgb, var(--warn) 40%, transparent) }
 .wban.err { background:color-mix(in srgb, var(--err) 12%, transparent); border:1px solid color-mix(in srgb, var(--err) 40%, transparent) }
 .wbody { display:grid; grid-template-columns:minmax(340px, 480px) minmax(0,1fr); gap:12px; padding:0 12px 12px; min-height:0 }
@@ -1290,8 +1298,14 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mpanes { flex:1; min-height:0; display:flex; gap:8px }
 .mpanes .mtx { min-width:0 }
 .mtx.mdrawer { flex:0 1 420px }
+.mbrief { flex:0 1 320px; min-width:0; overflow-y:auto; border:1px solid var(--line); border-radius:9px; background:var(--pane); padding:4px 0 8px }
+.mbrief .sh { font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); padding:10px 14px 4px }
+.mbrief .sess { margin:0 6px; width:calc(100% - 12px) }
+.mbrief .mact .t { flex-direction:column; gap:0 }
+.mbrief .mact .t b { white-space:normal }
+.mbrief .mact .t small { max-width:none }
 /* the notes and the summary that enhanced them: the panel with a paper grain under the text (SVG noise, overlay) and a hair of warmth */
-.mpaper { flex:1; min-width:0; position:relative; isolation:isolate; display:flex; flex-direction:column; border:1px solid var(--line); border-radius:9px; background:color-mix(in srgb, var(--pane) 97%, var(--warm)) }
+.mpaper { flex:1; min-width:320px; position:relative; isolation:isolate; display:flex; flex-direction:column; border:1px solid var(--line); border-radius:9px; background:color-mix(in srgb, var(--pane) 97%, var(--warm)) }
 .mpaper::before { content:''; position:absolute; inset:0; z-index:-1; border-radius:inherit; pointer-events:none; mix-blend-mode:overlay; opacity:var(--grain-a);
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E") }
 .mphead { padding:26px 40px 0 }
@@ -1300,7 +1314,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mnotes { flex:1; min-height:0; position:relative; display:flex }
 .mnotes textarea { flex:1; resize:none; border:0; background:none; color:var(--text); padding:16px 40px 56px; font:inherit; font-size:15.5px; line-height:1.75; outline:none; caret-color:var(--brand) }
 .mnotes textarea::placeholder { color:var(--faint) }
-.mnotes .btn { position:absolute; right:20px; bottom:18px }
+.mnotes .mnact { position:absolute; right:20px; bottom:18px; display:flex; gap:8px }
 .msum { flex:1; min-height:0; overflow-y:auto; padding:16px 40px 56px; font-size:15.5px; line-height:1.75; white-space:pre-wrap; user-select:text }
 .msum .h { font-weight:700; margin-top:4px } .msum .h1, .msum .h2 { font-size:17px }
 .msum .mai { color:var(--faint); font-size:14.5px } /* the agent's lines; yours as typed */
@@ -1321,6 +1335,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mstart { max-width:520px }
 .mnote { margin:0; font-size:12px; color:var(--muted) }
 .wmain .tbar small.mrec { display:inline-flex; align-items:center; gap:6px; color:var(--err); font-weight:600 }
+.wmain .tbar small.msoon { color:var(--ok); font-weight:500 }
 .mrec .led { width:7px; height:7px }
 .mchip { font-size:11px; font-weight:600; padding:2px 8px; border-radius:5px; color:var(--cc); background:color-mix(in srgb, var(--cc) 14%, transparent); border:1px solid transparent; white-space:nowrap }
 .mchip:hover, .mchip[aria-pressed="true"] { border-color:color-mix(in srgb, var(--cc) 55%, transparent) }
@@ -1328,6 +1343,17 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mlabedit { display:flex; flex-direction:column; gap:8px; padding:10px; width:250px }
 .mlabedit input, .mstart .wl input { border:1px solid var(--line); border-radius:7px; background:var(--pane); padding:7px 10px; font-size:13px; color:var(--text); outline:none }
 .mlabedit .btn { align-self:flex-start; padding:3px 10px; font-size:12px }
+.mtplb { display:flex; align-items:center; gap:4px; padding:3px 8px; font-size:12px; color:var(--muted) }
+.mtplpop { display:flex; flex-direction:column; gap:8px; padding:6px; width:300px }
+.mtplpop [role="radiogroup"] { display:flex; flex-direction:column }
+.mtplpop [role="radio"] { display:flex; flex-direction:column; align-items:flex-start; gap:1px; padding:6px 9px; border-radius:5px; text-align:left; font-size:12.5px }
+.mtplpop [role="radio"]:hover { background:var(--raised) } .mtplpop [role="radio"][aria-checked="true"] { background:var(--raised); box-shadow:inset 2px 0 var(--brand) }
+.mtplpop small { color:var(--muted); font-size:11.5px; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.mtplpop input { margin:0 4px; border:1px solid var(--line); border-radius:7px; background:var(--pane); padding:7px 10px; font-size:12.5px; color:var(--text); outline:none }
+.mtplown { margin:4px 9px 0; color:var(--faint); font-size:11.5px } .mtplown .mlink { font-size:inherit }
+.mtplgo { display:flex; align-items:center; gap:8px; margin:0 4px 4px }
+.mtplgo small { color:var(--muted); font-size:11.5px }
+.mtplgo .btn { margin-left:auto; padding:4px 12px; font-size:12px }
 .mslack { display:flex; flex-direction:column; gap:9px; padding:12px; width:320px; font-size:12.5px }
 .mslack ol { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:10px }
 .mslack li > small { display:block; margin-top:5px }
@@ -1387,6 +1413,61 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mearlier .sh { font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); padding:4px 4px 2px }
 .mearlier .sess .ico { color:var(--faint) }
 .mearlier .sess[aria-current="true"] .ico { color:var(--text) }
+/* action items: "Open for you" on the home, checkboxes in the summary */
+.mopen { margin:14px 28px 0; border:1px solid var(--line); border-radius:12px; background:var(--pane) }
+.mohd { display:flex; align-items:center; gap:8px; padding:6px 10px 6px 8px }
+.mohd > button { display:flex; align-items:center; gap:7px; height:28px; padding:0 6px; border-radius:6px; font-size:13px }
+.mohd > button .ico { width:12px; height:12px; color:var(--faint) }
+.mohd > button small, .mohd .seg small { color:var(--faint); font-size:11.5px }
+.mohd b { font-weight:600 }
+.mlate { font-size:11.5px; color:var(--err) }
+.mohd .seg { font-size:11.5px } .mohd .seg button { padding:2px 10px }
+.morows { border-top:1px solid var(--line); padding:2px 0 6px }
+.morows .sh { font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); padding:9px 14px 2px }
+.morows .sh.late { color:var(--err) }
+.morows .mlink { margin:4px 14px 2px }
+.morows .sempty { padding:12px }
+.mact { display:flex; align-items:center; gap:10px; padding:3px 14px; min-height:34px }
+.mact:hover { background:var(--raised) }
+.mact .t { flex:1; min-width:0; display:flex; align-items:baseline; gap:8px; text-align:left; color:var(--text); font-size:13px; line-height:1.4 }
+.mact .t b { font-weight:450; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.mact .t small { flex:none; max-width:45%; font-size:11.5px; color:var(--faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.mact .t:disabled { cursor:default; opacity:1 }
+.mact.done .t b { color:var(--faint); text-decoration:line-through }
+.mck { width:16px; height:16px; flex:none; border-radius:4px; border:1.5px solid var(--line2); background:var(--pane); display:grid; place-items:center; padding:0 }
+.mck:hover { border-color:var(--ok) }
+.mck[aria-checked="true"] { background:var(--ok); border-color:var(--ok) }
+.mck .ico { width:11px; height:11px; color:#fff; stroke-width:3 }
+.mdue { font-size:11.5px; color:var(--muted); white-space:nowrap; font-variant-numeric:tabular-nums }
+.mdue.over { color:var(--err) }
+.mact.done .mdue { color:var(--faint) }
+.mjump { font:500 10.5px/1.6 var(--mono); padding:0 6px; border-radius:5px; color:var(--db); background:color-mix(in srgb, var(--db) 12%, transparent) }
+.mjump:hover { background:color-mix(in srgb, var(--db) 24%, transparent) }
+.msum .macts { white-space:normal; margin:2px -14px 8px }
+.msum .mact .t { font-size:15px; line-height:1.55; white-space:normal }
+.msum .mact .t b { white-space:normal }
+.msum .mact { align-items:flex-start }
+.msum .mact .t { display:block }
+.msum .mact .t small { margin-left:8px }
+.msum .mact .mck { margin-top:4px }
+.msum .mact .mdue, .msum .mact .mjump { margin-top:4px }
+.msum .macts .sh { font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); padding:10px 14px 2px }
+.msum .macts summary.sh { display:flex; align-items:center; gap:4px; cursor:pointer; list-style:none } .msum .macts summary.sh::-webkit-details-marker { display:none }
+.msum .macts summary.sh .ico { width:11px; height:11px; transition:rotate .15s } .msum .macts details[open] > summary .ico { rotate:90deg }
+.msum .mact:hover { background:color-mix(in srgb, var(--text) 4%, transparent); border-radius:7px }
+.toast button { margin-left:12px; color:inherit; font:inherit; text-decoration:underline }
+/* "Call ended": a corner card counting down to the stop */
+.mended { position:fixed; z-index:59; right:12px; top:52px; display:flex; gap:12px; align-items:flex-start; padding:12px 14px; background:var(--pane); border:1px solid var(--line2); border-radius:10px; box-shadow:0 8px 28px rgba(0,0,0,.14); font-size:12px }
+.mended > div > b { display:block; font-size:13px }
+.mended small { color:var(--muted) }
+.mended .ring { position:relative; flex:none; width:36px; height:36px; display:grid; place-items:center }
+.mended .ring svg { position:absolute; inset:0; transform:rotate(-90deg); fill:none; stroke-width:3 }
+.mended .ring circle:first-child { stroke:var(--line2) }
+.mended .ring circle + circle { stroke:var(--err); stroke-dasharray:100; stroke-linecap:round; transition:stroke-dashoffset .25s linear }
+.mended .ring b { font-size:11px; font-variant-numeric:tabular-nums }
+.mendb { display:flex; gap:6px; margin-top:8px }
+.mendb .btn { padding:4px 10px }
+.mendb .btn.go kbd { background:transparent; color:inherit; border-color:currentColor; opacity:.7 }
 .mhside { display:flex; min-width:0; min-height:0; padding:12px 12px 12px 0 }
 .mhside > .pane { flex:1; min-width:0 }
 .mhome.chat .cev .cppl { display:none } /* Coming up beside the chat: the guests make way for the event's name and time */
@@ -1435,18 +1516,17 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .cev .t small { font-size:11.5px; color:var(--faint) }
 .cev .t small.soon { color:var(--ok); font-weight:500 }
 .cev .cppl { font-size:11.5px; color:var(--faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:200px }
-.cev .chint { display:none; align-items:center; gap:5px; font-size:12px; font-weight:600; color:var(--rec); white-space:nowrap }
-.cev .chint .ico { color:inherit }
+.cev .chint { display:none; align-items:center; gap:5px; font-size:12px; font-weight:600; color:var(--muted); white-space:nowrap }
 .cev:hover .chint, .cev:focus-visible .chint { display:inline-flex }
-.cev:hover .cppl, .cev:focus-visible .cppl { display:none }
+.cev:hover .cppl, .cev:focus-visible .cppl, .cev:hover .cpen, .cev:focus-visible .cpen { display:none }
 .cev .cok { display:inline-flex; align-items:center; gap:4px; font-size:11.5px; color:var(--faint); white-space:nowrap }
 .cev .cok .ico { color:var(--ok) }
 .cev .cjoin { width:26px; height:26px; border-radius:6px; display:grid; place-items:center; flex:none }
 .cev .cjoin .ico { color:var(--ok) }
 .cev .cjoin:hover { background:var(--line) }
 .cev.done .t b { color:var(--muted) }
-.cev.past { opacity:.5; cursor:default }
-.cev.past:hover { background:none }
+.cev.past .t, .cev.past .mchip { opacity:.6 }
+.cev .chint .ico, .cev .cpen .ico { color:inherit }
 .cweek { display:grid; border:1px solid var(--line); border-radius:12px; background:var(--pane); overflow:hidden; font-size:11.5px }
 .cweek .whd { padding:8px 8px 6px; border-bottom:1px solid var(--line); border-left:1px solid var(--line); color:var(--faint); display:flex; gap:6px; align-items:baseline; text-transform:capitalize }
 .cweek .whd:first-child { border-left:0 }
@@ -1462,7 +1542,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .wb b .ico { width:11px; height:11px; color:var(--ok) }
 .wb small { color:var(--muted) }
 .wb.done, .wb.past { opacity:.55 }
-.wb.past { cursor:default }
 .wb.live { outline:1.5px solid var(--rec); opacity:1 }
 .wnow { position:absolute; left:0; right:0; height:2px; background:var(--rec); z-index:1; pointer-events:none }
 .wnow::before { content:""; position:absolute; left:-4px; top:-3px; width:8px; height:8px; border-radius:50%; background:var(--rec) }
@@ -1612,6 +1691,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tdots button.go { color:var(--ok); border-color:color-mix(in srgb, var(--ok) 50%, var(--line)) }
 @container pane (max-width: 720px) { .tcol { display:none } .tdots { display:flex } }
 .comp .chips { display:flex; gap:6px; flex-wrap:wrap; padding:9px 10px 0 }
+.comp .chips.one { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none } .comp .chips.one .chip { flex:none }
 .comp .chips .chip { display:inline-flex; align-items:center; gap:6px; height:24px; padding:0 10px 0 8px; border-radius:12px; border:1px solid var(--line2); color:var(--muted); font-size:12px; background:var(--pane) }
 .comp .chips .chip .g { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
 .comp .chips .chip:hover { color:var(--text); border-color:var(--faint) }

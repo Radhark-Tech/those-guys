@@ -263,7 +263,7 @@ function check() {
   const e = events.find((x) => x.meetUrl && !nudged.has(x.key) && x.start - 5 * 60_000 <= now && now < Math.min(x.end, x.start + 5 * 60_000))
   if (!e) return
   nudged.add(e.key)
-  if (meetings.listMeetings().some((m) => m.event?.key === e.key)) return // recorded already (a restart mid-meeting)
+  if (meetings.listMeetings().some((m) => !m.prep && m.event?.key === e.key)) return // recorded already (a restart mid-meeting)
   const ev = eventFor(e.key)!
   if (!quick.isOpen()) return setNudge(ev)
   // the quick bar is in use: a notification instead, so what's typed there stays

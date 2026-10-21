@@ -16,7 +16,8 @@
 //   meetingd screens <dir> <started-ms> [--debug]
 //                                     until stdin EOF: every 3s, the call windows (Gather, Meet, Teams, Zoom); one showing
 //                                     a screen someone else shares that settled on something new goes into <dir> as
-//                                     <hh-mm-ss>.jpg, {"t":"shot","file"} (needs Screen Recording); --debug: {"t":"debug",…} per look
+//                                     <hh-mm-ss>.jpg, {"t":"shot","file"} (needs Screen Recording); --debug: {"t":"debug",…} per look;
+//                                     {"t":"gone"} once the call's window (or tab) was there and isn't for two looks, {"t":"back"} if it returns
 //
 // Events: {"t":"status","s":"installing"|"recording"|"paused"|"stopped"}, {"t":"seg","who":"me"|"them","text","final","began"}
 //         (began: epoch ms the utterance was first heard),
@@ -792,10 +793,19 @@ func screens(_ dir: String, _ startedAt: Double, _ debug: Bool) async -> Never {
   var kept: [CGWindowID: VNFeaturePrintObservation] = [:] // and the last one kept
   var grays: [CGWindowID: Gray] = [:] // each call window's previous frame's pixels
   var keptAt = -GAP, shots = 0
+  var seen = false, missing = 0 // a call window was there; looks since there was none
   while true {
     let wins: [SCWindow]
     do { wins = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false).windows.filter(isCall) }
     catch { fail("Couldn't see the call's window: \(error.localizedDescription)") }
+    if !wins.isEmpty {
+      if missing >= 2 { emit(["t": "back"]) }
+      seen = true
+      missing = 0
+    } else if seen {
+      missing += 1
+      if missing == 2 { emit(["t": "gone"]) }
+    }
     for w in wins where shots < MAX_SHOTS {
       let filter = SCContentFilter(desktopIndependentWindow: w)
       let cfg = SCStreamConfiguration()

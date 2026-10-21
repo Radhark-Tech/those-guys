@@ -108,9 +108,9 @@ export interface AppState {
   meetings: Meeting[]
   /** The meeting open in its view ('new' = the start form, with a title from the "Meeting started?" prompt), and its chat beside it. */
   /** `find`: words from the search to mark in it; `at`: a transcript time (hh:mm:ss) to show; no id with a chat: an Ask across meetings on the home. */
-  meetSel: { id: string | 'new' | null; chatId?: string; title?: string; find?: string; at?: string }
+  meetSel: { id: string | 'new' | null; chatId?: string; title?: string; find?: string; at?: string; ev?: string } // ev: an event's prep page
   /** The meeting being recorded: its status, what each side is saying right now, and the lines finished while this window watched. */
-  meetLive: (MeetingState & { vol: { me: string; them: string }; lines: string[]; warn?: string; lang?: MeetingLang }) | null
+  meetLive: (MeetingState & { vol: { me: string; them: string }; lines: string[]; warn?: string; lang?: MeetingLang; ended?: number }) | null // ended: "Call ended" stops it then
   /** Its audio meters, apart: they move four times a second and only the meters need to know. */
   meetLevel: { me: number; them: number }
   /** Google Calendar (null until first read): the accounts, their events, and whether this build can sign in at all. */
@@ -128,6 +128,7 @@ export interface AppState {
   limits: Record<string, RateLimit>
   git: Record<string, GitStatus | null>
   toast: string | null
+  toastUndo: (() => void) | null
 }
 
 export const useApp = create<AppState>(() => ({
@@ -167,6 +168,7 @@ export const useApp = create<AppState>(() => ({
   limits: {},
   git: {},
   toast: null,
+  toastUndo: null,
 }))
 
 /** Unsent composer text per chat; set one before its pane mounts to prefill it. */
@@ -338,10 +340,11 @@ export const ago = (ms: number) => {
 }
 
 let tt: ReturnType<typeof setTimeout>
-export function toast(msg: string) {
-  set({ toast: msg })
+/** `undo`: an Undo button in it, kept up a bit longer. */
+export function toast(msg: string, undo?: () => void) {
+  set({ toast: msg, toastUndo: undo ?? null })
   clearTimeout(tt)
-  tt = setTimeout(() => set({ toast: null }), 3200)
+  tt = setTimeout(() => set({ toast: null, toastUndo: null }), undo ? 6000 : 3200)
 }
 
 const MODEL_KEY = 'tg.model'

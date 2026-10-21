@@ -1,7 +1,7 @@
 import { create } from 'zustand'
-import { kbd } from './api'
+import { call, kbd } from './api'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { useApp } from './state/store'
+import { useApp, set } from './state/store'
 import { t } from '../shared/i18n'
 
 /* One menu and one popover at a time, positioned in viewport coordinates. */
@@ -169,9 +169,55 @@ export const NewButton = ({ title, onClick }: { title: string; onClick: () => vo
   </button>
 )
 
+/** The call's window closed (or its event ended and it went quiet): the recording stops when the ring runs out. `bar`: a banner on the meeting's own page instead of the corner card. */
+export function CallEnded({ until, bar }: { until: number; bar?: boolean }) {
+  const [now, setNow] = useState(Date.now)
+  const title = useApp((s) => s.meetings.find((m) => m.id === s.meetLive?.id)?.title)
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 250)
+    // Enter / Esc answer it, unless they're typing somewhere
+    const key = (e: KeyboardEvent) => {
+      const ui = useUi.getState() // nor when a menu, a popover, a dialog or a focused control owns the key
+      if ((e.key !== 'Enter' && e.key !== 'Escape') || ui.menu || ui.pop || ui.confirm || ui.view || (e.target as Element).closest?.('input, textarea, select, button, a, [role="button"], [role="menuitem"], [contenteditable]:not([contenteditable="false"])')) return
+      e.preventDefault()
+      e.stopPropagation()
+      call(e.key === 'Enter' ? 'meetings:stop' : 'meetings:keep')
+    }
+    addEventListener('keydown', key, true)
+    return () => { clearInterval(id); removeEventListener('keydown', key, true) }
+  }, [])
+  const left = Math.max(0, Math.ceil((until - now) / 1000))
+  if (bar) return (
+    <div className="wban warn" role="alertdialog" aria-label={t('Call ended. Stop recording?')}>
+      <b>{t('Call ended. Stop recording?')}</b> <span>{t('It stops by itself in {n}s.', { n: left })}</span>
+      <button className="btn" onClick={() => call('meetings:keep')}>{t('Keep recording')} <kbd>Esc</kbd></button>
+      <button className="btn go" onClick={() => call('meetings:stop')}>{t('Stop now')} <kbd>↩</kbd></button>
+    </div>
+  )
+  return (
+    <div className="mended" role="alertdialog" aria-label={t('Call ended. Stop recording?')}>
+      <span className="ring">
+        <svg viewBox="0 0 36 36" aria-hidden><circle cx="18" cy="18" r="15" pathLength="100" /><circle cx="18" cy="18" r="15" pathLength="100" style={{ strokeDashoffset: 100 - (left / 30) * 100 }} /></svg>
+        <b>{left}</b>
+      </span>
+      <div>
+        <b>{t('Call ended. Stop recording?')}</b>
+        <small>{title && `${title} · `}{t('It stops by itself in {n}s.', { n: left })}</small>
+        <div className="mendb">
+          <button className="btn" onClick={() => call('meetings:keep')}>{t('Keep recording')} <kbd>Esc</kbd></button>
+          <button className="btn go" onClick={() => call('meetings:stop')}>{t('Stop now')} <kbd>↩</kbd></button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function Overlays() {
   const { menu, pop, confirm, view } = useUi()
   const toast = useApp((s) => s.toast)
+  const undo = useApp((s) => s.toastUndo)
+  // on the meeting's own page it's a banner there instead
+  const ended = useApp((s) => (s.meetLive?.status === 'recording' && !(s.view === 'meetings' && s.meetSel.id === s.meetLive.id) ? s.meetLive.ended : undefined))
   useEffect(() => {
     const down = (e: MouseEvent) => {
       const t = e.target as Element
@@ -196,7 +242,8 @@ export function Overlays() {
       {menu && <Menu />}
       {confirm && <Confirm />}
       {view && <Viewer />}
-      {toast && <div className="toast" role="status">{toast}</div>}
+      {ended && <CallEnded until={ended} />}
+      {toast && <div className="toast" role="status">{toast}{undo && <button onClick={() => (undo(), set({ toast: null, toastUndo: null }))}>{t('Undo')}</button>}</div>}
     </>
   )
 }

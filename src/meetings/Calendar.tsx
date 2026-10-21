@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useApp, set, shown, toast } from '../state/store'
-import { openMeeting, quickMeeting, recordEvent, refreshCal } from '../state/actions'
+import { openMeeting, quickMeeting, recordEvent, refreshCal, refreshMeetings } from '../state/actions'
 import { call, canRecordMeetings, errText } from '../api'
 import { closePop, confirmDlg, openMenu, popAt, type MenuItem } from '../ui'
 import type { CalEvent, Meeting } from '../../shared/types'
@@ -8,7 +8,7 @@ import { dateLocale, t } from '../../shared/i18n'
 
 /**
  * Google Calendar in Meetings (main/gcal.ts reads it): what's coming up as a list or a week, where clicking a meeting
- * records it; the next one in the rail; the accounts and calendars that count; and a recorded meeting's event.
+ * opens its notes (its prep page until it's recorded); the next one in the rail; the accounts and calendars that count; and a recorded meeting's event.
  */
 
 const G = ({ children }: { children: ReactNode }) => <svg className="ico" viewBox="0 0 24 24" aria-hidden>{children}</svg>
@@ -16,6 +16,7 @@ export const CAL = <G><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><pat
 export const VIDEO = <G><rect x="3" y="6.5" width="12.5" height="11" rx="2.5" /><path d="M15.5 10.5l5.5-3v9l-5.5-3" /></G>
 const MIC = <G><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></G>
 const CHECK = <G><path d="M5 12.5l4.5 4.5L19 7.5" /></G>
+export const PEN = <G><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" /></G>
 const PREV = <G><path d="M15 6l-6 6 6 6" /></G>
 const NEXT = <G><path d="M9 6l6 6-6 6" /></G>
 
@@ -32,7 +33,7 @@ const dayOf = (ms: number) => new Date(ms).setHours(0, 0, 0, 0)
 const plusDays = (ms: number, n: number) => new Date(ms).setDate(new Date(ms).getDate() + n) // DST-safe
 const monday = (ms: number) => plusDays(dayOf(ms), -((new Date(ms).getDay() + 6) % 7))
 /** Now, again every 30 seconds: countdowns and "starting soon" move on their own. */
-function useNow(every = 30_000) {
+export function useNow(every = 30_000) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const i = setInterval(() => setNow(Date.now()), every)
@@ -52,17 +53,20 @@ const useRecorded = () => {
   return useMemo(() => new Map(meetings.flatMap((m) => (m.event ? [[m.event.key, m] as const] : []))), [meetings])
 }
 
-/** Clicking a meeting: open it once recorded, else record it now (asking first when it isn't about to start). */
-function pick(ev: CalEvent, rec: Map<string, Meeting>) {
-  const m = rec.get(ev.key)
+/** Clicking a meeting: open it once recorded, else its prep page (notes before it, a brief, recording it). */
+async function pick(ev: CalEvent) {
+  await refreshMeetings().catch(() => {}) // the list loads with Meetings' view, and the rail opens one from any view
+  const m = useApp.getState().meetings.find((x) => !x.prep && x.event?.key === ev.key)
   if (m) return openMeeting(m.id)
-  const live = useApp.getState().meetLive
-  if (live) return toast(t('A meeting is being recorded. Stop it to start another.'))
-  const now = Date.now()
-  if (now >= ev.end) return
-  if (ev.start - now < 15 * 60_000) return void recordEvent(ev)
+  set({ view: 'meetings', meetSel: { id: null, ev: ev.key } })
+}
+
+/** Record the event now (into its prepped notes, main sees to that), asking first when it isn't about to start; `join` opens its call too. */
+export function record(ev: CalEvent, join = false) {
+  if (useApp.getState().meetLive) return toast(t('A meeting is being recorded. Stop it to start another.'))
+  if (ev.start - Date.now() < 15 * 60_000) return void recordEvent(ev, join)
   const when = new Date(ev.start).toLocaleString(dateLocale(), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-  confirmDlg({ title: t('Record “{name}” now?', { name: ev.title }), body: t('It’s on {when}. Recording starts right away.', { when }), yes: t('Record now'), onYes: () => void recordEvent(ev) })
+  confirmDlg({ title: t('Record “{name}” now?', { name: ev.title }), body: t('It’s on {when}. Recording starts right away.', { when }), yes: t('Record now'), onYes: () => void recordEvent(ev, join) })
 }
 
 /* ---------- Meetings' home ---------- */
@@ -133,22 +137,24 @@ function List({ start, now, rec }: { start: number; now: number; rec: Map<string
 
 function Row({ e, now, rec }: { e: CalEvent; now: number; rec: Map<string, Meeting> }) {
   const liveId = useApp((s) => s.meetLive?.id)
-  const m = rec.get(e.key)
+  const p = rec.get(e.key)
+  const m = p && !p.prep ? p : undefined // recorded
   const live = !!m && m.id === liveId
   const past = !m && now >= e.end
   const soon = !m && !past && e.start - now < 15 * 60_000
   const range = `${hm(e.start)} – ${hm(e.end)}`
   return (
-    <div className={`cev${past ? ' past' : ''}${m ? ' done' : ''}`} style={{ ['--cc' as any]: e.color }} role="button" tabIndex={past ? -1 : 0}
-      onClick={() => pick(e, rec)} onKeyDown={(k) => k.key === 'Enter' && pick(e, rec)}
-      title={m ? t('Open the meeting') : past ? undefined : t('Record it now')}>
+    <div className={`cev${past ? ' past' : ''}${m ? ' done' : ''}`} style={{ ['--cc' as any]: e.color }} role="button" tabIndex={0}
+      onClick={() => void pick(e)} onKeyDown={(k) => k.key === 'Enter' && void pick(e)}
+      title={m ? t('Open the meeting') : t('Open its notes')}>
       <span className="t">
         <b>{e.title}</b>
         <small className={soon || live ? 'soon' : ''}>{live ? t('Recording') : soon ? (now >= e.start ? t('Now · {time}', { time: range }) : t('Starting soon · {time}', { time: range })) : range}</small>
       </span>
       {e.label && <span className="mchip" style={tint(e.label)} title={t('Who it’s for, guessed from earlier meetings and the guests’ email')}>{shown(e.label)}</span>}
       {!!e.attendees.length && <span className="cppl">{who(e)}</span>}
-      {m ? <span className="cok">{CHECK}{live ? t('Recording') : t('Recorded')}</span> : !past && <span className="chint">{MIC}{t('Record now')}</span>}
+      {m ? <span className="cok">{CHECK}{live ? t('Recording') : t('Recorded')}</span> : p ? <span className="cok cpen" title={t('Has notes')}>{PEN}</span> : past && <span className="cok">{t('Not recorded')}</span>}
+      {!m && <span className="chint">{PEN}{t('Notes')}</span>}
       {e.meetUrl && !past && <a className="cjoin" href={e.meetUrl} target="_blank" rel="noreferrer" title={t('Open the call')} aria-label={t('Open the call')} onClick={(x) => x.stopPropagation()}>{VIDEO}</a>}
     </div>
   )
@@ -207,7 +213,8 @@ function Week({ start, now, rec }: { start: number; now: number; rec: Map<string
           <div key={d} className="wcol" style={{ height, ['--h' as any]: `${H}px` }}>
             {d === dayOf(now) && hour(now) >= lo && hour(now) <= hi && <div className="wnow" style={{ top: (hour(now) - lo) * H }} />}
             {es.map((e) => {
-              const m = rec.get(e.key)
+              const p = rec.get(e.key)
+              const m = p && !p.prep ? p : undefined
               const { i, n } = ln.get(e.key)!
               const top = Math.max(0, (hour(e.start) - lo) * H)
               const bottom = Math.min(height, (dayOf(e.end) > d ? 24 - lo : hour(e.end) - lo) * H)
@@ -215,9 +222,9 @@ function Week({ start, now, rec }: { start: number; now: number; rec: Map<string
               return (
                 <div key={e.key} className={`wb${m ? ' done' : ''}${past ? ' past' : ''}${m && m.id === liveId ? ' live' : ''}`}
                   style={{ ['--cc' as any]: e.color, top, height: Math.max(18, bottom - top - 2), left: `calc(${(i / n) * 100}% + 2px)`, width: `calc(${100 / n}% - 4px)` }}
-                  title={`${e.title} · ${hm(e.start)} – ${hm(e.end)}${m ? '' : past ? '' : `\n${t('Record it now')}`}`}
-                  onClick={() => pick(e, rec)}>
-                  <b>{e.title}{m && CHECK}</b>
+                  title={`${e.title} · ${hm(e.start)} – ${hm(e.end)}${m ? '' : `\n${t('Open its notes')}`}`}
+                  onClick={() => void pick(e)}>
+                  <b>{e.title}{m ? CHECK : p && PEN}</b>
                   {bottom - top >= 34 && <small>{hm(e.start)}</small>}
                 </div>
               )
@@ -242,9 +249,8 @@ export function NextMeeting() {
   const agenda = (): MenuItem[] => {
     const row = (e: CalEvent): MenuItem => ({
       icon: <span className="cdot" style={{ background: e.color }} />,
-      label: <span className="cag"><time>{hm(e.start)}</time>{e.title}{rec.has(e.key) && CHECK}</span>,
-      disabled: !rec.has(e.key) && Date.now() >= e.end,
-      onClick: () => pick(e, rec),
+      label: <span className="cag"><time>{hm(e.start)}</time>{e.title}{rec.get(e.key) && (rec.get(e.key)!.prep ? PEN : CHECK)}</span>,
+      onClick: () => void pick(e),
     })
     const today = events!.filter((e) => dayOf(e.start) === dayOf(now))
     const tomorrow = events!.filter((e) => dayOf(e.start) === plusDays(dayOf(now), 1))
@@ -317,9 +323,8 @@ export function CalendarSettings({ children }: { children?: ReactNode }) {
 
 /* ---------- a meeting recorded from an event ---------- */
 
-/** Under its name: when, who was invited, its call and the event; and whether its summary is on the event. */
-export function EventLine({ m }: { m: Meeting }) {
-  const e = m.event!
+/** Under its name: when, who was invited, its call and the event; and whether its summary is on the event (`on`). */
+export function EventLine({ e, on }: { e: CalEvent; on?: number }) {
   return (
     <div className="mevt">
       {CAL}
@@ -327,7 +332,7 @@ export function EventLine({ m }: { m: Meeting }) {
       {!!e.attendees.length && <span title={e.attendees.map((a) => a.name ?? a.email).join(', ')}>· {who(e, 3)}</span>}
       {e.meetUrl && <a href={e.meetUrl} target="_blank" rel="noreferrer">{new URL(e.meetUrl).host}</a>}
       {e.htmlLink && <a href={e.htmlLink} target="_blank" rel="noreferrer">{t('Open in Calendar')}</a>}
-      {m.onEvent && <span className="mon">{CHECK}{t('On the event')}</span>}
+      {on && <span className="mon">{CHECK}{t('On the event')}</span>}
     </div>
   )
 }

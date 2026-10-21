@@ -277,17 +277,34 @@ export interface Meeting {
   event?: CalEvent
   /** When its summary was last added to that event's description. */
   onEvent?: number
+  /** The summary template it's summarized with (a SummaryTemplate id); none is Auto. */
+  template?: string
+  /** Notes written for its event before (or without) recording it: no transcript yet, `startedAt` the event's. */
+  prep?: boolean
+  /** The user edited summary.md since it was written: regenerating keeps their version as summary.edited.md. */
+  edited?: boolean
+}
+/** How a summary is laid out: built in, or a file in ~/those-guys/meetings/templates. */
+export interface SummaryTemplate {
+  id: string
+  name: string
+  sections: string[]
+  instructions: string
 }
 /** A meeting found by Meetings' search: its first match (the name, a summary line, or a transcript line and its time) and how many it has. */
 export interface MeetingHit {
   id: string
-  where: 'name' | 'summary' | 'transcript'
+  where: 'name' | 'summary' | 'notes' | 'transcript'
   text: string
   at?: string
   n: number
 }
 /** An action item: from a summary's actions.json (written by the summary chat), or read off an older summary's action items. */
-export type ActionItem = { text: string; owner?: string; due?: string }
+/** `due`: YYYY-MM-DD (free text in older actions.json); `at`: the transcript's hh:mm:ss where it was agreed; `done`/`doneAt`: ticked by the user (actions.json only); `earlier`: carried on from an earlier meeting. */
+export type ActionItem = { text: string; owner?: string; due?: string; at?: string; done?: boolean; doneAt?: number; earlier?: boolean }
+/** An actions.json item and its place in the file (what a tick points at); on Meetings' home also its meeting and whether it's the user's. */
+export type StoredItem = ActionItem & { i: number }
+export type OpenItem = StoredItem & { id: string; mine: boolean }
 /** Before a meeting: the last related one and what was still open after it (`known`: from its actions.json, so done ones are out). */
 export interface MeetingBrief {
   id: string
@@ -423,7 +440,10 @@ export type ReviewEvent = 'approve' | 'request-changes' | 'comment'
 export type TestMode = 'together' | 'alone'
 
 /** hh:mm:ss, `ms` after the meeting started: the transcript's clock, and its snapshots' names (with - for :). */
-export const meetingClock = (ms: number) => new Date(Math.max(0, ms)).toISOString().slice(11, 19)
+export const meetingClock = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000)), p = (n: number) => String(n).padStart(2, '0')
+  return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}` // past 24h too, like meetingd's snapshot names
+}
 
 /** A snapshot summary.md shows next to what was said about it, on its own line: ![what it shows](snapshots/hh-mm-ss.jpg). */
 export const SNAPSHOT_LINE = /^\s*!\[([^\]\n]*)\]\(snapshots\/(\d\d-\d\d-\d\d\.jpg)\)\s*$/
@@ -582,4 +602,23 @@ export interface PortConflict {
   original: string | null // the command that failed, when the shell knows it
   holder: { pid: number; process: string; project?: string; docker?: string } | null
   again: boolean // the rerun on another port hit it too: the port is set in the code, so no second move
+}
+
+const ACTIONS = /^#{1,6}\s*\W*\s*(action items?|next steps|itens de a[çc][ãa]o|a[çc][õo]es|pr[óo]ximos passos|tarefas|encaminhamentos)/i
+const BULLET = /^\s*(?:[-*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*\S)/
+/** Where a summary's action items are: the bullet lines under its action items heading. */
+export function actionLines(lines: string[]): number[] {
+  const out: number[] = []
+  const from = lines.findIndex((l) => ACTIONS.test(l.trim()))
+  for (let i = from + 1; from >= 0 && i < lines.length && !/^#{1,6}\s/.test(lines[i]); i++) if (BULLET.test(lines[i])) out.push(i)
+  return out
+}
+/** The bullets under a summary's action items heading; "**Owner:** text" or "Owner: text" gives the owner. */
+export function actionItems(summary: string): ActionItem[] {
+  const lines = summary.split('\n')
+  return actionLines(lines).map((n) => {
+    const b = BULLET.exec(lines[n])!
+    const o = /^\*\*([^*]+?):?\*\*:?\s*(.+)$/.exec(b[1]) ?? /^(\p{Lu}[\p{L}'.-]*(?:\s+(?:\p{Lu}[\p{L}'.-]*|d[aeo]s?)){0,3}):\s+(.+)$/u.exec(b[1]) // "**Name:** text" or "Name Surname: text"
+    return o ? { text: o[2], owner: o[1].trim() } : { text: b[1].replace(/\*\*/g, '') }
+  })
 }

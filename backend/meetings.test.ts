@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 
 const fake = vi.hoisted(() => ({ home: '', procs: [] as any[], sent: [] as [string, any][], fired: [] as [string, string][], created: [] as any[], messages: [] as string[], titles: [] as [string, string][], firedAs: [] as string[], onSend: null as null | (() => void), screen: 'denied' }))
@@ -30,6 +30,7 @@ vi.mock('./chats', () => ({
   markDone: vi.fn(),
   setMode: (id: string, mode: string) => void (fake.created.find((c) => c.id === id).mode = mode),
   showApp: () => true,
+  appWindow: () => null,
   sendTo: (_to: string, ch: string, payload: unknown) => void fake.sent.push([ch, payload]),
   setTitle: (id: string, title: string) => void fake.titles.push([id, title]),
   createChat: (projectId: string, model: unknown, mode: string, extra: any) => {
@@ -53,8 +54,8 @@ vi.mock('./workflows', async () => ({
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
-import { actionItems, askChat, brief, getMeeting, listMeetings, meetingChat, nameFrom, openItems, pauseMeeting, previous, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current } from './meetings'
-import { transcriptLine } from '../shared/types'
+import { askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
+import { actionItems, transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
 
 const model = { accountId: 'a1', model: 'm', effort: 'high' }
@@ -70,6 +71,7 @@ describe('transcript lines', () => {
   it('stamp the time since the meeting started', () => {
     expect(transcriptLine('them', 723_400, 'olá')).toBe('**Them** [00:12:03]: olá\n\n')
     expect(transcriptLine('me', -5, 'hi')).toBe('**Me** [00:00:00]: hi\n\n')
+    expect(transcriptLine('me', 25 * 3600_000 + 61_000, 'resumed')).toBe('**Me** [25:01:01]: resumed\n\n') // a day later, not back to 01
   })
 })
 
@@ -114,6 +116,27 @@ describe('a recording', () => {
     expect(getMeeting(m.id).transcript).toMatch(/Antes\.\n\n_Resumed .*_\n\n\*\*Me\*\* \[00:01:01\]: Depois\.\n\n$/)
     expect(listMeetings()).toHaveLength(1)
     expect(() => resumeMeeting('nope')).toThrow(/gone/)
+  })
+
+  it('records a prepped event into its notes, its transcript and clock starting then', async () => {
+    const ev = { key: 'k1', title: 'Globex review', start: new Date(2026, 9, 21, 11).getTime(), end: new Date(2026, 9, 21, 12).getTime(), attendees: [], color: '' } as any
+    const p = prepMeeting('pt-BR', ev, 'Globex')
+    expect(p).toMatchObject({ id: '2026-10-21-1100-globex-review', prep: true, startedAt: ev.start, label: 'Globex' })
+    saveNotes(p.id, '- retry policy')
+    expect(prepped('k1')?.id).toBe(p.id)
+    const q = prepMeeting('pt-BR', { ...ev, key: 'k2' })
+    saveNotes(q.id, ' ') // its notes cleared: no prep left behind
+    expect(prepped('k2')).toBeUndefined()
+    expect(fake.sent).toContainEqual(['meetings:changed', null])
+    const m = resumeMeeting(p.id)
+    expect(m.prep).toBeUndefined()
+    expect(prepped('k1')).toBeUndefined()
+    say(fake.procs[0], { t: 'seg', who: 'me', text: 'Oi.', final: true, began: m.startedAt + 2000 })
+    await tick()
+    fake.procs[0].emit('close', 0)
+    const d = getMeeting(p.id)
+    expect(d.notes).toBe('- retry policy')
+    expect(d.transcript).toMatch(/^# Globex review\n\n_.*_\n\n\*\*Me\*\* \[00:00:02\]: Oi\.\n\n$/)
   })
 
   it('records from the picked mic and passes its levels and warnings on', async () => {
@@ -201,6 +224,49 @@ describe('snapshots', () => {
     expect(fake.procs[2].stdin.end).toHaveBeenCalled()
   })
 
+  it('asks to stop once the call is gone and quiet, and stops 30s later unless kept', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      fake.screen = 'granted'
+      const m = startMeeting('Demo', 'en-US')
+      const [rec, shots] = fake.procs
+      say(rec, { t: 'status', s: 'recording' })
+      say(shots, { t: 'gone' })
+      say(rec, { t: 'seg', who: 'them', text: 'Tchau!', final: true, began: Date.now() })
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(fake.sent.some(([c]) => c === 'meeting:ended')).toBe(false) // someone spoke just now
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(fake.sent).toContainEqual(['meeting:ended', { id: m.id, until: expect.any(Number) }])
+      keepRecording()
+      expect(fake.sent.at(-1)).toEqual(['meeting:ended', { id: m.id }])
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(rec.stdin.write).not.toHaveBeenCalledWith('stop\n') // kept, and not asked again
+      expect(fake.sent.filter(([c, p]) => c === 'meeting:ended' && p.until)).toHaveLength(1)
+      rec.emit('close', 0)
+
+      // an event that ended before the recording began (recorded or resumed later): its end doesn't count
+      const past = { key: 'p', title: 'Past', start: Date.now() - 3600_000, end: Date.now() - 6 * 60_000, attendees: [], color: '' } as any
+      startMeeting('Past', 'en-US', undefined, undefined, past)
+      say(fake.procs[2], { t: 'status', s: 'recording' })
+      await vi.advanceTimersByTimeAsync(3 * 60_000)
+      expect(fake.sent.filter(([c, p]) => c === 'meeting:ended' && p.until)).toHaveLength(1)
+      fake.procs[2].emit('close', 0)
+
+      // its event ended 5+ minutes ago and no one spoke for 2: asked, then stopped
+      const ev = { key: 'k', title: 'Late', start: Date.now() - 3600_000, end: Date.now() + 60_000, attendees: [], color: '' } as any
+      startMeeting('Late', 'en-US', undefined, undefined, ev)
+      const late = fake.procs[4]
+      say(late, { t: 'status', s: 'recording' })
+      await vi.advanceTimersByTimeAsync(6 * 60_000 + 5000)
+      expect(fake.sent.filter(([c, p]) => c === 'meeting:ended' && p.until)).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(late.stdin.write).toHaveBeenCalledWith('stop\n')
+      late.emit('close', 0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('need Screen Recording: none taken, and the recording says why', async () => {
     const m = startMeeting('Demo', 'en-US')
     expect(fake.procs).toHaveLength(1)
@@ -239,6 +305,54 @@ describe('meeting chats', () => {
     expect(fake.fired).toEqual([['meeting-summary', dir]])
   })
 
+  it('the summary is told who was there, how names are spelled, and dates and times for actions.json', async () => {
+    put('old', { title: 'Pricing review', startedAt: 1, label: 'Acme', event: { ...ev('o@1'), attendees: [{ email: 'carla@acme.com' }] } })
+    put('now', { title: 'Weekly', startedAt: new Date(2026, 9, 20, 10).getTime(), event: { ...ev('n@2'), attendees: [{ email: 'ana.souza@acme.com' }, { name: 'Bob Lee', email: 'b@x.com' }] } }, { 'transcript.md': '**Them** [00:00:01]: we ship friday\n' })
+    summarize('now', model)
+    await tick()
+    expect(fake.messages[0]).toMatch(/spelled like this .*: Acme, Weekly, Ana Souza, Bob Lee, Pricing review, Carla\. /)
+    expect(fake.messages[0]).toMatch(/Invited: .+, Ana Souza, Bob Lee\. .*never a placeholder/)
+    expect(fake.messages[0]).toMatch(/about \d+ words/)
+    expect(fake.messages[0]).toMatch(/"due": "YYYY-MM-DD", "at": "hh:mm:ss"[\s\S]*Tuesday 2026-10-20/)
+    put('m', {}, { 'actions.json': JSON.stringify({ open: [{ text: 'Ship', owner: 'Ana Souza', due: '2026-10-23', at: '00:00:01' }, { text: 'Old', due: 'next week' }] }) })
+    expect(openItems('m').items).toEqual([{ text: 'Ship', owner: 'Ana Souza', due: '2026-10-23', at: '00:00:01' }, { text: 'Old', due: 'next week' }]) // old free-text dues still read
+  })
+
+  it('a template shapes the summary and stays in meeting.json; one in templates/ is read, and replaces a built-in of its name', async () => {
+    const dir = join(fake.home, 'those-guys', 'meetings', 'templates')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'board.md'), '---\nname: "Board update"\n---\nMetrics first, then asks.\n')
+    writeFileSync(join(dir, 'daily.md'), 'Just blockers.')
+    expect(templates().map((x) => x.id)).toEqual(['auto', '1on1', 'client', 'incident', 'interview', 'board', 'daily'])
+    expect(templates().find((x) => x.id === 'board')).toEqual({ id: 'board', name: 'Board update', sections: [], instructions: 'Metrics first, then asks.' })
+    expect(listMeetings()).toEqual([]) // the templates folder is no meeting
+    put('m', {})
+    summarize('m', model, 'client', 'the pricing')
+    await tick()
+    expect(fake.messages[0]).toMatch(/in these sections, .*: Context, Pain points, Requirements, Objections, Next steps, plus action items.*How to write it \("Client call"\): A call with a client.*This time the user asks: the pricing /)
+    expect(getMeeting('m').meta.template).toBe('client')
+    summarize('m', model)
+    await tick()
+    expect(fake.messages[1]).toMatch(/Client call/)
+    expect(fake.messages[1]).not.toMatch(/This time/)
+  })
+
+  it('on quit, waits for the recorder to flush its last lines', async () => {
+    const m = startMeeting('Late', 'en-US')
+    const p = fake.procs[0]
+    let done = false
+    const quit = stopAll().then(() => (done = true))
+    expect(p.kill).toHaveBeenCalledWith('SIGTERM')
+    say(p, { t: 'seg', who: 'me', text: 'last words', final: true, began: m.startedAt + 1000 })
+    await tick()
+    expect(done).toBe(false)
+    p.emit('close', 0)
+    await quit
+    expect(getMeeting(m.id).transcript).toMatch(/last words/)
+    expect(getMeeting(m.id).meta.endedAt).toBeGreaterThan(0)
+    expect(current()).toBeNull()
+  })
+
   it('an untitled meeting is named by its summary, before summary workflows run', async () => {
     const m = startMeeting('   ', 'pt-BR')
     expect(m).toMatchObject({ title: 'Untitled meeting', untitled: true })
@@ -266,6 +380,19 @@ describe('meeting chats', () => {
     setLabel(m.id, ' ')
     expect('label' in getMeeting(m.id).meta).toBe(false)
     expect(() => setLabel('../x', 'Acme')).toThrow(/gone/)
+  })
+
+  it('renames a meeting in place: its json, transcript heading and chats', () => {
+    const m = startMeeting('Kickoff', 'en-US')
+    fake.procs[0].emit('close', 0)
+    put(m.id, { ...getMeeting(m.id).meta, chatIds: { live: 'a', summary: 's' } })
+    renameMeeting(m.id, '  Q4  $& plan ')
+    const { meta, transcript } = getMeeting(m.id)
+    expect(meta).toMatchObject({ id: m.id, title: 'Q4 $& plan' })
+    expect(transcript).toMatch(/^# Q4 \$& plan\n/)
+    expect(fake.titles).toEqual([['a', 'Ask · Q4 $& plan'], ['s', 'Summary · Q4 $& plan']])
+    renameMeeting(m.id, ' ')
+    expect(getMeeting(m.id).meta.title).toBe('Q4 $& plan')
   })
 
   it('takes the name from the summary’s first heading only', () => {
@@ -303,6 +430,8 @@ describe('search', () => {
     expect(searchMeetings('acme refunds pro')[0]).toMatchObject({ id: 'a', at: '00:31:12' }) // a word in the label counts
     expect(searchMeetings('ana@acme')).toEqual([{ id: 'b', n: 0, where: 'name', text: '' }]) // a guest
     expect(searchMeetings('refunds money')).toEqual([])
+    put('e', { startedAt: 4 }, { 'notes.md': '- **haystack** in my notes' })
+    expect(searchMeetings('haystack')).toEqual([{ id: 'e', n: 1, where: 'notes', text: 'haystack in my notes' }])
     const long = 'x '.repeat(100) + 'needle ' + 'y '.repeat(100)
     put('c', { startedAt: 3 }, { 'summary.md': long })
     expect(searchMeetings('needle')[0].text).toMatch(/^…x x .*needle.*…$/)
@@ -346,6 +475,41 @@ describe('briefs', () => {
     put('n', {}, { 'summary.md': '## Action items\n- **Ana:** deck', 'actions.json': 'not json' })
     expect(openItems('n')).toEqual({ known: false, items: [{ text: 'deck', owner: 'Ana' }] })
   })
+  it('ticked ones stay in actions.json but leave what is open; home lists the latest of a thread, yours marked', () => {
+    const me = userInfo().username
+    put('w1', { startedAt: 1, label: 'Acme' }, { 'summary.md': 's', 'actions.json': JSON.stringify({ open: [{ text: 'Old' }] }) })
+    put('w2', { startedAt: 2, label: 'Acme' }, { 'summary.md': 's', 'actions.json': JSON.stringify({ open: [{ text: 'Old' }, { text: 'Deck', owner: `Ana, ${me}` }, { text: 'Tiers', owner: 'Bob' }] }) })
+    setDone('w2', 0, true)
+    expect(JSON.parse(readFileSync(join(fake.home, 'those-guys/meetings/w2/actions.json'), 'utf8')).open[0]).toMatchObject({ text: 'Old', done: true, doneAt: expect.any(Number) })
+    expect(openItems('w2').items.map((x) => x.text)).toEqual(['Deck', 'Tiers'])
+    expect(openActions().map((x) => [x.id, x.i, x.text, x.mine])).toEqual([['w2', 1, 'Deck', true], ['w2', 2, 'Tiers', false]]) // w1's were carried into w2
+    setDone('w2', 0, false)
+    expect(openItems('w2').items.map((x) => x.text)).toEqual(['Old', 'Deck', 'Tiers'])
+    expect(fake.sent.filter(([ch]) => ch === 'meetings:changed')).toHaveLength(2)
+    setDone('w1', 0, true) // ticked where it was agreed: the copy w2 carried on is done too
+    expect(openItems('w2').items.map((x) => x.text)).toEqual(['Deck', 'Tiers'])
+  })
+  it('a summary without actions.json ticks into one; its action bullets edited are actions.json’s', () => {
+    put('o', {}, { 'summary.md': '## Action items\n- **Ana:** deck\n- tiers' })
+    expect(getMeeting('o').actions).toEqual([{ text: 'deck', owner: 'Ana', i: 0 }, { text: 'tiers', i: 1 }])
+    setDone('o', 1, true)
+    expect(openItems('o')).toEqual({ known: true, items: [{ text: 'deck', owner: 'Ana' }] })
+    put('e', {}, { 'summary.md': '## Action items\n- **Ana:** send the deck\n- tiers', 'actions.json': JSON.stringify({ open: [{ text: 'Send deck', owner: 'Ana', due: '2026-10-23', done: true }, { text: 'Tiers', at: '00:01:00' }, { text: 'Old', earlier: true }] }) })
+    saveSummary('e', '## Action items\n- **Ana:** send the deck\n- CHANGED tiers')
+    expect(storedItems('e')).toMatchObject([{ text: 'Send deck', due: '2026-10-23', done: true }, { text: 'CHANGED tiers', at: '00:01:00' }, { text: 'Old', earlier: true }])
+    expect(getMeeting('e').meta.edited).toBe(true)
+  })
+  it('an older actions.json, its earlier items after this meeting\'s and unflagged, keeps them all when one bullet changes', () => {
+    const open = [{ text: 'Disable old KMS key versions', owner: 'Gabriel Panza', due: '2026-10-16 (start)', done: true }, { text: 'Send the tracker link', owner: 'Carla Reis' }, ...Array.from({ length: 8 }, (_, k) => ({ text: `Earlier ${k}`, due: '2026-10-14' }))]
+    put('k', {}, { 'summary.md': '## Action items\n- Gabriel Panza: check the tracker\n- Carla Reis: send the link\n\n## From earlier\n- Earlier 0', 'actions.json': JSON.stringify({ open }) })
+    expect(getMeeting('k').actions!.filter((x) => x.earlier)).toHaveLength(8)
+    saveSummary('k', '## Action items\n- Gabriel Panza: check the tracker daily\n- Carla Reis: send the link\n\n## From earlier\n- Earlier 0')
+    const now = storedItems('k')!
+    expect(now).toHaveLength(10)
+    expect(now[0]).toMatchObject({ text: 'check the tracker daily', owner: 'Gabriel Panza', due: '2026-10-16 (start)', done: true })
+    expect(now[1]).toMatchObject({ text: 'Send the tracker link', owner: 'Carla Reis' })
+    expect(now.slice(2).every((x) => x.earlier && x.due === '2026-10-14')).toBe(true)
+  })
   it('for an event: the last related summarized meeting and what was left open', () => {
     put('weekly-1', { title: 'Weekly', startedAt: 500, event: ev('w@google.com@500') }, { 'summary.md': '## Action items\n- **Ana:** deck' })
     put('weekly-2', { title: 'Weekly', startedAt: 800, event: ev('w@google.com@800') }) // not summarized
@@ -360,7 +524,7 @@ describe('briefs', () => {
     put('weekly-2', { title: 'Weekly 2', startedAt: 2, label: 'Acme' })
     summarize('weekly-2', model)
     await tick()
-    expect(fake.messages[0]).toMatch(/still open after the last related meeting \("Weekly 1"\):\n- Send tiers · Gabriel\n[\s\S]*"From earlier"[\s\S]*actions\.json/)
+    expect(fake.messages[0]).toMatch(/still open after the last related meeting \("Weekly 1"\):\n- Send tiers · Gabriel\n[\s\S]*"From earlier:"[\s\S]*"earlier": true/)
     summarize('weekly-1', model)
     await tick()
     expect(fake.messages[1]).not.toMatch(/From earlier/)

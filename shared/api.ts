@@ -1,6 +1,6 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, SlackChannel, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t } from './i18n'
 import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release } from './contracts'
@@ -297,12 +297,19 @@ export interface Calls {
   /** Every meeting in ~/those-guys/meetings, newest first. */
   'meetings:list': () => Meeting[]
   /** `snapshots`: the screens shared in it, snapshots/<hh-mm-ss>.jpg, shown through tg-asset://meet/<id>/<file>. */
-  'meetings:get': (id: string) => { meta: Meeting; transcript: string; notes: string; summary: string; snapshots: string[] }
+  /** `actions`: its actions.json, null when there's none. */
+  'meetings:get': (id: string) => { meta: Meeting; transcript: string; notes: string; summary: string; snapshots: string[]; actions: StoredItem[] | null }
+  /** Tick (or untick) the `i`th item of a meeting's actions.json. */
+  'meetings:done': (id: string, i: number, done: boolean) => void
+  /** Every action item still open, across meetings. */
+  'meetings:actions': () => OpenItem[]
   /** The meeting being recorded right now, if any. */
   'meetings:current': () => MeetingState | null
   /** Start recording system audio and the mic; the transcript streams as `meeting:segment` events. `event`: a calendar event's key. */
-  'meetings:start': (title: string, lang: MeetingLang, mic?: string, label?: string, event?: string) => Meeting
+  'meetings:start': (title: string, lang: MeetingLang, mic?: string, label?: string, event?: string, template?: string) => Meeting
   'meetings:resume': (id: string, mic?: string) => Meeting
+  /** The event's prepped meeting, made now if it has none (notes before recording). */
+  'meetings:prep': (key: string, lang: MeetingLang, template?: string) => Meeting
   /** Add the summary (or just its action items) to the description of the calendar event it was recorded from. */
   'meetings:toEvent': (id: string, next: boolean) => void
   /** Google Calendar: the connected accounts and their events (main/gcal.ts). */
@@ -332,9 +339,16 @@ export interface Calls {
   'meetings:label': (id: string, label: string) => void
   /** Save what the user typed in the meeting as its notes.md. */
   'meetings:notes': (id: string, text: string) => void
+  /** Save the summary as the user edited it (summary.md). */
+  'meetings:summary': (id: string, text: string) => void
+  /** A new name; the folder (its id) stays. */
+  'meetings:rename': (id: string, to: string) => void
+  /** Show its folder in Finder. */
+  'meetings:reveal': (id: string) => void
   /** The microphones a meeting can record from. */
   'meetings:mics': () => MicList
   'meetings:stop': () => void
+  'meetings:keep': () => void
   /** Pause the meeting being recorded (nothing is transcribed) or resume it. */
   'meetings:pause': (paused: boolean) => void
   /** Switch the meeting being recorded to another language, without stopping. */
@@ -344,7 +358,8 @@ export interface Calls {
   /** The meeting's live or summary chat (created on first use), working in its folder; returns its id. */
   'meetings:chat': (id: string, model: ModelChoice, kind: 'live' | 'summary') => string
   /** Start (or restart) the summary chat: the agent writes summary.md; returns the chat id. */
-  'meetings:summarize': (id: string, model: ModelChoice) => string
+  'meetings:summarize': (id: string, model: ModelChoice, template?: string, focus?: string) => string
+  'meetings:templates': () => SummaryTemplate[]
   /** Move the meeting folder to the Trash. */
   'meetings:delete': (id: string) => void
   /** Meetings whose name, label, guests, summary or transcript have the words, newest first. */
@@ -596,9 +611,12 @@ export const ARGS: { [K in CallName]: string } = {
   'ship:save': 's o?',
   'meetings:list': '',
   'meetings:get': 's',
+  'meetings:done': 's n b',
+  'meetings:actions': '',
   'meetings:current': '',
-  'meetings:start': 's pt-BR|en-US s? s? s?',
+  'meetings:start': 's pt-BR|en-US s? s? s? s?',
   'meetings:resume': 's s?',
+  'meetings:prep': 's pt-BR|en-US s?',
   'meetings:toEvent': 's b',
   'cal:get': '',
   'cal:connect': '',
@@ -609,6 +627,9 @@ export const ARGS: { [K in CallName]: string } = {
   'cal:dismiss': '',
   'meetings:label': 's s',
   'meetings:notes': 's s',
+  'meetings:summary': 's s',
+  'meetings:rename': 's s',
+  'meetings:reveal': 's',
   'meetings:slack': 's s s',
   'slack:status': '',
   'slack:connect': 's',
@@ -618,11 +639,13 @@ export const ARGS: { [K in CallName]: string } = {
   'slack:manifest': '',
   'meetings:mics': '',
   'meetings:stop': '',
+  'meetings:keep': '',
   'meetings:pause': 'b',
   'meetings:lang': 'pt-BR|en-US',
   'meetings:mic': 's?',
   'meetings:chat': 's o live|summary',
-  'meetings:summarize': 's o',
+  'meetings:summarize': 's o s? s?',
+  'meetings:templates': '',
   'meetings:delete': 's',
   'meetings:search': 's',
   'meetings:ask': 's[] s o b?',

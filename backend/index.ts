@@ -210,7 +210,7 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
   }
 })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:notes', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
 const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'chats:send', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build'])
 
@@ -500,14 +500,22 @@ function registerIpc() {
   // meetings: ~/those-guys/meetings, recorded by the meetingd helper, discussed in ordinary chats
   handle('meetings:list', () => meetings.listMeetings())
   handle('meetings:get', (_e, id) => meetings.getMeeting(id))
+  handle('meetings:done', (_e, id, i, done) => meetings.setDone(id, i, done))
+  handle('meetings:actions', () => meetings.openActions())
   handle('meetings:current', () => meetings.current())
-  handle('meetings:start', (_e, title, lang, mic, label, key) => {
+  handle('meetings:start', (_e, title, lang, mic, label, key, template) => {
     const event = key ? gcal.eventFor(key) : undefined
-    const m = meetings.startMeeting(title, lang, mic, label ?? event?.label, event)
+    const prep = key && meetings.prepped(key) // its prepped notes become the recording's
+    const m = prep ? meetings.resumeMeeting(prep.id, mic) : meetings.startMeeting(title, lang, mic, label ?? event?.label, event, template)
     gcal.dismiss()
     return m
   })
   handle('meetings:resume', (_e, id, mic) => meetings.resumeMeeting(id, mic))
+  handle('meetings:prep', (_e, key, lang, template) => {
+    const event = gcal.eventFor(key)
+    if (!event) throw new Error(t('That event isn’t on your calendars anymore.'))
+    return meetings.prepped(key) ?? meetings.prepMeeting(lang, event, event.label, template)
+  })
   handle('meetings:toEvent', (_e, id, next) => gcal.addToEvent(id, next))
   // Google Calendar (gcal.ts): accounts signed in through the browser, their events in Meetings, the rail and the quick bar
   handle('cal:get', () => gcal.get())
@@ -519,6 +527,9 @@ function registerIpc() {
   handle('cal:dismiss', () => void gcal.dismiss())
   handle('meetings:label', (_e, id, label) => meetings.setLabel(id, label))
   handle('meetings:notes', (_e, id, text) => meetings.saveNotes(id, text))
+  handle('meetings:summary', (_e, id, text) => meetings.saveSummary(id, text))
+  handle('meetings:rename', (_e, id, to) => meetings.renameMeeting(id, to))
+  handle('meetings:reveal', (_e, id) => meetings.revealMeeting(id))
   handle('meetings:slack', (_e, id, channel, name) => meetings.toSlack(id, channel, name))
   handle('slack:status', () => slack.slackStatus())
   handle('slack:connect', (_e, token) => slack.connectSlack(token))
@@ -528,11 +539,13 @@ function registerIpc() {
   handle('slack:manifest', () => JSON.stringify(slack.MANIFEST, null, 2))
   handle('meetings:mics', () => meetings.listMics())
   handle('meetings:stop', () => meetings.stopMeeting())
+  handle('meetings:keep', () => meetings.keepRecording())
   handle('meetings:pause', (_e, paused) => meetings.pauseMeeting(paused))
   handle('meetings:lang', (_e, lang) => meetings.setMeetingLang(lang))
   handle('meetings:mic', (_e, uid) => meetings.setMeetingMic(uid))
   handle('meetings:chat', (_e, id, model, kind) => meetings.meetingChat(id, ModelChoiceSchema.parse(model), kind))
-  handle('meetings:summarize', (_e, id, model) => meetings.summarize(id, ModelChoiceSchema.parse(model)))
+  handle('meetings:summarize', (_e, id, model, template, focus) => meetings.summarize(id, ModelChoiceSchema.parse(model), template, focus))
+  handle('meetings:templates', () => meetings.templates())
   handle('meetings:delete', (_e, id) => meetings.deleteMeeting(id))
   handle('meetings:search', (_e, q) => meetings.searchMeetings(q))
   handle('meetings:ask', (_e, ids, scope, model, all) => meetings.askChat(ids, scope, ModelChoiceSchema.parse(model), all))
@@ -756,12 +769,13 @@ function stopWork() {
   workflows.stopWorkflows()
   teams.stopTeams()
   crew.stopAll()
-  meetings.stopAll()
+  const meeting = meetings.stopAll()
   quick.destroy()
   chats.stopAll()
   lsp.stopAllServers()
   mcp.stopMcp()
   ports.stopPorts()
+  return meeting // the recorder's last lines, before the sidecar goes
 }
 // the shell going away without asking (a crash, a kill, a dev restart) is a quit nobody can be asked about; its shells hang up with it
 onShellGone(stopWork)
@@ -784,8 +798,7 @@ app.onQuit(async () => {
     await mcp.askRenderer(wc, 'app_flush', {}).catch(() => {}) // pending layout saves; best effort
     await Promise.race([sync.syncNow(), new Promise((r) => setTimeout(r, 5000))]) // the last turns, to the other computers; best effort
     quitting = true
-    stopWork()
-    await pty.killAll()
+    await Promise.all([stopWork(), pty.killAll()])
   } finally {
     asking = false
   }

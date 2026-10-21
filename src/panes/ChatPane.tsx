@@ -183,7 +183,7 @@ const FENCE = /^(\s*)```\s*([\w+#.-]*)/
 const SHELL_LANG = /^(sh|bash|zsh|shell|console|shellsession|terminal)$/i
 const DOC_LANG = /^(markdown|md)$/i
 /** Copy text/html (docs, Slack, Notion keep the formatting) and text/plain (editors get the source) at once. */
-function copyRich(html: string, plain: string) {
+export function copyRich(html: string, plain: string) {
   // WebKit inlines each element's computed style into copied HTML: on a dark theme the text would paste white
   html = `<div style="color:#000;background:transparent;font-family:Arial,sans-serif">${html}</div>`
   const on = (e: ClipboardEvent) => (e.clipboardData?.setData('text/html', html), e.clipboardData?.setData('text/plain', plain), e.preventDefault())
@@ -1064,6 +1064,8 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const busyNow = !!useApp((s) => s.chats[chatId]?.busy)
   // the team chips only make sense while a worker is on it (busy covers waiting on your OK too)
   const workerBusy = useApp((s) => Object.values(s.chats[chatId]?.meta.team?.chats ?? {}).some((id) => s.chats[id]?.busy))
+  // a meeting's Ask chat: one-click questions about what's being said
+  const askChat = useApp((s) => !!s.meetLive && s.meetings.some((m) => m.id === s.meetLive!.id && m.chatIds.live === chatId)) // while it's recording
   useEffect(() => {
     if (!busyNow) setStopping(false)
   }, [busyNow])
@@ -1253,11 +1255,19 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
               : <button className="chip stop" onClick={() => call('chats:pause', chatId, true)}><G><path d="M9 5v14M15 5v14" /></G>{t('Stop now, pick this up later')}</button>}
           </div>
         )}
+        {askChat && !text && (
+          <div className="chips one">
+            <button className="chip" onClick={() => submit(t('What did I miss in the last 5 minutes? Just the gist, with the times.'))}><G><path d="M12 7.5V12l3 2M4 12a8 8 0 102.3-5.6M4 4v4h4" /></G>{t('Missed')}</button>
+            <button className="chip" onClick={() => submit(t('What has been decided so far?'))}><G><path d="M5 12.5l4.5 4.5L19 7.5" /></G>{t('Decisions so far')}</button>
+            <button className="chip" onClick={() => submit(t('What questions should I ask now?'))}><G><path d="M9.5 9a2.5 2.5 0 115 .5c0 1.5-2.5 2-2.5 4M12 17.5v.5" /></G>{t('Questions to ask')}</button>
+            <button className="chip" onClick={() => submit(t('Draft my reply to what was just said, in the language it was said in.'))}><G><path d="M10 7l-5 5 5 5M5 12h9a5 5 0 015 5v1" /></G>{t('Draft my reply')}</button>
+          </div>
+        )}
         {imgs.length > 0 && <Thumbs names={imgs} at={agy} onRemove={(n) => setImgs((x) => x.filter((y) => y !== n))} />}
         {stage === 'plan' && <div className="stars" aria-hidden />}
         {!text && (
           // a placeholder can't carry a gradient, so an overlay stands in for it
-          <div className="cph" aria-hidden>{team ? t('Give the team a task, or ask how it’s going') : readOnly ? t('Read only: it answers and changes nothing. Pick Build to go on.') : agy && imgs.length ? t('Images go to Antigravity as an @path, and it opens them itself') : PROMPT[stage]}</div>
+          <div className="cph" aria-hidden>{team ? t('Give the team a task, or ask how it’s going') : readOnly ? t('Read only: it answers and changes nothing. Pick Build to go on.') : agy && imgs.length ? t('Images go to Antigravity as an @path, and it opens them itself') : askChat ? t('Ask about what’s being said…') : PROMPT[stage]}</div>
         )}
         <div className="tawrap">
         <textarea {...noAutocorrect} ref={ta} rows={1} value={text} aria-label={team ? t('Give the team a task, or ask how it’s going') : PROMPT[stage]}

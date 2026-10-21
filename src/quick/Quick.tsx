@@ -555,7 +555,7 @@ function Nudge({ ev }: { ev: CalEvent }) {
               </button>
             </div>
             {brief.items.slice(0, 3).map((i, n) => (
-              <div key={n} className="qoi"><i /><span>{i.text}{(i.owner || i.due) && <small> · {[i.owner, i.due].filter(Boolean).join(', ')}</small>}</span></div>
+              <div key={n} className="qoi"><i /><span>{i.text}{(i.owner || i.due) && <small> · {[i.owner, i.due && (/^\d{4}-\d\d-\d\d$/.test(i.due) ? new Date(`${i.due}T12:00`).toLocaleDateString(dateLocale(), { weekday: 'short', day: 'numeric', month: 'short' }) : i.due)].filter(Boolean).join(', ')}</small>}</span></div>
             ))}
             {brief.items.length > 3 && <small className="qbmore">{t('{n} more', { n: brief.items.length - 3 })}</small>}
           </div>

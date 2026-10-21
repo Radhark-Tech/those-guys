@@ -369,10 +369,19 @@ export function openPr(repo: string, number: number, tab?: NonNullable<AppState[
   set({ view: 'review', prSel: { repo, number, tab } })
 }
 
-/** `resume`: a finished meeting's id, recorded into again. */
-export async function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: string, resume?: string) {
+export const TEMPLATE_KEY = 'tg.meetTemplate' // the summary template last used per label ('' = none)
+const stored = <T,>(k: string): T | null => {
   try {
-    const m = await (resume ? call('meetings:resume', resume, mic) : call('meetings:start', title, lang, mic, label, event))
+    return JSON.parse(localStorage.getItem(k) ?? 'null')
+  } catch {
+    return null
+  }
+}
+
+/** `resume`: a finished meeting's id, recorded into again; `template`: its summary's, else the label's last one. */
+export async function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: string, resume?: string, template?: string) {
+  try {
+    const m = await (resume ? call('meetings:resume', resume, mic) : call('meetings:start', title, lang, mic, label, event, template ?? stored<Record<string, string>>(TEMPLATE_KEY)?.[label ?? '']))
     set({ meetLive: { id: m.id, status: 'starting', vol: { me: '', them: '' }, lines: [] }, meetLevel: { me: 0, them: 0 }, meetSel: { id: m.id } })
   } catch (err) {
     toast(errText(err))
@@ -385,16 +394,9 @@ export async function refreshCal() {
 
 /** The language and mic last used for a meeting (Meetings' form, the quick bar); a mic that's gone means the default. */
 async function lastSetup(): Promise<{ lang: MeetingLang; mic?: string }> {
-  const read = <T,>(k: string): T | null => {
-    try {
-      return JSON.parse(localStorage.getItem(k) ?? 'null')
-    } catch {
-      return null
-    }
-  }
-  const mic = read<string>('tg.meetMic')
+  const mic = stored<string>('tg.meetMic')
   const there = mic && (await call('meetings:mics')).list.some((m) => m.uid === mic)
-  return { lang: read<MeetingLang>('tg.meetLang') ?? (getLang() === 'pt-BR' ? 'pt-BR' : 'en-US'), mic: there ? mic : undefined }
+  return { lang: stored<MeetingLang>('tg.meetLang') ?? (getLang() === 'pt-BR' ? 'pt-BR' : 'en-US'), mic: there ? mic : undefined }
 }
 
 /** Record a calendar meeting now: its name, guessed label and people come from the event; `join` opens its call too. */
@@ -416,10 +418,10 @@ export async function quickMeeting() {
   await startMeeting('', lang, mic)
 }
 
-/** The meeting's live or summary chat (made on first use with the model given), opened beside it; `summarize` runs in the background instead. */
-export async function meetingChat(id: string, model: ModelChoice, kind: 'live' | 'summary', summarize = false) {
+/** The meeting's live or summary chat (made on first use with the model given), opened beside it; `summarize` runs in the background instead (with `template` and `focus`, when given). */
+export async function meetingChat(id: string, model: ModelChoice, kind: 'live' | 'summary', summarize = false, template?: string, focus?: string) {
   try {
-    if (summarize) return void loadChat(await call('meetings:summarize', id, model)) // loaded so the page sees it busy, then rereads summary.md
+    if (summarize) return void loadChat(await call('meetings:summarize', id, model, template, focus)) // loaded so the page sees it busy, then rereads summary.md
     openMeeting(id, await call('meetings:chat', id, model, kind))
   } catch (err) {
     toast(errText(err))
@@ -1018,10 +1020,11 @@ export function onEvent(channel: string, payload: any) {
       const cur = get().meetLive
       set({ meetLive: { vol: { me: '', them: '' }, lines: [], ...(cur?.id === s.id ? cur : {}), ...s } })
     }
-  } else if (channel === 'meeting:level' || channel === 'meeting:warn') {
+  } else if (channel === 'meeting:level' || channel === 'meeting:warn' || channel === 'meeting:ended') {
     const cur = get().meetLive
     if (!cur || cur.id !== payload.id) return
-    if (channel === 'meeting:warn') set({ meetLive: { ...cur, warn: payload.text, lang: payload.lang ?? cur.lang } }) // lang: it switched by itself
+    if (channel === 'meeting:ended') set({ meetLive: { ...cur, ended: payload.until } })
+    else if (channel === 'meeting:warn') set({ meetLive: { ...cur, warn: payload.text, lang: payload.lang ?? cur.lang } }) // lang: it switched by itself
     else set({ meetLevel: { me: payload.me, them: payload.them } })
   } else if (channel === 'meeting:segment') {
     const cur = get().meetLive
