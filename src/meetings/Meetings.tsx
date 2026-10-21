@@ -1303,7 +1303,9 @@ function Detail({ m }: { m: Meeting }) {
               {live ? (
                 <>
                   <button className="cb ic rec" disabled={live.status === 'stopping'} title={t('Stop recording')} aria-label={t('Stop recording')} onClick={() => call('meetings:stop')}><Icon d={STOP} /></button>
-                  {recording && <button className="cb ic" title={live.status === 'paused' ? t('Resume') : t('Pause')} aria-label={live.status === 'paused' ? t('Resume') : t('Pause')} onClick={() => call('meetings:pause', live.status === 'recording')}><Icon d={live.status === 'paused' ? PLAY : PAUSE} /></button>}
+                  {recording && (live.status === 'paused'
+                    ? <button className="cb resume" onClick={() => call('meetings:pause', false)}><Icon d={PLAY} />{t('Resume')}</button>
+                    : <button className="cb ic mpause" title={t('Pause')} aria-label={t('Pause')} onClick={() => call('meetings:pause', true)}><Icon d={PAUSE} /></button>)}
                   {recording && <LiveMic mic={live.mic ?? ''} />}
                 </>
               ) : (

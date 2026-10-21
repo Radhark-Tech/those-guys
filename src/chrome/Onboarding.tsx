@@ -53,6 +53,7 @@ const SHOWN: RailSection[] = []
 /** The sidebar sections turned off in Settings. */
 export const useHidden = () => useProfile((s) => s.prefs?.hidden) ?? SHOWN
 export const useTaskBadge = () => useProfile((s) => s.prefs?.taskBadge) !== false
+export const useLinearSource = () => !!useProfile((s) => s.prefs?.linear)
 export const useCalRail = () => useProfile((s) => s.prefs?.calRail) !== false
 /** A shell pane's "port in use" offers a free port; on unless turned off. */
 export const usePortSuggest = () => useProfile((s) => s.prefs?.portSuggest) !== false
@@ -374,12 +375,14 @@ function SidebarSettings() {
   const on = useConsole()
   const hidden = useHidden()
   const badge = useTaskBadge()
+  const linear = useLinearSource()
   return (
     <div className="tgls">
       {SECTIONS.map(([s, label]) => (
         <Toggle key={s} on={!hidden.includes(s)} set={(v) => setPref({ hidden: v ? hidden.filter((x) => x !== s) : [...hidden, s] })} label={label} />
       ))}
       {!hidden.includes('tasks') && <Toggle on={badge} set={(v) => setPref({ taskBadge: v })} label={t('Count new tasks on Tasks')} hint={t('The number on Tasks in the sidebar: action items just in from meetings, not sorted yet.')} />}
+      {!hidden.includes('tasks') && <Toggle on={linear} set={(v) => setPref({ linear: v })} label={t('Linear in Tasks')} hint={t('Linear among the sources in Tasks, to connect it. Once connected it stays.')} />}
       <Toggle on={on} set={(v) => setPref({ console: v })} label={t('Console')} hint={t('A sidebar item (⌘8) with terminals and split panes that need no project, opened in your home folder.')} />
     </div>
   )

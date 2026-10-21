@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { call, OS } from '../api'
 import { openInCode, openProject, revealChat } from '../state/actions'
 import { get, set, toast } from '../state/store'
-import { confirmDlg, openMenu } from '../ui'
+import { confirmDlg, openMenu, viewImages } from '../ui'
 import type { Paste } from '../../shared/types'
 import { t, dateLocale } from '../../shared/i18n'
 
@@ -97,7 +97,9 @@ export function ArtifactsView({ pid }: { pid: string }) {
   const cur = shown.find((i) => i.file === sel) ?? null
 
   const src = (i: Item) => i.out ? `tg-asset://out/${pid}/${encodeURIComponent(i.file)}` : `tg-asset://img/${i.file}`
-  const open = (i: Item) => TEXT.test(i.name) ? openInCode(pid, path(i)) : !i.out ? call('chats:openImage', i.file) : call('chats:openOut', pid, i.file)
+  // images open in the app's viewer, stepping through the images shown
+  const view = (i: Item) => { const imgs = shown.filter((x) => IMG.test(x.name)); viewImages(imgs.map((x) => ({ src: src(x), alt: x.name })), imgs.indexOf(i)) }
+  const open = (i: Item) => IMG.test(i.name) ? view(i) : TEXT.test(i.name) ? openInCode(pid, path(i)) : !i.out ? call('chats:openImage', i.file) : call('chats:openOut', pid, i.file)
   const copy = (i: Item) => call('chats:artifact', pid, i.file, 'copy').then(() => toast(IMG.test(i.name) && !/\.svg$/i.test(i.name) ? t('Copied image') : TEXT.test(i.name) || /\.(html?|svg)$/i.test(i.name) ? t('Copied contents') : t('Copied path')))
   const reveal = (i: Item) => call('chats:artifact', pid, i.file, 'reveal')
   const trash = (i: Item) => {
@@ -169,7 +171,7 @@ export function ArtifactsView({ pid }: { pid: string }) {
                 head && <h6 key={`h/${g}`}>{GROUP[g]}</h6>,
                 <div key={i.file} data-f={i.file} className="arow" aria-selected={i.file === sel}
                   onClick={() => setSel(i.file)} onDoubleClick={() => open(i)} onContextMenu={(e) => menu(e, i)}>
-                  <span className="athumb">{IMG.test(i.name) ? <img src={src(i)} alt="" loading="lazy" /> : <>{<Svg d={TEXT.test(i.name) ? 'doc' : 'code'} />}{layout !== 'list' && ext(i.name) && <i>.{ext(i.name)}</i>}</>}</span>
+                  <span className="athumb">{IMG.test(i.name) ? <img src={`${src(i)}?w=320`} alt="" loading="lazy" decoding="async" /> : <>{<Svg d={TEXT.test(i.name) ? 'doc' : 'code'} />}{layout !== 'list' && ext(i.name) && <i>.{ext(i.name)}</i>}</>}</span>
                   <span className="aname" title={i.name}>{i.name}</span>
                   <small>{when(i.ts)}</small>
                   <small className="asize">{bytes(i.size)}</small>

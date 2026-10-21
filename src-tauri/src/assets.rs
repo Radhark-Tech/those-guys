@@ -2,7 +2,12 @@
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::json;
-use std::fs;
+use std::{
+    fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    io::Cursor,
+    path::Path,
+};
 use tauri::{http::Response, Manager, UriSchemeContext, UriSchemeResponder, Wry};
 
 /// WebView2 and Android serve custom schemes as `http://tg-asset.localhost/<host>/<path>`; everywhere else it is `tg-asset://<host>/<path>`.
@@ -36,18 +41,22 @@ pub fn handle(
         };
         let data_dir = state.data_dir.clone();
         let host = host.to_string();
+        let width = thumb_width(&url);
         let direct = tauri::async_runtime::spawn_blocking(move || {
             let path = crate::core::asset_path(&data_dir, &host, &rel)?;
-            Some((rel, fs::read(path).ok()))
+            if let Some(body) = width.and_then(|w| thumb(&data_dir, &path, w)) {
+                return Some(("image/png", Some(body)));
+            }
+            Some((mime(&rel), fs::read(path).ok()))
         })
         .await
         .ok()
         .flatten();
-        let response = if let Some((rel, body)) = direct {
+        let response = if let Some((kind, body)) = direct {
             match body {
                 Some(body) => Response::builder()
                     .status(200)
-                    .header("content-type", mime(&rel))
+                    .header("content-type", kind)
                     .header("access-control-allow-origin", "*")
                     .body(body)
                     .unwrap(),
@@ -63,6 +72,37 @@ pub fn handle(
         };
         responder.respond(response);
     });
+}
+
+/// `?w=<px>`: the width a thumbnail is asked at.
+fn thumb_width(url: &str) -> Option<u32> {
+    let (_, query) = url.split_once('?')?;
+    query.split('&').find_map(|kv| kv.strip_prefix("w=")?.parse().ok())
+}
+
+/// A png/jpeg/webp wider than `w` scaled down to it, cached in <data>/thumbs by path, mtime and width: Artifacts' tiles
+/// would otherwise decode every full-size screenshot. None: serve the file itself.
+// ponytail: thumbs/ is never pruned, sweep it if it grows
+fn thumb(data_dir: &Path, path: &Path, w: u32) -> Option<Vec<u8>> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+        return None;
+    }
+    let mut h = DefaultHasher::new();
+    (path, fs::metadata(path).ok()?.modified().ok()?, w).hash(&mut h);
+    let cached = data_dir.join("thumbs").join(format!("{:016x}.png", h.finish()));
+    if let Ok(body) = fs::read(&cached) {
+        return Some(body);
+    }
+    let img = image::open(path).ok()?;
+    if img.width() <= w {
+        return None;
+    }
+    let mut out = Cursor::new(Vec::new());
+    img.thumbnail(w, u32::MAX).write_to(&mut out, image::ImageFormat::Png).ok()?;
+    let _ = fs::create_dir_all(cached.parent()?);
+    let _ = fs::write(&cached, out.get_ref());
+    Some(out.into_inner())
 }
 
 fn not_found() -> Response<Vec<u8>> {
@@ -146,7 +186,7 @@ fn mime(path: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{asset_parts, canonical, mime};
+    use super::{asset_parts, canonical, mime, thumb_width};
 
     #[test]
     fn parses_encoded_asset_urls() {
@@ -161,5 +201,7 @@ mod tests {
         assert_eq!(mime("a.PNG"), "image/png");
         assert_eq!(mime("icons/folder.SVG"), "image/svg+xml");
         assert!(asset_parts("tg-asset://out/pid/%ZZ.png").is_none());
+        assert_eq!(thumb_width("tg-asset://img/a.png?x=1&w=320"), Some(320));
+        assert_eq!(thumb_width("tg-asset://img/a.png"), None);
     }
 }

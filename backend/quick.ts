@@ -9,7 +9,7 @@ import { load, save } from './store'
  * be dragged onto it. A panel: clicking it doesn't bring the app's window along.
  */
 const W = 640
-const MEET_W = 420 // in the screen's corner while a meeting records
+const MEET_W = 480 // in the screen's corner while a meeting records
 type Spot = { x: number; bottom: number } // its bottom edge stays put as it grows upward
 const SPOT = 'quick-spot.json'
 

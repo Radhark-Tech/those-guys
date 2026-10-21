@@ -1,11 +1,12 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp, set, get, acct, shown, toast, defaultModel } from '../state/store'
 import { chatWithDraft, openMeeting, openProject, refreshMeetings, refreshTasks, revealChat } from '../state/actions'
-import { menuAt, popAt, closePop, confirmDlg, NewButton, useUi, type MenuItem } from '../ui'
+import { menuAt, openMenu, popAt, closePop, confirmDlg, NewButton, useUi, type MenuItem } from '../ui'
 import { call, errText } from '../api'
 import { Icon, CHECK, dueGroup, dueText, stored, keep, focusSoon } from '../meetings/Meetings'
 import { tint, hm } from '../meetings/Calendar'
 import { bubbles, lineAt, type Bubble } from '../meetings/bubbles'
+import { useLinearSource } from '../chrome/Onboarding'
 import { isFresh } from './fresh'
 import { branchFor, fold, type Meeting, type ModelChoice, type Provider, type Task, type TaskMark } from '../../shared/types'
 import { t, dateLocale } from '../../shared/i18n'
@@ -20,7 +21,6 @@ const GROUP_KEY = 'tg.tasksGroup'
 const LAYOUT_KEY = 'tg.tasksLayout'
 const Q_KEY = 'tg.tasksQ'
 const PID_KEY = 'tg.taskPid' // the project each label's work last started in
-const LINEAR_KEY = 'tg.tasksLinear' // Linear among the sources: off till asked for (⌘K), or connected
 
 const MIC = 'M9 3h6v11H9zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21'
 const JIRA = 'M12 3l9 9-9 9-9-9z'
@@ -29,7 +29,9 @@ const DOT = 'M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8'
 const BRANCH = 'M6 3v12M18 9a3 3 0 1 0 0-6a3 3 0 1 0 0 6zM6 21a3 3 0 1 0 0-6a3 3 0 1 0 0 6zM18 9a9 9 0 0 1-9 9'
 const CLOCK = 'M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17zM12 7.5V12l3 2'
 const X = 'M18 6L6 18M6 6l12 12'
-const PLAY = 'M8 5.5v13l10-6.5z'
+const CODE = 'M8 9l-3 3 3 3M16 9l3 3-3 3'
+const MOON = 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z'
+const CHEV = 'M6 9l6 6 6-6'
 const BOT = 'M5 8h14v11H5zM12 4v4M9 13h.01M15 13h.01'
 const SRC: Record<Task['source'], string> = { meeting: MIC, local: DOT, jira: JIRA, linear: LINEAR }
 const TRACKER = { jira: 'Jira', linear: 'Linear' }
@@ -37,6 +39,54 @@ const TRACKER = { jira: 'Jira', linear: 'Linear' }
 const today = () => new Date().toDateString()
 const initials = (s: string) => s.split(/[\s,]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('')
 const Kbd = ({ k }: { k: string }) => <kbd>{k}</kbd>
+const at = (d: Date | number, h: number, m = 0) => new Date(new Date(d).setHours(h, m, 0, 0))
+const plus = (days: number) => new Date(new Date().setDate(new Date().getDate() + days))
+const whenOf = (ms: number) => new Date(ms).toLocaleDateString(dateLocale(), { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + hm(ms)
+
+/** Snooze till…: the next call and the usual times, or a day on the calendar at a time. */
+function SnoozeTill({ next, onPick }: { next: number; onPick: (at: number) => void }) {
+  const now = new Date()
+  const [month, setMonth] = useState(() => new Date(now.getFullYear(), now.getMonth(), 1))
+  const [day, setDay] = useState<Date | null>(null)
+  const [time, setTime] = useState('09:00')
+  const pick = (ms: number) => (closePop(), onPick(ms))
+  const opts: [string, number][] = [
+    [t('Till the next call'), next],
+    ...(now.getHours() < 17 ? [[t('Later today'), +at(now, 18)] as [string, number]] : []),
+    [t('Tomorrow'), +at(plus(1), 9)],
+    [t('Next week'), +at(plus((8 - now.getDay()) % 7 || 7), 9)], // Monday
+    [t('In a month'), +at(plus(30), 9)],
+  ]
+  const lead = (month.getDay() + 6) % 7, days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate(), today0 = +at(now, 0)
+  const [h, m] = time.split(':').map(Number)
+  const chosen = day && +at(day, h || 0, m || 0)
+  const go = (n: number) => setMonth(new Date(month.getFullYear(), month.getMonth() + n, 1))
+  return (
+    <div className="menu tksnzpop" role="menu">
+      {opts.map(([label, ms]) => <button key={label} role="menuitem" onClick={() => pick(ms)}>{label}<small>{whenOf(ms)}</small></button>)}
+      <hr />
+      <div className="tkcal">
+        <div className="tkcalh">
+          <button aria-label={t('Previous month')} onClick={() => go(-1)}><Icon d="M15 6l-6 6 6 6" /></button>
+          <b>{month.toLocaleDateString(dateLocale(), { month: 'long', year: 'numeric' })}</b>
+          <button aria-label={t('Next month')} onClick={() => go(1)}><Icon d="M9 6l6 6-6 6" /></button>
+        </div>
+        <div className="tkcalg">
+          {[0, 1, 2, 3, 4, 5, 6].map((i) => <i key={i}>{new Date(2024, 0, 1 + i).toLocaleDateString(dateLocale(), { weekday: 'narrow' })}</i>)}
+          {Array.from({ length: lead }, (_, i) => <span key={'_' + i} />)}
+          {Array.from({ length: days }, (_, i) => {
+            const d = new Date(month.getFullYear(), month.getMonth(), i + 1)
+            return <button key={i} disabled={+d < today0} aria-pressed={!!day && +d === +at(day, 0)} className={+d === today0 ? 'now' : undefined} onClick={() => setDay(d)}>{i + 1}</button>
+          })}
+        </div>
+        <form className="tkcalf" onSubmit={(e) => { e.preventDefault(); if (chosen && chosen > Date.now()) pick(chosen) }}>
+          <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label={t('Time')} />
+          <button className="btn go sm" disabled={!chosen || chosen <= Date.now()}>{day ? t('Snooze till {when}', { when: day.toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short' }) }) : t('Pick a day')}</button>
+        </form>
+      </div>
+    </div>
+  )
+}
 
 /** The agent's model: the default one if it's that agent's, else that agent's first. */
 function modelFor(p: Provider): ModelChoice | null {
@@ -189,8 +239,7 @@ export function TasksView() {
   const setLayout = (v: Layout) => (setLayoutS(v), keep(LAYOUT_KEY, v))
   const [q, setQS] = useState(() => stored<string>(Q_KEY) ?? 'owner:me')
   const setQ = (v: string) => (setQS(v), keep(Q_KEY, v))
-  const [showLinear, setShowLinearS] = useState(() => !!stored<boolean>(LINEAR_KEY))
-  const setShowLinear = (v: boolean) => (setShowLinearS(v), keep(LINEAR_KEY, v))
+  const showLinear = useLinearSource() // Settings › Sidebar, or connected
   const [qFocus, setQFocus] = useState(false)
   const [qHi, setQHi] = useState(-1) // ↑↓'s label in the filter's list
   const [adding, setAdding] = useState(false)
@@ -294,12 +343,15 @@ export function TasksView() {
   }
   const keepIt = (x: Task) => mark(x, { seen: true }, t('Kept: “{task}”', { task: x.text }), { seen: null })
   const dismiss = (x: Task) => mark(x, { gone: true }, t('Dismissed: “{task}”', { task: x.text }), { gone: null })
-  const snooze = (x: Task) => {
+  const nextCall = (x: Task) => {
     const label = labelOf(x)
     const next = label ? events?.filter((e) => e.start > now && e.label === label).sort((a, b) => a.start - b.start)[0] : undefined
-    const until = next?.start ?? new Date(new Date().setHours(24 + 9, 0, 0, 0)).getTime() // the next call with them, else tomorrow 9:00
-    const when = new Date(until).toLocaleDateString(dateLocale(), { weekday: 'short', day: 'numeric' }) + ' ' + hm(until)
-    return mark(x, { snooze: until, seen: true }, t('Snoozed till {when}', { when }), { snooze: null, seen: null })
+    return next?.start ?? +at(plus(1), 9) // the next call with them, else tomorrow 9:00
+  }
+  const snooze = (x: Task, until = nextCall(x)) => mark(x, { snooze: until, seen: true }, t('Snoozed till {when}', { when: whenOf(until) }), { snooze: null, seen: null })
+  const snoozeAt = (x: Task, el?: Element | null) => {
+    const anchor = el ?? document.querySelector('.tksnz') ?? document.querySelector('.tkdet h2')
+    if (anchor) popAt(anchor, <SnoozeTill next={nextCall(x)} onPick={(ms) => snooze(x, ms)} />)
   }
   /** Start: in its project (picked the first time, the label's last one first), its branch made, then an agent briefed in a new session there. */
   const start = async (x: Task, agent?: Provider, at?: Element | null) => {
@@ -349,7 +401,6 @@ export function TasksView() {
       }
     })])
   }
-  const linearCmd: MenuItem[] = conn.linear ? [] : [{ label: showLinear ? t('Hide Linear') : t('Show Linear'), onClick: () => setShowLinear(!showLinear) }]
   const openAt = (x: Task) => x.id && openMeeting(x.id, undefined, x.at ? { at: x.at } : undefined)
   const openSession = (x: Task) => x.pid && x.chatId && void revealChat(x.pid, x.chatId)
   const commands = (x: Task): MenuItem[] => [
@@ -362,10 +413,17 @@ export function TasksView() {
     ...(x.url ? [{ label: t('Open in {tracker}', { tracker: TRACKER[x.source as 'jira'] }), onClick: () => void window.open(x.url) }] : []),
     { label: x.done ? t('Mark as not done') : t('Mark as done'), kbd: 'x', onClick: () => tick(x) },
     { label: t('Snooze till the next call'), kbd: 'z', onClick: () => snooze(x) },
+    { label: t('Snooze till…'), kbd: '⇧Z', onClick: () => snoozeAt(x) },
     { label: t('Dismiss'), kbd: 'd', danger: true, onClick: () => dismiss(x) },
-    ...(linearCmd.length ? [{ sep: true }, ...linearCmd] : []),
   ]
   const editRef = useRef<HTMLInputElement>(null)
+  const snoozeRow = cur && (
+    <div className="tksnz">
+      <button onClick={() => snooze(cur)}><span><Icon d={MOON} />{t('Snooze till the next call')}</span></button>
+      <button className="caret" title={t('Snooze till…')} aria-label={t('Snooze till…')} onClick={(e) => snoozeAt(cur, e.currentTarget.parentElement)}><Icon d={CHEV} /></button>
+      <Kbd k="z" />
+    </div>
+  )
 
   // the keys; not while typing, or with a menu, popover or dialog open
   const keys = useRef<(e: KeyboardEvent) => void>(undefined)
@@ -375,7 +433,7 @@ export function TasksView() {
     const el = e.target as HTMLElement
     if (el.closest?.('input, textarea, select, [contenteditable], .pane') || useUi.getState().menu || useUi.getState().pop || useUi.getState().confirm) return
     const k = e.key
-    if (e.metaKey && k.toLowerCase() === 'k') return (e.preventDefault(), popAt(document.querySelector('.tkdet h2') ?? el, <Palette items={cur ? commands(cur) : linearCmd} />))
+    if (e.metaKey && k.toLowerCase() === 'k') return (e.preventDefault(), popAt(document.querySelector('.tkdet h2') ?? el, <Palette items={cur ? commands(cur) : []} />))
     if (e.metaKey || e.ctrlKey || e.altKey) return
     if (Date.now() - g.current < 800) {
       g.current = 0
@@ -401,6 +459,7 @@ export function TasksView() {
         s: () => start(cur),
         t: () => keepIt(cur),
         z: () => snooze(cur),
+        Z: () => snoozeAt(cur),
         d: () => dismiss(cur),
         o: () => openAt(cur),
         Enter: () => openSession(cur),
@@ -472,7 +531,7 @@ export function TasksView() {
   const row = (x: Task) => {
     const label = labelOf(x), c = x.chatId ? chats[x.chatId] : undefined, g = dueGroup(x.due)
     return (
-      <div key={x.key} className={`tkrow${x.done ? ' done' : ''}`} role="button" tabIndex={-1} aria-current={cur?.key === x.key} onClick={() => pick(x)}>
+      <div key={x.key} className={`tkrow${x.done ? ' done' : ''}`} role="button" tabIndex={-1} aria-current={cur?.key === x.key} onClick={() => pick(x)} onContextMenu={(e) => (e.preventDefault(), pick(x), openMenu(e.clientX, e.clientY, commands(x)))}>
         <button className="mck" role="checkbox" aria-checked={!!x.done} title={x.done ? t('Mark as not done') : t('Mark as done')} onClick={(e) => (e.stopPropagation(), tick(x))}>{x.done && <Icon d={CHECK} />}</button>
         <span className="tksi" title={x.ref ?? undefined}><Icon d={SRC[x.source]} /></span>
         {fresh(x) && <span className="tkdot" />}
@@ -575,7 +634,7 @@ export function TasksView() {
           <span><Kbd k="j" /><Kbd k="k" />{t('move')}</span><span><Kbd k="x" />{t('done')}</span><span><Kbd k="e" />{t('edit')}</span><span><Kbd k="/" />{t('filter')}</span><span><Kbd k="c" />{t('new')}</span>
           <span className="grow" />
           <button onClick={() => setSheet(true)}><Kbd k="?" />{t('all keys')}</button>
-          <button onClick={(e) => popAt(e.currentTarget, <Palette items={cur ? commands(cur) : linearCmd} />)}><Kbd k="⌘K" />{t('commands')}</button>
+          <button onClick={(e) => popAt(e.currentTarget, <Palette items={cur ? commands(cur) : []} />)}><Kbd k="⌘K" />{t('commands')}</button>
         </div>
       </section>
 
@@ -596,26 +655,27 @@ export function TasksView() {
             ) : <h2>{cur.text}</h2>}
             {fresh(cur) ? (
               <div className="tktri">
-                <div className="tktrih"><span className="tkdot" />{t('New from the meeting: one key sorts it')}<span className="grow" /><Kbd k="u" />{t('undo')}</div>
-                <div className="tkgrid">
-                  {([[PLAY, 'Claude', 'a', (el: Element) => start(cur, 'claude', el)], [PLAY, 'Codex', '⇧A', (el: Element) => start(cur, 'codex', el)], [CHECK, t('Keep'), 't', () => keepIt(cur)],
-                    [BRANCH, t('Start'), 's', (el: Element) => start(cur, undefined, el)], [CLOCK, t('Snooze'), 'z', () => snooze(cur)], [X, t('Dismiss'), 'd', () => dismiss(cur)]] as const).map(([d, name, k, f], n) => (
-                    <button key={k} className={n === 0 ? 'on' : undefined} onClick={(e) => f(e.currentTarget)}>
-                      <span><Icon d={d} /><Kbd k={k} /></span>{name}
-                    </button>
-                  ))}
+                <div className="tktrih"><span className="tkdot" /><b>{t('What to do with this?')}</b><span className="grow" /><Kbd k="u" />{t('undo')}</div>
+                <p className="tktris">{m ? t('Picked up in “{meeting}”. One key sorts it.', { meeting: shown(m.title) }) : t('One key sorts it.')}</p>
+                <div className="tkacts">
+                  <button className="go" onClick={(e) => start(cur, 'claude', e.currentTarget)}><span>{t('Start now with Claude')}</span><Kbd k="a" /></button>
+                  <button onClick={(e) => start(cur, 'codex', e.currentTarget)}><span><Icon d={CODE} />{t('Start now with Codex')}</span><Kbd k="⇧A" /></button>
+                  <button onClick={(e) => start(cur, undefined, e.currentTarget)}><span><Icon d={BRANCH} />{t('Start it myself')}</span><Kbd k="s" /></button>
+                  <button onClick={() => keepIt(cur)}><span><Icon d={CHECK} />{t('Keep it for later')}</span><Kbd k="t" /></button>
+                  {snoozeRow}
+                  <button className="bad" onClick={() => dismiss(cur)}><span><Icon d={X} />{t('Dismiss, not a task')}</span><Kbd k="d" /></button>
                 </div>
               </div>
             ) : (
               <div className="tkacts">
-                {cur.chatId ? <button className="btn go" onClick={() => openSession(cur)}>{t('Open session')} <Kbd k="↵" /></button> : (
+                {cur.chatId ? <button className="go" onClick={() => openSession(cur)}><span>{t('Open session')}</span><Kbd k="↵" /></button> : (
                   <>
-                    <button className="btn go" onClick={(e) => start(cur, 'claude', e.currentTarget)}>{t('Hand to Claude')} <Kbd k="a" /></button>
-                    <button className="btn" onClick={(e) => start(cur, 'codex', e.currentTarget)}>Codex <Kbd k="⇧A" /></button>
+                    <button className="go" onClick={(e) => start(cur, 'claude', e.currentTarget)}><span>{t('Hand to Claude')}</span><Kbd k="a" /></button>
+                    <button onClick={(e) => start(cur, 'codex', e.currentTarget)}><span><Icon d={CODE} />{t('Hand to Codex')}</span><Kbd k="⇧A" /></button>
                   </>
                 )}
-                <button className="btn" onClick={() => tick(cur)}>{cur.done ? t('Not done') : t('Done')} <Kbd k="x" /></button>
-                {!cur.done && <button className="btn" onClick={() => snooze(cur)}>{t('Snooze')} <Kbd k="z" /></button>}
+                <button onClick={() => tick(cur)}><span><Icon d={CHECK} />{cur.done ? t('Mark as not done') : t('Mark as done')}</span><Kbd k="x" /></button>
+                {!cur.done && snoozeRow}
               </div>
             )}
             {m && <div className="tksec">{t('Read from the call')}</div>}

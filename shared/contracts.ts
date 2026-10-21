@@ -63,6 +63,8 @@ export interface Prefs {
   hidden?: RailSection[]
   /** The count of new tasks on Tasks in the sidebar; on unless turned off. */
   taskBadge?: boolean
+  /** Linear among Tasks' sources before it's connected; off unless turned on. */
+  linear?: boolean
   snapshots?: boolean
   portSuggest?: boolean
   /** Ghost-text suggestions in the chat composer; on unless turned off. */
