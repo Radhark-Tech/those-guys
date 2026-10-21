@@ -429,10 +429,11 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
 })
 
 /**
- * ⌘F: finds text in the transcript right after the bar, highlighting every match natively (CSS highlights, no DOM changes).
+ * ⌘F: finds text in what's right after the bar (a chat's transcript, a PR in Review), highlighting every match natively (CSS highlights, no DOM changes);
+ * `watch` changing finds again.
  * ponytail: a match split across elements (bold, links) or inside a folded tool run isn't found; walk textContent offsets if that matters
  */
-function FindBar({ entries, tick, onClose }: { entries: LogEntry[]; tick: number; onClose: () => void }) {
+export function FindBar({ watch, tick, onClose, label = t('Find in chat') }: { watch: unknown; tick: number; onClose: () => void; label?: string }) {
   const bar = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [q, setQ] = useState('')
@@ -457,7 +458,7 @@ function FindBar({ entries, tick, onClose }: { entries: LogEntry[]; tick: number
       }
     }
     setRanges(found)
-  }, [q, entries])
+  }, [q, watch])
   const cur = ranges.length ? ((i % ranges.length) + ranges.length) % ranges.length : -1
   useEffect(() => {
     CSS.highlights.set('find', new Highlight(...ranges))
@@ -470,7 +471,7 @@ function FindBar({ entries, tick, onClose }: { entries: LogEntry[]; tick: number
   const step = (d: number) => { jump.current = true; setI(cur + d) }
   return (
     <div className="findbar" ref={bar}>
-      <input ref={input} autoFocus value={q} placeholder={t('Find in chat')} aria-label={t('Find in chat')}
+      <input ref={input} autoFocus value={q} placeholder={label} aria-label={label}
         onChange={(e) => { jump.current = true; setQ(e.target.value); setI(0) }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1) }
@@ -1179,7 +1180,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   if (meta.lead)
     return (
       <>
-        {find > 0 && <FindBar entries={entries} tick={find} onClose={endFind} />}
+        {find > 0 && <FindBar watch={entries} tick={find} onClose={endFind} />}
         <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} />
         <div className="ro" ref={ro}>
           <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
@@ -1192,7 +1193,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const agy = acct(meta.model.accountId)?.account.provider === 'antigravity'
   const body = (
     <>
-      {find > 0 && <FindBar entries={entries} tick={find} onClose={endFind} />}
+      {find > 0 && <FindBar watch={entries} tick={find} onClose={endFind} />}
       <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} />
       <WorkflowBars chatId={chatId} />
       <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})` }}>

@@ -2120,6 +2120,7 @@ table.dt tr.fold:first-child td { border-top:0 }
 table.dt td.sg { position:relative }
 .addc { position:absolute; top:2px; left:-9px; width:18px; height:18px; border-radius:5px; display:none; place-items:center; background:var(--tunnel); color:#fff }
 .addc .ico { width:12px; height:12px; stroke:currentColor; stroke-width:2.6 }
+table.dt tr.sel { background:color-mix(in srgb, var(--tunnel) 16%, transparent) } table.dt tr.sel td:first-child { box-shadow:inset 3px 0 var(--tunnel) } /* lines picked for one comment */
 table.dt tr:hover .addc { display:grid } .addc:hover { filter:brightness(1.12) }
 .dscroll { container-type:inline-size }
 table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:normal; background:var(--sunk); border-block:1px solid var(--line) }

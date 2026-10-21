@@ -63,35 +63,31 @@ describe('prs', () => {
     expect(after.suggested?.list.map((x) => x.title)).toEqual(['B'])
     expect(after.dropped).toEqual(['a.ts — A'])
   })
-  it('remembers the comments you kept per repo and teaches its next review', () => {
+  it('remembers only comments dismissed with a reason, per repo, and teaches its next review', () => {
     fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
-    mark('acme/app', 1, { learn: [{ kind: 'kept', title: 'Cap retries', body: 'b' }] })
-    mark('acme/app', 2, { learn: [{ kind: 'kept', title: 'Null check', body: 'c', edited: 'mine' }] })
-    expect(getMemory('acme/app').list.map((x) => x.title)).toEqual(['Cap retries', 'Null check'])
+    mark('acme/app', 1, { learn: [{ kind: 'kept', title: 'Cap retries', body: 'b' }, { kind: 'dismissed', title: 'Rename x', body: 'c' }, { kind: 'dismissed', title: 'Validate id', body: 'd', why: 'the API does' }] })
+    expect(getMemory('acme/app').list.map((x) => x.title)).toEqual(['Validate id'])
     expect(getMemory('acme/other')).toEqual({ on: true, list: [] })
     setMemory('acme/other', { on: false, list: [] }) // off: nothing learned
-    mark('acme/other', 1, { learn: [{ kind: 'kept', title: 'T', body: 'b' }] })
+    mark('acme/other', 1, { learn: [{ kind: 'dismissed', title: 'T', body: 'b', why: 'w' }] })
     expect(getMemory('acme/other').list).toEqual([])
     const d = { number: 1, title: 't', body: '', repo: 'acme/app', head: 'h', base: 'main', headSha: 's', files: [], comments: [], commits: [] } as any
-    const p = reviewPrompt(d, '/x.diff', '/w', [], undefined, [], [...getMemory('acme/app').list, { kind: 'changes', title: 'Add login', body: 'no tests\nfor it', comments: ['a.ts:3 why?'], at: 1 }, { kind: 'dismissed', title: 'Validate id', body: 'd', why: 'the API does', at: 2 }])
-    expect(p).toContain('R1. they dismissed "Validate id" (d). Their reason: the API does')
-    expect(p).toContain('- Kept your "Cap retries": b')
-    expect(p).toContain('- Kept your "Null check", rewritten as: mine')
-    expect(p).toContain('- Requested changes on the PR "Add login", saying: no tests for it Their line comments: a.ts:3 why?')
+    expect(reviewPrompt(d, '/x.diff', '/w', [], undefined, [], getMemory('acme/app').list)).toContain('R1. they dismissed "Validate id" (d). Their reason: the API does')
   })
   it('weighs a dismissal with a reason as a rule: gone against once, dismissed again it turns firm and never comes back', () => {
     fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
     mark('acme/app', 1, { learn: [{ kind: 'dismissed', title: 'Use if over ternary', body: 'b', why: "ternaries don't matter" }, { kind: 'dismissed', title: 'Rename x', body: 'c' }] })
-    const [rule, hint] = getMemory('acme/app').list
+    const [rule] = getMemory('acme/app').list
+    const hint = { kind: 'dismissed' as const, title: 'Rename x', body: 'c', at: 1 }
     const d = { number: 1, title: 't', body: '', repo: 'acme/app', head: 'h', base: 'main', headSha: 's', files: [], comments: [], commits: [] } as any
     const p = reviewPrompt(d, '/x.diff', '/w', [], undefined, [], [rule!, hint!])
     expect(p).toContain(`R1. they dismissed "Use if over ternary" (b). Their reason: ternaries don't matter`)
-    expect(p).toContain('- Dismissed your "Rename x" without saying why, a weak hint: c')
+    expect(p).not.toContain('Rename x') // dismissed without a reason: not a rule, not sent
     const [s] = parseSuggestions('```json\n{"file":"a.py","line":3,"title":"Ternary hides a None","body":"You said...","against":"R1"}\n```')
     expect(againstRules([s!, { path: 'a.py', line: 9, title: 'T', body: 'x', against: 7 }], [rule!])).toEqual([{ ...s, against: rule!.at }, { path: 'a.py', line: 9, title: 'T', body: 'x' }])
     mark('acme/app', 2, { learn: [{ kind: 'dismissed', title: 'Ternary hides a None', body: 'x', why: 'still no', against: rule!.at }] })
     const firm = getMemory('acme/app').list
-    expect(firm).toHaveLength(2)
+    expect(firm).toHaveLength(1)
     expect(firm[0]).toMatchObject({ firm: true, why: "ternaries don't matter / still no" })
     expect(againstRules([{ ...s!, against: 1 }], [firm[0]!])).toEqual([])
     expect(reviewPrompt(d, '/x.diff', '/w', [], undefined, [], firm)).toContain('R1. Firm, never raise this, no exception:')
@@ -265,12 +261,12 @@ describe('prs', () => {
       sent = JSON.parse(readFileSync(a[a.indexOf('--input') + 1], 'utf8'))
       return '{}'
     })
-    mark('acme/app', 1, { drafts: [{ path: 'a.ts', line: 3, side: 'RIGHT', body: 'why?', sha: seen }, { path: 'a.ts', line: 9, side: 'LEFT', body: 'old', sha: 'c'.repeat(40) }] })
+    mark('acme/app', 1, { drafts: [{ path: 'a.ts', line: 3, side: 'RIGHT', body: 'why?', sha: seen, startLine: 1 }, { path: 'a.ts', line: 9, side: 'LEFT', body: 'old', sha: 'c'.repeat(40) }] })
     await expect(submitReview('acme/app', 1, 'request-changes', ' ', 'c'.repeat(39) + 'd')).rejects.toThrow(/write/i) // no body, no drafts on that commit
     await submitReview('acme/app', 1, 'request-changes', ' ', seen)
-    expect(sent).toEqual({ commit_id: seen, event: 'REQUEST_CHANGES', comments: [{ path: 'a.ts', line: 3, side: 'RIGHT', body: 'why?' }] })
+    expect(sent).toEqual({ commit_id: seen, event: 'REQUEST_CHANGES', comments: [{ path: 'a.ts', line: 3, side: 'RIGHT', body: 'why?', start_line: 1, start_side: 'RIGHT' }] }) // a multi-line one
     expect(getState('acme/app', 1).drafts).toEqual([])
-    expect(getMemory('acme/app').list).toMatchObject([{ kind: 'changes', title: 'Add login', body: '', comments: ['a.ts:3 why?'] }]) // learned for later reviews
+    expect(getMemory('acme/app').list).toEqual([]) // requested changes aren't learned
   })
   it("writes the guide in Review's language, else the app's", () => {
     const d = { repo: 'acme/app', number: 1, title: 't', author: 'a', url: '', draft: false, createdAt: 0, comments: [], body: '', base: 'main', head: 'x', headSha: 's', additions: 0, deletions: 0, files: [], checks: [], commits: [] }

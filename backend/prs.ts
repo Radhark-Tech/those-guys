@@ -108,13 +108,13 @@ export function setInstructions(repo: string, list: GuideInstruction[]) {
   replaceFile(f + '.tmp', f)
 }
 
-/* ---------- review memory: the agent's comments you kept or dismissed and the changes you requested, per repo, learned and sent with every review of it while on ---------- */
+/* ---------- review memory: the agent's comments you dismissed with a reason, per repo, as rules sent with every review of it while on ---------- */
 
-const MEMORY = 40 // ponytail: every rule plus the newest 40 other lessons, all in the prompt; summarise older ones if reviewers want more kept
 const memoryFile = (repo: string) => join(dirname(base(repo, 1)), 'memory.json')
 export function getMemory(repo: string): ReviewMemory {
   try {
-    return { on: true, list: [], ...JSON.parse(readFileSync(memoryFile(repo), 'utf8')) }
+    const m: ReviewMemory = { on: true, list: [], ...JSON.parse(readFileSync(memoryFile(repo), 'utf8')) }
+    return { ...m, list: m.list.filter(isRule) } // older memories kept comments and requested changes too
   } catch {
     return { on: true, list: [] }
   }
@@ -122,11 +122,10 @@ export function getMemory(repo: string): ReviewMemory {
 export function setMemory(repo: string, m: ReviewMemory) {
   const f = memoryFile(repo)
   mkdirSync(dirname(f), { recursive: true })
-  const recent = new Set(m.list.filter((l) => !isRule(l)).slice(-MEMORY))
-  writeFileSync(f + '.tmp', JSON.stringify({ ...m, list: m.list.filter((l) => isRule(l) || recent.has(l)) }, null, 2))
+  writeFileSync(f + '.tmp', JSON.stringify({ ...m, list: m.list.filter(isRule) }, null, 2))
   replaceFile(f + '.tmp', f)
 }
-/** Into the repo's memory, unless it's off. A comment that went against a rule (against: its `at`), dismissed again, makes the rule firm. */
+/** Into the repo's memory, unless it's off: a dismissal with a reason is a rule, the rest is left out. A comment that went against a rule (against: its `at`), dismissed again, makes the rule firm. */
 function learn(repo: string, list: (Omit<ReviewLesson, 'at'> & { against?: number })[]) {
   const m = getMemory(repo)
   if (!m.on) return
@@ -155,12 +154,7 @@ async function distill(repo: string, l: ReviewLesson) {
 }
 /** The lessons a review of the repo is sent: none while its memory is off. */
 const learned = (repo: string) => { const m = getMemory(repo); return m.on ? m.list : [] }
-/** A lesson as one prompt line: a comment kept (as rewritten) or dismissed and why, or changes requested on a PR and why. */
 const flat = (s: string, max = 300) => { const v = s.replace(/\s*\n\s*/g, ' ').trim(); return v.length > max ? v.slice(0, max) + '…' : v }
-export const lessonLine = (l: ReviewLesson) =>
-  l.kind === 'changes' ? `- Requested changes on the PR "${flat(l.title, 120)}"${l.body.trim() ? `, saying: ${flat(l.body, 600)}` : ''}${l.comments?.length ? ` Their line comments: ${l.comments.map((c) => flat(c, 200)).join(' | ')}` : ''}`
-    : l.kind === 'dismissed' ? `- Dismissed your "${flat(l.title, 120)}" without saying why, a weak hint: ${flat(l.body)}`
-    : l.edited ? `- Kept your "${flat(l.title, 120)}", rewritten as: ${flat(l.edited)}` : `- Kept your "${flat(l.title, 120)}": ${flat(l.body)}`
 
 /* ---------- the list ---------- */
 
@@ -247,10 +241,10 @@ export const checkOf = (c: Check): PrDetail['checks'][number] => {
 
 /** The PR's line comments on GitHub that sit on a line of its diff now (an outdated one has no line), oldest first. */
 async function lineComments(repo: string, n: number): Promise<PrDetail['comments']> {
-  const out = await gh('api', '--paginate', `repos/${repo}/pulls/${n}/comments`, '--jq', '.[] | select(.line != null) | {id, path, line, side, body, author: .user.login, at: .created_at}')
+  const out = await gh('api', '--paginate', `repos/${repo}/pulls/${n}/comments`, '--jq', '.[] | select(.line != null) | {id, path, line, startLine: .start_line, side, body, author: .user.login, at: .created_at}')
   return out.split('\n').filter(Boolean).map((l) => {
     const c = JSON.parse(l)
-    return { ...c, side: c.side === 'LEFT' ? 'LEFT' : 'RIGHT', at: Date.parse(c.at) }
+    return { ...c, startLine: c.startLine ?? undefined, side: c.side === 'LEFT' ? 'LEFT' : 'RIGHT', at: Date.parse(c.at) }
   })
 }
 
@@ -644,7 +638,6 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice, no
 
 export function reviewPrompt(d: PrDetail, diffFile: string, cwd: string, custom: string[] = [], talkFile?: string, skip: string[] = [], learned: ReviewLesson[] = []) {
   const rules = learned.filter(isRule)
-  const rest = learned.filter((l) => !isRule(l))
   return [
     `You're reviewing a GitHub pull request in the app "those guys", like a careful teammate leaving line comments on it. The reviewer sees each comment on its line of the diff and keeps, edits or drops it before anything goes to GitHub.`,
     '',
@@ -658,7 +651,6 @@ export function reviewPrompt(d: PrDetail, diffFile: string, cwd: string, custom:
       ...rules.map((l, i) => `R${i + 1}. ${l.firm ? 'Firm, never raise this, no exception: ' : ''}${l.rule ? `${l.rule} From: ` : ''}they dismissed "${flat(l.title, 120)}" (${flat(l.body, 200)}). Their reason: ${flat(l.why!, 600)}`),
       `Only when the code here makes it a real bug the reason doesn't cover may you go against a rule that isn't firm, once: start the body with "You said <their reason, in short>, but I'm raising it because <what breaks>", and add "against": <the rule's number, like 2> to its JSON.`,
     ] : []),
-    ...(rest.length ? ['', 'How else this reviewer reviewed this repo before, oldest first: your comments they kept or dismissed and the changes they requested themselves. Learn how they review: raise what they raise, the way they write it:', ...rest.map(lessonLine)] : []),
     ...(skip.length ? ['', 'Already raised in an earlier review (the reviewer kept or dropped them), so leave these out:', ...skip.map((k) => `- ${k}`)] : []),
     '',
     'Each time you confirm a problem, write it right away as its own JSON code block, then keep reading: the reviewer sees each one as it comes.',
@@ -849,9 +841,9 @@ export async function submitReview(repo: string, n: number, event: ReviewEvent, 
   commit(sha)
   const drafts = (getState(repo, n).drafts ?? []).filter((c) => c.sha === sha)
   if (event !== 'approve' && !body.trim() && !drafts.length) throw new Error(t('Write what to change, or your comment, first.'))
-  const { headRefOid: head, title } = JSON.parse(await gh('pr', 'view', String(n), '--repo', repo, '--json', 'headRefOid,title'))
+  const { headRefOid: head } = JSON.parse(await gh('pr', 'view', String(n), '--repo', repo, '--json', 'headRefOid'))
   if (event === 'approve' && head !== sha) throw new Error(t('New commits came in after you opened this PR ({sha} is its head now). Reload it and look at them before approving.', { sha: String(head).slice(0, 7) }))
-  const comments = drafts.map(({ path, line, side, body }) => ({ path, line, side, body }))
+  const comments = drafts.map(({ path, line, side, body, startLine }) => ({ path, line, side, body, ...(startLine && startLine < line ? { start_line: startLine, start_side: side } : {}) }))
   mkdirSync(dirname(f), { recursive: true })
   writeFileSync(f, JSON.stringify({ commit_id: sha, event: EVENTS[event], ...(body.trim() ? { body: body.trim() } : {}), comments })) // an array of objects: too much for -f
   try {
@@ -860,7 +852,6 @@ export async function submitReview(repo: string, n: number, event: ReviewEvent, 
     rmSync(f, { force: true })
   }
   putState(repo, n, { ...getState(repo, n), drafts: [], submitted: { at: Date.now(), event } })
-  if (event === 'request-changes') learn(repo, [{ kind: 'changes', title, body: body.trim(), ...(comments.length ? { comments: comments.map((c) => `${c.path}:${c.line} ${c.body}`) } : {}) }])
 }
 
 /** A file of the PR as it is at `sha`, as text: the lines around a spot-check the diff doesn't show. */
@@ -884,5 +875,5 @@ export async function postComment(repo: string, n: number, sha: string, c: LineC
   base(repo, n)
   commit(sha)
   if (!c.body.trim()) throw new Error(t('Write the comment first.'))
-  await gh('api', '--method', 'POST', `repos/${repo}/pulls/${n}/comments`, '-f', `body=${c.body.trim()}`, '-f', `commit_id=${sha}`, '-f', `path=${c.path}`, '-F', `line=${c.line}`, '-f', `side=${c.side}`)
+  await gh('api', '--method', 'POST', `repos/${repo}/pulls/${n}/comments`, '-f', `body=${c.body.trim()}`, '-f', `commit_id=${sha}`, '-f', `path=${c.path}`, '-F', `line=${c.line}`, '-f', `side=${c.side}`, ...(c.startLine && c.startLine < c.line ? ['-F', `start_line=${c.startLine}`, '-f', `start_side=${c.side}`] : []))
 }

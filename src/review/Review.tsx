@@ -6,7 +6,7 @@ import { refreshPrs, openPr, loadChat, addProject, prFilter, setPrFilter, follow
 import { popAt, closePop, menuAt, confirmDlg } from '../ui'
 import { call, errText, isLinux, isWin, mod, kbd } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
-import { ChatPane } from '../panes/ChatPane'
+import { ChatPane, FindBar } from '../panes/ChatPane'
 import { Loader } from '../panes/AgentMark'
 import { FileIcon } from '../look'
 import { stored, keep } from '../meetings/Meetings'
@@ -52,7 +52,6 @@ type Suggested = {
 /** A suggestion as your comment: its priority and title in bold, then what it says. */
 const asComment = (s: Suggestion) => `**${s.priority === undefined ? '' : `P${s.priority} · `}${s.title}**\n\n${s.body}`
 /** A suggestion you kept, for the review memory: as you rewrote it, if you did. */
-const kept = (s: Suggestion, body?: string): Omit<ReviewLesson, 'at'> => ({ kind: 'kept', title: s.title, body: s.body, ...(body && body !== asComment(s) ? { edited: body } : {}) })
 const SPARK = 'M12 3l1.9 5.6 5.6 1.4-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z'
 const LOOK = 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5'
 const CHAT = 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z'
@@ -368,6 +367,19 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
   const [asking, setAsking] = useState(false) // the Ask card is open
   const [quote, setQuote] = useState<Quote>() // the lines it's asked about
   const body = useRef<HTMLDivElement>(null)
+  // ⌘F finds in the tab shown, like in a chat; 0 = closed. Not while focus is in another side (Code's editor has its own)
+  const [find, setFind] = useState(0)
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const a = document.activeElement, root = body.current?.parentElement
+      if (!mod(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f' || !root?.offsetParent || (a && a !== document.body && !root.contains(a))) return
+      e.preventDefault()
+      setFind((n) => n + 1)
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [])
+  const findIn = useMemo(() => [tab, files, st], [tab, files, st]) // a new tab or state: found again
   const writing = busy === 'guide' || !!pr?.writing
   const reviewing = busy === 'review' || !!pr?.reviewing
   const [focus, setFocus] = useState<string>() // the suggestion picked
@@ -562,11 +574,11 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
       edit: setEditing,
       ask: setWhy,
       accept: (list: Sug[], body?: string) => {
-        save({ drafts: [...(now.current?.drafts ?? []), ...list.map((x) => ({ path: x.path, line: x.line, side: 'RIGHT' as const, body: body ?? asComment(x), sha: d.headSha }))], drop: list.map((x) => x.key), learn: list.length === 1 ? [kept(list[0], body)] : [] })
+        save({ drafts: [...(now.current?.drafts ?? []), ...list.map((x) => ({ path: x.path, line: x.line, side: 'RIGHT' as const, body: body ?? asComment(x), sha: d.headSha }))], drop: list.map((x) => x.key) })
         setEditing(undefined)
         toast(list.length === 1 ? t('Added to your review as a pending comment') : t('{n} added to your review as pending comments', { n: list.length }))
       },
-      sent: (x: Sug, body: string) => save({ drop: [x.key], learn: [kept(x, body)] }),
+      sent: (x: Sug) => save({ drop: [x.key] }),
       dismiss: (list: Sug[], reason?: string) => {
         save({ drop: list.map((x) => x.key), learn: list.length === 1 ? [{ kind: 'dismissed', title: list[0].title, body: list[0].body, ...(reason?.trim() ? { why: reason.trim() } : {}), ...(list[0].against ? { against: list[0].against } : {}) }] : [] })
         setWhy(undefined)
@@ -657,6 +669,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
         <div className="wban warn"><span>{t('{repo} isn’t open here. Open its folder to check the PR out, write a guide and test it.', { repo })}</span><button className="btn" onClick={addProject}>{t('Open a folder…')}</button></div>
       )}
       {err && <pre className="werr rerr">{err}</pre>}
+      {find > 0 && <FindBar watch={findIn} tick={find} label={t('Find in this PR')} onClose={() => setFind(0)} />}
       <Lines.Provider value={lines || null}>
       <div className="rbody" ref={body}>
         {!d || !st || !files ? (
@@ -792,8 +805,7 @@ function Instructions({ repo, label, icon, disabled, memory, run, children }: { 
 }
 
 /**
- * The repo's review memory: while on, the agent's comments you keep (or rewrite) or dismiss (and why) and the changes you request are learned
- * and sent with every review of it. Each lesson can be forgotten.
+ * The repo's review memory: while on, the agent's comments you dismiss with a reason become rules, sent with every review of it. Each lesson can be forgotten.
  */
 function Memory({ repo }: { repo: string }) {
   const [m, setM] = useState<ReviewMemory>()
@@ -803,13 +815,13 @@ function Memory({ repo }: { repo: string }) {
   return (
     <>
       <h6>{t('Memory')} <small>{m.list.length}</small></h6>
-      <label className="wchk" title={t('Later reviews of {repo} learn from the comments you keep, rewrite or dismiss, and from why you request changes', { repo })}>
+      <label className="wchk" title={t('Later reviews of {repo} follow the reasons you give when you dismiss a comment', { repo })}>
         <input type="checkbox" role="switch" checked={m.on} onChange={(e) => put({ ...m, on: e.target.checked })} />{t('Learn from how I review')}
       </label>
       {m.on && m.list.length > 0 && (
         <div className="rrules">{[...m.list].reverse().map((x: ReviewLesson, i) => (
           <div key={i} className="rrule">
-            <span><b>{x.kind === 'changes' ? t('Requested changes') : x.kind === 'dismissed' ? (x.firm ? t('Never again') : x.why ? t('Rule') : t('Dismissed')) : x.edited ? t('Kept, rewritten') : t('Kept')}</b> · {x.rule ?? x.title}{x.kind === 'changes' && x.body ? ` — ${x.body}` : x.rule ? <small>{x.title} — {x.why}</small> : x.why ? ` — ${x.why}` : ''}</span>
+            <span><b>{x.firm ? t('Never again') : t('Rule')}</b> · {x.rule ?? `${x.title} — ${x.why}`}{x.rule && <small>{x.title} — {x.why}</small>}</span>
             <button title={t('Forget it')} aria-label={t('Forget it')} onClick={() => put({ ...m, list: m.list.filter((y) => y !== x) })}><Ic d={CLOSE} /></button>
           </div>
         ))}</div>
@@ -1117,7 +1129,20 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut, co
     </div>
   )
   const [why, setWhy] = useState<Check | null>(null) // the issue being dismissed, asking why
-  const [form, setForm] = useState<{ side: Side; line: number; edit?: Drafts[number] } | null>(null) // edit: the draft itself, as the list's indexes shift when another is deleted
+  const [form, setForm] = useState<{ side: Side; line: number; start?: number; edit?: Drafts[number] } | null>(null) // edit: the draft itself, as the list's indexes shift when another is deleted
+  // dragging from a line's + over others on its side picks lines for one comment, like GitHub's
+  const [sel, setSel] = useState<{ side: Side; from: number; to: number } | null>(null)
+  const dragged = useRef(sel)
+  dragged.current = sel
+  const pick = (side: Side, line: number) => {
+    setSel({ side, from: line, to: line })
+    addEventListener('pointerup', () => {
+      const s = dragged.current
+      setSel(null)
+      if (s) setForm({ side: s.side, line: Math.max(s.from, s.to), ...(s.from !== s.to ? { start: Math.min(s.from, s.to) } : {}) })
+    }, { once: true })
+  }
+  const range = sel ? { side: sel.side, a: Math.min(sel.from, sel.to), b: Math.max(sel.from, sel.to) } : form?.start ? { side: form.side, a: form.start, b: form.line } : null
   const on = (c: LineComment, side: Side, line: number) => c.path === f.path && c.side === side && c.line === line
   /** Under a line: its comments on GitHub, yours waiting for the review, and the box to write one. */
   const thread = (side: Side, line?: number) => {
@@ -1132,13 +1157,13 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut, co
       <tr className="cmt">
         <td colSpan={4}>
           <div className="cthread">
-            {posted.map((c) => <Note key={c.id} who={c.author} at={c.at} body={c.body} />)}
-            {mine.map(({ c, i }) => (i === edit ? null : <Note key={`d${i}`} body={c.body} onEdit={() => setForm({ side, line, edit: c })} onDelete={() => cm.put((ds) => ds.filter((_, j) => j !== i))} />))}
+            {posted.map((c) => <Note key={c.id} who={c.author} at={c.at} body={c.body} from={c.startLine} to={c.line} />)}
+            {mine.map(({ c, i }) => (i === edit ? null : <Note key={`d${i}`} body={c.body} from={c.startLine} to={c.line} onEdit={() => setForm({ side, line, start: c.startLine, edit: c })} onDelete={() => cm.put((ds) => ds.filter((_, j) => j !== i))} />))}
             {here && (
               <CommentForm start={edit === undefined ? '' : (cm.drafts[edit]?.body ?? '')} label={edit !== undefined ? t('Update comment') : cm.drafts.some((c) => c.sha === cm.sha) ? t('Add review comment') : t('Start a review')}
                 onCancel={close}
-                onDraft={(body) => (cm.put((ds) => (edit === undefined ? [...ds, { path: f.path, line, side, body, sha: cm.sha }] : ds.map((x, j) => (j === edit ? { ...x, body } : x)))), close())}
-                onSend={async (body) => (await cm.send({ path: f.path, line, side, body }), edit !== undefined && cm.put((ds) => ds.filter((_, j) => j !== edit)), close())} />
+                onDraft={(body) => (cm.put((ds) => (edit === undefined ? [...ds, { path: f.path, line, side, body, sha: cm.sha, ...(here.start ? { startLine: here.start } : {}) }] : ds.map((x, j) => (j === edit ? { ...x, body } : x)))), close())}
+                onSend={async (body) => (await cm.send({ path: f.path, line, side, body, ...((here.edit?.startLine ?? here.start) ? { startLine: here.edit?.startLine ?? here.start } : {}) }), edit !== undefined && cm.put((ds) => ds.filter((_, j) => j !== edit)), close())} />
             )}
           </div>
         </td>
@@ -1183,13 +1208,14 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut, co
                       const toCode = cm?.beside && raw.status !== 'deleted' && l.k !== '-' ? () => cm.beside!(f.path, l.new) : undefined
                       return (
                         <Fragment key={li}>
-                          <tr className={[l.k === '+' ? 'add' : l.k === '-' ? 'del' : '', p && checks.some((c) => c.line && p >= c.line && p <= last(c)) ? 'hl' : ''].join(' ').trim() || undefined} data-ln={l.new} data-old={l.old}>
+                          <tr className={[l.k === '+' ? 'add' : l.k === '-' ? 'del' : '', p && checks.some((c) => c.line && p >= c.line && p <= last(c)) ? 'hl' : '', range && line && !l.ctx && range.side === side && line >= range.a && line <= range.b ? 'sel' : ''].join(' ').trim() || undefined} data-ln={l.new} data-old={l.old}
+                            onPointerEnter={sel && line && !l.ctx && sel.side === side ? () => setSel({ ...sel, to: line }) : undefined}>
                             <td className="no" onClick={toCode}>{l.old}</td>
                             <td className="no" onClick={toCode}>{l.new}</td>
                             <td className="sg">
                               {l.k === ' ' ? '' : l.k}
                               {toCode && <button className="go2" onClick={toCode}><Ic d={SPLIT} />{cm!.inCode ? t('In Code') : t('Code beside')}</button>}
-                              {cm && onTick && line && !l.ctx && <button className="addc" title={t('Comment on this line')} aria-label={t('Comment on this line')} onClick={() => setForm({ side, line })}><Ic d="M12 5v14M5 12h14" /></button>}
+                              {cm && onTick && line && !l.ctx && <button className="addc" title={t('Comment on this line, or drag over more')} aria-label={t('Comment on this line')} onPointerDown={(e) => e.button === 0 && (e.preventDefault(), pick(side, line))} onClick={(e) => e.detail === 0 && setForm({ side, line })}><Ic d="M12 5v14M5 12h14" /></button>}
                             </td>
                             {html?.[hi] ? <td className="cd" dangerouslySetInnerHTML={{ __html: html[hi]![li] }} /> : <td className="cd">{l.text}</td>}
                           </tr>
@@ -1267,13 +1293,14 @@ function WhyForm({ onCancel, onDismiss }: { onCancel: () => void; onDismiss: (wh
 }
 
 /** A line comment: someone's on GitHub, or yours waiting for the review. */
-function Note({ who, at, body, onEdit, onDelete }: { who?: string; at?: number; body: string; onEdit?: () => void; onDelete?: () => void }) {
+function Note({ who, at, body, from, to, onEdit, onDelete }: { who?: string; at?: number; body: string; from?: number; to?: number; onEdit?: () => void; onDelete?: () => void }) {
   return (
     <div className="cnote">
       <header>
         {who && <Avatar login={who} size={20} />}
         <b>{who ?? t('You')}</b>
         {at ? <span title={new Date(at).toLocaleString()}>{ago(at)}</span> : <span className="chip">{t('Pending')}</span>}
+        {from && to && from < to && <span>{t('lines {a} to {b}', { a: from, b: to })}</span>}
         <span className="grow" />
         {onEdit && <button onClick={onEdit}>{t('Edit')}</button>}
         {onDelete && <button onClick={onDelete}>{t('Delete')}</button>}
