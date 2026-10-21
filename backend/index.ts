@@ -11,7 +11,7 @@ import { load, save, withLock } from './store'
 import { onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
 import * as pty from './pty'
 import * as ports from './ports'
-import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitCleanBranches, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitStageContent, gitStash, gitStashPop, gitStashApply, gitStashDrop, gitStashList, gitLog, gitCommitFiles, gitClone, isSha } from './git'
+import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitCleanBranches, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitStageContent, gitStash, gitStashPop, gitStashApply, gitStashDrop, gitStashList, gitLog, gitCommitFiles, gitClone, gitBase, isSha } from './git'
 import { inside, insideAny, listDir, createPath, renamePath, copyPath, trashPath, allFiles, search, replaceIn, headText, watchProject, viaProvider, pStat, pReaddir, pRead, pProbe, pWrite, pMkdir, pDelete, pRename } from './files'
 import * as lsp from './lsp'
 import { getPrefs, setPrefs, lookAssetPath, type Prefs } from './look'
@@ -26,6 +26,7 @@ import * as teams from './teams'
 import * as ship from './ship'
 import * as crew from './crew'
 import * as meetings from './meetings'
+import * as tasks from './tasks'
 import * as prs from './prs'
 import { watchSnapKeys } from './snap'
 import * as quick from './quick'
@@ -210,9 +211,9 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
   }
 })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'slack:status', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename'])
 // What the user typed stays out of the log.
-const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'chats:send', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build'])
+const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'tasks:connect', 'chats:send', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build'])
 
 // Imports run one at a time, so two at once can't bring in the same session twice.
 let queue: Promise<unknown> = Promise.resolve()
@@ -496,6 +497,18 @@ function registerIpc() {
   handle('ship:start', (_e, chatId) => ship.ship(chatId))
   handle('ship:get', (_e, projectId) => ship.getFlow(projectPath(projectId)))
   handle('ship:save', (_e, projectId, flow) => ship.saveFlow(projectPath(projectId), flow && ShipFlowSchema.parse(flow)))
+
+  // tasks: meetings' action items, your own in ~/those-guys/tasks.json, Jira and Linear read only
+  handle('tasks:list', () => tasks.listTasks())
+  handle('tasks:add', (_e, text, due) => tasks.addTask(text, due))
+  handle('tasks:edit', (_e, key, patch) => tasks.editTask(key, patch))
+  handle('tasks:mark', (_e, key, patch) => tasks.markTask(key, patch))
+  handle('tasks:start', (_e, key, projectId, text, ref) => tasks.startTask(key, projectId, projectPath(projectId), text, ref))
+  handle('tasks:base', (_e, projectId) => gitBase(projectPath(projectId)))
+  handle('tasks:issues', () => tasks.trackerIssues())
+  handle('tasks:trackers', () => tasks.trackers())
+  handle('tasks:connect', (_e, k, token, site, email) => tasks.connectTracker(k, token, site, email))
+  handle('tasks:disconnect', (_e, k) => tasks.disconnectTracker(k))
 
   // meetings: ~/those-guys/meetings, recorded by the meetingd helper, discussed in ordinary chats
   handle('meetings:list', () => meetings.listMeetings())

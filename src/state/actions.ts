@@ -313,6 +313,9 @@ export function openWorkflow(id: string, chatId?: string) {
 export async function refreshMeetings() {
   set({ meetings: await call('meetings:list') })
 }
+export async function refreshTasks() {
+  set({ tasks: await call('tasks:list') })
+}
 
 /** Open a meeting in its view, with one of its chats beside it, or at the words searched or a time in its transcript; no id: Meetings' home. */
 export function openMeeting(id: string | null, chatId?: string, to?: { find?: string; at?: string }) {
@@ -428,10 +431,9 @@ export async function meetingChat(id: string, model: ModelChoice, kind: 'live' |
   }
 }
 
-/** A new session in `pid` whose chat (the default model) has `text` in its composer, ready for a question. */
-export async function chatWithDraft(pid: string, text: string) {
-  const model = defaultModel()
-  if (!model) return toast(t('Add an agent account first: open the model picker in any chat.'))
+/** A new session in `pid` whose chat (`model`, else the default one) has `text` in its composer, ready for a question; its chat's id. */
+export async function chatWithDraft(pid: string, text: string, model = defaultModel()) {
+  if (!model) return void toast(t('Add an agent account first: open the model picker in any chat.'))
   const meta = await call('chats:create', pid, model)
   drafts.set(meta.id, { text, imgs: [] }) // before its pane exists: a composer reads its draft only when it opens
   set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
@@ -439,6 +441,7 @@ export async function chatWithDraft(pid: string, text: string) {
   const s: Session = { id: uid(), name: 'New session', panes: [sid], tree: L(sid), focus: sid }
   updWs(pid, (w) => ({ ...w, sessions: [s, ...w.sessions], cur: s.id }))
   set({ view: 'sessions' })
+  return meta.id
 }
 
 /** A new session in the PR's project, its chat in the PR's own worktree, with the test's report and screenshots in its composer. */
@@ -999,6 +1002,7 @@ export function onEvent(channel: string, payload: any) {
   else if (channel === 'workflows:reveal') openWorkflow(payload.workflowId, payload.chatId)
   else if (channel === 'meetings:changed') {
     void refreshMeetings()
+    void refreshTasks().catch(() => {})
     void refreshCal() // the labels guessed from them may change
   }
   else if (channel === 'cal:changed') void refreshCal()

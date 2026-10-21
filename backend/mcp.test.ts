@@ -11,6 +11,7 @@ vi.mock('./pty', () => ({}))
 vi.mock('./ports', () => ({ list: async () => ({ list: [{ port: 5173, project: 'p', process: 'vite', bind: 'local' }], tunnel: null }) }))
 vi.mock('./chats', () => ({}))
 vi.mock('./accounts', () => ({}))
+vi.mock('./tasks', () => ({ listTasks: () => [] }))
 vi.mock('./meetings', () => ({
   listMeetings: () => [{ id: 'm1', title: 'Kickoff', startedAt: 0 }],
   getMeeting: () => ({ meta: { title: 'Kickoff', startedAt: 0 }, summary: '# Decisions', transcript: '**Me** hi' }),

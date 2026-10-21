@@ -17,6 +17,7 @@ import * as pty from './pty'
 import * as ports from './ports'
 import * as chats from './chats'
 import * as meetings from './meetings'
+import { listTasks } from './tasks'
 import { accountsWithModels, getAccount } from './accounts'
 import { isWin } from './platform'
 import { shq } from '../shared/os'
@@ -211,6 +212,14 @@ function build(d: Deps, live: () => boolean): McpServer {
     const m = meetings.getMeeting(mid)
     const text = part ? m[part] : m.summary || m.transcript
     return { id: mid, title: m.meta.title, startedAt: new Date(m.meta.startedAt).toISOString(), part: part ?? (m.summary ? 'summary' : 'transcript'), text: text ?? '' }
+  })
+
+  tool('tasks_list', "The user's open tasks: action items from meetings and ones made in Tasks (Jira and Linear issues aren't listed here).", { mine: z.boolean().optional().describe('Only the user’s own') }, ({ mine }) => {
+    const list = meetings.listMeetings()
+    return listTasks().filter((x) => !x.done && (!mine || x.mine)).map((x) => {
+      const m = x.id ? list.find((y) => y.id === x.id) : undefined
+      return { text: x.text, owner: x.owner, due: x.due, label: m?.label, meeting: m?.title, meetingId: x.id, at: x.at, branch: x.branch, source: x.source }
+    })
   })
 
   tool('pane_close', 'Close a pane, the same as in the app: a chat is stopped and saved; a shell keeps running in the background (shell_kill it first to stop it).', { projectId: pid, paneId: z.number().int() }, (a) => ui('pane_close', a))

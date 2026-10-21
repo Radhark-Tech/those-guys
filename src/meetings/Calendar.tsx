@@ -14,7 +14,7 @@ import { dateLocale, t } from '../../shared/i18n'
 const G = ({ children }: { children: ReactNode }) => <svg className="ico" viewBox="0 0 24 24" aria-hidden>{children}</svg>
 export const CAL = <G><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /></G>
 export const VIDEO = <G><rect x="3" y="6.5" width="12.5" height="11" rx="2.5" /><path d="M15.5 10.5l5.5-3v9l-5.5-3" /></G>
-const MIC = <G><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></G>
+export const MIC = <G><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></G>
 const CHECK = <G><path d="M5 12.5l4.5 4.5L19 7.5" /></G>
 export const PEN = <G><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" /></G>
 const PREV = <G><path d="M15 6l-6 6 6 6" /></G>
@@ -54,7 +54,7 @@ const useRecorded = () => {
 }
 
 /** Clicking a meeting: open it once recorded, else its prep page (notes before it, a brief, recording it). */
-async function pick(ev: CalEvent) {
+export async function pick(ev: CalEvent) {
   await refreshMeetings().catch(() => {}) // the list loads with Meetings' view, and the rail opens one from any view
   const m = useApp.getState().meetings.find((x) => !x.prep && x.event?.key === ev.key)
   if (m) return openMeeting(m.id)
@@ -155,7 +155,7 @@ function Row({ e, now, rec }: { e: CalEvent; now: number; rec: Map<string, Meeti
       {!!e.attendees.length && <span className="cppl">{who(e)}</span>}
       {m ? <span className="cok">{CHECK}{live ? t('Recording') : t('Recorded')}</span> : p ? <span className="cok cpen" title={t('Has notes')}>{PEN}</span> : past && <span className="cok">{t('Not recorded')}</span>}
       {!m && <span className="chint">{PEN}{t('Notes')}</span>}
-      {e.meetUrl && !past && <a className="cjoin" href={e.meetUrl} target="_blank" rel="noreferrer" title={t('Open the call')} aria-label={t('Open the call')} onClick={(x) => x.stopPropagation()}>{VIDEO}</a>}
+      {e.meetUrl && now < e.end && <a className="cjoin" href={e.meetUrl} target="_blank" rel="noreferrer" title={t('Open the call')} aria-label={t('Open the call')} onClick={(x) => x.stopPropagation()}>{VIDEO}</a>}
     </div>
   )
 }

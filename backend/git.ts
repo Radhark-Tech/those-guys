@@ -87,9 +87,18 @@ async function tryGit(cwd: string, args: string[], timeout?: number): Promise<st
   }
 }
 
-export function gitSwitch(cwd: string, name: string, create: boolean): Promise<string | null> {
+/** `from`: what a new branch starts at (else HEAD). */
+export function gitSwitch(cwd: string, name: string, create: boolean, from?: string): Promise<string | null> {
   if (!name.trim() || name.startsWith('-')) return Promise.resolve(t('Not a valid branch name.'))
-  return tryGit(cwd, create ? ['switch', '-c', name.trim()] : ['switch', name])
+  return tryGit(cwd, create ? ['switch', '-c', name.trim(), ...(from ? ['--no-track', from] : [])] : ['switch', name])
+}
+
+/** Where new work starts: origin's default branch (origin/main), else a local main or master. */
+export async function gitBase(cwd: string): Promise<string | undefined> {
+  const o = await run('git', ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { cwd }).then((r) => r.stdout.trim(), () => '')
+  if (o) return o
+  const { stdout } = await run('git', ['branch', '--list', 'main', 'master', '--format=%(refname:short)'], { cwd }).catch(() => ({ stdout: '' }))
+  return stdout.split('\n').find(Boolean)
 }
 
 /**

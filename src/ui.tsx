@@ -23,7 +23,7 @@ export interface MenuItem {
 }
 
 interface UiState {
-  menu: { x: number; y: number; items: MenuItem[] } | null
+  menu: { x: number; y: number; up?: boolean; items: MenuItem[] } | null
   pop: { x: number; y: number; below?: boolean; node: ReactNode } | null
   confirm: { title: string; body: ReactNode; yes: string; onYes: () => void } | null
   view: { images: { src: string; alt: string }[]; i: number } | null
@@ -32,8 +32,10 @@ export const useUi = create<UiState>(() => ({ menu: null, pop: null, confirm: nu
 
 /** Leaves an open popover alone, so a popover can have its own right-click menu. */
 export const openMenu = (x: number, y: number, items: MenuItem[]) => useUi.setState({ menu: { x, y, items } })
-export const menuAt = (el: Element, items: MenuItem[]) => {
+/** `up`: above it, for a button at the bottom of the window. */
+export const menuAt = (el: Element, items: MenuItem[], up?: boolean) => {
   const r = el.getBoundingClientRect()
+  if (up) return useUi.setState({ menu: { x: r.left, y: r.top, up, items } })
   openMenu(r.left, r.bottom + 6, items)
 }
 /** Open a popover anchored to an element: above it when there is room, else below. */
@@ -85,7 +87,7 @@ function useClamp(x: number, y: number, mode: 'point' | 'above' | 'below', ancho
 
 function Menu() {
   const m = useUi((s) => s.menu)!
-  const { ref, style } = useClamp(m.x, m.y, 'point')
+  const { ref, style } = useClamp(m.x, m.y, m.up ? 'above' : 'point')
   // ↑/↓ walk the items (Enter picks, Esc closes); captured so the list underneath doesn't move too
   useEffect(() => {
     const key = (e: KeyboardEvent) => {

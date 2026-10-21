@@ -1,7 +1,7 @@
 import { createContext, createElement } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
-import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Team, Workflow, WorkflowView } from '../../shared/types'
+import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Task, Team, Workflow, WorkflowView } from '../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
 import { AGENT_NAME, CONSOLE } from '../../shared/types'
 import { t } from '../../shared/i18n'
@@ -86,7 +86,7 @@ export interface AppState {
   projects: Project[]
   /** `active` and `view` mirror `sides[focus]`: see reconcile. */
   active: string | null
-  view: 'sessions' | 'code' | 'files' | 'quick' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'review' | 'console' | 'settings'
+  view: 'sessions' | 'code' | 'files' | 'quick' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'tasks' | 'review' | 'console' | 'settings'
   /** The window's sides (1 or 2), left to right, and the one the shortcuts act on (the last clicked). */
   sides: Side[]
   focus: number
@@ -117,6 +117,9 @@ export interface AppState {
   cal: { configured: boolean; accounts: GAccount[]; events: CalEvent[] } | null
   /** The quick bar's offer to record a calendar meeting that's starting. */
   calNudge: CalEvent | null
+  /** Tasks' rows from meetings and your own (null until first read), and the one open (its key). */
+  tasks: Task[] | null
+  taskSel: string | null
   /** Review: the open PRs asked of you (null until first loaded), and the one open with its tab. */
   prs: Pr[] | null
   prSel: { repo: string; number: number; tab?: 'overview' | 'guide' | 'diff' | 'test' } | null
@@ -159,6 +162,8 @@ export const useApp = create<AppState>(() => ({
   meetLevel: { me: 0, them: 0 },
   cal: null,
   calNudge: null,
+  tasks: null,
+  taskSel: null,
   prs: null,
   prSel: null,
   ws: {},

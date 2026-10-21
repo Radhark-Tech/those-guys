@@ -9,6 +9,7 @@ import { call, errText, isWin, kbd, OS } from '../api'
 import { WinControls } from './WinControls'
 import { Avatar, setPref, pickPalette, useRailIcons, useCalRail, useConsole, useHidden, usePrefsLoaded } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
+import { isFresh } from '../tasks/fresh'
 import { PortsButton } from './Ports'
 import { McpButton } from './Mcp'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
@@ -267,6 +268,7 @@ export function Rail({ i }: { i: number }) {
   const consoleOn = useConsole()
   const prefsLoaded = usePrefsLoaded()
   const hidden = useHidden()
+  const fresh = useApp((s) => s.tasks?.filter((x) => isFresh(x, s.meetings)).length ?? 0)
   useEffect(() => { if (prefsLoaded && view === 'console' && !consoleOn) (focusSide(i), set({ view: 'sessions' })) }, [view, consoleOn, prefsLoaded]) // turned off while open
   const tint = (c: string) => ({ ['--c' as any]: icons === 'solid' ? 'var(--text)' : `var(${c})` }) // Solid has no per-view colour
   const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, keys: string) => !hidden.includes(v as RailSection) && (
@@ -289,6 +291,11 @@ export function Rail({ i }: { i: number }) {
         <RailIcon name="meetings" set={icons} />
         {rec && <span className={rec === 'recording' ? 'led rec' : 'led busy rec'} style={{ ['--sc' as any]: 'var(--rec)' }} />}
         <small>{rec === 'recording' ? t('Recording') : rec === 'paused' ? t('Paused') : t('Meetings')}</small>
+      </button>}
+      {!hidden.includes('tasks') && <button className="nv" aria-current={view === 'tasks'} style={tint('--warm')} onClick={() => (focusSide(i), set({ view: 'tasks' }))} title={kbd(t('Tasks ⌘9'))}>
+        <RailIcon name="tasks" set={icons} />
+        {fresh > 0 && <span className="nbadge">{fresh}</span>}
+        <small>{t('Tasks')}</small>
       </button>}
       {calRail && !split && !hidden.includes('meetings') && <NextMeeting />}
       <button className="nv theme" style={tint('--dev')} title={kbd(t('Theme · ⌥⌘T flips light/dark'))} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(mirrored ? r.left - 266 : r.right + 6, r.top, themeMenu(icons)) }}>

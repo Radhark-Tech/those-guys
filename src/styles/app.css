@@ -107,6 +107,8 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .rsep { width:40px; border:0; border-top:1px solid var(--line); margin:4px 0 }
 .nv .led.rec { position:absolute; top:6px; right:16px }
 .nv .led.rec:not(.busy) { animation:rec-pulse 1.4s ease-in-out infinite }
+.nv .nbadge { position:absolute; top:3px; right:12px; min-width:15px; height:15px; padding:0 4px; border-radius:8px; background:var(--err); color:#fff; font:600 9.5px/15px var(--sans); text-align:center }
+.twins .nv .nbadge { top:1px; right:2px }
 @keyframes rec-pulse { 50% { opacity:.3 } }
 .nv:has(.led.rec:not(.busy)) small { color:var(--rec) }
 .sw { display:inline-block; width:14px; height:14px; border-radius:4px; vertical-align:middle; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent) }
@@ -1234,7 +1236,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .wmain .tbar small { color:var(--faint); font-size:11.5px; white-space:nowrap }
 .wmain .tbar .btn { padding:4px 10px; font-size:12px }
 .wmain .tbar b.mname { cursor:text }
-.wmain .tbar.live b.mname { flex:0 1 160px; min-width:80px } /* recording: the name truncates before Ask wraps */
 .wmain .tbar b.mname[contenteditable]:not([contenteditable="false"]) { outline:1px solid var(--brand); border-radius:3px; padding:0 3px; text-overflow:clip }
 .msplit { display:flex }
 .msplit .btn:first-child { border-radius:6px 0 0 6px }
@@ -1314,43 +1315,75 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mnotes { flex:1; min-height:0; position:relative; display:flex }
 .mnotes textarea { flex:1; resize:none; border:0; background:none; color:var(--text); padding:16px 40px 56px; font:inherit; font-size:15.5px; line-height:1.75; outline:none; caret-color:var(--brand) }
 .mnotes textarea::placeholder { color:var(--faint) }
-.mnotes .mnact { position:absolute; right:20px; bottom:18px; display:flex; gap:8px }
 .msum { flex:1; min-height:0; overflow-y:auto; padding:16px 40px 56px; font-size:15.5px; line-height:1.75; white-space:pre-wrap; user-select:text }
 .msum .h { font-weight:700; margin-top:4px } .msum .h1, .msum .h2 { font-size:17px }
 .msum .mai { color:var(--faint); font-size:14.5px } /* the agent's lines; yours as typed */
-.mdrow .mtxb[aria-pressed="true"] { background:var(--raised); color:var(--text) }
 /* screens shared in the meeting, under the summary or transcript, and in the summary where it put them */
-.msum .mshot { display:block; max-width:min(100%, 720px); max-height:420px; margin:6px 0 10px; border-radius:7px; border:1px solid var(--line2); cursor:zoom-in }
-.msnapsf { flex:none }
-.msnapsf summary { display:flex; align-items:center; gap:4px; width:max-content; margin-bottom:6px; font-size:11px; color:var(--faint); cursor:pointer; list-style:none; user-select:none }
-.msnapsf summary::-webkit-details-marker { display:none }
-.msnapsf summary:hover { color:var(--text) }
-.msnapsf summary .ico { width:12px; height:12px; color:inherit; transition:rotate .15s }
-.msnapsf[open] summary .ico { rotate:90deg }
-.msnaps { flex:none; display:flex; gap:8px; overflow-x:auto; padding-bottom:2px }
-.msnaps figure { flex:none; margin:0; display:flex; flex-direction:column; gap:2px }
-.msnaps img { display:block; width:128px; height:80px; object-fit:cover; object-position:top left; border-radius:7px; border:1px solid var(--line2); cursor:pointer }
-.msnaps button { align-self:flex-start; border:0; background:none; padding:0 2px; font:inherit; font-size:11px; color:var(--faint); cursor:pointer }
-.msnaps button:hover { color:var(--text) }
-.mstart { max-width:520px }
 .mnote { margin:0; font-size:12px; color:var(--muted) }
 .wmain .tbar small.mrec { display:inline-flex; align-items:center; gap:6px; color:var(--err); font-weight:600 }
 .wmain .tbar small.msoon { color:var(--ok); font-weight:500 }
 .mrec .led { width:7px; height:7px }
 .mchip { font-size:11px; font-weight:600; padding:2px 8px; border-radius:5px; color:var(--cc); background:color-mix(in srgb, var(--cc) 14%, transparent); border:1px solid transparent; white-space:nowrap }
-.mchip:hover, .mchip[aria-pressed="true"] { border-color:color-mix(in srgb, var(--cc) 55%, transparent) }
+.mchip:hover, .mchip[aria-pressed="true"], .mchip[aria-selected="true"] { border-color:color-mix(in srgb, var(--cc) 55%, transparent) }
 .mlabs { display:flex; flex-wrap:wrap; gap:5px }
-.mlabedit { display:flex; flex-direction:column; gap:8px; padding:10px; width:250px }
-.mlabedit input, .mstart .wl input { border:1px solid var(--line); border-radius:7px; background:var(--pane); padding:7px 10px; font-size:13px; color:var(--text); outline:none }
+.mlabedit { display:flex; flex-direction:column; gap:8px; padding:10px; width:420px }
+.mlabedit input { border:1px solid var(--line); border-radius:7px; background:var(--pane); padding:7px 10px; font-size:13px; color:var(--text); outline:none }
 .mlabedit .btn { align-self:flex-start; padding:3px 10px; font-size:12px }
-.mtplb { display:flex; align-items:center; gap:4px; padding:3px 8px; font-size:12px; color:var(--muted) }
 .mtplpop { display:flex; flex-direction:column; gap:8px; padding:6px; width:300px }
-.mtplpop [role="radiogroup"] { display:flex; flex-direction:column }
+.mtplpop [role="radiogroup"] { display:flex; flex-direction:column; max-height:min(360px, 60vh); overflow-y:auto }
 .mtplpop [role="radio"] { display:flex; flex-direction:column; align-items:flex-start; gap:1px; padding:6px 9px; border-radius:5px; text-align:left; font-size:12.5px }
-.mtplpop [role="radio"]:hover { background:var(--raised) } .mtplpop [role="radio"][aria-checked="true"] { background:var(--raised); box-shadow:inset 2px 0 var(--brand) }
+.mtplpop [role="radio"]:hover, .mtplpop [role="radio"][aria-selected="true"] { background:var(--raised) } .mtplpop b small.def { margin-left:6px; color:var(--dev); font-weight:500 } .mtplpop [role="radio"][aria-checked="true"] { background:var(--raised); box-shadow:inset 2px 0 var(--brand) }
 .mtplpop small { color:var(--muted); font-size:11.5px; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .mtplpop input { margin:0 4px; border:1px solid var(--line); border-radius:7px; background:var(--pane); padding:7px 10px; font-size:12.5px; color:var(--text); outline:none }
 .mtplown { margin:4px 9px 0; color:var(--faint); font-size:11.5px } .mtplown .mlink { font-size:inherit }
+/* New meeting: the launcher line, its chips, what's next and what you run again */
+.mlaunch { flex:1; min-height:0; overflow-y:auto; display:flex; justify-content:center; padding:30px 24px 16px }
+.mlc { width:min(740px, 100%); display:flex; flex-direction:column; gap:14px }
+.mlc .wban { margin:0 } .mlc .sh small { margin-left:auto; letter-spacing:0; text-transform:none; font-size:11px }
+.mlc .sh { display:flex; align-items:center; gap:6px; font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); padding:4px 6px 6px }
+.mevban { border:1px solid color-mix(in srgb, var(--ok) 35%, transparent); background:color-mix(in srgb, var(--ok) 8%, transparent) } .mevban .ico { color:var(--ok) } .mevban b { font-weight:600 }
+.mlbox { border:1px solid var(--line2); border-radius:12px; background:var(--pane); box-shadow:0 0 0 4px color-mix(in srgb, var(--brand) 10%, transparent) }
+.mlin { display:flex; align-items:center; gap:10px; padding:14px 16px 10px 18px }
+.mlin input { flex:1; min-width:0; border:0; background:none; outline:none; font-size:20px; color:var(--text) }
+.mrdot { width:10px; height:10px; border-radius:50%; background:var(--rec); flex:none }
+.mlmeta { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:8px 10px; border-top:1px solid var(--line) }
+.mlck { display:inline-flex; align-items:center; gap:6px; padding:3px 8px; border-radius:6px; background:var(--raised); font-size:12px; color:var(--text); white-space:nowrap; border:1px solid transparent; flex-shrink:0 }
+.mlck:hover { border-color:var(--line2) }
+.mlck kbd, .mlmeta .crec kbd { font-family:var(--mono); font-size:9.5px; padding:0 3px; border:1px solid var(--line2); border-bottom-width:2px; border-radius:3px; color:var(--muted); line-height:1.3 }
+.mlmeta .crec { margin-left:auto }
+.mlmeta .crec kbd { border-color:currentColor; color:inherit; opacity:.7; display:inline-flex } .mlmeta .crec kbd .ico { width:10px; height:10px; color:inherit }
+.mlck small { font-size:10.5px; color:var(--faint) } .mlck small.def { color:var(--dev) }
+.mlck.lab { color:var(--cc); background:color-mix(in srgb, var(--cc) 14%, transparent); font-weight:600 } .mlck.lab .ico { color:var(--cc) }
+.mlck.ghost { background:none; border:1px dashed var(--line2); color:var(--muted) }
+.mlck.mic select { border:0; background:none; color:inherit; font:inherit; outline:none; max-width:170px; text-overflow:ellipsis; padding:0 }
+.myget { display:flex; align-items:baseline; gap:8px; padding:8px 14px 9px; border-top:1px solid var(--line); font-size:12px; color:var(--muted); border-radius:0 0 12px 12px; background:color-mix(in srgb, var(--pane) 92%, var(--warm)) }
+.myget b { color:var(--faint); font-weight:600; font-size:10px; letter-spacing:.1em; text-transform:uppercase; white-space:nowrap }
+.myget em { font-style:normal; color:var(--text) } .myget i { font-style:normal; color:var(--faint) }
+.mltwo { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px }
+.mlcard { border:1px solid var(--line); border-radius:9px; background:var(--pane); padding:8px; display:flex; flex-direction:column; gap:2px; min-width:0 }
+.mlev, .mlagain { display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:6px; text-align:left; font-size:12.5px; min-width:0 }
+.mlev { border-left:2px solid var(--cc); border-radius:0 6px 6px 0 }
+.mlev:hover, .mlagain:hover { background:var(--raised) }
+.mlev .t { flex:1; min-width:0; display:flex; flex-direction:column } .mlev .t b, .mlagain b { font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.mlev .t small, .mlagain small { color:var(--faint); font-size:11px; white-space:nowrap } .mlev .t small.soon { color:var(--ok) }
+.mlagain b { flex:1; min-width:0 }
+.mtag { font-size:10px; font-weight:600; color:var(--muted); border:1px solid var(--line2); border-radius:4px; padding:0 5px; display:inline-flex; align-items:center; gap:3px; white-space:nowrap } .mtag .ico { width:10px; height:10px }
+.mltpls { display:flex; flex-wrap:wrap; gap:6px }
+.mtp { border:1px solid var(--line); border-radius:7px; background:var(--pane); padding:5px 9px; display:flex; flex-direction:column; align-items:flex-start; min-width:112px; text-align:left }
+.mtp:hover { border-color:var(--line2) } .mtp[aria-pressed="true"] { border-color:var(--brand) }
+.mtp b { font-weight:600; font-size:12px } .mtp small { color:var(--faint); font-size:10.5px; white-space:nowrap }
+.mtp.own { border-style:dashed; color:var(--muted); flex-direction:row; align-items:center; gap:6px; font-size:12px }
+.mlabpick { display:flex; flex-direction:column; gap:6px }
+.mlabpick .sh { display:flex; align-items:center; font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); padding:2px 4px 0 } .mlabpick .sh small { margin-left:auto; letter-spacing:0; text-transform:none; font-size:11px }
+.mlabpick .mlabs { padding:0 4px }
+.mlrows { display:flex; flex-direction:column; max-height:230px; overflow-y:auto } .mlrows.az { display:grid; grid-template-columns:1fr 1fr; gap:1px 8px; align-content:start }
+.mlrow { display:flex; align-items:center; gap:7px; padding:4px 8px; border-radius:5px; font-size:12px; color:var(--muted); white-space:nowrap; text-align:left; min-width:0 }
+.mlrow > i { width:8px; height:8px; border-radius:2px; background:var(--cc); flex:none }
+.mlrow small { margin-left:auto; color:var(--faint); font-size:10.5px }
+.mlrow:hover, .mlrow[aria-selected="true"] { background:var(--raised); color:var(--text) } .mlrow[aria-pressed="true"] { color:var(--text); font-weight:600 }
+.mlrow mark { background:none; color:var(--text); font-weight:700 }
+.mlrow.new .ico, .mlnew .ico { color:var(--brand); width:12px; height:12px }
+.mlnew { display:flex; align-items:center; gap:7px; margin:0; padding:4px 8px; font-size:12px; color:var(--faint) }
 .mtplgo { display:flex; align-items:center; gap:8px; margin:0 4px 4px }
 .mtplgo small { color:var(--muted); font-size:11.5px }
 .mtplgo .btn { margin-left:auto; padding:4px 12px; font-size:12px }
@@ -1453,7 +1486,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .msum .mact .mdue, .msum .mact .mjump { margin-top:4px }
 .msum .macts .sh { font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); padding:10px 14px 2px }
 .msum .macts summary.sh { display:flex; align-items:center; gap:4px; cursor:pointer; list-style:none } .msum .macts summary.sh::-webkit-details-marker { display:none }
-.msum .macts summary.sh .ico { width:11px; height:11px; transition:rotate .15s } .msum .macts details[open] > summary .ico { rotate:90deg }
+.msum .macts summary.sh .ico { width:11px; height:11px; transition:transform .15s } .msum .macts details[open] > summary .ico { transform:rotate(90deg) } /* WebKit doesn't take `rotate` on an svg here */
 .msum .mact:hover { background:color-mix(in srgb, var(--text) 4%, transparent); border-radius:7px }
 .toast button { margin-left:12px; color:inherit; font:inherit; text-decoration:underline }
 /* "Call ended": a corner card counting down to the stop */
@@ -1481,6 +1514,83 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mfindb button { width:22px; height:22px; border-radius:5px; display:grid; place-items:center }
 .mfindb button:hover { background:var(--raised) }
 .mfindb .ico { width:12px; height:12px }
+/* the meeting's commands, in a footer under the notes and the transcript (Granola's way); the header keeps its name, label, date and event */
+.mpanes:has(+ .mfoot) { margin-bottom:-8px } .mpanes:has(+ .mfoot) > * { border-bottom-left-radius:0; border-bottom-right-radius:0 }
+.mfoot { position:relative; z-index:3; container-type:inline-size; display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,340px) minmax(0,1fr); align-items:center; gap:10px; min-height:50px; padding:0 8px; border:1px solid var(--line); border-top-color:color-mix(in srgb, var(--line) 80%, var(--warm)); border-radius:0 0 9px 9px; background:color-mix(in srgb, var(--pane) 90%, var(--warm)) }
+.mfoot .l, .mfoot .r { display:flex; align-items:center; gap:3px; min-width:0; overflow:hidden }
+.mfoot .r { justify-content:flex-end }
+.mfoot .hair { position:absolute; left:-1px; right:-1px; top:-1px; height:3px; background:color-mix(in srgb, var(--rec) 18%, transparent) }
+.mfoot .hair b { display:block; height:100%; background:var(--rec); transition:width .3s }
+.cb { display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 10px; border-radius:8px; color:var(--muted); font-size:12.5px; white-space:nowrap; flex-shrink:0 }
+.cb .ico { color:inherit; width:15px; height:15px }
+.cb:hover:not(:disabled), .cb.on, .cb[aria-pressed="true"] { background:var(--raised); color:var(--text) }
+.cb:disabled { opacity:.45 }
+.cb.ic { padding:0; width:30px; justify-content:center }
+.cb.go { background:var(--text); color:var(--pane); font-weight:600 } .cb.go:hover { background:var(--text); color:var(--pane); opacity:.9 }
+.cb.rec { background:color-mix(in srgb, var(--rec) 16%, transparent); color:var(--rec) } .cb.rec:hover:not(:disabled) { background:color-mix(in srgb, var(--rec) 26%, transparent); color:var(--rec) }
+.cb.rec .ico { stroke-width:0; fill:currentColor }
+.cb.tplb em { font-style:normal; color:var(--text); max-width:110px; overflow:hidden; text-overflow:ellipsis }
+.mfoot .msplit .cb:first-child { border-radius:8px 0 0 8px; padding-right:7px } .mfoot .msplit .cb + .cb { border-radius:0 8px 8px 0; padding:0 6px; border-left:1px solid var(--line) }
+.mfoot .mmic { max-width:160px; height:30px; padding:0 8px; font-size:12px }
+.mshots .nw { font-size:10.5px; font-weight:700; color:#111; background:var(--warn); border-radius:8px; padding:0 6px }
+.dseg { display:inline-flex; flex-shrink:0; padding:2px; border-radius:9px; background:var(--sunk); border:1px solid var(--line) }
+.dseg button { height:26px; padding:0 10px; border-radius:7px; font-size:12px; color:var(--muted); white-space:nowrap }
+.dseg button[aria-checked="true"] { background:var(--raised); color:var(--text); font-weight:600 }
+.mfask { display:flex; align-items:center; gap:8px; height:34px; padding:0 4px 0 10px; border-radius:10px; background:var(--sunk); border:1px solid var(--line2); min-width:0; cursor:text }
+.mfask.focus { border-color:color-mix(in srgb, var(--claude) 55%, var(--line2)) }
+.mfask input { flex:1; min-width:0; text-overflow:ellipsis; border:0; background:none; outline:none; color:var(--text); font:inherit; font-size:13px }
+.mfask input::placeholder { color:var(--faint) }
+.mfask .mdl { display:inline-flex; align-items:center; gap:5px; font-size:11.5px; color:var(--muted); white-space:nowrap; flex-shrink:0 }
+.mfask .mdl:hover { color:var(--text) }
+.mfask .mdl svg { width:12px; height:12px }
+.mfask kbd { font:10px var(--mono); color:var(--faint); border:1px solid var(--line2); border-bottom-width:2px; border-radius:3px; padding:0 4px; flex-shrink:0 }
+.mfask .go { width:26px; height:26px; border-radius:7px; display:grid; place-items:center; background:var(--claude); color:#fff; flex:none }
+.mfask .go .ico { color:inherit; stroke-width:2.2 }
+@container (max-width:860px) { .mfask kbd, .mfask .mdl { display:none } }
+/* a narrow doc (the Ask chat beside, a small window): the sides take what they need, as icons, and Ask the rest */
+.mdoc { container:mdoc / inline-size }
+@container mdoc (max-width:860px) { .mfoot { grid-template-columns:auto minmax(140px,1fr) auto } .mfoot .cb > span:not(.nw), .mfoot .tplb em { display:none } }
+.achips { position:absolute; z-index:4; bottom:calc(100% + 8px); left:50%; translate:-50% 0; display:flex; gap:6px }
+.qp { height:26px; padding:0 10px 0 8px; border-radius:13px; border:1px solid var(--line2); background:var(--pane); font-size:12px; color:var(--text); white-space:nowrap; display:inline-flex; align-items:center; gap:6px; box-shadow:var(--shadow) }
+.qp:hover { border-color:color-mix(in srgb, var(--tunnel) 60%, var(--line2)); background:color-mix(in srgb, var(--tunnel) 10%, var(--pane)) }
+.qp .ico { color:var(--tunnel); width:13px; height:13px }
+.qp small { color:var(--faint); font-size:11px }
+.wmain .tbar.mh { padding:10px 14px 8px }
+.wmain .tbar small.mrec .t { font:600 12px var(--mono); margin-left:6px }
+/* screens shared: thumbs in the summary's margin, level with the line they back; one unfolded under it */
+.msum.wrail { padding-right:132px }
+.mwith { position:relative }
+.mwith.on > div:not(.mexp) { background:color-mix(in srgb, var(--db) 12%, transparent); border-radius:4px }
+.mths { position:absolute; top:4px; right:-106px; display:flex; flex-direction:column; gap:8px }
+.mth { position:relative; width:56px; display:flex; flex-direction:column; gap:2px; text-align:left }
+.mth img { display:block; width:56px; height:35px; object-fit:cover; object-position:top left; border-radius:4px; border:1px solid var(--line2); opacity:.55; filter:saturate(.5); transition:opacity .15s }
+.mth:hover img { opacity:.9 }
+.mth small { font:500 10px/1.3 var(--mono); color:var(--faint); white-space:nowrap }
+.mths .mth::before { content:''; position:absolute; left:-18px; top:17px; width:13px; border-top:1px dashed var(--line2) }
+.mth[aria-pressed="true"] img { opacity:1; filter:none; outline:2px solid var(--db); outline-offset:1px }
+.mth[aria-pressed="true"] small { color:var(--db) }
+.mthmore { position:relative; height:52px } /* at the margin's end, not beside any one line */
+.mthmore .mth { position:absolute; right:-106px; top:8px }
+.mexp { margin:8px 0 10px; display:grid; grid-template-columns:minmax(0,330px) minmax(0,1fr); gap:14px; padding:10px; border-radius:10px; border:1px solid color-mix(in srgb, var(--db) 35%, var(--line2)); background:color-mix(in srgb, var(--pane) 92%, #000); white-space:normal }
+.mexp > img { display:block; width:100%; border-radius:6px; border:1px solid var(--line2); cursor:zoom-in }
+.mexp .side { display:flex; flex-direction:column; gap:8px; min-width:0; font-size:12.5px; color:var(--muted); line-height:1.5 }
+.mexp .hd { display:flex; align-items:center; gap:8px }
+.mexp .hd b { color:var(--text); font-size:13px; font-weight:600 }
+.mexp .ts, .mtray .ts { font:500 10.5px/1.6 var(--mono); padding:0 6px; border-radius:5px; color:var(--db); background:color-mix(in srgb, var(--db) 12%, transparent); flex:none }
+.mexp q { quotes:none }
+.mexp .keys { font-size:11px; color:var(--faint); display:flex; flex-wrap:wrap; gap:10px }
+.mexp kbd { font:10px var(--mono); color:var(--faint); border:1px solid var(--line2); border-bottom-width:2px; border-radius:3px; padding:0 4px }
+.mexp .acts { margin-top:auto; display:flex; align-items:center; gap:2px }
+.mexp .acts .cb { height:26px; font-size:12px; padding:0 8px } .mexp .acts .cb.ic { width:26px; padding:0 }
+.mtray { width:520px; padding:12px }
+.mtray .hd { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); margin-bottom:10px }
+.mtray .hd b { color:var(--text); font-size:13px }
+.mtray .row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; max-height:min(420px, 60vh); overflow-y:auto }
+.mtray figure { margin:0; display:flex; flex-direction:column; gap:5px; min-width:0 }
+.mtray img { display:block; width:100%; aspect-ratio:16/10; object-fit:cover; object-position:top left; border-radius:6px; border:1px solid var(--line2); cursor:zoom-in }
+.mtray figcaption { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); min-width:0 }
+.mtray figcaption b { color:var(--text); font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.mbrief .mlink { margin-left:5px }
 ::highlight(mfind) { background-color:color-mix(in srgb, var(--warn) 30%, transparent) }
 ::highlight(mfind-cur) { background-color:var(--warn); color:#000 }
 .mb.mflash p { animation:mflash 1.6s ease-out }
@@ -2418,3 +2528,83 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 @keyframes side-out { to { opacity:0; transform:translateX(-10px) } }
 @keyframes rows-in { from { opacity:0; transform:translateY(-3px) } }
 @keyframes fold-in { from { opacity:0 } }
+
+/* ---------- tasks: list + detail, from the keyboard ---------- */
+.view.tasks { grid-template-columns:240px minmax(0,1fr) minmax(320px,380px); grid-template-rows:minmax(0,1fr); min-height:0 }
+.view.tasks .slist { grid-row:auto }
+.tknav .ico { color:var(--faint) }
+.tknav[aria-current="true"] .ico { color:var(--text) }
+.tknav small.late { color:var(--err) }
+.tknew { font-size:11px; color:var(--err) } .tknew::before { content:""; display:inline-block; width:5px; height:5px; border-radius:50%; background:currentColor; margin-right:5px; vertical-align:2px }
+.tksrc { display:flex; align-items:center } .tksrc .tknav { flex:1; min-width:0 }
+.tksrc .nm em.bad { color:var(--err) }
+.tkx { padding:3px; border-radius:4px; opacity:0 } .tksrc:hover .tkx { opacity:1 } .tkx:hover .ico { color:var(--text) }
+.tkconnect { display:flex; align-items:center; gap:8px; margin:2px 0; padding:5px 6px 5px 10px; border:1px dashed var(--line2); border-radius:6px; color:var(--muted) }
+.tkconnect span { flex:1 }
+.tkconn { width:300px } .tkconn input { width:100% }
+.tklist { display:flex; flex-direction:column; min-width:0; min-height:0; border-right:1px solid var(--line) }
+.tkhead { display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--line) }
+.tkhead > b { font-size:15px; font-weight:650 } .tkhead > small { color:var(--faint) }
+.tkq { position:relative; display:flex; align-items:center; gap:6px; width:220px; padding:4px 6px 4px 9px; border:1px solid var(--line); border-radius:6px; background:var(--pane) }
+.tkq:focus-within { border-color:var(--brand) }
+.tkq input { flex:1; min-width:0; border:0; outline:none; background:none; font:12.5px var(--mono) }
+.tkqpop { position:absolute; z-index:20; top:calc(100% + 4px); left:0; right:0; display:flex; flex-direction:column; padding:6px; border:1px solid var(--line2); border-radius:8px; background:var(--pane); box-shadow:var(--shadow) }
+.tkqpop > small { padding:2px 6px 6px; color:var(--faint); font-size:11px }
+.tkqpop button { display:flex; justify-content:space-between; align-items:center; padding:4px 6px; border-radius:5px } .tkqpop button:hover, .tkqpop button[aria-selected="true"] { background:var(--raised) }
+.tkqpop small { color:var(--faint) }
+.tkscroll { flex:1; overflow-y:auto; min-height:0; padding-bottom:12px }
+.tkgh { display:flex; align-items:center; gap:6px; width:100%; padding:12px 14px 4px; font-size:11.5px; font-weight:600; color:var(--muted); text-align:left }
+.tkgh small { font-weight:400; color:var(--faint) }
+.tkgh.late { color:var(--err) } .tkgh.fresh { color:var(--err) }
+.tkgh .tkhint { margin-left:auto; display:flex; align-items:center; gap:4px; font-weight:400; color:var(--faint) } .tkhint kbd { margin-left:6px }
+.tkrow { display:flex; align-items:center; gap:9px; min-height:32px; padding:0 14px; border-left:2px solid transparent; cursor:default; font-size:13px }
+.tkrow:hover { background:var(--raised) }
+.tkrow[aria-current="true"] { background:color-mix(in srgb, var(--warm) 9%, var(--pane)); border-left-color:var(--warm) }
+.tkrow.done { opacity:.55 } .tkrow.done .tkt { text-decoration:line-through; color:var(--faint) }
+.tksi .ico { width:13px; height:13px }
+.tkdot { width:6px; height:6px; flex:none; border-radius:50%; background:var(--err) }
+.tkt { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.tkt code { margin-right:7px; font-size:11px; color:var(--faint) }
+.tkrow .chip, .tkprops .chip, .tkqpop .chip { font-size:10.5px; font-weight:600; padding:1px 7px; border-radius:4px; color:var(--cc); background:color-mix(in srgb, var(--cc) 14%, transparent); white-space:nowrap }
+.tkbr { display:inline-flex; align-items:center; gap:4px; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10.5px; padding:1px 6px; border:1px solid var(--line); border-radius:4px; color:var(--muted) }
+.tkbr .ico { width:11px; height:11px }
+.tkag .ico { color:var(--claude) } .tkag.busy .ico { animation:rec-pulse 1.2s infinite }
+.tkav { display:inline-grid; place-items:center; width:20px; height:20px; flex:none; border-radius:50%; font:700 9px/1 var(--sans); color:var(--pane); background:var(--cc) }
+.tkrow .mdue { width:74px; text-align:right }
+.tkadd input { flex:1; border:0; outline:none; background:none; font-size:13px }
+.tkkeys { display:flex; align-items:center; gap:14px; padding:7px 14px; border-top:1px solid var(--line); font-size:11.5px; color:var(--faint) }
+.tkkeys span, .tkkeys button { display:flex; align-items:center; gap:3px; color:var(--faint) } .tkkeys kbd + :not(kbd) { margin-left:3px }
+.tkkeys .grow { flex:1 }
+.tkdet { display:flex; flex-direction:column; min-width:0; min-height:0; overflow-y:auto; padding:14px 16px 20px }
+.tkfrom { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--faint) } .tkfrom code { font-size:11.5px }
+.tkdet h2 { margin:6px 0 12px; font-size:17px; line-height:1.35; font-weight:650 }
+.tkdet h2 input { width:100%; font:inherit; border:0; outline:none; background:none; padding:0 }
+.tkacts { display:flex; flex-wrap:wrap; gap:6px }
+.tkacts .btn { display:inline-flex; align-items:center; gap:6px }
+.tktri { border:1px solid var(--line); border-radius:9px; padding:10px; background:var(--chrome) }
+.tktrih { display:flex; align-items:center; gap:7px; font-size:12px; color:var(--muted); margin-bottom:8px }
+.tkgrid { display:grid; grid-template-columns:repeat(3,1fr); gap:6px }
+.tkgrid button { display:flex; flex-direction:column; align-items:center; gap:4px; padding:7px 4px; border:1px solid var(--line); border-radius:7px; background:var(--pane); font-size:11.5px; color:var(--muted) }
+.tkgrid button:hover, .tkgrid button.on { border-color:var(--warm); color:var(--text) }
+.tkgrid button span { display:flex; align-items:center; gap:5px }
+.tksec { display:flex; align-items:center; gap:6px; margin:18px 0 8px; font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint) }
+.tksec code { letter-spacing:0; padding:0 5px; border-radius:4px; color:var(--db); background:color-mix(in srgb, var(--db) 12%, transparent) }
+.tksec .mlink, .tksec kbd { letter-spacing:0; text-transform:none }
+.tkprops { display:grid; grid-template-columns:70px 1fr; gap:7px 10px; margin:0; font-size:12.5px }
+.tkprops dt { color:var(--faint) } .tkprops dd { margin:0; display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0 }
+.tkprops dd small { color:var(--faint) } .tkprops input[type="date"] { font-size:12px }
+.tksaid { flex:none; padding:10px; gap:8px; font-size:12.5px }
+.tksaid .mb { max-width:92% }
+.mb.hit p { box-shadow:0 0 0 1.5px var(--warm) }
+.tkcode p { display:flex; align-items:center; gap:7px; margin:0 0 7px; font-size:12.5px; color:var(--muted); white-space:nowrap }
+.tkcode code { min-width:0; font-size:11.5px; overflow:hidden; text-overflow:ellipsis }
+.tksheet { width:820px; max-width:calc(100vw - 40px) }
+.tksheet h3 small { font-size:12px; font-weight:400; color:var(--faint); margin-left:8px }
+.tkcols { display:grid; grid-template-columns:repeat(4,1fr); gap:16px }
+.tkcols b { display:block; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); margin-bottom:6px }
+.tkcols p { display:flex; align-items:center; gap:8px; font-size:12px; margin:0 0 5px }
+.tkcols p span { display:flex; gap:3px; min-width:42px }
+.tkcli { margin:0; padding:10px 12px; border-radius:7px; background:var(--sunk); font:12px/1.6 var(--mono); color:var(--muted) } .tkcli span { color:var(--faint) }
+.tkpal { width:340px } .tkpal .mlrow { font-size:12.5px; color:var(--text) } .tkpal .mlrow kbd { margin-left:auto } .tkpal .mlrow.bad { color:var(--err) }
+.tkpp { display:flex; flex-direction:column; gap:1px; text-align:left } .tkpp em { margin-left:8px; font-style:normal; font-size:11px; color:var(--dev) }
+.tkpp small { font-size:11px; color:var(--faint) } .tkpp small.bad { color:var(--warn) }

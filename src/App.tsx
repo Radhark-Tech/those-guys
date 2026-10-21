@@ -1,7 +1,7 @@
 import { Component, Fragment, lazy, Suspense, useEffect, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { mod } from './api'
 import { useApp, set, get, curSession, modelLabel, shown, tabsOf, SideCtx, type Side } from './state/store'
-import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide } from './state/actions'
+import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide, refreshMeetings, refreshTasks } from './state/actions'
 import { ProjectTabs, Rail, SessionList, QuickList, Toolbar, StatusBar, addPaneMenu, openEnv, toggleDark } from './chrome/Chrome'
 import { PaneTree } from './panes/PaneTree'
 import { ChatPane } from './panes/ChatPane'
@@ -25,6 +25,7 @@ const CodeView = lazy(() => Promise.all([loadCode(), import('./code/codeStore')]
 })))
 const WorkflowsView = lazy(() => import('./workflows/Workflows').then((m) => ({ default: m.WorkflowsView })))
 const MeetingsView = lazy(() => import('./meetings/Meetings').then((m) => ({ default: m.MeetingsView })))
+const TasksView = lazy(() => import('./tasks/Tasks').then((m) => ({ default: m.TasksView })))
 const ReviewView = lazy(() => import('./review/Review').then((m) => ({ default: m.ReviewView })))
 const ConsoleView = lazy(() => import('./console/ConsoleView').then((m) => ({ default: m.ConsoleView })))
 
@@ -75,7 +76,7 @@ function useShortcuts() {
       if (!mod(e)) return
       if (e.altKey && e.code === 'KeyT') { e.preventDefault(); toggleDark(); return } // e.code: ⌥ turns e.key into †
       const k = e.key.toLowerCase()
-      const views = { '1': 'sessions', '2': 'code', '3': 'review', '4': 'skills', '5': 'artifacts', '6': 'workflows', '7': 'meetings', '8': 'console' } as const
+      const views = { '1': 'sessions', '2': 'code', '3': 'review', '4': 'skills', '5': 'artifacts', '6': 'workflows', '7': 'meetings', '8': 'console', '9': 'tasks' } as const
       if (k in views && (k !== '8' || consoleOn())) { e.preventDefault(); set({ view: views[k as keyof typeof views] }); return }
       if (k === ',') { e.preventDefault(); set({ view: 'settings' }); return }
       const inConsole = get().view === 'console' // the Console's panes answer the same keys, in its own workspace
@@ -158,6 +159,8 @@ function Body({ side: { pid, view, pr } }: { side: Side }) {
     lazyView(<WorkflowsView />)
   ) : view === 'meetings' ? (
     lazyView(<MeetingsView />)
+  ) : view === 'tasks' ? (
+    lazyView(<TasksView />)
   ) : view === 'review' ? (
     lazyView(<ReviewView />)
   ) : view === 'console' ? (
@@ -215,6 +218,7 @@ export function App() {
     if (!ready) return
     loadProfile()
     loadPorts()
+    void refreshMeetings().then(refreshTasks).catch(() => {}) // the rail counts the new ones
   }, [ready])
   if (!ready) return null
   return (

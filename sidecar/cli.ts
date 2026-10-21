@@ -20,6 +20,7 @@ const HELP = `those guys from the terminal
   ${NAME} models              agent models
   ${NAME} meetings            recent meetings
   ${NAME} meeting [id]        a meeting's summary, the latest by default (--transcript, --notes)
+  ${NAME} tasks               open tasks from meetings and Tasks (--mine for yours)
 
   --json                 lists as JSON, for scripts
 `
@@ -163,6 +164,10 @@ export async function main(argv: string[]) {
       const ms: { id: string; title: string; label?: string; startedAt: string }[] = await call('meetings_list')
       return out(ms, () => ms.map((m) => [new Date(m.startedAt).toLocaleString('sv-SE').slice(0, 16), // local YYYY-MM-DD HH:mm
          m.title, m.label ?? '', m.id]))
+    }
+    case 'tasks': {
+      const ts: { text: string; owner?: string; due?: string; label?: string; meeting?: string }[] = await call('tasks_list', { mine: flag('--mine') })
+      return out(ts, () => ts.map((x) => [x.due?.slice(0, 10) ?? '', x.text, x.owner ?? '', x.label ?? x.meeting ?? '']))
     }
     case 'meeting': {
       const m = await call('meeting_read', { id: rest[0] ?? 'latest', part: flag('--transcript') ? 'transcript' : flag('--notes') ? 'notes' : undefined })

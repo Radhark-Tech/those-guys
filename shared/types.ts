@@ -149,6 +149,18 @@ export type PermissionMode = 'agent' | 'default' | 'acceptEdits' | 'auto' | 'don
 /** Plan and Review are stages, not ways of building: leaving them returns to the chat's `work` mode. */
 /** Lowercase without accents, one character for one, so a match sits at the same place in the original (Meetings' search). */
 export const fold = (s: string) => s.replace(/[^\x00-\x7f]/g, (c) => c.normalize('NFD')[0]).toLowerCase()
+/** A guest's name: theirs, else their email's local part capitalized (ana.souza: Ana Souza). */
+export const personName = (a: { name?: string; email: string }) =>
+  a.name?.trim() || a.email.split('@')[0].split(/[._+-]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ')
+const BRANCH_STOP = new Set(['the', 'and', 'for', 'with', 'when', 'that', 'from', 'into', 'que', 'para', 'com', 'dos', 'das', 'uma', 'quando', 'pra', 'pro', 'nos', 'nas'])
+/** A branch named from the task: fix/… when it reads like a fix, else feat/…; the tracker's key first when it has one. */
+export function branchFor(text: string, ref?: string) {
+  const words = fold(text).replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter((w) => w.length > 2 && !BRANCH_STOP.has(w))
+  const fix = /^(fix|bug|corrig|consert|repair|resolv)/.test(words[0] ?? '')
+  const slug = [ref?.toLowerCase(), ...(fix ? words.slice(1) : words).slice(0, 5)].filter(Boolean).join('-').slice(0, 50).replace(/-+$/, '') || 'task'
+  return `${fix ? 'fix' : 'feat'}/${slug}`
+}
+
 /** A GitHub search as the user typed it, in words; a "quoted phrase" stays one. */
 export const searchWords = (q: string): string[] => q.match(/(?:[^\s"]+|"[^"]*")+/g) ?? []
 export const isStage = (m: PermissionMode) => m === 'plan' || m === 'review'
@@ -305,6 +317,10 @@ export type ActionItem = { text: string; owner?: string; due?: string; at?: stri
 /** An actions.json item and its place in the file (what a tick points at); on Meetings' home also its meeting and whether it's the user's. */
 export type StoredItem = ActionItem & { i: number }
 export type OpenItem = StoredItem & { id: string; mine: boolean }
+/** Tasks' own notes on an item (tasks.json): looked at, snoozed till, dismissed, and where its work started (project, branch, chat). */
+export type TaskMark = { seen?: true; snooze?: number; gone?: true; pid?: string; branch?: string; chatId?: string }
+/** A row in Tasks: a meeting's action item (`id`, `i`), one made in Tasks, or an issue assigned to you in Jira or Linear (`ref`, `url`, read only). */
+export type Task = ActionItem & TaskMark & { key: string; source: 'meeting' | 'local' | 'jira' | 'linear'; mine: boolean; id?: string; i?: number; ref?: string; url?: string; label?: string }
 /** Before a meeting: the last related one and what was still open after it (`known`: from its actions.json, so done ones are out). */
 export interface MeetingBrief {
   id: string

@@ -67,7 +67,7 @@ export interface Prefs {
   autocomplete?: boolean
 }
 
-export type RailSection = 'code' | 'review' | 'skills' | 'artifacts' | 'workflows' | 'meetings'
+export type RailSection = 'code' | 'review' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'tasks'
 
 export interface HistoryFound {
   provider: Provider

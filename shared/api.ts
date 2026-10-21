@@ -1,6 +1,6 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t } from './i18n'
 import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release } from './contracts'
@@ -293,6 +293,23 @@ export interface Calls {
   'ship:get': (projectId: string) => { flow: ShipFlow; saved: boolean }
   /** Save a project's Ship flow; none goes back to the default. */
   'ship:save': (projectId: string, flow?: ShipFlow) => void
+
+  /** Tasks: meetings' action items and your own (tasks.json), open or ticked this week. */
+  'tasks:list': () => Task[]
+  'tasks:add': (text: string, due?: string) => Task
+  /** One made in Tasks: renamed, its owner or due date set, or ticked. */
+  'tasks:edit': (key: string, patch: { text?: string; owner?: string; due?: string; done?: boolean }) => void
+  /** Tasks' marks on any item; a null clears one. */
+  'tasks:mark': (key: string, patch: { [K in keyof TaskMark]?: TaskMark[K] | null }) => void
+  /** Work starts in a project: the task's branch made or switched to (none without git), its name back. */
+  'tasks:start': (key: string, projectId: string, text: string, ref?: string) => string | undefined
+  /** The branch a task's new branch would start from in this project (origin/main); none without git. */
+  'tasks:base': (projectId: string) => string | undefined
+  /** The open issues assigned to you in the connected trackers, read only. */
+  'tasks:issues': () => { tasks: Task[]; errors: { jira?: string; linear?: string } }
+  'tasks:trackers': () => { jira: string | null; linear: string | null }
+  'tasks:connect': (tracker: 'jira' | 'linear', token: string, site?: string, email?: string) => string
+  'tasks:disconnect': (tracker: 'jira' | 'linear') => void
 
   /** Every meeting in ~/those-guys/meetings, newest first. */
   'meetings:list': () => Meeting[]
@@ -609,6 +626,16 @@ export const ARGS: { [K in CallName]: string } = {
   'ship:start': 's',
   'ship:get': 's',
   'ship:save': 's o?',
+  'tasks:list': '',
+  'tasks:add': 's s?',
+  'tasks:edit': 's o',
+  'tasks:mark': 's o',
+  'tasks:start': 's s s s?',
+  'tasks:base': 's',
+  'tasks:issues': '',
+  'tasks:trackers': '',
+  'tasks:connect': 'jira|linear s s? s?',
+  'tasks:disconnect': 'jira|linear',
   'meetings:list': '',
   'meetings:get': 's',
   'meetings:done': 's n b',
@@ -746,7 +773,7 @@ export const PrefsPatchSchema = z.object({
   calRail: z.boolean(),
   snapshots: z.boolean(),
   console: z.boolean(),
-  hidden: z.array(z.enum(['code', 'review', 'skills', 'artifacts', 'workflows', 'meetings'])),
+  hidden: z.array(z.enum(['code', 'review', 'skills', 'artifacts', 'workflows', 'meetings', 'tasks'])),
   portSuggest: z.boolean(),
   autocomplete: z.boolean(),
 }).partial().strict()

@@ -4,7 +4,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { MEETING_LANGS, SNAPSHOT_LINE, actionItems, fold, meetingClock, transcriptLine, withoutSnapshots, type ActionItem, type CalEvent, type ChatMeta, type Meeting, type MeetingBrief, type MeetingHit, type MeetingLang, type MeetingState, type MicList, type ModelChoice, type OpenItem, type StoredItem, type SummaryTemplate } from '../shared/types'
+import { MEETING_LANGS, SNAPSHOT_LINE, actionItems, fold, meetingClock, personName, transcriptLine, withoutSnapshots, type ActionItem, type CalEvent, type ChatMeta, type Meeting, type MeetingBrief, type MeetingHit, type MeetingLang, type MeetingState, type MicList, type ModelChoice, type OpenItem, type StoredItem, type SummaryTemplate } from '../shared/types'
 import { allChats, appWindow, createChat, getChat, markDone, send, sendMessage, sendTo, setMode, setTitle, showApp } from './chats'
 import * as quick from './quick'
 import { postCard, renderCard } from './slack'
@@ -412,8 +412,6 @@ export function templates(): SummaryTemplate[] {
 
 const item = (i: ActionItem) => [i.text, i.owner, i.due].filter(Boolean).join(' · ')
 /** A guest's name: their calendar name, else their email's local part (ana.souza@ → Ana Souza). */
-export const personName = (a: { name?: string; email: string }) =>
-  a.name?.trim() || a.email.split('@')[0].split(/[._+-]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ')
 const ymd = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
 /** `earlier`: what was still open after the last related meeting, for the summary to say what this one finished. */
 /** `notes`: the user typed some (notes.md), so the summary is them enhanced, Granola-style. */
@@ -677,14 +675,14 @@ export function setDone(id: string, i: number, done: boolean) {
 }
 /** "Gabriel Panza", "Gabriel" or "Ana, Gabriel" is the user's (`me`: their names, folded). */
 const isMine = (owner: string | undefined, me: string[]) => !!owner && fold(owner).split(/\s*(?:[,;/&+]|\be\b|\band\b)\s*/).some((p) => me.some((n) => p === n || p === n.split(' ')[0]))
-/** Every item still open, for Meetings' home: each meeting's actions.json, except a meeting whose items a later related one's summary carried on. */
-export function openActions(): OpenItem[] {
+/** Every item still open, for Meetings' home (and Tasks, with those ticked since `doneSince`): each meeting's actions.json, except a meeting whose items a later related one's summary carried on. */
+export function openActions(doneSince?: number): OpenItem[] {
   const list = summarized()
   const has = new Map(list.map((m) => [m.id, storedItems(m.id)]))
   // ponytail: previous() again for every meeting, O(n²); keep the carried-on id in meeting.json if hundreds get slow
   const carried = new Set(list.flatMap((m) => (has.get(m.id) ? (previous(list, about(m.event, m.label), m.startedAt)?.id ?? []) : [])))
   const me = [getPrefs().name, userName()].flatMap((n) => (n?.trim() ? [fold(n.trim())] : [])) // what the app calls you, or your Mac's name
-  return list.flatMap((m) => (carried.has(m.id) ? [] : (has.get(m.id) ?? []).filter((x) => !x.done).map((x) => ({ ...x, id: m.id, mine: isMine(x.owner, me) }))))
+  return list.flatMap((m) => (carried.has(m.id) ? [] : (has.get(m.id) ?? []).filter((x) => !x.done || (!!doneSince && (x.doneAt ?? 0) > doneSince)).map((x) => ({ ...x, id: m.id, mine: isMine(x.owner, me) }))))
 }
 
 /** For a calendar event about to start: the last related meeting and what was still open after it; null when nothing is. */

@@ -1,7 +1,7 @@
 import { useApp, get, set, type AppState } from './store'
 
 // Where the window is, for the mouse's back and forward buttons: the focused side's project and view, and what each view has open.
-const KEYS = ['active', 'view', 'wfTab', 'wfSel', 'teamSel', 'meetSel', 'prSel', 'quickSel'] as const
+const KEYS = ['active', 'view', 'wfTab', 'wfSel', 'teamSel', 'meetSel', 'taskSel', 'prSel', 'quickSel'] as const
 type Place = Pick<AppState, (typeof KEYS)[number]>
 const place = (s: AppState): Place => Object.fromEntries(KEYS.map((k) => [k, s[k]])) as Place
 
