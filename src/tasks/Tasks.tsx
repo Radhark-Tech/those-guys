@@ -11,13 +11,14 @@ import { branchFor, fold, type Meeting, type ModelChoice, type Provider, type Ta
 import { t, dateLocale } from '../../shared/i18n'
 
 type View = 'today' | 'all' | 'over' | 'agent' | 'done'
-type Scope = { view: View } | { source: Task['source'] } | { pid: string } // pid '': no project yet
+type Scope = { view: View } | { source: Task['source']; site?: string } | { pid: string } // pid '': no project yet; site: one Jira's
 type Group = 'due' | 'source' | 'project'
 type Patch = { [K in keyof TaskMark]?: TaskMark[K] | null }
 const SCOPE_KEY = 'tg.tasksScope'
 const GROUP_KEY = 'tg.tasksGroup'
 const Q_KEY = 'tg.tasksQ'
 const PID_KEY = 'tg.taskPid' // the project each label's work last started in
+const LINEAR_KEY = 'tg.tasksLinear' // Linear among the sources: off till asked for (⌘K), or connected
 
 const MIC = 'M9 3h6v11H9zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21'
 const JIRA = 'M12 3l9 9-9 9-9-9z'
@@ -101,6 +102,18 @@ function Connect({ k, onDone }: { k: 'jira' | 'linear'; onDone: () => void }) {
   )
 }
 
+/** Jira through Atlassian in the browser; the wait and the sites to pick show in the list, as the popover closes when the browser comes up. */
+function JiraSignIn({ onGo }: { onGo: () => void }) {
+  return (
+    <div className="mslack tkconn">
+      <b>{t('Connect {tracker}', { tracker: 'Jira' })}</b>
+      <small>{t('Opens Atlassian in your browser. To add another account, switch account on Atlassian’s page.')}</small>
+      <small>{t('Kept encrypted in your Keychain. Tasks lists the open issues assigned to you and changes nothing there.')}</small>
+      <div className="mrow"><button autoFocus className="btn go" onClick={() => (closePop(), onGo())}>{t('Sign in with Atlassian')}</button></div>
+    </div>
+  )
+}
+
 /** ⌘K: the task's commands, typed to filter; ↑↓ and Enter run one. */
 function Palette({ items }: { items: MenuItem[] }) {
   const [q, setQ] = useState('')
@@ -154,8 +167,9 @@ export function TasksView() {
   const sel = useApp((s) => s.taskSel)
   const events = useApp((s) => s.cal?.events)
   const [issues, setIssues] = useState<Task[]>([])
-  const [errs, setErrs] = useState<{ jira?: string; linear?: string }>({})
-  const [conn, setConn] = useState<{ jira: string | null; linear: string | null }>({ jira: null, linear: null })
+  const [errs, setErrs] = useState<Record<string, string>>({})
+  const [conn, setConn] = useState<{ jira: { site: string; name: string; who: string }[]; linear: string | null; atlassian: boolean }>({ jira: [], linear: null, atlassian: false })
+  const [auth, setAuth] = useState<null | 'wait' | { sites: { id: string; url: string; name: string }[]; on: string[] }>(null) // an Atlassian sign-in
   const loadIssues = () => {
     call('tasks:trackers').then(setConn).catch(() => {})
     call('tasks:issues').then((r) => (setIssues(r.tasks), setErrs(r.errors))).catch(() => {})
@@ -171,6 +185,8 @@ export function TasksView() {
   const setGroup = (g: Group) => (setGroupS(g), keep(GROUP_KEY, g))
   const [q, setQS] = useState(() => stored<string>(Q_KEY) ?? 'owner:me')
   const setQ = (v: string) => (setQS(v), keep(Q_KEY, v))
+  const [showLinear, setShowLinearS] = useState(() => !!stored<boolean>(LINEAR_KEY))
+  const setShowLinear = (v: boolean) => (setShowLinearS(v), keep(LINEAR_KEY, v))
   const [qFocus, setQFocus] = useState(false)
   const [qHi, setQHi] = useState(-1) // ↑↓'s label in the filter's list
   const [adding, setAdding] = useState(false)
@@ -197,7 +213,8 @@ export function TasksView() {
         : v === 'over' ? !x.done && dueGroup(x.due) === 'over'
           : v === 'agent' ? !x.done && !!x.chatId
             : !!x.done
-  const inScope = (x: Task, s: Scope) => ('view' in s ? inView(x, s.view) : 'source' in s ? x.source === s.source : (x.pid ?? '') === s.pid)
+  const siteOf = (x: Task) => (x.source === 'jira' ? conn.jira.find((j) => x.url?.startsWith(`${j.site}/`))?.site : undefined)
+  const inScope = (x: Task, s: Scope) => ('view' in s ? inView(x, s.view) : 'source' in s ? x.source === s.source && (!s.site || siteOf(x) === s.site) : (x.pid ?? '') === s.pid)
   const mine = all.filter(matches)
   const list = mine.filter((x) => inScope(x, scope))
   const pName = (pid?: string) => projects.find((p) => p.id === pid)?.name
@@ -212,7 +229,9 @@ export function TasksView() {
   const groups: { id: string; name: string; rows: Task[]; late?: boolean; fresh?: boolean; folded?: boolean }[] = [
     { id: 'new', name: t('New from meetings'), rows: newOnes, fresh: true },
     ...(group === 'due' ? DUE.map(([g, name]) => ({ id: g, name, rows: rest.filter((x) => dueGroup(x.due) === g).sort(byDue), late: g === 'over' }))
-      : group === 'source' ? (['meeting', 'local', 'jira', 'linear'] as const).map((s) => ({ id: s, name: { meeting: t('Meetings'), local: t('Your own'), jira: 'Jira', linear: 'Linear' }[s], rows: rest.filter((x) => x.source === s).sort(byDue) }))
+      : group === 'source' ? (['meeting', 'local', 'jira', 'linear'] as const).flatMap((s) => s === 'jira' && conn.jira.length > 1
+        ? conn.jira.map((j) => ({ id: j.site, name: `Jira · ${j.name}`, rows: rest.filter((x) => siteOf(x) === j.site).sort(byDue) }))
+        : [{ id: s, name: { meeting: t('Meetings'), local: t('Your own'), jira: 'Jira', linear: 'Linear' }[s], rows: rest.filter((x) => x.source === s).sort(byDue) }])
         : [...new Set(rest.map((x) => x.pid ?? ''))].sort((a, b) => (!a ? 1 : !b ? -1 : (pName(a) ?? a).localeCompare(pName(b) ?? b))).map((p) => ({ id: p || 'none', name: pName(p) ?? (p ? p : t('No project yet')), rows: rest.filter((x) => (x.pid ?? '') === p).sort(byDue) }))),
     { id: 'done', name: 'view' in scope && scope.view === 'today' ? t('Done today') : t('Done this week'), rows: done.sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)), folded: !isDoneView && !doneOpen },
   ].filter((g) => g.rows.length)
@@ -318,6 +337,7 @@ export function TasksView() {
       }
     })])
   }
+  const linearCmd: MenuItem[] = conn.linear ? [] : [{ label: showLinear ? t('Hide Linear') : t('Show Linear'), onClick: () => setShowLinear(!showLinear) }]
   const openAt = (x: Task) => x.id && openMeeting(x.id, undefined, x.at ? { at: x.at } : undefined)
   const openSession = (x: Task) => x.pid && x.chatId && void revealChat(x.pid, x.chatId)
   const commands = (x: Task): MenuItem[] => [
@@ -331,6 +351,7 @@ export function TasksView() {
     { label: x.done ? t('Mark as not done') : t('Mark as done'), kbd: 'x', onClick: () => tick(x) },
     { label: t('Snooze till the next call'), kbd: 'z', onClick: () => snooze(x) },
     { label: t('Dismiss'), kbd: 'd', danger: true, onClick: () => dismiss(x) },
+    ...(linearCmd.length ? [{ sep: true }, ...linearCmd] : []),
   ]
   const editRef = useRef<HTMLInputElement>(null)
 
@@ -342,7 +363,7 @@ export function TasksView() {
     const el = e.target as HTMLElement
     if (el.closest?.('input, textarea, select, [contenteditable], .pane') || useUi.getState().menu || useUi.getState().pop || useUi.getState().confirm) return
     const k = e.key
-    if (e.metaKey && k.toLowerCase() === 'k' && cur) return (e.preventDefault(), popAt(document.querySelector('.tkdet h2') ?? el, <Palette items={commands(cur)} />))
+    if (e.metaKey && k.toLowerCase() === 'k') return (e.preventDefault(), popAt(document.querySelector('.tkdet h2') ?? el, <Palette items={cur ? commands(cur) : linearCmd} />))
     if (e.metaKey || e.ctrlKey || e.altKey) return
     if (Date.now() - g.current < 800) {
       g.current = 0
@@ -390,14 +411,40 @@ export function TasksView() {
       <Icon d={icon} /><span className="nm">{name}{sub}</span>{extra}<small className={late && n ? 'late' : undefined}>{n}</small>
     </button>
   )
-  const trackerRow = (k: 'jira' | 'linear') => conn[k] ? (
-    <div key={k} className="tksrc">
-      {navRow({ source: k }, k === 'jira' ? JIRA : LINEAR, TRACKER[k], issues.filter((x) => x.source === k && matches(x)).length, undefined, false, errs[k] ? <em className="bad" title={errs[k]}>{t('failed')}</em> : <em>{conn[k]}</em>)}
-      <button className="tkx" title={t('Disconnect {tracker}', { tracker: TRACKER[k] })} aria-label={t('Disconnect {tracker}', { tracker: TRACKER[k] })} onClick={() => call('tasks:disconnect', k).then(loadIssues)}><Icon d={X} /></button>
+  const trackerRow = (k: 'jira' | 'linear', name: string, who: string, site?: string) => (
+    <div key={site ?? k} className="tksrc">
+      {navRow({ source: k, ...(site && { site }) }, k === 'jira' ? JIRA : LINEAR, name, issues.filter((x) => x.source === k && (!site || siteOf(x) === site) && matches(x)).length, undefined, false, errs[site ?? k] ? <em className="bad" title={errs[site ?? k]}>{t('failed')}</em> : <em title={site}>{who}</em>)}
+      <button className="tkx" title={t('Disconnect {tracker}', { tracker: name })} aria-label={t('Disconnect {tracker}', { tracker: name })} onClick={() => call('tasks:disconnect', k, site).then(loadIssues)}><Icon d={X} /></button>
     </div>
-  ) : (
-    <div key={k} className="tkconnect"><Icon d={k === 'jira' ? JIRA : LINEAR} /><span>{TRACKER[k]}</span><button className="btn sm" onClick={(e) => popAt(e.currentTarget, <Connect k={k} onDone={loadIssues} />)}>{t('Connect')}</button></div>
   )
+  const connectRow = (k: 'jira' | 'linear', name: string, open: (el: Element) => void) => (
+    <div key={k} className="tkconnect"><Icon d={k === 'jira' ? JIRA : LINEAR} /><span>{name}</span><button className="btn sm" onClick={(e) => open(e.currentTarget)}>{t('Connect')}</button></div>
+  )
+  const addSites = (ids: string[]) => call('tasks:jiraSites', ids).then((name) => (toast(t('{tracker} connected as {name}.', { tracker: 'Jira', name })), loadIssues())).catch((e) => toast(errText(e))).finally(() => setAuth(null))
+  const signIn = async () => {
+    setAuth('wait')
+    try {
+      const sites = await call('tasks:jiraSignIn')
+      if (sites.length === 1) return void addSites([sites[0].id])
+      setAuth({ sites, on: sites.length <= 4 ? sites.map((s) => s.id) : [] })
+    } catch (e) {
+      setAuth(null)
+      toast(errText(e))
+    }
+  }
+  const jiraRows = [
+    ...conn.jira.map((j) => trackerRow('jira', j.name, j.who, j.site)),
+    auth === 'wait' ? <div key="wait" className="tkconnect"><Icon d={JIRA} /><span>{t('Waiting for the browser…')}</span><button className="btn sm" onClick={() => call('tasks:jiraCancel')}>{t('Cancel')}</button></div>
+      : auth ? (
+        <div key="pick" className="mslack tkconn">
+          <b>{t('Which Jira sites?')}</b>
+          {auth.sites.map((s) => (
+            <label key={s.id} className="mrow"><input type="checkbox" checked={auth.on.includes(s.id)} onChange={(e) => setAuth({ ...auth, on: e.target.checked ? [...auth.on, s.id] : auth.on.filter((x) => x !== s.id) })} />{s.name}<small>{s.url.replace(/^https:\/\//, '')}</small></label>
+          ))}
+          <div className="mrow"><button className="btn" onClick={() => setAuth(null)}>{t('Cancel')}</button><button className="btn go" disabled={!auth.on.length} onClick={() => addSites(auth.on)}>{t('Connect')}</button></div>
+        </div>
+      ) : connectRow('jira', conn.jira.length ? t('Add another Jira') : 'Jira', (el) => popAt(el, conn.atlassian ? <JiraSignIn onGo={signIn} /> : <Connect k="jira" onDone={loadIssues} />)),
+  ]
   const nMeetings = new Set(mine.filter((x) => x.source === 'meeting' && !x.done).map((x) => x.id)).size
   const pids = [...new Set(mine.filter((x) => !x.done).map((x) => x.pid ?? ''))].sort((a, b) => (!a ? 1 : !b ? -1 : 0))
   const addLabel = (l: string) => setQ(`${q.replace(/\s*label:\S*/g, '').trim()} label:${l.replace(/\s+/g, '')}`.trim())
@@ -435,8 +482,8 @@ export function TasksView() {
           <div className="sh">{t('Sources')}</div>
           {navRow({ source: 'meeting' }, MIC, t('Meetings'), count((x) => x.source === 'meeting' && !x.done), undefined, false, nMeetings > 0 && <em>{t('from {n} meetings', { n: nMeetings })}</em>)}
           {count((x) => x.source === 'local') > 0 && navRow({ source: 'local' }, DOT, t('Your own'), count((x) => x.source === 'local' && !x.done))}
-          {trackerRow('jira')}
-          {trackerRow('linear')}
+          {jiraRows}
+          {conn.linear ? trackerRow('linear', 'Linear', conn.linear) : showLinear && connectRow('linear', 'Linear', (el) => popAt(el, <Connect k="linear" onDone={loadIssues} />))}
           {pids.length > 0 && <div className="sh">{t('Projects')} <small>{t('where its work started')}</small></div>}
           {pids.map((p) => navRow({ pid: p }, BRANCH, pName(p) ?? (p || t('No project yet')), count((x) => !x.done && (x.pid ?? '') === p)))}
         </div>
@@ -444,7 +491,7 @@ export function TasksView() {
 
       <section className="tklist">
         <div className="tkhead">
-          <b>{'view' in scope ? { today: t('Today'), all: t('All open'), over: t('Overdue'), agent: t('With an agent'), done: t('Done this week') }[scope.view] : 'source' in scope ? { meeting: t('Meetings'), local: t('Your own'), jira: 'Jira', linear: 'Linear' }[scope.source] : pName(scope.pid) ?? t('No project yet')}</b>
+          <b>{'view' in scope ? { today: t('Today'), all: t('All open'), over: t('Overdue'), agent: t('With an agent'), done: t('Done this week') }[scope.view] : 'source' in scope ? (scope.site && conn.jira.find((j) => j.site === scope.site)?.name) || { meeting: t('Meetings'), local: t('Your own'), jira: 'Jira', linear: 'Linear' }[scope.source] : pName(scope.pid) ?? t('No project yet')}</b>
           <small>{open.length}</small>
           <span className="grow" />
           <label className="tkq">
@@ -500,7 +547,7 @@ export function TasksView() {
           <span><Kbd k="j" /><Kbd k="k" />{t('move')}</span><span><Kbd k="x" />{t('done')}</span><span><Kbd k="e" />{t('edit')}</span><span><Kbd k="/" />{t('filter')}</span><span><Kbd k="c" />{t('new')}</span>
           <span className="grow" />
           <button onClick={() => setSheet(true)}><Kbd k="?" />{t('all keys')}</button>
-          <button onClick={(e) => cur && popAt(e.currentTarget, <Palette items={commands(cur)} />)}><Kbd k="⌘K" />{t('commands')}</button>
+          <button onClick={(e) => popAt(e.currentTarget, <Palette items={cur ? commands(cur) : linearCmd} />)}><Kbd k="⌘K" />{t('commands')}</button>
         </div>
       </section>
 

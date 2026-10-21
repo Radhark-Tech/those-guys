@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
-import { secrets } from '../sidecar/host'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import { desktop, secrets } from '../sidecar/host'
 import { load, save } from './store'
 import { home } from './workflows'
 import { openActions } from './meetings'
@@ -12,7 +13,8 @@ import { t } from '../shared/i18n'
 /**
  * Tasks: every meeting's action items (their actions.json, ticked there too) plus ~/those-guys/tasks.json, which holds the ones made
  * in Tasks and Tasks' marks on any item (seen, snoozed, dismissed, the branch and chat its work started in). Jira and Linear issues
- * assigned to you are read with a personal token, kept sealed in <userData>/jira.json and linear.json; nothing is written to them.
+ * assigned to you are read, nothing written to them: Jira through Atlassian sign-ins (any number of accounts and sites, in
+ * <userData>/jira.json, each account's tokens sealed in atlassian.json) or, in a build without one, API tokens; Linear with a personal key.
  */
 
 type Own = { id: string; text: string; owner?: string; due?: string; done?: boolean; doneAt?: number; at: number }
@@ -95,9 +97,24 @@ export async function startTask(key: string, pid: string, dir: string, text: str
 /* ---------- Jira and Linear, read only ---------- */
 
 type Tracker = 'jira' | 'linear'
-type Conn = { token: string; site?: string; email?: string; name: string }
+type Conn = { token: string; name: string }
+/** A Jira site: through an Atlassian sign-in (its cloud id and the account whose tokens it reads with), or, in a build without the sign-in, by API token. */
+type Jira = { site: string; name: string; who: string; cloud?: string; account?: string; email?: string; token?: string }
+/** An Atlassian account signed in: its refresh token, sealed; every site picked from it reads with it. */
+type Acct = { id: string; who: string; token: string }
+type Site = { id: string; url: string; name: string }
+type Grant = { access_token: string; refresh_token: string; expires_in: number }
 const conn = (k: Tracker) => load<Conn | null>(`${k}.json`, null)
+const jiras = (): Jira[] => [load<Jira[]>('jira.json', [])].flat().filter((c) => c?.who) // one from before several: connect again
+const accts = () => load<Acct[]>('atlassian.json', [])
 const LINEAR = () => process.env.TG_LINEAR_API ?? 'https://api.linear.app/graphql'
+const AUTH = () => process.env.TG_ATLASSIAN_API ?? 'https://auth.atlassian.com' // a local fake Atlassian in tests
+const API = () => process.env.TG_ATLASSIAN_API ?? 'https://api.atlassian.com'
+// the Atlassian OAuth 2.0 (3LO) app, from .env.local at build time; without it Jira connects by API token
+const ID = (): string | undefined => import.meta.env.MAIN_VITE_ATLASSIAN_CLIENT_ID
+const SECRET = (): string | undefined => import.meta.env.MAIN_VITE_ATLASSIAN_CLIENT_SECRET
+const PORT = 47815
+const REDIRECT = `http://localhost:${PORT}/callback` // as registered with the app: exactly this
 
 async function linear(token: string, query: string) {
   const r = await fetch(LINEAR(), { method: 'POST', headers: { Authorization: token, 'Content-Type': 'application/json' }, body: JSON.stringify({ query }) })
@@ -107,49 +124,156 @@ async function linear(token: string, query: string) {
   if (j.errors?.length) throw new Error(`Linear: ${j.errors[0].message}`)
   return j.data
 }
-async function jira(c: Pick<Conn, 'site' | 'email' | 'token'>, path: string) {
-  const r = await fetch(`${c.site}${path}`, { headers: { Authorization: `Basic ${Buffer.from(`${c.email}:${c.token}`).toString('base64')}`, Accept: 'application/json' } })
-  if (r.status === 401 || r.status === 403) throw new Error(t('Jira refused the token. Check the site, your email and the API token.'))
+async function getJson(url: string, auth: string, refused: string) {
+  const r = await fetch(url, { headers: { Authorization: auth, Accept: 'application/json' } })
+  if (r.status === 401 || r.status === 403) throw new Error(refused)
   if (!r.ok) throw new Error(`Jira: HTTP ${r.status}`)
   return r.json()
 }
+/** A Jira API path on a site (its token unsealed, if it has one). */
+const jira = async (c: Jira, path: string) => c.account
+  ? getJson(`${API()}/ex/jira/${c.cloud}${path}`, `Bearer ${await accessFor(c.account)}`, t('Jira refused the sign-in: sign in with Atlassian again.'))
+  : getJson(`${c.site}${path}`, `Basic ${Buffer.from(`${c.email}:${c.token}`).toString('base64')}`, t('Jira refused the token. Check the site, your email and the API token.'))
 
-export const trackers = () => ({ jira: conn('jira')?.name ?? null, linear: conn('linear')?.name ?? null })
+async function grant(body: Record<string, string>): Promise<Grant> {
+  const r = await fetch(`${AUTH()}/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_id: ID(), client_secret: SECRET(), ...body }) })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(j.error === 'invalid_grant' ? t('Signed out of Atlassian: sign in with Atlassian again.') : (j.error_description ?? `Atlassian: HTTP ${r.status}`))
+  return j
+}
+const access = new Map<string, { token: string; exp: number }>()
+const refreshing = new Map<string, Promise<string>>()
+const keepGrant = async (id: string, who: string, r: Grant) => {
+  const token = await secrets.seal(r.refresh_token)
+  save('atlassian.json', [...accts().filter((a) => a.id !== id), { id, who, token }])
+  access.set(id, { token: r.access_token, exp: Date.now() + r.expires_in * 1000 })
+}
+/** An account's access token, refreshed when it runs out. Each refresh hands back a new refresh token that replaces the old (which then stops working), so one at a time per account. */
+function accessFor(id: string): Promise<string> {
+  const a = access.get(id)
+  if (a && a.exp > Date.now() + 60_000) return Promise.resolve(a.token)
+  let p = refreshing.get(id)
+  if (!p) {
+    p = (async () => {
+      const acc = accts().find((x) => x.id === id)
+      if (!acc) throw new Error(t('Signed out of Atlassian: sign in with Atlassian again.'))
+      const r = await grant({ grant_type: 'refresh_token', refresh_token: await secrets.unseal(acc.token) })
+      if (accts().some((x) => x.id === id)) await keepGrant(id, acc.who, r) // not if disconnected meanwhile
+      return r.access_token
+    })().finally(() => refreshing.delete(id))
+    refreshing.set(id, p)
+  }
+  return p
+}
+
+export const trackers = () => ({ jira: jiras().map(({ site, name, who }) => ({ site, name, who })), linear: conn('linear')?.name ?? null, atlassian: !!(ID() && SECRET()) })
+
+const page = (text: string) => `<!doctype html><meta charset="utf-8"><title>Those guys</title><body style="font:16px system-ui;display:grid;place-items:center;height:90vh;margin:0"><p>${text}</p>`
+let pending: { r: Grant; sites: Site[] } | null = null
+let cancel: (() => void) | null = null
+/** Stops a sign-in waiting on the browser. */
+export const cancelJira = () => cancel?.()
+
+/** Signs an Atlassian account in through the browser (any number of them, each its own tokens); the Jira sites it can read, to pick from with addJiraSites. */
+export async function signInJira(): Promise<Site[]> {
+  if (!ID() || !SECRET()) throw new Error(t('The Atlassian sign-in isn’t set up in this build.'))
+  if (!(await secrets.available())) throw new Error(t('macOS Keychain isn’t available to keep the sign-in safe.'))
+  cancel?.()
+  const state = randomBytes(16).toString('base64url'), verifier = randomBytes(32).toString('base64url')
+  const code = await new Promise<string>((resolve, reject) => {
+    const servers = ['127.0.0.1', '::1'].map(() => createServer((req, res) => {
+      const u = new URL(req.url ?? '/', REDIRECT)
+      if (u.pathname !== '/callback') return void res.writeHead(404).end()
+      const got = u.searchParams.get('state') === state ? u.searchParams.get('code') : null
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(page(got ? t('Connected. You can close this tab and go back to Those guys.') : t('Atlassian didn’t connect. You can close this tab and try again.')))
+      done()
+      if (got) resolve(got)
+      else reject(new Error(u.searchParams.get('error') === 'access_denied' ? t('Atlassian sign-in was cancelled.') : t('Atlassian sign-in failed.')))
+    }))
+    const timer = setTimeout(() => (done(), reject(new Error(t('Atlassian sign-in timed out.')))), 5 * 60_000)
+    const done = () => (clearTimeout(timer), (cancel = null), servers.forEach((s) => s.close()))
+    cancel = () => (done(), reject(new Error(t('Atlassian sign-in was cancelled.'))))
+    // localhost is 127.0.0.1 or ::1, whichever the browser tries: both listen (::1 only where there's IPv6)
+    servers.forEach((s, i) => s.on('error', (err: NodeJS.ErrnoException) => {
+      if (i && err.code !== 'EADDRINUSE') return
+      done()
+      reject(err.code === 'EADDRINUSE' ? new Error(t('Port {port} is in use and the Atlassian sign-in needs it: quit what uses it and try again.', { port: PORT })) : err)
+    }))
+    servers[1].listen(PORT, '::1')
+    servers[0].listen(PORT, '127.0.0.1', () => {
+      const q = new URLSearchParams({
+        audience: 'api.atlassian.com', client_id: ID()!, scope: 'read:jira-work read:jira-user offline_access', redirect_uri: REDIRECT, state, response_type: 'code', prompt: 'consent',
+        code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
+      })
+      void desktop.open(`${AUTH()}/authorize?${q}`)
+    })
+  })
+  const r = await grant({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier })
+  const sites = (await getJson(`${API()}/oauth/token/accessible-resources`, `Bearer ${r.access_token}`, t('Atlassian sign-in failed.')) as Site[]).map(({ id, url, name }) => ({ id, url, name }))
+  if (!sites.length) throw new Error(t('That Atlassian account has no Jira site.'))
+  pending = { r, sites }
+  return sites
+}
+
+/** The sites picked from the last sign-in, each kept as its own connection; the account they're read as. */
+export async function addJiraSites(ids: string[]): Promise<string> {
+  const p = pending, picked = p?.sites.filter((s) => ids.includes(s.id)) ?? []
+  if (!p || !picked.length) throw new Error(t('Sign in with Atlassian again.'))
+  const me = await getJson(`${API()}/ex/jira/${picked[0].id}/rest/api/3/myself`, `Bearer ${p.r.access_token}`, t('Atlassian sign-in failed.'))
+  const id = String(me.accountId), who = String(me.emailAddress || me.displayName)
+  pending = null
+  await keepGrant(id, who, p.r) // signed in again: its new tokens for all its sites
+  save('jira.json', [...jiras().filter((c) => !picked.some((s) => s.url === c.site)), ...picked.map((s): Jira => ({ site: s.url, name: s.name, who, cloud: s.id, account: id }))])
+  return who
+}
 
 /** Checks the token (Jira: site, email and API token; Linear: a personal API key) and keeps it sealed; the name it answers to. */
 export async function connectTracker(k: Tracker, token: string, site?: string, email?: string): Promise<string> {
-  const c = { token: token.trim(), ...(k === 'jira' && { site: `https://${(site ?? '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')}`, email: email?.trim() }) }
+  const c = { token: token.trim(), site: `https://${(site ?? '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')}`, email: email?.trim() }
   if (!c.token || (k === 'jira' && (c.site === 'https://' || !c.email))) throw new Error(t('Fill in every field.'))
   if (!(await secrets.available())) throw new Error(t('macOS Keychain isn’t available to keep the token safe.'))
-  const name = k === 'linear' ? String((await linear(c.token, '{ viewer { name } }')).viewer.name) : String((await jira(c, '/rest/api/3/myself')).displayName)
-  save(`${k}.json`, { ...c, token: await secrets.seal(c.token), name } satisfies Conn)
+  if (k === 'linear') {
+    const name = String((await linear(c.token, '{ viewer { name } }')).viewer.name)
+    save('linear.json', { token: await secrets.seal(c.token), name } satisfies Conn)
+    return name
+  }
+  const name = String((await jira({ ...c, name: '', who: '' }, '/rest/api/3/myself')).displayName)
+  save('jira.json', [...jiras().filter((x) => x.site !== c.site), { ...c, name: new URL(c.site).host.split('.')[0], who: name, token: await secrets.seal(c.token) }])
   return name
 }
-export const disconnectTracker = (k: Tracker) => save(`${k}.json`, null)
+/** Linear, or one Jira site; an account's tokens go with its last site. */
+export function disconnectTracker(k: Tracker, site?: string) {
+  if (k === 'linear') return save('linear.json', null)
+  const left = jiras().filter((c) => c.site !== site)
+  save('jira.json', left)
+  for (const a of accts()) if (!left.some((c) => c.account === a.id)) access.delete(a.id)
+  save('atlassian.json', accts().filter((a) => left.some((c) => c.account === a.id)))
+}
 
-/** Open issues assigned to you in each connected tracker, with Tasks' marks; a tracker that fails says why in `errors`. */
-export async function trackerIssues(): Promise<{ tasks: Task[]; errors: Partial<Record<Tracker, string>> }> {
-  const errors: Partial<Record<Tracker, string>> = {}
-  const get = async (k: Tracker, f: (c: Conn) => Promise<Task[]>) => {
-    const c = conn(k)
-    if (!c) return []
+/** Open issues assigned to you in each connected tracker (every Jira site), with Tasks' marks; one that fails says why in `errors`, by site for Jira. */
+export async function trackerIssues(): Promise<{ tasks: Task[]; errors: Record<string, string> }> {
+  const errors: Record<string, string> = {}
+  const get = async (k: string, f: () => Promise<Task[]>) => {
     try {
-      return await f({ ...c, token: await secrets.unseal(c.token) })
+      return await f()
     } catch (e: any) {
       errors[k] = e?.message ?? String(e)
       return []
     }
   }
-  const [j, l] = await Promise.all([
-    get('jira', async (c) => {
-      const r = await jira(c, `/rest/api/3/search/jql?jql=${encodeURIComponent('assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC')}&fields=summary,duedate,project&maxResults=50`)
-      return (r.issues ?? []).map((x: any): Task => ({ key: `j:${x.key}`, source: 'jira', text: String(x.fields?.summary ?? x.key), due: x.fields?.duedate ?? undefined, label: x.fields?.project?.name, ref: x.key, url: `${c.site}/browse/${x.key}`, mine: true }))
-    }),
-    get('linear', async (c) => {
-      const d = await linear(c.token, '{ viewer { assignedIssues(first: 50, filter: { state: { type: { nin: ["completed", "canceled"] } } }) { nodes { identifier title url dueDate team { name } } } } }')
+  const lin = conn('linear')
+  const all = await Promise.all([
+    ...jiras().map((c) => get(c.site, async () => {
+      const host = new URL(c.site).host
+      const r = await jira({ ...c, token: c.token && (await secrets.unseal(c.token)) }, `/rest/api/3/search/jql?jql=${encodeURIComponent('assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC')}&fields=summary,duedate,project&maxResults=50`)
+      return (r.issues ?? []).map((x: any): Task => ({ key: `j:${host}:${x.key}`, source: 'jira', text: String(x.fields?.summary ?? x.key), due: x.fields?.duedate ?? undefined, label: x.fields?.project?.name, ref: x.key, url: `${c.site}/browse/${x.key}`, mine: true }))
+    })),
+    lin ? get('linear', async () => {
+      const d = await linear(await secrets.unseal(lin.token), '{ viewer { assignedIssues(first: 50, filter: { state: { type: { nin: ["completed", "canceled"] } } }) { nodes { identifier title url dueDate team { name } } } } }')
       return (d.viewer.assignedIssues.nodes ?? []).map((x: any): Task => ({ key: `n:${x.identifier}`, source: 'linear', text: String(x.title), due: x.dueDate ?? undefined, label: x.team?.name, ref: x.identifier, url: x.url, mine: true }))
-    }),
+    }) : [],
   ])
   const { marks } = readFile()
-  return { tasks: [...j, ...l].map(marked(marks)).filter((x) => !x.gone), errors }
+  return { tasks: all.flat().map(marked(marks)).filter((x) => !x.gone), errors }
 }

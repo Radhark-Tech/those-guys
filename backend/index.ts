@@ -508,7 +508,10 @@ function registerIpc() {
   handle('tasks:issues', () => tasks.trackerIssues())
   handle('tasks:trackers', () => tasks.trackers())
   handle('tasks:connect', (_e, k, token, site, email) => tasks.connectTracker(k, token, site, email))
-  handle('tasks:disconnect', (_e, k) => tasks.disconnectTracker(k))
+  handle('tasks:disconnect', (_e, k, site) => tasks.disconnectTracker(k, site))
+  handle('tasks:jiraSignIn', () => tasks.signInJira())
+  handle('tasks:jiraSites', (_e, ids) => tasks.addJiraSites(ids))
+  handle('tasks:jiraCancel', () => tasks.cancelJira())
 
   // meetings: ~/those-guys/meetings, recorded by the meetingd helper, discussed in ordinary chats
   handle('meetings:list', () => meetings.listMeetings())

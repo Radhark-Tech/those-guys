@@ -22,7 +22,7 @@ if (!bunTarget) throw new Error(`no bun target for ${target}`)
 const out = join(root, 'src-tauri/binaries', `those-guys-sidecar-${target}${target.includes('windows') ? '.exe' : ''}`)
 mkdirSync(join(root, 'src-tauri/binaries'), { recursive: true })
 
-// The Google sign-in's client id and secret (MAIN_VITE_* in .env) are compiled into the sidecar.
+// The Google and Atlassian sign-ins' client ids and secrets (MAIN_VITE_* in .env) are compiled into the sidecar.
 const env = { ...process.env }
 try {
   for (const line of readFileSync(join(root, '.env'), 'utf8').split('\n')) {
@@ -30,7 +30,7 @@ try {
     if (m && env[m[1]] === undefined) env[m[1]] = m[2].replace(/^['"]|['"]$/g, '')
   }
 } catch { /* no .env: the Google sign-in is simply off, as before */ }
-const define = ['MAIN_VITE_GOOGLE_CLIENT_ID', 'MAIN_VITE_GOOGLE_CLIENT_SECRET'].flatMap((name) => (env[name] ? ['--define', `import.meta.env.${name}=${JSON.stringify(env[name])}`] : []))
+const define = ['MAIN_VITE_GOOGLE_CLIENT_ID', 'MAIN_VITE_GOOGLE_CLIENT_SECRET', 'MAIN_VITE_ATLASSIAN_CLIENT_ID', 'MAIN_VITE_ATLASSIAN_CLIENT_SECRET'].flatMap((name) => (env[name] ? ['--define', `import.meta.env.${name}=${JSON.stringify(env[name])}`] : []))
 
 execFileSync('bun', ['build', '--compile', `--target=${bunTarget}`, '--minify', ...define, join(root, 'sidecar/main.ts'), '--outfile', out], { stdio: 'inherit', cwd: root })
 console.log(out)

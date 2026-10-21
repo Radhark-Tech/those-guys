@@ -306,10 +306,13 @@ export interface Calls {
   /** The branch a task's new branch would start from in this project (origin/main); none without git. */
   'tasks:base': (projectId: string) => string | undefined
   /** The open issues assigned to you in the connected trackers, read only. */
-  'tasks:issues': () => { tasks: Task[]; errors: { jira?: string; linear?: string } }
-  'tasks:trackers': () => { jira: string | null; linear: string | null }
+  'tasks:issues': () => { tasks: Task[]; errors: Record<string, string> }
+  'tasks:trackers': () => { jira: { site: string; name: string; who: string }[]; linear: string | null; atlassian: boolean }
   'tasks:connect': (tracker: 'jira' | 'linear', token: string, site?: string, email?: string) => string
-  'tasks:disconnect': (tracker: 'jira' | 'linear') => void
+  'tasks:disconnect': (tracker: 'jira' | 'linear', site?: string) => void
+  'tasks:jiraSignIn': () => { id: string; url: string; name: string }[]
+  'tasks:jiraSites': (ids: string[]) => string
+  'tasks:jiraCancel': () => void
 
   /** Every meeting in ~/those-guys/meetings, newest first. */
   'meetings:list': () => Meeting[]
@@ -635,7 +638,10 @@ export const ARGS: { [K in CallName]: string } = {
   'tasks:issues': '',
   'tasks:trackers': '',
   'tasks:connect': 'jira|linear s s? s?',
-  'tasks:disconnect': 'jira|linear',
+  'tasks:disconnect': 'jira|linear s?',
+  'tasks:jiraSignIn': '',
+  'tasks:jiraSites': 's[]',
+  'tasks:jiraCancel': '',
   'meetings:list': '',
   'meetings:get': 's',
   'meetings:done': 's n b',

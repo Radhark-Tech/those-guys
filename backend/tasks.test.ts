@@ -3,8 +3,9 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const fake = vi.hoisted(() => ({ home: '', saved: {} as Record<string, any>, items: [] as any[] }))
+const fake = vi.hoisted(() => ({ home: '', saved: {} as Record<string, any>, items: [] as any[], open: (_url: string) => {} }))
 vi.mock('../sidecar/host', () => ({
+  desktop: { open: async (url: string) => fake.open(url) },
   secrets: { available: async () => true, seal: async (s: string) => `enc:${s}`, unseal: async (s: string) => s.replace(/^enc:/, '') },
 }))
 vi.mock('./store', () => ({ load: (n: string, f: unknown) => fake.saved[n] ?? f, save: (n: string, v: unknown) => void (fake.saved[n] = v) }))
@@ -12,7 +13,9 @@ vi.mock('./workflows', () => ({ home: () => fake.home }))
 vi.mock('./meetings', () => ({ openActions: () => fake.items }))
 vi.mock('./git', () => ({ gitBranches: async () => [], gitFetch: async () => null, gitSwitch: async () => null }))
 import { branchFor } from '../shared/types'
-import { addTask, connectTracker, editTask, listTasks, markTask, trackerIssues } from './tasks'
+import { createServer, type IncomingMessage } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { addJiraSites, addTask, connectTracker, disconnectTracker, editTask, listTasks, markTask, signInJira, trackerIssues, trackers } from './tasks'
 
 beforeEach(() => {
   fake.home = mkdtempSync(join(tmpdir(), 'tg-tasks-'))
@@ -63,14 +66,14 @@ describe('tasks', () => {
       return { ok: true, status: 200, json: async () => json }
     }))
     expect(await connectTracker('jira', ' tok ', 'https://acme.atlassian.net/jira', 'g@x.com')).toBe('Gabriel')
-    expect(fake.saved['jira.json']).toMatchObject({ site: 'https://acme.atlassian.net', email: 'g@x.com', token: 'enc:tok' })
+    expect(fake.saved['jira.json']).toMatchObject([{ site: 'https://acme.atlassian.net', email: 'g@x.com', token: 'enc:tok', who: 'Gabriel' }])
     expect(calls[0].auth).toBe(`Basic ${Buffer.from('g@x.com:tok').toString('base64')}`)
     await connectTracker('linear', 'lin_api_1')
-    markTask('j:RAD-91', { branch: 'feat/rad-91-dead-letter-alert' })
+    markTask('j:acme.atlassian.net:RAD-91', { branch: 'feat/rad-91-dead-letter-alert' })
     const r = await trackerIssues()
     expect(r.errors).toEqual({})
     expect(r.tasks).toEqual([
-      { key: 'j:RAD-91', source: 'jira', text: 'Dead letter alert', due: '2026-10-23', label: 'Radhark', ref: 'RAD-91', url: 'https://acme.atlassian.net/browse/RAD-91', mine: true, branch: 'feat/rad-91-dead-letter-alert' },
+      { key: 'j:acme.atlassian.net:RAD-91', source: 'jira', text: 'Dead letter alert', due: '2026-10-23', label: 'Radhark', ref: 'RAD-91', url: 'https://acme.atlassian.net/browse/RAD-91', mine: true, branch: 'feat/rad-91-dead-letter-alert' },
       { key: 'n:PAY-7', source: 'linear', text: 'Expense export', due: undefined, label: 'Payments', ref: 'PAY-7', url: 'https://linear.app/x/PAY-7', mine: true },
     ])
     expect(calls.find((c) => c.url.includes('/search/jql'))!.url).toContain(encodeURIComponent('assignee = currentUser() AND resolution = Unresolved'))
@@ -78,6 +81,77 @@ describe('tasks', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401, json: async () => ({}) })))
     const bad = await trackerIssues()
     expect(bad.tasks).toEqual([])
-    expect(Object.keys(bad.errors).sort()).toEqual(['jira', 'linear'])
+    expect(Object.keys(bad.errors).sort()).toEqual(['https://acme.atlassian.net', 'linear'])
+  })
+
+  it('signs Atlassian accounts in through the browser: sites picked, read with each account\'s tokens, refreshes rotating the refresh token', async () => {
+    vi.unstubAllGlobals() // the real fetch: the browser and the fake below are real servers
+    // a fake Atlassian: account a has two sites and tokens that are stale at once, b one site
+    const used: string[] = [], refreshed: string[] = []
+    const body = (req: IncomingMessage) => new Promise<any>((ok) => { let b = ''; req.on('data', (c) => (b += c)).on('end', () => ok(b && JSON.parse(b))) })
+    const api = createServer(async (req, res) => {
+      const u = new URL(req.url!, 'http://x'), bearer = String(req.headers.authorization).replace('Bearer ', ''), who = bearer[0]
+      const send = (j: unknown, status = 200) => void res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(j))
+      if (u.pathname === '/oauth/token') {
+        const b = await body(req)
+        expect(b).toMatchObject({ client_id: 'cid', client_secret: 'csecret' })
+        if (b.grant_type === 'authorization_code') return send(b.redirect_uri === 'http://localhost:47815/callback' && { access_token: `${b.code}1`, refresh_token: `r${b.code}1`, expires_in: b.code === 'a' ? 30 : 3600 })
+        if (used.includes(b.refresh_token)) return send({ error: 'invalid_grant' }, 403) // rotating: an old one is dead
+        used.push(b.refresh_token)
+        refreshed.push(b.refresh_token)
+        const n = Number(b.refresh_token.slice(2)) + 1
+        return send({ access_token: `a${n}`, refresh_token: `ra${n}`, expires_in: 30 })
+      }
+      if (u.pathname === '/oauth/token/accessible-resources') return send(who === 'a' ? [{ id: 'c1', url: 'https://one.atlassian.net', name: 'One', scopes: [] }, { id: 'c2', url: 'https://two.atlassian.net', name: 'Two' }] : [{ id: 'c3', url: 'https://three.atlassian.net', name: 'Three' }])
+      const [, cloud, rest] = /^\/ex\/jira\/(\w+)\/rest\/api\/3\/(.*)$/.exec(u.pathname) ?? []
+      if (rest === 'myself') return send({ accountId: `acc-${who}`, displayName: who.toUpperCase(), emailAddress: `${who}@x.com` })
+      if (rest === 'search/jql') return send({ issues: [{ key: 'K-1', fields: { summary: `${cloud} as ${bearer}`, project: { name: 'P' } } }] })
+      send({}, 404)
+    })
+    await new Promise<void>((ok) => api.listen(0, '127.0.0.1', ok))
+    vi.stubEnv('TG_ATLASSIAN_API', `http://127.0.0.1:${(api.address() as AddressInfo).port}`)
+    vi.stubEnv('MAIN_VITE_ATLASSIAN_CLIENT_ID', 'cid')
+    vi.stubEnv('MAIN_VITE_ATLASSIAN_CLIENT_SECRET', 'csecret')
+    // the browser: signs in as `code`, over IPv4 for a and IPv6 for b
+    let code = 'a', opened = ''
+    fake.open = (url) => {
+      opened = url
+      const q = new URL(url).searchParams
+      void fetch(`http://${code === 'a' ? 'localhost' : '[::1]'}:47815/callback?code=${code}&state=${q.get('state')}`)
+    }
+    try {
+      expect(trackers().atlassian).toBe(true)
+      const sites = await signInJira()
+      const q = new URL(opened)
+      expect(q.origin + q.pathname).toBe(`${process.env.TG_ATLASSIAN_API}/authorize`)
+      expect(Object.fromEntries(q.searchParams)).toMatchObject({ audience: 'api.atlassian.com', client_id: 'cid', scope: 'read:jira-work read:jira-user offline_access', redirect_uri: 'http://localhost:47815/callback', response_type: 'code', prompt: 'consent' })
+      expect(sites).toEqual([{ id: 'c1', url: 'https://one.atlassian.net', name: 'One' }, { id: 'c2', url: 'https://two.atlassian.net', name: 'Two' }])
+      expect(await addJiraSites(['c1', 'c2'])).toBe('a@x.com')
+      code = 'b'
+      await signInJira()
+      expect(await addJiraSites(['c3'])).toBe('b@x.com')
+      expect(trackers().jira).toEqual([
+        { site: 'https://one.atlassian.net', name: 'One', who: 'a@x.com' }, { site: 'https://two.atlassian.net', name: 'Two', who: 'a@x.com' }, { site: 'https://three.atlassian.net', name: 'Three', who: 'b@x.com' },
+      ])
+      // a's token is stale: its two sites refresh it once between them; b's is fresh
+      const r = await trackerIssues()
+      expect(r.errors).toEqual({})
+      expect(r.tasks.map((x) => [x.key, x.text, x.url])).toEqual([
+        ['j:one.atlassian.net:K-1', 'c1 as a2', 'https://one.atlassian.net/browse/K-1'], ['j:two.atlassian.net:K-1', 'c2 as a2', 'https://two.atlassian.net/browse/K-1'], ['j:three.atlassian.net:K-1', 'c3 as b1', 'https://three.atlassian.net/browse/K-1'],
+      ])
+      expect(refreshed).toEqual(['ra1'])
+      expect(fake.saved['atlassian.json']).toEqual([{ id: 'acc-b', who: 'b@x.com', token: 'enc:rb1' }, { id: 'acc-a', who: 'a@x.com', token: 'enc:ra2' }])
+      expect((await trackerIssues()).tasks[0].text).toBe('c1 as a3') // with the new refresh token: the old one is dead
+      expect(refreshed).toEqual(['ra1', 'ra2'])
+      // one site gone keeps a's tokens; the last one takes them, and b stays
+      disconnectTracker('jira', 'https://one.atlassian.net')
+      expect(fake.saved['atlassian.json'].map((a: any) => a.id)).toEqual(['acc-b', 'acc-a'])
+      disconnectTracker('jira', 'https://two.atlassian.net')
+      expect(fake.saved['atlassian.json'].map((a: any) => a.id)).toEqual(['acc-b'])
+      expect((await trackerIssues()).tasks.map((x) => x.text)).toEqual(['c3 as b1'])
+    } finally {
+      api.close()
+      vi.unstubAllEnvs()
+    }
   })
 })
