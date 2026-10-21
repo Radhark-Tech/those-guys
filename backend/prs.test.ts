@@ -3,14 +3,14 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-const fake = vi.hoisted(() => ({ home: '/nowhere', prefs: {} as Record<string, unknown>, chats: [] as { id: string; projectId: string; cwd?: string }[] }))
+const fake = vi.hoisted(() => ({ home: '/nowhere', prefs: {} as Record<string, unknown>, rule: '', chats: [] as { id: string; projectId: string; cwd?: string }[] }))
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), homedir: () => fake.home }))
 vi.mock('../sidecar/host', () => ({ desktop: {} }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => (id === 'a' ? { id, provider: 'claude', label: 'a' } : undefined) }))
 vi.mock('./agents/models', () => ({ resolveModel: (_a: unknown, id: string) => ({ model: id }) }))
 vi.mock('./agents/claude', () => ({ runClaude: vi.fn() }))
 vi.mock('./agents/codex', () => ({ runCodex: vi.fn() }))
-vi.mock('./chats', () => ({ send: () => {}, createChat: vi.fn(), sendSafe: vi.fn(), isBusy: (id: string) => id === 'busy', allChats: () => fake.chats }))
+vi.mock('./chats', () => ({ cheapOnce: async () => fake.rule, send: () => {}, createChat: vi.fn(), sendSafe: vi.fn(), isBusy: (id: string) => id === 'busy', allChats: () => fake.chats }))
 vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
 const gh = vi.hoisted(() => vi.fn())
 vi.mock('./sync', () => ({ gh, ghRaw: gh }))
@@ -96,6 +96,18 @@ describe('prs', () => {
     expect(againstRules([{ ...s!, against: 1 }], [firm[0]!])).toEqual([])
     expect(reviewPrompt(d, '/x.diff', '/w', [], undefined, [], firm)).toContain('R1. Firm, never raise this, no exception:')
     expect(guidePrompt({ ...d, author: 'a', url: '', draft: false, createdAt: 0, additions: 0, deletions: 0, checks: [] }, '/x.diff', '/w', [], undefined, firm)).toContain(`- They dismissed "Use if over ternary" (b). Their reason: ternaries don't matter / still no`)
+  })
+  it('generalises a rule with the cheapest model, sends it with the reason and redoes it when the reason grows', async () => {
+    fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
+    fake.rule = 'Never repeat a suggestion already made.'
+    mark('acme/app', 1, { learn: [{ kind: 'dismissed', title: 'Validate expiry', body: 'b', why: 'already suggested' }] })
+    await vi.waitFor(() => expect(getMemory('acme/app').list[0]!.rule).toBe('Never repeat a suggestion already made.'))
+    const d = { number: 1, title: 't', body: '', repo: 'acme/app', head: 'h', base: 'main', headSha: 's', files: [], comments: [], commits: [] } as any
+    expect(reviewPrompt(d, '/x.diff', '/w', [], undefined, [], getMemory('acme/app').list)).toContain('R1. Never repeat a suggestion already made. From: they dismissed "Validate expiry" (b). Their reason: already suggested')
+    fake.rule = 'Never raise expiry checks.'
+    mark('acme/app', 2, { learn: [{ kind: 'dismissed', title: 'x', body: 'x', why: 'no', against: getMemory('acme/app').list[0]!.at }] })
+    await vi.waitFor(() => expect(getMemory('acme/app').list[0]).toMatchObject({ firm: true, rule: 'Never raise expiry checks.' }))
+    fake.rule = ''
   })
   it('takes the last JSON block as the guide, with the commit it was written for', () => {
     const g = parseGuide('Here:\n```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":["a.ts"]}],"tests":{"manual":[],"agent":"run"}}\n```', 'sha1')

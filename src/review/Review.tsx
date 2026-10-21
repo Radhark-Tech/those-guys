@@ -809,7 +809,7 @@ function Memory({ repo }: { repo: string }) {
       {m.on && m.list.length > 0 && (
         <div className="rrules">{[...m.list].reverse().map((x: ReviewLesson, i) => (
           <div key={i} className="rrule">
-            <span><b>{x.kind === 'changes' ? t('Requested changes') : x.kind === 'dismissed' ? (x.firm ? t('Never again') : x.why ? t('Rule') : t('Dismissed')) : x.edited ? t('Kept, rewritten') : t('Kept')}</b> · {x.title}{x.kind === 'changes' && x.body ? ` — ${x.body}` : x.why ? ` — ${x.why}` : ''}</span>
+            <span><b>{x.kind === 'changes' ? t('Requested changes') : x.kind === 'dismissed' ? (x.firm ? t('Never again') : x.why ? t('Rule') : t('Dismissed')) : x.edited ? t('Kept, rewritten') : t('Kept')}</b> · {x.rule ?? x.title}{x.kind === 'changes' && x.body ? ` — ${x.body}` : x.rule ? <small>{x.title} — {x.why}</small> : x.why ? ` — ${x.why}` : ''}</span>
             <button title={t('Forget it')} aria-label={t('Forget it')} onClick={() => put({ ...m, list: m.list.filter((y) => y !== x) })}><Ic d={CLOSE} /></button>
           </div>
         ))}</div>

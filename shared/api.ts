@@ -744,7 +744,7 @@ export function badArgs(spec: string, args: unknown[]): string | null {
 
 /* ---------- nested payloads: ARGS only checks "is an object", these check what's inside ---------- */
 
-export const ReviewLessonSchema = z.object({ kind: z.enum(['kept', 'dismissed', 'changes']), title: z.string().max(500), body: z.string().max(8000), edited: z.string().max(8000).optional(), why: z.string().max(4000).optional(), firm: z.boolean().optional(), comments: z.array(z.string().max(8000)).max(100).optional(), at: z.number() }).strict()
+export const ReviewLessonSchema = z.object({ kind: z.enum(['kept', 'dismissed', 'changes']), title: z.string().max(500), body: z.string().max(8000), edited: z.string().max(8000).optional(), why: z.string().max(4000).optional(), rule: z.string().max(1000).optional(), firm: z.boolean().optional(), comments: z.array(z.string().max(8000)).max(100).optional(), at: z.number() }).strict()
 export const ReviewMemorySchema = z.object({ on: z.boolean(), list: z.array(ReviewLessonSchema).max(500) }).strict()
 export const GuideInstructionsSchema = z.array(z.object({ text: z.string().trim().min(1).max(4000), on: z.boolean() })).max(100)
 export const ModelChoiceSchema = z.object({ accountId: z.string(), model: z.string(), effort: z.string(), ultracode: z.boolean().optional() })

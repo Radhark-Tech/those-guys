@@ -14,8 +14,9 @@ import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
 import type { RunOptions } from './agents/claude'
 import { runAgent } from './agents/turn'
-import { allChats, createChat, isBusy, logOf, outDirMade, send, sendSafe } from './chats'
+import { allChats, cheapOnce, createChat, isBusy, logOf, outDirMade, send, sendSafe } from './chats'
 import { gitStatus, remoteKey } from './git'
+import { log } from './log'
 import { getPrefs } from './look'
 import { execIn, freshPath, pathFor, samePath, which, wslOf } from './platform'
 import { replaceFile } from './store'
@@ -130,11 +131,27 @@ function learn(repo: string, list: (Omit<ReviewLesson, 'at'> & { against?: numbe
   const m = getMemory(repo)
   if (!m.on) return
   let out = m.list
+  const fresh: ReviewLesson[] = [] // rules new or with a new reason: generalised below
   for (const { against, ...x } of list) {
     const rule = against !== undefined && x.kind === 'dismissed' ? out.find((l) => l.at === against) : undefined
-    out = rule ? out.map((l) => (l === rule ? { ...l, firm: true, ...(x.why?.trim() ? { why: `${l.why} / ${x.why.trim()}` } : {}) } : l)) : [...out, { ...x, at: Date.now() }]
+    const y: ReviewLesson = rule ? { ...rule, firm: true, ...(x.why?.trim() ? { why: `${rule.why} / ${x.why.trim()}`, rule: undefined } : {}) } : { ...x, rule: undefined, at: Date.now() + fresh.length }
+    if (isRule(y) && !y.rule) fresh.push(y)
+    out = rule ? out.map((l) => (l === rule ? y : l)) : [...out, y]
   }
   setMemory(repo, { ...m, list: out })
+  for (const l of fresh) void distill(repo, l)
+}
+const DISTILL = 'A code reviewer dismissed a comment an AI reviewer left on their pull request, and said why. Turn it into one general rule for the AI reviewer\'s later reviews of this repo: ' +
+  'what to leave out (or do instead), stated so it applies beyond this one comment, keeping what the reason says and adding nothing it doesn\'t. One imperative sentence, under 30 words, no quotes, no preamble.'
+/** A rule's comment and reason, generalised by the cheapest model into one line the reviewer reads and the agent follows; kept as is on failure. */
+async function distill(repo: string, l: ReviewLesson) {
+  try {
+    const rule = flat(await cheapOnce(DISTILL, `Comment: ${flat(l.title, 120)}: ${flat(l.body, 600)}\nTheir reason: ${flat(l.why!, 600)}\n\nWrite the rule in ${reviewLang()}.`), 400)
+    const m = getMemory(repo)
+    if (rule) setMemory(repo, { ...m, list: m.list.map((x) => (x.at === l.at ? { ...x, rule } : x)) })
+  } catch (err: any) {
+    log('prs', `distill ${repo}: ${err?.message ?? err}`)
+  }
 }
 /** The lessons a review of the repo is sent: none while its memory is off. */
 const learned = (repo: string) => { const m = getMemory(repo); return m.on ? m.list : [] }
@@ -638,7 +655,7 @@ export function reviewPrompt(d: PrDetail, diffFile: string, cwd: string, custom:
     ...(custom.length ? ['', "The reviewer's custom instructions. Comment wherever the PR goes against one:", ...custom.map((c, i) => `${i + 1}. ${c.replace(/\s*\n\s*/g, ' ')}`)] : []),
     ...(rules.length ? [
       '', "The reviewer's rules: comments of yours they dismissed, with their reason. They outweigh your own judgement: leave out anything a rule's reason rules out, however it's worded or wherever it is.",
-      ...rules.map((l, i) => `R${i + 1}. ${l.firm ? 'Firm, never raise this, no exception: ' : ''}they dismissed "${flat(l.title, 120)}" (${flat(l.body, 200)}). Their reason: ${flat(l.why!, 600)}`),
+      ...rules.map((l, i) => `R${i + 1}. ${l.firm ? 'Firm, never raise this, no exception: ' : ''}${l.rule ? `${l.rule} From: ` : ''}they dismissed "${flat(l.title, 120)}" (${flat(l.body, 200)}). Their reason: ${flat(l.why!, 600)}`),
       `Only when the code here makes it a real bug the reason doesn't cover may you go against a rule that isn't firm, once: start the body with "You said <their reason, in short>, but I'm raising it because <what breaks>", and add "against": <the rule's number, like 2> to its JSON.`,
     ] : []),
     ...(rest.length ? ['', 'How else this reviewer reviewed this repo before, oldest first: your comments they kept or dismissed and the changes they requested themselves. Learn how they review: raise what they raise, the way they write it:', ...rest.map(lessonLine)] : []),

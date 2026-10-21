@@ -2189,15 +2189,16 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .rsub textarea:focus { border-color:var(--line2) }
 .rsub .sum { font-size:12px; color:var(--muted) }
 .rsub .racts { justify-content:flex-end; gap:8px; flex-wrap:nowrap }
-.rsub.rwp { width:440px }
+.rsub.rwp { width:440px; min-height:0 } .rwp .rins { flex:1; min-height:0 } /* in the popover, lists shrink so the run button stays on screen */
 /* custom instructions for the agent that writes the guide: the repo's saved ones, then one for this run */
 .rins { width:min(520px, 100%); display:flex; flex-direction:column; gap:4px; text-align:left }
 .rins h6 { margin:6px 0 4px; display:flex; gap:6px; align-items:baseline }
 .rins h6 small { font-family:var(--mono); color:var(--muted) }
-.rrules { display:flex; flex-direction:column; gap:4px; max-height:40vh; overflow-y:auto } /* long ones scroll: Rewrite stays in reach */
+.rrules { display:flex; flex-direction:column; gap:4px; max-height:40vh; min-height:60px; flex:0 1 auto; overflow-y:auto } /* long ones scroll: Rewrite stays in reach */
 .rrule { display:flex; align-items:flex-start; gap:8px; padding:6px 6px 6px 10px; border-radius:7px; font-size:12.5px; line-height:1.5; color:var(--text); background:color-mix(in srgb, var(--raised) 60%, transparent) }
 .rrule input { accent-color:var(--claude); margin:3px 0 0; flex:none }
 .rrule span { flex:1; white-space:pre-wrap; overflow-wrap:anywhere }
+.rrule span small { display:block; color:var(--faint); font-size:11.5px } /* a rule's comment and reason, under it */
 .rrule.off { opacity:.5 } .rrule.off span { text-decoration:line-through }
 .rrule button { display:inline-flex; padding:3px; border-radius:4px; color:var(--faint); opacity:0 }
 .rrule:hover button, .rrule button:focus-visible { opacity:1 } .rrule button:hover { color:var(--err); background:var(--raised) }
