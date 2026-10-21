@@ -775,10 +775,16 @@ pub fn run() {
                 ("TG_RESOURCES".into(), resources),
                 (
                     "TG_LOCALE".into(),
-                    std::env::var("LANG")
-                        .ok()
-                        .and_then(|l| l.split('.').next().map(|s| s.replace('_', "-")))
-                        .unwrap_or_else(|| "en-US".into()),
+                    // an app opened from Finder has no $LANG: ask macOS for the first preferred language
+                    {
+                        #[cfg(target_os = "macos")]
+                        let os = objc2_foundation::NSLocale::preferredLanguages().firstObject().map(|l| l.to_string());
+                        #[cfg(not(target_os = "macos"))]
+                        let os: Option<String> = None;
+                        os
+                    }
+                    .or_else(|| std::env::var("LANG").ok().and_then(|l| l.split('.').next().map(|s| s.replace('_', "-"))))
+                    .unwrap_or_else(|| "en-US".into()),
                 ),
                 ("TG_DISPLAYS".into(), displays.to_string()),
             ];
