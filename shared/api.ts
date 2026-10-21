@@ -780,6 +780,7 @@ export const PrefsPatchSchema = z.object({
   snapshots: z.boolean(),
   console: z.boolean(),
   hidden: z.array(z.enum(['code', 'review', 'skills', 'artifacts', 'workflows', 'meetings', 'tasks'])),
+  taskBadge: z.boolean(),
   portSuggest: z.boolean(),
   autocomplete: z.boolean(),
 }).partial().strict()

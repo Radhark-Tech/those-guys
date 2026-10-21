@@ -52,6 +52,7 @@ export const consoleOn = () => useProfile.getState().prefs?.console === true
 const SHOWN: RailSection[] = []
 /** The sidebar sections turned off in Settings. */
 export const useHidden = () => useProfile((s) => s.prefs?.hidden) ?? SHOWN
+export const useTaskBadge = () => useProfile((s) => s.prefs?.taskBadge) !== false
 export const useCalRail = () => useProfile((s) => s.prefs?.calRail) !== false
 /** A shell pane's "port in use" offers a free port; on unless turned off. */
 export const usePortSuggest = () => useProfile((s) => s.prefs?.portSuggest) !== false
@@ -372,11 +373,13 @@ const SECTIONS: [RailSection, string][] = [['code', t('Code')], ['review', t('Re
 function SidebarSettings() {
   const on = useConsole()
   const hidden = useHidden()
+  const badge = useTaskBadge()
   return (
     <div className="tgls">
       {SECTIONS.map(([s, label]) => (
         <Toggle key={s} on={!hidden.includes(s)} set={(v) => setPref({ hidden: v ? hidden.filter((x) => x !== s) : [...hidden, s] })} label={label} />
       ))}
+      {!hidden.includes('tasks') && <Toggle on={badge} set={(v) => setPref({ taskBadge: v })} label={t('Count new tasks on Tasks')} hint={t('The number on Tasks in the sidebar: action items just in from meetings, not sorted yet.')} />}
       <Toggle on={on} set={(v) => setPref({ console: v })} label={t('Console')} hint={t('A sidebar item (⌘8) with terminals and split panes that need no project, opened in your home folder.')} />
     </div>
   )

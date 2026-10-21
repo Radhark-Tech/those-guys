@@ -320,7 +320,7 @@ export type OpenItem = StoredItem & { id: string; mine: boolean }
 /** Tasks' own notes on an item (tasks.json): looked at, snoozed till, dismissed, and where its work started (project, branch, chat). */
 export type TaskMark = { seen?: true; snooze?: number; gone?: true; pid?: string; branch?: string; chatId?: string }
 /** A row in Tasks: a meeting's action item (`id`, `i`), one made in Tasks, or an issue assigned to you in Jira or Linear (`ref`, `url`, read only). */
-export type Task = ActionItem & TaskMark & { key: string; source: 'meeting' | 'local' | 'jira' | 'linear'; mine: boolean; id?: string; i?: number; ref?: string; url?: string; label?: string }
+export type Task = ActionItem & TaskMark & { key: string; source: 'meeting' | 'local' | 'jira' | 'linear'; mine: boolean; id?: string; i?: number; ref?: string; url?: string; label?: string; status?: string; priority?: string; kind?: string; doing?: boolean } // status, priority, kind (issue type): Jira's; doing: in progress there
 /** Before a meeting: the last related one and what was still open after it (`known`: from its actions.json, so done ones are out). */
 export interface MeetingBrief {
   id: string

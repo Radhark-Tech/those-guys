@@ -266,8 +266,11 @@ export async function trackerIssues(): Promise<{ tasks: Task[]; errors: Record<s
   const all = await Promise.all([
     ...jiras().map((c) => get(c.site, async () => {
       const host = new URL(c.site).host
-      const r = await jira({ ...c, token: c.token && (await secrets.unseal(c.token)) }, `/rest/api/3/search/jql?jql=${encodeURIComponent('assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC')}&fields=summary,duedate,project&maxResults=50`)
-      return (r.issues ?? []).map((x: any): Task => ({ key: `j:${host}:${x.key}`, source: 'jira', text: String(x.fields?.summary ?? x.key), due: x.fields?.duedate ?? undefined, label: x.fields?.project?.name, ref: x.key, url: `${c.site}/browse/${x.key}`, mine: true }))
+      const r = await jira({ ...c, token: c.token && (await secrets.unseal(c.token)) }, `/rest/api/3/search/jql?jql=${encodeURIComponent('assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC')}&fields=summary,duedate,project,status,priority,issuetype&maxResults=50`)
+      return (r.issues ?? []).map(({ key, fields: f }: any): Task => ({
+        key: `j:${host}:${key}`, source: 'jira', text: String(f?.summary ?? key), due: f?.duedate ?? undefined, label: f?.project?.name, ref: key, url: `${c.site}/browse/${key}`, mine: true,
+        status: f?.status?.name, priority: f?.priority?.name, kind: f?.issuetype?.name, doing: f?.status?.statusCategory?.key === 'indeterminate',
+      }))
     })),
     lin ? get('linear', async () => {
       const d = await linear(await secrets.unseal(lin.token), '{ viewer { assignedIssues(first: 50, filter: { state: { type: { nin: ["completed", "canceled"] } } }) { nodes { identifier title url dueDate team { name } } } } }')

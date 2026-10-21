@@ -160,14 +160,14 @@ pub fn take_files(data_dir: &Path, files: &[String]) -> Result<Value, String> {
 fn valid_pref(key: &str, value: &Value) -> bool {
     match key {
         "mcp" | "awake" | "notify" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
-        | "snapshots" | "console" | "portSuggest" | "autocomplete" => value.is_boolean(),
+        | "snapshots" | "console" | "portSuggest" | "autocomplete" | "taskBadge" => value.is_boolean(),
         "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "monoFont" | "sound"
         | "railIcons" | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
         "editor" => value.is_object(),
         "termFont" => value.as_u64().is_some_and(|size| size <= 40),
         "hidden" => value.as_array().is_some_and(|values| {
             values.iter().all(|value| {
-                matches!(value.as_str(), Some("code" | "review" | "skills" | "artifacts" | "workflows" | "meetings"))
+                matches!(value.as_str(), Some("code" | "review" | "skills" | "artifacts" | "workflows" | "meetings" | "tasks"))
             })
         }),
         "installAsked" => value.as_array().is_some_and(|values| {
@@ -3484,7 +3484,7 @@ mod tests {
         super::call(
             &data,
             "prefs:set",
-            &[serde_json::json!({ "awake": true, "console": false, "portSuggest": false, "autocomplete": false, "lang": "pt-BR" })],
+            &[serde_json::json!({ "awake": true, "console": false, "portSuggest": false, "autocomplete": false, "taskBadge": false, "hidden": ["tasks"], "lang": "pt-BR" })],
         )
         .unwrap()
         .unwrap();

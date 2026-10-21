@@ -12,10 +12,12 @@ import { t, dateLocale } from '../../shared/i18n'
 
 type View = 'today' | 'all' | 'over' | 'agent' | 'done'
 type Scope = { view: View } | { source: Task['source']; site?: string } | { pid: string } // pid '': no project yet; site: one Jira's
-type Group = 'due' | 'source' | 'project'
+type Group = 'due' | 'source' | 'project' | 'status'
+type Layout = 'list' | 'board'
 type Patch = { [K in keyof TaskMark]?: TaskMark[K] | null }
 const SCOPE_KEY = 'tg.tasksScope'
 const GROUP_KEY = 'tg.tasksGroup'
+const LAYOUT_KEY = 'tg.tasksLayout'
 const Q_KEY = 'tg.tasksQ'
 const PID_KEY = 'tg.taskPid' // the project each label's work last started in
 const LINEAR_KEY = 'tg.tasksLinear' // Linear among the sources: off till asked for (⌘K), or connected
@@ -137,7 +139,7 @@ function Palette({ items }: { items: MenuItem[] }) {
 }
 
 const keyList = (): [string, [string, string][]][] => [
-  [t('Move'), [['j k', t('next / previous')], ['g t', t('Today')], ['g a', t('All open')], ['g o', t('Overdue')], ['g g', t('With an agent')], ['/', t('filter, label: owner:me')], ['⌘9', t('Tasks from anywhere')]]],
+  [t('Move'), [['j k', t('next / previous')], ['g t', t('Today')], ['g a', t('All open')], ['g o', t('Overdue')], ['g g', t('With an agent')], ['/', t('filter: owner:me is:task label: status: priority: type:')], ['⌘9', t('Tasks from anywhere')]]],
   [t('Task'), [['x', t('done (or undone)')], ['e', t('edit one of your own')], ['c', t('new task')], ['s', t('start, no agent')], ['a', t('hand to Claude')], ['⇧A', t('hand to Codex')], ['↵', t('open its session')]]],
   [t('New from meetings'), [['t', t('keep it')], ['z', t('snooze till the next call')], ['d', t('dismiss')], ['u', t('undo the last one')]]],
   [t('Detail'), [['o', t('open the meeting at that line')], ['⌘K', t('every command for the task')], ['?', t('this sheet')]]],
@@ -183,6 +185,8 @@ export function TasksView() {
   const setScope = (s: Scope) => (setScopeS(s), keep(SCOPE_KEY, s))
   const [group, setGroupS] = useState<Group>(() => stored<Group>(GROUP_KEY) ?? 'due')
   const setGroup = (g: Group) => (setGroupS(g), keep(GROUP_KEY, g))
+  const [layout, setLayoutS] = useState<Layout>(() => stored<Layout>(LAYOUT_KEY) ?? 'list')
+  const setLayout = (v: Layout) => (setLayoutS(v), keep(LAYOUT_KEY, v))
   const [q, setQS] = useState(() => stored<string>(Q_KEY) ?? 'owner:me')
   const setQ = (v: string) => (setQS(v), keep(Q_KEY, v))
   const [showLinear, setShowLinearS] = useState(() => !!stored<boolean>(LINEAR_KEY))
@@ -201,9 +205,15 @@ export function TasksView() {
   const labelOf = (x: Task) => x.label ?? mOf(x)?.label
   const fresh = (x: Task) => isFresh(x, meetings, now)
   const words = q.trim().split(/\s+/).filter(Boolean)
+  // field:value in the filter, spaces dropped (status:InProgress); status, priority and type are Jira's
+  const fields: Record<string, (x: Task) => string | undefined> = { label: labelOf, status: (x) => x.status, priority: (x) => x.priority, type: (x) => x.kind }
+  const squash = (v?: string) => fold(v ?? '').replace(/\s+/g, '')
   const matches = (x: Task) => words.every((w) => {
     if (w === 'owner:me') return x.mine
-    if (w.startsWith('label:')) return fold(labelOf(x) ?? '').replace(/\s+/g, '').includes(fold(w.slice(6)))
+    if (w === 'is:task') return x.source === 'meeting' || x.source === 'local'
+    if (w === 'is:issue') return x.source === 'jira' || x.source === 'linear'
+    const i = w.indexOf(':'), f = i > 0 && Object.hasOwn(fields, w.slice(0, i)) ? fields[w.slice(0, i)] : undefined
+    if (f) return squash(f(x)).includes(squash(w.slice(i + 1)))
     return fold(`${x.text} ${x.owner ?? ''} ${x.ref ?? ''}`).includes(fold(w))
   })
   const doneToday = (x: Task) => !!x.done && !!x.doneAt && new Date(x.doneAt).toDateString() === today()
@@ -224,16 +234,18 @@ export function TasksView() {
   const DUE: [string, string][] = [['over', t('Overdue')], ['today', t('Today')], ['week', t('This week')], ['later', t('Later')], ['none', t('No date')]]
   const open = list.filter((x) => !x.done), done = list.filter((x) => x.done)
   const byDue = (a: Task, b: Task) => (a.due ?? '9').localeCompare(b.due ?? '9')
-  const newOnes = group === 'due' && !isDoneView ? open.filter(fresh) : []
+  const newOnes = (group === 'due' || group === 'status') && !isDoneView ? open.filter(fresh) : []
   const rest = open.filter((x) => !newOnes.includes(x))
+  const stage = (x: Task) => (x.chatId ? 'agent' : x.pid || x.doing ? 'doing' : 'todo')
   const groups: { id: string; name: string; rows: Task[]; late?: boolean; fresh?: boolean; folded?: boolean }[] = [
     { id: 'new', name: t('New from meetings'), rows: newOnes, fresh: true },
-    ...(group === 'due' ? DUE.map(([g, name]) => ({ id: g, name, rows: rest.filter((x) => dueGroup(x.due) === g).sort(byDue), late: g === 'over' }))
+    ...(group === 'status' ? ([['todo', t('To do')], ['doing', t('In progress')], ['agent', t('With an agent')]] as const).map(([id, name]) => ({ id, name, rows: rest.filter((x) => stage(x) === id).sort(byDue) }))
+      : group === 'due' ? DUE.map(([g, name]) => ({ id: g, name, rows: rest.filter((x) => dueGroup(x.due) === g).sort(byDue), late: g === 'over' }))
       : group === 'source' ? (['meeting', 'local', 'jira', 'linear'] as const).flatMap((s) => s === 'jira' && conn.jira.length > 1
         ? conn.jira.map((j) => ({ id: j.site, name: `Jira · ${j.name}`, rows: rest.filter((x) => siteOf(x) === j.site).sort(byDue) }))
         : [{ id: s, name: { meeting: t('Meetings'), local: t('Your own'), jira: 'Jira', linear: 'Linear' }[s], rows: rest.filter((x) => x.source === s).sort(byDue) }])
         : [...new Set(rest.map((x) => x.pid ?? ''))].sort((a, b) => (!a ? 1 : !b ? -1 : (pName(a) ?? a).localeCompare(pName(b) ?? b))).map((p) => ({ id: p || 'none', name: pName(p) ?? (p ? p : t('No project yet')), rows: rest.filter((x) => (x.pid ?? '') === p).sort(byDue) }))),
-    { id: 'done', name: 'view' in scope && scope.view === 'today' ? t('Done today') : t('Done this week'), rows: done.sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)), folded: !isDoneView && !doneOpen },
+    { id: 'done', name: 'view' in scope && scope.view === 'today' ? t('Done today') : t('Done this week'), rows: done.sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)), folded: layout === 'list' && !isDoneView && !doneOpen },
   ].filter((g) => g.rows.length)
   const rows = groups.flatMap((g) => (g.folded ? [] : g.rows))
   const cur = rows.find((x) => x.key === sel) ?? all.find((x) => x.key === sel) ?? rows[0]
@@ -252,7 +264,7 @@ export function TasksView() {
     }).catch(() => live && setSaid(null))
     return () => { live = false }
   }, [cur?.key])
-  const lines = said?.key === cur?.key ? said!.lines : []
+  const lines = said && said.key === cur?.key ? said.lines : []
 
   const after = (x: Task) => (x.source === 'jira' || x.source === 'linear' ? loadIssues() : void refreshTasks())
   const mark = async (x: Task, patch: Patch, msg: string, back: Patch) => {
@@ -447,8 +459,15 @@ export function TasksView() {
   ]
   const nMeetings = new Set(mine.filter((x) => x.source === 'meeting' && !x.done).map((x) => x.id)).size
   const pids = [...new Set(mine.filter((x) => !x.done).map((x) => x.pid ?? ''))].sort((a, b) => (!a ? 1 : !b ? -1 : 0))
-  const addLabel = (l: string) => setQ(`${q.replace(/\s*label:\S*/g, '').trim()} label:${l.replace(/\s+/g, '')}`.trim())
-  const labelCounts = [...mine.reduce((m, x) => { const l = labelOf(x); return l ? m.set(l, (m.get(l) ?? 0) + 1) : m }, new Map<string, number>())].sort((a, b) => b[1] - a[1])
+  // the filter's list: just tasks, then the labels and Jira's fields most used first; picking one swaps that field's word
+  const addWord = (k: string, v: string) => setQ(`${q.replace(new RegExp(`\\s*${k}:\\S*`, 'g'), '').trim()} ${k}:${v.replace(/\s+/g, '')}`.trim())
+  const counts = (f: (x: Task) => string | undefined) => [...mine.reduce((m, x) => { const v = f(x); return v ? m.set(v, (m.get(v) ?? 0) + 1) : m }, new Map<string, number>())].sort((a, b) => b[1] - a[1])
+  const nTasks = count((x) => x.source === 'meeting' || x.source === 'local')
+  const sugg: { k: string; v: string; n: number; head?: string }[] = [
+    ...(issues.length && nTasks && !words.includes('is:task') ? [{ k: 'is', v: 'task', n: nTasks, head: t('Just tasks, no Jira or Linear') }] : []),
+    ...(([['label', t('Labels, most used first'), 8], ['status', t('Jira status'), 6], ['priority', t('Jira priority'), 6], ['type', t('Jira issue type'), 6]] as const)
+      .flatMap(([k, head, n]) => counts(fields[k]).slice(0, n).map(([v, c], i) => ({ k, v, n: c, head: i ? undefined : head })))),
+  ]
 
   const row = (x: Task) => {
     const label = labelOf(x), c = x.chatId ? chats[x.chatId] : undefined, g = dueGroup(x.due)
@@ -498,28 +517,32 @@ export function TasksView() {
             <Icon d="M4 5h16l-6 7.5V19l-4-2v-4.5z" />
             <input ref={qRef} value={q} placeholder={t('Filter')} aria-label={t('Filter')} onChange={(e) => setQ(e.target.value)} onFocus={() => (setQFocus(true), setQHi(-1))} onBlur={() => setTimeout(() => setQFocus(false), 150)}
               onKeyDown={(e) => {
-                const ls = labelCounts.slice(0, 8)
-                if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && ls.length) return (e.preventDefault(), setQHi((h) => Math.max(0, Math.min(ls.length - 1, h + (e.key === 'ArrowDown' ? 1 : -1)))))
-                if (e.key === 'Enter' && ls[qHi]) return (addLabel(ls[qHi][0]), setQHi(-1))
+                if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && sugg.length) return (e.preventDefault(), setQHi((h) => Math.max(0, Math.min(sugg.length - 1, h + (e.key === 'ArrowDown' ? 1 : -1)))))
+                if (e.key === 'Enter' && sugg[qHi]) return (addWord(sugg[qHi].k, sugg[qHi].v), setQHi(-1))
                 if (e.key === 'Escape' || e.key === 'Enter') e.currentTarget.blur()
               }} />
             <Kbd k="/" />
-            {qFocus && labelCounts.length > 0 && (
+            {qFocus && sugg.length > 0 && (
               <div className="tkqpop">
-                <small>{t('Labels, most used first')}</small>
-                {labelCounts.slice(0, 8).map(([l, n], i) => (
-                  <button key={l} aria-selected={i === qHi} onMouseDown={(e) => e.preventDefault()} onClick={() => addLabel(l)}>
-                    <span className="chip" style={tint(l)}>{shown(l)}</span><small>{n}</small>
-                  </button>
+                {sugg.map((x, i) => (
+                  <Fragment key={`${x.k}:${x.v}`}>
+                    {x.head && <small>{x.head}</small>}
+                    <button aria-selected={i === qHi} onMouseDown={(e) => e.preventDefault()} onClick={() => addWord(x.k, x.v)}>
+                      {x.k === 'label' ? <span className="chip" style={tint(x.v)}>{shown(x.v)}</span> : <code>{x.k}:{x.v.replace(/\s+/g, '')}</code>}<small>{x.n}</small>
+                    </button>
+                  </Fragment>
                 ))}
               </div>
             )}
           </label>
           <div className="seg" role="radiogroup" aria-label={t('Group by')}>
-            {([['due', t('Due')], ['source', t('Source')], ['project', t('Project')]] as const).map(([v, name]) => <button key={v} role="radio" aria-checked={group === v} onClick={() => setGroup(v)}>{name}</button>)}
+            {([['due', t('Due')], ['status', t('Status')], ['source', t('Source')], ['project', t('Project')]] as const).map(([v, name]) => <button key={v} role="radio" aria-checked={group === v} onClick={() => setGroup(v)}>{name}</button>)}
+          </div>
+          <div className="seg" role="radiogroup" aria-label={t('Layout')}>
+            {([['list', t('List')], ['board', t('Board')]] as const).map(([v, name]) => <button key={v} role="radio" aria-checked={layout === v} onClick={() => setLayout(v)}>{name}</button>)}
           </div>
         </div>
-        <div className="tkscroll">
+        <div className={`tkscroll${layout === 'board' ? ' tkboard' : ''}`}>
           {adding && (
             <div className="tkrow tkadd">
               <span className="mck" />
@@ -532,7 +555,12 @@ export function TasksView() {
                 }} />
             </div>
           )}
-          {groups.map((gr) => (
+          {groups.map((gr) => layout === 'board' ? (
+            <div key={gr.id} className="tkcol">
+              <div className={`tkgh${gr.late ? ' late' : ''}${gr.fresh ? ' fresh' : ''}`}>{gr.name}<small>{gr.rows.length}</small></div>
+              <div className="tkcards">{gr.rows.map(row)}</div>
+            </div>
+          ) : (
             <Fragment key={gr.id}>
               <button className={`tkgh${gr.late ? ' late' : ''}${gr.fresh ? ' fresh' : ''}`} aria-expanded={!gr.folded} onClick={() => gr.id === 'done' && setDoneOpen(!doneOpen)}>
                 {gr.id === 'done' && <Icon d={gr.folded ? 'M9 6l6 6-6 6' : 'M6 9l6 6 6-6'} />}{gr.name}<small>{gr.rows.length}</small>
@@ -598,6 +626,7 @@ export function TasksView() {
                 ? <input type="date" key={cur.key} defaultValue={/^\d{4}-\d\d-\d\d$/.test(cur.due ?? '') ? cur.due : ''} aria-label={t('Due')} onChange={(e) => call('tasks:edit', cur.key, { due: e.target.value }).then(() => refreshTasks())} />
                 : cur.due ? <span className={`mdue ${dueGroup(cur.due)}`}>{dueText(cur.due)}</span> : <small>{t('no date')}</small>}
                 {cur.at && <small>{t('at {time}', { time: cur.at.replace(/^00:/, '') })}</small>}</dd>
+              {(cur.kind || cur.status || cur.priority) && <><dt>Jira</dt><dd>{[cur.kind, cur.status, cur.priority && t('{priority} priority', { priority: cur.priority })].filter(Boolean).join(' · ')}</dd></>}
               {labelOf(cur) && <><dt>{t('Label')}</dt><dd><span className="chip" style={tint(labelOf(cur))}>{shown(labelOf(cur)!)}</span></dd></>}
               <dt>{t('Project')}</dt><dd>{cur.pid ? <code>{pName(cur.pid) ?? cur.pid}</code> : <small>{t('picked when you start')}</small>}</dd>
             </dl>

@@ -2552,6 +2552,15 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .tkqpop > small { padding:2px 6px 6px; color:var(--faint); font-size:11px }
 .tkqpop button { display:flex; justify-content:space-between; align-items:center; padding:4px 6px; border-radius:5px } .tkqpop button:hover, .tkqpop button[aria-selected="true"] { background:var(--raised) }
 .tkqpop small { color:var(--faint) }
+.tkqpop { max-height:340px; overflow-y:auto } .tkqpop > small:not(:first-child) { padding-top:8px } .tkqpop code { font-size:11.5px }
+.tkboard { display:flex; align-items:flex-start; gap:10px; padding:10px 12px; overflow-x:auto }
+.tkcol { flex:0 0 250px; display:flex; flex-direction:column; max-height:100%; border:1px solid var(--line); border-radius:9px; background:var(--chrome) }
+.tkcol > .tkgh { padding:9px 10px 6px }
+.tkcards { display:flex; flex-direction:column; gap:6px; padding:0 8px 8px; overflow-y:auto }
+.tkboard .tkrow { flex-wrap:wrap; gap:6px 8px; padding:8px 10px; border:1px solid var(--line); border-left-width:2px; border-radius:7px; background:var(--pane) }
+.tkboard .tkt { flex-basis:calc(100% - 60px); white-space:normal }
+.tkboard .tkrow .mdue { width:auto; margin-left:auto }
+.tkboard .tkadd { flex:0 0 250px }
 .tkscroll { flex:1; overflow-y:auto; min-height:0; padding-bottom:12px }
 .tkgh { display:flex; align-items:center; gap:6px; width:100%; padding:12px 14px 4px; font-size:11.5px; font-weight:600; color:var(--muted); text-align:left }
 .tkgh small { font-weight:400; color:var(--faint) }

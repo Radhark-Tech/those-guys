@@ -61,6 +61,8 @@ export interface Prefs {
   console?: boolean
   /** Sidebar sections turned off in Settings; the view still opens by its shortcut. */
   hidden?: RailSection[]
+  /** The count of new tasks on Tasks in the sidebar; on unless turned off. */
+  taskBadge?: boolean
   snapshots?: boolean
   portSuggest?: boolean
   /** Ghost-text suggestions in the chat composer; on unless turned off. */
