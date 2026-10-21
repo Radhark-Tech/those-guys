@@ -102,6 +102,9 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .padd svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round }
 
 .rail { grid-area:rail; background:var(--chrome); border-right:1px solid var(--line); display:flex; flex-direction:column; align-items:center; gap:4px; padding:8px 0 }
+/* a short window: icons without labels (the title says it), and the rail scrolls if even that doesn't fit */
+.rail { min-height:0; overflow-y:auto; scrollbar-width:none } .rail > * { flex:none }
+@media (max-height:720px) { .rail .nv { padding:7px 0 } .rail .nv small { display:none } }
 .nv { position:relative; width:64px; padding:8px 0 6px; border-radius:6px; display:flex; flex-direction:column; align-items:center; gap:3px; color:var(--muted); --kb:var(--chrome) }
 .nv.theme { margin-top:auto }
 .rsep { width:40px; border:0; border-top:1px solid var(--line); margin:4px 0 }
@@ -327,6 +330,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .rtr.rhd { color:var(--faint); font-size:11px; text-transform:uppercase; letter-spacing:.08em; border-top:0; background:var(--chrome) }
 .rtr.rgrp { display:flex; gap:8px; background:color-mix(in srgb, var(--cc) 6%, var(--pane)); font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--cc); padding:7px 14px }
 .rgrp .dot { width:8px; height:8px; border-radius:2px; background:var(--cc); flex:none }
+.rtr.rgrp { width:100%; align-items:center; text-align:left; cursor:pointer } .rgrp > svg { width:12px; height:12px; flex:none; transition:transform .15s } .rgrp[aria-expanded="false"] > svg { transform:rotate(-90deg) }
 .rgrp em, .rgrp small { font-style:normal; color:var(--faint); letter-spacing:0; text-transform:none } .rgrp small { margin-left:auto }
 .rtrow:hover, .rtrow:focus-visible { background:color-mix(in srgb, var(--raised) 55%, var(--pane)); outline:none }
 .rtrow:focus-visible { box-shadow:inset 2px 0 var(--ok) }
@@ -2543,7 +2547,7 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .tkx { padding:3px; border-radius:4px; opacity:0 } .tksrc:hover .tkx { opacity:1 } .tkx:hover .ico { color:var(--text) }
 .tkconnect { display:flex; align-items:center; gap:8px; margin:2px 0; padding:5px 6px 5px 10px; border:1px dashed var(--line2); border-radius:6px; color:var(--muted) }
 .tkconnect span { flex:1 }
-.tkconn { width:300px } .tkconn input { width:100% }
+.tkconn { width:300px } .tkconn input { width:100% } .tkconn > b { display:flex; align-items:center; gap:7px }
 .tklist { display:flex; flex-direction:column; min-width:0; min-height:0; border-right:1px solid var(--line) }
 .tkhead { display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--line) }
 .tkhead > b { font-size:15px; font-weight:650 } .tkhead > small { color:var(--faint) }
@@ -2559,7 +2563,7 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .tkcol { flex:0 0 250px; display:flex; flex-direction:column; max-height:100%; border:1px solid var(--line); border-radius:9px; background:var(--chrome) }
 .tkcol > .tkgh { padding:9px 10px 6px }
 .tkcards { display:flex; flex-direction:column; gap:6px; padding:0 8px 8px; overflow-y:auto }
-.tkboard .tkrow { flex-wrap:wrap; gap:6px 8px; padding:8px 10px; border:1px solid var(--line); border-left-width:2px; border-radius:7px; background:var(--pane) }
+.tkboard .tkrow { flex:none; flex-wrap:wrap; gap:6px 8px; padding:8px 10px; border:1px solid var(--line); border-left-width:2px; border-radius:7px; background:var(--pane) }
 .tkboard .tkt { flex-basis:calc(100% - 60px); white-space:normal }
 .tkboard .tkrow .mdue { width:auto; margin-left:auto }
 .tkboard .tkadd { flex:0 0 250px }

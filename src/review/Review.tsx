@@ -277,10 +277,11 @@ export function ReviewView() {
               <div className="rtr rhd" role="row"><span /><span>{t('PR')}</span><span>{t('Author')}</span><span>{t('Updated')}</span><span>{t('Guide')}</span><span /></div>
               {groups.map(([repo, list]) => (
                 <Fragment key={repo}>
-                  <div className="rtr rgrp" style={tint(list[0].projectId)} title={list[0].projectId ? undefined : t('Open its folder to check its PRs out')}>
-                    <span className="dot" />{repo}{!list[0].projectId && <em>{t('not open here')}</em>}<small>{t('{n} open', { n: list.length })}</small>
-                  </div>
-                  {list.map((p) => (
+                  <button className="rtr rgrp" style={tint(list[0].projectId)} aria-expanded={!folded[repo]} onClick={() => fold({ ...folded, [repo]: !folded[repo] })}
+                    title={list[0].projectId ? kbd(t('Fold · ⌥⌘[ folds all, ⌥⌘] opens all')) : t('Open its folder to check its PRs out')}>
+                    <Ic d="M6 9l6 6 6-6" /><span className="dot" />{repo}{!list[0].projectId && <em>{t('not open here')}</em>}<small>{t('{n} open', { n: list.length })}</small>
+                  </button>
+                  {!folded[repo] && list.map((p) => (
                     <button key={p.number} className={`rtr rtrow${p.draft ? ' draft' : ''}`} role="row" onClick={() => pick(p)}>
                       {led(p)}
                       <span className="ttl">{p.title} <small>#{p.number}</small></span>

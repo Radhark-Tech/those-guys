@@ -2,7 +2,7 @@
 // executable named the way Tauri's `externalBin` wants it: binaries/those-guys-sidecar-<target triple>.
 // Usage: bun scripts/build-sidecar.mjs [--target aarch64-apple-darwin|x86_64-apple-darwin|x86_64-pc-windows-msvc|…]
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -32,5 +32,10 @@ try {
 } catch { /* no .env: the Google sign-in is simply off, as before */ }
 const define = ['MAIN_VITE_GOOGLE_CLIENT_ID', 'MAIN_VITE_GOOGLE_CLIENT_SECRET', 'MAIN_VITE_ATLASSIAN_CLIENT_ID', 'MAIN_VITE_ATLASSIAN_CLIENT_SECRET'].flatMap((name) => (env[name] ? ['--define', `import.meta.env.${name}=${JSON.stringify(env[name])}`] : []))
 
-execFileSync('bun', ['build', '--compile', `--target=${bunTarget}`, '--minify', ...define, join(root, 'sidecar/main.ts'), '--outfile', out], { stdio: 'inherit', cwd: root })
+try {
+  execFileSync('bun', ['build', '--compile', `--target=${bunTarget}`, '--minify', ...define, join(root, 'sidecar/main.ts'), '--outfile', out], { stdio: 'inherit', cwd: root })
+} finally {
+  // bun --compile leaves a .<hash>.bun-build temp file (~65 MB) in the cwd every time
+  for (const f of readdirSync(root)) if (f.endsWith('.bun-build')) rmSync(join(root, f), { force: true })
+}
 console.log(out)

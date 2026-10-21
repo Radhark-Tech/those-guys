@@ -35,6 +35,12 @@ const CHEV = 'M6 9l6 6 6-6'
 const BOT = 'M5 8h14v11H5zM12 4v4M9 13h.01M15 13h.01'
 const SRC: Record<Task['source'], string> = { meeting: MIC, local: DOT, jira: JIRA, linear: LINEAR }
 const TRACKER = { jira: 'Jira', linear: 'Linear' }
+/** Jira's mark, in its blue: on the Jira source and its Connect. */
+const JiraLogo = () => (
+  <svg className="ico" viewBox="0 0 24 24" aria-hidden>
+    <path stroke="none" fill="#2684FF" d="M11.571 11.513H0a5.218 5.218 0 0 0 5.232 5.215h2.13v2.057A5.215 5.215 0 0 0 12.575 24V12.518a1.005 1.005 0 0 0-1.005-1.005zm5.723-5.756H5.736a5.215 5.215 0 0 0 5.215 5.214h2.129v2.058a5.218 5.218 0 0 0 5.215 5.214V6.758a1.001 1.001 0 0 0-1.001-1.001zM23.013 0H11.455a5.215 5.215 0 0 0 5.215 5.215h2.129v2.057A5.215 5.215 0 0 0 24 12.483V1.005A1.001 1.001 0 0 0 23.013 0Z" />
+  </svg>
+)
 
 const today = () => new Date().toDateString()
 const initials = (s: string) => s.split(/[\s,]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('')
@@ -133,7 +139,7 @@ function Connect({ k, onDone }: { k: 'jira' | 'linear'; onDone: () => void }) {
   )
   return (
     <div className="mslack tkconn">
-      <b>{t('Connect {tracker}', { tracker: TRACKER[k] })}</b>
+      <b>{k === 'jira' && <JiraLogo />}{t('Connect {tracker}', { tracker: TRACKER[k] })}</b>
       {k === 'jira' ? (
         <>
           {field('site', 'acme.atlassian.net', true)}
@@ -158,7 +164,7 @@ function Connect({ k, onDone }: { k: 'jira' | 'linear'; onDone: () => void }) {
 function JiraSignIn({ onGo }: { onGo: () => void }) {
   return (
     <div className="mslack tkconn">
-      <b>{t('Connect {tracker}', { tracker: 'Jira' })}</b>
+      <b><JiraLogo />{t('Connect {tracker}', { tracker: 'Jira' })}</b>
       <small>{t('Opens Atlassian in your browser. To add another account, switch account on Atlassian’s page.')}</small>
       <small>{t('Kept encrypted in your Keychain. Tasks lists the open issues assigned to you and changes nothing there.')}</small>
       <div className="mrow"><button autoFocus className="btn go" onClick={() => (closePop(), onGo())}>{t('Sign in with Atlassian')}</button></div>
@@ -477,19 +483,19 @@ export function TasksView() {
   useEffect(() => document.querySelector('.tkrow[aria-current="true"]')?.scrollIntoView({ block: 'nearest' }), [cur?.key])
 
   const count = (f: (x: Task) => boolean) => mine.filter(f).length
-  const navRow = (s: Scope, icon: string, name: string, n: number, extra?: ReactNode, late?: boolean, sub?: ReactNode) => (
+  const navRow = (s: Scope, icon: string | ReactNode, name: string, n: number, extra?: ReactNode, late?: boolean, sub?: ReactNode) => (
     <button key={name} className="sess tknav" aria-current={JSON.stringify(s) === JSON.stringify(scope)} onClick={() => setScope(s)}>
-      <Icon d={icon} /><span className="nm">{name}{sub}</span>{extra}<small className={late && n ? 'late' : undefined}>{n}</small>
+      {typeof icon === 'string' ? <Icon d={icon} /> : icon}<span className="nm">{name}{sub}</span>{extra}<small className={late && n ? 'late' : undefined}>{n}</small>
     </button>
   )
   const trackerRow = (k: 'jira' | 'linear', name: string, who: string, site?: string) => (
     <div key={site ?? k} className="tksrc">
-      {navRow({ source: k, ...(site && { site }) }, k === 'jira' ? JIRA : LINEAR, name, issues.filter((x) => x.source === k && (!site || siteOf(x) === site) && matches(x)).length, undefined, false, errs[site ?? k] ? <em className="bad" title={errs[site ?? k]}>{t('failed')}</em> : <em title={site}>{who}</em>)}
+      {navRow({ source: k, ...(site && { site }) }, k === 'jira' ? <JiraLogo /> : LINEAR, name, issues.filter((x) => x.source === k && (!site || siteOf(x) === site) && matches(x)).length, undefined, false, errs[site ?? k] ? <em className="bad" title={errs[site ?? k]}>{t('failed')}</em> : <em title={site}>{who}</em>)}
       <button className="tkx" title={t('Disconnect {tracker}', { tracker: name })} aria-label={t('Disconnect {tracker}', { tracker: name })} onClick={() => call('tasks:disconnect', k, site).then(loadIssues)}><Icon d={X} /></button>
     </div>
   )
   const connectRow = (k: 'jira' | 'linear', name: string, open: (el: Element) => void) => (
-    <div key={k} className="tkconnect"><Icon d={k === 'jira' ? JIRA : LINEAR} /><span>{name}</span><button className="btn sm" onClick={(e) => open(e.currentTarget)}>{t('Connect')}</button></div>
+    <div key={k} className="tkconnect">{k === 'jira' ? <JiraLogo /> : <Icon d={LINEAR} />}<span>{name}</span><button className="btn sm" onClick={(e) => open(e.currentTarget)}>{t('Connect')}</button></div>
   )
   const addSites = (ids: string[]) => call('tasks:jiraSites', ids).then((name) => (toast(t('{tracker} connected as {name}.', { tracker: 'Jira', name })), loadIssues())).catch((e) => toast(errText(e))).finally(() => setAuth(null))
   const signIn = async () => {
@@ -505,10 +511,10 @@ export function TasksView() {
   }
   const jiraRows = [
     ...conn.jira.map((j) => trackerRow('jira', j.name, j.who, j.site)),
-    auth === 'wait' ? <div key="wait" className="tkconnect"><Icon d={JIRA} /><span>{t('Waiting for the browser…')}</span><button className="btn sm" onClick={() => call('tasks:jiraCancel')}>{t('Cancel')}</button></div>
+    auth === 'wait' ? <div key="wait" className="tkconnect"><JiraLogo /><span>{t('Waiting for the browser…')}</span><button className="btn sm" onClick={() => call('tasks:jiraCancel')}>{t('Cancel')}</button></div>
       : auth ? (
         <div key="pick" className="mslack tkconn">
-          <b>{t('Which Jira sites?')}</b>
+          <b><JiraLogo />{t('Which Jira sites?')}</b>
           {auth.sites.map((s) => (
             <label key={s.id} className="mrow"><input type="checkbox" checked={auth.on.includes(s.id)} onChange={(e) => setAuth({ ...auth, on: e.target.checked ? [...auth.on, s.id] : auth.on.filter((x) => x !== s.id) })} />{s.name}<small>{s.url.replace(/^https:\/\//, '')}</small></label>
           ))}
