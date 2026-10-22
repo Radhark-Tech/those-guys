@@ -91,7 +91,7 @@ function useShortcuts() {
       else if (k === 'n') { e.preventDefault(); newSession(pid, inConsole ? 'shell' : 'chat', inConsole) }
       else if (k === 'd' && focus != null) { e.preventDefault(); addPane(pid, w.panes[focus].kind, { nextTo: focus, dir: e.shiftKey ? 'col' : 'row' }) }
       else if (k === 'enter' && e.shiftKey && focus != null) { e.preventDefault(); toggleZoom(pid, focus) }
-      else if (k === 'w' && focus != null) { e.preventDefault(); closePane(pid, focus) }
+      else if (k === 'w' && !e.shiftKey && focus != null) { e.preventDefault(); closePane(pid, focus) }
     }
     // Ctrl+Tab / Ctrl+Shift+Tab cycle project tabs, like Chrome. Capture phase so terminals and the editor don't eat it.
     const cycle = (e: KeyboardEvent) => {

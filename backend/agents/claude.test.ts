@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: vi.fn() }))
 import { inbox, planOnly, runClaude, workflowOf, type Live, type RunOptions } from './claude'
+import type { AgentEvent } from '../../shared/types'
 
 const msg = (content: string) => ({ type: 'user' as const, message: { role: 'user' as const, content }, parent_tool_use_id: null, session_id: '' })
 const options = (): RunOptions => ({
@@ -128,6 +129,30 @@ test('a running turn hands back MCP controls and reports its servers at the end,
   expect(events.filter((e) => e.t === 'notice').map((e) => e.text)).toEqual(['figma needs sign-in. Run /mcp or use the MCP button.'])
   await run()
   expect(events.filter((e) => e.t === 'notice')).toHaveLength(1)
+})
+
+test('the Task tools become the plan, sent whole after each change', async () => {
+  const events: AgentEvent[] = []
+  const said = (content: object[]) => ({ type: 'assistant', parent_tool_use_id: null, message: { content } })
+  const got = (id: string, text: string) => ({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: id, content: text }] } })
+  const call = (id: string, name: string, input: object) => ({ type: 'tool_use', id, name, input })
+  vi.mocked(query).mockImplementation((() => (async function* () {
+    yield said([call('c1', 'TaskCreate', { subject: 'List projects', description: '' }), call('c2', 'TaskCreate', { subject: 'Write report', description: '' })])
+    yield got('c1', 'Task #1 created successfully: List projects')
+    yield got('c2', 'Task #2 created successfully: Write report')
+    yield said([call('u1', 'TaskUpdate', { taskId: '1', status: 'in_progress' })])
+    yield said([call('u2', 'TaskUpdate', { taskId: '1', status: 'completed' }), call('u3', 'TaskUpdate', { taskId: '2', status: 'deleted' })])
+    yield { type: 'result', subtype: 'success', total_cost_usd: 0 }
+    yield { type: 'system', subtype: 'session_state_changed', state: 'idle' }
+  })()) as any)
+  await runClaude({ ...options(), emit: (e) => events.push(e) })
+  expect(events.filter((e) => e.t === 'steps').map((e) => (e as any).items.map((x: any) => `${x.text}:${x.status}`).join(', '))).toEqual([
+    'List projects:pending',
+    'List projects:pending, Write report:pending',
+    'List projects:active, Write report:pending',
+    'List projects:done, Write report:pending',
+    'List projects:done',
+  ])
 })
 
 test('an agent kept from editing may still write its plan file, nothing else', async () => {

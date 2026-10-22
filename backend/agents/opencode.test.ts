@@ -67,6 +67,8 @@ test('an OpenCode turn: text, a tool that asks first, its result, context used, 
   await vi.waitFor(() => expect(s.got.some((m) => m.id === 0 && m.result)).toBe(true))
   expect(s.got.find((m) => m.id === 0 && m.result).result).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } })
   s.update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', kind: 'execute', rawInput: { command: 'echo hi' }, rawOutput: { output: 'hi\n' } })
+  s.update({ sessionUpdate: 'plan', entries: [{ content: 'Run it', priority: 'high', status: 'completed' }, { content: 'Report', priority: 'medium', status: 'in_progress' }] })
+  s.update({ sessionUpdate: 'tool_call', toolCallId: 't2', title: '2 todos', kind: 'other', status: 'completed', rawInput: { todos: [{ content: 'Run it', status: 'completed' }, { content: 'Drop it', status: 'cancelled' }, { content: 'Report', status: 'pending' }] } })
   s.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } })
   s.update({ sessionUpdate: 'usage_update', used: 50, size: 200 })
   s.out({ id: prompt.id, result: { stopReason: 'end_turn' } })
@@ -78,6 +80,8 @@ test('an OpenCode turn: text, a tool that asks first, its result, context used, 
     { t: 'text', text: 'Let me check.' },
     { t: 'tool_start', id: 't1', name: 'Bash', summary: 'echo hi' },
     { t: 'tool_result', id: 't1', ok: true, summary: 'hi' },
+    { t: 'steps', items: [{ text: 'Run it', status: 'done' }, { text: 'Report', status: 'active' }] },
+    { t: 'steps', items: [{ text: 'Run it', status: 'done' }, { text: 'Report', status: 'pending' }] },
     { t: 'text', text: 'Done.' },
     { t: 'turn_end', ctx: 25 },
   ])

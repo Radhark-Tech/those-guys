@@ -3,7 +3,7 @@ import { t } from '../../shared/i18n'
 /** Edits stay on their own line, like the CLI; every other run of tool calls folds into one digest line. */
 export const EDITS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 // Housekeeping the CLI never mentions.
-const SILENT = new Set(['ToolSearch', 'TodoWrite', 'Todo'])
+const SILENT = new Set(['ToolSearch', 'TodoWrite', 'Todo', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet'])
 
 const times = (c: number) => (c === 1 ? t('1 time') : t('{n} times', { n: c }))
 const server = (name: string) => /^mcp__(?:claude_ai_)?(.+?)__/.exec(name)?.[1].replace(/_/g, ' ') ?? (name.includes(':') ? name.split(':')[0] : null)

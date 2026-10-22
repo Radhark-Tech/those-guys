@@ -784,6 +784,7 @@ export const PrefsPatchSchema = z.object({
   linear: z.boolean(),
   portSuggest: z.boolean(),
   autocomplete: z.boolean(),
+  steps: z.boolean(),
 }).partial().strict()
 
 export const WorkflowSchema = z.object({

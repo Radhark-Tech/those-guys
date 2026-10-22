@@ -165,6 +165,11 @@ export function branchFor(text: string, ref?: string) {
 export const searchWords = (q: string): string[] => q.match(/(?:[^\s"]+|"[^"]*")+/g) ?? []
 export const isStage = (m: PermissionMode) => m === 'plan' || m === 'review'
 
+/** One step of an agent's plan, as the Steps strip over a chat shows it. */
+export interface PlanStep { text: string; status: 'pending' | 'active' | 'done' }
+/** Each CLI's step status (Claude/OpenCode `in_progress`, Codex `inProgress`, all `completed`) as ours. */
+export const planStep = (text: string, status?: string): PlanStep => ({ text, status: status === 'completed' ? 'done' : status === 'in_progress' || status === 'inProgress' ? 'active' : 'pending' })
+
 /** One normalized event stream for every agent CLI. */
 export type AgentEvent =
   | { t: 'turn_start'; accountId: string; model: string; effort?: string; ultracode?: boolean }
@@ -176,6 +181,7 @@ export type AgentEvent =
   | { t: 'question'; reqId: string; questions: Question[]; ship?: boolean; blocked?: BlockedAction[] } // blocked: Antigravity's end-of-turn card, answered { [rule or action]: 'once' | 'always' } or { instead: text }
   | { t: 'question_done'; reqId: string; answers: Record<string, string> | null } // null = dismissed
   | { t: 'plan'; reqId: string; plan: string }
+  | { t: 'steps'; items: PlanStep[] } // the agent's own plan, whole, each time it changes: Claude's todos, Codex's and OpenCode's plan
   | { t: 'plan_done'; reqId: string; reply: PlanReply }
   | { t: 'notice'; text: string; update?: Provider; team?: boolean } // update: offers to update that agent's CLI; team: the team was left here
   | { t: 'turn_end'; ctx?: number; costUsd?: number }

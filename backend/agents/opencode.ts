@@ -6,6 +6,7 @@ import { extname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { RunOptions } from './claude'
 import type { Account, ModelInfo, PermissionMode, SlashCommand } from '../../shared/types'
+import { planStep } from '../../shared/types'
 import { killTree } from '../platform'
 import { t } from '../../shared/i18n'
 
@@ -136,6 +137,14 @@ export function runOpencode(o: RunOptions): Promise<void> {
   let ctx: number | undefined
   const started = new Set<string>()
   /** A tool shows once OpenCode has said what it runs on (its first update is often empty). */
+  // its todo list (the todowrite tool) is the plan: the chat's steps, not a tool line
+  const plans = new Set<string>()
+  let plan = ''
+  const todos = (u: any) => {
+    plans.add(u.toolCallId)
+    const items = u.rawInput.todos.filter((x: any) => x.status !== 'cancelled').map((x: any) => planStep(String(x.content ?? ''), x.status))
+    if (JSON.stringify(items) !== plan) (plan = JSON.stringify(items)), o.emit({ t: 'steps', items })
+  }
   const startTool = (u: any) => {
     if (started.has(u.toolCallId)) return
     started.add(u.toolCallId)
@@ -212,11 +221,16 @@ export function runOpencode(o: RunOptions): Promise<void> {
         break
       case 'tool_call':
       case 'tool_call_update':
+        if (Array.isArray(u.rawInput?.todos)) todos(u)
+        if (plans.has(u.toolCallId)) break
         if (inputOf(u) || u.status === 'completed' || u.status === 'failed') startTool(u)
         if (u.status === 'completed' || u.status === 'failed') {
           const out = String(u.rawOutput?.output ?? u.rawOutput?.error ?? '').trim()
           o.emit({ t: 'tool_result', id: u.toolCallId, ok: u.status === 'completed', summary: out.split('\n')[0].slice(0, 120) || u.status })
         }
+        break
+      case 'plan':
+        if (Array.isArray(u.entries)) o.emit({ t: 'steps', items: u.entries.map((x: any) => planStep(String(x.content ?? ''), x.status)) })
         break
       case 'usage_update':
         if (u.size) ctx = Math.round((u.used / u.size) * 100)

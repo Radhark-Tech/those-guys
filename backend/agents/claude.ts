@@ -2,6 +2,7 @@ import { query, type McpServerStatus, type SDKMessage, type SDKUserMessage, type
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import type { Account, AgentEvent, BlockedAction, McpServer, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit, WorkflowView } from '../../shared/types'
+import { planStep, type PlanStep } from '../../shared/types'
 import { readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -264,7 +265,8 @@ export async function runClaude(o: RunOptions): Promise<void> {
       ...(o.disallow?.some((x) => PLAN_WRITES.includes(x)) ? { hooks: { PreToolUse: [{ matcher: PLAN_WRITES.join('|'), hooks: [planOnly(pathFor(o.cwd, join(o.account.configDir ?? join(homedir(), '.claude'), 'plans')))] }] } } : {}),
       ...(o.mcp ? { mcpServers: { crew: { type: 'stdio' as const, ...o.mcp } }, allowedTools: ['mcp__crew'] } : {}),
       // Session state events distinguish active turns from idle connections with background shells.
-      env: { ...envOf(o.account), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
+      // Headless Claude has no task tools unless asked; they're its plan, shown as the chat's steps.
+      env: { ...envOf(o.account), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' },
       canUseTool: async (tool, input, { suggestions }): Promise<PermissionResult> => {
         // Claude asking the user something: the answers ride back in the tool's input.
         if (tool === 'AskUserQuestion') {
@@ -313,6 +315,10 @@ export async function runClaude(o: RunOptions): Promise<void> {
 
   let lastInput = 0
   const bash = new Map<string, string>() // Bash call id → its command, to tell a lookup's miss from a failure
+  // Claude's plan: TodoWrite sends it whole; the Task tools build it a task at a time, so it's kept here and sent whole
+  const tasks = new Map<string, PlanStep>() // task id → its step, in the order they were made
+  const creating = new Map<string, string>() // TaskCreate call → its subject, until the result names the task
+  const plan = () => o.emit({ t: 'steps', items: [...tasks.values()].map((s) => ({ ...s })) })
   /** background agents and commands still running; when one finishes, Claude takes another turn */
   let bgTasks = 0
   /** what those still running are, for the notice shown while the turn waits on them */
@@ -364,6 +370,18 @@ export async function runClaude(o: RunOptions): Promise<void> {
         if (b.type === 'text' && b.text.trim()) o.emit({ t: 'text', text: b.text })
         if (b.type === 'tool_use') o.emit({ t: 'tool_start', id: b.id, name: b.name, summary: summarizeTool(b.name, b.input), input: b.input })
         if (b.type === 'tool_use' && b.name === 'Bash') bash.set(b.id, String(b.input?.command ?? ''))
+        if (b.type !== 'tool_use') continue
+        if (b.name === 'TodoWrite' && Array.isArray(b.input?.todos)) o.emit({ t: 'steps', items: b.input.todos.map((x: any) => planStep(String(x.content ?? ''), x.status)) })
+        if (b.name === 'TaskCreate') creating.set(b.id, String(b.input?.subject ?? ''))
+        const task = b.name === 'TaskUpdate' ? tasks.get(String(b.input?.taskId)) : undefined
+        if (task) {
+          if (b.input.status === 'deleted') tasks.delete(String(b.input.taskId))
+          else {
+            if (b.input.subject) task.text = String(b.input.subject)
+            if (b.input.status) task.status = planStep('', b.input.status).status
+          }
+          plan()
+        }
       }
     } else if (m.type === 'user' && !m.parent_tool_use_id) {
       const content = (m.message as any).content
@@ -374,6 +392,9 @@ export async function runClaude(o: RunOptions): Promise<void> {
             const exit = Number(/^Exit code (\d+)/.exec(summary)?.[1])
             o.emit({ t: 'tool_result', id: b.tool_use_id, ok: !b.is_error || lookupMiss(bash.get(b.tool_use_id) ?? '', exit), summary })
             bash.delete(b.tool_use_id)
+            const made = creating.has(b.tool_use_id) && /Task #(\S+) created/.exec(summary)?.[1]
+            if (made) tasks.set(made, planStep(creating.get(b.tool_use_id)!)), plan()
+            creating.delete(b.tool_use_id)
           }
     } else if (m.type === 'rate_limit_event') {
       const r = m.rate_limit_info

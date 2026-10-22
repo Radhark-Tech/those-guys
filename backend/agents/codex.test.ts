@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { codexSkills, expandCodexSkill, runCodex } from './codex'
 import type { Live, RunOptions } from './claude'
+import type { AgentEvent } from '../../shared/types'
 
 vi.mock('../../sidecar/host', () => ({ app: { path: () => '/nonexistent/tg-codex-test' } })) // no data folder: every store.load is a missing file
 vi.mock('node:child_process', async (original) => ({ ...await original<typeof import('node:child_process')>(), spawn: vi.fn() }))
@@ -60,10 +61,11 @@ test('a Codex turn and a live steer send explicit skill inputs and keep images a
   await codexSkills(a, '/repo')
   const { child, requests } = server((r) => r.method === 'thread/start' ? { thread: { id: 'thread' } } : r.method === 'turn/start' ? { turn: { id: 'turn' } } : {})
   let live!: Live
+  const events: AgentEvent[] = []
   const options: RunOptions = {
     account: a, model: 'm', effort: 'low', mode: 'auto', cwd: '/repo', prompt: '$fix investigate',
     skill: { name: 'fix', path: '/repo/.agents/skills/fix/SKILL.md' }, images: ['/tmp/attached.png'],
-    signal: new AbortController().signal, emit() {}, onSession() {}, onRateLimit() {},
+    signal: new AbortController().signal, emit: (e) => events.push(e), onSession() {}, onRateLimit() {},
     askPermission: async () => 'deny', askQuestions: async () => null, askPlan: async () => ({ feedback: '' }),
     onLive: (value) => { live = value },
   }
@@ -75,6 +77,10 @@ test('a Codex turn and a live steer send explicit skill inputs and keep images a
       { type: 'localImage', path: '/tmp/attached.png' },
       { type: 'skill', name: 'fix', path: '/repo/.agents/skills/fix/SKILL.md' },
     ])
+    // its plan tool is on, and each plan update is the chat's steps
+    expect(vi.mocked(spawn).mock.lastCall![1]).toEqual(expect.arrayContaining(['-c', 'tools.update_plan={enabled=true}']))
+    child.stdout.write(JSON.stringify({ method: 'turn/plan/updated', params: { threadId: 'thread', turnId: 'turn', plan: [{ step: 'Find it', status: 'completed' }, { step: 'Fix it', status: 'inProgress' }, { step: 'Test it', status: 'pending' }] } }) + '\n')
+    await vi.waitFor(() => expect(events).toContainEqual({ t: 'steps', items: [{ text: 'Find it', status: 'done' }, { text: 'Fix it', status: 'active' }, { text: 'Test it', status: 'pending' }] }))
     expect(await live.steer('/ponytail:ponytail simplify this', ['/tmp/steer.png'])).toBe(true)
     expect(requests.at(-1).params.input).toEqual([
       { type: 'text', text: '$ponytail:ponytail simplify this', text_elements: [] },

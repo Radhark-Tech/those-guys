@@ -282,7 +282,7 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
       else if (k === '\\' && document.activeElement?.closest('.cterms')) { stop(); void splitTerm(pid) } // App's ⌘\ leaves this one to us
       else if (k === 's' && e.altKey) { stop(); saveAll(pid) }
       else if (k === 's' && act) { stop(); save(act.path).then((ok) => ok && toast(t('Saved {name}', { name: act.path.split('/').pop()! }))) }
-      else if (k === 'w' && act) { stop(); closeTab(pid, act.key) }
+      else if (k === 'w' && !e.shiftKey && act) { stop(); closeTab(pid, act.key) }
       else if (k === 't' && e.shiftKey) { stop(); reopenClosed(pid) }
       else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && e.altKey && cur.tabs.length && useApp.getState().sides.length < 2) { // in a split they move between sides
         stop()

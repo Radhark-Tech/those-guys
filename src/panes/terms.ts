@@ -114,6 +114,10 @@ new MutationObserver(retheme).observe(document.documentElement, { attributes: tr
 /** A link in a terminal opens in the browser on ⌘-click (Ctrl-click on Windows), like Terminal and VS Code; a plain click selects. */
 const openLink = (ev: MouseEvent, uri: string) => void ((isWin ? ev.ctrlKey : ev.metaKey) && window.open(uri))
 
+// ⌘←/→ line start/end, ⌘⌫ kill to line start; ⌥←/→ word back/forward, ⌥⌦ delete word forward (⌥⌫ already sends ESC DEL)
+const macCmdKeys: Record<string, string> = { ArrowLeft: '\x01', ArrowRight: '\x05', Backspace: '\x15' }
+const macOptKeys: Record<string, string> = { ArrowLeft: '\x1bb', ArrowRight: '\x1bf', Delete: '\x1bd' }
+
 export function getTerm(ptyId: string): Entry {
   let e = terms.get(ptyId)
   if (e) return e
@@ -168,12 +172,16 @@ export function getTerm(ptyId: string): Entry {
       term.clearSelection()
       return false
     })
-  // ⌘K clears the screen and scrollback, like Terminal; the shell's prompt line stays
+  // ⌘K clears the screen and scrollback, like Terminal; the shell's prompt line stays. Line editing keys send what
+  // Terminal and iTerm send (xterm's ESC[1;3D etc. are unbound in zsh/bash and print as letters).
   else
     term.attachCustomKeyEventHandler((ev) => {
-      if (ev.type !== 'keydown' || !ev.metaKey || ev.altKey || ev.ctrlKey || ev.shiftKey || ev.key.toLowerCase() !== 'k') return true
+      if (ev.type !== 'keydown' || ev.ctrlKey || ev.shiftKey) return true
+      const seq = ev.metaKey && !ev.altKey ? macCmdKeys[ev.key] : ev.altKey && !ev.metaKey ? macOptKeys[ev.key] : undefined
+      if (ev.metaKey && !ev.altKey && ev.key.toLowerCase() === 'k') term.clear()
+      else if (seq) term.input(seq)
+      else return true
       ev.preventDefault()
-      term.clear()
       return false
     })
   term.onResize(({ cols, rows }) => call('pty:resize', ptyId, cols, rows))

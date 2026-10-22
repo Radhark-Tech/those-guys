@@ -67,6 +67,8 @@ export const useCalRail = () => useProfile((s) => s.prefs?.calRail) !== false
 export const usePortSuggest = () => useProfile((s) => s.prefs?.portSuggest) !== false
 /** Ghost-text suggestions in the chat composer; on unless turned off. */
 export const useAutocomplete = () => useProfile((s) => s.prefs?.autocomplete) !== false
+/** The Steps strip over a chat; on unless turned off. */
+export const useStepsPref = () => useProfile((s) => s.prefs?.steps) !== false
 
 export function setPref(patch: Partial<Prefs>) {
   useProfile.setState((s) => ({ prefs: { ...s.prefs, ...patch } }))
@@ -462,6 +464,7 @@ function AppSettings() {
     <div className="tgls">
       <Toggle on={!!p.awake} set={(v) => setPref({ awake: v })} label={isWin ? t('Keep the PC awake') : isLinux ? t('Keep Linux awake') : t('Keep Mac awake')} hint={t('While the app is open. Closing the lid still sleeps unless an external display is connected.')} />
       {canRecordMeetings && <Toggle on={p.snapshots !== false} set={(v) => setPref({ snapshots: v })} label={t('Snapshot shared screens in meetings')} hint={t('While recording, a picture of each new screen someone shares in Gather, Meet, Teams or Zoom goes into the meeting and its summary. Both ⌘ adds one by hand.')} />}
+      <Toggle on={p.steps !== false} set={(v) => setPref({ steps: v })} label={t('Show the agent’s steps in chats')} hint={kbd(t('A strip over each chat with the agent’s plan and what it’s doing now. Click it to see the steps; ⌘⇧W opens them, makes them full size, then closes them.'))} />
       {isWin && (
         <>
           <Toggle on={!!p.mcp} set={(v) => setPref({ mcp: v })} label={t('Let agents control this app')} hint={t('Claude Code in a terminal can open projects, chats and panes here.')} />

@@ -653,7 +653,7 @@ function setMenu() {
         { label: t('Copy Codex Setup Command'), click: () => clipboard.text(mcp.setupCommand('codex')) },
       ],
     },
-    ...(isWin ? [] : [{ label: t('Window'), submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'close', accelerator: 'Cmd+Shift+W' }] } satisfies MenuItem]),
+    ...(isWin ? [] : [{ label: t('Window'), submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'close' }] } satisfies MenuItem]),
     { role: 'help', submenu: [{ label: t('Check for Updates…'), click: () => void checkForUpdate(true) }, { label: t('Reveal Debug Log'), click: () => desktop.reveal(logFile()) }] },
   ])
 }

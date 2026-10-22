@@ -14,7 +14,9 @@ import type { PastPrompt } from '../../shared/contracts'
 import { envCmd, shq } from '../../shared/os'
 import { dateLocale, t } from '../../shared/i18n'
 import { showArtifact } from '../chrome/Artifacts'
-import { useAutocomplete } from '../chrome/Onboarding'
+import { useAutocomplete, useStepsPref } from '../chrome/Onboarding'
+import { StepsBar, type StepsSize } from './Steps'
+import { turnSteps } from './turnSteps'
 import { McpCard } from '../chrome/Mcp'
 
 /** How long the running prompt has been going, in minutes; ticks while shown. */
@@ -1005,6 +1007,21 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
   }, [focused])
+  // The Steps strip over the transcript; ⌘⇧W cycles it: open, full size, closed. Only the focused chat takes it.
+  const stepsOn = useStepsPref()
+  const steps = useMemo(() => (chat && stepsOn ? turnSteps(chat.entries, chat.busy) : null), [chat?.entries, chat?.busy, stepsOn])
+  const [stepsSize, setStepsSize] = useState<StepsSize>(0)
+  const hasSteps = !!steps
+  useEffect(() => {
+    if (!focused || !hasSteps) return
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (!mod(e) || !e.shiftKey || e.altKey || e.key.toLowerCase() !== 'w') return
+      e.preventDefault()
+      setStepsSize((v) => ((v + 1) % 3) as StepsSize)
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [focused, hasSteps])
   // Both ⌘ keys (main/snap.ts): the shot lands in the focused chat of the project on screen.
   const onScreen = useApp((s) => s.active === pid)
   useEffect(() => {
@@ -1199,6 +1216,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   if (meta.lead)
     return (
       <>
+        {steps && <StepsBar s={steps} busy={busy} size={stepsSize} setSize={setStepsSize} color={color} />}
         {find > 0 && <FindBar watch={entries} tick={find} onClose={endFind} />}
         <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} />
         <div className="ro" ref={ro}>
@@ -1212,6 +1230,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const agy = acct(meta.model.accountId)?.account.provider === 'antigravity'
   const body = (
     <>
+      {steps && <StepsBar s={steps} busy={busy} size={stepsSize} setSize={setStepsSize} color={color} />}
       {find > 0 && <FindBar watch={entries} tick={find} onClose={endFind} />}
       <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} />
       <WorkflowBars chatId={chatId} />

@@ -69,6 +69,8 @@ export interface Prefs {
   portSuggest?: boolean
   /** Ghost-text suggestions in the chat composer; on unless turned off. */
   autocomplete?: boolean
+  /** The Steps strip over a chat: the agent's plan and what it's doing now; on unless turned off. */
+  steps?: boolean
 }
 
 export type RailSection = 'code' | 'review' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'tasks'

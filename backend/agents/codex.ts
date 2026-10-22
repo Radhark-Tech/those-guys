@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline'
 import type { RunOptions } from './claude'
 import { codexHome, codexModels, contextWindowOf } from './models'
 import type { Account, ModelInfo, PermissionMode, RateLimit } from '../../shared/types'
+import { planStep } from '../../shared/types'
 import { inHost, isWin, killTree, pathFor, wslEnv } from '../platform'
 import { lookupMiss, shell } from './shell'
 import { updateCmd } from './versions'
@@ -229,7 +230,8 @@ export function runCodex(o: RunOptions): Promise<void> {
     ? [`command=${toml(o.mcp.command)}`, `args=${toml(o.mcp.args)}`, 'tool_timeout_sec=1800', 'default_tools_approval_mode="approve"',
       ...(o.mcp.env ? [`env={${Object.entries(o.mcp.env).map(([k, v]) => `${k}=${toml(v)}`).join(',')}}`] : [])].flatMap((kv) => ['-c', `mcp_servers.crew.${kv}`])
     : []
-  const child = spawnCodex(o.account, [...crew, 'app-server'], o.cwd)
+  // its plan tool (off by default in app-server) is what the chat's Steps strip shows; a codex that doesn't know the key ignores it
+  const child = spawnCodex(o.account, [...crew, '-c', 'tools.update_plan={enabled=true}', 'app-server'], o.cwd)
   const input = (text: string, images?: string[], skill?: RunOptions['skill']) => inputOf(text, images?.map((p) => pathFor(o.cwd, p)), skill)
   let stderr = ''
   child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-4000)))
@@ -330,7 +332,8 @@ export function runCodex(o: RunOptions): Promise<void> {
         const summary = it.type === 'commandExecution' ? `exit ${it.exitCode ?? '?'}${out ? ' · ' + out.split('\n')[0].slice(0, 120) : ''}` : it.status ?? 'done'
         o.emit({ t: 'tool_result', id: it.id, ok, summary })
       }
-    } else if (method === 'thread/tokenUsage/updated') {
+    } else if (method === 'turn/plan/updated' && Array.isArray(p?.plan)) o.emit({ t: 'steps', items: p.plan.map((x: any) => planStep(String(x.step ?? ''), x.status)) })
+    else if (method === 'thread/tokenUsage/updated') {
       lastInput = p.tokenUsage?.last?.inputTokens ?? lastInput
       window = p.tokenUsage?.modelContextWindow ?? window
     } else if (method === 'warning' && p?.message && !NOISE.test(p.message)) o.emit({ t: 'notice', text: p.message })

@@ -473,6 +473,71 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tui .ok { color:var(--ok) }
 .tui a { color:var(--tunnel); cursor:text; text-decoration:underline; text-decoration-color:color-mix(in srgb, currentColor 40%, transparent); text-underline-offset:2px }
 .tui a:hover { text-decoration-color:currentColor }
+/* Steps: a strip over a chat with the agent's plan; it drops the steps down over the transcript, or gives them the whole chat */
+.stbar { display:flex; align-items:center; gap:10px; height:32px; margin:0 10px 6px; padding:0 6px 0 10px; border-radius:6px; background:var(--sunk); box-shadow:inset 0 0 0 1px var(--line); font-size:12px; cursor:pointer; flex:none; user-select:none; min-width:0 }
+.stbar:hover, .stbar[aria-expanded="true"] { box-shadow:inset 0 0 0 1px var(--line2); background:color-mix(in srgb, var(--raised) 50%, var(--sunk)) }
+.stbar:focus-visible { outline:1px solid var(--ac); outline-offset:1px }
+.stbar .dot { position:relative; width:8px; height:8px; border-radius:50%; background:var(--ac); flex:none }
+.stbar .dot::after { content:""; position:absolute; inset:-4px; border-radius:50%; border:2px solid var(--ac); animation:stping 1.6s ease-out infinite }
+.stbar.fin .dot { background:var(--ok) } .stbar.fin .dot::after { display:none }
+.stbar .n { color:var(--faint); font-variant-numeric:tabular-nums; white-space:nowrap }
+.stbar b { font-weight:550; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.stbar .ticks { display:flex; gap:3px; margin-left:auto; flex:none }
+.stbar .ticks i { width:12px; height:4px; border-radius:2px; background:var(--line2) }
+.stbar .ticks i.d { background:var(--ok) } .stbar .ticks i.c { background:var(--ac) }
+.stbar kbd { font:10.5px var(--sans); color:var(--faint); padding:1px 5px; border-radius:4px; box-shadow:inset 0 0 0 1px var(--line2); flex:none }
+.stbar .sz { width:22px; height:22px; display:grid; place-items:center; border-radius:4px; color:var(--faint); flex:none }
+.stbar .sz:hover { background:var(--raised); color:var(--text) }
+.stbar .sz .g { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+.stbar .chev { width:12px; height:12px; fill:none; stroke:var(--faint); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; transition:transform .15s; flex:none }
+.stbar[aria-expanded="true"] .chev { transform:rotate(180deg) }
+@container pane (width < 420px) { .stbar kbd, .stbar .ticks { display:none } }
+.stdrop { flex:none; max-height:42%; overflow:auto; margin:0 10px 8px; padding:12px 16px 4px; border-radius:8px; background:var(--sunk); box-shadow:inset 0 0 0 1px var(--line); font-size:12.5px; animation:stdrop .16s ease-out; transform-origin:top }
+.stdrop.full { flex:1; min-height:0; max-height:none }
+.stdrop.full ~ .tui { display:none }
+@keyframes stdrop { from { opacity:0; transform:translateY(-6px) scaleY(.97) } }
+@keyframes stping { 0% { transform:scale(.7); opacity:.7 } 100% { transform:scale(1.35); opacity:0 } }
+@keyframes stspin { to { rotate:360deg } }
+.stdrop .goal { color:var(--faint); font-size:12px; margin-bottom:8px; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+.stdrop .goal b { color:var(--text); font-weight:500; margin-left:6px }
+.stdrop .sbar { display:flex; align-items:center; gap:10px; margin-bottom:16px; color:var(--faint); font-size:11.5px; font-variant-numeric:tabular-nums; white-space:nowrap }
+.stdrop .sbar span:last-child { min-width:0; overflow:hidden; text-overflow:ellipsis }
+.stdrop .sbar i { flex:1; min-width:60px; height:3px; border-radius:2px; background:var(--line); overflow:hidden }
+.stdrop .sbar i::before { content:""; display:block; height:100%; width:var(--p); background:var(--ac); transition:width .3s }
+.stdrop ol { list-style:none; padding:0; margin:0 }
+.stdrop li { position:relative; padding:0 0 14px 30px }
+.stdrop li::before { content:""; position:absolute; left:9px; top:21px; bottom:0; width:2px; background:var(--line) }
+.stdrop li:last-child::before { display:none }
+.stdrop li.done::before { background:color-mix(in srgb, var(--ok) 40%, var(--line)) }
+.stdrop .nd { position:absolute; left:0; top:1px; width:20px; height:20px; border-radius:50%; display:grid; place-items:center; box-shadow:inset 0 0 0 2px var(--line2); background:var(--sunk) }
+.stdrop .nd .g { width:11px; height:11px; fill:none; stroke:currentColor; stroke-width:3; stroke-linecap:round; stroke-linejoin:round }
+.stdrop .done .nd { box-shadow:inset 0 0 0 2px var(--ok); background:color-mix(in srgb, var(--ok) 16%, var(--sunk)); color:var(--ok) }
+.stdrop .now .nd { box-shadow:inset 0 0 0 2px var(--ac) }
+.stdrop .now .nd::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--ac) }
+.stdrop .now .nd::after { content:""; position:absolute; inset:-5px; border-radius:50%; border:2px solid var(--ac); animation:stping 1.6s ease-out infinite }
+.stdrop .hd2 { display:flex; align-items:baseline; gap:8px }
+.stdrop .hd2[role="button"] { cursor:pointer }
+.stdrop .hd2 b { font-weight:550; min-width:0 }
+.stdrop .todo .hd2 b { color:var(--faint); font-weight:450 }
+.stdrop .hd2 .chev { width:11px; height:11px; fill:none; stroke:var(--faint); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; align-self:center; flex:none; transition:transform .12s }
+.stdrop li.open .hd2 .chev { transform:rotate(90deg) }
+.stdrop .hd2 small { margin-left:auto; color:var(--faint); font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap }
+.stdrop .now .hd2 small { color:var(--ac) }
+.stdrop .dg { color:var(--muted); font-size:12px; margin-top:1px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.stdrop .dg em { color:var(--ac); font-style:normal }
+.stdrop .dg .er, .stdrop .calls .er { color:var(--err) }
+.stdrop .calls { margin-top:6px; border-radius:6px; background:var(--pane); box-shadow:inset 0 0 0 1px var(--line); padding:6px 10px; font:11.5px/1.7 var(--mono); color:var(--term); white-space:pre-wrap; word-break:break-word; user-select:text }
+.stdrop .calls .bl { color:var(--ac) }
+.stdrop .calls .run { color:var(--ac) }
+.stdrop .subs { display:grid; grid-template-columns:repeat(auto-fill, minmax(160px, 1fr)); gap:8px; margin-top:8px }
+.stdrop .sub { padding:6px 10px; border-radius:6px; background:var(--pane); box-shadow:inset 0 0 0 1px var(--line); font-size:12px; min-width:0 }
+.stdrop .sub b { display:flex; align-items:center; gap:6px; font-weight:550; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.stdrop .sub b .g { width:11px; height:11px; flex:none; fill:none; stroke:var(--ok); stroke-width:3; stroke-linecap:round; stroke-linejoin:round }
+.stdrop .sub span { display:block; color:var(--faint); font-size:11px }
+.stdrop .sub.run { box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--ac) 55%, var(--line)) }
+.stdrop .sub.run span { color:var(--ac) }
+.stdrop .sp { width:10px; height:10px; flex:none; border-radius:50%; border:2px solid var(--line2); border-top-color:var(--ac); animation:stspin .8s linear infinite }
+@media (prefers-reduced-motion: reduce) { .stbar .dot::after, .stdrop .now .nd::after, .stdrop .sp, .stdrop { animation:none } }
 .cmd-held .tui a:hover { cursor:pointer }
 .tui a[data-file], .tui a[data-artifact] { cursor:pointer }
 .tui code { background:none; padding:0; font-size:1em; color:var(--tunnel) }
