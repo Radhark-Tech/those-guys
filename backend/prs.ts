@@ -839,16 +839,27 @@ const commit = (sha: string) => {
 }
 /**
  * The review, on the commit the user was shown (`sha`), so it never covers commits pushed after, with the line
- * comments drafted on that commit's diff (older ones are in the body the renderer started from). An approval of a
- * commit that's no longer the PR's head is refused: there's code in it nobody looked at. gh pr review can't pin one.
+ * comments drafted on that commit's diff. Those drafted on another commit of the PR (picked on its own, or an older
+ * head) go first, each on its commit: a review pins one. Drafts on commits the PR lost are in the body the renderer
+ * started from. An approval of a commit that's no longer the PR's head is refused: there's code in it nobody looked at.
+ * gh pr review can't pin one.
  */
 export async function submitReview(repo: string, n: number, event: ReviewEvent, body: string, sha: string) {
   const f = base(repo, n) + '.review.json'
   commit(sha)
-  const drafts = (getState(repo, n).drafts ?? []).filter((c) => c.sha === sha)
-  if (event !== 'approve' && !body.trim() && !drafts.length) throw new Error(t('Write what to change, or your comment, first.'))
-  const { headRefOid: head } = JSON.parse(await gh('pr', 'view', String(n), '--repo', repo, '--json', 'headRefOid'))
+  const all = getState(repo, n).drafts ?? []
+  const drafts = all.filter((c) => c.sha === sha)
+  const { headRefOid: head, commits = [] } = JSON.parse(await gh('pr', 'view', String(n), '--repo', repo, '--json', 'headRefOid,commits'))
+  const ours = new Set((commits as { oid: string }[]).map((c) => c.oid))
+  const others = all.filter((x) => x.sha !== sha && ours.has(x.sha))
+  if (event !== 'approve' && !body.trim() && !drafts.length && !others.length) throw new Error(t('Write what to change, or your comment, first.'))
   if (event === 'approve' && head !== sha) throw new Error(t('New commits came in after you opened this PR ({sha} is its head now). Reload it and look at them before approving.', { sha: String(head).slice(0, 7) }))
+  for (const c of others) {
+    await postComment(repo, n, c.sha, c)
+    const same = (x: typeof c) => x.sha === c.sha && x.path === c.path && x.side === c.side && x.line === c.line && x.body === c.body
+    putState(repo, n, { ...getState(repo, n), drafts: (getState(repo, n).drafts ?? []).filter((x) => !same(x)) }) // a retry doesn't post it twice
+  }
+  if (event === 'comment' && !body.trim() && !drafts.length) return void putState(repo, n, { ...getState(repo, n), drafts: [], submitted: { at: Date.now(), event } }) // all went on their commits
   const comments = drafts.map(({ path, line, side, body, startLine }) => ({ path, line, side, body, ...(startLine && startLine < line ? { start_line: startLine, start_side: side } : {}) }))
   mkdirSync(dirname(f), { recursive: true })
   writeFileSync(f, JSON.stringify({ commit_id: sha, event: EVENTS[event], ...(body.trim() ? { body: body.trim() } : {}), comments })) // an array of objects: too much for -f

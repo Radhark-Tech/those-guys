@@ -268,6 +268,20 @@ describe('prs', () => {
     expect(getState('acme/app', 1).drafts).toEqual([])
     expect(getMemory('acme/app').list).toEqual([]) // requested changes aren't learned
   })
+  it('posts the comments drafted on another commit of the PR on that commit, then the review', async () => {
+    fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
+    const [head, one, lost] = ['a', 'b', 'c'].map((x) => x.repeat(40))
+    const calls: string[][] = []
+    gh.mockReset()
+    gh.mockImplementation(async (...a: string[]) => {
+      calls.push(a)
+      return a[0] === 'pr' ? JSON.stringify({ headRefOid: head, commits: [{ oid: one }, { oid: head }] }) : '{}'
+    })
+    mark('acme/app', 1, { drafts: [{ path: 'a.ts', line: 4, side: 'RIGHT', body: 'here', sha: one }, { path: 'a.ts', line: 9, side: 'RIGHT', body: 'gone', sha: lost }] })
+    await submitReview('acme/app', 1, 'comment', '', head) // only a comment on a commit: no empty review after it
+    expect(calls.filter((a) => a[0] === 'api').map((a) => a.find((x) => x.startsWith('commit_id=')) ?? a[3])).toEqual([`commit_id=${one}`])
+    expect(getState('acme/app', 1).drafts).toEqual([])
+  })
   it("writes the guide in Review's language, else the app's", () => {
     const d = { repo: 'acme/app', number: 1, title: 't', author: 'a', url: '', draft: false, createdAt: 0, comments: [], body: '', base: 'main', head: 'x', headSha: 's', additions: 0, deletions: 0, files: [], checks: [], commits: [] }
     expect(guidePrompt(d, 'd', 'c')).toMatch(/text .* in English/)

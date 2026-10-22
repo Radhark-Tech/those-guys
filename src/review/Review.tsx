@@ -34,7 +34,7 @@ type Sug = Suggestion & { key: string } // path: as the diff names it; key: as t
  * one, and the guide's spot-checks, with the file at `sha` for those on lines the diff doesn't show, and asking about them.
  */
 const Lines = createContext<{
-  posted: PrDetail['comments']; drafts: Drafts; sha: string; put: (f: (d: Drafts) => Drafts) => void; send: (c: LineComment) => Promise<void>
+  posted: PrDetail['comments']; drafts: Drafts; sha: string; put: (f: (d: Drafts) => Drafts) => void; send: (c: LineComment, sha?: string) => Promise<void>
   checks: Check[]; fileAt: (path: string) => Promise<string>; ask: (q: Quote) => void; drop: (c: Check, why: string) => void
   beside?: (path: string, line?: number) => void; inCode: boolean // Code beside, at a line; Code shows this PR already
   sg: Suggested
@@ -557,7 +557,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     drafts: st.drafts ?? [],
     sha: d.headSha,
     put: (f: (x: Drafts) => Drafts) => save({ drafts: f(now.current?.drafts ?? []) }),
-    send: async (c: LineComment) => (await call('prs:comment', repo, number, d.headSha, c), toast(t('Comment sent to GitHub')), await load()),
+    send: async (c: LineComment, sha = d.headSha) => (await call('prs:comment', repo, number, sha, c), toast(t('Comment sent to GitHub')), await load()),
     checks: shownGuide(st)?.steps.flatMap((x) => x.checks) ?? [],
     fileAt: (path: string) => texts.get(path) ?? texts.set(path, call('prs:file', repo, number, d.headSha, path)).get(path)!,
     ask: (q: Quote) => (setQuote(q), setAsking(true)),
@@ -596,7 +596,8 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     go(path, line, 'diff')
     toast(t('Added to your review as a pending comment'))
   }
-  const pending = (st?.drafts ?? []).filter((c) => c.sha === d?.headSha).length
+  const shas = d?.commits.map((c) => c.sha) ?? []
+  const pending = (st?.drafts ?? []).filter((c) => shas.includes(c.sha)).length // each goes on its commit; the rest into the body
   const g = st ? shownGuide(st) : undefined
   const behind = !!(d?.checkoutSha && d.checkoutSha !== d.headSha) // the PR moved on since it was checked out
   const stale = !!(g && d && g.headSha !== d.headSha)
@@ -610,8 +611,8 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
   const submit = (el: Element) => {
     const s = now.current ?? { done: {}, notes: {} }
     if (!d) return
-    const n = (s.drafts ?? []).filter((c) => c.sha === d.headSha).length
-    popAt(el, <SubmitPop repo={repo} number={number} sha={d.headSha} body={reviewBody(s, d.headSha)} comments={n} onSent={() => void load()}
+    const n = (s.drafts ?? []).filter((c) => shas.includes(c.sha)).length
+    popAt(el, <SubmitPop repo={repo} number={number} sha={d.headSha} body={reviewBody(s, shas)} comments={n} onSent={() => void load()}
       summary={[g && t('{done} of {n} steps', { done: stepsDone(g, s), n: g.steps.length }), files && t('{done} of {n} files', { done: filesDone, n: files.length }), openChecks(g, s) > 0 && t('Spot-checks open: {n}', { n: openChecks(g, s) }), n > 0 && t('Line comments: {n}', { n })].filter((x): x is string => !!x)} />)
   }
   const reading = <div className="rempty"><div className="spin" /><b>{t('{model} is reading the PR', { model: model ? modelLabel(model) : t('The agent') })}</b><p>{t('In its checkout. Usually a few minutes; you can leave and come back.')}</p></div>
@@ -1080,7 +1081,8 @@ const STATUS = () => ({ added: t('added'), deleted: t('deleted'), renamed: t('re
 /**
  * `only`: the spot-checks to show (a guide step's), else all the guide's in this file. No `onTick`: a file the PR doesn't
  * change, so no Reviewed tick and no comments (GitHub takes them only on the PR's files). `excerpt`: only the checks'
- * sections, with 2 lines around each. `commit`: a file of one commit's diff, read-only.
+ * sections, with 2 lines around each. `commit`: a file of one commit's diff, commented on its new side only (GitHub reads
+ * the old side against the PR's base, not the commit's parent).
  */
 function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut, commit }: { f: DiffFile; done?: boolean; onTick?: (on: boolean) => void; onClose?: () => void; focus?: boolean; only?: Check[]; excerpt?: boolean; commit?: boolean }) {
   const size = raw.hunks.reduce((n, h) => n + h.lines.length, 0)
@@ -1150,7 +1152,7 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut, co
   const on = (c: LineComment, side: Side, line: number) => c.path === f.path && c.side === side && c.line === line
   /** Under a line: its comments on GitHub, yours waiting for the review, and the box to write one. */
   const thread = (side: Side, line?: number) => {
-    if (!cm || !onTick || !line) return null
+    if (!cm || !(onTick || commit) || !line) return null
     const posted = cm.posted.filter((c) => on(c, side, line))
     const mine = cm.drafts.flatMap((c, i) => (c.sha === cm.sha && on(c, side, line) ? [{ c, i }] : []))
     const edit = form?.edit ? cm.drafts.indexOf(form.edit) : undefined
@@ -1164,7 +1166,7 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut, co
             {posted.map((c) => <Note key={c.id} who={c.author} at={c.at} body={c.body} from={c.startLine} to={c.line} />)}
             {mine.map(({ c, i }) => (i === edit ? null : <Note key={`d${i}`} body={c.body} from={c.startLine} to={c.line} onEdit={() => setForm({ side, line, start: c.startLine, edit: c })} onDelete={() => cm.put((ds) => ds.filter((_, j) => j !== i))} />))}
             {here && (
-              <CommentForm start={edit === undefined ? '' : (cm.drafts[edit]?.body ?? '')} label={edit !== undefined ? t('Update comment') : cm.drafts.some((c) => c.sha === cm.sha) ? t('Add review comment') : t('Start a review')}
+              <CommentForm start={edit === undefined ? '' : (cm.drafts[edit]?.body ?? '')} label={edit !== undefined ? t('Update comment') : cm.drafts.length ? t('Add review comment') : t('Start a review')}
                 onCancel={close}
                 onDraft={(body) => (cm.put((ds) => (edit === undefined ? [...ds, { path: f.path, line, side, body, sha: cm.sha, ...(here.start ? { startLine: here.start } : {}) }] : ds.map((x, j) => (j === edit ? { ...x, body } : x)))), close())}
                 onSend={async (body) => (await cm.send({ path: f.path, line, side, body, ...((here.edit?.startLine ?? here.start) ? { startLine: here.edit?.startLine ?? here.start } : {}) }), edit !== undefined && cm.put((ds) => ds.filter((_, j) => j !== edit)), close())} />
@@ -1219,7 +1221,7 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut, co
                             <td className="sg">
                               {l.k === ' ' ? '' : l.k}
                               {toCode && <button className="go2" onClick={toCode}><Ic d={SPLIT} />{cm!.inCode ? t('In Code') : t('Code beside')}</button>}
-                              {cm && onTick && line && !l.ctx && <button className="addc" title={t('Comment on this line, or drag over more')} aria-label={t('Comment on this line')} onPointerDown={(e) => e.button === 0 && (e.preventDefault(), pick(side, line))} onClick={(e) => e.detail === 0 && setForm({ side, line })}><Ic d="M12 5v14M5 12h14" /></button>}
+                              {cm && (onTick || (commit && side === 'RIGHT')) && line && !l.ctx && <button className="addc" title={t('Comment on this line, or drag over more')} aria-label={t('Comment on this line')} onPointerDown={(e) => e.button === 0 && (e.preventDefault(), pick(side, line))} onClick={(e) => e.detail === 0 && setForm({ side, line })}><Ic d="M12 5v14M5 12h14" /></button>}
                             </td>
                             {html?.[hi] ? <td className="cd" dangerouslySetInnerHTML={{ __html: html[hi]![li] }} /> : <td className="cd">{l.text}</td>}
                           </tr>
@@ -1344,7 +1346,7 @@ function CommentForm({ start, label, onCancel, onDraft, onSend }: { start: strin
 
 function DiffTab({ repo, n, commits, files: all, st, tick, go, jump }: { repo: string; n: number; commits: PrDetail['commits']; files: DiffFile[]; st: ReviewState; tick: Tick; go: Go; jump?: string }) {
   const [hide, setHide] = useState(false)
-  // one commit on its own, read-only: GitHub takes comments only on the whole PR's diff
+  // one commit on its own: comments drafted there go on that commit
   const [sha, setSha] = useState('')
   const [one, setOne] = useState<{ sha: string; files?: DiffFile[]; err?: string }>()
   useEffect(() => {
@@ -1356,7 +1358,10 @@ function DiffTab({ repo, n, commits, files: all, st, tick, go, jump }: { repo: s
   }, [sha])
   const files = sha ? (one?.sha === sha && one.files) || [] : all
   const done = (f: DiffFile) => !!st.done[fileKey(f)]
-  const sg = useContext(Lines)?.sg
+  const cm = useContext(Lines)
+  const sg = cm?.sg
+  // ponytail: comments already on GitHub show in All changes only, they'd need their original commit and line here
+  const onCommit = cm && { ...cm, sha, posted: [], checks: [], send: (c: LineComment) => cm.send(c, sha), fileAt: (path: string) => call('prs:file', repo, n, sha, path) }
   // in the diff's order, so n goes down the page
   const order = new Map(files.map((f, i) => [f.path, i]))
   const list = [...(sg?.list ?? [])].sort((a, b) => (order.get(a.path) ?? 1e9) - (order.get(b.path) ?? 1e9) || a.line - b.line)
@@ -1408,11 +1413,11 @@ function DiffTab({ repo, n, commits, files: all, st, tick, go, jump }: { repo: s
           <>
             <div className="sgbar">
               <b>{t('Commit {sha}', { sha: sha.slice(0, 7) })}</b>
-              <small>{one?.err ?? (one?.files ? t('Read-only: comment and tick files in All changes') : t('Loading…'))}</small>
+              <small>{one?.err ?? (one?.files ? t('Comments go on this commit; tick files in All changes') : t('Loading…'))}</small>
               <span className="grow" />
               <button className="btn sm" onClick={() => setSha('')}>{t('All changes')}</button>
             </div>
-            {files.map((f) => <FileDiff key={f.path} f={f} focus={jump === f.path} only={[]} commit />)}
+            <Lines.Provider value={onCommit}>{files.map((f) => <FileDiff key={f.path} f={f} focus={jump === f.path} only={[]} commit />)}</Lines.Provider>
           </>
         ) : <>
         {sg && (sg.running || st.suggested) && (

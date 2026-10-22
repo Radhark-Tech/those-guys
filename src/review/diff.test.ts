@@ -144,9 +144,9 @@ describe('reviewBody', () => {
   it('starts empty: nothing about unfinished steps, manual tests or old step notes', () => {
     expect(reviewBody({ done: { t0: true }, notes: { Upload: 'never resets' } })).toBe('')
   })
-  it('keeps line comments drafted on an older commit as text; the ones on this commit go on their lines', () => {
-    const drafts = [{ path: 'a.ts', line: 3, side: 'RIGHT' as const, body: 'now ', sha: 'new1' }, { path: 'a.ts', line: 9, side: 'LEFT' as const, body: 'gone?', sha: 'old2345678' }]
-    expect(reviewBody({ done: { s0: true, t0: true, t1: true }, notes: {}, drafts }, 'new1')).toBe('## Comments on an older commit\n**a.ts:9** (old2345)\ngone?')
+  it("keeps line comments drafted on a commit the PR lost as text; the ones on its commits go on their lines", () => {
+    const drafts = [{ path: 'a.ts', line: 3, side: 'RIGHT' as const, body: 'now ', sha: 'new1' }, { path: 'a.ts', line: 4, side: 'RIGHT' as const, body: 'one', sha: 'mid1' }, { path: 'a.ts', line: 9, side: 'LEFT' as const, body: 'gone?', sha: 'old2345678' }]
+    expect(reviewBody({ done: { s0: true, t0: true, t1: true }, notes: {}, drafts }, ['mid1', 'new1'])).toBe('## Comments on an older commit\n**a.ts:9** (old2345)\ngone?')
   })
 })
 

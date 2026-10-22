@@ -143,11 +143,11 @@ export const findFile = (files: DiffFile[], path: string) =>
   files.find((f) => f.path === path) ?? files.find((f) => f.path.endsWith(`/${path.replace(/^\.?\//, '')}`))
 
 /**
- * The review's body to start from: only line comments drafted on an older commit than `sha` (their lines may be gone, so they
- * can't go on lines). Empty otherwise: an approval can be just that.
+ * The review's body to start from: only line comments drafted on a commit that's no longer one of the PR's `shas` (a force-push:
+ * their lines may be gone, so they can't go on lines). Empty otherwise: an approval can be just that.
  */
-export function reviewBody(s: ReviewState, sha = ''): string {
-  const old = (s.drafts ?? []).filter((c) => c.sha !== sha).map((c) => `**${c.path}:${c.line}** (${c.sha.slice(0, 7)})\n${c.body.trim()}`)
+export function reviewBody(s: ReviewState, shas: string[] = []): string {
+  const old = (s.drafts ?? []).filter((c) => !shas.includes(c.sha)).map((c) => `**${c.path}:${c.line}** (${c.sha.slice(0, 7)})\n${c.body.trim()}`)
   return old.length ? `${t('## Comments on an older commit')}\n${old.join('\n\n')}` : ''
 }
 

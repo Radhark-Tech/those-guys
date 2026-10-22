@@ -16,6 +16,13 @@ const WORK: [PermissionMode, string, string][] = [
   ['dontAsk', t("Don't ask"), t('Never asks: only what your saved rules allow runs, the rest is denied. For unattended runs.')],
   ['bypassPermissions', t('Bypass permissions'), t('Runs everything without asking, outside the project too. Only in folders you trust.')],
 ]
+/** Auto in the footer: only what it does on the picked agent. */
+const AUTO: Record<Provider, string> = {
+  claude: t('Claude approves safe actions itself and asks only for risky ones.'),
+  codex: t('Codex asks only to leave its sandbox.'),
+  opencode: t('OpenCode runs everything.'),
+  antigravity: t('Antigravity uses its own auto mode where your Google plan has it.'),
+}
 const CLOSE_KEY = 'tg.pickClose'
 const PROVIDERS: [Provider, string][] = [
   ['claude', t('Another Claude login, like work or personal, with its own settings')],
@@ -122,7 +129,8 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnl
   const behind = outdated.find((o) => o.provider === cur?.account.provider)
   const info = (m: ModelChoice | null) => modelsOf(get().accounts.find((a) => a.account.id === m?.accountId), latest).find((x) => x.id === m?.model)
   const selInfo = info(sel)
-  const selAgy = !!sel && acct(sel.accountId)?.account.provider === 'antigravity'
+  const selProvider = sel && acct(sel.accountId)?.account.provider
+  const selAgy = selProvider === 'antigravity'
   const done = () => autoClose && closePop()
   const pick = (accountId: string, model: string, effort = sel?.effort ?? 'high', ultracode = !!sel?.ultracode) => {
     const efforts = info({ accountId, model, effort })?.efforts ?? []
@@ -303,7 +311,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnl
         </>)}
       </div>
       <div className="mfoot">
-        <span className="grow">{[selInfo?.description, (selAgy && (wk === 'default' || (wk === 'auto' && noAuto)) ? AGY_WORK.default![1] : WORK.find(([m]) => m === wk)?.[2])].filter(Boolean).join(' ')}</span>
+        <span className="grow">{[selInfo?.description, (selAgy && (wk === 'default' || (wk === 'auto' && noAuto)) ? AGY_WORK.default![1] : (wk === 'auto' && selProvider ? AUTO[selProvider] : WORK.find(([m]) => m === wk)?.[2]))].filter(Boolean).join(' ')}</span>
         {onWork && selAgy && <label className="off" title={t("Ghost text comes from Haiku or Codex Luna. There's no Antigravity model for it yet.")}><input type="checkbox" checked={false} disabled /> {t('Autocomplete')}</label>}
         {onWork && !selAgy && <label title={t('Suggests how your prompt goes on as you type (Tab takes it), from Haiku or Codex Luna at their lowest effort')}><input type="checkbox" checked={complete} onChange={(e) => setPref({ autocomplete: e.target.checked })} /> {t('Autocomplete')}</label>}
         <label><input type="checkbox" checked={autoClose} onChange={(e) => {

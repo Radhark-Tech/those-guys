@@ -260,7 +260,11 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
 
   // shortcuts (capture, so the editor doesn't swallow them first)
   useEffect(() => {
+    let chord = false
     const key = (e: KeyboardEvent) => {
+      // ⌘K in the editor starts a chord (⌘K ⌘J, ⌘K ⌘0…): its second key is the editor's, not ours
+      if (chord) { if (!['Meta', 'Control', 'Shift', 'Alt'].includes(e.key)) chord = false; return }
+      if (mod(e) && e.key.toLowerCase() === 'k' && !e.altKey && (e.target as Element | null)?.closest?.('.monaco-editor')) { chord = true; return }
       // macOS types Ω for ⌥Z, so go by the key's place
       // not while typing in a box (the commit message, a terminal): there ⌥Z types Ω
       const typing = (e.target as Element | null)?.closest?.('input, textarea, [contenteditable="true"]') && !(e.target as Element).closest('.monaco-editor')
