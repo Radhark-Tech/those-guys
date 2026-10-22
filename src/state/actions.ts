@@ -180,11 +180,6 @@ export function focusSide(i: number) {
   refreshGit()
 }
 
-export function swapSides() {
-  const { sides, focus } = get()
-  if (sides.length === 2) set({ sides: [sides[1], sides[0]], focus: 1 - focus })
-}
-
 // Two sides on one project's sessions showing the same one (the focused side just came to that project's sessions):
 // the focused side gets a fresh session of its own.
 let freshing = false
@@ -553,6 +548,7 @@ function chatPane(pid: string, meta: ChatMeta, name = 'New chat'): Pane {
  * it starts on it; without, the user types the task.
  */
 export async function orchestrate(pid: string, teamId: string, o: { brief?: string; from?: string; nextTo?: number } = {}) {
+  if (!roomNext(pid, o.nextTo, 'row')) return
   try {
     const meta = await call('chats:team', pid, teamId, o.from)
     set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
@@ -577,7 +573,9 @@ export async function showWorker(pid: string, chatId: string, nextTo?: number) {
 export async function loadChat(chatId: string) {
   if (get().chats[chatId]) return
   const c = await call('chats:get', chatId)
-  if (c?.meta) set({ chats: { ...get().chats, [chatId]: c } })
+  if (!c?.meta) return
+  pendingChatEntries.delete(chatId) // the snapshot already holds what streamed in meanwhile
+  set({ chats: { ...get().chats, [chatId]: c } })
 }
 
 /** Place a new pane: next to another one, or as the right half of the screen. */
@@ -591,7 +589,26 @@ function place(pid: string, sid: number, nextTo?: number, dir: 'row' | 'col' = '
   }))
 }
 
+/** Can pane `sid` hold two minimum-size panes (160×80, app.css .tiles .pane) and a 10px gutter? Asked before the new pane is made. */
+function roomFor(pid: string, sid: number, dir: 'row' | 'col') {
+  const el = document.querySelector(`.tiles[data-pid="${CSS.escape(pid)}"] [data-sid="${sid}"]`)
+  if (!el) return true
+  const r = el.getBoundingClientRect()
+  // ponytail: a narrow side of a split stacks rows (app.css, lane ≤760px); mirrored here, keep in step
+  const stacked = dir === 'row' && !!el.closest('.twins') && (el.closest('.lane')?.clientWidth ?? Infinity) <= 760
+  if (dir === 'row' && !stacked ? r.width >= 2 * 160 + 10 : r.height >= 2 * 80 + 10) return true
+  toast(t('No room for another pane here'))
+  return false
+}
+
+/** Room for what place() will do: split `nextTo`, or (addRight) halve the whole layout, so every pane must have room. */
+function roomNext(pid: string, nextTo: number | undefined, dir: 'row' | 'col') {
+  const tree = curSession(get().ws[pid])?.tree ?? null
+  return nextTo != null && leaves(tree).includes(nextTo) ? roomFor(pid, nextTo, dir) : leaves(tree).every((sid) => roomFor(pid, sid, 'row'))
+}
+
 export async function addPane(pid: string, kind: 'shell' | 'chat', o: { nextTo?: number; dir?: 'row' | 'col'; cmd?: string; name?: string; model?: ModelChoice } = {}) {
+  if (!roomNext(pid, o.nextTo, o.dir ?? 'row')) return null
   const pane = kind === 'shell' ? await makeShell(pid, o.cmd, o.name) : await makeChat(pid, o.model)
   if (pane) place(pid, pane.sid, o.nextTo, o.dir)
   return pane
@@ -632,7 +649,8 @@ export function closePane(pid: string, sid: number) {
   if (talked && cur?.panes.length === 1) return void finishSession(pid) // the whole session is this chat
   updSession(pid, (s) => {
     const tree = without(s.tree, sid)
-    return { ...s, tree, panes: s.panes.filter((x) => x !== sid), focus: s.focus === sid ? leaves(tree)[0] ?? null : s.focus }
+    const old = leaves(s.tree), i = old.indexOf(sid) // focus goes to a neighbour, not the first pane
+    return { ...s, tree, panes: s.panes.filter((x) => x !== sid), focus: s.focus === sid ? old[i - 1] ?? old[i + 1] ?? null : s.focus }
   })
   if (pane.ptyId) {
     call('pty:kill', pane.ptyId)
@@ -773,7 +791,9 @@ async function freshChatIn(pid: string, sid: number, oldId: string) {
     const nsid = w.nextSid
     const pane: Pane = { sid: nsid, kind: 'chat', name: old.meta.title, color: acctColor(old.meta.model.accountId), chatId: oldId }
     const s: Session = { id: uid(), name: old.meta.title, panes: [nsid], tree: L(nsid), focus: nsid, done: true, seen: Date.now() }
-    return { ...w, nextSid: nsid + 1, panes: { ...w.panes, [nsid]: pane }, sessions: [s, ...w.sessions] }
+    // the session left behind no longer carries the old chat's name
+    const rest = w.sessions.map((x) => (x.panes.includes(sid) && x.name === old.meta.title ? { ...x, name: 'New session' } : x))
+    return { ...w, nextSid: nsid + 1, panes: { ...w.panes, [nsid]: pane }, sessions: [s, ...rest] }
   })
 }
 
@@ -802,17 +822,6 @@ export function setChatModel(pid: string, chatId: string, m: ModelChoice) {
   const w = get().ws[pid]
   const sid = w && Object.values(w.panes).find((p) => p.chatId === chatId)?.sid // workflow runs have no pane
   if (sid != null) updWs(pid, (w) => ({ ...w, panes: { ...w.panes, [sid]: { ...w.panes[sid], color: acctColor(m.accountId) } } }))
-}
-
-/** The chat the toolbar and status bar act on: the focused pane if it is a chat, else the first chat in view. */
-export function activeChat(pid: string): string | null {
-  const w = get().ws[pid]
-  if (!w) return null
-  const s = curSession(w)
-  if (!s) return null
-  const focus = s.focus != null ? w.panes[s.focus] : null
-  if (focus?.chatId) return focus.chatId
-  return leaves(s.tree).map((sid) => w.panes[sid]?.chatId).find(Boolean) ?? null
 }
 
 /* ---------- git ---------- */
@@ -986,7 +995,7 @@ export function onEvent(channel: string, payload: any) {
   } else if (channel === 'chat:reload') {
     // another computer's longer copy of this chat (sync)
     flushChatEntries()
-    if (chats[payload.chatId]) void call('chats:get', payload.chatId).then((c) => c?.meta && set({ chats: { ...get().chats, [payload.chatId]: { ...get().chats[payload.chatId], ...c } } }))
+    if (chats[payload.chatId]) void call('chats:get', payload.chatId).then((c) => c?.meta && (pendingChatEntries.delete(payload.chatId), set({ chats: { ...get().chats, [payload.chatId]: { ...get().chats[payload.chatId], ...c } } })))
   } else if (channel === 'sync:arrived') {
     // chats from other computers: into the sidebars of the projects loaded here (the rest get them when opened)
     for (const pid of payload as string[]) if (get().ws[pid]) void syncHistory(pid)
@@ -1013,7 +1022,7 @@ export function onEvent(channel: string, payload: any) {
   else if (channel === 'quick:send') void quickSend(payload)
   else if (channel === 'prs:changed') refreshPrs()
   else if (channel === 'meetings:open') openMeeting(payload.id)
-  else if (channel === 'cal:record') void recordEvent(payload)
+  else if (channel === 'cal:record') void import('../meetings/Calendar').then((m) => m.record(payload)) // asks first when it isn't about to start
   else if (channel === 'prs:open') payload.repo ? openPr(payload.repo, payload.number) : set({ view: 'review' })
   else if (channel === 'meetings:prompt') set({ view: 'meetings', meetSel: { id: 'new', title: payload.title || undefined } })
   else if (channel === 'meeting:state') {

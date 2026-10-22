@@ -1,7 +1,4 @@
-import { expect, test, vi } from 'vitest'
-vi.mock('../sidecar/host', () => ({ desktop: {} }))
-vi.mock('./accounts', () => ({ getAccount: () => undefined }))
-vi.mock('./agents/models', () => ({ codexHome: () => '' }))
+import { expect, test } from 'vitest'
 import { descriptionOf } from './skills'
 
 test('a skill description reads the same written on one line, quoted, as a YAML block or wrapped', () => {

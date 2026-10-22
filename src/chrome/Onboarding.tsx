@@ -368,6 +368,7 @@ export function Onboarding() {
   const prefs = useProfile((s) => s.prefs)
   const importing = useProfile((s) => s.importing)
   const [name, setName] = useState('')
+  useEffect(() => { if (prefs?.name && !name) setName(prefs.name) }, [prefs?.name]) // Back after a restart
   const [editors, setEditors] = useState<Detected[]>([])
   const [asked, setAsked] = useState(false)
   useEffect(() => {
@@ -601,7 +602,7 @@ export function InstallPrompt() {
   const later = () => setPref({ installAsked: [...asked, m.provider] })
   const install = async () => {
     later()
-    addPane(pid, 'shell', { cmd: await window.tg.call('install:start', m.provider, pid), name: `Install ${name}` })
+    addPane(pid, 'shell', { cmd: await window.tg.call('install:start', m.provider, pid), name: t('Install {name}', { name }) })
   }
   return (
     <div className="scrim">
@@ -737,14 +738,26 @@ export function Avatar() {
   return <button className="avatar" title={kbd(name ? t('{name} · settings ⌘,', { name }) : t('Settings ⌘,'))} aria-label={t('Settings')} onClick={() => set({ view: 'settings' })}><Face name={name} /></button>
 }
 
+/** A number field that saves on blur or Enter, clamped: typing 1 on the way to 14 mustn't wipe the field. */
+function NumIn({ value, min, max, placeholder, set }: { value?: number; min: number; max: number; placeholder: string; set: (n?: number) => void }) {
+  const [draft, setDraft] = useState(value == null ? '' : String(value))
+  useEffect(() => setDraft(value == null ? '' : String(value)), [value])
+  const commit = () => {
+    const n = parseFloat(draft)
+    const v = draft.trim() === '' || isNaN(n) ? undefined : Math.min(max, Math.max(min, n))
+    set(v)
+    setDraft(v == null ? '' : String(v)) // the pref may not change (same value), so re-sync here
+  }
+  return <input type="number" min={min} max={max} value={draft} placeholder={placeholder} onChange={(ev) => setDraft(ev.target.value)} onBlur={commit} onKeyDown={(ev) => ev.key === 'Enter' && ev.currentTarget.blur()} />
+}
+
 /** The Code tab's editor: over the imported look, applied live. */
 function EditorSettings() {
   const e = useSyncExternalStore(onEditorPrefs, editorPrefs)
   const num = (key: 'fontSize' | 'tabSize', label: string, min: number, max: number, dflt: number) => (
     <label className="tgl">
       <span>{label}</span>
-      <input type="number" min={min} max={max} value={e[key] ?? ''} placeholder={String(dflt)} style={{ width: 64 }}
-        onChange={(ev) => { const n = ev.target.valueAsNumber; setEditorPref({ [key]: n >= min && n <= max ? n : undefined }) }} />
+      <NumIn value={e[key]} min={min} max={max} placeholder={String(dflt)} set={(n) => setEditorPref({ [key]: n })} />
     </label>
   )
   return (
@@ -794,7 +807,7 @@ export function Settings() {
     ['profile', '--claude', t('Profile'), () => <>
       <label className="tgl">
         <span>{t('Your name')}</span>
-        <input className="onbin" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => draft.trim() && setPref({ name: draft.trim() })} maxLength={40} aria-label={t('Your name')} />
+        <input className="onbin" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => draft.trim() ? setPref({ name: draft.trim() }) : setDraft(name)} maxLength={40} aria-label={t('Your name')} />
       </label>
       <div className="tgl" style={{ cursor: 'default' }}>
         <span>{t('Picture')}<small>{photo ? t('From your Google account.') : t('Connect Google in Google Calendar (again, if it was connected before) to use your Google picture.')}</small></span>

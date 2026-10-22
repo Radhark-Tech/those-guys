@@ -128,7 +128,7 @@ export function QuickOpen({ pid }: { pid: string }) {
       return { key: f, icon: <FileIcon name={f.slice(cut)} />, label: f.slice(cut), at: at.filter((i) => i >= cut).map((i) => i - cut), hint: f.slice(0, Math.max(0, cut - 1)), hintAt: at.filter((i) => i < cut - 1), right: !term && recent.includes(f) ? t('open') : undefined, run: () => (close(), openFile(pid, abs(pid, f), { line })), side: () => (close(), openToSide(pid, abs(pid, f), { line })) }
     }
     if (!term) return [[...new Set([...recent, ...files])].slice(0, 60).map(hit), 0]
-    return [files.map((f) => [f, fuzzy(term, f) + (recent.includes(f) ? 2 : 0)] as const).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1]).slice(0, 60).map(([f]) => hit(f)), 0]
+    return [files.map((f) => [f, fuzzy(term, f)] as const).filter(([, s]) => s > 0).map(([f, s]) => [f, s + (recent.includes(f) ? 2 : 0)] as const).sort((a, b) => b[1] - a[1]).slice(0, 60).map(([f]) => hit(f)), 0]
   }, [mode, term, line, files, recent, syms, keys, actions])
 
   useEffect(() => {

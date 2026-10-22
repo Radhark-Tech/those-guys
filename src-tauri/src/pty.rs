@@ -10,7 +10,10 @@ use std::{
     fs,
     io::{Read, Write},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc, Arc, Mutex,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager};
@@ -20,12 +23,54 @@ const SIDECAR_BATCH: usize = 8 * 1024;
 
 struct Shell {
     master: Mutex<Box<dyn MasterPty + Send>>,
-    writer: Mutex<Box<dyn Write + Send>>,
+    input: Input,
     child: Mutex<Box<dyn Child + Send + Sync>>,
     pid: Option<u32>,
     cmd: Option<String>,
     /// Recent output, replayed when a pane re-attaches.
     buffer: Mutex<String>,
+}
+
+/// Keystrokes go through a thread: a write blocks once the tty's input queue is full (~1 KB, a program that doesn't
+/// read stdin), which must hold neither the caller nor a Ctrl+C behind it.
+struct Input {
+    queue: mpsc::Sender<(u64, Vec<u8>)>,
+    /// Bumped by an interrupt: what's still queued from before it is dropped.
+    epoch: Arc<AtomicU64>,
+    /// The epoch of the last interrupt that flushed the tty's input queue itself.
+    flushed: Arc<AtomicU64>,
+}
+
+fn input(mut writer: Box<dyn Write + Send>, master: &dyn MasterPty) -> Input {
+    let (queue, rx) = mpsc::channel::<(u64, Vec<u8>)>();
+    let (epoch, flushed) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+    let (current, cleared) = (Arc::clone(&epoch), Arc::clone(&flushed));
+    // its own copy of the fd: the master may be dropped while this thread still runs
+    #[cfg(unix)]
+    let fd = master.as_raw_fd().map(|fd| unsafe { libc::dup(fd) }).filter(|&fd| fd >= 0);
+    #[cfg(not(unix))]
+    let _ = master;
+    std::thread::spawn(move || {
+        for (at, data) in rx {
+            // in pieces, so an interrupt also cuts off the rest of a paste already being written
+            for piece in data.chunks(1024) {
+                if at != current.load(Ordering::SeqCst) || writer.write_all(piece).is_err() {
+                    break;
+                }
+            }
+            let _ = writer.flush();
+            // an interrupt flushed the tty while a piece was blocked mid-write: the rest of it landed after the flush
+            #[cfg(unix)]
+            if let Some(fd) = fd.filter(|_| cleared.load(Ordering::SeqCst) > at) {
+                unsafe { libc::tcflush(fd, libc::TCIFLUSH) };
+            }
+        }
+        #[cfg(unix)]
+        if let Some(fd) = fd {
+            unsafe { libc::close(fd) };
+        }
+    });
+    Input { queue, epoch, flushed }
 }
 
 /// A shell as it was at quit. `pty:create` with its old id starts a new one there, with this output above its prompt
@@ -178,10 +223,11 @@ impl Ptys {
             .map_err(|error| error.to_string())?;
         // unique across restarts: saved panes keep their old id, which must never match a new shell
         let id = format!("pty-{}", uuid::Uuid::new_v4());
+        let input = input(writer, pair.master.as_ref());
         let shell = Arc::new(Shell {
             pid: child.process_id(),
             master: Mutex::new(pair.master),
-            writer: Mutex::new(writer),
+            input,
             child: Mutex::new(child),
             cmd: params
                 .get("cmd")
@@ -306,11 +352,47 @@ impl Ptys {
     }
 
     pub fn write(&self, id: &str, data: &str) {
-        if let Some(shell) = self.get(id) {
-            let mut writer = shell.writer.lock().unwrap();
-            let _ = writer.write_all(data.as_bytes());
-            let _ = writer.flush();
+        let Some(shell) = self.get(id) else { return };
+        let input = &shell.input;
+        // Ctrl+C, Ctrl+Z, Ctrl+\ skip the queue (and drop it). Writing the byte would block with the tty's input queue
+        // full, so do what the tty would: signal the foreground group and flush its input
+        #[cfg(unix)]
+        if let [byte @ (0x03 | 0x1a | 0x1c)] = data.as_bytes() {
+            let epoch = input.epoch.fetch_add(1, Ordering::SeqCst) + 1;
+            let (key, signal) = match byte {
+                0x03 => (libc::VINTR, libc::SIGINT),
+                0x1a => (libc::VSUSP, libc::SIGTSTP),
+                _ => (libc::VQUIT, libc::SIGQUIT),
+            };
+            let master = shell.master.lock().unwrap();
+            if let Some(fd) = master.as_raw_fd() {
+                let mut tio: libc::termios = unsafe { std::mem::zeroed() };
+                // raw mode (no ISIG, or the key remapped) wants the byte itself: it goes through the queue
+                let target = (unsafe { libc::tcgetattr(fd, &mut tio) } == 0
+                    && tio.c_lflag & libc::ISIG != 0
+                    && tio.c_cc[key] == *byte)
+                    .then(|| master.process_group_leader())
+                    .flatten()
+                    .filter(|&group| group > 0);
+                drop(master);
+                // room in the queue: type it, so the tty echoes ^C and does the rest as always
+                let mut room = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
+                if target.is_some() && unsafe { libc::poll(&mut room, 1, 0) } == 1 && room.revents & libc::POLLOUT != 0 {
+                    unsafe { libc::write(fd, [*byte].as_ptr().cast(), 1) };
+                    return;
+                }
+                if let Some(group) = target {
+                    if tio.c_lflag & libc::NOFLSH == 0 {
+                        // marked first: a piece finishing before the flush is cleared by it, one finishing after sees the mark
+                        input.flushed.store(epoch, Ordering::SeqCst);
+                        unsafe { libc::tcflush(fd, libc::TCIFLUSH) };
+                    }
+                    unsafe { libc::kill(-group, signal) };
+                    return;
+                }
+            }
         }
+        let _ = input.queue.send((input.epoch.load(Ordering::SeqCst), data.as_bytes().to_vec()));
     }
 
     pub fn resize(&self, id: &str, cols: u16, rows: u16) {
@@ -356,24 +438,22 @@ impl Ptys {
         let Some(shell) = self.shells.lock().unwrap().remove(id) else {
             return;
         };
-        hang_up(&shell);
+        let groups = hang_up(&shell);
+        if !groups.is_empty() {
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(400));
+                force(&groups);
+            });
+        }
     }
 
     /// Quit: hang up every shell, then SIGKILL any group that ignored it (servers that trap SIGHUP).
     pub fn kill_all(&self) {
         let shells: Vec<(String, Arc<Shell>)> = self.shells.lock().unwrap().drain().collect();
         self.save(&shells);
-        let shells: Vec<Arc<Shell>> = shells.into_iter().map(|(_, shell)| shell).collect();
-        for shell in &shells {
-            hang_up(shell);
-        }
+        let groups: Vec<i32> = shells.iter().flat_map(|(_, shell)| hang_up(shell)).collect();
         std::thread::sleep(Duration::from_millis(400));
-        #[cfg(unix)]
-        for shell in &shells {
-            if let Some(pid) = shell.pid {
-                unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
-            }
-        }
+        force(&groups);
     }
 
     /// Shells with something running, not just a prompt: a job at the prompt, or a command pane still in its `sh -c <cmd>`.
@@ -428,14 +508,33 @@ impl Ptys {
     }
 }
 
-fn hang_up(shell: &Shell) {
+/// SIGHUPs the shell's group and its foreground job's (job control gives each job its own group, which the shell's
+/// SIGHUP misses), returning the groups it reached for `force`.
+fn hang_up(shell: &Shell) -> Vec<i32> {
     #[cfg(unix)]
     if let Some(pid) = shell.pid {
-        if unsafe { libc::kill(-(pid as i32), libc::SIGHUP) } == 0 {
-            return;
+        let foreground = shell.master.lock().unwrap().process_group_leader().filter(|&g| g > 0 && g != pid as i32);
+        let groups: Vec<i32> = [Some(pid as i32), foreground]
+            .into_iter()
+            .flatten()
+            .filter(|&g| unsafe { libc::kill(-g, libc::SIGHUP) } == 0)
+            .collect();
+        if !groups.is_empty() {
+            return groups;
         }
     }
     let _ = shell.child.lock().unwrap().kill();
+    Vec::new()
+}
+
+/// SIGKILL for whatever ignored the hang-up (servers that trap SIGHUP).
+fn force(groups: &[i32]) {
+    #[cfg(unix)]
+    for &group in groups {
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+    #[cfg(not(unix))]
+    let _ = groups;
 }
 
 fn strip_ansi(text: &str) -> String {
@@ -611,10 +710,11 @@ mod tests {
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().unwrap();
         let writer = pair.master.take_writer().unwrap();
+        let input = input(writer, pair.master.as_ref());
         let shell = Arc::new(Shell {
             pid: child.process_id(),
             master: Mutex::new(pair.master),
-            writer: Mutex::new(writer),
+            input,
             child: Mutex::new(child),
             cmd: None,
             buffer: Mutex::new(String::new()),
@@ -724,5 +824,67 @@ mod tests {
         }
         assert_eq!(ptys.busy(&[id.clone()]).len(), 1, "running `sleep` not flagged");
         ptys.kill(&id);
+    }
+
+    #[cfg(unix)]
+    fn wait_until(mut done: impl FnMut() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !done() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        done()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ctrl_c_gets_past_a_paste_stuck_on_a_program_that_never_reads() {
+        let ptys = Ptys::default();
+        let (id, _shell, rx) = spawn(&ptys, "/bin/sh", &["-i"]);
+        ptys.write(&id, "echo rea$((0+1))dy\n");
+        read_until(&rx, "rea1dy\r\n");
+        ptys.write(&id, "sleep 30\n");
+        assert!(wait_until(|| !ptys.busy(&[id.clone()]).is_empty()), "sleep never started");
+        ptys.write(&id, &"x".repeat(64 * 1024)); // fills the tty's input queue: the write blocks
+        ptys.write(&id, "\x03");
+        assert!(wait_until(|| ptys.busy(&[id.clone()]).is_empty()), "Ctrl+C stuck behind the paste");
+        ptys.kill(&id);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ctrl_c_never_blocks_on_a_full_tty_queue() {
+        let ptys = Arc::new(Ptys::default());
+        let (id, _shell, rx) = spawn(&ptys, "/bin/sh", &["-i"]);
+        ptys.write(&id, "echo rea$((0+1))dy\n");
+        read_until(&rx, "rea1dy\r\n");
+        ptys.write(&id, "stty -icanon; sleep 100\n"); // no line limit: the paste fills the raw queue and master writes block
+        assert!(wait_until(|| !ptys.busy(&[id.clone()]).is_empty()), "sleep never started");
+        ptys.write(&id, &"x".repeat(170 * 1024)); // far past the tty queue: a write of the byte itself would block
+        std::thread::sleep(Duration::from_millis(300));
+        let (done, returned) = mpsc::channel();
+        let (p, i) = (Arc::clone(&ptys), id.clone());
+        std::thread::spawn(move || {
+            p.write(&i, "\x03");
+            let _ = done.send(());
+        });
+        assert!(returned.recv_timeout(Duration::from_secs(2)).is_ok(), "Ctrl+C write blocked");
+        assert!(wait_until(|| ptys.busy(&[id.clone()]).is_empty()), "sleep survived Ctrl+C");
+        // nothing of the paste reaches the prompt: leftover x's would turn this into an unknown command
+        ptys.write(&id, "echo do$((0+1))ne\n");
+        assert!(read_until(&rx, "do1ne\r\n").contains("do1ne\r\n"), "paste leaked past Ctrl+C");
+        ptys.kill(&id);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn quit_kills_a_foreground_job_that_ignores_the_hang_up() {
+        let ptys = Ptys::default();
+        let (id, _shell, rx) = spawn(&ptys, "/bin/sh", &["-i"]);
+        ptys.write(&id, "sh -c 'trap \"\" HUP; echo job=$$ end; exec sleep 60'\n");
+        let out = read_until(&rx, " end\r\n");
+        let job: i32 = out.split("\njob=").nth(1).and_then(|s| s.split_whitespace().next()).and_then(|s| s.parse().ok()).expect(&out);
+        assert!(wait_until(|| !ptys.busy(&[id.clone()]).is_empty()), "job never took the foreground");
+        ptys.kill_all();
+        assert!(wait_until(|| unsafe { libc::kill(job, 0) } != 0), "job that ignores SIGHUP survived quit");
     }
 }

@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { desktop, secrets } from '../sidecar/host'
-import { load, save } from './store'
+import { load, replaceFile, save } from './store'
 import { home } from './workflows'
 import { openActions } from './meetings'
 import { gitBase, gitBranches, gitFetch, gitStatus, gitSwitch } from './git'
@@ -24,11 +24,14 @@ function readFile(): File {
   try {
     const j = JSON.parse(readFileSync(file(), 'utf8'))
     return { local: Array.isArray(j.local) ? j.local.filter((x: any) => typeof x?.text === 'string') : [], marks: j.marks && typeof j.marks === 'object' ? j.marks : {} }
-  } catch {
+  } catch (e: any) {
+    if (e?.code === 'ENOENT') return { local: [], marks: {} }
+    if (!(e instanceof SyntaxError)) throw e // unreadable isn't empty: saving over it would wipe it
+    renameSync(file(), `${file()}.corrupt-${Date.now()}`) // torn: kept aside, like store.load, and the list starts over
     return { local: [], marks: {} }
   }
 }
-const write = (f: File) => (mkdirSync(home(), { recursive: true }), writeFileSync(file(), JSON.stringify(f, null, 2) + '\n'))
+const write = (f: File) => (mkdirSync(home(), { recursive: true }), writeFileSync(file() + '.tmp', JSON.stringify(f, null, 2) + '\n'), replaceFile(file() + '.tmp', file()))
 const WEEK = 7 * 86_400_000
 const marked = (marks: File['marks']) => (x: Task): Task => ({ ...x, ...marks[x.key] })
 

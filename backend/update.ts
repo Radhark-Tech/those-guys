@@ -1,9 +1,10 @@
 import { app, desktop, dialog } from '../sidecar/host'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, readdir } from 'node:fs/promises'
+import { access, mkdtemp, readdir } from 'node:fs/promises'
+import { constants } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { getPrefs, setPrefs } from './look'
 import { t } from '../shared/i18n'
 import type { Release } from '../shared/contracts'
@@ -46,6 +47,10 @@ async function installWin(tag: string): Promise<void> {
 // and swaps it over the running bundle once this process exits, then relaunches.
 // Permissions survive only if every build is signed with the same certificate (build.mac.identity).
 async function install(tag: string): Promise<void> {
+  const current = resolve(process.execPath, '../../..') // …/Those guys.app/Contents/MacOS/Those guys
+  // the swap runs after quit with nobody to tell: an app run from the dmg or a folder it can't write to fails here instead
+  const movable = !current.startsWith('/Volumes/') && !current.includes('/AppTranslocation/') && (await access(dirname(current), constants.W_OK).then(() => true, () => false))
+  if (!movable) throw new Error(t('Move Those guys to Applications (or a folder you can write to) and try again.'))
   const dir = await mkdtemp(join(tmpdir(), 'those-guys-update-'))
   await run('gh', ['release', 'download', tag, '-R', REPO, '-p', GLOB, '-D', dir], { timeout: 600000 })
   const dmg = (await readdir(dir)).find((f) => f.endsWith('.dmg'))
@@ -60,7 +65,6 @@ async function install(tag: string): Promise<void> {
   } finally {
     await run('hdiutil', ['detach', mnt, '-force']).catch(() => {})
   }
-  const current = resolve(process.execPath, '../../..') // …/Those guys.app/Contents/MacOS/Those guys
   // Waits for the app to quit (the shell, our parent; the quit dialog can still cancel, the swap then happens on the next quit).
   // Moves the old bundle aside first and puts it back if the new one can't take its place. Launch Services then forgets the
   // staged copy and re-reads the installed one: a copy of another version known to it keeps WidgetKit from redrawing the widgets.
@@ -71,11 +75,16 @@ mv "$1" "$2.old" && { mv "$2" "$1" || mv "$2.old" "$1"; }; rm -rf "$2.old"; "$LS
   app.quit()
 }
 
+let installing = false // a download under way or staged for the next quit: another check must not start a second one
 let offered = '' // the release already offered this run: Later means until the next launch or a newer release
 // ponytail: goes through the user's `gh` login since the repo is private; no gh or no login = no prompt.
 /** At launch and hourly while open (index.ts); `manual` (Check for Updates…) asks again and says when there's nothing new. */
 export async function checkForUpdate(manual = false): Promise<void> {
   if (!app.packaged) return
+  if (installing) {
+    if (manual) void dialog.ask({ title: t('An update is on its way'), detail: t('It installs when Those guys quits.'), buttons: ['OK'] })
+    return
+  }
   try {
     const { stdout } = await run('gh', ['api', `repos/${REPO}/releases/latest`, '--jq', '[.tag_name, .html_url, ([.assets[].name] | join("/"))] | @tsv'], { timeout: 15000 })
     const [tag, url, assets = ''] = stdout.trim().split('\t')
@@ -92,8 +101,10 @@ export async function checkForUpdate(manual = false): Promise<void> {
       cancel: 1,
     })
     if (response === 2) return void desktop.open(url)
-    if (response !== 0) return
+    if (response !== 0 || installing) return
+    installing = true
     await (isWin ? installWin : install)(tag).catch((err) => {
+      installing = false
       dialog.ask({ kind: 'error', title: t('Update failed'), detail: String(err?.message ?? err), buttons: [t('Open on GitHub'), 'OK'] })
         .then((response) => { if (response === 0) void desktop.open(url) })
     })

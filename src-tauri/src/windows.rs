@@ -78,6 +78,24 @@ pub fn create(app: &AppHandle, id: u64, options: &Value, hash: &str) -> Result<(
     if std::env::var_os("TG_BENCH").is_some() {
         builder = builder.initialization_script("window.__TG_BENCH__ = true");
     }
+    // the window only ever shows the app's own page: a link clicked anywhere (a meeting summary, a PR body) opens in the
+    // browser instead of replacing the app; about: is the review's sandboxed srcdoc frame, dev_url the dev server (any port)
+    let dev_url = app.config().build.dev_url.clone().filter(|_| cfg!(debug_assertions));
+    builder = builder
+        .on_navigation(move |url| {
+            let dev = dev_url.as_ref().is_some_and(|d| d.origin() == url.origin());
+            let app = dev || matches!(url.scheme(), "tauri" | "about" | "blob" | "data") || url.host_str() == Some("tauri.localhost");
+            if !app && matches!(url.scheme(), "http" | "https") {
+                let _ = crate::native::open_external(url.as_str());
+            }
+            app
+        })
+        .on_new_window(|url, _| {
+            if matches!(url.scheme(), "http" | "https" | "mailto") {
+                let _ = crate::native::open_external(url.as_str());
+            }
+            tauri::webview::NewWindowResponse::Deny
+        });
     // the page keeps painting while the window is behind others: shells and agents stream into it
     builder = builder.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
     #[cfg(target_os = "macos")]

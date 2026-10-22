@@ -369,8 +369,8 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
         )}
       </div>
       <footer className="cstatus">
-        {!loose && <span className="sb remote" title={projectOf(pid)?.path}><Ci name="remote" />{projectOf(pid)?.name}</span>}
-        {st && <button className="sb" title={t('Switch branch')} onClick={(e) => popAt(e.currentTarget, <BranchPop pid={pid} />)}><Ci name="git-branch" />{st.branch}{st.dirty ? '*' : ''}</button>}
+        {!loose && <span className="sb remote shrink" title={projectOf(pid)?.path}><Ci name="remote" /><span className="sbt">{projectOf(pid)?.name}</span></span>}
+        {st && <button className="sb shrink" title={t('Switch branch')} onClick={(e) => popAt(e.currentTarget, <BranchPop pid={pid} />)}><Ci name="git-branch" /><span className="sbt">{st.branch}{st.dirty ? '*' : ''}</span></button>}
         {st && <button className="sb" disabled={syncing} title={t('Sync: {behind} to pull, {ahead} to push', { behind: st.behind, ahead: st.ahead })} onClick={sync}><Ci name="sync" className={syncing ? 'spin' : undefined} />{st.behind}↓ {st.ahead}↑</button>}
         {!loose && <button className="sb" title={kbd(t('Problems ⇧⌘M'))} onClick={() => togglePanel(pid, 'problems')}><Ci name="error" className="e" />{errors}<Ci name="warning" className="w" />{problems.filter((m) => m.severity === monaco.MarkerSeverity.Warning).length}</button>}
         {!loose && ports > 0 && <button className="sb" title={t('Ports')} onClick={() => togglePanel(pid, 'ports')}><Ci name="radio-tower" />{ports}</button>}

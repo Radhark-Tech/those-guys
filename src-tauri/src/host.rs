@@ -106,7 +106,6 @@ pub async fn handle(app: AppHandle, method: String, params: Value) -> Result<Val
         }
         "image.convert" => blocking(move || crate::native::convert_image(&params)).await?,
         "notify.show" => crate::native::notify(&app, &params).map(ok),
-        "notify.close" => Ok(Value::Null),
         // the machine
         "power.block" => {
             state.awake.block(number(&params, "id")?);

@@ -40,10 +40,15 @@ export function withLock<T>(name: string, f: () => T): T {
   }
 }
 
+/** A missing file is the fallback; an unreadable one throws, so a save never writes over data it couldn't read. */
 export function load<T>(name: string, fallback: T): T {
+  const file = join(dataDir(), name)
   try {
-    return JSON.parse(readFileSync(join(dataDir(), name), 'utf8')) as T
-  } catch {
+    return JSON.parse(readFileSync(file, 'utf8')) as T
+  } catch (e: any) {
+    if (e?.code === 'ENOENT') return fallback
+    if (!(e instanceof SyntaxError)) throw e
+    renameSync(file, `${file}.corrupt-${Date.now()}`) // set aside for a hand fix; the next save starts over
     return fallback
   }
 }
@@ -86,6 +91,8 @@ export function appendLineAsync(name: string, obj: unknown): Promise<void> {
   return next
 }
 
+/** Writes still queued for this file: what's on disk is behind. */
+export const appending = (name: string) => appendQueues.has(join(dataDir(), name))
 export const flushAppends = () => Promise.all([...appendQueues.values()]).then(() => undefined)
 
 export function readLines<T>(name: string): T[] {

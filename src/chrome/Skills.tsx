@@ -3,7 +3,7 @@ import { useApp, acctColor, acctIcon, acctName, toast } from '../state/store'
 import { confirmDlg } from '../ui'
 import { call, mod, kbd } from '../api'
 import { AGENT_NAME, type Provider, type Skill } from '../../shared/types'
-import { t } from '../../shared/i18n'
+import { t, dateLocale } from '../../shared/i18n'
 
 /** A shared skill as skills:export writes it: every file of its folder, base64. */
 interface Tg { tg: 1; kind: 'skill'; name: string; provider?: Provider; app?: string; exported?: number; files: Record<string, string> }
@@ -17,20 +17,25 @@ const parseTg = (text: string): Tg | null => {
 }
 const bytes = (b64: string) => Math.floor((b64.length * 3) / 4)
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${Math.round(n / 1024)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`)
+// the open skill and its draft, kept while another view is shown (this one unmounts)
+let kept: { sel: { accountId: string; name: string } | null; text: string; saved: string } = { sel: null, text: '', saved: '' }
 const RUNS = /(^|\/)scripts\/|\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|ps1|bat|exe)$/i
 
 /** Every account's skills (<home>/skills/<name>/SKILL.md), each one editable in place. */
 export function SkillsView() {
   const accounts = useApp((s) => s.accounts)
   const [lists, setLists] = useState<Record<string, Skill[]>>({})
-  const [sel, setSel] = useState<{ accountId: string; name: string } | null>(null)
-  const [text, setText] = useState('')
-  const [saved, setSaved] = useState('')
+  const [sel, setSel] = useState(kept.sel)
+  const [text, setText] = useState(kept.text)
+  const [saved, setSaved] = useState(kept.saved)
+  kept = { sel, text, saved }
+  const draft = useRef(kept.text !== kept.saved) // came back to unsaved edits: don't read over them
   const reload = () => Promise.all(accounts.map(async ({ account: a }) => [a.id, await call('skills:list', a.id)] as const)).then((e) => setLists(Object.fromEntries(e)))
   useEffect(() => {
     reload()
   }, [accounts])
   useEffect(() => {
+    if (draft.current) return void (draft.current = false)
     if (sel) call('skills:read', sel.accountId, sel.name).then((t) => { setText(t); setSaved(t) })
   }, [sel?.accountId, sel?.name])
 
@@ -151,8 +156,8 @@ function ImportDlg({ text, tg, lists, onClose, onDone }: { text: string; tg: Tg;
         <dl>
           <dt>{t('Made for')}</dt>
           <dd>{made} <span className={`pill ${tg.provider === provider ? 'ok' : 'w'}`}>{tg.provider === provider ? t('matches') : t('different agent')}</span></dd>
-          {tg.exported && <><dt>{t('Shared')}</dt><dd>{new Date(tg.exported).toLocaleDateString()}{tg.app && ` · those guys ${tg.app}`}</dd></>}
-          <dt>{t('Files')}</dt><dd>{t('{n} files', { n: files.length })} · {size(files.reduce((s, f) => s + f.n, 0))}</dd>
+          {tg.exported && <><dt>{t('Shared')}</dt><dd>{new Date(tg.exported).toLocaleDateString(dateLocale())}{tg.app && ` · those guys ${tg.app}`}</dd></>}
+          <dt>{t('Files')}</dt><dd>{files.length === 1 ? t('1 file') : t('{n} files', { n: files.length })} · {size(files.reduce((s, f) => s + f.n, 0))}</dd>
         </dl>
         <ul className="files">
           {files.map((f) => <li key={f.path}>{f.path}{RUNS.test(f.path) ? <span className="run">{t('runs code')}</span> : <span>{size(f.n)}</span>}</li>)}

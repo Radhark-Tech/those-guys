@@ -95,6 +95,8 @@ export function route(url: string, show: () => void, send: (channel: string, pay
   else if (what === 'meeting' && rest[0]) tell('meetings:open', { id: rest[0] })
   else if (what === 'record' && rest[0]) {
     const ev = gcal.eventFor(rest[0])
-    if (ev) tell('cal:record', ev)
+    // a link anyone can build from an invite: the page asks first when it isn't about to start; an ended one opens Meetings
+    if (ev && Date.now() < ev.end) tell('cal:record', ev)
+    else if (ev) tell('cal:home', null)
   } else if (what === 'review') tell('prs:open', rest.length === 3 ? { repo: `${rest[0]}/${rest[1]}`, number: Number(rest[2]) } : {})
 }

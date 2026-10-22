@@ -247,6 +247,11 @@ export const prose = (text: string): ReactNode[] => {
   return out
 }
 
+// entries never change once logged: each one's markdown is parsed once
+const proseCache = new WeakMap<object, ReactNode[]>()
+const planCache = new WeakMap<object, ReactNode[]>()
+const cached = <E extends object>(c: WeakMap<object, ReactNode[]>, e: E, f: (e: E) => ReactNode[]) => c.get(e) ?? (c.set(e, f(e)), c.get(e)!)
+
 /** A plan's markdown, terminal-style: headings bold, bullets and `code`/**bold** inline. */
 export const md = (text: string): ReactNode[] =>
   text.split('\n').map((l, i) => {
@@ -261,9 +266,18 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
   const ref = useRef<HTMLDivElement>(null)
   const first = renderEntries.findIndex((e) => e.t !== 'switch') // model switches alone don't count as a conversation
   const stick = useRef(true)
+  const seen = useRef(renderEntries.length)
   useLayoutEffect(() => {
+    if (renderEntries.slice(seen.current).some((e) => e.t === 'user')) stick.current = true // you just sent (its turn_start lands in the same batch): follow it
+    seen.current = renderEntries.length
     if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight
   }, [renderEntries.length, busy])
+  useEffect(() => { // the composer or find bar growing shrinks it: keep the end in view
+    const el = ref.current!
+    const ro = new ResizeObserver(() => { if (stick.current) el.scrollTop = el.scrollHeight })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const flows = new Map<string, WorkflowView>() // workflows that ended, from the log
   const results = new Map<string, Extract<LogEntry, { t: 'tool_result' }>>()
@@ -317,7 +331,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         const cmd = /^\/\S+ isn't available in this environment\.?$/.test(e.text.trim()) && asked.startsWith('/') ? terminalCmd(accountId, asked) : ''
         out.push(
           <div key={k} style={at}>
-            <span className="bl">●</span> {prose(e.text)}
+            <span className="bl">●</span> {cached(proseCache, e, (e) => prose(e.text))}
             {cmd && <div><button className="btn go fix" onClick={() => addPane(pid, 'shell', { cmd, name: asked.split(/\s/)[0] })}>{t('Run in terminal')}</button> <span className="res">{t('opens Claude Code in a shell pane')}</span></div>}
           </div>
         )
@@ -341,12 +355,13 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         // an allowed call already shows as its tool line; only a refusal needs its own line (and a worker's answer, asked here)
         if (answered.get(e.reqId) === 'deny') out.push(<div key={k} className="res">  ⎿  <span className="er">{t('Denied')}</span> {e.role && <b>{e.role} · </b>}{e.tool}({e.summary})</div>)
         else if (!answered.has(e.reqId))
-          out.push(<Permission key={k} reqId={e.reqId} tool={e.tool} summary={e.summary} role={e.role} />)
+          // a turn that ended without an answer (a quit or crash) can't take one any more
+          out.push(busy ? <Permission key={k} reqId={e.reqId} tool={e.tool} summary={e.summary} role={e.role} /> : <div key={k} className="res">  ⎿  <span className="er">{t('Dismissed')}</span> {e.tool}({e.summary})</div>)
         else if (e.role) out.push(<div key={k} className="res">  ⎿  {t('Allowed')} <b>{e.role}</b> · {e.tool}({e.summary})</div>)
         break
       case 'question': {
         if (e.blocked) {
-          if (!replies.has(e.reqId)) { out.push(<Blocked key={k} reqId={e.reqId} question={e.questions[0]?.question ?? ''} items={e.blocked} />); break }
+          if (!replies.has(e.reqId) && busy) { out.push(<Blocked key={k} reqId={e.reqId} question={e.questions[0]?.question ?? ''} items={e.blocked} />); break }
           const a = replies.get(e.reqId)
           const n = a ? Object.keys(a).length : 0
           out.push(
@@ -359,7 +374,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
           )
           break
         }
-        if (!replies.has(e.reqId)) { out.push(<Questions key={k} reqId={e.reqId} questions={e.questions} ship={e.ship} />); break }
+        if (!replies.has(e.reqId) && busy) { out.push(<Questions key={k} reqId={e.reqId} questions={e.questions} ship={e.ship} />); break }
         const a = replies.get(e.reqId)
         out.push(
           <div key={k} style={at}>
@@ -375,7 +390,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         out.push(
           <div key={k} className="plan">
             <div className="pt">{t('◈ Plan')}</div>
-            <div className="pb">{md(e.plan)}</div>
+            <div className="pb">{cached(planCache, e, (e) => md(e.plan))}</div>
             {r ? <div className="res">⎿  {'feedback' in r ? <>{t('Kept planning')}{r.feedback && <>: <b>{r.feedback}</b></>}</> : <>{t('Approved')}{r.model && <> · {t('implemented by')} <b>{modelLabel(r.model)}</b> · {acctName(r.model.accountId)}</>}{r.team && <> · {t('orchestrated by a team')}</>}</>}</div>
                : <PlanChoice reqId={e.reqId} chatId={chatId} pid={pid} plan={e.plan} />}
             {r && 'implement' in r && r.team && <TeamCard pid={pid} from={chatId} />}
@@ -526,6 +541,9 @@ function arrows(e: KeyboardEvent<HTMLElement>) {
   opts[(i + (e.key === 'ArrowDown' ? 1 : opts.length - 1)) % opts.length]?.focus()
 }
 
+/** A prompt takes focus only in the pane you're in (or the quick bar, no pane): else your next keypress there would answer it. */
+const ours = (el: HTMLElement | null) => !el?.closest('.pane:not(.focus)')
+
 /** Claude's AskUserQuestion, one question at a time; typing your own answer is always an option. */
 function Questions({ reqId, questions, ship }: { reqId: string; questions: Question[]; ship?: boolean }) {
   const [step, setStep] = useState(0)
@@ -538,7 +556,7 @@ function Questions({ reqId, questions, ship }: { reqId: string; questions: Quest
   const picked = picks[q.question] ?? []
   const other = others[q.question] ?? ''
   useEffect(() => {
-    box.current?.querySelector<HTMLElement>('.opt')?.focus()
+    if (ours(box.current)) box.current?.querySelector<HTMLElement>('.opt')?.focus()
   }, [step])
 
   const go = (i: number) => {
@@ -604,7 +622,7 @@ function Blocked({ reqId, question, items }: { reqId: string; question: string; 
   const [instead, setInstead] = useState('')
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    box.current?.querySelector<HTMLElement>('.opt')?.focus()
+    if (ours(box.current)) box.current?.querySelector<HTMLElement>('.opt')?.focus()
   }, [])
   const picked = items.filter((_, i) => !off.includes(i))
   // answered by rule (the action when there's none), as the adapter matches them
@@ -648,7 +666,7 @@ function PlanChoice({ reqId, chatId, pid, plan }: { reqId: string; chatId: strin
   const [feedback, setFeedback] = useState('')
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    box.current?.querySelector<HTMLElement>('.opt')?.focus()
+    if (ours(box.current)) box.current?.querySelector<HTMLElement>('.opt')?.focus()
   }, [])
   const reply = (r: PlanReply) => call('chats:plan', reqId, r)
   const cur = useApp((s) => s.chats[chatId]?.meta.model)
@@ -710,12 +728,13 @@ function PlanChoice({ reqId, chatId, pid, plan }: { reqId: string; chatId: strin
 
 function Permission({ reqId, tool, summary, role }: { reqId: string; tool: string; summary: string; role?: string }) {
   const first = useRef<HTMLButtonElement>(null)
+  const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    first.current?.focus()
+    if (ours(box.current)) first.current?.focus()
   }, [])
   const answer = (d: 'allow' | 'always' | 'deny') => call('chats:permission', reqId, d)
   return (
-    <div className="box" onKeyDown={(e) => { arrows(e); if (e.key === '1') answer('allow'); if (e.key === '2') answer('always'); if (e.key === '3' || e.key === 'Escape') answer('deny') }}>
+    <div className="box" ref={box} onKeyDown={(e) => { arrows(e); if (e.key === '1') answer('allow'); if (e.key === '2') answer('always'); if (e.key === '3' || e.key === 'Escape') answer('deny') }}>
       <div className="q">{role && <><b>{t('The {role} wants to run', { role })}</b>{'\n'}</>}{tool}  <code>{summary}</code>{'\n'}{role ? t("Your team's permission mode doesn't cover it. Allow it?") : t('Do you want to proceed?')}</div>
       <button className="opt" ref={first} onClick={() => answer('allow')}>{role ? t('1. Yes, once') : t('1. Yes')}</button>
       <button className="opt" onClick={() => answer('always')}>{role ? t('2. Yes, and don’t ask again for {tool} from the {role}', { tool, role }) : t('2. Yes, and don’t ask again for {tool} in this chat', { tool })}</button>

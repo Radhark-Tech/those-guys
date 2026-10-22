@@ -2,7 +2,7 @@ import { app, Window, backend, dialog, desktop, clipboard, image, menu, tray, po
 import { pathToFileURL } from 'node:url'
 import { join, basename, dirname, normalize, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { CONSOLE, FILES, QUICK, isPrPid, type Project } from '../shared/types'
@@ -127,19 +127,6 @@ async function readRemote(p: Project): Promise<boolean> {
   })
 }
 
-/**
- * Files opened from Finder or Explorer (Open With, double-click, dropped on the dock icon): no project, just these files.
- * macOS can send them before the app is ready, so they wait until the renderer takes them.
- */
-let pendingFiles: string[] = []
-function openFile(path: string) {
-  if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return
-  pendingFiles.push(path)
-  if (started) chats.send('files:open', null)
-}
-let started = false // the app is up: files opened before that wait for the page to take them
-app.on('open-file', openFile)
-
 let mainWin: Window | null = null
 function createWindow() {
   const win = (mainWin = new Window({
@@ -150,7 +137,6 @@ function createWindow() {
     ...(isWin
       ? { titleBarStyle: 'hidden' as const } // the top bar is the title bar; the page draws the caption buttons
       : { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 19 } }), // centered on the tab row (top bar's bottom 34px)
-    backgroundColor: '#151626',
   }))
   chats.attach(win.page)
   widgets.pageLoading()
@@ -680,13 +666,6 @@ if (app.packaged && !isWin) {
   tell('shell.path', { path: process.env.PATH })
 }
 
-// Windows opens files (Open With, double-click) by starting the app with them: the shell keeps one app, and hands the files to it.
-app.on('second-instance', (argv: string[]) => {
-  argv.slice(1).forEach(openFile)
-  chats.showApp()
-})
-if (isWin && app.packaged) process.argv.slice(1).forEach(openFile)
-
 /** What a saved pref change does here; the renderer's side is its own (a language change reloads it). */
 function prefsChanged(p: Partial<Prefs>) {
   if (p.awake !== undefined) setAwake(p.awake)
@@ -703,7 +682,6 @@ function applyLang() {
 serve('boot', () => ({ lang: getLang() }))
 
 app.ready().then(() => {
-  started = true
   startLog()
   applyLang()
   // tg-asset://look/<file> serves the imported theme and icon files, tg-asset://img/<name> pasted images, tg-asset://out/<pid>/<name> agent output, tg-asset://meet/<id>/<file> meeting snapshots (read-only, those folders only).
@@ -825,6 +803,7 @@ app.onQuit(async () => {
     await Promise.race([sync.syncNow(), new Promise((r) => setTimeout(r, 5000))]) // the last turns, to the other computers; best effort
     quitting = true
     await Promise.all([stopWork(), pty.killAll()])
+    await chats.flushLogs().catch(() => {}) // the denials of prompts the stop just answered, before the sidecar goes
   } finally {
     asking = false
   }

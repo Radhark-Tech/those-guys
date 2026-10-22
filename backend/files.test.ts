@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, existsSync, readFileSync, realpathSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, existsSync, readFileSync, realpathSync, lstatSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 vi.mock('../sidecar/host', () => ({ desktop: {} }))
 const execFile = vi.hoisted(() => vi.fn())
 vi.mock('node:child_process', () => ({ execFile }))
-import { pWrite, search } from './files'
+import { pWrite, pRename, renamePath, search, matcher } from './files'
 
 const writeText = (root: string, p: string, text: string) => pWrite([root], p, new TextEncoder().encode(text))
 
@@ -37,6 +37,30 @@ describe('project boundary', () => {
     await expect(writeText(root, join(root, 'link.txt'), 'x')).rejects.toThrow(/outside/)
     expect(readFileSync(outside, 'utf8')).toBe('keep')
   })
+
+  it('renames a symlink itself, not what it points to', async () => {
+    mkdirSync(join(root, 'pkg'))
+    symlinkSync('pkg', join(root, 'link'))
+    await renamePath(root, join(root, 'link'), join(root, 'link2'))
+    expect(existsSync(join(root, 'pkg'))).toBe(true)
+    expect(lstatSync(join(root, 'link2')).isSymbolicLink()).toBe(true)
+  })
+
+  it('renames by case only, even where the disk ignores case', async () => {
+    writeFileSync(join(root, 'case.txt'), '')
+    await renamePath(root, join(root, 'case.txt'), join(root, 'CASE.txt'))
+    expect(readdirSync(root)).toContain('CASE.txt')
+  })
+
+  it('editor rename (file provider) moves a link itself and renames by case', async () => {
+    mkdirSync(join(root, 'pkg'))
+    symlinkSync('pkg', join(root, 'link'))
+    await pRename([root], join(root, 'link'), join(root, 'link2'))
+    expect(lstatSync(join(root, 'link2')).isSymbolicLink()).toBe(true)
+    writeFileSync(join(root, 'case.txt'), '')
+    await pRename([root], join(root, 'case.txt'), join(root, 'CASE.txt'))
+    expect(readdirSync(root)).toContain('CASE.txt')
+  })
 })
 
 describe('search', () => {
@@ -65,6 +89,11 @@ describe('search', () => {
 })
 
 describe('replace in files', () => {
+  it('whole word and smart case match like rg', () => {
+    expect([...'run --force now\nx--force\n'.matchAll(matcher('--force', { wholeWord: true }))].map((m) => m.index)).toEqual([4])
+    expect(matcher('a\\S', { regex: true }).flags).toContain('i')
+  })
+
   it('matches like the search: literal, smart case, whole word, regex groups', async () => {
     const { replaceIn } = await import('./files')
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'tg-repl-')))

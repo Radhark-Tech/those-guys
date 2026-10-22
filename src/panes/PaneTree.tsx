@@ -9,6 +9,12 @@ import { ChatPane, CHAT_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from './ChatPane
 import { CONSOLE } from '../../shared/types'
 import { t } from '../../shared/i18n'
 
+const Ico = ({ d }: { d: string }) => <svg className="g" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
+const SPLIT_RIGHT = <Ico d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM12 4v16" />
+const SPLIT_DOWN = <Ico d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 12h18" />
+const FULL = <Ico d="M14 4h6v6M10 20H4v-6M20 4l-6 6M4 20l6-6" />
+const UNFULL = <Ico d="M4 14h6v6M20 10h-6V4M14 10l6-6M10 14l-6 6" />
+
 // 'New chat' is the stored default name (main and actions.ts compare it), so it's translated only where shown.
 
 export function paneMenu(pid: string, sid: number | null): MenuItem[] {
@@ -28,9 +34,9 @@ export function paneMenu(pid: string, sid: number | null): MenuItem[] {
     { heading: shown(pane.name) },
     ...(s?.panes.length === 1 && pane.kind === 'chat' ? [] : [{ icon: '✎', label: t('Rename pane'), onClick: () => document.querySelector<HTMLElement>(`[data-sid="${sid}"] .ph b`)?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) }]),
     ...(focus != null && focus !== sid && !zoomed ? [{ icon: '⇄', label: t('Swap with focused pane'), onClick: () => swapPanes(pid, sid, focus) }] : []),
-    { icon: '◫', label: t('Split right'), kbd: '⌘D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },
-    { icon: '⊟', label: t('Split down'), kbd: '⌘⇧D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' }) },
-    { icon: zoomed ? '⤡' : '⤢', label: zoomed ? t('Exit full size') : t('Full size'), kbd: '⌘⇧↩', onClick: () => toggleZoom(pid, sid) },
+    { icon: SPLIT_RIGHT, label: t('Split right'), kbd: '⌘D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },
+    { icon: SPLIT_DOWN, label: t('Split down'), kbd: '⌘⇧D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' }) },
+    { icon: zoomed ? UNFULL : FULL, label: zoomed ? t('Exit full size') : t('Full size'), kbd: '⌘⇧↩', onClick: () => toggleZoom(pid, sid) },
     ...(pane.kind === 'shell' ? [{ icon: '●', label: t('Change color'), onClick: () => recolorPane(pid, sid) }] : []),
     { sep: true },
     ...add,
@@ -109,7 +115,7 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
           suppressContentEditableWarning
           onDoubleClick={(e) => { setEditing(true); requestAnimationFrame(() => { const el = e.target as HTMLElement; el.focus(); getSelection()?.selectAllChildren(el) }) }}
           onBlur={(e) => { setEditing(false); const v = e.currentTarget.textContent?.trim(); if (v && v !== shown(pane.name)) renamePane(pid, sid, v); else e.currentTarget.textContent = shown(pane.name) }}
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLElement).blur() } }}
+          onKeyDown={(e) => { if (e.key === 'Escape') e.currentTarget.textContent = shown(pane.name); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur() } }}
         >{shown(pane.name)}</b>}
         <span className="pmeta">{chat ? modelLabel(chat.meta.model) : pane.cmd ?? 'zsh'}</span>
         <span className="grow" />
@@ -117,10 +123,10 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
           <button className={`pa ctx${chat.meta.ctx > 60 ? ' hot' : ''}`} disabled={chat.busy} title={t('Context {n}% used · click to /compact', { n: chat.meta.ctx }) + (acct(chat.meta.model.accountId)?.account.provider === 'antigravity' ? `\n${t('Context only. agy reports no cost or plan limits.')}` : '')}
             onClick={() => call('chats:compact', pane.chatId!)}>{t('compact ({n}%)', { n: chat.meta.ctx })}</button>
         )}
-        <button className="pa" title={kbd(t('Split right ⌘D'))} onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' })}>◫</button>
-        <button className="pa" title={kbd(t('Split down ⌘⇧D'))} onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' })}>⊟</button>
-        <button className="pa" title={kbd(zoomed ? t('Back to the layout ⌘⇧↩') : t('Full size ⌘⇧↩'))} aria-pressed={zoomed} onClick={() => toggleZoom(pid, sid)}>{zoomed ? '⤡' : '⤢'}</button>
-        <button className="pa fin" title={kbd(t('Close pane ⌘W'))} onClick={() => closePane(pid, sid)}>
+        <button className="pa" title={kbd(t('Split right ⌘D'))} aria-label={t('Split right')} onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' })}>{SPLIT_RIGHT}</button>
+        <button className="pa sdown" title={kbd(t('Split down ⌘⇧D'))} aria-label={t('Split down')} onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' })}>{SPLIT_DOWN}</button>
+        <button className="pa full" title={kbd(zoomed ? t('Back to the layout ⌘⇧↩') : t('Full size ⌘⇧↩'))} aria-label={t('Full size')} aria-pressed={zoomed} onClick={() => toggleZoom(pid, sid)}>{zoomed ? UNFULL : FULL}</button>
+        <button className="pa fin" title={kbd(t('Close pane ⌘W'))} aria-label={t('Close pane')} onClick={() => closePane(pid, sid)}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
         </button>
       </header>
@@ -205,7 +211,7 @@ function ZoomStrip({ pid, sids, zoom }: { pid: string; sids: number[]; zoom: num
     c.addEventListener('scrollend', settle)
     return () => c.removeEventListener('scrollend', settle)
   }, [pid, zoom, side, sids.join()])
-  return <div className="tiles zoomstrip" ref={ref}>{sids.map((sid) => <PaneBox key={sid} pid={pid} sid={sid} />)}</div>
+  return <div className="tiles zoomstrip" data-pid={pid} ref={ref}>{sids.map((sid) => <PaneBox key={sid} pid={pid} sid={sid} />)}</div>
 }
 
 export function PaneTree({ pid }: { pid: string }) {
@@ -217,7 +223,7 @@ export function PaneTree({ pid }: { pid: string }) {
   if (taken) return <div className="tiles" />
   if (tree && zoom != null && leaves(tree).includes(zoom)) return <ZoomStrip pid={pid} sids={leaves(tree)} zoom={zoom} />
   return (
-    <div className="tiles" onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, paneMenu(pid, null)) }}>
+    <div className="tiles" data-pid={pid} onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, paneMenu(pid, null)) }}>
       {tree && (isLeaf(tree) ? <PaneBox pid={pid} sid={tree.sid} /> : <SplitView pid={pid} node={tree} path={[]} />)}
     </div>
   )

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp, set, acctIcon, acctLogo, modelLabel, defaultModel, effortLabel, toast } from '../state/store'
 import { openTeam, refreshTeams } from '../state/actions'
 import { popAt, menuAt, confirmDlg, NewButton } from '../ui'
@@ -104,18 +104,29 @@ function Editor({ initial }: { initial: Team }) {
   }
   const dirty = core(f) !== core(initial)
 
+  // the save in flight: a later one waits for it, and a new team's second save (⌘S twice) is that same one, not a second file
+  const saving = useRef<Promise<void> | null>(null)
   const save = async () => {
     const why = !f.name.trim() ? t('Give it a name.') : !f.model.accountId ? t('Pick a model for the orchestrator.') : !f.workers.length ? t('Add at least one worker.') : f.workers.some((w) => !w.role.trim()) ? t('Every worker needs a role.') : ''
     if (why) return toast(why)
-    try {
-      const saved = await call('teams:save', { ...f, error: undefined })
-      setF(saved)
-      set({ teamSel: saved.id })
-      await refreshTeams()
-      if (isNew) toast(t('Saved. Use it from New terminal → Orchestrate… in any project.'))
-    } catch (err) {
-      toast(errText(err))
+    if (saving.current) {
+      await saving.current
+      if (isNew) return
     }
+    const p = (async () => {
+      try {
+        const saved = await call('teams:save', { ...f, error: undefined })
+        setF(saved)
+        set({ teamSel: saved.id })
+        await refreshTeams()
+        if (isNew) toast(t('Saved. Use it from New terminal → Orchestrate… in any project.'))
+      } catch (err) {
+        toast(errText(err))
+      }
+    })()
+    saving.current = p
+    void p.then(() => saving.current === p && (saving.current = null))
+    return p
   }
   const del = () => confirmDlg({
     title: t('Delete “{name}”?', { name: initial.name }),

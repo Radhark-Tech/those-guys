@@ -27,7 +27,7 @@ vi.mock('./chats', () => ({
   },
 }))
 import { readFileSync } from 'node:fs'
-import { parseRecipe, serializeRecipe, parseCron, nextRun, parseDraft, saveWorkflow, runWorkflow, listWorkflows, fireMeeting, upgradeRecipes } from './workflows'
+import { parseRecipe, serializeRecipe, parseCron, nextRun, parseDraft, saveWorkflow, runWorkflow, listWorkflows, fireMeeting, upgradeRecipes, dueNow } from './workflows'
 import type { Workflow } from '../shared/types'
 
 const wf: Workflow = {
@@ -72,6 +72,23 @@ describe('cron', () => {
   it('says what is wrong', () => {
     expect(() => parseCron('* * *')).toThrow(/5 fields/)
     expect(() => parseCron('* 24 * * *')).toThrow(/hour/)
+  })
+  it('runs once in the repeated hour when clocks fall back', () => {
+    const tz = process.env.TZ
+    process.env.TZ = 'America/New_York'
+    try {
+      const w = { ...wf, id: 'dst', schedule: '30 1 * * *', enabled: true }
+      let runs = 0
+      for (let m = 0; m < 24 * 60; m++) if (dueNow(w, new Date(Date.UTC(2026, 10, 1, 0, m)))) runs++
+      expect(runs).toBe(1)
+      const often = { ...wf, id: 'dst-often', schedule: '*/30 * * * *', enabled: true }
+      runs = 0
+      for (let m = 0; m < 24 * 60; m++) if (dueNow(often, new Date(Date.UTC(2026, 10, 1, 0, m)))) runs++
+      expect(runs).toBe(48) // every half hour of the 24 real ones: the repeated hour runs too (46 if it were skipped)
+    } finally {
+      if (tz === undefined) delete process.env.TZ
+      else process.env.TZ = tz
+    }
   })
 })
 

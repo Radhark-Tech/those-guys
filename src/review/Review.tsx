@@ -13,7 +13,7 @@ import { stored, keep } from '../meetings/Meetings'
 import { parseDiff, findFile, fileKey, reviewBody, withLines, excerpt, zoomAt, type DiffFile, type DiffLine, type Quote, type View } from './diff'
 import { Ask } from './Ask'
 import { prPid, searchWords, suggestionKey, type Suggestion, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type GuideInstruction, type ReviewLesson, type ReviewMemory, type ReviewState, type TestMode } from '../../shared/types'
-import { t } from '../../shared/i18n'
+import { t, dateLocale } from '../../shared/i18n'
 
 type Tab = 'overview' | 'guide' | 'diff' | 'test'
 type Tick = (key: string, on: boolean) => void
@@ -90,7 +90,9 @@ const openChecks = (g: ReviewGuide | undefined, s: ReviewState) => g?.steps.redu
 /** Links in the PR's description open in the browser. */
 const external = (e: MouseEvent) => {
   const a = (e.target as Element).closest('a')
-  if (a?.href.startsWith('http')) (e.preventDefault(), window.open(a.href))
+  if (!a) return
+  e.preventDefault() // a relative or other link would navigate the app window itself
+  if (/^https?:\/\//.test(a.getAttribute('href') ?? '')) window.open(a.href)
 }
 /** Markdown as GitHub writes it (the PR's description, a comment), sanitized. */
 function Md({ text }: { text: string }) {
@@ -127,7 +129,7 @@ export function ReviewView() {
   const load = async (force = false) => {
     if (!force && Date.now() - last.current < 60_000) return
     last.current = Date.now()
-    if (!force && get().prs) return void refreshPrs() // a list shown: gh was ready, and the cache answers without the network
+    if (!force && get().prs) return (setGh('ready'), void refreshPrs()) // a list shown: gh was ready, and the cache answers without the network
     const st = await call('gh:status').catch(() => 'missing' as const)
     setGh(st)
     if (st !== 'ready') return
@@ -415,7 +417,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     if (!reviewing) return
     const id = setInterval(() => void call('prs:state', repo, number).then((x) => {
       const s = now.current
-      if (s) setSt((now.current = { ...s, suggested: x.suggested, dropped: x.dropped }))
+      if (s && JSON.stringify([x.suggested, x.dropped]) !== JSON.stringify([s.suggested, s.dropped])) setSt((now.current = { ...s, suggested: x.suggested, dropped: x.dropped }))
     }, () => {}), 1500)
     return () => clearInterval(id)
   }, [reviewing, repo, number])
@@ -598,7 +600,8 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
   const g = st ? shownGuide(st) : undefined
   const behind = !!(d?.checkoutSha && d.checkoutSha !== d.headSha) // the PR moved on since it was checked out
   const stale = !!(g && d && g.headSha !== d.headSha)
-  const since = stale ? d!.commits.length - 1 - d!.commits.findIndex((c) => c.sha === g!.headSha) : 0 // the guide's commit isn't there after a force-push: no count
+  const at = stale ? d!.commits.findIndex((c) => c.sha === g!.headSha) : -1
+  const since = at >= 0 ? d!.commits.length - 1 - at : 0 // the guide's commit isn't there after a force-push: no count
   const filesDone = (files ?? []).filter((f) => st?.done[fileKey(f)]).length
   const project = projects.find((p) => p.id === d?.projectId)
   const failing = d?.checks.filter((c) => c.state === 'fail').length ?? 0
@@ -713,7 +716,7 @@ function Overview({ d, files, st, go, project, busy, checkout, cleanup }: { d: P
         <article className="rcomment">
           <Avatar login={d.author} size={40} />
           <div className="rcbox">
-            <header><b>{d.author}</b> {t('commented')} <span title={new Date(d.createdAt).toLocaleString()}>· {ago(d.createdAt)}</span></header>
+            <header><b>{d.author}</b> {t('commented')} <span title={new Date(d.createdAt).toLocaleString(dateLocale())}>· {ago(d.createdAt)}</span></header>
             {d.body.trim() ? <Md text={d.body} /> : <p className="sempty">{t('No description.')}</p>}
           </div>
         </article>
@@ -1300,7 +1303,7 @@ function Note({ who, at, body, from, to, onEdit, onDelete }: { who?: string; at?
       <header>
         {who && <Avatar login={who} size={20} />}
         <b>{who ?? t('You')}</b>
-        {at ? <span title={new Date(at).toLocaleString()}>{ago(at)}</span> : <span className="chip">{t('Pending')}</span>}
+        {at ? <span title={new Date(at).toLocaleString(dateLocale())}>{ago(at)}</span> : <span className="chip">{t('Pending')}</span>}
         {from && to && from < to && <span>{t('lines {a} to {b}', { a: from, b: to })}</span>}
         <span className="grow" />
         {onEdit && <button onClick={onEdit}>{t('Edit')}</button>}

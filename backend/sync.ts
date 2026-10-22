@@ -6,7 +6,7 @@
 // don't find a repo around them. ponytail: git only; another backend (a bucket, a drive) would move this same folder.
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { hostname } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -94,6 +94,17 @@ function metaFiles(): Map<string, string> {
 // ponytail: the model's account id differs per computer, so a model change comes over with the chat's next turn (take)
 const META = ['title', 'titlePinned', 'mode', 'work', 'done'] as const
 
+/** A file's last 4KB. */
+function tail(file: string, size: number) {
+  const fd = openSync(file, 'r'), buf = Buffer.alloc(Math.min(size, 4096))
+  try {
+    readSync(fd, buf, 0, buf.length, size - buf.length)
+  } finally {
+    closeSync(fd)
+  }
+  return buf
+}
+
 /** Synced chats into this computer, for the repos it has open (several clones of one repo: the open one); `base`: metaFiles() before the merge. */
 function reconcile(base: Map<string, string>) {
   const root = join(home(), 'chats')
@@ -106,10 +117,11 @@ function reconcile(base: Map<string, string>) {
     const key = dirname(rel).replace(/\\/g, '/')
     const project = byRemote.get(key)
     if (key !== MEETINGS && !project) continue // a repo that isn't open on this computer
-    let meta: ChatMeta, there: string
+    const thereFile = join(root, rel.slice(0, -5) + '.jsonl')
+    let meta: ChatMeta, size: number
     try {
       meta = JSON.parse(readFileSync(join(root, rel), 'utf8'))
-      there = readFileSync(join(root, rel.slice(0, -5) + '.jsonl'), 'utf8')
+      size = statSync(thereFile).size
     } catch {
       continue
     }
@@ -117,9 +129,18 @@ function reconcile(base: Map<string, string>) {
     if (!/^[\w-]+$/.test(meta.id) || (meta.meetingId && !/^[\w-][\w.-]*$/.test(meta.meetingId))) continue
     const mine = local.get(meta.id)
     if (mine && chats.isBusy(mine.id)) continue // a turn is writing it; next time
-    const here = mine ? readOr(chats.chatLogFile(mine.id)) : null
+    // logs only grow: the same size and the same tail is the same log, neither needs reading in full (two computers can append different lines of one length)
+    const same = !!mine && statSync(chats.chatLogFile(mine.id), { throwIfNoEntry: false })?.size === size && tail(chats.chatLogFile(mine.id), size).equals(tail(thereFile, size))
+    let here: string | null = null, there = ''
+    if (!same)
+      try {
+        here = mine ? readOr(chats.chatLogFile(mine.id)) : null
+        there = readFileSync(thereFile, 'utf8')
+      } catch {
+        continue
+      }
     const synced = { ...portable(meta), model: { ...meta.model, accountId: localAccountId(meta.model.accountId) } } as Partial<ChatMeta>
-    const how = decide(here, there)
+    const how = same ? 'keep' : decide(here, there)
     // meta the other computer changed since the last sync (a rename, done), its log changed or not: theirs wins
     let was: Partial<ChatMeta> | null = null
     try {
@@ -239,6 +260,14 @@ async function commit(msg: string) {
   await git('commit', '-q', '-m', msg)
 }
 
+/** tasks.json changed on both: every task and mark from either side, theirs where both have one. */
+async function mergeTasks() {
+  const [ours, theirs] = await Promise.all([':2:tasks.json', ':3:tasks.json'].map(async (r) => JSON.parse(await git('show', r))))
+  const local = new Map([...(ours.local ?? []), ...(theirs.local ?? [])].map((x: { id: string }) => [x.id, x]))
+  writeFileSync(join(home(), 'tasks.json'), JSON.stringify({ local: [...local.values()], marks: { ...ours.marks, ...theirs.marks } }, null, 2) + '\n')
+  await git('add', '--', 'tasks.json')
+}
+
 /** The other computers' commits. Both changed one file: theirs wins, ours stays beside it as <file>.<computer>.conflict (a chat's, as a fork). */
 async function merge() {
   await git('fetch', '-q', 'origin')
@@ -249,6 +278,7 @@ async function merge() {
     const both = (await git('diff', '--name-only', '--diff-filter=U')).split('\n').filter(Boolean)
     if (!both.length) throw new Error(t('git merge failed'))
     for (const f of both) {
+      if (f === 'tasks.json' && (await mergeTasks().then(() => true, () => false))) continue
       if (!f.startsWith('chats/')) await git('checkout', '--ours', '--', f).then(() => copyFileSync(join(home(), f), join(home(), `${f}.${hostname()}.conflict`)), () => {})
       await git('checkout', '--theirs', '--', f).catch(() => git('rm', '-q', '--', f))
     }

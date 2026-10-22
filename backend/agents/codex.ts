@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
+import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -59,12 +59,26 @@ function readLimits(home: string, thread: string) {
       if (!hit) return null
       rollouts.set(thread, (f = join(dir, hit)))
     }
-    const lines = readFileSync(f, 'utf8').trimEnd().split('\n')
-    for (let i = lines.length - 1; i >= 0; i--) {
-      if (!lines[i].includes('"rate_limits"')) continue
-      const r = JSON.parse(lines[i]).payload?.rate_limits
-      if (r) return [r.primary, r.secondary].filter(Boolean) as { used_percent: number; window_minutes: number; resets_at?: number }[]
+    const latest = (lines: string[]) => {
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!lines[i].includes('"rate_limits"')) continue
+        const r = JSON.parse(lines[i]).payload?.rate_limits
+        if (r) return [r.primary, r.secondary].filter(Boolean) as { used_percent: number; window_minutes: number; resets_at?: number }[]
+      }
+      return null
     }
+    // the newest token_count is near the end: its last 256KB (less its cut first line), the whole file only if none is there
+    const fd = openSync(f, 'r')
+    const size = fstatSync(fd).size
+    const buf = Buffer.alloc(Math.min(size, 262_144))
+    try {
+      readSync(fd, buf, 0, buf.length, size - buf.length)
+    } finally {
+      closeSync(fd)
+    }
+    const tail = buf.toString('utf8').trimEnd().split('\n')
+    if (buf.length === size) return latest(tail)
+    return latest(tail.slice(1)) ?? latest(readFileSync(f, 'utf8').trimEnd().split('\n'))
   } catch {}
   return null
 }

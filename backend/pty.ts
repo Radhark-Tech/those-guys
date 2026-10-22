@@ -28,7 +28,7 @@ const winShell = () => (pwsh ??= which('pwsh.exe') ? 'pwsh.exe' : 'powershell.ex
 
 /** Escape sequences and carriage returns out of terminal output. */
 // eslint-disable-next-line no-control-regex
-export const plain = (s: string) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\r/g, '')
+export const plain = (s: string) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[=>78]|\r/g, '')
 
 let conflictFn: ((id: string, port: number) => void) | null = null
 /** Called when a shell's output says a port is taken (-1: without naming it). */
@@ -146,7 +146,5 @@ export const killOwnedBy = (owner: string) => [...live].forEach(([id, o]) => o =
 
 /** Last lines of a shell, ANSI stripped, for sending to a chat. */
 export async function tailOf(id: string, lines = 40): Promise<string> {
-  // eslint-disable-next-line no-control-regex
-  const plain = (await bufferOf(id)).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\r/g, '')
-  return plain.split('\n').slice(-lines).join('\n')
+  return plain(await bufferOf(id)).split('\n').slice(-lines).join('\n')
 }

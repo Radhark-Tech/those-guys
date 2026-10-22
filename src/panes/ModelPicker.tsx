@@ -167,7 +167,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnl
               <div key={a.id}>
                 <button className={`arow${a.id === hi ? ' hi' : ''}${on ? ' on' : ''}`} style={{ ['--c' as any]: `var(${acctColor(a.id)})` }} aria-disabled={off || undefined}
                   title={off ? readOnly ? t("Antigravity can't do read-only work: it has no way to stop edits.") : t('An orchestrator runs the crew tools through a per-run MCP server. agy can only add MCP servers globally, so it can join a team but not lead one.') : undefined}
-                  onMouseEnter={() => !off && setHi(a.id)} onClick={() => { if (renaming === a.id || off) return; if (sheet === 'models' && sheetFor !== a.id) setSheet(null); on ? setHi(a.id) : models[0] && pick(a.id, models[0].id) }}
+                  onMouseEnter={() => !off && setHi(a.id)} onClick={() => { if (renaming === a.id || off) return; if (sheet === 'models' && sheetFor !== a.id) setSheet(null); setHi(a.id); if (!on && models[0]) pick(a.id, models[0].id) }}
                   onContextMenu={(e) => {
                     e.preventDefault()
                     openMenu(e.clientX, e.clientY, [

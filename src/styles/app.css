@@ -6,7 +6,7 @@
   --chrome:#EDEDED; --bg:#F5F5F5; --pane:#FFFFFF; --raised:#F0F0F0; --sunk:#FAFAFA; --line:#E5E5E5; --line2:#D1D1D1;
   --text:#171717; --muted:#5E5E5E; --faint:#969696; --term:#262626; --icon:#C2410C;
   --lift:0 1px 2px rgba(40,30,20,.05), 0 6px 18px -8px rgba(40,30,20,.10);
-  --claude:#E4572E; --codex:#3A4FE0; --gemini:#00A08A; --opencode:#4D7C0F; --antigravity:#E8127C; --local:#9A7400; --uc:#A16207;
+  --claude:#E4572E; --codex:#3A4FE0; --gemini:#00A08A; --opencode:#4D7C0F; --antigravity:#E8127C; --uc:#A16207;
   --dev:#C28A00; --tunnel:#0A84D6; --db:#C026D3; --shell:#6A5ACD; --new:#12A150;
   --plan:#0F9488; /* Claude Code's plan-mode teal */
   --brand:#E0217A; --ok:#16A34A; --warn:#C27A00; --err:#E11D48; --rec:#E5484D;
@@ -27,7 +27,7 @@
     --chrome:#181A2C; --lift:none; --top-mix:55%; /* 12% black barely shows on dark; the tab strip needs more */
     --bg:#151626; --pane:#1C1E31; --raised:#272A44; --sunk:#11121F; --line:#2C2F48; --line2:#3E4263;
     --text:#F1EFFA; --muted:#AEADC8; --faint:#72739A; --term:#D8D6EA; --icon:#9AA6FF;
-    --claude:#FF7A45; --codex:#4F86FF; --gemini:#2EE6C8; --opencode:#B8F03F; --antigravity:#FF55AA; --local:#FFD166; --uc:#E8C66A;
+    --claude:#FF7A45; --codex:#4F86FF; --gemini:#2EE6C8; --opencode:#B8F03F; --antigravity:#FF55AA; --uc:#E8C66A;
     --dev:#FFC53D; --tunnel:#3DB8FF; --db:#E879F9; --shell:#A99BFF; --new:#4ADE80;
     --plan:#2DD4BF;
     --brand:#FF3D8B; --ok:#4ADE80; --warn:#FFC53D; --err:#FF5C7A; --rec:#FF5A5F;
@@ -42,7 +42,7 @@
   --chrome:#181A2C; --lift:none; --top-mix:55%; /* 12% black barely shows on dark; the tab strip needs more */
   --bg:#151626; --pane:#1C1E31; --raised:#272A44; --sunk:#11121F; --line:#2C2F48; --line2:#3E4263;
   --text:#F1EFFA; --muted:#AEADC8; --faint:#72739A; --term:#D8D6EA; --icon:#9AA6FF;
-  --claude:#FF7A45; --codex:#4F86FF; --gemini:#2EE6C8; --opencode:#B8F03F; --antigravity:#FF55AA; --local:#FFD166; --uc:#E8C66A;
+  --claude:#FF7A45; --codex:#4F86FF; --gemini:#2EE6C8; --opencode:#B8F03F; --antigravity:#FF55AA; --uc:#E8C66A;
   --dev:#FFC53D; --tunnel:#3DB8FF; --db:#E879F9; --shell:#A99BFF; --new:#4ADE80;
   --plan:#2DD4BF;
   --brand:#FF3D8B; --ok:#4ADE80; --warn:#FFC53D; --err:#FF5C7A; --rec:#FF5A5F;
@@ -80,7 +80,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
    with curved feet and the wordmark's colors along its top. Shrink like browser tabs. */
 .ptabs { display:flex; align-items:flex-end; gap:2px; padding:0 12px; min-width:0; overflow-x:auto; scrollbar-width:none }
 .ptab { flex:0 1 auto; min-width:96px; max-width:240px; height:34px; display:flex; align-items:center; gap:8px; padding:0 12px 0 8px; border-radius:7px 7px 0 0; color:var(--muted); white-space:nowrap; position:relative; font-family:ui-rounded, var(--sans) }
-.ptab i { width:20px; height:20px; border-radius:4px; background:var(--c); color:#fff; font-style:normal; font-size:11.5px; font-weight:700; display:grid; place-items:center; flex:none }
+.ptab i { width:20px; height:20px; border-radius:4px; background:var(--c); color:var(--pane); font-style:normal; font-size:11.5px; font-weight:700; display:grid; place-items:center; flex:none }
 .ptab b { font-weight:600; font-size:13.5px; min-width:0; overflow:hidden; text-overflow:ellipsis }
 .ptab input { font-weight:600; font-size:13.5px; width:16ch; min-width:0; padding:1px 5px; border:1px solid var(--line2); border-radius:4px; background:var(--pane); outline:none }
 .ptab .x { flex:none }
@@ -375,6 +375,8 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .zoomstrip { position:relative; gap:10px; overflow-x:auto; scroll-snap-type:x proximity; scroll-padding:10px; scrollbar-width:none }
 .zoomstrip > * { flex:0 0 100%; scroll-snap-align:start }
 .split { display:flex; min-width:0; min-height:0 }
+.split .split { min-width:auto; min-height:auto } /* a nested split keeps its panes' minimum; the outermost clips */
+.tiles .pane { min-width:160px; min-height:80px } /* tiled panes only: Workflows, Review and Meetings lay out their own */
 .split.col { flex-direction:column }
 .gut { flex:none; width:10px; cursor:col-resize; position:relative; touch-action:none }
 .split.col > .gut { width:auto; height:10px; cursor:row-resize }
@@ -400,6 +402,9 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .pa:hover { background:var(--raised); color:var(--text) }
 .pa.ctx { width:auto; padding:0 6px; font-size:10.5px; font-variant-numeric:tabular-nums }
 .pa.ctx.hot { color:var(--warn) }
+/* a narrow pane (down to 160px) keeps its name, split right and close in the header */
+@container pane (max-width:360px) { .ph .pa.ctx { display:none } }
+@container pane (max-width:260px) { .ph { gap:6px } .ph .pmeta, .ph .pa.sdown, .ph .pa.full { display:none } }
 .pa:disabled { opacity:.5 }
 .pa.fin { width:20px; height:20px; margin-left:2px; border-radius:5px; color:var(--ok); background:color-mix(in srgb, var(--ok) 14%, transparent) }
 .pa.fin:hover { background:var(--ok); color:var(--pane) }
@@ -569,14 +574,14 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .comp .ghost span { color:var(--faint) }
 .comp .ghost kbd { margin-left:6px; padding:0 4px; border:1px solid var(--line2); border-radius:4px; font:10px/1.5 var(--mono); color:var(--faint); vertical-align:1px }
 /* Animated placeholder: a band of color sweeps through the faint text now and then; the letters themselves stay put. */
-.comp .cph { position:absolute; top:14px; left:17px; line-height:1.45; font-size:14px; pointer-events:none; white-space:nowrap; color:transparent;
+.comp .cph { position:absolute; top:14px; left:17px; right:16px; overflow:hidden; text-overflow:ellipsis; line-height:1.45; font-size:14px; pointer-events:none; white-space:nowrap; color:transparent;
   --g1:var(--brand); --g2:var(--claude); --g3:var(--codex);
   background:linear-gradient(100deg, var(--faint) 0 38%, var(--g1) 45%, var(--g2) 51%, var(--g3) 57%, var(--faint) 64% 100%) 100% 0 / 280% 100% no-repeat;
   -webkit-background-clip:text; background-clip:text; animation:ph-sweep 4s ease-in-out infinite }
 .comp[data-stage=plan] .cph { --g1:var(--plan); --g2:var(--new); --g3:var(--tunnel) }
 @keyframes ph-sweep { 0% { background-position:100% 0 } 60%, 100% { background-position:0 0 } }
 @media (prefers-reduced-motion: reduce) { .comp .cph { animation:none } }
-.crow { display:flex; align-items:center; gap:6px; padding:6px 8px; border-top:1px solid var(--line) }
+.crow { display:flex; flex-wrap:wrap; row-gap:4px; align-items:center; gap:6px; padding:6px 8px; border-top:1px solid var(--line) } /* Send drops to its own row before it would leave the pane */
 .agent { display:flex; align-items:center; gap:9px; padding:4px 10px 4px 6px; border-radius:6px; text-align:left; min-width:0 }
 .agent:hover, .agent[aria-expanded="true"] { background:var(--raised) }
 .ag { width:26px; height:26px; display:grid; place-items:center; font-size:22px; flex:none }
@@ -584,6 +589,9 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .agt b { font-weight:650; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .agt small { color:var(--muted); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .crow .vr { width:1px; height:22px; margin:0 6px; background:var(--line2); flex:none }
+.crow .agent { flex-shrink:0 }
+.crow .sendpair { margin-left:auto }
+@container pane (max-width:340px) { .crow .agt, .crow .vr { display:none } }
 /* Build / Plan: one pill slides under the active one; Plan takes --plan, Build the agent's color. */
 .modes { --m:var(--ac); position:relative; display:grid; grid-template-columns:1fr 1fr; padding:2px; border-radius:6px; background:var(--raised); flex:none }
 .modes[data-stage=plan] { --m:var(--plan) }
@@ -808,10 +816,9 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mfoot { border-top:1px solid var(--line); padding:8px 12px; font-size:11.5px; color:var(--muted); display:flex; align-items:center; gap:12px }
 .mfoot label { display:flex; align-items:center; gap:6px; white-space:nowrap }
 .mfoot label.off { color:var(--faint) }
-.addacct { display:flex; gap:6px; padding:6px 10px; align-items:center }
-.addacct input, .addacct select { padding:5px 8px; border-radius:5px; border:1px solid var(--line2); background:var(--sunk); min-width:0 }
 
 .menu { min-width:240px; padding:5px; display:flex; flex-direction:column }
+.pop.menu { overflow-y:auto }
 .menu .h { font-size:11px; color:var(--faint); padding:5px 9px 4px }
 .menu button { display:flex; align-items:center; gap:10px; padding:6px 9px; border-radius:5px; text-align:left }
 .menu button:hover { background:var(--raised) }
@@ -827,6 +834,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .dlg { margin-top:140px; width:480px; background:var(--pane); border:1px solid var(--line2); border-radius:10px; box-shadow:var(--shadow); padding:20px; display:flex; flex-direction:column; gap:12px }
 .dlg h3 { margin:0; font-size:17px }
 .dlg p { margin:0; color:var(--muted) }
+.dlg h3, .dlg p { overflow-wrap:anywhere }
 .dlg .acts { display:flex; flex-direction:row; align-items:center; justify-content:flex-end; gap:8px; padding:0; background:none; border:0 }
 .newsw { display:flex; align-items:stretch; gap:14px; margin-top:80px; max-width:calc(100vw - 40px) }
 .newsw .dlg { margin-top:0; max-height:calc(100vh - 140px) }
@@ -870,7 +878,9 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .bseg { color:var(--text) }
 .bseg:hover, .bact:hover:not(:disabled) { background:var(--raised); color:var(--text) }
 .bseg .ah { color:var(--tunnel) } .bseg .dy { color:var(--warn) } .bseg .cl { color:var(--ok) }
-.bar .right { margin-left:auto; display:flex }
+.bar .right { margin-left:auto; display:flex; flex:none }
+/* a long branch name gives way (ellipsis) instead of pushing usage and the clock out */
+.bar > .bseg:first-child { min-width:0; overflow:hidden } .bar > .bseg:first-child .mono { min-width:0; overflow:hidden; text-overflow:ellipsis }
 .bar .right > * { display:flex; align-items:center; gap:8px; padding:0 10px; border-left:1px solid var(--line) }
 .um { display:flex; align-items:center; gap:5px }
 .um i { font-style:normal; color:var(--c) }
@@ -886,8 +896,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .fl { display:flex; gap:6px; align-items:center; width:100%; text-align:left; padding:2px 6px; border-radius:4px; font-size:11.5px; white-space:nowrap }
 .fl:hover { background:var(--raised) }
 .fl.sel { background:var(--raised) }
-.fl.drop, .sidehead.drop { outline:1px solid var(--brand); outline-offset:-1px }
-.sidehead .pa.on { color:var(--brand) }
+.fl.drop { outline:1px solid var(--brand); outline-offset:-1px }
 .fl.on { background:color-mix(in srgb, var(--codex) 16%, var(--raised)) }
 .fl .tw { width:10px; color:var(--faint); font-size:9px; flex:none }
 .fl .nm { overflow:hidden; text-overflow:ellipsis }
@@ -896,8 +905,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .editor { display:grid; grid-template-rows:34px minmax(0,1fr) 200px; min-height:0; min-width:0; background:var(--pane) }
 .monaco-host { min-height:0 }
 .editor .empty { display:grid; place-items:center; color:var(--faint) }
-.bshell { border-top:1px solid var(--line); display:flex; min-height:0 }
-.bshell .termhost { padding-top:8px }
 
 /* ---------- welcome ---------- */
 .welcome { display:grid; place-items:center; text-align:center }
@@ -906,9 +913,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .welcome p { color:var(--muted); margin:0 0 18px }
 
 /* ---------- code: VS Code-ish QOL ---------- */
-.side { padding:0 6px 12px } /* no top padding: rows would show through it above the sticky .sidehead */
-.sidehead { display:flex; align-items:center; gap:2px; font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); padding:6px 4px 6px 8px; position:sticky; top:0; background:var(--pane); z-index:1 }
-.sidehead .pa { width:22px; height:22px; font-size:12px }
+.side { padding:0 6px 12px }
 .fl-input { width:calc(100% - 24px); font-size:11.5px; padding:2px 6px; border:1px solid var(--brand); border-radius:3px; background:var(--sunk); outline:none }
 .rz { background:transparent; position:relative; z-index:2 }
 .rz-x { cursor:col-resize } .rz-y { cursor:row-resize }
@@ -918,7 +923,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .crumbs .stale { margin-left:auto; display:flex; gap:8px; align-items:center; color:var(--warn); font-family:var(--sans) }
 .crumbs .stale button { padding:1px 8px; border-radius:4px; border:1px solid var(--line2); color:var(--text) }
 .editor .empty .hints { display:flex; flex-direction:column; gap:10px; align-items:center; font-size:13px; color:var(--muted) }
-.bshell { border-top:0 }
 .search .sbox { display:flex; gap:4px; padding:4px; align-items:center }
 .search .sbox input { flex:1; min-width:0; padding:6px 8px; border-radius:5px; border:1px solid var(--line2); background:var(--sunk); outline:none }
 .search .sbox input:focus { border-color:var(--brand) }
@@ -954,9 +958,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .monaco-host { position:relative; min-height:0 }
 .monaco-host .mh { position:absolute; inset:0 }
 .monaco-host > .empty { position:absolute; inset:0; display:grid; place-items:center; color:var(--faint) }
-.sidehead.fold { width:100%; text-align:left; cursor:pointer; gap:6px }
-.sidehead.fold:hover { color:var(--muted) }
-.sidehead.fold .tw { width:10px; font-size:9px; letter-spacing:0 }
 
 /* ---------- imported VS Code look ---------- */
 .ficon { width:16px; height:16px; flex:none; display:inline-grid; place-items:center; object-fit:contain }
@@ -1154,7 +1155,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .imgbox button svg { width:20px; height:20px; fill:none; stroke:#fff; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
 .ibprev { left:18px } .ibnext { right:18px }
 .scrim.cfm { z-index:60 } /* a confirm asked from a dialog (Settings) goes over it */
-.onbdlg { margin:0; width:560px; max-height:calc(100vh - 80px); padding:28px; gap:14px }
+.onbdlg { margin:0; width:560px; max-height:calc(100vh - 80px); overflow:auto; padding:28px; gap:14px }
 .onbdlg form { display:flex; flex-direction:column; gap:14px }
 .onbdlg .hi { font-family:var(--mono); font-weight:800; font-size:30px; letter-spacing:-.05em; margin:0 }
 .onbdlg .hi span:nth-child(1) { color:var(--claude) } .onbdlg .hi span:nth-child(2) { color:var(--dev) } .onbdlg .hi span:nth-child(3) { color:var(--gemini) } .onbdlg .hi span:nth-child(4) { color:var(--codex) } .onbdlg .hi span:nth-child(5) { color:var(--db) }
@@ -1168,15 +1169,19 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tgls { display:flex; flex-direction:column }
 .tgl { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:8px 0; cursor:pointer }
 .tgl small { display:block; color:var(--faint); font-size:11.5px }
-.tgl input { appearance:none; flex:none; width:36px; height:20px; border-radius:7px; background:var(--line2); position:relative; cursor:pointer; transition:background .15s }
-.tgl input::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition:transform .15s }
-.tgl input:checked { background:var(--brand) } .tgl input:checked::after { transform:translateX(16px) }
-.tgl input:focus-visible { outline:2px solid var(--brand); outline-offset:2px }
+.tgl input[type=checkbox] { appearance:none; flex:none; width:36px; height:20px; border-radius:7px; background:var(--line2); position:relative; cursor:pointer; transition:background .15s }
+.tgl input[type=checkbox]::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition:transform .15s }
+.tgl input[type=checkbox]:checked { background:var(--brand) } .tgl input[type=checkbox]:checked::after { transform:translateX(16px) }
+.tgl input[type=checkbox]:focus-visible { outline:2px solid var(--brand); outline-offset:2px }
 .acolor { display:flex; align-items:center; gap:8px }
 .tgl input[type=color] { width:26px; height:26px; padding:0; border-radius:50%; border:1px solid var(--line2); background:none; overflow:hidden }
 .tgl input[type=color]::after { content:none }
 .tgl input[type=color]::-webkit-color-swatch-wrapper { padding:0 }
 .tgl input[type=color]::-webkit-color-swatch { border:0; border-radius:50% }
+.tgl input[type=number] { width:64px; height:auto; padding:4px 8px; border-radius:6px; border:1px solid var(--line2); background:var(--sunk); color:var(--text); font-size:12.5px; text-align:right; outline:none; cursor:text }
+.tgl input[type=number]::after { content:none }
+.tgl input[type=number]:focus { border-color:var(--brand) }
+.tgl input[type=number]::-webkit-inner-spin-button { -webkit-appearance:none }
 .themes { display:grid; grid-template-columns:repeat(3,1fr); gap:10px }
 /* onboarding: what the app is for, each card its role's drawing over a tint of its color */
 .roles { display:grid; grid-template-columns:repeat(2,1fr); gap:10px }
@@ -1986,9 +1991,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 table.dt .go2 { position:absolute; top:2px; left:calc(100cqw - 94px); translate:-100% 0; height:19px; padding:0 7px; border-radius:5px; display:none; align-items:center; gap:4px; font:600 10.5px var(--sans); color:#fff; background:var(--codex); white-space:nowrap; z-index:1 }
 table.dt .go2 .ico { width:11px; height:11px; stroke:currentColor }
 table.dt tr:hover .go2 { display:inline-flex } table.dt tr:has(.go2) td.no { cursor:pointer }
-.prsw { display:flex; align-items:center; gap:6px; padding:0 8px; height:24px; border-radius:6px; font-size:12px; color:var(--muted); white-space:nowrap; min-width:0; overflow:hidden }
-.prsw:hover:not(:disabled) { background:var(--raised); color:var(--text) } .prsw b { color:var(--text); font-weight:600 } .prsw span { overflow:hidden; text-overflow:ellipsis; min-width:0 }
-.prsw .ico { width:11px; height:11px; flex:none }
 .rmain .ib.behind { color:var(--warn) } .rmain .ib.behind .ico { stroke:var(--warn) }
 .rmain .ib.stale { color:var(--warn); background:color-mix(in srgb, var(--warn) 14%, transparent); box-shadow:0 0 0 1px color-mix(in srgb, var(--warn) 50%, transparent) } .rmain .ib.stale .ico { stroke:var(--warn) }
 .rfg h4 { font-size:14px; margin:26px 0 10px; font-weight:600 } .rfg h4 small { color:var(--faint); font-weight:400; margin-left:6px }
@@ -2315,6 +2317,19 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
   .twins .split.row { flex-direction:column }
   .twins .split.row > .gut { width:auto; height:10px; cursor:row-resize }
   .twins .split.row > .gut::after { inset:4px 0 }
+  .rtr:not(.rgrp) { grid-template-columns:22px minmax(0,1fr) 76px 84px } .rtr:not(.rgrp) > :nth-child(3), .rtr:not(.rgrp) > :nth-child(5) { display:none }
+  .rtop .rfilter > div:last-child { width:auto; flex:1; min-width:0 }
+  /* list views: a narrower list, the detail under the items instead of beside them */
+  .skills { grid-template-columns:170px minmax(0,1fr) }
+  .wbody, .wbody.wteam.tpls { grid-template-columns:minmax(0,1fr); grid-auto-rows:minmax(0,1fr) }
+  .lane .view.tasks { grid-template-columns:150px minmax(0,1fr); grid-template-rows:minmax(0,1fr) minmax(0,1fr) }
+  .lane .view.tasks .slist { grid-row:1/3 }
+  .tkdet { border-top:1px solid var(--line) }
+  .lane .tkhead, .arts .tbar { flex-wrap:wrap; row-gap:6px }
+  .lane .tkq { flex:1 1 140px; width:auto }
+  .abody { grid-template-columns:110px minmax(0,1fr); grid-template-rows:minmax(0,1fr) minmax(0,1fr) }
+  .aside { grid-row:1/3 }
+  .aprev { border-left:0; border-top:1px solid var(--line) }
 }
 /* a project tab dragged onto the window's left or right half */
 .tabdrop { position:absolute; left:76px; top:42px; right:0; bottom:26px; z-index:30; display:flex }
@@ -2324,6 +2339,7 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .tabdrop span { padding:7px 12px; border-radius:8px; background:var(--pane); box-shadow:var(--shadow); font-weight:600; font-size:12.5px }
 
 /* Skills · import a .tg */
+.skimport { max-height:calc(100vh - 160px); overflow:auto }
 .skimport dl { display:grid; grid-template-columns:84px 1fr; gap:4px 10px; margin:0; font-size:12.5px }
 .skimport dt { color:var(--faint) }
 .skimport dd { margin:0; display:flex; align-items:center; gap:6px }
@@ -2410,13 +2426,16 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .crumbs .sep { font-size:12px; color:var(--faint) }
 .cstatus { grid-column:1/-1; display:flex; align-items:center; gap:2px; padding:0 6px; min-width:0; overflow:hidden; background:var(--c-status, var(--sunk)); border-top:1px solid var(--line); color:var(--c-status-fg, var(--muted)); font-size:12px }
 .cstatus .sb { display:flex; align-items:center; gap:4px; height:22px; padding:0 7px; border-radius:4px; white-space:nowrap; color:inherit; font:inherit }
+.cstatus .sb { flex:none }
+/* a long project or branch name gives way (ellipsis) so the cursor, indentation and language stay in a narrow side */
+.cstatus .sb.shrink { flex:0 1 auto; min-width:40px } .cstatus .sbt { min-width:0; overflow:hidden; text-overflow:ellipsis }
 .cstatus button.sb:hover:not(:disabled) { background:var(--raised); color:var(--text) }
 .cstatus .sb .cdi { font-size:14px } .cstatus .sb .ficon { width:14px; height:14px }
 .cstatus .sb.remote { background:var(--brand); color:#fff; margin-right:4px }
 .cstatus .sb .e { color:var(--c-status-fg, var(--err)) } .cstatus .sb .w { color:var(--c-status-fg, var(--warn)); margin-left:4px } /* a themed status bar: its own color, like VS Code */
 .cstatus .sb.lsp .dot { width:6px; height:6px; border-radius:50%; background:var(--faint) }
 .cstatus .sb.lsp .dot[data-up="true"] { background:var(--ok) } .cstatus .sb.lsp .dot[data-up="null"] { background:var(--warn) } .cstatus .sb.lsp .dot[data-up="false"] { background:var(--err) } .cstatus .sb.lsp .dot[data-up="missing"] { background:none; box-shadow:inset 0 0 0 1px var(--warn) }
-.fl .tw, .sidehead.fold .tw { width:14px; display:grid; place-items:center } .tw .cdi { font-size:14px; color:var(--muted) }
+.fl .tw { width:14px; display:grid; place-items:center } .tw .cdi { font-size:14px; color:var(--muted) }
 .pa .cdi { font-size:15px }
 
 /* ---------- Code: side bar views (Explorer sections, Search) ---------- */
@@ -2587,7 +2606,7 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .tkrow { display:flex; align-items:center; gap:9px; min-height:32px; padding:0 14px; border-left:2px solid transparent; cursor:default; font-size:13px }
 .tkrow:hover { background:var(--raised) }
 .tkrow[aria-current="true"] { background:color-mix(in srgb, var(--warm) 9%, var(--pane)); border-left-color:var(--warm) }
-.tkrow.done { opacity:.55 } .tkrow.done .tkt { text-decoration:line-through; color:var(--faint) }
+.tkrow.done { opacity:.55 } .tkrow.done .tkt { text-decoration:line-through }
 .tksi .ico { width:13px; height:13px }
 .tkdot { width:6px; height:6px; flex:none; border-radius:50%; background:var(--err) }
 .tkt { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }

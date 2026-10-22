@@ -294,7 +294,19 @@ function notify(title: string, body: string, workflowId: string, chatId?: string
 /* ---------- schedule ---------- */
 
 let timer: ReturnType<typeof setTimeout> | undefined
-let lastMinute = -1
+// per workflow, the wall-clock minute of its last scheduled run: fall-back's repeated hour
+// (01:30 EDT, then 01:30 EST an hour later) and a timer firing twice in a minute run it once.
+// As cron does, a schedule over every hour (`*/5 * * * *`) still runs in the repeated hour: its key keeps the offset.
+const lastRun = new Map<string, string>()
+/** Whether a scheduled workflow is due at `now`, remembering it ran when it is. */
+export function dueNow(w: Workflow, now: Date): boolean {
+  if (!w.enabled || !w.schedule || w.error || !parseCron(w.schedule)(now)) return false
+  const hourly = w.schedule.trim().split(/\s+/)[1]?.startsWith('*')
+  const key = `${now.toDateString()} ${now.getHours()}:${now.getMinutes()}${hourly ? ` ${now.getTimezoneOffset()}` : ''}`
+  if (lastRun.get(w.id) === key) return false
+  lastRun.set(w.id, key)
+  return true
+}
 /**
  * Every minute on the minute, run what's due. Only while the app is open.
  * ponytail: minutes missed while the app was closed or the Mac slept are skipped, not caught up.
@@ -304,13 +316,9 @@ export function startScheduler() {
   const tick = () => {
     arm()
     const now = new Date()
-    const minute = Math.floor(now.getTime() / 60_000)
-    if (minute === lastMinute) return
-    lastMinute = minute
     for (const w of listWorkflows()) {
-      if (!w.enabled || !w.schedule || w.error) continue
       try {
-        if (parseCron(w.schedule)(now)) runWorkflow(w.id)
+        if (dueNow(w, now)) runWorkflow(w.id)
       } catch (err) {
         log('workflow', `${w.id}: ${err instanceof Error ? err.message : String(err)}`)
       }

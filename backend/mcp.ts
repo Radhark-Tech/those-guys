@@ -4,8 +4,8 @@
 // Answering permission prompts is deliberately not a tool: an agent must never approve another agent's actions.
 // Turning control off drops every connected client; a tool call already running finishes, nothing new starts.
 import { createServer, type Server, type Socket } from 'node:net'
-import { chmodSync, readFileSync, rmSync } from 'node:fs'
-import { basename, isAbsolute, join } from 'node:path'
+import { chmodSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { basename, isAbsolute, join, relative } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Page } from '../sidecar/host'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -42,6 +42,16 @@ interface Deps {
   window: () => Page | undefined
 }
 
+const real = (p: string) => { try { return realpathSync(p) } catch { return p } }
+
+/** The open project a file belongs to, by real path (so /private/tmp/x matches project /tmp/x), and the path spelled under the project's own path. */
+export function openTarget(projects: Project[], path: string): { projectId?: string; path: string } {
+  const under = (dir: string, f: string) => (f + '/').startsWith(dir.replace(/\/?$/, '/'))
+  const rp = real(path)
+  const p = projects.filter((x) => !x.closed && (under(x.path, path) || under(real(x.path), rp))).sort((a, b) => b.path.length - a.path.length)[0]
+  return !p || under(p.path, path) ? { projectId: p?.id, path } : { projectId: p.id, path: join(p.path, relative(real(p.path), rp)) }
+}
+
 /* ---------- renderer round trip: the pane layout lives there, so layout tools run its own actions ---------- */
 
 const waiting = new Map<string, { ok: (v: unknown) => void; fail: (e: Error) => void }>()
@@ -72,9 +82,11 @@ const slim = (e: LogEntry) => {
   return rest
 }
 
+/** Only this turn's: one left unanswered by a quit or crash is dead, not waiting. */
 export function pendingPermission(entries: LogEntry[]) {
-  const done = new Set(entries.flatMap((e) => (e.t === 'permission_done' ? [e.reqId] : [])))
-  const p = entries.findLast((e) => e.t === 'permission' && !done.has(e.reqId))
+  const turn = entries.slice(entries.findLastIndex((e) => e.t === 'turn_start') + 1)
+  const done = new Set(turn.flatMap((e) => (e.t === 'permission_done' ? [e.reqId] : [])))
+  const p = turn.findLast((e) => e.t === 'permission' && !done.has(e.reqId))
   return p?.t === 'permission' ? { tool: p.tool, summary: p.summary } : null
 }
 
@@ -198,8 +210,7 @@ function build(d: Deps, live: () => boolean, cli: boolean): McpServer {
     line: z.number().int().min(1).optional(),
   }, ({ path, line }) => {
     if (!isAbsolute(path)) throw new Error('The path must be absolute.')
-    const p = d.projects().filter((x) => !x.closed && (path + '/').startsWith(x.path.replace(/\/?$/, '/'))).sort((a, b) => b.path.length - a.path.length)[0]
-    return ui('file_open', { projectId: p?.id, path, line })
+    return ui('file_open', { ...openTarget(d.projects(), path), line })
   })
 
   tool('meetings_list', 'Recorded meetings, newest first.', { limit: z.number().int().min(1).max(200).optional() }, ({ limit }) =>
@@ -248,7 +259,7 @@ function build(d: Deps, live: () => boolean, cli: boolean): McpServer {
       ({ chatIds: workflows.runWorkflow(workflow(id).id) }))
 
   tool('pane_close',
- 'Close a pane, the same as in the app: a chat is stopped and saved; a shell keeps running in the background (shell_kill it first to stop it).', { projectId: pid, paneId: z.number().int() }, (a) => ui('pane_close', a))
+ 'Close a pane, the same as in the app: a chat is stopped and saved; a shell is killed.', { projectId: pid, paneId: z.number().int() }, (a) => ui('pane_close', a))
 
   if (devBuild) {
     // Drive the page like a user, for checking a change in the running app. Prompts for other agents (permissions, plans, questions) stay the user's: those clicks are refused.

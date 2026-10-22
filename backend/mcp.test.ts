@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { connect, type Socket } from 'node:net'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -23,7 +23,7 @@ vi.mock('./workflows', () => ({
   recipeFile: (id: string) => `/r/${id}.md`,
   runWorkflow: (id: string) => (ran.push(id), ['c1']),
 }))
-import { startMcp, stopMcp, socketPath, startCli, cliSocketPath } from './mcp'
+import { startMcp, stopMcp, socketPath, startCli, cliSocketPath, openTarget } from './mcp'
 
 const deps = { projects: () => [{ id: 'p1', name: 'p', path: '/p', color: '' }], openPath: () => { throw new Error('no') }, window: () => undefined }
 
@@ -92,5 +92,18 @@ describe('the tg command', () => {
     expect(log.mock.calls.map((c) => c[0])).toEqual([JSON.stringify([{ id: 'p1', name: 'p', path: '/p' }], null, 2), '# Decisions', '**Me** hi', 'c1', 'ship  Ship it  on demand  off  '])
     expect(ran).toEqual(['ship'])
     log.mockRestore()
+  })
+})
+
+describe('file_open target', () => {
+  it('matches a project through a symlinked spelling of its path', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tg-open-')))
+    mkdirSync(join(root, 'real'))
+    writeFileSync(join(root, 'real', 'a.md'), '')
+    symlinkSync(join(root, 'real'), join(root, 'link'))
+    const projects = [{ id: 'p1', name: 'p', path: join(root, 'link'), color: '' }]
+    expect(openTarget(projects, join(root, 'real', 'a.md'))).toEqual({ projectId: 'p1', path: join(root, 'link', 'a.md') })
+    expect(openTarget(projects, join(root, 'link', 'new.md'))).toEqual({ projectId: 'p1', path: join(root, 'link', 'new.md') })
+    expect(openTarget(projects, '/elsewhere/b.md')).toEqual({ projectId: undefined, path: '/elsewhere/b.md' })
   })
 })

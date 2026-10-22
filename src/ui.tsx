@@ -1,7 +1,7 @@
 import { create } from 'zustand'
-import { call, kbd } from './api'
+import { call, kbd, errText } from './api'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { useApp, set } from './state/store'
+import { useApp, set, toast } from './state/store'
 import { t } from '../shared/i18n'
 
 /* One menu and one popover at a time, positioned in viewport coordinates. */
@@ -25,7 +25,7 @@ export interface MenuItem {
 interface UiState {
   menu: { x: number; y: number; up?: boolean; items: MenuItem[] } | null
   pop: { x: number; y: number; below?: boolean; node: ReactNode } | null
-  confirm: { title: string; body: ReactNode; yes: string; onYes: () => void } | null
+  confirm: { title: string; body: ReactNode; yes: string; onYes: () => void | Promise<unknown> } | null
   view: { images: { src: string; alt: string }[]; i: number } | null
 }
 export const useUi = create<UiState>(() => ({ menu: null, pop: null, confirm: null, view: null }))
@@ -135,7 +135,7 @@ function Confirm() {
         <p>{c.body}</p>
         <div className="acts">
           <button className="btn ghost" onClick={close}>{t('No')}</button>
-          <button className="btn danger" autoFocus onClick={() => { close(); c.onYes() }}>{c.yes}</button>
+          <button className="btn danger" autoFocus onClick={() => { close(); Promise.resolve(c.onYes()).catch((e) => toast(errText(e))) }}>{c.yes}</button>
         </div>
       </div>
     </div>

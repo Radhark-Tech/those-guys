@@ -206,7 +206,7 @@ function PortsPop() {
         <Ic d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-4-4" />
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('Filter by port, project or process')} aria-label={t('Filter ports')} />
         <span className="cnt">{shown.length}</span>
-        <button className="po-fold" title={details ? t('Fold all') : t('Unfold all')} aria-label={details ? t('Fold all') : t('Unfold all')} aria-pressed={details} onClick={() => setDetails(!details)}>
+        <button className="po-fold" title={details ? t('Fold all') : t('Unfold all')} aria-label={details ? t('Fold all') : t('Unfold all')} aria-pressed={details} onClick={() => { setDetails(!details); if (!details) setFolded({}) }}>
           <Ic d={details ? 'M7 15l5-5 5 5M7 9l5-5 5 5' : 'M7 9l5 5 5-5M7 15l5 5 5-5'} />
         </button>
       </div>

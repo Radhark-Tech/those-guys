@@ -302,6 +302,11 @@ function marked(text: string, q: string): ReactNode[] {
 /** The words searched in what `el` shows, marked with CSS highlights (React's DOM stays as it is), the `cur`th as the current one. */
 function highlight(el: HTMLElement | null, q: string, cur: number): Range[] {
   const ranges: Range[] = []
+  if (!words(q).length) {
+    CSS.highlights.delete('mfind')
+    CSS.highlights.delete('mfind-cur')
+    return ranges
+  }
   const walk = el && document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (n) => (n.parentElement?.closest('textarea') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT))
   for (let n = walk?.nextNode(); n; n = walk!.nextNode())
     for (const [a, b] of matches(n.textContent ?? '', q)) {
@@ -1003,7 +1008,19 @@ function Detail({ m }: { m: Meeting }) {
   const showSummary = tab === 'summary' && hasSummary
 
   const vol = live?.vol
-  const said = useMemo(() => bubbles(doc?.transcript ?? '', streamed, vol ?? { me: '', them: '' }), [doc?.transcript, streamed, vol])
+  const base = useMemo(() => bubbles(doc?.transcript ?? '', streamed, { me: '', them: '' }), [doc?.transcript, streamed])
+  // what's being said right now changes on every partial: only the trailing bubbles take it, without reparsing the rest
+  const said = useMemo(() => {
+    if (!vol?.me && !vol?.them) return base
+    const out = [...base]
+    for (const who of ['them', 'me'] as const) {
+      if (!vol[who]) continue
+      const last = out.at(-1)
+      if (last?.who === who) out[out.length - 1] = { ...last, vol: vol[who] }
+      else out.push({ who, at: '', text: '', vol: vol[who] })
+    }
+    return out
+  }, [base, vol])
   // follows the conversation while you're at the bottom; scrolling up to reread stops that until you're back
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(!!live)

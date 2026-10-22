@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { desktop, notify, Window, type Page } from '../sidecar/host'
 import { AGENT_NAME, QUICK, SOUNDS, isStage, type Sound } from '../shared/types'
 import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
-import { load, save, appendLine, appendLineAsync, flushAppends, readLines, dataDir, replaceFile } from './store'
+import { load, save, appendLine, appendLineAsync, appending, flushAppends, readLines, dataDir, replaceFile } from './store'
 import { log } from './log'
 import { getAccount, listAccounts } from './accounts'
 import { buildPack, toTurns } from './agents/handoff'
@@ -34,6 +34,8 @@ const MAX_LOG_CACHE = 16
 const logWriteFailures = new Set<string>()
 type Running = { ctrl: AbortController; busy: boolean; done: Promise<void>; finish: () => void; next?: (text: string, images: string[]) => Promise<boolean> }
 const running = new Map<string, Running>()
+/** Messages restarting an idle-kept connection: busy while the old one exits, so a wait doesn't take the last reply as this one's. */
+const starting = new Set<string>()
 function startRunning(id: string, ctrl: AbortController): Running {
   let finish!: () => void
   const run = { ctrl, busy: true, done: new Promise<void>((r) => (finish = r)), finish: () => finish() }
@@ -95,7 +97,7 @@ export function logOf(id: string): LogEntry[] {
   logs.set(id, entries)
   for (const old of logs.keys()) {
     if (logs.size <= MAX_LOG_CACHE) break
-    if (running.has(old)) continue
+    if (old === id || running.has(old) || appending(`chats/${old}.jsonl`)) continue // re-read with writes still queued, it would miss them
     logs.delete(old)
   }
   return entries
@@ -172,7 +174,7 @@ export function pastes(projectId: string): Paste[] {
   const said: { text: string; sent: NonNullable<Paste['sent']> }[] = [] // dropped files go by their path in the text
   for (const meta of Object.values(all()))
     if (meta.projectId === projectId)
-      for (const e of logOf(meta.id))
+      for (const e of logs.get(meta.id) ?? readLines<LogEntry>(`chats/${meta.id}.jsonl`)) // not logOf: it would flush the cache
         if (e.t === 'user') {
           const s = { chatId: meta.id, title: meta.title, text: e.text }
           for (const n of e.images ?? []) sent.set(n, s)
@@ -282,7 +284,7 @@ export function importChat(projectId: string, title: string, model: ModelChoice,
 let turnEnded = () => {}
 export const onTurnEnd = (f: () => void) => (turnEnded = f)
 export const allChats = () => Object.values(all())
-export const isBusy = (id: string) => running.get(id)?.busy ?? false
+export const isBusy = (id: string) => !!running.get(id)?.busy || starting.has(id)
 export const flushLogs = () => flushAppends()
 export const chatLogFile = (id: string) => join(dataDir(), 'chats', `${id}.jsonl`)
 /** A chat from another computer, or this one's copy replaced by a longer one from there; an open pane reloads it. */
@@ -303,7 +305,7 @@ export function putSynced(meta: ChatMeta, log: string) {
 /** Every provider session id some chat already owns. */
 export const knownSessions = () => new Set(Object.values(all()).flatMap((m) => Object.values(m.sessions).map((s) => s.id)))
 
-export const getChat = (id: string) => ({ meta: all()[id], entries: logOf(id), busy: running.get(id)?.busy ?? false })
+export const getChat = (id: string) => ({ meta: all()[id], entries: logOf(id), busy: isBusy(id) })
 
 /** A workflow's runs, newest first: how each one ended, read from its log. */
 export function runsOf(workflowId: string, max = 20): WorkflowRun[] {
@@ -458,7 +460,9 @@ export function endChats(ids: string[]) {
 /** Done stops the agent too: a chat nobody can see anymore must not keep working or asking for permissions. */
 export function markDone(id: string) {
   interrupt(id)
-  if (all()[id]) update(id, { done: true })
+  clearTimeout(timers.get(id)) // a prompt set for later must not bring it back
+  timers.delete(id)
+  if (all()[id]) update(id, { done: true, scheduled: undefined })
   const team = all()[id]?.team
   if (!team) return
   Object.values(team.chats).forEach(markDone) // an orchestrator's workers go with it
@@ -601,9 +605,14 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const active = running.get(id)
   if (active) {
     if (active.busy) return send('chat:error', { chatId: id, text: t('Still working on the last message. Press esc to interrupt.') })
-    if (await active.next?.(text, opts.images ?? [])) return
-    await active.done
-    return sendMessage(id, text, opts)
+    starting.add(id)
+    try {
+      if (await active.next?.(text, opts.images ?? [])) return
+      await active.done
+      return sendMessage(id, text, opts) // starts its run before the finally below: busy never drops in between
+    } finally {
+      starting.delete(id)
+    }
   }
   let cwd: string
   try {
@@ -686,6 +695,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     ultracode: account.provider === 'claude' && !!meta.model.ultracode,
     mode: meta.mode,
     cwd,
+    untrusted: !!meta.ask, // an Ask about a PR runs in its checkout, whatever mode it was switched to
     prompt,
     skill,
     instructions: [
@@ -872,6 +882,8 @@ const COMPLETE = "You autocomplete a developer's prompt to a coding agent while 
  * Ghost text for the composer: how the chat's agent's smallest model (Haiku; Codex's Luna), at its lowest effort, would go on from `line`, the
  * line being typed, given the repo's top level and the chat so far. '' when it has nothing.
  */
+/** The ghost text being worked out per chat, aborted by the next one. */
+const completing = new Map<string, AbortController>()
 export async function complete(id: string, text: string): Promise<string> {
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
@@ -887,17 +899,23 @@ export async function complete(id: string, text: string): Promise<string> {
   } catch {}
   const said = logOf(id).flatMap((e) => (e.t === 'user' ? [`User: ${e.text}`] : e.t === 'text' ? [`Agent: ${e.text}`] : [])).slice(-6).map((s) => s.slice(0, 500))
   const prompt = `Repo: ${basename(cwd)}\nTop level: ${files.join(', ')}\n\nChat so far:\n${said.join('\n') || '(new chat)'}\n\nThe prompt so far:\n${text}\n\nThe line to complete:\n${line}`
+  completing.get(id)?.abort() // a newer keystroke: the last guess is stale
+  const ac = new AbortController()
+  completing.set(id, ac)
+  const signal = AbortSignal.any([ac.signal, AbortSignal.timeout(20_000)])
   try {
     let out = luna
-      ? await codexOnce(account, luna.id, luna.efforts[0] ?? 'low', `${COMPLETE}\n\n${prompt}`, AbortSignal.timeout(20_000))
-      : await claudeOnce(account, COMPLETE, prompt)
+      ? await codexOnce(account, luna.id, luna.efforts[0] ?? 'low', `${COMPLETE}\n\n${prompt}`, signal)
+      : await claudeOnce(account, COMPLETE, prompt, signal)
     out = out.trim().split('\n')[0]
     if (out.startsWith(`"${line}"`)) out = line + out.slice(line.length + 2) // Luna sometimes quotes the line
     // the model repeats the line, so a space it starts the continuation with survives the trim
     return out.toLowerCase().startsWith(line.toLowerCase()) ? out.slice(line.length, line.length + 160) : ''
   } catch (err: any) {
-    log('chats', `complete ${id}: ${err?.message ?? err}`)
+    if (!ac.signal.aborted) log('chats', `complete ${id}: ${err?.message ?? err}`)
     return ''
+  } finally {
+    if (completing.get(id) === ac) completing.delete(id)
   }
 }
 

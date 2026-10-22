@@ -207,7 +207,7 @@ function KeySheet({ onClose }: { onClose: () => void }) {
         <h3>{t('Keys in Tasks')} <small>{t('press ? anytime · esc closes')}</small></h3>
         <div className="tkcols">
           {keyList().map(([h, ks]) => (
-            <div key={h}><b>{h}</b>{ks.map(([k, what]) => <p key={k}><span>{k.split(' ').map((x) => <Kbd key={x} k={x} />)}</span>{what}</p>)}</div>
+            <div key={h}><b>{h}</b>{ks.map(([k, what]) => <p key={k}><span>{k.split(' ').map((x, i) => <Kbd key={i} k={x} />)}</span>{what}</p>)}</div>
           ))}
         </div>
         <pre className="tkcli"><span># {t('your open tasks from a shell or another agent')}</span>{'\n'}$ tg tasks --mine{'\n'}$ tg tasks --json</pre>
@@ -221,7 +221,7 @@ export function TasksView() {
   const own = useApp((s) => s.tasks)
   const meetings = useApp((s) => s.meetings)
   const projects = useApp((s) => s.projects)
-  const chats = useApp((s) => s.chats)
+  const busy = useApp((s) => Object.keys(s.chats).filter((id) => s.chats[id].busy).join(' ')).split(' ') // not every chat event
   const sel = useApp((s) => s.taskSel)
   const events = useApp((s) => s.cal?.events)
   const [issues, setIssues] = useState<Task[]>([])
@@ -304,6 +304,7 @@ export function TasksView() {
   ].filter((g) => g.rows.length)
   const rows = groups.flatMap((g) => (g.folded ? [] : g.rows))
   const cur = rows.find((x) => x.key === sel) ?? all.find((x) => x.key === sel) ?? rows[0]
+  const title = useApp((s) => (cur?.chatId ? s.chats[cur.chatId]?.meta.title : undefined))
   const pick = (x?: Task) => x && set({ taskSel: x.key })
 
   // the open task's meeting lines: the bubbles around when it was said
@@ -535,7 +536,7 @@ export function TasksView() {
   ]
 
   const row = (x: Task) => {
-    const label = labelOf(x), c = x.chatId ? chats[x.chatId] : undefined, g = dueGroup(x.due)
+    const label = labelOf(x), on = !!x.chatId && busy.includes(x.chatId), g = dueGroup(x.due)
     return (
       <div key={x.key} className={`tkrow${x.done ? ' done' : ''}`} role="button" tabIndex={-1} aria-current={cur?.key === x.key} onClick={() => pick(x)} onContextMenu={(e) => (e.preventDefault(), pick(x), openMenu(e.clientX, e.clientY, commands(x)))}>
         <button className="mck" role="checkbox" aria-checked={!!x.done} title={x.done ? t('Mark as not done') : t('Mark as done')} onClick={(e) => (e.stopPropagation(), tick(x))}>{x.done && <Icon d={CHECK} />}</button>
@@ -544,7 +545,7 @@ export function TasksView() {
         <span className="tkt">{x.ref && <code>{x.ref}</code>}{x.text}</span>
         {label && <span className="chip" style={tint(label)}>{shown(label)}</span>}
         {x.branch && <code className="tkbr"><Icon d={BRANCH} />{x.branch}</code>}
-        {x.chatId && <span className={`tkag${c?.busy ? ' busy' : ''}`} title={c?.busy ? t('The agent is working') : t('With an agent')}><Icon d={BOT} /></span>}
+        {x.chatId && <span className={`tkag${on ? ' busy' : ''}`} title={on ? t('The agent is working') : t('With an agent')}><Icon d={BOT} /></span>}
         {x.owner && <span className="tkav" style={tint(x.owner)} title={x.owner}>{initials(x.owner)}</span>}
         {x.due && !(x.done && g === 'over') && <span className={`mdue ${g}`}>{dueText(x.due)}</span>}
       </div>
@@ -552,7 +553,7 @@ export function TasksView() {
   }
 
   const m = mOf(cur)
-  const c = cur?.chatId ? chats[cur.chatId] : undefined
+  const curBusy = !!cur?.chatId && busy.includes(cur.chatId)
   return (
     <div className="view tasks">
       <nav className="slist" aria-label={t('Tasks')}>
@@ -656,7 +657,7 @@ export function TasksView() {
               <button className="cb ic" title={t('Every command (⌘K)')} aria-label={t('Every command (⌘K)')} onClick={(e) => menuAt(e.currentTarget, commands(cur))}><Icon d="M5.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM12 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM18.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2z" /></button>
             </div>
             {cur.source === 'local' ? (
-              <h2><input key={cur.key} ref={editRef} defaultValue={cur.text} aria-label={t('Task')} onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && e.currentTarget.blur()}
+              <h2><input key={cur.key} ref={editRef} defaultValue={cur.text} aria-label={t('Task')} onKeyDown={(e) => { if (e.key === 'Escape') e.currentTarget.value = cur.text; if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur() }}
                 onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== cur.text && call('tasks:edit', cur.key, { text: e.target.value }).then(() => refreshTasks()).catch((err) => toast(errText(err)))} /></h2>
             ) : <h2>{cur.text}</h2>}
             {fresh(cur) ? (
@@ -686,7 +687,7 @@ export function TasksView() {
             )}
             {m && <div className="tksec">{t('Read from the call')}</div>}
             <dl className="tkprops">
-              {cur.chatId && <><dt>{t('Status')}</dt><dd>{c?.busy ? t('The agent is working') : t('With an agent')} · <button className="mlink" onClick={() => openSession(cur)}>{t('Open session')}</button></dd></>}
+              {cur.chatId && <><dt>{t('Status')}</dt><dd>{curBusy ? t('The agent is working') : t('With an agent')} · <button className="mlink" onClick={() => openSession(cur)}>{t('Open session')}</button></dd></>}
               <dt>{t('Owner')}</dt><dd>{cur.owner ? <><span className="tkav" style={tint(cur.owner)}>{initials(cur.owner)}</span>{cur.owner}{cur.mine && <small>{t('you')}</small>}</> : cur.source === 'meeting' ? <small>{t('nobody named')}</small> : t('You')}</dd>
               <dt>{t('Due')}</dt><dd>{cur.source === 'local'
                 ? <input type="date" key={cur.key} defaultValue={/^\d{4}-\d\d-\d\d$/.test(cur.due ?? '') ? cur.due : ''} aria-label={t('Due')} onChange={(e) => call('tasks:edit', cur.key, { due: e.target.value }).then(() => refreshTasks())} />
@@ -713,7 +714,7 @@ export function TasksView() {
             <div className="tkcode">
               {cur.branch ? <p><Icon d={BRANCH} /><code>{cur.branch}</code>{cur.pid && <small>{pName(cur.pid)}</small>}</p>
                 : <p><Icon d={BRANCH} />{t('Not started.')} <Kbd k="a" /> {t('branches')} <code>{branchFor(cur.text, cur.ref)}</code></p>}
-              {cur.chatId && <p><Icon d={BOT} />{c?.meta.title ? shown(c.meta.title) : t('Agent session')}<span className="grow" /><button className="mlink" onClick={() => openSession(cur)}>{t('Open session')}</button></p>}
+              {cur.chatId && <p><Icon d={BOT} />{title ? shown(title) : t('Agent session')}<span className="grow" /><button className="mlink" onClick={() => openSession(cur)}>{t('Open session')}</button></p>}
             </div>
           </>
         ) : <p className="sempty">{t('Pick a task, or press c to add one.')}</p>}

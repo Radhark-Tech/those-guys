@@ -2,7 +2,7 @@ import { describe, it, expect, test, vi } from 'vitest'
 
 vi.mock('../sidecar/host', () => ({ Window: { ofPage: () => null }, notify: () => {}, desktop: {} }))
 const store = vi.hoisted(() => ({ save: vi.fn(), appendLine: vi.fn(), appendLineAsync: vi.fn(async (_f: string, _e: unknown) => {}), flushAppends: vi.fn(async () => {}) }))
-vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: store.save, appendLine: store.appendLine, appendLineAsync: store.appendLineAsync, flushAppends: store.flushAppends, readLines: () => [] }))
+vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: store.save, appendLine: store.appendLine, appendLineAsync: store.appendLineAsync, flushAppends: store.flushAppends, appending: () => false, readLines: () => [] }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => ({ id, provider: id === 'codex' ? 'codex' : 'claude', label: 'a' }) }))
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 const runClaude = vi.hoisted(() => vi.fn(async (o: any) => o.emit({ t: 'turn_end' })))
@@ -14,7 +14,7 @@ const codexOnce = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ''))
 vi.mock('./agents/codex', () => ({ runCodex, expandCodexSkill, codexOnce }))
 const modelsFor = vi.hoisted(() => vi.fn((): { id: string; efforts: string[] }[] => []))
 vi.mock('./agents/models', async (orig) => ({ ...(await orig<object>()), modelsFor }))
-import { answerPermission, artifactPath, attach, complete, createChat, endChats, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
+import { answerPermission, artifactPath, attach, complete, createChat, endChats, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
 
 test('Codex skill commands reach the agent and keep the original command in chat history', async () => {
   store.save.mockReset()
@@ -41,6 +41,7 @@ describe('chat setup failure', () => {
   it('reports the error, never stays busy, and accepts a retry', async () => {
     const wc = { isDestroyed: () => false, send: vi.fn() }
     attach(wc as any)
+    runClaude.mockClear()
     const chat = createChat('gone', { accountId: 'a1', model: 'm', effort: 'high' })
     setProjectResolver(() => { throw new Error('Unknown project') })
     await sendMessage(chat.id, 'hi')
@@ -84,7 +85,7 @@ describe('chat finalization failures', () => {
     const { wc, chat } = setup()
     runClaude.mockImplementationOnce(async (o: any) => {
       o.onSession('sid')
-      store.save.mockImplementation(() => { throw new Error('disk full') })
+      store.save.mockImplementationOnce(() => { throw new Error('disk full') })
       o.emit({ t: 'turn_end' })
     })
     await expect(sendMessage(chat.id, 'hi')).rejects.toThrow('disk full')
@@ -142,7 +143,9 @@ it('an idle Claude connection is not busy, reuses the next prompt, and restarts 
     expect(getChat(chat.id).busy).toBe(false)
     expect(getChat(chat.id).meta.sessions.a1.seenUpTo).toBe(getChat(chat.id).entries.length)
     setModel(chat.id, { accountId: 'a1', model: 'other', effort: 'low' })
-    await sendMessage(chat.id, 'new model')
+    const restart = sendMessage(chat.id, 'new model')
+    expect(getChat(chat.id).busy).toBe(true) // while the old connection exits, a wait must not see the last reply as this one's
+    await restart
     expect(live.signal.aborted).toBe(true)
     expect(runClaude.mock.calls).toHaveLength(calls + 1)
     expect(runClaude.mock.calls.at(-1)![0].model).toBe('other')
@@ -150,6 +153,22 @@ it('an idle Claude connection is not busy, reuses the next prompt, and restarts 
   } finally {
     interrupt(chat.id)
     await connected
+  }
+})
+
+it('a prompt sent later is dropped when the chat is done', async () => {
+  vi.useFakeTimers()
+  try {
+    setProjectResolver(() => '/p')
+    const chat = createChat('p', { accountId: 'a1', model: 'm', effort: 'high' })
+    const calls = runClaude.mock.calls.length
+    schedule(chat.id, Date.now() + 60_000, 'deploy to prod')
+    endChats([chat.id])
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(runClaude.mock.calls).toHaveLength(calls)
+    expect(getChat(chat.id).meta.scheduled).toBeUndefined()
+  } finally {
+    vi.useRealTimers()
   }
 })
 

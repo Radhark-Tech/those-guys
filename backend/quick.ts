@@ -1,4 +1,4 @@
-import { screens, theme, Window, type Rectangle } from '../sidecar/host'
+import { screens, Window, type Rectangle } from '../sidecar/host'
 import { attachQuick, send } from './chats'
 import { load, save } from './store'
 
@@ -45,7 +45,7 @@ function place() {
 function create() {
   const w = (win = new Window({
     type: 'panel', width: W, height, frame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
-    skipTaskbar: true, alwaysOnTop: true, show: false, backgroundColor: theme.dark ? '#1C1E31' : '#FFFFFF',
+    skipTaskbar: true, alwaysOnTop: true, show: false,
   }))
   w.setAlwaysOnTop(true)
   w.showOnAllWorkspaces(true)

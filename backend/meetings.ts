@@ -200,6 +200,7 @@ export function resumeMeeting(id: string, mic?: string): Meeting {
 }
 
 function record(meta: Meeting, mic?: string) {
+  quitting = false // recording again: whatever quit stopped is over
   const { id, title, lang } = meta
   const transcript = join(dirOf(id), 'transcript.md')
   const proc = spawn(helper(), ['record', lang, ...(mic ? [mic] : [])], { stdio: ['pipe', 'pipe', 'pipe'] })

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useApp, set, get, acctLogo, acctName, modelLabel, defaultModel, effortLabel, toast } from '../state/store'
 import { openWorkflow, runWorkflow, loadChat, refreshWorkflows } from '../state/actions'
 import { popAt, confirmDlg, NewButton } from '../ui'
@@ -120,22 +120,35 @@ function Editor({ initial }: { initial: Workflow }) {
   const dirty = core(f) !== core(initial)
   const next = useNext(f.schedule)
 
+  // the save in flight: a later one waits for it, and a new workflow's second save (⌘S twice) is that same one, not a second copy
+  const saving = useRef<Promise<Workflow | null> | null>(null)
   /** `onlyThis`: save `w` without replacing the form, which may hold other edits. */
   const save = async (w: Workflow = f, onlyThis = false): Promise<Workflow | null> => {
     const schedule = w.schedule?.trim() || null
     const why = !w.name.trim() ? t('Give it a name.') : !w.prompt.trim() ? t('Write what the agent should do.') : !w.model.accountId ? t('Pick an agent to run it.') : !onlyThis && schedule && next?.error // `next` is the form's schedule
     if (why) return toast(why), null
-    try {
-      const saved = await call('workflows:save', { ...w, schedule, runs: undefined, modelGone: undefined, error: undefined })
-      if (!onlyThis) setF(saved)
-      set({ wfSel: { id: saved.id } })
-      await refreshWorkflows()
-      if (isNew) toast(saved.schedule || saved.on ? t('Saved, and paused. Switch it on to run on its own.') : t('Saved. Run it from here or from the project’s bottom bar.'))
-      return saved
-    } catch (err) {
-      toast(errText(err))
-      return null
+    if (saving.current) {
+      const prev = await saving.current
+      if (isNew) return prev
+      // the switch was built from the recipe before that save landed; keep what it saved, change only the switch
+      if (onlyThis && prev) w = { ...prev, enabled: w.enabled }
     }
+    const p = (async () => {
+      try {
+        const saved = await call('workflows:save', { ...w, schedule: w.schedule?.trim() || null, runs: undefined, modelGone: undefined, error: undefined })
+        if (!onlyThis) setF(saved)
+        set({ wfSel: { id: saved.id } })
+        await refreshWorkflows()
+        if (isNew) toast(saved.schedule || saved.on ? t('Saved, and paused. Switch it on to run on its own.') : t('Saved. Run it from here or from the project’s bottom bar.'))
+        return saved
+      } catch (err) {
+        toast(errText(err))
+        return null
+      }
+    })()
+    saving.current = p
+    void p.then(() => saving.current === p && (saving.current = null))
+    return p
   }
   const run = async () => {
     const w = dirty ? await save() : f

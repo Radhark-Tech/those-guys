@@ -87,6 +87,36 @@ describe('two computers', () => {
     expect(existsSync(join(b.home, 'those-guys', '.git'))).toBe(false) // the repo lives in userData
   })
 
+  it('keeps both computers\' tasks when both changed tasks.json', async () => {
+    const tasks = (m: Machine, local: { id: string; text: string }[], marks = {}) => writeFileSync(join(m.home, 'those-guys', 'tasks.json'), JSON.stringify({ local, marks }, null, 2) + '\n')
+    const t0 = { id: 't0', text: 'base' }
+    tasks(a, [t0])
+    await on(a)
+    await on(b)
+    tasks(a, [t0, { id: 'ta', text: 'mac' }], { 'l:t0': { seen: true } })
+    tasks(b, [t0, { id: 'tb', text: 'pc' }], { 'l:tb': { seen: true } })
+    await on(a)
+    await on(b)
+    const got = JSON.parse(readFileSync(join(b.home, 'those-guys', 'tasks.json'), 'utf8'))
+    expect(got.local.map((x: any) => x.id).sort()).toEqual(['t0', 'ta', 'tb'])
+    expect(got.marks).toEqual({ 'l:t0': { seen: true }, 'l:tb': { seen: true } })
+  })
+
+  it('forks a chat both computers went on with, even at the same length', async () => {
+    const line = (text: string) => JSON.stringify({ kind: 'user', text, ts: 1700000000000 }) + '\n'
+    const meta = { id: 'c1', title: 'Chat', projectId: 'pa', model: { provider: 'claude', accountId: 'claude-default', model: 'x' } } as unknown as ChatMeta
+    a.metas.set('c1', meta)
+    writeFileSync(join(a.data, 'chats', 'c1.jsonl'), line('hi'))
+    await on(a)
+    await on(b)
+    writeFileSync(join(a.data, 'chats', 'c1.jsonl'), line('hi') + line('mac'))
+    writeFileSync(join(b.data, 'chats', 'c1.jsonl'), line('hi') + line('pcs'))
+    await on(b)
+    await on(a)
+    expect(a.metas.size).toBe(2)
+    expect(readFileSync(join(a.data, 'chats', 'c1.jsonl'), 'utf8')).toContain('pcs')
+  })
+
   it('brings settings over, keeping what each side changed', async () => {
     Object.assign(a.prefs, { name: 'Ana', theme: 'dark', awake: true })
     await on(a)

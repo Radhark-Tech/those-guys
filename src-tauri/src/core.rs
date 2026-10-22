@@ -51,10 +51,19 @@ fn projects(data_dir: &Path) -> Value {
 }
 
 fn load_projects(data_dir: &Path) -> Vec<Value> {
-    fs::read_to_string(data_dir.join("projects.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok())
-        .unwrap_or_default()
+    load_list(data_dir, "projects.json").unwrap_or_default()
+}
+
+/// None when the file is missing. One that won't parse is moved aside first, so the next save can't overwrite it.
+fn load_list(data_dir: &Path, name: &str) -> Option<Vec<Value>> {
+    let file = data_dir.join(name);
+    let text = fs::read_to_string(&file).ok()?;
+    let list = serde_json::from_str::<Vec<Value>>(&text).ok();
+    if list.is_none() {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let _ = fs::rename(&file, data_dir.join(format!("{name}.corrupt-{stamp}")));
+    }
+    list
 }
 
 fn visible_projects(projects: Vec<Value>) -> Value {
@@ -361,15 +370,12 @@ fn account_home(data_dir: &Path, account_id: &str) -> Option<PathBuf> {
 }
 
 fn load_accounts(data_dir: &Path) -> Vec<Value> {
-    fs::read_to_string(data_dir.join("accounts.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok())
-        .unwrap_or_default()
+    load_list(data_dir, "accounts.json").unwrap_or_default()
 }
 
 fn account_list(data_dir: &Path) -> Vec<Value> {
-    if let Ok(text) = fs::read_to_string(data_dir.join("accounts.json")) {
-        return serde_json::from_str(&text).unwrap_or_default();
+    if let Some(accounts) = load_list(data_dir, "accounts.json") {
+        return accounts;
     }
     let mut accounts = Vec::new();
     if dirs::home_dir().is_some_and(|home| home.join(".claude").exists()) {
@@ -793,6 +799,8 @@ fn skill_import(data_dir: &Path, account_id: &str, text: &str, name: &str, repla
         if total > 200 << 20 {
             return Err("Skill is over 200 MB".into());
         }
+        // kept as a copy under another name: its frontmatter says so too, or the agent sees two skills called the same
+        let bytes = if rel == "SKILL.md" { renamed(bytes, name) } else { bytes };
         decoded.push((path.to_path_buf(), bytes));
     }
     let dir = skill_path(data_dir, account_id, Some(name))?;
@@ -817,6 +825,21 @@ fn skill_import(data_dir: &Path, account_id: &str, text: &str, name: &str, repla
         let _ = fs::remove_dir_all(&temp);
     }
     written.map(|_| Value::Null)
+}
+
+/// SKILL.md with its frontmatter `name:` set to `name` (untouched when it has none).
+fn renamed(bytes: Vec<u8>, name: &str) -> Vec<u8> {
+    let Ok(text) = String::from_utf8(bytes.clone()) else { return bytes };
+    let Some(end) = text.strip_prefix("---\n").and_then(|rest| rest.find("\n---")).map(|at| at + 4) else { return bytes };
+    let mut offset = 4;
+    for line in text[4..end].split_inclusive('\n') {
+        if line.starts_with("name:") {
+            let eol = line.trim_end_matches(['\r', '\n']).len();
+            return format!("{}name: {name}{}", &text[..offset], &text[offset + eol..]).into_bytes();
+        }
+        offset += line.len();
+    }
+    bytes
 }
 
 /// The frontmatter's description on one line, also when it's a YAML block (`description: >`) or wraps onto indented lines.
@@ -858,6 +881,19 @@ fn safe_path(root: &Path, path: &str) -> Result<PathBuf, String> {
         Err(format!(
             "Refusing to touch {path}: it is outside the project"
         ))
+    }
+}
+
+/// A path to act on as an entry (trash, rename, copy): its folder must be inside the project, a symlink stays the link
+/// rather than the thing it points to.
+fn safe_entry(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let candidate = Path::new(path);
+    match (candidate.parent(), candidate.file_name()) {
+        (Some(parent), Some(name)) => {
+            let parent = if parent.as_os_str().is_empty() { root.to_path_buf() } else { safe_path(root, &parent.to_string_lossy())? };
+            Ok(parent.join(name))
+        }
+        _ => Err(format!("Refusing to touch {path}: it is outside the project")),
     }
 }
 
@@ -990,6 +1026,22 @@ fn git_unstage(root: &Path, paths: &[Value]) -> Value {
         ]
     };
     args.extend(pathspecs(paths));
+    // a staged rename is a deletion of origPath plus the new path: unstage both, or the deletion stays staged
+    let prefix = git(root, &["rev-parse", "--show-prefix"]).unwrap_or_default();
+    if let Ok(stdout) = git(root, &["status", "--porcelain=v2", "-z", "--", "."]) {
+        let mut records = stdout.split('\0');
+        while let Some(record) = records.next() {
+            if !record.starts_with("2 ") {
+                continue;
+            }
+            let path = record.splitn(10, ' ').nth(9).unwrap_or("");
+            let from = records.next().unwrap_or("");
+            let path = path.strip_prefix(prefix.trim()).unwrap_or(path);
+            if paths.iter().any(|p| p.as_str() == Some(path)) {
+                args.push(format!(":(top,literal){from}"));
+            }
+        }
+    }
     git_result(root, &args)
 }
 
@@ -1078,10 +1130,10 @@ fn git_stage_content(root: &Path, path: &str, text: &str) -> Result<Value, Strin
 
 /// Copy a file or folder (recursively; links stay links) to a new path in the project: never over what's there, never a folder into itself.
 fn copy_path(root: &Path, from: &str, to: &str) -> Result<(), String> {
-    let source = safe_path(root, from)?;
+    let source = safe_entry(root, from)?;
     let destination = safe_new_path(root, to)?;
     if fs::symlink_metadata(&destination).is_ok() {
-        return Err(format!("{to} already exists"));
+        return Err(format!("{} already exists", leaf(&destination)));
     }
     if destination.starts_with(&source) {
         return Err("A folder cannot go inside itself".into());
@@ -1105,12 +1157,30 @@ fn copy_path(root: &Path, from: &str, to: &str) -> Result<(), String> {
     copy(&source, &destination).map_err(|error| error.to_string())
 }
 
+fn leaf(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
 fn rename_path(root: &Path, from: &str, to: &str) -> Result<(), String> {
-    let source = safe_path(root, from)?;
-    let destination = safe_new_path(root, to)?;
-    if let Ok(existing) = fs::canonicalize(&destination) {
-        if existing != source {
-            return Err(format!("{to} already exists"));
+    let source = safe_entry(root, from)?;
+    // the name as typed: canonicalizing an existing NEW.txt on a case-insensitive disk gives back new.txt
+    let target = Path::new(to);
+    let destination = match (target.parent(), target.file_name()) {
+        (Some(parent), Some(name)) => safe_new_path(root, &parent.to_string_lossy())?.join(name),
+        _ => return Err(format!("Refusing to touch {to}")),
+    };
+    // never clobber what's there; a case-only rename on macOS finds the entry itself (same file, not what a link points to)
+    if let Ok(existing) = fs::symlink_metadata(&destination) {
+        let source_meta = fs::symlink_metadata(&source).map_err(|error| error.to_string())?;
+        #[cfg(unix)]
+        let same = {
+            use std::os::unix::fs::MetadataExt;
+            (existing.dev(), existing.ino()) == (source_meta.dev(), source_meta.ino())
+        };
+        #[cfg(not(unix))]
+        let same = { let _ = (existing, source_meta); fs::canonicalize(&destination).ok() == fs::canonicalize(&source).ok() };
+        if !same {
+            return Err(format!("{} already exists", leaf(&destination)));
         }
     }
     fs::rename(source, destination).map_err(|error| error.to_string())
@@ -1124,6 +1194,7 @@ fn git_status(root: &Path) -> Value {
             "--porcelain=v2",
             "--branch",
             "--untracked-files=all",
+            "-z",
             "--",
             ".",
         ],
@@ -1132,7 +1203,9 @@ fn git_status(root: &Path) -> Value {
     };
     let mut status = json!({ "branch": "", "ahead": 0, "behind": 0, "dirty": 0, "files": [] });
     let mut files = Vec::new();
-    for line in stdout.lines() {
+    // -z: names come raw, not C-quoted, and a rename's origPath is its own record
+    let mut records = stdout.split('\0');
+    while let Some(line) = records.next() {
         if let Some(branch) = line.strip_prefix("# branch.head ") {
             status["branch"] = json!(branch);
         } else if let Some(ab) = line.strip_prefix("# branch.ab ") {
@@ -1154,14 +1227,8 @@ fn git_status(root: &Path) -> Value {
             let parts: Vec<&str> = line.split(' ').collect();
             let xy = parts.get(1).copied().unwrap_or("..");
             let path = if line.starts_with("2 ") {
-                parts
-                    .get(9..)
-                    .unwrap_or_default()
-                    .join(" ")
-                    .split('\t')
-                    .next()
-                    .unwrap_or("")
-                    .to_string()
+                let _ = records.next();
+                parts.get(9..).unwrap_or_default().join(" ")
             } else {
                 parts.get(8..).unwrap_or_default().join(" ")
             };
@@ -1185,10 +1252,10 @@ fn git_status(root: &Path) -> Value {
 fn all_files(root: &Path) -> Value {
     if let Ok(stdout) = git(
         root,
-        &["ls-files", "--cached", "--others", "--exclude-standard"],
+        &["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
     ) {
         return json!(stdout
-            .lines()
+            .split('\0')
             .filter(|line| !line.is_empty())
             .collect::<Vec<_>>());
     }
@@ -1240,11 +1307,11 @@ fn glob_args(list: Option<&str>, negative: bool) -> Vec<String> {
 }
 
 fn search_regex(query: &str, options: &Value) -> Result<Regex, String> {
-    let mut source = if options
+    let regex = options
         .get("regex")
         .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
+        .unwrap_or(false);
+    let mut source = if regex {
         query.to_string()
     } else {
         regex::escape(query)
@@ -1254,13 +1321,21 @@ fn search_regex(query: &str, options: &Value) -> Result<Regex, String> {
         .and_then(Value::as_bool)
         .unwrap_or(false)
     {
-        source = format!(r"\b(?:{source})\b");
+        // same as rg -w: no word character right outside the match, so `--force` still matches in `run --force`
+        source = format!(r"\b{{start-half}}(?:{source})\b{{end-half}}");
     }
+    // rg's smart case only counts literal letters: in a regex, `\S` or `\W` is not an uppercase letter
+    let mut escaped = false;
+    let has_upper = query.chars().any(|ch| {
+        let literal = !escaped || !regex;
+        escaped = !escaped && ch == '\\';
+        literal && ch.is_uppercase()
+    });
     let smart_case = !options
         .get("caseSensitive")
         .and_then(Value::as_bool)
         .unwrap_or(false)
-        && !query.chars().any(char::is_uppercase);
+        && !has_upper;
     if smart_case {
         source = format!("(?i){source}");
     }
@@ -1848,6 +1923,16 @@ fn provider_path(data_dir: &Path, path: &str, new: bool) -> Result<PathBuf, Stri
     ))
 }
 
+/// As `provider_path` for acting on the entry itself (trash, rename): only its folder is resolved, so a symlink stays
+/// the link and a new name stays as typed (canonicalizing NEW.txt on a case-insensitive disk gives back new.txt).
+fn provider_entry(data_dir: &Path, path: &str, new: bool) -> Result<PathBuf, String> {
+    let target = Path::new(path);
+    match (target.parent(), target.file_name()) {
+        (Some(parent), Some(name)) => Ok(provider_path(data_dir, &parent.to_string_lossy(), new)?.join(name)),
+        _ => Err(format!("Refusing to touch {path}: it is outside every open project")),
+    }
+}
+
 fn provider_scope(data_dir: &Path, path: &str) -> bool {
     provider_roots(data_dir)
         .into_iter()
@@ -1969,6 +2054,8 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 } else {
                     safe_path(&root, dir)?
                 };
+                // paths as the project names them (it may be opened through a symlink), so they match tabs and badges
+                let base = if dir.is_empty() { root.to_path_buf() } else { root.join(dir) };
                 let all = args.get(2).and_then(Value::as_bool).unwrap_or(false);
                 let mut entries = fs::read_dir(&full)
                     .map_err(|e| e.to_string())?
@@ -1982,7 +2069,9 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                         } {
                             return None;
                         }
-                        Some(json!({ "name": name, "path": slash(&entry.path()), "dir": entry.file_type().ok()?.is_dir() }))
+                        // follows a link: a link to a folder opens like one, a dangling link stays a file
+                        let dir = fs::metadata(entry.path()).map(|m| m.is_dir()).unwrap_or(false);
+                        Some(json!({ "name": name, "path": slash(&base.join(entry.file_name())), "dir": dir }))
                     })
                     .collect::<Vec<_>>();
                 entries.sort_by(|a, b| {
@@ -2096,8 +2185,11 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                     fs::OpenOptions::new()
                         .write(true)
                         .create_new(true)
-                        .open(full)
-                        .map_err(|error| error.to_string())?;
+                        .open(&full)
+                        .map_err(|error| match error.kind() {
+                            std::io::ErrorKind::AlreadyExists => format!("{} already exists", leaf(&full)),
+                            _ => error.to_string(),
+                        })?;
                 }
                 Ok(Value::Null)
             })()
@@ -2128,7 +2220,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 return Some(Err("fs:trash: missing path".into()));
             };
             (|| {
-                crate::native::trash_item(safe_path(&root, path)?)?;
+                crate::native::trash_item(safe_entry(&root, path)?)?;
                 Ok(Value::Null)
             })()
         }
@@ -2242,7 +2334,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
             ) else {
                 return Some(Err("accounts:rename: missing arguments".into()));
             };
-            let mut accounts = load_accounts(data_dir);
+            let mut accounts = account_list(data_dir);
             let Some(account) = accounts
                 .iter_mut()
                 .find(|account| account.get("id").and_then(Value::as_str) == Some(id))
@@ -2628,7 +2720,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
             if !provider_scope(data_dir, path) {
                 return None;
             }
-            Ok(match provider_path(data_dir, path, false) {
+            Ok(match provider_entry(data_dir, path, false) {
                 Ok(full) => crate::native::trash_item(full)
                     .map(|_| provider_ok(Value::Null))
                     .unwrap_or_else(|error| provider_error(error.to_string())),
@@ -2647,8 +2739,8 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
             }
             Ok(
                 match (
-                    provider_path(data_dir, from, false),
-                    provider_path(data_dir, to, true),
+                    provider_entry(data_dir, from, false),
+                    provider_entry(data_dir, to, true),
                 ) {
                     (Ok(from), Ok(to)) => fs::rename(from, to)
                         .map(|_| provider_ok(Value::Null))
@@ -2787,7 +2879,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 .unwrap_or_default();
             let result = (|| {
                 for path in untracked.iter().filter_map(Value::as_str) {
-                    crate::native::trash_item(safe_path(&root, path)?)?;
+                    crate::native::trash_item(safe_entry(&root, path)?)?;
                 }
                 Ok::<_, String>(git_discard(&root, tracked))
             })();
@@ -3021,6 +3113,24 @@ mod tests {
         let _ = fs::remove_dir_all(data);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn provider_rename_moves_a_link_itself_and_renames_by_case() {
+        let data = temp_dir("core-fsp-rename");
+        let project = data.join("project");
+        fs::create_dir_all(project.join("pkg")).unwrap();
+        fs::write(data.join("projects.json"), format!(r#"[{{"id":"p","path":{}}}]"#, serde_json::to_string(&project).unwrap())).unwrap();
+        let rename = |from: &str, to: &str| super::call(&data, "fsp:rename", &[serde_json::json!(project.join(from)), serde_json::json!(project.join(to))]).unwrap().unwrap();
+        std::os::unix::fs::symlink("pkg", project.join("link")).unwrap();
+        assert_eq!(rename("link", "link2")["ok"], true);
+        assert!(project.join("pkg").is_dir());
+        assert!(fs::symlink_metadata(project.join("link2")).unwrap().file_type().is_symlink());
+        fs::write(project.join("case.txt"), "").unwrap();
+        assert_eq!(rename("case.txt", "CASE.txt")["ok"], true);
+        assert!(fs::read_dir(&project).unwrap().any(|e| e.unwrap().file_name() == "CASE.txt"));
+        let _ = fs::remove_dir_all(data);
+    }
+
     #[test]
     fn two_prefs_changes_at_once_both_land() {
         for _ in 0..20 {
@@ -3059,6 +3169,64 @@ mod tests {
         let root = temp_dir("core-path");
         assert!(safe_path(&root, "../outside").is_err());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn renames_a_symlink_itself_not_its_target() {
+        use std::os::unix::fs::symlink;
+        let root = temp_dir("core-rename-link");
+        fs::create_dir(root.join("pkg")).unwrap();
+        fs::write(root.join("file.txt"), "keep").unwrap();
+        symlink("pkg", root.join("link")).unwrap();
+        symlink("file.txt", root.join("flink")).unwrap();
+        super::rename_path(&root, "link", "link2").unwrap();
+        assert!(root.join("pkg").is_dir());
+        assert!(fs::symlink_metadata(root.join("link2")).unwrap().file_type().is_symlink());
+        // onto its own target: refused, the file stays
+        assert!(super::rename_path(&root, "flink", "file.txt").is_err());
+        assert_eq!(fs::read_to_string(root.join("file.txt")).unwrap(), "keep");
+        assert!(super::safe_entry(&root, "../x").is_err());
+        // case only: the new name sticks even where the disk ignores case
+        fs::write(root.join("case.txt"), "").unwrap();
+        super::rename_path(&root, "case.txt", "CASE.txt").unwrap();
+        assert!(fs::read_dir(&root).unwrap().any(|e| e.unwrap().file_name() == "CASE.txt"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn whole_word_and_smart_case_match_like_rg() {
+        let opts = serde_json::json!({ "wholeWord": true });
+        let found = super::search_regex("--force", &opts).unwrap().find_iter("run --force now\nx--force\n").map(|m| m.start()).collect::<Vec<_>>();
+        assert_eq!(found, [4]);
+        assert!(super::search_regex(r"a\S", &serde_json::json!({ "regex": true })).unwrap().is_match("A1"));
+        assert!(!super::search_regex("A", &serde_json::json!({})).unwrap().is_match("a"));
+    }
+
+    #[test]
+    fn git_lists_odd_names_raw_and_unstages_both_sides_of_a_rename() {
+        let root = temp_dir("core-git-names");
+        let git = |args: &[&str]| super::git(&root, args).unwrap();
+        git(&["init", "-q"]);
+        fs::write(root.join("a"), "x").unwrap();
+        fs::write(root.join("caf\u{e9}.txt"), "").unwrap();
+        assert!(super::all_files(&root).as_array().unwrap().contains(&serde_json::json!("caf\u{e9}.txt")));
+        assert!(super::git_status(&root)["files"].as_array().unwrap().iter().any(|f| f["path"] == "caf\u{e9}.txt"));
+        git(&["add", "a"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a"]);
+        git(&["mv", "a", "b"]);
+        assert!(super::git_unstage(&root, &[serde_json::json!("b")]).is_null());
+        assert_eq!(git(&["diff", "--cached", "--name-only"]), "");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_corrupt_list_is_moved_aside_not_overwritten() {
+        let data = temp_dir("core-corrupt");
+        fs::write(data.join("projects.json"), "[{").unwrap();
+        assert!(super::load_projects(&data).is_empty());
+        assert!(fs::read_dir(&data).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("projects.json.corrupt-")));
+        let _ = fs::remove_dir_all(data);
     }
 
     #[cfg(unix)]
@@ -3130,6 +3298,18 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(result.as_array().unwrap().len(), 2);
+        // opened through a symlink: paths keep the link, a link to a folder is a folder
+        #[cfg(unix)]
+        {
+            let link = data.join("link");
+            std::os::unix::fs::symlink(&project, &link).unwrap();
+            std::os::unix::fs::symlink("src", project.join("src2")).unwrap();
+            fs::write(data.join("projects.json"), format!(r#"[{{"id":"p","path":{}}}]"#, serde_json::to_string(&link).unwrap())).unwrap();
+            let result = super::call(&data, "fs:list", &[serde_json::json!("p")]).unwrap().unwrap();
+            let src2 = result.as_array().unwrap().iter().find(|e| e["name"] == "src2").unwrap();
+            assert_eq!(src2["dir"], true);
+            assert_eq!(src2["path"], super::slash(&link.join("src2")));
+        }
         let _ = fs::remove_dir_all(data);
     }
 
@@ -3396,6 +3576,13 @@ mod tests {
         assert_eq!(fs::read(codex.join("skills/demo/assets/logo.png")).unwrap(), [0u8, 159, 146, 150]);
         assert!(super::skill_import(&data, "codex-b", &text, "demo", false).is_err());
         super::skill_import(&data, "codex-b", &text, "demo", true).unwrap();
+        let mut named = tg.clone();
+        named["files"]["SKILL.md"] = serde_json::json!("LS0tCm5hbWU6IGRlbW8KZGVzY3JpcHRpb246IERlbW8KLS0tCm5hbWU6IGJvZHk=");
+        super::skill_import(&data, "codex-b", &named.to_string(), "demo-2", false).unwrap();
+        assert_eq!(
+            fs::read_to_string(codex.join("skills/demo-2/SKILL.md")).unwrap(),
+            "---\nname: demo-2\ndescription: Demo\n---\nname: body"
+        );
         let mut evil = tg.clone();
         evil["files"]["../../escape.md"] = serde_json::json!("eA==");
         assert!(super::skill_import(&data, "codex-b", &evil.to_string(), "evil", false).is_err());

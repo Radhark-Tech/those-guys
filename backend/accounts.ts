@@ -156,16 +156,6 @@ export function addAccount(provider: Provider, label: string, cwd?: string): { a
   return { account, loginCmd }
 }
 
-export function renameAccount(id: string, label: string): void {
-  accounts = listAccounts().map((a) => (a.id === id ? { ...a, label } : a))
-  save('accounts.json', accounts)
-}
-
-export function removeAccount(id: string): void {
-  accounts = listAccounts().filter((a) => a.id !== id)
-  save('accounts.json', accounts)
-}
-
 export const accountsWithModels = () => listAccounts().map((a) => ({ account: a, models: modelsFor(a), default: defaultModelOf(a) }))
 
 let changed = () => {}

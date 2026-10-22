@@ -591,6 +591,7 @@ async function readPr<T>(repo: string, n: number, model: ModelChoice, note: stri
     effort: model.effort,
     mode: 'review',
     cwd,
+    untrusted: true,
     dirs: [dirname(diffFile)], // the diff, beside the checkout
     prompt: o.prompt(x),
     signal,

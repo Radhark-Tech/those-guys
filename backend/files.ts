@@ -37,12 +37,21 @@ export async function inside(root: string, p: string): Promise<string> {
   throw new Error(t('Refusing to touch {path}: it is outside the project', { path: p }))
 }
 
+/** A path to act on as an entry (trash, rename, copy): its folder must be inside, a symlink itself stays the link. */
+async function insideEntry(root: string, p: string): Promise<string> {
+  const name = basename(p)
+  if (!name || name === '..') throw new Error(t('Refusing to touch {path}: it is outside the project', { path: p }))
+  return join(await inside(root, dirname(p)), name)
+}
+
 export async function listDir(root: string, dir: string, all = false): Promise<DirEntry[]> {
-  const full = await inside(root, dir)
-  const items = await readdir(full, { withFileTypes: true })
-  return items
+  const items = await readdir(await inside(root, dir), { withFileTypes: true })
+  const base = isAbsolute(dir) ? dir : join(root, dir) // as the project names it (maybe through a symlink), to match tabs and badges
+  const entries = await Promise.all(items
     .filter((d) => (all ? d.name !== '.git' && d.name !== '.DS_Store' : !HIDDEN.has(d.name)))
-    .map((d) => ({ name: d.name, path: slash(join(full, d.name)), dir: d.isDirectory() }))
+    // a link to a folder opens like one; a dangling link stays a file
+    .map(async (d) => ({ name: d.name, path: slash(join(base, d.name)), dir: d.isSymbolicLink() ? await stat(join(base, d.name)).then((s) => s.isDirectory(), () => false) : d.isDirectory() })))
+  return entries
     .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1))
 }
 
@@ -66,7 +75,8 @@ async function writeSafe(path: string, data: string | Uint8Array, exclusive = fa
 }
 
 export async function renamePath(root: string, from: string, to: string): Promise<void> {
-  const [src, dst] = [await inside(root, from), await inside(root, to)]
+  // dst keeps the name as typed: realpath of an existing NEW.txt on a case-insensitive disk gives back new.txt
+  const [src, dst] = [await insideEntry(root, from), await insideEntry(root, to)]
   // never clobber what's there; a case-only rename on macOS finds the file itself
   const there = await lstat(dst).catch(() => null)
   if (there) {
@@ -78,7 +88,7 @@ export async function renamePath(root: string, from: string, to: string): Promis
 
 /** Copy a file or folder (links stay links), never over what's there or a folder into itself. */
 export async function copyPath(root: string, from: string, to: string): Promise<void> {
-  const [src, dst] = [await inside(root, from), await inside(root, to)]
+  const [src, dst] = [await insideEntry(root, from), await inside(root, to)]
   if (await lstat(dst).then(() => true, () => false)) throw new Error(t('{name} already exists', { name: basename(dst) }))
   if (dst === src || dst.startsWith(src + sep)) throw new Error(t('A folder cannot go inside itself'))
   await cp(src, dst, { recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true })
@@ -86,14 +96,15 @@ export async function copyPath(root: string, from: string, to: string): Promise<
 
 /** Delete goes to the macOS Trash, so it can be undone from Finder. */
 export async function trashPath(root: string, p: string): Promise<void> {
-  await desktop.trash(await inside(root, p))
+  await desktop.trash(await insideEntry(root, p))
 }
 
 /** Every file for quick open: git's view when it's a repo (respects .gitignore), else a walk. */
 export async function allFiles(root: string): Promise<string[]> {
   try {
-    const { stdout } = await run('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: root, maxBuffer: 64 * 1024 * 1024 })
-    return stdout.split('\n').filter(Boolean)
+    // -z: names come raw, not C-quoted
+    const { stdout } = await run('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, maxBuffer: 64 * 1024 * 1024 })
+    return stdout.split('\0').filter(Boolean)
   } catch {
     const out: string[] = []
     const walk = async (d: string) => {
@@ -120,8 +131,8 @@ const globs = (list: string | undefined, neg: boolean) =>
 /** The same match rules as the search, as a JS regex, for replacing. */
 export function matcher(query: string, o: SearchOpts): RegExp {
   let src = o.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  if (o.wholeWord) src = `\\b(?:${src})\\b`
-  const insensitive = !o.caseSensitive && !/[A-Z]/.test(query) // ripgrep's smart case
+  if (o.wholeWord) src = `(?<!\\w)(?:${src})(?!\\w)` // rg -w: no word character right outside, so `--force` matches in `run --force`
+  const insensitive = !o.caseSensitive && !/[A-Z]/.test(o.regex ? query.replace(/\\./g, '') : query) // ripgrep's smart case: `\S` is no capital
   return new RegExp(src, insensitive ? 'gim' : 'gm')
 }
 
@@ -211,18 +222,14 @@ export function watchProject(wc: Page, projectId: string, root: string) {
     // ponytail: no watcher (e.g. network volume); the tree still refreshes on focus
   }
 }
-export function unwatchProject(projectId: string) {
-  watchers.get(projectId)?.close()
-  watchers.delete(projectId)
-}
 
 /* ---------- the editor's file:// provider: plain fs calls, but only inside an open project ---------- */
 
 
-export async function insideAny(roots: string[], p: string): Promise<string> {
+export async function insideAny(roots: string[], p: string, entry = false): Promise<string> {
   for (const r of roots) {
     try {
-      return await inside(r, p)
+      return await (entry ? insideEntry : inside)(r, p)
     } catch {}
   }
   throw Object.assign(new Error(t('Refusing to touch {path}: it is outside every open project', { path: p })), { code: 'NoPermissions' })
@@ -267,8 +274,8 @@ export async function pMkdir(roots: string[], p: string): Promise<void> {
   await mkdir(await insideAny(roots, p))
 }
 export async function pDelete(roots: string[], p: string): Promise<void> {
-  await desktop.trash(await insideAny(roots, p))
+  await desktop.trash(await insideAny(roots, p, true))
 }
 export async function pRename(roots: string[], from: string, to: string): Promise<void> {
-  await rename(await insideAny(roots, from), await insideAny(roots, to))
+  await rename(await insideAny(roots, from, true), await insideAny(roots, to, true))
 }

@@ -18,6 +18,8 @@ export interface RunOptions {
   effort: string
   mode: PermissionMode
   cwd: string
+  /** cwd is a PR's checkout, someone else's code: its own agent settings (hooks, allow rules) must not load */
+  untrusted?: boolean
   prompt: string
   /** extra system instructions for this chat */
   instructions?: string
@@ -196,9 +198,11 @@ export async function claudeUsage(account: Account): Promise<RateLimit[]> {
 }
 
 /** One quick answer from a fast model at its lowest effort, with no tools, MCP servers, thinking, settings or saved session (a few hundred tokens): for small chores like naming a chat. */
-export async function claudeOnce(account: Account, system: string, prompt: string): Promise<string> {
+export async function claudeOnce(account: Account, system: string, prompt: string, signal?: AbortSignal): Promise<string> {
   let out = ''
-  const q = query({ prompt, options: { cwd: tmpdir(), pathToClaudeCodeExecutable: claudeBin, model: 'haiku', effort: 'low', systemPrompt: system, tools: [], settingSources: [], strictMcpConfig: true, thinking: { type: 'disabled' }, maxTurns: 1, persistSession: false, env: envOf(account) } })
+  const abortController = new AbortController()
+  signal?.addEventListener('abort', () => abortController.abort(), { once: true })
+  const q = query({ prompt, options: { cwd: tmpdir(), pathToClaudeCodeExecutable: claudeBin, abortController, model: 'haiku', effort: 'low', systemPrompt: system, tools: [], settingSources: [], strictMcpConfig: true, thinking: { type: 'disabled' }, maxTurns: 1, persistSession: false, env: envOf(account) } })
   for await (const m of q) if (m.type === 'result' && m.subtype === 'success') out = m.result
   return out.trim()
 }
@@ -250,7 +254,8 @@ export async function runClaude(o: RunOptions): Promise<void> {
       additionalDirectories: o.dirs?.map((d) => pathFor(o.cwd, d)),
       ...(wslOf(o.cwd) ? { spawnClaudeCodeProcess: inWsl(o.cwd) } : {}),
       abortController,
-      settingSources: ['user', 'project', 'local'],
+      // a PR's checkout: its .claude settings (hooks, allow rules) are the PR author's, not the user's
+      settingSources: o.untrusted ? ['user'] : ['user', 'project', 'local'],
       ...(o.ultracode ? { settings: { ultracode: true } } : {}),
       ...(o.instructions ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: o.instructions } } : {}),
       // The user's own settings may register this app's MCP server; an agent inside the app must not drive the app.

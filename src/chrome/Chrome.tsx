@@ -393,9 +393,11 @@ export function askDone(pid: string) {
     servers.length ? (servers.length > 1 ? t('kills {n} servers ({names})', { n: servers.length, names }) : t('kills 1 server ({names})', { names })) : '',
     idle ? (idle > 1 ? t('closes {n} shells', { n: idle }) : t('closes 1 shell')) : '',
   ].filter(Boolean)
+  const { chats } = useApp.getState()
+  const talked = s.panes.some((sid) => chats[w.panes[sid]?.chatId ?? '']?.entries.some((e) => e.t === 'user')) // else finishSession removes it
   confirmDlg({
     title: t('Finish “{name}”?', { name: shown(s.name) }),
-    body: `${parts.length ? `${t('This {what}.', { what: parts.join(` ${t('and')} `) })} ` : ''}${t('It stays in the sidebar marked done; pick it back up anytime.')}`,
+    body: `${parts.length ? `${t('This {what}.', { what: parts.join(` ${t('and')} `) })} ` : ''}${talked ? t('It stays in the sidebar marked done; pick it back up anytime.') : t('Nothing was said in it, so it’s removed.')}`,
     yes: t('Yes, finish'),
     onYes: () => finishSession(pid),
   })
@@ -405,6 +407,23 @@ export function askDone(pid: string) {
 const GROUPS = [['needs', t('Needs you'), '--warn'], ['working', t('Working'), '--claude'], ['unread', t('Unread'), '--brand']] as const
 /** A search reads as a description (asked by meaning) from three words on; Enter asks for any. */
 const described = (q: string) => q.trim().split(/\s+/).length >= 3
+
+// per chat, so a streaming chat doesn't rescan every other one's entries
+const sums = new WeakMap<LogEntry[], { needs: boolean; ts?: number; n: number; last?: LogEntry }>()
+const sum = (c: ChatState) => {
+  let m = sums.get(c.entries)
+  if (!m) {
+    const answered = new Set(c.entries.flatMap((e) => (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done' ? [e.reqId] : [])))
+    m = {
+      needs: c.entries.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId)),
+      ts: c.entries.at(-1)?.ts,
+      n: c.entries.length,
+      last: c.entries.findLast((e) => e.t === 'user' || e.t === 'text'),
+    }
+    sums.set(c.entries, m)
+  }
+  return m
+}
 
 export function SessionList({ pid }: { pid: string }) {
   const side = useContext(SideCtx)
@@ -430,9 +449,8 @@ export function SessionList({ pid }: { pid: string }) {
   const rows = w.sessions.filter((x) => !isDraft(w, x)).map((x) => {
     const cs = x.panes.map((sid) => chats[w.panes[sid]?.chatId ?? ''])
       .filter(Boolean)
-    const all = cs.flatMap((c) => c.entries)
-    const last = cs[0]?.entries.findLast((e) => e.t === 'user' || e.t === 'text')
-    const answered = new Set(all.flatMap((e) => (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done' ? [e.reqId] : [])))
+    const ss = cs.map(sum)
+    const last = ss.map((m) => m.last).filter((e) => !!e).sort((a, b) => b.ts - a.ts)[0] // the newest across its chats: after /clear the first is empty
     const busy = cs.find((c) => c.busy)
     return {
       x,
@@ -440,10 +458,10 @@ export function SessionList({ pid }: { pid: string }) {
       at: cs.find((c) => c.meta.scheduled)?.meta.scheduled?.at, // a prompt set to send later
       shells: x.panes.filter((sid) => w.panes[sid]?.kind === 'shell').length,
       preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '',
-      needs: all.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId)),
+      needs: ss.some((m, i) => m.needs && cs[i].busy), // a prompt left by a quit or crash can't be answered
       working: !!busy,
       run: busy ? acctColor(busy.meta.model.accountId) : '--claude', // Claude orange, Codex blue
-      unread: x.id !== here && x.id !== there && (all.at(-1)?.ts ?? 0) > (x.seen ?? 0),
+      unread: x.id !== here && x.id !== there && (ss.findLast((m) => m.n)?.ts ?? 0) > (x.seen ?? 0),
     }
   })
   const needle = q.trim().toLowerCase()

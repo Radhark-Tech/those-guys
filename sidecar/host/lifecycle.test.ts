@@ -47,7 +47,7 @@ vi.mock('node:fs/promises', async (orig) => {
 })
 
 // the parts of backend/ that are not under test; what they are asked to do is recorded in h.order
-vi.mock('../../backend/chats', () => h.mk({ workingCount: () => h.state.working, send: h.chatsSend, stopAll: () => h.step('chats.stopAll'), appWindow: () => null, allChats: () => [] }))
+vi.mock('../../backend/chats', () => h.mk({ workingCount: () => h.state.working, send: h.chatsSend, stopAll: () => h.step('chats.stopAll'), flushLogs: async () => {}, appWindow: () => null, allChats: () => [] }))
 vi.mock('../../backend/pty', () => h.mk({ busyShells: async () => h.state.busy, killAll: async () => h.step('pty.killAll') }))
 vi.mock('../../backend/mcp', () => h.mk({ askRenderer: h.askRenderer, stopMcp: () => h.step('mcp.stopMcp') }))
 vi.mock('../../backend/workflows', () => h.mk({ home: () => h.state.home, stopWorkflows: () => h.step('workflows.stop'), upgradeRecipes: () => {} }))
@@ -227,21 +227,6 @@ describe('startup', () => {
     const c = await boot({ full: true, env: { TG_LOCALE: 'pt-BR' } })
     await c.ready()
     expect((await c.request('boot')).result).toEqual({ lang: 'pt-BR' })
-  })
-
-  describe('files given at start reach Files', () => {
-    it('a file notice that arrives while the app logic is still loading (no listener yet) is kept, not dropped', async () => {
-      // main.ts starts listening on stdin, then `await import('./host')` and `await import('../backend/index')`; index.ts only
-      // attaches its 'open-file' listener when it finishes loading. Electron queued open-file until the app asked for them.
-      const c = await boot()
-      c.notify('app.open-file', { path: '/x/early.txt' })
-      await tick()
-      const { app } = await import('./index')
-      const heard: string[] = []
-      app.on('open-file', (p: string) => heard.push(p))
-      await tick()
-      expect(heard).toEqual(['/x/early.txt'])
-    })
   })
 })
 

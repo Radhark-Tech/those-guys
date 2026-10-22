@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mkdtempSync } from 'node:fs'
+import { readdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -8,7 +8,7 @@ vi.mock('../sidecar/host', () => ({
   desktop: { open: async (url: string) => fake.open(url) },
   secrets: { available: async () => true, seal: async (s: string) => `enc:${s}`, unseal: async (s: string) => s.replace(/^enc:/, '') },
 }))
-vi.mock('./store', () => ({ load: (n: string, f: unknown) => fake.saved[n] ?? f, save: (n: string, v: unknown) => void (fake.saved[n] = v) }))
+vi.mock('./store', async () => ({ load: (n: string, f: unknown) => fake.saved[n] ?? f, save: (n: string, v: unknown) => void (fake.saved[n] = v), replaceFile: (await import('node:fs')).renameSync }))
 vi.mock('./workflows', () => ({ home: () => fake.home }))
 vi.mock('./meetings', () => ({ openActions: () => fake.items }))
 vi.mock('./git', () => ({ gitBranches: async () => [], gitFetch: async () => null, gitSwitch: async () => null }))
@@ -53,6 +53,15 @@ describe('tasks', () => {
     const [carried, other] = listTasks()
     expect(carried).toMatchObject({ key: m.key, id: 'm2', i: 0, seen: true, pid: 'p1', branch: 'fix/x', chatId: 'c1' })
     expect(other.key).toBe('m:m2:brand new')
+  })
+
+  it('keeps a torn tasks.json aside instead of wiping it', () => {
+    addTask('one')
+    const f = join(fake.home, 'tasks.json'), torn = readFileSync(f, 'utf8').slice(0, -20)
+    writeFileSync(f, torn)
+    addTask('two')
+    const aside = readdirSync(fake.home).find((n) => n.startsWith('tasks.json.corrupt-'))
+    expect(aside && readFileSync(join(fake.home, aside), 'utf8')).toBe(torn)
   })
 
   it('reads assigned issues from Jira and Linear with the sealed tokens, and says which one failed', async () => {

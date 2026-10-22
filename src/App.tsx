@@ -154,7 +154,7 @@ const Code = ({ pid, dir }: { pid: string; dir?: string }) => (
 function Body({ side: { pid, view, pr } }: { side: Side }) {
   const hasWs = useApp((s) => !!(pid && s.ws[pid]))
   const quickSel = useApp((s) => s.quickSel)
-  const lazyView = (view: ReactNode) => <ViewBoundary><Suspense fallback={<Loader label={t('Loading…')} />}>{view}</Suspense></ViewBoundary>
+  const lazyView = (node: ReactNode) => <ViewBoundary key={view}><Suspense fallback={<Loader label={t('Loading')} />}>{node}</Suspense></ViewBoundary>
   return view === 'workflows' ? (
     lazyView(<WorkflowsView />)
   ) : view === 'meetings' ? (

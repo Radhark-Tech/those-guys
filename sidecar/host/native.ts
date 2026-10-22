@@ -1,5 +1,5 @@
 // What only the OS can give, asked of the shell (src-tauri) over `../rpc`: dialogs, the desktop, the clipboard,
-// notifications, pictures, power, theme, permissions, screens, secrets and the asset protocol.
+// notifications, pictures, power, permissions, screens, secrets and the asset protocol.
 import { createCipheriv, createDecipheriv, pbkdf2Sync, randomBytes } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -62,7 +62,7 @@ export const image = {
   jpeg: async (png: Buffer, quality: number) => Buffer.from(await host<string>('image.convert', { data: png.toString('base64'), format: 'jpeg', quality }), 'base64'),
 }
 
-// ---- power, theme, permissions, screens -------------------------------------------------------------------------------
+// ---- power, permissions, screens -------------------------------------------------------------------------------------
 
 let nextBlock = 1
 const resumes = new Set<() => void>()
@@ -82,14 +82,6 @@ export const power = {
     return () => void tell('power.unblock', { id })
   },
   onResume: (fn: () => void) => void resumes.add(fn),
-}
-
-let dark = process.env.TG_DARK === '1'
-const themeListeners = new Set<() => void>()
-onNotice('theme.updated', (p: { dark: boolean }) => { dark = p.dark; themeListeners.forEach((fn) => fn()) })
-export const theme = {
-  get dark() { return dark },
-  onChange: (fn: () => void) => void themeListeners.add(fn),
 }
 
 type Access = 'granted' | 'denied' | 'not-determined' | 'restricted' | 'unknown'

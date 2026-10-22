@@ -109,7 +109,11 @@ export function runOpencode(o: RunOptions): Promise<void> {
     ...(o.dirs?.length && { external_directory: Object.fromEntries(o.dirs.map((d) => [`${d}/**`, 'allow'])) }),
   }
   const config = { ...(rules && { permission: rules }), ...(o.instructions && { instructions: [instructionsFile(o.instructions)] }) }
-  const child = spawnOpencode(o.account, ['acp'], o.cwd, Object.keys(config).length ? { OPENCODE_CONFIG_CONTENT: JSON.stringify(config) } : {})
+  const env = {
+    ...(Object.keys(config).length && { OPENCODE_CONFIG_CONTENT: JSON.stringify(config) }),
+    ...(o.untrusted && { OPENCODE_DISABLE_PROJECT_CONFIG: '1' }), // a PR's opencode.json and plugins are its author's
+  }
+  const child = spawnOpencode(o.account, ['acp'], o.cwd, env)
   let stderr = ''
   child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-4000)))
   child.stdin.on('error', () => {}) // a write after the server exited must not crash main

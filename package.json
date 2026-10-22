@@ -86,7 +86,6 @@
     "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
     "dompurify": "^3.4.16",
-    "jsonc-parser": "^3.3.1",
     "marked": "^18.0.14",
     "monaco-editor": "npm:@codingame/monaco-vscode-editor-api@37.1.0",
     "monaco-languageclient": "11.0.2",

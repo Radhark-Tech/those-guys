@@ -207,7 +207,7 @@ describe('replay buffer and tail', () => {
     const id = await createShell(page(), 'p1', '/tmp')
     auto = false
     const p = tailOf(id, 2)
-    feed({ id: calls('pty.buffer')[0].id, result: 'one\r\ntwo\r\n\x1b[1;32mthree\x1b[0m\r\n\x1b]0;title\x07four' })
+    feed({ id: calls('pty.buffer')[0].id, result: 'one\r\ntwo\r\n\x1b[1;32mthree\x1b[0m\r\n\x1b]0;title\x07\x1b]7;file://h/tmp\x1b\\\x1b=four' })
     await expect(p).resolves.toBe('three\nfour')
   })
 

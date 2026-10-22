@@ -202,13 +202,21 @@ pub fn reveal(path: &str) -> Result<(), String> {
     opener::reveal(path).map_err(|e| e.to_string())
 }
 
-/// Already gone counts as trashed: on macOS `trash` asks Finder, which pops its own -43 dialog for a missing path.
+/// Already gone counts as trashed. On macOS through NSFileManager, not Finder: Finder's AppleScript hangs ~2 minutes on a
+/// symlink and needs Automation permission (no "Put back", the price).
 pub fn trash_item(path: impl AsRef<std::path::Path>) -> Result<(), String> {
     let path = path.as_ref();
     if path.symlink_metadata().is_err() {
         return Ok(());
     }
-    trash::delete(path).map_err(|e| e.to_string())
+    #[allow(unused_mut)]
+    let mut context = trash::TrashContext::default();
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        context.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    context.delete(path).map_err(|e| e.to_string())
 }
 
 pub fn play_sound(sound: &str) {

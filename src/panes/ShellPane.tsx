@@ -12,6 +12,7 @@ export function ShellPane({ pid, pane, focused }: { pid: string; pane: Pane; foc
   const known = () => (peekTerm(pane.ptyId!)?.exited === false ? 'live' : 'check')
   const [status, setStatus] = useState<'check' | 'live' | 'dead'>(known)
   const dead = status === 'dead'
+  const [starting, setStarting] = useState(false) // a second click would start a second shell, left with no pane
 
   useEffect(() => {
     let cancelled = false
@@ -28,6 +29,14 @@ export function ShellPane({ pid, pane, focused }: { pid: string; pane: Pane; foc
       cancelled = true
     }
   }, [pane.ptyId])
+
+  // A command ending while it's shown waits for you too (a plain shell that exits is just closed output).
+  useEffect(() => {
+    if (!pane.cmd) return
+    return window.tg.on((ch, p) => {
+      if (ch === 'pty:exit' && p.id === pane.ptyId) (disposeTerm(p.id), setStatus('dead'))
+    })
+  }, [pane.ptyId, pane.cmd])
 
   useEffect(() => {
     if (status !== 'live' || !host.current) return
@@ -57,7 +66,14 @@ export function ShellPane({ pid, pane, focused }: { pid: string; pane: Pane; foc
     return (
       <div className="deadpane">
         <span>{t('This shell isn’t running anymore.')}</span>
-        <button className="btn go" onClick={async () => replacePty(pid, pane.sid, await call('pty:create', pid, pane.cmd, pane.ptyId))}>
+        <button className="btn go" disabled={starting} onClick={async () => {
+          setStarting(true)
+          try {
+            replacePty(pid, pane.sid, await call('pty:create', pid, pane.cmd, pane.ptyId))
+          } finally {
+            setStarting(false)
+          }
+        }}>
           ▶ {before}<code>{pane.cmd}</code>{after}
         </button>
       </div>

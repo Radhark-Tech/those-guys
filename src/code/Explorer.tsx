@@ -28,7 +28,12 @@ function trash(pid: string, paths: string[], after: () => void) {
     yes: t('Move to Trash'),
     onYes: async () => {
       for (const p of paths) {
-        await call('fs:trash', pid, p)
+        try {
+          await call('fs:trash', pid, p)
+        } catch (err: any) {
+          toast(err?.message ?? t('That did not work'))
+          break
+        }
         allTabs(pc(pid)).filter((x) => x.path === p || x.path.startsWith(p + '/')).forEach((x) => closeTab(pid, x.key, true))
       }
       after()

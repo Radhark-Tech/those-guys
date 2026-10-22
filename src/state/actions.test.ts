@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 
 // actions.ts styles the document and reads window.tg at import; boot() wires the store's subscribers
 vi.hoisted(() => {
@@ -24,7 +24,7 @@ vi.mock('../panes/terms', () => ({ disposeTerm: () => {} }))
 vi.mock('../look', () => ({ loadLook: async () => {} }))
 vi.mock('./mcp', () => ({ answerMcp: () => {} }))
 vi.mock('../panes/AgentMark', () => ({ AgentLogo: () => null, AgentMark: () => null }))
-import { boot, focusSide, loadWs, moveTab } from './actions'
+import { addPane, boot, focusSide, loadWs, moveTab } from './actions'
 import { get, set, useApp, sideSid, type AppState, type Workspace } from './store'
 
 const sess = (id: string) => ({ id, name: id, panes: [], tree: null, focus: null })
@@ -70,5 +70,30 @@ describe('the Console: terminals with no project', () => {
     expect(w.sessions).toHaveLength(1)
     expect(call).toHaveBeenCalledWith('pty:create', 'console', undefined)
     expect(call.mock.calls.some(([name]) => name === 'chats:create' || name === 'history:sync')).toBe(false)
+  })
+})
+
+describe('bug: splitting past the room pushes panes off-screen', () => {
+  const one = () => useApp.setState({ sides: [{ id: 0, pid: 'a', view: 'sessions' }], focus: 0, ws: { a: { ...wsOf('s1', 's1'), sessions: [{ ...sess('s1'), panes: [1], tree: { sid: 1 }, focus: 1 }], nextSid: 2, panes: { 1: { sid: 1, kind: 'shell', name: 'zsh', color: '--shell', ptyId: 'p1' } } } } } as Partial<AppState>)
+  beforeEach(() => {
+    Object.assign(globalThis, { CSS: { escape: (s: string) => s } })
+    Object.assign(document, { querySelector: () => ({ getBoundingClientRect: () => ({ width: 300, height: 500 }), closest: () => null }) })
+  })
+  it('refuses a split the pane has no room for, before making the new pane', async () => {
+    one()
+    call.mockClear()
+    expect(await addPane('a', 'shell', { nextTo: 1, dir: 'row' })).toBeNull() // 300px < two 160px panes and a gutter
+    expect(call.mock.calls.some(([name]) => name === 'pty:create')).toBe(false)
+    expect(get().toast).toBe('No room for another pane here')
+    expect(await addPane('a', 'shell', { nextTo: 1, dir: 'col' })).not.toBeNull() // 500px tall is room enough
+  })
+
+  it('refuses a new pane on the right (⌘T, shell_run) when the panes already on screen have no room to halve', async () => {
+    one()
+    useApp.setState({ toast: null } as Partial<AppState>)
+    call.mockClear()
+    expect(await addPane('a', 'shell')).toBeNull()
+    expect(call.mock.calls.some(([name]) => name === 'pty:create')).toBe(false)
+    expect(get().toast).toBe('No room for another pane here')
   })
 })

@@ -208,7 +208,10 @@ function publish(list: Listener[]) {
   const wc = deps?.window()
   if (wc && !wc.destroyed) wc.send('ports:list', state(list))
 }
-const tick = () => void scan().then(publish, () => {})
+const tick = () => {
+  if (watchUntil && Date.now() > watchUntil) (watchUntil = 0), schedule() // the popover never said it closed: back to 15s
+  void scan().then(publish, () => {})
+}
 function schedule() {
   clearInterval(timer)
   timer = setInterval(tick, Date.now() < watchUntil ? 2000 : 15_000)

@@ -109,7 +109,12 @@ const tools: Record<string, (a: any) => Promise<unknown> | unknown> = {
   },
   ui_key: async ({ key, meta, shift, alt, ctrl }: { key: string; meta?: boolean; shift?: boolean; alt?: boolean; ctrl?: boolean }) => {
     const to = document.activeElement ?? document.body
-    refuse(asAgent(() => to.dispatchEvent(new KeyboardEvent('keydown', { key, metaKey: meta, shiftKey: shift, altKey: alt, ctrlKey: ctrl, bubbles: true, cancelable: true }))))
+    // xterm reads keyCode (ctrl+letter, Enter...), so fill it and code in like a real key press
+    const named: Record<string, number> = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }
+    const letter = /^[a-z]$/i.test(key) ? key.toUpperCase() : ''
+    const keyCode = letter ? letter.charCodeAt(0) : named[key] ?? 0
+    const code = letter ? `Key${letter}` : key in named ? key : ''
+    refuse(asAgent(() => to.dispatchEvent(new KeyboardEvent('keydown', { key, code, keyCode, which: keyCode, metaKey: meta, shiftKey: shift, altKey: alt, ctrlKey: ctrl, bubbles: true, cancelable: true }))))
     await settle()
     return snapshot()
   },
@@ -149,13 +154,15 @@ const tools: Record<string, (a: any) => Promise<unknown> | unknown> = {
   shell_run: async ({ projectId, cmd, name }: { projectId: string; cmd?: string; name?: string }) => {
     await workspace(projectId)
     const pane = await addPane(projectId, 'shell', { cmd, name })
-    return { paneId: pane!.sid, ptyId: pane!.ptyId }
+    if (!pane) throw new Error('No room for another pane in this session: close one first.')
+    return { paneId: pane.sid, ptyId: pane.ptyId }
   },
   file_open: ({ projectId, path, line }: { projectId?: string; path: string; line?: number }) => openInCode(projectId ?? FILES, path, line),
   chat_start: async ({ projectId, prompt, model }: { projectId: string; prompt: string; model?: ModelChoice }) => {
     await workspace(projectId)
     const pane = await addPane(projectId, 'chat', { model })
-    if (!pane?.chatId) throw new Error('No agent account is set up in the app yet.')
+    if (!pane) throw new Error('No room for another pane in this session: close one first.')
+    if (!pane.chatId) throw new Error('No agent account is set up in the app yet.')
     await call('chats:send', pane.chatId, prompt)
     return { paneId: pane.sid, chatId: pane.chatId }
   },
