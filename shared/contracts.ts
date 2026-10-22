@@ -41,7 +41,7 @@ export interface Prefs {
   darkTheme?: DarkTheme
   lightTheme?: LightTheme
   monoFont?: 'jetbrains' | 'fira'
-  editor?: { fontSize?: number; tabSize?: number; wordWrap?: boolean; minimap?: boolean; lintOff?: string[]; autoSave?: 'off' | 'afterDelay' | 'onFocusChange'; formatOnSave?: boolean; trimTrailingWhitespace?: boolean; insertFinalNewline?: boolean; theme?: { id: string; label: string; uiTheme: string } } /* theme: the editor's own color theme (the Code tab's palette button); `id` is 'app:<name>' or an editor's theme file */ // the Code tab's editor, over the imported look
+  editor?: { fontSize?: number; tabSize?: number; wordWrap?: boolean; minimap?: boolean; lintOff?: string[]; autoSave?: 'off' | 'afterDelay' | 'onFocusChange'; formatOnSave?: boolean; trimTrailingWhitespace?: boolean; insertFinalNewline?: boolean; keybindings?: string; theme?: { id: string; label: string; uiTheme: string } } /* keybindings: VS Code's keybindings.json, as typed; theme: the editor's own color theme (the Code tab's palette button); `id` is 'app:<name>' or an editor's theme file */ // the Code tab's editor, over the imported look
   termFont?: number // the terminals' font size (⌘+/⌘- in one); 0 or unset: your editor's
   notify?: boolean
   soundDecision?: boolean

@@ -8,7 +8,7 @@ import { createModelReference } from '@codingame/monaco-vscode-api/monaco'
 import { getService, ILanguageService, IKeybindingService, IThemeService } from '@codingame/monaco-vscode-api/services'
 import { editorPrefs, onEditorPrefs, setEditorPref } from './editorPrefs'
 import { updateUserConfiguration } from '@codingame/monaco-vscode-configuration-service-override'
-import getKeybindingsServiceOverride from '@codingame/monaco-vscode-keybindings-service-override'
+import getKeybindingsServiceOverride, { updateUserKeybindings } from '@codingame/monaco-vscode-keybindings-service-override'
 import {
   registerFileSystemOverlay,
   FileSystemProviderCapabilities,
@@ -311,6 +311,11 @@ export function initVscode(): Promise<void> {
     ls.onDidChange(langsNow)
     onEditorPrefs(() => void applyTheme())
     if (editorPrefs().theme) void applyTheme()
+    // Settings › Editor › Keyboard shortcuts: VS Code's keybindings.json, over the defaults
+    let keys = ''
+    const syncKeys = () => { const k = editorPrefs().keybindings ?? ''; if (k !== keys) void updateUserKeybindings((keys = k) || '[]') }
+    syncKeys()
+    onEditorPrefs(syncKeys)
     // follow the app's light/dark switch
     const sync = () => updateUserConfiguration(userConfig())
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', sync)

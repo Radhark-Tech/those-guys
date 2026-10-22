@@ -1390,7 +1390,7 @@ function DiffTab({ repo, n, commits, files: all, st, tick, go, jump }: { repo: s
         {commits.length > 1 && (
           <select className="rdcommit" aria-label={t('Which commits to show')} value={sha} onChange={(e) => setSha(e.target.value)}>
             <option value="">{t('All changes')}</option>
-            {commits.map((c) => <option key={c.sha} value={c.sha}>{`${c.sha.slice(0, 7)} ${c.title}${c.author ? ` · ${c.author}` : ''} · ${ago(c.at)}`}</option>)}
+            {[...commits].reverse().map((c) => <option key={c.sha} value={c.sha}>{`${c.sha.slice(0, 7)} ${c.title}${c.author ? ` · ${c.author}` : ''} · ${ago(c.at)}`}</option>)}
           </select>
         )}
         {!sha && <div className="rdtop"><span>{t('{done} of {n} reviewed', { done: files.filter(done).length, n: files.length })}</span><label><input type="checkbox" checked={hide} onChange={(e) => setHide(e.target.checked)} /> {t('Hide reviewed')}</label></div>}

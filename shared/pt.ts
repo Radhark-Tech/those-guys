@@ -1935,6 +1935,8 @@ export const PT: Record<string, string> = {
   'With the language server’s formatter; ⇧⌥F formats any time.': 'Com o formatador do servidor de linguagem; ⇧⌥F formata a qualquer momento.',
   'Trim trailing whitespace on save': 'Remover espaços no fim das linhas ao salvar',
   'Insert final newline on save': 'Inserir quebra de linha final ao salvar',
+  'Keyboard shortcuts': 'Atalhos de teclado',
+  'VS Code’s keybindings.json; a “-” before the command removes its default.': 'O keybindings.json do VS Code; um “-” antes do comando remove o atalho padrão.',
   'Change the VS Code theme': 'Mudar o tema do VS Code',
   'dark themes': 'temas escuros',
   'light themes': 'temas claros',

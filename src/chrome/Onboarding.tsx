@@ -754,6 +754,24 @@ function NumIn({ value, min, max, placeholder, set }: { value?: number; min: num
   return <input type="number" min={min} max={max} value={draft} placeholder={placeholder} onChange={(ev) => setDraft(ev.target.value)} onBlur={commit} onKeyDown={(ev) => ev.key === 'Enter' && ev.currentTarget.blur()} />
 }
 
+const KEYS_EXAMPLE = `[
+  { "key": "cmd+y", "command": "editor.action.deleteLines", "when": "editorTextFocus" },
+  { "key": "cmd+shift+k", "command": "-editor.action.deleteLines" }
+]`
+
+/** VS Code's keybindings.json for the editor, saved when the field loses focus. */
+function KeysIn({ value, set }: { value: string; set: (v: string) => void }) {
+  const [draft, setDraft] = useState(value)
+  useEffect(() => setDraft(value), [value])
+  return (
+    <label className="tgl" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+      <span>{t('Keyboard shortcuts')} <small>{t('VS Code’s keybindings.json; a “-” before the command removes its default.')}</small></span>
+      <textarea rows={6} spellCheck={false} value={draft} placeholder={KEYS_EXAMPLE} style={{ fontFamily: 'var(--mono)', fontSize: 12, resize: 'vertical' }}
+        onChange={(ev) => setDraft(ev.target.value)} onBlur={() => draft !== value && set(draft.trim())} />
+    </label>
+  )
+}
+
 /** The Code tab's editor: over the imported look, applied live. */
 function EditorSettings() {
   const e = useSyncExternalStore(onEditorPrefs, editorPrefs)
@@ -780,6 +798,7 @@ function EditorSettings() {
       <Toggle on={!!e.formatOnSave} set={(v) => setEditorPref({ formatOnSave: v })} label={t('Format on save')} hint={t('With the language server’s formatter; ⇧⌥F formats any time.')} />
       <Toggle on={!!e.trimTrailingWhitespace} set={(v) => setEditorPref({ trimTrailingWhitespace: v })} label={t('Trim trailing whitespace on save')} />
       <Toggle on={!!e.insertFinalNewline} set={(v) => setEditorPref({ insertFinalNewline: v })} label={t('Insert final newline on save')} />
+      <KeysIn value={e.keybindings ?? ''} set={(v) => setEditorPref({ keybindings: v || undefined })} />
       <p style={{ marginTop: 8 }}>{t('Linters: run on save and open when installed')}</p>
       {LINTERS.map((id) => (
         <Toggle key={id} on={!e.lintOff?.includes(id)} set={(v) => setEditorPref({ lintOff: v ? e.lintOff?.filter((x) => x !== id) : [...(e.lintOff ?? []), id] })} label={id} />
