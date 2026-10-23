@@ -8,12 +8,12 @@ import { Panel } from './Panel'
 import { usePorts } from '../chrome/Ports'
 import { newTerm, splitTerm } from './Terminals'
 import { useSymbols, symbolPath } from './outline'
-import { monaco, toggleWordWrap } from './vscode'
+import { monaco, toggleWordWrap, initVscode } from './vscode'
 import { Ci, Ib, SymIcon, type CiName } from './Ci'
 import { useLsp, restartLanguageServers, serverName } from './lsp'
 import { BranchPop } from '../chrome/Chrome'
 import { refreshGit } from '../state/actions'
-import { useCode, pc, upd, openFile, pinTab, save, saveAll, closeTab, closeOthers, reopenClosed, isDirty, projectOf, reloadFromDisk, keepMine, toggleQuickOpen, rel, isMd, reorderTabs, togglePanel, showOutline, revealInExplorer, abs, focusGroup, openToSide, moveToGroup, joinGroups, splitOff, dragTab, OPEN_MIME, refs, type Tab, type Group } from './codeStore'
+import { useCode, pc, upd, openFile, pinTab, save, saveAll, closeTab, closeOthers, reopenClosed, isDirty, projectOf, allTabs, reloadFromDisk, keepMine, toggleQuickOpen, rel, isMd, reorderTabs, togglePanel, showOutline, revealInExplorer, abs, focusGroup, openToSide, moveToGroup, joinGroups, splitOff, dragTab, OPEN_MIME, refs, type Tab, type Group } from './codeStore'
 import { Explorer } from './Explorer'
 import { SearchPanel } from './SearchPanel'
 import { ScmPanel } from './ScmPanel'
@@ -235,6 +235,34 @@ function useLeaving<T>(v: T | null, ms = 120): T | null {
   return v ? null : last
 }
 
+// VS Code's workbench commands for keybindings.json (our tabs aren't VS Code's workbench), run on the focused side's Code
+const codeOnSide = new Map<number, string>()
+let workbench = false
+function workbenchCommands() {
+  if (workbench) return
+  workbench = true
+  const cmds: Record<string, (pid: string, act: Tab | undefined) => unknown> = {
+    'workbench.action.closeActiveEditor': (pid, act) => act && closeTab(pid, act.key),
+    'workbench.action.closeAllEditors': (pid) => allTabs(pc(pid)).forEach((x) => closeTab(pid, x.key)),
+    'workbench.action.closeOtherEditors': (pid, act) => act && closeOthers(pid, act.key),
+    'workbench.action.closeEditorsToTheRight': (pid, act) => act && closeOthers(pid, act.key, true),
+    'workbench.action.reopenClosedEditor': (pid) => reopenClosed(pid),
+    'workbench.action.files.save': (_, act) => act && save(act.path),
+    'workbench.action.files.saveAll': (pid) => saveAll(pid),
+    'workbench.action.quickOpen': () => toggleQuickOpen(),
+    'workbench.action.showCommands': () => toggleQuickOpen('>'),
+    'workbench.action.terminal.toggleTerminal': (pid) => togglePanel(pid, 'term'),
+    'workbench.action.toggleSidebarVisibility': (pid) => upd(pid, (p) => ({ ...p, side: p.side ? null : 'files' })),
+  }
+  for (const [id, run] of Object.entries(cmds))
+    monaco.editor.registerCommand(id, () => {
+      const pid = codeOnSide.get(useApp.getState().focus)
+      if (!pid) return
+      const p = pc(pid)
+      run(pid, p.tabs.find((x) => x.key === p.active))
+    })
+}
+
 function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeof pc>; quick: boolean }) {
   // The Files space has no folder to list, search or diff: just the tabs
   const loose = pid === FILES
@@ -257,6 +285,12 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
   const start = useRef({ sideW: c.sideW, termH: c.termH, splitW: 0.5 })
   const groups = useRef<HTMLDivElement>(null)
   const side = useContext(SideCtx)
+
+  useEffect(() => {
+    codeOnSide.set(side, pid)
+    void initVscode().then(workbenchCommands)
+    return () => { if (codeOnSide.get(side) === pid) codeOnSide.delete(side) }
+  }, [pid, side])
 
   // shortcuts (capture, so the editor doesn't swallow them first)
   useEffect(() => {
