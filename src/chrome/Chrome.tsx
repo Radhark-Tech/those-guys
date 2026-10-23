@@ -2,7 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEven
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { useApp, set, get, curSession, isDraft, acctColor, acctIcon, acctName, shown, toast, tabsOf, sideSid, sideSession, SideCtx, type ChatState } from '../state/store'
-import { addProject, showProject, closeProject, openProject, splitProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick } from '../state/actions'
+import { addProject, showProject, closeProject, openProject, splitProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, duplicateSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick } from '../state/actions'
 import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem } from '../ui'
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../shared/types'
 import { call, errText, isWin, kbd, OS } from '../api'
@@ -15,7 +15,7 @@ import { McpButton } from './Mcp'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
 import type { RailSection } from '../../shared/contracts'
 import { CONSOLE, DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../shared/types'
-import { CHAT_ICON, CLOCK, SHELL_ICON, TEAM_ICON, teamMenu, whenText } from '../panes/ChatPane'
+import { CHAT_ICON, CLOCK, FORK_ICON, SHELL_ICON, TEAM_ICON, teamMenu, whenText } from '../panes/ChatPane'
 import { leaves } from '../panes/tree'
 import { dateLocale, t } from '../../shared/i18n'
 import { cloneName } from '../../shared/os'
@@ -270,11 +270,13 @@ export function Rail({ i }: { i: number }) {
   const hidden = useHidden()
   const badge = useTaskBadge()
   const fresh = useApp((s) => (badge ? s.tasks?.filter((x) => isFresh(x, s.meetings)).length ?? 0 : 0))
+  const unsent = useApp((s) => s.prs?.filter((p) => p.waiting).length ?? 0) // reviews written and not sent yet
   useEffect(() => { if (prefsLoaded && view === 'console' && !consoleOn) (focusSide(i), set({ view: 'sessions' })) }, [view, consoleOn, prefsLoaded]) // turned off while open
   const tint = (c: string) => ({ ['--c' as any]: icons === 'solid' ? 'var(--text)' : `var(${c})` }) // Solid has no per-view colour
-  const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, keys: string) => !hidden.includes(v as RailSection) && (
-    <button className="nv" aria-current={view === v} style={tint(c)} onClick={() => (focusSide(i), set({ view: v }))} title={kbd(`${label} ${keys}`)}>
+  const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, keys: string, n = 0, why = '') => !hidden.includes(v as RailSection) && (
+    <button className="nv" aria-current={view === v} style={tint(c)} onClick={() => (focusSide(i), set({ view: v }))} title={kbd(`${label} ${keys}`) + (n ? `\n${why}` : '')}>
       <RailIcon name={v} set={icons} />
+      {n > 0 && <span className="nbadge">{n}</span>}
       <small>{label}</small>
     </button>
   )
@@ -282,7 +284,7 @@ export function Rail({ i }: { i: number }) {
     <nav className="rail" aria-label={t('Views')}>
       {nv('sessions', t('Sessions'), '--claude', '⌘1')}
       {nv('code', t('Code'), '--codex', '⌘2')}
-      {nv('review', t('Review'), '--ok', '⌘3')}
+      {nv('review', t('Review'), '--ok', '⌘3', unsent, t('Reviews not sent to GitHub yet: {n}', { n: unsent }))}
       {nv('skills', 'Skills', '--gemini', '⌘4')}
       {nv('artifacts', t('Artifacts'), '--brand', '⌘5')}
       {nv('workflows', t('Workflows & teams'), '--tunnel', '⌘6')}
@@ -478,7 +480,8 @@ export function SessionList({ pid }: { pid: string }) {
     return () => clearTimeout(timer)
   }, [q])
   const row = (r: (typeof rows)[number], why?: string) => (
-    <button key={r.x.id} className={`sess${r.x.done ? ' done' : ''}${r.unread ? ' unread' : ''}`} aria-current={r.x.id === here} onClick={() => switchSession(pid, r.x.id)}>
+    <button key={r.x.id} className={`sess${r.x.done ? ' done' : ''}${r.unread ? ' unread' : ''}`} aria-current={r.x.id === here} onClick={() => switchSession(pid, r.x.id)}
+      onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, [{ icon: FORK_ICON, label: t('Duplicate session'), onClick: () => void duplicateSession(pid, r.x.id) }]) }}>
       {r.x.done ? <span className="ck">✓</span> : <span className={`led on${r.working && !r.needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${r.needs ? '--warn' : r.working ? r.run : '--ok'})` }} />}
       <span className="nm">{shown(r.x.name)}{r.preview && <em>{r.needs ? t('Waiting for your permission') : r.preview}</em>}{why && <span className="why">{why}</span>}</span>
       {r.needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : r.working ? <span className="chip" style={{ ['--cc' as any]: `var(${r.run})` }}>{t('Working')}</span>

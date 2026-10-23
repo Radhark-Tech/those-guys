@@ -170,7 +170,7 @@ export function ReviewView() {
   // the open one again goes back to the table
   const pick = (p: Pr) => (isSel(p) ? set({ prSel: null }) : openPr(p.repo, p.number))
   const led = (p: Pr) => <span className={`led ${p.writing ? 'busy' : p.guide ? 'on' : 'off'}`} style={{ ['--sc' as any]: `var(${p.writing ? '--claude' : '--ok'})` }} />
-  const chip = (p: Pr) => (p.draft ? <span className="chip" style={{ ['--cc' as any]: 'var(--faint)' }}>{t('draft')}</span> : p.assignee && !p.reviewer && <span className="chip" style={{ ['--cc' as any]: 'var(--tunnel)' }}>{t('assigned')}</span>)
+  const chip = (p: Pr) => (p.waiting ? <span className="chip" style={{ ['--cc' as any]: 'var(--warm)' }} title={t('Comments in its review not sent to GitHub yet: Submit review sends them')}>{t('{n} to send', { n: p.waiting })}</span> : p.draft ? <span className="chip" style={{ ['--cc' as any]: 'var(--faint)' }}>{t('draft')}</span> : p.assignee && !p.reviewer && <span className="chip" style={{ ['--cc' as any]: 'var(--tunnel)' }}>{t('assigned')}</span>)
   const row = (p: Pr) => (
     <button key={p.number} className={`sess pr${p.draft ? ' draft' : ''}`} aria-current={isSel(p)} onClick={() => pick(p)} title={isSel(p) ? t('Back to all PRs') : undefined}>
       {led(p)}

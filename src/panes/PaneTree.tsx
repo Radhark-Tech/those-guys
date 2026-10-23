@@ -1,11 +1,11 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { useApp, curSession, acct, acctColor, modelLabel, shown, sideSession, sideSid, SideCtx } from '../state/store'
-import { addPane, closePane, focusPane, focusSide, movePane, recolorPane, renamePane, setTree, swapPanes, toggleZoom } from '../state/actions'
+import { addPane, closePane, focusPane, focusSide, forkChat, movePane, recolorPane, renamePane, setTree, swapPanes, toggleZoom } from '../state/actions'
 import { isLeaf, leaves, setSizes, type Node, type Side, type Split } from './tree'
 import { openMenu, type MenuItem } from '../ui'
 import { call, kbd } from '../api'
 import { ShellPane } from './ShellPane'
-import { ChatPane, CHAT_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from './ChatPane'
+import { ChatPane, CHAT_ICON, FORK_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from './ChatPane'
 import { CONSOLE } from '../../shared/types'
 import { t } from '../../shared/i18n'
 
@@ -34,6 +34,8 @@ export function paneMenu(pid: string, sid: number | null): MenuItem[] {
     { heading: shown(pane.name) },
     ...(s?.panes.length === 1 && pane.kind === 'chat' ? [] : [{ icon: '✎', label: t('Rename pane'), onClick: () => document.querySelector<HTMLElement>(`[data-sid="${sid}"] .ph b`)?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) }]),
     ...(focus != null && focus !== sid && !zoomed ? [{ icon: '⇄', label: t('Swap with focused pane'), onClick: () => swapPanes(pid, sid, focus) }] : []),
+    // a worker is its orchestrator's to run
+    ...(pane.kind === 'chat' && !useApp.getState().chats[pane.chatId ?? '']?.meta.lead ? [{ icon: FORK_ICON, label: t('Fork chat'), onClick: () => forkChat(pid, sid) }] : []),
     { icon: SPLIT_RIGHT, label: t('Split right'), kbd: '⌘D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },
     { icon: SPLIT_DOWN, label: t('Split down'), kbd: '⌘⇧D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' }) },
     { icon: zoomed ? UNFULL : FULL, label: zoomed ? t('Exit full size') : t('Full size'), kbd: '⌘⇧↩', onClick: () => toggleZoom(pid, sid) },

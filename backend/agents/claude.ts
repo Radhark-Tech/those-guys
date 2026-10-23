@@ -29,6 +29,8 @@ export interface RunOptions {
   /** Codex's explicit skill invocation, resolved for this account and project. */
   skill?: { name: string; path: string }
   resume?: string
+  /** branch `resume` off into a new session instead of going on in it (a forked chat's first turn) */
+  fork?: boolean
   /** folders besides cwd it may read and edit */
   dirs?: string[]
   signal: AbortSignal
@@ -252,6 +254,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
       // Claude refuses Bypass unless asked for it explicitly; a chat switched to it mid-turn gets it from its next turn
       ...(o.mode === 'bypassPermissions' && { allowDangerouslySkipPermissions: true }),
       resume: o.resume,
+      forkSession: o.fork,
       additionalDirectories: o.dirs?.map((d) => pathFor(o.cwd, d)),
       ...(wslOf(o.cwd) ? { spawnClaudeCodeProcess: inWsl(o.cwd) } : {}),
       abortController,

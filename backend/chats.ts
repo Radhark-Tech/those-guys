@@ -279,6 +279,33 @@ export function importChat(projectId: string, title: string, model: ModelChoice,
   return meta
 }
 
+/**
+ * A copy of the chat to take another way from here: its log up to the last finished turn and a session of its own.
+ * Claude and Codex branch their session off on the copy's first turn; the other agents start afresh, handed the log as a pack.
+ */
+export function forkChat(id: string): ChatMeta {
+  const src = all()[id]
+  if (!src) throw new Error(t('That chat no longer exists.'))
+  const log = logOf(id)
+  // ponytail: a working chat's Claude/Codex session already holds part of the unfinished turn the copy leaves out; cut at Codex's lastTurnId if that confuses
+  const end = isBusy(id) ? log.findLastIndex((e) => e.t === 'turn_end') + 1 : log.length
+  const sessions: ChatMeta['sessions'] = {}
+  for (const [acct, s] of Object.entries(src.sessions)) {
+    const p = getAccount(acct)?.provider
+    if (p === 'claude' || p === 'codex') sessions[acct] = { id: s.id, seenUpTo: Math.min(s.seenUpTo, end), fork: true }
+  }
+  const { scheduled, done, lead, ...rest } = src // a worker's copy is a chat of its own
+  const meta: ChatMeta = { ...rest, id: randomUUID(), title: t('{title} (fork)', { title: src.title }), sessions }
+  if (meta.team) meta.team = { ...meta.team, chats: {} } // its workers start afresh: the ones it names are the original's
+  all()[meta.id] = meta
+  persist()
+  const copied = log.slice(0, end)
+  copied.forEach((e) => appendLine(`chats/${meta.id}.jsonl`, e))
+  logs.set(meta.id, copied)
+  append(meta.id, { t: 'notice', text: t('Forked from “{title}”.', { title: src.title }), ts: Date.now() })
+  return meta
+}
+
 /* ---------- sync (sync.ts): a chat travels as its log plus the meta that isn't tied to this computer ---------- */
 
 let turnEnded = () => {}
@@ -717,6 +744,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     ...(meta.team ? { mcp: crew.serve(id), disallow: ['Edit', 'Write', 'NotebookEdit'] } : meta.lead ? { disallow: ['AskUserQuestion'] } : {}),
     images: images.map((n) => imagePath(n)!),
     resume: sess?.id,
+    fork: sess?.fork,
     dirs: meta.dirs,
     signal: ctrl.signal,
     emit,

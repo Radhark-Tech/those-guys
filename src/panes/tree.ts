@@ -51,7 +51,7 @@ export function splitAt(n: Node, sid: number, dir: Split['dir'], id: number): No
 /** Add a pane at the far right, taking half the screen: the old layout on the left, the new pane on the right. */
 export const addRight = (n: Node | null, id: number): Node => (n ? N('row', [n, L(id)]) : L(id))
 
-const mapLeaves = (n: Node, f: (l: Leaf) => Node): Node => (isLeaf(n) ? f(n) : { ...n, kids: n.kids.map((k) => mapLeaves(k, f)) })
+export const mapLeaves = (n: Node, f: (l: Leaf) => Node): Node => (isLeaf(n) ? f(n) : { ...n, kids: n.kids.map((k) => mapLeaves(k, f)) })
 export const swap = (n: Node, a: number, b: number) => mapLeaves(n, (l) => (l.sid === a ? L(b) : l.sid === b ? L(a) : l))
 export const replace = (n: Node, sid: number, r: Node) => mapLeaves(n, (l) => (l.sid === sid ? r : l))
 

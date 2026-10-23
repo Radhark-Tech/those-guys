@@ -18,7 +18,7 @@ vi.mock('./log', () => ({ log: () => {} }))
 import { runClaude } from './agents/claude'
 import { searchWords } from '../shared/types'
 import { parseDiff } from '../src/review/diff'
-import { base, buildGuide, checkOf, discussion, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, getMemory, setMemory, reviewPrompt, againstRules, mark, mergePrs, parseGuide, parseSuggestions, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt } from './prs'
+import { base, buildGuide, checkOf, discussion, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, getMemory, setMemory, reviewPrompt, againstRules, mark, mergePrs, parseGuide, parseSuggestions, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt, waiting } from './prs'
 
 const found = (repo: string, number: number, updatedAt: string) => ({ number, title: `t${number}`, repository: { nameWithOwner: repo }, author: { login: 'ana' }, updatedAt, url: '', isDraft: false })
 
@@ -281,6 +281,13 @@ describe('prs', () => {
     await submitReview('acme/app', 1, 'comment', '', head) // only a comment on a commit: no empty review after it
     expect(calls.filter((a) => a[0] === 'api').map((a) => a.find((x) => x.startsWith('commit_id=')) ?? a[3])).toEqual([`commit_id=${one}`])
     expect(getState('acme/app', 1).drafts).toEqual([])
+  })
+  it('counts the comments waiting to be sent: drafts, and the agent review until a review goes after it', () => {
+    const d = { path: 'a.ts', line: 1, side: 'RIGHT' as const, body: 'x', sha: 's' }
+    const suggested = { sha: 's', at: 10, model: { accountId: 'a', model: 'm', effort: 'high' as const }, list: [d, d] as any }
+    expect(waiting({ done: {}, notes: {} })).toBe(0)
+    expect(waiting({ done: {}, notes: {}, drafts: [d], suggested })).toBe(3)
+    expect(waiting({ done: {}, notes: {}, suggested, submitted: { at: 11, event: 'comment' } })).toBe(0)
   })
   it("writes the guide in Review's language, else the app's", () => {
     const d = { repo: 'acme/app', number: 1, title: 't', author: 'a', url: '', draft: false, createdAt: 0, comments: [], body: '', base: 'main', head: 'x', headSha: 's', additions: 0, deletions: 0, files: [], checks: [], commits: [] }

@@ -160,6 +160,7 @@ export interface Calls {
   'skills:import': (accountId: string, text: string, name: string, replace?: boolean) => void
 
   'chats:create': (projectId: string, model: ModelChoice, mode?: PermissionMode) => ChatMeta
+  'chats:fork': (id: string) => ChatMeta
   'chats:get': (id: string) => { meta: ChatMeta; entries: LogEntry[]; busy: boolean }
   /** Flush queued chat log writes before the app quits. */
   'chats:flush': () => void
@@ -555,6 +556,7 @@ export const ARGS: { [K in CallName]: string } = {
   'skills:export': 's s',
   'skills:import': 's s s b?',
   'chats:create': `s o ${MODES.join('|')}?`,
+  'chats:fork': 's',
   'chats:get': 's',
   'chats:flush': '',
   'chats:send': 's s s[]?',

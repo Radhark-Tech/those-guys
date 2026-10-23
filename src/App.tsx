@@ -1,7 +1,7 @@
 import { Component, Fragment, lazy, Suspense, useEffect, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
-import { mod } from './api'
+import { mod, call } from './api'
 import { useApp, set, get, curSession, modelLabel, shown, tabsOf, SideCtx, type Side } from './state/store'
-import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide, refreshMeetings, refreshTasks } from './state/actions'
+import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide, refreshMeetings, refreshTasks, prFilter } from './state/actions'
 import { ProjectTabs, Rail, SessionList, QuickList, Toolbar, StatusBar, openEnv, toggleDark } from './chrome/Chrome'
 import { PaneTree } from './panes/PaneTree'
 import { ChatPane } from './panes/ChatPane'
@@ -219,6 +219,8 @@ export function App() {
     loadProfile()
     loadPorts()
     void refreshMeetings().then(refreshTasks).catch(() => {}) // the rail counts the new ones
+    const f = prFilter()
+    void call('prs:list', f.scope, f.q).then((prs) => !get().prs && set({ prs })).catch(() => {}) // and the reviews not sent; no gh, no badge
   }, [ready])
   if (!ready) return null
   return (

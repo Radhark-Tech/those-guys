@@ -75,11 +75,15 @@ export function getState(repo: string, n: number): ReviewState {
 }
 function putState(repo: string, n: number, s: ReviewState): ReviewState {
   const f = base(repo, n) + '.json'
+  const was = waiting(getState(repo, n))
   mkdirSync(dirname(f), { recursive: true })
   writeFileSync(f + '.tmp', JSON.stringify(s, null, 2))
   replaceFile(f + '.tmp', f)
+  if (waiting(s) !== was) changed() // the rail's Review badge
   return s
 }
+/** Comments not sent yet: drafts, and the agent's review not gone through since it was written (each one accepted, dismissed, or a review sent after it). */
+export const waiting = (s: ReviewState) => (s.drafts?.length ?? 0) + (s.suggested && !((s.submitted?.at ?? 0) > s.suggested.at) ? s.suggested.list.length : 0)
 /** Ticks and notes, merged into what's saved; drafts replace the saved ones; drop: the suggestions accepted or dismissed, by key; learn: into the repo's memory. */
 export function mark(repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: ReviewState['drafts']; drop?: string[]; learn?: (Omit<ReviewLesson, 'at'> & { against?: number })[] }): ReviewState {
   if (patch.learn?.length) learn(repo, patch.learn)
@@ -209,6 +213,7 @@ export async function listPrs(scope: 'mine' | 'repos' = 'mine', q = '', fresh = 
       ...(s.guide ? { guide: { steps: s.guide.steps.length, done: s.guide.steps.filter((_, i) => s.done[`s${i}`]).length } } : {}),
       ...(writing.has(key(p.repo, p.number)) ? { writing: true } : {}),
       ...(reviewing.has(key(p.repo, p.number)) ? { reviewing: true } : {}),
+      ...(waiting(s) ? { waiting: waiting(s) } : {}),
     }
   })
 }

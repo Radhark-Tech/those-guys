@@ -395,6 +395,7 @@ function registerIpc() {
     if (projectId === QUICK) chats.send('quick:changed', null)
     return meta
   })
+  handle('chats:fork', (_e, id) => chats.forkChat(id))
   handle('chats:quick', () => chats.allChats().filter((m) => m.projectId === QUICK))
   handle('chats:get', (_e, id) => chats.getChat(id))
   handle('chats:flush', () => chats.flushLogs())

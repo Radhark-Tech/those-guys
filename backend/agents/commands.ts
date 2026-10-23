@@ -16,6 +16,7 @@ const app = (): SlashCommand[] => [
   { name: 'plan', description: t('Toggle plan mode: the agent plans and makes no edits'), argumentHint: '' },
   { name: 'clear', description: t('Start a new conversation in this pane; the current one stays saved'), argumentHint: '' },
   { name: 'new', description: t('Mark this session done and open a new one'), argumentHint: '' },
+  { name: 'fork', description: t('Copy this chat into a new pane next to it, to take another way from here'), argumentHint: '' },
   { name: 'help', description: t('List the commands this chat understands'), argumentHint: '' },
   { name: 'memory', description: t("Open the project's CLAUDE.md / AGENTS.md (user: your own, for every project)"), argumentHint: '[user]' },
   { name: 'export', description: t('Save this chat as Markdown in Artifacts'), argumentHint: '' },
@@ -25,7 +26,7 @@ const addDir = (): SlashCommand => ({ name: 'add-dir', description: t('Let Claud
 const codexStatus = (): SlashCommand => ({ name: 'status', description: t('Your 5h and weekly Codex usage'), argumentHint: '' })
 const codexMcp = (): SlashCommand => ({ name: 'mcp', description: t('MCP servers: reconnect, sign in, turn on or off'), argumentHint: '' })
 // Claude built-ins whose state the app owns (model picker, chat list); running them in the session would desync the pane.
-const HIDDEN = new Set(['compact', 'plan', 'model', 'effort', 'clear'])
+const HIDDEN = new Set(['compact', 'plan', 'model', 'effort', 'clear', 'fork'])
 
 /** Claude reports its own list (built-ins it runs headless, project/user commands, skills) for this folder. */
 async function claudeCommands(a: Account, cwd: string): Promise<SlashCommand[]> {

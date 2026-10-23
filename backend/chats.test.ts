@@ -14,7 +14,7 @@ const codexOnce = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ''))
 vi.mock('./agents/codex', () => ({ runCodex, expandCodexSkill, codexOnce }))
 const modelsFor = vi.hoisted(() => vi.fn((): { id: string; efforts: string[] }[] => []))
 vi.mock('./agents/models', async (orig) => ({ ...(await orig<object>()), modelsFor }))
-import { answerPermission, artifactPath, attach, complete, createChat, endChats, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
+import { answerPermission, artifactPath, attach, complete, createChat, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
 
 test('Codex skill commands reach the agent and keep the original command in chat history', async () => {
   store.save.mockReset()
@@ -350,4 +350,23 @@ test('ghost text on Codex: only its Luna, at its lowest effort', async () => {
   codexOnce.mockResolvedValueOnce('"fix the" sidebar')
   expect(await complete(chat.id, 'fix the')).toBe(' sidebar')
   expect(codexOnce).toHaveBeenLastCalledWith(expect.anything(), 'gpt-6-luna', 'minimal', expect.any(String), expect.anything())
+})
+
+test('a fork copies the log and branches the agent session off on its first turn, leaving the original alone', async () => {
+  attach({ isDestroyed: () => false, send: vi.fn() } as any)
+  setProjectResolver(() => '/p')
+  const chat = createChat('p', { accountId: 'a1', model: 'm', effort: 'high' })
+  runClaude.mockImplementationOnce(async (o: any) => (o.onSession('s1'), o.emit({ t: 'text', text: 'hello' }), o.emit({ t: 'turn_end' })))
+  await sendMessage(chat.id, 'hi')
+  const fork = forkChat(chat.id)
+  expect(fork.id).not.toBe(chat.id)
+  expect(getChat(fork.id).entries.slice(0, -1)).toEqual(getChat(chat.id).entries)
+  expect(getChat(fork.id).entries.at(-1)).toMatchObject({ t: 'notice' })
+  runClaude.mockImplementationOnce(async (o: any) => (o.onSession('s2'), o.emit({ t: 'turn_end' })))
+  await sendMessage(fork.id, 'other way')
+  expect(runClaude).toHaveBeenLastCalledWith(expect.objectContaining({ resume: 's1', fork: true, prompt: 'other way' }))
+  await sendMessage(fork.id, 'go on')
+  expect(runClaude).toHaveBeenLastCalledWith(expect.objectContaining({ resume: 's2', fork: undefined }))
+  await sendMessage(chat.id, 'back here')
+  expect(runClaude).toHaveBeenLastCalledWith(expect.objectContaining({ resume: 's1', fork: undefined }))
 })

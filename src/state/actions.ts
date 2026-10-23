@@ -1,6 +1,6 @@
 import { call, errText } from '../api'
-import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, toast, defaultModel, acctColor, parseWs, tabsOf, type AppState, type Pane, type Session, type Side as WinSide } from './store'
-import { L, addRight, leaves, splitAt, without, swap, moveTo, type Node, type Side } from '../panes/tree'
+import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, shown, toast, defaultModel, acctColor, parseWs, tabsOf, type AppState, type Pane, type Session, type Side as WinSide } from './store'
+import { L, addRight, leaves, splitAt, without, swap, moveTo, mapLeaves, type Node, type Side } from '../panes/tree'
 import { AGENT_NAME, CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
 import { disposeTerm, getTerm } from '../panes/terms'
 import { closeProjectCode } from '../code/lifecycle'
@@ -543,6 +543,51 @@ function chatPane(pid: string, meta: ChatMeta, name = 'New chat'): Pane {
   return pane
 }
 
+/** A copy of the chat to take another way from here, in a pane of `pid` not placed yet. */
+async function forkedPane(pid: string, chatId: string): Promise<Pane> {
+  const meta = await call('chats:fork', chatId)
+  await loadChat(meta.id)
+  return chatPane(pid, meta, meta.title)
+}
+
+/** Fork the chat in pane `sid`: the copy opens next to it. */
+export async function forkChat(pid: string, sid: number) {
+  const chatId = get().ws[pid].panes[sid]?.chatId
+  if (!chatId || !roomNext(pid, sid, 'row')) return
+  try {
+    place(pid, (await forkedPane(pid, chatId)).sid, sid)
+  } catch (e) {
+    toast(errText(e))
+  }
+}
+
+/** A copy of a session under it in the sidebar, opened: the same layout, each chat forked, each shell started again with its command. */
+export async function duplicateSession(pid: string, id: string) {
+  const w = get().ws[pid]
+  const s = w.sessions.find((x) => x.id === id)
+  if (!s?.tree) return
+  try {
+    const sids = new Map<number, number>()
+    for (const sid of leaves(s.tree)) {
+      const p = w.panes[sid]
+      const copy = p?.kind === 'shell' ? await makeShell(pid, p.cmd, p.name) : p?.chatId ? await forkedPane(pid, p.chatId) : null
+      if (copy) sids.set(sid, copy.sid)
+    }
+    const kept = leaves(s.tree).filter((sid) => !sids.has(sid)).reduce<Node | null>(without, s.tree)
+    if (!kept) return
+    const panes = [...sids.values()]
+    const copy: Session = { id: uid(), name: t('{title} (fork)', { title: shown(s.name) }), panes, tree: mapLeaves(kept, (l) => L(sids.get(l.sid)!)), focus: sids.get(s.focus ?? -1) ?? panes[0] }
+    updWs(pid, (w) => {
+      const sessions = [...w.sessions]
+      sessions.splice(sessions.findIndex((x) => x.id === id) + 1, 0, copy)
+      return { ...w, sessions }
+    })
+    switchSession(pid, copy.id)
+  } catch (e) {
+    toast(errText(e))
+  }
+}
+
 /**
  * A team's orchestrator in a pane next to `nextTo` (or as the right half). With a brief (an approved plan, a task)
  * it starts on it; without, the user types the task.
@@ -772,6 +817,7 @@ export function send(chatId: string, text: string, images?: string[]) {
   const pid = get().chats[chatId]?.meta.projectId
   const sid = pid ? Object.values(get().ws[pid]?.panes ?? {}).find((p) => p.chatId === chatId)?.sid : undefined
   if (/^\/clear\s*$/.test(text.trim())) return pid && sid != null ? void freshChatIn(pid, sid, chatId) : undefined
+  if (/^\/fork\s*$/.test(text.trim())) return pid && sid != null ? void forkChat(pid, sid) : undefined
   if (/^\/new\s*$/.test(text.trim())) return pid && sid != null ? void finishSession(pid, get().ws[pid].sessions.find((s) => s.panes.includes(sid))?.id) : undefined // Done, and a new session
   call('chats:send', chatId, text, images)
   if (pid && sid != null) updWs(pid, (w) => ({ ...w, sessions: w.sessions.map((s) => (s.done && s.panes.includes(sid) ? { ...s, done: false } : s)) }))

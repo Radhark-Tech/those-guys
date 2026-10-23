@@ -277,7 +277,12 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
       if (loose && (k === 'p' || k === 'b' || k === 'm' || (e.shiftKey && 'feg'.includes(k)))) return
       if (k === 'p') { stop(); toggleQuickOpen(e.shiftKey ? '>' : undefined) }
       else if (k === 'm' && e.shiftKey) { stop(); togglePanel(pid, 'problems') }
-      else if (k === 'f' && e.shiftKey) { stop(); upd(pid, (p) => ({ ...p, side: 'search' })) }
+      else if (k === 'f' && e.shiftKey) { // already open: back into its box
+        stop()
+        const box = cur.side === 'search' && groups.current?.parentElement?.parentElement?.querySelector<HTMLInputElement>(':scope > aside.side input')
+        if (box) (box.focus(), box.select())
+        else upd(pid, (p) => ({ ...p, side: 'search' }))
+      }
       else if (k === 'e' && e.shiftKey) { stop(); upd(pid, (p) => ({ ...p, side: 'files' })) }
       else if (k === 'g' && e.shiftKey) { stop(); upd(pid, (p) => ({ ...p, side: 'git' })) }
       else if (k === 'v' && e.shiftKey && act && isMd(act.path)) { stop(); openFile(pid, act.path, { kind: act.kind === 'md' ? 'file' : 'md' }) }

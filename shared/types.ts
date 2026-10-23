@@ -251,8 +251,8 @@ export interface ChatMeta {
   mode: PermissionMode
   work?: PermissionMode // the mode Build returns to when plan/review is left
   ctx: number // % of context window used, last known
-  /** Provider session per account, so returning to an account resumes its own session. */
-  sessions: Record<string, { id: string; seenUpTo: number }>
+  /** Provider session per account, so returning to an account resumes its own session. `fork`: a forked chat's, branched off on its next turn. */
+  sessions: Record<string, { id: string; seenUpTo: number; fork?: true }>
   done?: boolean
   /** A workflow run: the workflow it belongs to, and the folder it ran in (kept out of the Sessions sidebar). */
   workflowId?: string
@@ -387,6 +387,7 @@ export interface Pr {
   guide?: { steps: number; done: number } // once a guide is written: its steps, and how many are ticked
   writing?: boolean // an agent is writing its guide right now
   reviewing?: boolean // an agent is reviewing it right now
+  waiting?: number // its review's comments not sent to GitHub yet (drafts, and the agent's suggestions)
 }
 /** A comment on a line of a PR's diff: the new side (RIGHT), or the old one (LEFT) for a removed line. */
 export interface LineComment { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string; startLine?: number } // startLine: a multi-line comment's first line, same side

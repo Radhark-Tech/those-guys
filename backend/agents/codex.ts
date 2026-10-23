@@ -374,7 +374,7 @@ export function runCodex(o: RunOptions): Promise<void> {
     // plan mode (collaborationMode) is experimental API
     await call('initialize', { clientInfo: { name: 'those-guys', title: null, version: '1' }, capabilities: { experimentalApi: true, requestAttestation: false } })
     write({ method: 'initialized' })
-    const r = await call(o.resume ? 'thread/resume' : 'thread/start', o.resume ? { threadId: o.resume, ...settings, excludeTurns: true } : settings)
+    const r = await call(o.resume ? (o.fork ? 'thread/fork' : 'thread/resume') : 'thread/start', o.resume ? { threadId: o.resume, ...settings, excludeTurns: true } : settings)
     o.onSession((thread = r.thread.id as string))
     await turn(o.prompt, o.images, o.skill)
   }
