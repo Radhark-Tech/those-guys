@@ -11,7 +11,7 @@ import { load, save, withLock } from './store'
 import { onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
 import * as pty from './pty'
 import * as ports from './ports'
-import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitCleanBranches, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitStageContent, gitStash, gitStashPop, gitStashApply, gitStashDrop, gitStashList, gitLog, gitCommitFiles, gitClone, gitBase, isSha } from './git'
+import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitCleanBranches, gitBranchGroups, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitStageContent, gitStash, gitStashPop, gitStashApply, gitStashDrop, gitStashList, gitLog, gitCommitFiles, gitClone, gitBase, isSha } from './git'
 import { inside, insideAny, listDir, createPath, renamePath, copyPath, trashPath, allFiles, search, replaceIn, headText, watchProject, viaProvider, pStat, pReaddir, pRead, pProbe, pWrite, pMkdir, pDelete, pRename } from './files'
 import * as lsp from './lsp'
 import { getPrefs, setPrefs, lookAssetPath, type Prefs } from './look'
@@ -26,6 +26,7 @@ import * as teams from './teams'
 import * as ship from './ship'
 import * as crew from './crew'
 import * as meetings from './meetings'
+import { startDictation, stopDictation } from './dictate'
 import * as tasks from './tasks'
 import * as prs from './prs'
 import { watchSnapKeys } from './snap'
@@ -249,6 +250,7 @@ function registerIpc() {
   fallback('git:branches', (_e, projectId) => gitBranches(projectPath(projectId)))
   fallback('git:fetch', (_e, projectId) => gitFetch(projectPath(projectId)))
   handle('git:cleanBranches', (_e, projectId) => gitCleanBranches(projectPath(projectId)))
+  handle('git:branchGroups', (_e, projectId) => gitBranchGroups(projectPath(projectId)))
   fallback('git:switch', (_e, projectId, name, create) => gitSwitch(projectPath(projectId), name, create))
   fallback('git:push', (_e, projectId) => gitPush(projectPath(projectId)))
   fallback('git:pull', (_e, projectId) => gitPull(projectPath(projectId)))
@@ -552,6 +554,8 @@ function registerIpc() {
   handle('meetings:pause', (_e, paused) => meetings.pauseMeeting(paused))
   handle('meetings:lang', (_e, lang) => meetings.setMeetingLang(lang))
   handle('meetings:mic', (_e, uid) => meetings.setMeetingMic(uid))
+  handle('dictate:start', (_e, lang) => startDictation(lang))
+  handle('dictate:stop', (_e, cancel) => stopDictation(cancel))
   handle('meetings:chat', (_e, id, model, kind) => meetings.meetingChat(id, ModelChoiceSchema.parse(model), kind))
   handle('meetings:summarize', (_e, id, model, template, focus) => meetings.summarize(id, ModelChoiceSchema.parse(model), template, focus))
   handle('meetings:templates', () => meetings.templates())

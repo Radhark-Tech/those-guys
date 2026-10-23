@@ -683,18 +683,20 @@ function UsagePop() {
 /** Switch or create branches; runs git directly in the project folder. */
 export function BranchPop({ pid }: { pid: string }) {
   const cur = useApp((s) => s.git[pid]?.branch)
-  const [branches, setBranches] = useState<string[]>([])
+  // local branches in play, ones only on the remote still in play, and local ones whose work is done (Clean up deletes them)
+  const [groups, setGroups] = useState<{ local: string[]; remote: string[]; done: string[] } | null>(null)
   const [q, setQ] = useState('')
   const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [fetching, setFetching] = useState(true)
+  const load = () => call('git:branchGroups', pid)
   useEffect(() => {
     let live = true
-    call('git:branches', pid).then((b) => live && setBranches(b))
-    // the local list shows at once; the remote's new branches join it after the fetch
+    load().then((g) => live && setGroups(g))
+    // as of the last fetch at once; again after a fresh one
     call('git:fetch', pid)
-      .then(() => call('git:branches', pid))
-      .then((b) => live && setBranches(b))
+      .then(load)
+      .then((g) => live && setGroups(g))
       .finally(() => live && setFetching(false))
     return () => void (live = false)
   }, [pid])
@@ -708,17 +710,28 @@ export function BranchPop({ pid }: { pid: string }) {
     closePop()
   }
   const needle = q.trim().toLowerCase()
-  const shown = branches.filter((b) => b.toLowerCase().includes(needle))
+  const find = (l?: string[]) => (l ?? []).filter((b) => b.toLowerCase().includes(needle))
+  const local = groups ? find(groups.local) : cur ? find([cur]) : []
+  const remote = find(groups?.remote)
+  const done = find(groups?.done)
+  const first = local[0] ?? remote[0] ?? done[0]
   const clean = () => {
     setBusy(true)
     call('git:cleanBranches', pid)
       .then((gone) => {
         toast(gone.length ? t('Deleted {n} done branches: {names}', { n: gone.length, names: gone.join(', ') }) : t('No local branch is merged, closed or gone on the remote.'))
-        return call('git:branches', pid).then(setBranches)
+        return load().then(setGroups)
       })
       .catch((e) => toast(errText(e)))
       .finally(() => setBusy(false))
   }
+  const row = (b: string) => (
+    <div key={b} className={`brrow${b === cur ? ' on' : ''}`}>
+      <button disabled={busy} onClick={() => b !== cur && run(call('git:switch', pid, b, false), t('Switched to {branch}.', { branch: b }))}>
+        <span>⎇</span> <b>{b}</b>{b === cur && <i>✓</i>}
+      </button>
+    </div>
+  )
   const create = () => q.trim() && run(call('git:switch', pid, q.trim(), true), t('Created and switched to {branch}.', { branch: q.trim() }))
   return (
     <div className="brpop">
@@ -729,18 +742,21 @@ export function BranchPop({ pid }: { pid: string }) {
         onKeyDown={(e) => {
           if (e.key !== 'Enter') return
           if (creating) create()
-          else if (shown[0] && shown[0] !== cur) run(call('git:switch', pid, shown[0], false), t('Switched to {branch}.', { branch: shown[0] }))
+          else if (first && first !== cur) run(call('git:switch', pid, first, false), t('Switched to {branch}.', { branch: first }))
         }} />
       {!creating && (
         <div className="brlist">
-          {shown.map((b) => (
-            <div key={b} className={`brrow${b === cur ? ' on' : ''}`}>
-              <button disabled={busy} onClick={() => b !== cur && run(call('git:switch', pid, b, false), t('Switched to {branch}.', { branch: b }))}>
-                <span>⎇</span> <b>{b}</b>{b === cur && <i>✓</i>}
-              </button>
+          {local.map(row)}
+          {remote.length > 0 && <div className="brsec"><span>{t('Only on the remote')}</span></div>}
+          {remote.map(row)}
+          {done.length > 0 && (
+            <div className="brsec">
+              <span>{t('Merged or gone on the remote')}</span>
+              <button className="brnew" disabled={busy || fetching} onClick={clean} title={t('Delete these local branches. Keeps any with commits found nowhere else.')}>{t('Clean up')}</button>
             </div>
-          ))}
-          {!shown.length && <p className="sempty">{t('No branch matches.')}</p>}
+          )}
+          {done.map(row)}
+          {!local.length && !remote.length && !done.length && <p className="sempty">{t('No branch matches.')}</p>}
         </div>
       )}
       <hr />
@@ -748,7 +764,6 @@ export function BranchPop({ pid }: { pid: string }) {
         ? <button className="brnew" disabled={busy || !q.trim()} onClick={create}>{q.trim() ? t('+ Create “{name}” from {from}', { name: q.trim(), from: cur ?? '' }) : t('+ Create branch from {from}', { from: cur ?? '' })}</button>
         : <div className="brfoot">
             <button className="brnew" onClick={() => setCreating(true)}>{t('+ New branch…')}</button>
-            <button className="brnew" disabled={busy || fetching} onClick={clean} title={t('Delete local branches whose PR was merged or closed, or whose remote branch is merged or deleted. Keeps any with commits found nowhere else.')}>{t('Clean up')}</button>
           </div>}
     </div>
   )

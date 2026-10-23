@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, readFileSync, realpathSync, mkdirSync, rena
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, gitWebUrl, gitStatus, gitCleanBranches } from './git'
+import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, gitWebUrl, gitStatus, gitCleanBranches, gitBranchGroups } from './git'
 import { headText } from './files'
 
 vi.mock('../sidecar/host', () => ({ desktop: {} }))
@@ -126,5 +126,28 @@ describe('clean up branches', () => {
     git(r, 'switch', '-q', 'open')
     expect(await gitCleanBranches(r)).toEqual(['merged'])
     expect(String(git(r, 'branch', '--format=%(refname:short)')).split('\n').filter(Boolean).sort()).toEqual(['deleted-unique', 'local-only', 'main', 'open'])
+  })
+
+  it('groups branches for the switcher: local in play, remote-only in play, local done; remote-only done left out', async () => {
+    const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'tg-groups-')))
+    const o = join(tmp, 'origin.git'), r = join(tmp, 'r')
+    git(tmp, 'init', '-q', '--bare', '-b', 'main', o)
+    git(tmp, 'init', '-q', '-b', 'main', r)
+    git(r, 'remote', 'add', 'origin', o)
+    const commit = (m: string) => git(r, 'commit', '-q', '--allow-empty', '-m', m)
+    commit('root')
+    git(r, 'push', '-q', '-u', 'origin', 'main')
+    git(r, 'remote', 'set-head', 'origin', 'main')
+    const branch = (b: string) => (git(r, 'switch', '-q', '-c', b, 'main'), commit(b), git(r, 'push', '-q', '-u', 'origin', b))
+    branch('mine') // local, in play
+    branch('done') // local, merged
+    branch('theirs') // remote only, in play
+    branch('theirs-merged') // remote only, merged
+    git(r, 'switch', '-q', 'main')
+    git(r, 'merge', '-q', 'done', 'theirs-merged', '-m', 'm')
+    git(r, 'push', '-q', 'origin', 'main')
+    git(r, 'branch', '-q', '-D', 'theirs', 'theirs-merged')
+    const g = await gitBranchGroups(r)
+    expect([g.local.sort(), g.remote, g.done]).toEqual([['main', 'mine'], ['theirs'], ['done']])
   })
 })

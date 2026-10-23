@@ -1,7 +1,7 @@
 import { app, desktop, dialog } from '../sidecar/host'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import { access, mkdtemp, readdir } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -43,28 +43,49 @@ async function installWin(tag: string): Promise<void> {
   app.quit()
 }
 
-// Pulls the release DMG with `gh` (no quarantine flag, so no Gatekeeper prompt), copies the app out,
-// and swaps it over the running bundle once this process exits, then relaunches.
+const exists = (p: string) => access(p).then(() => true, () => false)
+// Pulls the release DMG with `gh` (no quarantine flag, so no Gatekeeper prompt) and copies the app out, ahead of
+// asking: Install then only swaps it in. One folder per release, so a copy staged before a restart is used again.
+async function prepare(tag: string): Promise<string> {
+  const dir = join(tmpdir(), `those-guys-update-${tag}`)
+  const next = join(dir, 'next.app')
+  if (await exists(next)) return next // renamed into place only once complete
+  await rm(dir, { recursive: true, force: true })
+  await mkdir(dir, { recursive: true })
+  await run('gh', ['release', 'download', tag, '-R', REPO, '-p', GLOB, '-D', dir], { timeout: 600000 })
+  const dmg = (await readdir(dir)).find((f) => f.endsWith('.dmg'))
+  if (!dmg) throw new Error(t('no .dmg in release {tag}', { tag }))
+  const mnt = join(dir, 'mnt')
+  await run('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mnt, join(dir, dmg)])
+  try {
+    const bundle = (await readdir(mnt)).find((f) => f.endsWith('.app'))
+    if (!bundle) throw new Error(t('no .app in the dmg'))
+    await run('ditto', [join(mnt, bundle), `${next}.part`])
+  } finally {
+    await run('hdiutil', ['detach', mnt, '-force']).catch(() => {})
+  }
+  await rename(`${next}.part`, next)
+  await rm(join(dir, dmg), { force: true })
+  return next
+}
+const staged = new Map<string, Promise<string>>() // tag → its next.app, downloading or ready
+function stage(tag: string): Promise<string> {
+  let p = staged.get(tag)
+  if (!p) {
+    staged.set(tag, (p = prepare(tag)))
+    p.catch(() => staged.delete(tag)) // the next check tries again
+  }
+  return p
+}
+
+// Swaps the staged app over the running bundle once this process exits, then relaunches.
 // Permissions survive only if every build is signed with the same certificate (build.mac.identity).
 async function install(tag: string): Promise<void> {
   const current = resolve(process.execPath, '../../..') // …/Those guys.app/Contents/MacOS/Those guys
   // the swap runs after quit with nobody to tell: an app run from the dmg or a folder it can't write to fails here instead
   const movable = !current.startsWith('/Volumes/') && !current.includes('/AppTranslocation/') && (await access(dirname(current), constants.W_OK).then(() => true, () => false))
   if (!movable) throw new Error(t('Move Those guys to Applications (or a folder you can write to) and try again.'))
-  const dir = await mkdtemp(join(tmpdir(), 'those-guys-update-'))
-  await run('gh', ['release', 'download', tag, '-R', REPO, '-p', GLOB, '-D', dir], { timeout: 600000 })
-  const dmg = (await readdir(dir)).find((f) => f.endsWith('.dmg'))
-  if (!dmg) throw new Error(t('no .dmg in release {tag}', { tag }))
-  const mnt = join(dir, 'mnt')
-  const next = join(dir, 'next.app')
-  await run('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mnt, join(dir, dmg)])
-  try {
-    const bundle = (await readdir(mnt)).find((f) => f.endsWith('.app'))
-    if (!bundle) throw new Error(t('no .app in the dmg'))
-    await run('ditto', [join(mnt, bundle), next])
-  } finally {
-    await run('hdiutil', ['detach', mnt, '-force']).catch(() => {})
-  }
+  const next = await stage(tag)
   // Waits for the app to quit (the shell, our parent; the quit dialog can still cancel, the swap then happens on the next quit).
   // Moves the old bundle aside first and puts it back if the new one can't take its place. Launch Services then forgets the
   // staged copy and re-reads the installed one: a copy of another version known to it keeps WidgetKit from redrawing the widgets.
@@ -93,6 +114,9 @@ export async function checkForUpdate(manual = false): Promise<void> {
       return
     }
     if (tag === offered && !manual) return
+    // ready before asking, so Install is just the swap; Check for Updates… asks right away, and Install waits for it
+    if (!isWin && !manual) await stage(tag)
+    if (tag === offered && !manual) return // another check asked while this one downloaded
     offered = tag
     const response = await dialog.ask({
       title: t('Those guys {version} is available', { version: tag.replace(/^v/, '') }),

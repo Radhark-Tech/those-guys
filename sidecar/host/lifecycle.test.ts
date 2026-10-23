@@ -43,6 +43,7 @@ vi.mock('node:fs/promises', async (orig) => {
     ...real,
     mkdtemp: async (p: string) => (h.fakeDirs.size ? [...h.fakeDirs.keys()][0] : real.mkdtemp(p)),
     readdir: async (p: string, ...r: unknown[]) => (h.fakeDirs.has(p) ? h.fakeDirs.get(p)! : h.fakeDirs.size && p.endsWith('mnt') ? ['Those guys.app'] : (real.readdir as any)(p, ...r)),
+    rename: async (a: string, b: string) => (h.fakeDirs.size ? undefined : real.rename(a, b)), // ditto is faked: nothing to move
   }
 })
 
@@ -398,7 +399,7 @@ describe('updates', () => {
   }
   const bootUpdate = async (o: { answers: number[]; seen?: any[]; assets?: string }) => {
     const opened: string[] = []
-    const dir = mkdtempSync(join(tmpdir(), 'tg-update-'))
+    const dir = join(tmpdir(), 'those-guys-update-v9.9.9') // where the release is staged
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
     h.fakeDirs.set(dir, [`Those guys_9.9.9_${arch}.dmg`])
     h.fakeDirs.set(join(dir, 'mnt'), ['Those guys.app'])
@@ -420,12 +421,12 @@ describe('updates', () => {
     expect(h.run).not.toHaveBeenCalled()
   })
 
-  it('offers the newer release with Install / Later / Open on GitHub; Later does nothing, Open goes to the release page', async () => {
+  it('stages the newer release first, then offers Install / Later / Open on GitHub; Later does nothing', async () => {
     const seen: any[] = []
     const { c, update } = await bootUpdate({ answers: [1], seen })
     await update.checkForUpdate()
     expect(seen[0].options).toMatchObject({ message: 'Those guys 9.9.9 is available', buttons: ['Install and restart', 'Later', 'Open on GitHub'], cancelId: 1 })
-    expect(h.run.mock.calls.some(([cmd]) => cmd === 'hdiutil')).toBe(false)
+    expect(h.run.mock.calls.map(([cmd]) => cmd)).toEqual(['gh', 'gh', 'hdiutil', 'ditto', 'hdiutil']) // downloaded and copied out before asking
     expect(h.spawn).not.toHaveBeenCalled()
     expect(c.sent('app.requestQuit')).toHaveLength(0)
     // the same release is offered once per run
@@ -476,14 +477,35 @@ describe('updates', () => {
     expect(script).not.toContain(`kill -0 ${process.pid}`)
   })
 
-  it('a failed download offers Update failed (Open on GitHub / OK) and does not quit', async () => {
+  it('Install after Later swaps in the copy staged then: one download', async () => {
+    const { c, update } = await bootUpdate({ answers: [1, 0] })
+    await update.checkForUpdate()
+    await update.checkForUpdate(true)
+    await vi.waitFor(() => expect(c.sent('app.requestQuit')).toHaveLength(1))
+    expect(h.run.mock.calls.filter(([cmd, args]) => cmd === 'gh' && args[0] === 'release')).toHaveLength(1)
+    expect(h.spawn).toHaveBeenCalledTimes(1)
+  })
+
+  it('a failed download in the background asks nothing (the next check tries again)', async () => {
+    const seen: any[] = []
+    const { c, update } = await bootUpdate({ answers: [0], seen })
+    h.run.mockImplementation(async (cmd: string, args: string[]) => {
+      if (cmd === 'gh' && args[0] === 'release') throw new Error('gh: not logged in')
+      return gh(`Those guys_9.9.9_${arch}.dmg`)(cmd, args)
+    })
+    await update.checkForUpdate()
+    expect(seen).toHaveLength(0)
+    expect(c.sent('app.requestQuit')).toHaveLength(0)
+  })
+
+  it('a failed download after Check for Updates… offers Update failed (Open on GitHub / OK) and does not quit', async () => {
     const seen: any[] = []
     const { c, update, opened } = await bootUpdate({ answers: [0, 0], seen })
     h.run.mockImplementation(async (cmd: string, args: string[]) => {
       if (cmd === 'gh' && args[0] === 'release') throw new Error('gh: not logged in')
       return gh(`Those guys_9.9.9_${arch}.dmg`)(cmd, args)
     })
-    await update.checkForUpdate()
+    await update.checkForUpdate(true)
     await vi.waitFor(() => expect(opened).toHaveLength(1))
     expect(seen[1].options).toMatchObject({ type: 'error', message: 'Update failed', detail: 'gh: not logged in', buttons: ['Open on GitHub', 'OK'] })
     expect(c.sent('app.requestQuit')).toHaveLength(0)

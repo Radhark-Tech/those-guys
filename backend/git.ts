@@ -101,19 +101,20 @@ export async function gitBase(cwd: string): Promise<string | undefined> {
   return stdout.split('\n').find(Boolean)
 }
 
+type Pr = { headRefName: string; headRefOid: string; state: string }
+/** The repo's PRs, any state; none without gh, off GitHub or offline (git alone decides then). */
+async function prsOf(cwd: string): Promise<Pr[]> {
+  if (!which('gh')) freshPath()
+  return run('gh', ['pr', 'list', '--state', 'all', '--limit', '1000', '--json', 'headRefName,headRefOid,state'], { cwd, timeout: 60_000 }).then((r) => JSON.parse(r.stdout), () => [])
+}
+
 /**
- * Deletes the local branches whose remote side is done (as of the last fetch): its PR merged or closed, its remote branch deleted,
+ * The local branches whose remote side is done (as of the last fetch): its PR merged or closed, its remote branch deleted,
  * or merged into the default branch. Only when nothing would be lost (every commit is on a remote, or the tip is the PR's head);
- * never the default branch or one checked out in a worktree. Returns the deleted names.
+ * never the default branch or one checked out in a worktree.
  */
-export async function gitCleanBranches(cwd: string): Promise<string[]> {
+async function doneBranches(cwd: string, base: string, prs: Pr[]): Promise<string[]> {
   const git = async (...args: string[]) => (await run('git', args, { cwd })).stdout.trim()
-  const base = await git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD').catch(() => '') // origin/main
-  const prs = await (async () => {
-    if (!which('gh')) freshPath()
-    const { stdout } = await run('gh', ['pr', 'list', '--state', 'all', '--limit', '1000', '--json', 'headRefName,headRefOid,state'], { cwd, timeout: 60_000 })
-    return JSON.parse(stdout) as { headRefName: string; headRefOid: string; state: string }[]
-  })().catch(() => []) // no gh, not GitHub, offline: git alone decides
   const open = new Set(prs.filter((p) => p.state === 'OPEN').map((p) => p.headRefName))
   const gone: string[] = []
   for (const line of (await git('for-each-ref', '--format=%(refname:short)%00%(objectname)%00%(upstream)%00%(upstream:track)%00%(worktreepath)', 'refs/heads')).split('\n')) {
@@ -125,8 +126,41 @@ export async function gitCleanBranches(cwd: string): Promise<string[]> {
     // nothing lost: the tip is the closed PR's head, or every commit is on a remote
     if (closed.some((p) => p.headRefOid === sha) || !(await git('rev-list', '--max-count=1', sha, '--not', '--remotes'))) gone.push(b)
   }
-  if (gone.length) await git('branch', '-D', ...gone)
   return gone
+}
+
+const originHead = (cwd: string) => run('git', ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { cwd }).then((r) => r.stdout.trim(), () => '') // origin/main
+
+/** Deletes the done local branches (see doneBranches). Returns their names. */
+export async function gitCleanBranches(cwd: string): Promise<string[]> {
+  const [base, prs] = await Promise.all([originHead(cwd), prsOf(cwd)])
+  const gone = await doneBranches(cwd, base, prs)
+  if (gone.length) await run('git', ['branch', '-D', ...gone], { cwd })
+  return gone
+}
+
+/**
+ * The branch switcher's lists, newest first: local branches still in play, branches only on a remote still in play
+ * (an open PR, or none and not merged into the default branch), and the local ones Clean up deletes.
+ * Remote-only branches whose work is done (PR merged or closed, or merged) are left out.
+ */
+export async function gitBranchGroups(cwd: string): Promise<{ local: string[]; remote: string[]; done: string[] }> {
+  const [base, prs] = await Promise.all([originHead(cwd), prsOf(cwd)])
+  const done = await doneBranches(cwd, base, prs)
+  const baseSha = base && (await run('git', ['rev-parse', base], { cwd }).then((r) => r.stdout.trim(), () => ''))
+  const refs = (await run('git', ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%00%(objectname)', 'refs/heads', 'refs/remotes'], { cwd })).stdout.split('\n').filter(Boolean)
+  const local = refs.filter((r) => r.startsWith('refs/heads/')).map((r) => r.split('\0')[0].slice(11))
+  const remote: string[] = []
+  for (const r of refs) {
+    const [ref, sha] = r.split('\0')
+    const name = ref.startsWith('refs/remotes/') && ref.slice(13).split('/').slice(1).join('/')
+    if (!name || name === 'HEAD' || local.includes(name) || remote.includes(name)) continue
+    const pr = prs.filter((p) => p.headRefName === name)
+    if (pr.length && !pr.some((p) => p.state === 'OPEN')) continue // merged or closed
+    if (!pr.length && baseSha && sha !== baseSha && (await run('git', ['merge-base', '--is-ancestor', sha, base], { cwd }).then(() => true, () => false))) continue
+    remote.push(name)
+  }
+  return { local: local.filter((b) => !done.includes(b)), remote, done }
 }
 
 export const gitPush = (cwd: string) => tryGit(cwd, ['push', '-u', 'origin', 'HEAD'])

@@ -78,6 +78,7 @@ export interface Calls {
   'git:fetch': (projectId: string) => string | null
   /** deletes local branches whose PR or remote branch is merged, closed or gone; the deleted names */
   'git:cleanBranches': (projectId: string) => string[]
+  'git:branchGroups': (projectId: string) => { local: string[]; remote: string[]; done: string[] }
   /** null when it worked, else git's message */
   'git:switch': (projectId: string, name: string, create: boolean) => string | null
   'git:push': (projectId: string) => string | null
@@ -376,6 +377,10 @@ export interface Calls {
   'meetings:lang': (lang: MeetingLang) => void
   /** Record "me" from another mic (none: the system default), without stopping. */
   'meetings:mic': (uid?: string) => void
+  /** Dictate into a composer from the default mic: `dictate:text` / `dictate:level` / `dictate:state` events. */
+  'dictate:start': (lang: MeetingLang) => void
+  /** Stop dictating (what's still being heard comes out first); `cancel` drops it. */
+  'dictate:stop': (cancel?: boolean) => void
   /** The meeting's live or summary chat (created on first use), working in its folder; returns its id. */
   'meetings:chat': (id: string, model: ModelChoice, kind: 'live' | 'summary') => string
   /** Start (or restart) the summary chat: the agent writes summary.md; returns the chat id. */
@@ -497,6 +502,7 @@ export const ARGS: { [K in CallName]: string } = {
   'git:branches': 's',
   'git:fetch': 's',
   'git:cleanBranches': 's',
+  'git:branchGroups': 's',
   'git:switch': 's s b',
   'git:push': 's',
   'git:pull': 's',
@@ -678,6 +684,8 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:pause': 'b',
   'meetings:lang': 'pt-BR|en-US',
   'meetings:mic': 's?',
+  'dictate:start': 'pt-BR|en-US',
+  'dictate:stop': 'b?',
   'meetings:chat': 's o live|summary',
   'meetings:summarize': 's o s? s?',
   'meetings:templates': '',

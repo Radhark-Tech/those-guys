@@ -7,6 +7,7 @@
 //                                     "lang <pt-BR|en-US>" on stdin switches the language without a gap;
 //                                     "pause" / "resume" stop and restart transcribing (the devices stay open);
 //                                     "mic <uid>" / "mic default" switches the microphone
+//   meetingd dictate <pt-BR|en-US>    the default mic alone, as "me" segs and {"t":"level","me"} 10×/s, until "stop" / EOF / SIGTERM
 //   meetingd mics                     {"t":"mics","default":uid,"list":[{"uid","name"}]}: the microphones
 //   meetingd watch                    {"t":"mic","on":bool} when the default mic starts/stops being used
 //   meetingd file <locale> <path>     transcribe an audio file (self-check of the speech pipeline)
@@ -561,6 +562,30 @@ func record(_ lang: String, _ micUID: String?) async {
   exit(0)
 }
 
+/** Dictation: the system default mic only, one language, no meeting bookkeeping; until "stop", stdin EOF or SIGTERM. */
+func dictate(_ lang: String) async {
+  let s = Stream("me", await locale(lang))
+  await ensureModel(s, lang)
+  do { try await s.start() } catch { fail("Couldn't start transcription: \(error)") }
+  guard await AVAudioApplication.requestRecordPermission() else { fail("Microphone access is off for Those guys (System Settings → Privacy & Security → Microphone).") }
+  let mic = MicInput { s.feed($0) }
+  mic.use(nil)
+  guard mic.on else { fail("\(mic.name) didn't start.") }
+  emit(["t": "status", "s": "recording"])
+  let meter = Task {
+    while !Task.isCancelled {
+      try? await Task.sleep(for: .milliseconds(100))
+      emit(["t": "level", "me": s.takePeak()])
+    }
+  }
+  await stopRequested(onLang: { _ in }, onMic: { _ in }, onPause: { _ in })
+  meter.cancel()
+  mic.stop()
+  await s.finish()
+  emit(["t": "status", "s": "stopped"])
+  exit(0)
+}
+
 func transcribeFile(_ lang: String, _ path: String) async {
   let s = Stream("them", await locale(lang))
   await ensureModel(s, lang)
@@ -867,10 +892,11 @@ Task {
   switch (args.count > 1 ? args[1] : "", args.count) {
   case ("record", 3), ("record", 4): await record(args[2], args.count > 3 ? args[3] : nil)
   case ("mics", _): listMics()
+  case ("dictate", 3): await dictate(args[2])
   case ("file", 4): await transcribeFile(args[2], args[3])
   case ("watch", _): watch()
   case ("screens", 4), ("screens", 5): await screens(args[2], Double(args[3]) ?? 0, args.count > 4 && args[4] == "--debug")
-  default: fail("usage: meetingd record <pt-BR|en-US> [mic-uid] | mics | watch | keys | file <locale> <path> | screens <dir> <started-ms> [--debug]")
+  default: fail("usage: meetingd record <pt-BR|en-US> [mic-uid] | dictate <pt-BR|en-US> | mics | watch | keys | file <locale> <path> | screens <dir> <started-ms> [--debug]")
   }
 }
 dispatchMain()

@@ -18,6 +18,7 @@ import { useAutocomplete, useStepsPref } from '../chrome/Onboarding'
 import { StepsBar, type StepsSize } from './Steps'
 import { turnSteps } from './turnSteps'
 import { McpCard } from '../chrome/Mcp'
+import { useDictation } from './Dictate'
 
 /** How long the running prompt has been going, in minutes; ticks while shown. */
 function Elapsed({ since }: { since?: number }) {
@@ -1118,12 +1119,15 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
     }
   }
   const accountId = chat?.meta.model.accountId
+  // dictated text goes out through submit, which is made after the loading check below
+  const sendRef = useRef<(s: string) => void>(() => {})
+  const dict = useDictation(text, setText, (s) => sendRef.current(s))
   const rest = guess && text.startsWith(guess.base) && guess.full.startsWith(text) ? guess.full.slice(text.length) : ''
   // a past prompt that starts the same way right away, else the agent's cheapest model once typing pauses
   useEffect(() => {
     if (rest) return
     setGuess(null)
-    if (!autocomplete || text.trim().length < 3 || text.startsWith('/') || text.endsWith('\n')) return
+    if (!autocomplete || dict.live || text.trim().length < 3 || text.startsWith('/') || text.endsWith('\n')) return
     let live = true
     const timer = setTimeout(async () => {
       const lc = text.toLowerCase()
@@ -1149,6 +1153,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const color = acctColor(meta.model.accountId)
   const submit = (t = text) => {
     if (!t.trim() && !imgs.length) return // an image alone is a message too
+    if (/^\/voice\s*$/.test(t.trim())) { setText(''); dict.start(''); return }
     remember(t, path)
     walk.current = past.current = null
     peak.current = lost.current = ''
@@ -1160,6 +1165,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
     setText('')
     setImgs([])
   }
+  sendRef.current = submit
   // Send later: the backend keeps it on the chat and sends it then; one per chat, a new one replaces it
   // with nothing typed yet the time waits for the prompt; with one, it's scheduled right away
   const later = () => laterBtn.current && popAt(laterBtn.current, <SendLater accountId={meta.model.accountId} onPick={(at) => {
@@ -1305,12 +1311,12 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
         )}
         {imgs.length > 0 && <Thumbs names={imgs} at={agy} onRemove={(n) => setImgs((x) => x.filter((y) => y !== n))} />}
         {stage === 'plan' && <div className="stars" aria-hidden />}
-        {!text && (
+        {!text && !dict.vol && (
           // a placeholder can't carry a gradient, so an overlay stands in for it
           <div className="cph" aria-hidden>{team ? t('Give the team a task, or ask how it’s going') : readOnly ? t('Read only: it answers and changes nothing. Pick Build to go on.') : agy && imgs.length ? t('Images go to Antigravity as an @path, and it opens them itself') : askChat ? t('Ask about what’s being said…') : PROMPT[stage]}</div>
         )}
         <div className="tawrap">
-        <textarea {...noAutocorrect} ref={ta} rows={1} value={text} aria-label={team ? t('Give the team a task, or ask how it’s going') : PROMPT[stage]}
+        <textarea {...noAutocorrect} ref={ta} rows={1} value={text} readOnly={dict.live} onKeyUp={dict.onKeyUp} aria-label={team ? t('Give the team a task, or ask how it’s going') : PROMPT[stage]}
           onChange={(e) => {
             const v = e.target.value
             if (v.length >= text.length) peak.current = v
@@ -1324,6 +1330,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
             void addFiles([...e.clipboardData.files])
           }}
           onKeyDown={(e) => {
+            if (dict.onKeyDown(e)) return
             if (e.ctrlKey && e.key === 'c' && busy) { e.preventDefault(); stop(); return }
             if (e.ctrlKey && e.key === 'r') { e.preventDefault(); setSearch({ q: '', i: 0, list: [] }); pastPrompts().then((list) => setSearch((s) => s && { ...s, list })); return }
             if (e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
@@ -1352,7 +1359,8 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
           }}
           onSelect={(e) => e.currentTarget.selectionEnd < text.length && guess && setGuess(null)}
           onScroll={(e) => ghostEl.current && (ghostEl.current.scrollTop = e.currentTarget.scrollTop)} />
-        {rest && <div className="ghost" ref={ghostEl} aria-hidden>{text}<span>{rest}</span><kbd>tab</kbd></div>}
+        {dict.vol ? <div className="ghost" ref={ghostEl} aria-hidden>{text}<span>{text && !/\s$/.test(text) ? ' ' : ''}{dict.vol}</span></div>
+          : rest && <div className="ghost" ref={ghostEl} aria-hidden>{text}<span>{rest}</span><kbd>tab</kbd></div>}
         </div>
         <div className="crow">
           <button className="agent" onClick={(e) => popAt(e.currentTarget, <ModelPicker readOnly={readOnly} value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'auto')} onWork={(m) => call('chats:work', chatId, m)} />)}>
@@ -1363,6 +1371,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
           <span className="vr" />
           <ModeSwitch stage={readOnly ? undefined : stage} onPick={setStage} agy={agy} />
           <span className="grow" />
+          {dict.bar}
           {busy
             ? <button className={`interrupt${stopping ? ' stopping' : ''}`} onClick={stop} disabled={stopping} title={agy ? t("Stopping ends agy's run: it has no soft interrupt. Finished steps are kept.") : t('Stop (esc or ⌃C)')}>
                 <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" /></svg>

@@ -656,6 +656,21 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .crow .vr { width:1px; height:22px; margin:0 6px; background:var(--line2); flex:none }
 .crow .agent { flex-shrink:0 }
 .crow .sendpair { margin-left:auto }
+/* Dictation: language, mic, and while it listens what it's doing with a level meter */
+.dict { display:flex; align-items:center; gap:4px; min-width:0 }
+.dhint { display:flex; align-items:center; gap:6px; margin-right:4px; font-size:11.5px; color:var(--muted); white-space:nowrap; overflow:hidden }
+.dhint b { color:var(--rec); font-weight:600 }
+.dhint small { color:var(--faint); font-size:11px }
+.dict .meter { display:inline-flex; gap:2px; align-items:center; height:14px }
+.dict .meter i { width:2.5px; height:3px; border-radius:2px; background:var(--rec); transition:height .08s }
+.dlang { padding:1px 6px; border-radius:4px; border:1px solid var(--line2); font:600 10.5px var(--sans); color:var(--faint) }
+.dlang:hover:not(:disabled) { color:var(--text) }
+.dmic { display:grid; place-items:center; width:28px; height:28px; border-radius:6px; color:var(--muted) }
+.dmic:hover { background:var(--raised); color:var(--text) }
+.dmic .g { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+.dmic.on { background:var(--rec); color:#fff }
+.comp:has(.dmic.on) { border-color:color-mix(in srgb, var(--rec) 70%, var(--line2)) }
+@container pane (max-width:420px) { .dhint small, .dlang { display:none } }
 @container pane (max-width:340px) { .crow .agt, .crow .vr { display:none } }
 /* Build / Plan: one pill slides under the active one; Plan takes --plan, Build the agent's color. */
 .modes { --m:var(--ac); position:relative; display:grid; grid-template-columns:1fr 1fr; padding:2px; border-radius:6px; background:var(--raised); flex:none }
@@ -1082,6 +1097,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .brrow > button:first-child { flex:1; display:flex; align-items:center; gap:6px; padding:7px 10px; text-align:left; min-width:0 }
 .brrow b { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .brrow i { font-style:normal; margin-left:auto }
+.brsec { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px; min-height:30px; padding:4px 4px 0 10px; border-top:1px solid var(--line); font-size:11px; color:var(--faint) }
 .brpop hr { border:0; border-top:1px solid var(--line); margin:2px 0 }
 .brnew { text-align:left; padding:7px 10px; border-radius:6px; color:var(--muted) }
 .brfoot { display:flex; justify-content:space-between }
