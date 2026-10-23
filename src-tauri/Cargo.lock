@@ -4834,7 +4834,7 @@ dependencies = [
 
 [[package]]
 name = "those-guys"
-version = "0.48.1"
+version = "0.49.0"
 dependencies = [
  "arboard",
  "axum",
