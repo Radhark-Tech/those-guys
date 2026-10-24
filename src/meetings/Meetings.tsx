@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
-import { useApp, set, acct, acctLogo, modelLabel, defaultModel, shown, toast } from '../state/store'
+import { useApp, set, acct, acctLogo, effortLabel, modelLabel, defaultModel, shown, toast } from '../state/store'
 import { openMeeting, refreshMeetings, startMeeting, resumeMeeting, meetingChat, loadChat, askMeetings, send, steer, TEMPLATE_KEY } from '../state/actions'
 import { popAt, closePop, confirmDlg, menuAt, NewButton, viewImages, CallEnded, useUi } from '../ui'
 import { useShallow } from 'zustand/react/shallow'
@@ -12,16 +12,19 @@ import { bubbles, fromNotes, lineAt } from './bubbles'
 import { again, labelStats } from './launcher'
 import { tint, ComingUp, CalendarSettings, EventLine, EventNotes, useNow, record, hm, pick, CAL, VIDEO, MIC } from './Calendar'
 import { Home, AskIcon, allMeetings, type Scope } from './Ask'
+import { openSettings, setPref, summaryModelPref } from '../chrome/Onboarding'
 import { MEETING_LANGS, SNAPSHOT_LINE, actionItems, type ActionItem, type CalEvent, type MeetingBrief, actionLines, fold, personName, withoutSnapshots, type Meeting, type OpenItem, type StoredItem, type MeetingHit, type MeetingLang, type MicList, type ModelChoice, type SlackChannel, type SummaryTemplate } from '../../shared/types'
 import { t, dateLocale, getLang } from '../../shared/i18n'
 
 const LANG_KEY = 'tg.meetLang'
 export const MODEL_KEY = 'tg.meetModel'
 const meetLang = () => stored<MeetingLang>(LANG_KEY) ?? (getLang() === 'pt-BR' ? 'pt-BR' : 'en-US')
+/** The meetings' agent: the one in Settings → Meetings, else the one last picked here (from before it was a setting), else the default. */
 const savedModel = () => {
-  const k = stored<ModelChoice>(MODEL_KEY)
-  return k && acct(k.accountId) ? k : defaultModel()
+  const k = [summaryModelPref(), stored<ModelChoice>(MODEL_KEY)].find((x) => x && acct(x.accountId))
+  return k ?? defaultModel()
 }
+export const savedMeetModel = savedModel
 const MIC_KEY = 'tg.meetMic'
 const GROUP_KEY = 'tg.meetByLabel' // the list grouped by label instead of by date
 const TX_KEY = 'tg.meetTx' // the transcript shown beside the notes
@@ -955,6 +958,37 @@ const delMeeting = (m: Meeting) => confirmDlg({
 })
 
 /** Busy: the app's tg with a brand arc going round it. */
+/** The automatic summary (Settings → Meetings): its countdown, or why it didn't happen. While it runs, Summarizing… says so. */
+function AutoBan({ m, model, has, summarize, pick }: { m: Meeting; model: ModelChoice | null; has: boolean; summarize: () => void; pick: (el: Element) => void }) {
+  const a = m.auto
+  const now = useNow(1000)
+  if (a?.at) {
+    const s = Math.max(0, Math.ceil((a.at - now) / 1000))
+    return (
+      <div className="wban info">
+        <span>{s ? t('Summarizing in {s}s with {model}. Finish your notes: they go in it.', { s, model: model ? `${modelLabel(model)} · ${effortLabel(model.effort).toLowerCase()}` : '' }) : t('Starting the summary…')}</span>
+        <button className="btn" onClick={() => call('meetings:autoSkip', m.id)}>{t('Skip')}</button>
+        <button className="btn go" onClick={() => call('meetings:autoNow', m.id)}>{t('Summarize now')}</button>
+      </div>
+    )
+  }
+  if (a?.error) return (
+    <div className="wban err">
+      <span>{t('The summary didn’t come out: {error}', { error: a.error })}</span>
+      <button className="btn" onClick={(e) => pick(e.currentTarget)}>{t('Other agent…')}</button>
+      <button className="btn go" onClick={summarize}>{t('Try again')}</button>
+    </div>
+  )
+  if (a?.skipped && !has) return (
+    <div className="wban info">
+      <span>{a.skipped === 'label' ? t('Not summarized on its own: {label} is summarized by hand.', { label: shown(m.label ?? '') }) : t('Not summarized on its own: it was short.')}</span>
+      <button className="btn" onClick={() => openSettings('meetings')}>{t('Settings')}</button>
+      <button className="btn go" onClick={summarize}>{t('Summarize')}</button>
+    </div>
+  )
+  return null
+}
+
 const TgSpin = () => <span className="tgspin" aria-hidden>tg</span>
 
 function Detail({ m }: { m: Meeting }) {
@@ -962,7 +996,7 @@ function Detail({ m }: { m: Meeting }) {
   const busy = useApp((s) => !!s.meetLive) // another one recording
   const sel = useApp((s) => s.meetSel)
   const chat = useApp((s) => (sel.chatId ? s.chats[sel.chatId] : undefined))
-  const summaryBusy = useApp((s) => !!(m.chatIds.summary && s.chats[m.chatIds.summary]?.busy))
+  const summaryBusy = useApp((s) => !!(m.chatIds.summary && s.chats[m.chatIds.summary]?.busy)) || !!m.auto?.running // the automatic one's chat isn't loaded here
   const askBusy = useApp((s) => !!(m.chatIds.live && s.chats[m.chatIds.live]?.busy)) // its Ask chat may edit notes.md
   const [doc, setDoc] = useState<{ transcript: string; notes: string; summary: string; snapshots: string[]; actions: StoredItem[] | null } | null>(null)
   // Granola's way: your notes (or the summary that enhanced them) in front, the transcript beside when asked for
@@ -1075,7 +1109,7 @@ function Detail({ m }: { m: Meeting }) {
     show(ranges.current[i])
   }
 
-  const pick = (el: Element) => popAt(el, <ModelPicker latest value={model} onPick={(x) => { setModel(x); keep(MODEL_KEY, x) }} />)
+  const pick = (el: Element) => popAt(el, <ModelPicker latest value={model} onPick={(x) => { setModel(x); keep(MODEL_KEY, x); void setPref({ summaryModel: x }) }} />)
   const withModel = (f: (x: ModelChoice) => void) => (model ? f(model) : toast(t('Pick an agent first.')))
   const tpls = useTemplates()
   const regenerate = (el: Element) => popAt(el, <Regenerate m={m} list={tpls} enhance={!hasSummary} onGo={(tpl, focus) => withModel((x) => meetingChat(m.id, x, 'summary', true, tpl, focus))} />)
@@ -1257,6 +1291,7 @@ function Detail({ m }: { m: Meeting }) {
       {live && (live.warn || live.status === 'installing') && (
         <div className="wban warn">{live.warn ?? t('Getting the {lang} speech model ready. The first time downloads it, which can take a minute.', { lang: MEETING_LANGS[m.lang] })}</div>
       )}
+      {!live && <AutoBan m={m} model={model} has={hasSummary} summarize={summarize} pick={pick} />}
       <div className={`wbody mbody${side ? '' : ' solo'}`}>
         <div className="mdoc">
           {find && (

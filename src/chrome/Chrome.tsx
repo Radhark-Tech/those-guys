@@ -7,7 +7,7 @@ import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../shared/types'
 import { call, errText, isWin, kbd, OS } from '../api'
 import { WinControls } from './WinControls'
-import { Avatar, setPref, pickPalette, useRailIcons, useCalRail, useConsole, useHidden, useTaskBadge, usePrefsLoaded } from './Onboarding'
+import { Avatar, setPref, pickPalette, useRailIcons, useCalRail, useConsole, useHidden, useTaskBadge, useReviewBadge, usePrefsLoaded } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
 import { isFresh } from '../tasks/fresh'
 import { PortsButton } from './Ports'
@@ -256,6 +256,17 @@ function NewProject({ clone, onClose }: { clone?: boolean; onClose: () => void }
   )
 }
 
+/** Unsent comments per PR (owner/name#n) as they were when Review's count was marked read: it counts only past them. */
+const SEEN_KEY = 'tg.reviewSeen'
+const useSeenReviews = create<Record<string, number>>(() => {
+  try { return JSON.parse(localStorage.getItem(SEEN_KEY) ?? '{}') } catch { return {} }
+})
+function markReviewsRead() {
+  const seen = Object.fromEntries((get().prs ?? []).filter((p) => p.waiting).map((p) => [`${p.repo}#${p.number}`, p.waiting!]))
+  useSeenReviews.setState(seen, true)
+  localStorage.setItem(SEEN_KEY, JSON.stringify(seen))
+}
+
 /** Side `i`'s rail: icons only in a split, the right side's on the window's right edge (mirrored). */
 export function Rail({ i }: { i: number }) {
   const view = useApp((s) => s.sides[i]?.view)
@@ -270,11 +281,17 @@ export function Rail({ i }: { i: number }) {
   const hidden = useHidden()
   const badge = useTaskBadge()
   const fresh = useApp((s) => (badge ? s.tasks?.filter((x) => isFresh(x, s.meetings)).length ?? 0 : 0))
-  const unsent = useApp((s) => s.prs?.filter((p) => p.waiting).length ?? 0) // reviews written and not sent yet
+  const reviewBadge = useReviewBadge()
+  const seen = useSeenReviews()
+  const unsent = useApp((s) => (reviewBadge ? s.prs?.filter((p) => (p.waiting ?? 0) > (seen[`${p.repo}#${p.number}`] ?? 0)).length ?? 0 : 0)) // reviews written and not sent yet, past what was marked read
+  const reviewMenu = (e: React.MouseEvent<HTMLElement>) => { e.preventDefault(); menuAt(e.currentTarget, [
+    { label: t('Mark all as read'), disabled: !unsent, onClick: markReviewsRead },
+    { label: t('Hide this count'), onClick: () => void setPref({ reviewBadge: false }) },
+  ]) }
   useEffect(() => { if (prefsLoaded && view === 'console' && !consoleOn) (focusSide(i), set({ view: 'sessions' })) }, [view, consoleOn, prefsLoaded]) // turned off while open
   const tint = (c: string) => ({ ['--c' as any]: icons === 'solid' ? 'var(--text)' : `var(${c})` }) // Solid has no per-view colour
-  const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, keys: string, n = 0, why = '') => !hidden.includes(v as RailSection) && (
-    <button className="nv" aria-current={view === v} style={tint(c)} onClick={() => (focusSide(i), set({ view: v }))} title={kbd(`${label} ${keys}`) + (n ? `\n${why}` : '')}>
+  const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, keys: string, n = 0, why = '', menu?: (e: React.MouseEvent<HTMLElement>) => void) => !hidden.includes(v as RailSection) && (
+    <button className="nv" aria-current={view === v} style={tint(c)} onClick={() => (focusSide(i), set({ view: v }))} onContextMenu={menu} title={kbd(`${label} ${keys}`) + (n ? `\n${why}` : '')}>
       <RailIcon name={v} set={icons} />
       {n > 0 && <span className="nbadge">{n}</span>}
       <small>{label}</small>
@@ -284,7 +301,7 @@ export function Rail({ i }: { i: number }) {
     <nav className="rail" aria-label={t('Views')}>
       {nv('sessions', t('Sessions'), '--claude', '⌘1')}
       {nv('code', t('Code'), '--codex', '⌘2')}
-      {nv('review', t('Review'), '--ok', '⌘3', unsent, t('Reviews not sent to GitHub yet: {n}', { n: unsent }))}
+      {nv('review', t('Review'), '--ok', '⌘3', unsent, t('Reviews not sent to GitHub yet: {n}', { n: unsent }), reviewBadge ? reviewMenu : undefined)}
       {nv('skills', 'Skills', '--gemini', '⌘4')}
       {nv('artifacts', t('Artifacts'), '--brand', '⌘5')}
       {nv('workflows', t('Workflows & teams'), '--tunnel', '⌘6')}
@@ -327,12 +344,12 @@ const PALETTES: Record<LightTheme | DarkTheme, string> = {
 }
 
 /** Palettes for whichever mode is showing (dark ones at night), the mode itself, then the rail's icon set. Current state is read off <html>. */
-function themeMenu(icons: RailIconSet): MenuItem[] {
+function themeMenu(icons: RailIconSet, mode = document.documentElement.dataset.theme ?? 'system'): MenuItem[] {
   const root = document.documentElement.dataset
-  const dark = isDark()
+  // a mode just picked may still be animating in, so it's worked out here rather than read off <html>
+  const dark = mode === 'system' ? matchMedia('(prefers-color-scheme: dark)').matches : mode === 'dark'
   const list: Record<string, Surfaces> = dark ? DARK_THEMES : LIGHT_THEMES
   const cur = (dark ? root.dark : root.light) ?? Object.keys(list)[0]
-  const mode = root.theme ?? 'system'
   const bold = (on: boolean, s: string) => (on ? <b>{s}</b> : s)
   return [
     { heading: dark ? t('Dark themes') : t('Light themes') },
@@ -347,14 +364,14 @@ function themeMenu(icons: RailIconSet): MenuItem[] {
     ...(['light', 'dark', 'system'] as const).map((m) => ({
       label: bold(m === mode, m === 'system' ? t('Match {os}', { os: OS.name }) : m === 'light' ? t('Light') : t('Dark')),
       kbd: m === (dark ? 'light' : 'dark') ? '⌥⌘T' : undefined,
-      onClick: () => { applyTheme(m, true); setPref({ theme: m }) },
+      onClick: () => (applyTheme(m, true), setPref({ theme: m }), themeMenu(icons, m)),
     })),
     { sep: true },
     { heading: t('Rail icons') },
     ...([['critters', t('Critters')], ['alive', t('Alive')], ['solid', t('Solid')]] as const).map(([set, label]) => ({
       icon: <span style={{ ['--c' as any]: 'var(--claude)' }}><RailIcon name="sessions" set={set} /></span>,
       label: bold(set === icons, label),
-      onClick: () => setPref({ railIcons: set }),
+      onClick: () => (setPref({ railIcons: set }), themeMenu(set, mode)),
     })),
   ]
 }

@@ -186,8 +186,7 @@ function EditorGroup({ pid, g, live, split, right, loose, errs, onStatus, flex }
     if (key) return z === 'center' ? moveToGroup(pid, key) : upd(pid, (p) => splitOff(p, key, z === 'left'))
     const own = e.dataTransfer.getData(OPEN_MIME)
     const files = [...e.dataTransfer.files]
-    await new Promise(requestAnimationFrame) // a Finder file's path comes in the shell's own drop event, which may land after this one
-    const paths: string[] = own ? JSON.parse(own) : files.map((f) => window.tg.pathOf(f)).filter(Boolean)
+    const paths: string[] = own ? JSON.parse(own) : (await Promise.all(files.map((f) => window.tg.pathOf(f)))).filter(Boolean)
     if (!paths.length) return files.length && toast(t('Could not open that file'))
     if (z === 'center' && !live) focusGroup(pid)
     for (const [i, path] of paths.entries()) await (i || z === 'center' ? openFile(pid, path) : openToSide(pid, path, {}, z === 'left'))

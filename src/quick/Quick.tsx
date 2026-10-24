@@ -48,7 +48,7 @@ const toAtt = (b: Blob, name: string, path?: string): Att => {
   const img = IMG.test(b.type)
   return { key: Math.random().toString(36).slice(2), name, blob: b, img, path: path || undefined, url: img ? URL.createObjectURL(b) : undefined }
 }
-const fromFiles = (files: File[]) => files.map((f) => toAtt(f, f.name, slash(window.tg.pathOf(f))))
+const fromFiles = (files: File[]) => Promise.all(files.map(async (f) => toAtt(f, f.name, slash(await window.tg.pathOf(f)))))
 
 /** Into the project they go to: images as its pastes, files by their path in it (copied in from outside it). */
 async function upload(pid: string, atts: Att[]) {
@@ -191,7 +191,7 @@ function AskBar({ model, pick, atts, setAtts }: { model: ModelChoice; pick: (m: 
       if (!has(e)) return
       e.preventDefault()
       setDragging(false)
-      setAtts((x) => [...x, ...fromFiles([...e.dataTransfer!.files])])
+      void fromFiles([...e.dataTransfer!.files]).then((a) => setAtts((x) => [...x, ...a]))
       ta.current?.focus()
     }
     addEventListener('dragover', over)
@@ -297,7 +297,7 @@ function AskBar({ model, pick, atts, setAtts }: { model: ModelChoice; pick: (m: 
         onPaste={(e) => {
           if (!e.clipboardData.files.length) return
           e.preventDefault()
-          setAtts((x) => [...x, ...fromFiles([...e.clipboardData.files])])
+          void fromFiles([...e.clipboardData.files]).then((a) => setAtts((x) => [...x, ...a]))
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey) (e.preventDefault(), void submit())
@@ -305,7 +305,7 @@ function AskBar({ model, pick, atts, setAtts }: { model: ModelChoice; pick: (m: 
       <div className="qtools">
         <label className="qib" title={t('Attach files')}>
           {CLIP}
-          <input type="file" multiple hidden onChange={(e) => (setAtts((x) => [...x, ...fromFiles([...(e.target.files ?? [])])]), (e.target.value = ''))} />
+          <input type="file" multiple hidden onChange={(e) => (void fromFiles([...(e.target.files ?? [])]).then((a) => setAtts((x) => [...x, ...a])), (e.target.value = ''))} />
         </label>
         <span className="sep" />
         <button className={`qchip where${menu === 'where' ? ' on' : ''}`} onClick={openWhere}>{where}{CHEV}</button>

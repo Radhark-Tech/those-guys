@@ -58,7 +58,7 @@ export async function installBridge() {
   window.tg = {
     platform: boot.platform ?? 'darwin',
     lang: (boot.lang ?? 'en') as Window['tg']['lang'],
-    pathOf: () => '',
+    pathOf: async () => '',
     call: call as Window['tg']['call'],
     on: (cb: Listener) => {
       listeners.add(cb)

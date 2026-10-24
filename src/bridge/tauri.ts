@@ -26,12 +26,22 @@ export async function installBridge() {
   }, { target: { kind: 'WebviewWindow', label: getCurrentWebview().label } })
 
   // A dropped file arrives as a path in the shell's own drop event; the page's File has only a name. Match them by name.
+  // That event usually lands after the page's drop, so a drop waits for it (briefly: a drop from another page has none).
   const dropped = new Map<string, string>()
+  let landed = false
+  let arrive = () => {}
+  let next = Promise.resolve()
   void getCurrentWebview().onDragDropEvent((event) => {
     if (event.payload.type !== 'drop') return
     dropped.clear()
     for (const path of event.payload.paths) dropped.set(path.split(/[\\/]/).pop() ?? path, path)
+    landed = true
+    arrive()
   })
+  window.addEventListener('drop', () => {
+    next = landed ? Promise.resolve() : new Promise((r) => ((arrive = r), setTimeout(r, 500)))
+    landed = false
+  }, true)
 
   // Links the page opens go to the real browser, never into the app's window.
   window.open = (url?: string | URL) => {
@@ -60,7 +70,7 @@ export async function installBridge() {
   window.tg = {
     platform,
     lang: lang as Window['tg']['lang'],
-    pathOf: (file: File) => dropped.get(file.name) ?? '',
+    pathOf: (file: File) => next.then(() => dropped.get(file.name) ?? ''),
     call: ((name: string, ...args: unknown[]) => invoke('tg_call', { name, args: toWire(args) }).then(fromWire, (e) => Promise.reject(e instanceof Error ? e : new Error(String(e))))) as Window['tg']['call'],
     // each `on` is its own subscription, even of the same function
     on: (cb: Listener) => {

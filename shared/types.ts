@@ -301,6 +301,8 @@ export interface Meeting {
   prep?: boolean
   /** The user edited summary.md since it was written: regenerating keeps their version as summary.edited.md. */
   edited?: boolean
+  /** Summarized on its own once it stopped (Settings → Meetings): waiting until `at`, `running`, failed (`error`), or left out (`skipped`). */
+  auto?: { at?: number; running?: boolean; error?: string; skipped?: 'short' | 'label' }
 }
 /** How a summary is laid out: built in, or a file in ~/those-guys/meetings/templates. */
 export interface SummaryTemplate {
@@ -388,6 +390,8 @@ export interface Pr {
   writing?: boolean // an agent is writing its guide right now
   reviewing?: boolean // an agent is reviewing it right now
   waiting?: number // its review's comments not sent to GitHub yet (drafts, and the agent's suggestions)
+  size?: { add: number; del: number; files: number }
+  checks?: 'ok' | 'fail' | 'pending' // its checks at its last commit; none: it has none
 }
 /** A comment on a line of a PR's diff: the new side (RIGHT), or the old one (LEFT) for a removed line. */
 export interface LineComment { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string; startLine?: number } // startLine: a multi-line comment's first line, same side

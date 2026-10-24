@@ -82,25 +82,36 @@ describe('window.tg.on', () => {
 
 describe('window.tg.pathOf (dropped files)', () => {
   const file = (name: string) => ({ name }) as File
-  it("returns the path of a file the shell's drop event listed, matched by name", () => {
+  it("returns the path of a file the shell's drop event listed, matched by name", async () => {
     onDrop({ payload: { type: 'drop', paths: ['/Users/me/a/pic.png', '/Users/me/b/doc.pdf'] } })
-    expect(tg().pathOf(file('pic.png'))).toBe('/Users/me/a/pic.png')
-    expect(tg().pathOf(file('doc.pdf'))).toBe('/Users/me/b/doc.pdf')
+    expect(await tg().pathOf(file('pic.png'))).toBe('/Users/me/a/pic.png')
+    expect(await tg().pathOf(file('doc.pdf'))).toBe('/Users/me/b/doc.pdf')
   })
-  it("returns '' for a file that isn't on disk (pasted)", () => {
-    expect(tg().pathOf(file('pasted.png'))).toBe('')
+  it("returns '' for a file that isn't on disk (pasted)", async () => {
+    expect(await tg().pathOf(file('pasted.png'))).toBe('')
   })
-  it('hovering (enter/over/leave) does not forget the last drop', () => {
+  it('hovering (enter/over/leave) does not forget the last drop', async () => {
     onDrop({ payload: { type: 'drop', paths: ['/a/pic.png'] } })
     onDrop({ payload: { type: 'over' } })
     onDrop({ payload: { type: 'leave' } })
-    expect(tg().pathOf(file('pic.png'))).toBe('/a/pic.png')
+    expect(await tg().pathOf(file('pic.png'))).toBe('/a/pic.png')
   })
-  it('a new drop replaces the previous list', () => {
+  it('a new drop replaces the previous list', async () => {
     onDrop({ payload: { type: 'drop', paths: ['/a/old.png'] } })
     onDrop({ payload: { type: 'drop', paths: ['/b/new.png'] } })
-    expect(tg().pathOf(file('old.png'))).toBe('')
-    expect(tg().pathOf(file('new.png'))).toBe('/b/new.png')
+    expect(await tg().pathOf(file('old.png'))).toBe('')
+    expect(await tg().pathOf(file('new.png'))).toBe('/b/new.png')
+  })
+  it("waits for the shell's drop event when the page's drop comes first", async () => {
+    winListeners.drop({})
+    const path = tg().pathOf(file('notes.md'))
+    onDrop({ payload: { type: 'drop', paths: ['/Users/me/notes.md'] } })
+    expect(await path).toBe('/Users/me/notes.md')
+  })
+  it("doesn't wait when the shell's drop event came first", async () => {
+    onDrop({ payload: { type: 'drop', paths: ['/Users/me/a.txt'] } })
+    winListeners.drop({})
+    expect(await tg().pathOf(file('a.txt'))).toBe('/Users/me/a.txt')
   })
 })
 

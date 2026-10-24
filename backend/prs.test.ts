@@ -18,7 +18,7 @@ vi.mock('./log', () => ({ log: () => {} }))
 import { runClaude } from './agents/claude'
 import { searchWords } from '../shared/types'
 import { parseDiff } from '../src/review/diff'
-import { base, buildGuide, checkOf, discussion, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, getMemory, setMemory, reviewPrompt, againstRules, mark, mergePrs, parseGuide, parseSuggestions, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt, waiting } from './prs'
+import { base, buildGuide, checkOf, discussion, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, getMemory, setMemory, reviewPrompt, againstRules, mark, mergePrs, withSizes, parseGuide, parseSuggestions, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt, waiting } from './prs'
 
 const found = (repo: string, number: number, updatedAt: string) => ({ number, title: `t${number}`, repository: { nameWithOwner: repo }, author: { login: 'ana' }, updatedAt, url: '', isDraft: false })
 
@@ -26,6 +26,19 @@ describe('prs', () => {
   it('only takes owner/repo and a positive number for paths', () => {
     expect(base('acme/portal', 3)).toMatch(/reviews[\\/]acme[\\/]portal[\\/]pr-3$/)
     for (const [repo, n] of [['../x', 1], ['acme/..', 1], ['acme', 1], ['a/b/c', 1], ['acme/portal', 0], ['acme/portal', 1.5]] as const) expect(() => base(repo, n)).toThrow()
+  })
+  it('adds each PR its size and checks from one GraphQL ask, and keeps the list as it was when GitHub fails', async () => {
+    const prs = mergePrs([], [], [{ ...found('a/x', 1, '2026-10-01T00:00:00Z'), id: 'P1' }, { ...found('a/x', 2, '2026-10-02T00:00:00Z'), id: 'P2' }])
+    gh.mockResolvedValueOnce(JSON.stringify({ data: { nodes: [
+      { number: 1, repository: { nameWithOwner: 'a/x' }, additions: 10, deletions: 2, changedFiles: 3, commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE' } } }] } },
+      { number: 2, repository: { nameWithOwner: 'a/x' }, additions: 1, deletions: 0, changedFiles: 1, commits: { nodes: [{ commit: { statusCheckRollup: null } }] } },
+    ] } }))
+    const out = await withSizes(prs, [{ ...found('a/x', 1, ''), id: 'P1' }, { ...found('a/x', 2, ''), id: 'P2' }])
+    expect(gh.mock.lastCall).toEqual(expect.arrayContaining(['api', 'graphql', 'ids[]=P1', 'ids[]=P2']))
+    expect(out.find((p) => p.number === 1)).toMatchObject({ size: { add: 10, del: 2, files: 3 }, checks: 'fail' })
+    expect(out.find((p) => p.number === 2)?.checks).toBeUndefined() // no checks at all
+    gh.mockRejectedValueOnce(new Error('rate limited'))
+    expect(await withSizes(prs, [{ ...found('a/x', 1, ''), id: 'P1' }])).toEqual(prs)
   })
   it('merges the two searches, flagging both roles, newest first', () => {
     const prs = mergePrs([found('a/x', 1, '2026-10-01T00:00:00Z'), found('a/x', 2, '2026-10-03T00:00:00Z')], [found('a/x', 1, '2026-10-01T00:00:00Z'), found('b/y', 9, '2026-10-02T00:00:00Z')])

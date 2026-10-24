@@ -169,11 +169,17 @@ pub fn take_files(data_dir: &Path, files: &[String]) -> Result<Value, String> {
 fn valid_pref(key: &str, value: &Value) -> bool {
     match key {
         "mcp" | "awake" | "notify" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
-        | "snapshots" | "console" | "portSuggest" | "autocomplete" | "taskBadge" => value.is_boolean(),
+        | "snapshots" | "console" | "portSuggest" | "autocomplete" | "taskBadge" | "reviewBadge" | "autoSummary" => value.is_boolean(),
         "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "monoFont" | "sound"
         | "railIcons" | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
         "editor" => value.is_object(),
         "termFont" => value.as_u64().is_some_and(|size| size <= 40),
+        "summaryModel" => value.as_object().is_some_and(|model| {
+            ["accountId", "model", "effort"].iter().all(|key| model.get(*key).is_some_and(Value::is_string))
+        }),
+        "summaryDelay" => value.as_u64().is_some_and(|secs| secs <= 600),
+        "summaryMin" => value.as_u64().is_some_and(|mins| mins <= 60),
+        "summarySkip" => value.as_array().is_some_and(|labels| labels.iter().all(Value::is_string)),
         "hidden" => value.as_array().is_some_and(|values| {
             values.iter().all(|value| {
                 matches!(value.as_str(), Some("code" | "review" | "skills" | "artifacts" | "workflows" | "meetings" | "tasks"))
@@ -3786,6 +3792,16 @@ mod tests {
         let names: Vec<_> = files.iter().map(|f| f["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["task/a.png"]);
         let _ = fs::remove_dir_all(out);
+    }
+
+    #[test]
+    fn prefs_set_takes_the_meeting_summary_settings() {
+        let data = temp_dir("prefs-summary");
+        let ok = serde_json::json!({ "autoSummary": true, "summaryModel": { "accountId": "a1", "model": "m", "effort": "high" }, "summaryDelay": 30, "summaryMin": 2, "summarySkip": ["Personal"] });
+        assert!(super::set_prefs(&data, &ok).is_ok());
+        assert!(super::set_prefs(&data, &serde_json::json!({ "summaryModel": { "model": "m" } })).is_err());
+        assert!(super::set_prefs(&data, &serde_json::json!({ "summaryDelay": -1 })).is_err());
+        let _ = fs::remove_dir_all(data);
     }
 
     #[test]

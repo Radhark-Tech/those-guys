@@ -385,6 +385,9 @@ export interface Calls {
   'meetings:chat': (id: string, model: ModelChoice, kind: 'live' | 'summary') => string
   /** Start (or restart) the summary chat: the agent writes summary.md; returns the chat id. */
   'meetings:summarize': (id: string, model: ModelChoice, template?: string, focus?: string) => string
+  /** The automatic summary waiting on a meeting: start it now, or skip it. */
+  'meetings:autoNow': (id: string) => void
+  'meetings:autoSkip': (id: string) => void
   'meetings:templates': () => SummaryTemplate[]
   /** Move the meeting folder to the Trash. */
   'meetings:delete': (id: string) => void
@@ -688,6 +691,8 @@ export const ARGS: { [K in CallName]: string } = {
   'dictate:stop': 'b?',
   'meetings:chat': 's o live|summary',
   'meetings:summarize': 's o s? s?',
+  'meetings:autoNow': 's',
+  'meetings:autoSkip': 's',
   'meetings:templates': '',
   'meetings:delete': 's',
   'meetings:search': 's',
@@ -788,9 +793,15 @@ export const PrefsPatchSchema = z.object({
   calNudge: z.boolean(),
   calRail: z.boolean(),
   snapshots: z.boolean(),
+  autoSummary: z.boolean(),
+  summaryModel: ModelChoiceSchema,
+  summaryDelay: z.number().int().min(0).max(600),
+  summaryMin: z.number().int().min(0).max(60),
+  summarySkip: z.array(z.string().max(80)).max(100),
   console: z.boolean(),
   hidden: z.array(z.enum(['code', 'review', 'skills', 'artifacts', 'workflows', 'meetings', 'tasks'])),
   taskBadge: z.boolean(),
+  reviewBadge: z.boolean(),
   linear: z.boolean(),
   portSuggest: z.boolean(),
   autocomplete: z.boolean(),

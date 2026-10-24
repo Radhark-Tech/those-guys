@@ -5,8 +5,10 @@ import { stored, keep } from '../meetings/Meetings'
 import { getLang, t } from '../../shared/i18n'
 import type { MeetingLang } from '../../shared/types'
 
-const LANG_KEY = 'tg.dictLang'
-const langOf = (): MeetingLang => stored<MeetingLang>(LANG_KEY) ?? stored<MeetingLang>('tg.meetLang') ?? (getLang() === 'pt-BR' ? 'pt-BR' : 'en-US')
+// The language last heard, per project ('' the last one anywhere): dictation starts in it and works out if it's the other.
+const LANG_KEY = 'tg.dictLangs'
+const langs = () => stored<Record<string, MeetingLang>>(LANG_KEY) ?? {}
+const langOf = (project: string): MeetingLang => langs()[project] ?? langs()[''] ?? stored<MeetingLang>('tg.dictLang') ?? (getLang() === 'pt-BR' ? 'pt-BR' : 'en-US')
 const join = (a: string, b: string) => (a && b && !/\s$/.test(a) ? `${a} ${b}` : a + b)
 // longer than this, ⌥Space (or the mic) was held to talk and letting go stops; shorter was a tap, and it keeps listening
 const HOLD_MS = 400
@@ -20,11 +22,11 @@ let owner: { release: () => void } | null = null
  * to stop; Enter stops and sends, Esc stops (a held one: throws that take away). Final words land in the text,
  * the ones still being heard are `vol`, for a ghost after it.
  */
-export function useDictation(text: string, setText: (s: string) => void, onSend: (s: string) => void) {
+export function useDictation(text: string, setText: (s: string) => void, onSend: (s: string) => void, project = '') {
   const [phase, setPhase] = useState<Phase>('off')
   const [vol, setVol] = useState('')
-  const [lang, setLang] = useState(langOf)
-  const r = useRef({ base: '', said: '', downAt: 0, send: false }).current
+  const r = useRef({ base: '', said: '', downAt: 0, send: false, project }).current
+  r.project = project
   const cb = useRef({ setText, onSend })
   cb.current = { setText, onSend }
   const me = useRef({ release: () => { setPhase('off'); setVol('') } }).current
@@ -37,6 +39,12 @@ export function useDictation(text: string, setText: (s: string) => void, onSend:
         r.said = join(r.said, String(p.text).trim())
         setVol('')
         cb.current.setText(join(r.base, r.said))
+      } else if (ch === 'dictate:redo') {
+        r.said = String(p.text).trim()
+        setVol('')
+        cb.current.setText(join(r.base, r.said))
+      } else if (ch === 'dictate:lang') {
+        keep(LANG_KEY, { ...langs(), [r.project]: p.lang, '': p.lang })
       } else if (ch === 'dictate:state') {
         if (p.status === 'installing' || p.status === 'recording') return setPhase(p.status === 'recording' ? 'on' : 'installing')
         owner = null
@@ -57,7 +65,7 @@ export function useDictation(text: string, setText: (s: string) => void, onSend:
     owner = me
     Object.assign(r, { base, said: '', send: false })
     setPhase('starting')
-    call('dictate:start', lang).catch((e) => {
+    call('dictate:start', langOf(r.project)).catch((e) => {
       if (owner === me) owner = null
       me.release()
       toast(errText(e))
@@ -94,11 +102,6 @@ export function useDictation(text: string, setText: (s: string) => void, onSend:
   }
   const onKeyUp = (e: KeyboardEvent) => (e.code === 'Space' || e.key === 'Alt') && release()
 
-  const flip = () => {
-    const l: MeetingLang = lang === 'pt-BR' ? 'en-US' : 'pt-BR'
-    keep(LANG_KEY, l)
-    setLang(l)
-  }
   const bar = canRecordMeetings && (
     <span className="dict">
       {phase !== 'off' && (
@@ -106,7 +109,6 @@ export function useDictation(text: string, setText: (s: string) => void, onSend:
           {phase === 'on' ? <><Meter /><b>{t('Listening')}</b> <small>{t('↩ sends · esc stops')}</small></> : phase === 'installing' ? t('Getting the speech model ready…') : t('Starting…')}
         </span>
       )}
-      <button className="dlang" onClick={flip} disabled={phase !== 'off'} title={t('Dictation language')}>{lang === 'pt-BR' ? 'PT' : 'EN'}</button>
       <button className={phase === 'off' ? 'dmic' : 'dmic on'} aria-label={phase === 'off' ? t('Dictate') : t('Stop dictating')} title={phase === 'off' ? t('Dictate: hold ⌥Space to talk, or tap it') : t('Stop dictating')}
         onPointerDown={(e: PointerEvent) => { e.preventDefault(); press() }} onPointerUp={release}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>

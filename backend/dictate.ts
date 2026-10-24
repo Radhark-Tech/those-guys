@@ -9,10 +9,14 @@ import { log } from './log'
 
 /**
  * Dictation into a composer: meetingd's `dictate` on the default mic. Events: `dictate:state` {status, error?},
- * `dictate:text` {text, final} (an utterance: partials grow it, final ends it), `dictate:level` {level}.
+ * `dictate:text` {text, final} (an utterance: partials grow it, final ends it), `dictate:level` {level};
+ * `dictate:redo` {text} and `dictate:lang` {lang} once it hears it's the other language (pt-BR / en-US).
  * One at a time; starting again ends the one before, quietly.
  */
 let cur: ChildProcess | null = null
+let endedAt = 0
+/** Ours is the mic in use: dictating, or just stopped (the mic watcher looks every 2s). */
+export const dictating = () => !!cur || Date.now() - endedAt < 5000
 
 export function startDictation(lang: MeetingLang) {
   if (process.platform !== 'darwin' || !existsSync(helper())) throw new Error(t("The recorder isn't built: run pnpm meetingd (needs macOS 26 and Xcode)."))
@@ -30,6 +34,8 @@ export function startDictation(lang: MeetingLang) {
     }
     if (!mine()) return
     if (ev.t === 'seg') send('dictate:text', { text: String(ev.text ?? ''), final: !!ev.final })
+    else if (ev.t === 'redo') send('dictate:redo', { text: String(ev.text ?? '') }) // it was the other language: what was said, in it
+    else if (ev.t === 'lang') send('dictate:lang', { lang: ev.lang })
     else if (ev.t === 'level') send('dictate:level', { level: Number(ev.me) || 0 })
     else if (ev.t === 'status' && (ev.s === 'installing' || ev.s === 'recording')) send('dictate:state', { status: ev.s })
     else if (ev.t === 'error') error = String(ev.text)
@@ -37,6 +43,7 @@ export function startDictation(lang: MeetingLang) {
   proc.stderr!.on('data', (d) => log('meetingd', String(d).trim()))
   proc.on('error', (err) => (error = err.message))
   proc.on('close', (code) => {
+    endedAt = Date.now()
     if (!mine()) return
     cur = null
     send('dictate:state', code ? { status: 'error', error: error || t('The recorder stopped unexpectedly (exit {code}).', { code }) } : { status: 'stopped' })

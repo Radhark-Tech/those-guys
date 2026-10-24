@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 
-const fake = vi.hoisted(() => ({ home: '', procs: [] as any[], sent: [] as [string, any][], fired: [] as [string, string][], created: [] as any[], messages: [] as string[], titles: [] as [string, string][], firedAs: [] as string[], onSend: null as null | (() => void), screen: 'denied' }))
+const fake = vi.hoisted(() => ({ home: '', procs: [] as any[], sent: [] as [string, any][], fired: [] as [string, string][], created: [] as any[], messages: [] as string[], titles: [] as [string, string][], firedAs: [] as string[], onSend: null as null | (() => void), screen: 'denied', prefs: {} as Record<string, any> }))
 vi.mock('../sidecar/host', () => ({
   app: { packaged: false, resources: '' }, desktop: { trash: vi.fn() }, notify: () => {}, Window: { all: () => [] },
   permissions: { status: () => fake.screen }, // Screen Recording: not allowed unless a test says so
@@ -51,10 +51,11 @@ vi.mock('./workflows', async () => ({
     fake.firedAs.push(JSON.parse((await import('node:fs')).readFileSync(join(dir, 'meeting.json'), 'utf8')).title) // the name workflows see
   },
 }))
-vi.mock('./look', () => ({ getPrefs: () => ({}) }))
+vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
+vi.mock('./accounts', () => ({ accountsWithModels: () => [{ account: { id: 'a1' }, models: [{ id: 'm', efforts: ['low', 'high'] }], default: 'm' }] }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
-import { askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
+import { resumeAutos, askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
 import { actionItems, transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
 
@@ -64,7 +65,7 @@ const tick = () => new Promise((r) => setTimeout(r, 5))
 
 beforeEach(() => {
   fake.home = mkdtempSync(join(tmpdir(), 'tg-meet-'))
-  Object.assign(fake, { procs: [], sent: [], fired: [], created: [], messages: [], titles: [], firedAs: [], onSend: null, screen: 'denied' })
+  Object.assign(fake, { procs: [], sent: [], fired: [], created: [], messages: [], titles: [], firedAs: [], onSend: null, screen: 'denied', prefs: {} })
 })
 
 describe('transcript lines', () => {
@@ -536,5 +537,62 @@ describe('bug: personal-email guests never relate meetings', () => {
     const mine = (key: string) => ({ ...ev(key, ['ana@gmail.com'], 'Personal'), account: 'me@gmail.com' })
     put('ana-1', { title: 'Ana', startedAt: 500, label: 'Personal', event: mine('a1@500') }, { 'summary.md': '## Action items\n- **Ana:** send the photos' })
     expect(brief({ ...mine('a2@1000'), start: 1000 })).toMatchObject({ id: 'ana-1' })
+  })
+})
+
+describe('summarized on its own once it stops', () => {
+  const recorded = async (title: string, label?: string) => {
+    const m = startMeeting(title, 'en-US', undefined, label)
+    const p = fake.procs.at(-1)
+    say(p, { t: 'seg', who: 'them', text: 'Hello.', final: true, began: m.startedAt + 1000 })
+    await tick()
+    return { m, p, dir: join(fake.home, 'those-guys', 'meetings', m.id) }
+  }
+
+  it('off unless turned on; short ones and skipped labels are left out', async () => {
+    const a = await recorded('Off')
+    a.p.emit('close', 0)
+    expect(getMeeting(a.m.id).meta.auto).toBeUndefined()
+    fake.prefs = { autoSummary: true }
+    const b = await recorded('Short')
+    b.p.emit('close', 0)
+    expect(getMeeting(b.m.id).meta.auto).toEqual({ skipped: 'short' }) // under 2 minutes
+    fake.prefs = { autoSummary: true, summaryMin: 0, summarySkip: ['Personal'] }
+    const c = await recorded('Doctor', 'Personal')
+    c.p.emit('close', 0)
+    expect(getMeeting(c.m.id).meta.auto).toEqual({ skipped: 'label' })
+    expect(fake.messages).toEqual([])
+  })
+
+  it('after the delay, with the picked agent; the wait clears once summary.md is written, and says why when it is not', async () => {
+    fake.prefs = { autoSummary: true, summaryMin: 0, summaryDelay: 0, summaryModel: { accountId: 'a1', model: 'm', effort: 'low' } }
+    const { m, p, dir } = await recorded('Plan')
+    fake.onSend = () => writeFileSync(join(dir, 'summary.md'), '# Plan')
+    p.emit('close', 0)
+    expect(getMeeting(m.id).meta.auto?.at).toBeGreaterThan(0)
+    await tick()
+    await tick()
+    expect(fake.created.at(-1)).toMatchObject({ model: { effort: 'low' }, meetingId: m.id })
+    expect(getMeeting(m.id).meta.auto).toBeUndefined()
+    expect(fake.fired.map(([e]) => e)).toContain('meeting-summary')
+
+    const again = await recorded('Nothing')
+    fake.onSend = null // the agent writes nothing
+    again.p.emit('close', 0)
+    await tick()
+    await tick()
+    expect(getMeeting(again.m.id).meta.auto?.error).toMatch(/without writing/)
+  })
+
+  it('a quit leaves it waiting, and the next launch runs it (with the default agent when none was picked)', async () => {
+    fake.prefs = { autoSummary: true, summaryMin: 0 }
+    const { m, p } = await recorded('Late')
+    const quit = stopAll()
+    p.emit('close', 0)
+    await quit
+    expect(getMeeting(m.id).meta.auto?.at).toBeLessThanOrEqual(Date.now())
+    expect(fake.messages).toEqual([])
+    resumeAutos()
+    expect(fake.created.at(-1)).toMatchObject({ model: { accountId: 'a1', model: 'm', effort: 'high' }, meetingId: m.id })
   })
 })

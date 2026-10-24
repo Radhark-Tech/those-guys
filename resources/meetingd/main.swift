@@ -7,10 +7,13 @@
 //                                     "lang <pt-BR|en-US>" on stdin switches the language without a gap;
 //                                     "pause" / "resume" stop and restart transcribing (the devices stay open);
 //                                     "mic <uid>" / "mic default" switches the microphone
-//   meetingd dictate <pt-BR|en-US>    the default mic alone, as "me" segs and {"t":"level","me"} 10×/s, until "stop" / EOF / SIGTERM
+//   meetingd dictate <pt-BR|en-US>    the default mic alone, as "me" segs and {"t":"level","me"} 10×/s, until "stop" / EOF / SIGTERM;
+//                                     the other language listens too until it's clear which one is spoken: if it's that one,
+//                                     {"t":"redo","text"} (what was said so far, in it) and {"t":"lang","lang","auto":true}
 //   meetingd mics                     {"t":"mics","default":uid,"list":[{"uid","name"}]}: the microphones
 //   meetingd watch                    {"t":"mic","on":bool} when the default mic starts/stops being used
 //   meetingd file <locale> <path>     transcribe an audio file (self-check of the speech pipeline)
+//   meetingd dictate <locale> --file <path>   dictate an audio file instead of the mic (self-check of telling the language)
 //   meetingd keys                     {"t":"snap","app":bundleId,"win":id} when both ⌘ keys go down together (win: the
 //                                     front app's front window, when it has one), {"t":"quick"} on a
 //                                     double tap of left ⌘ alone (needs Input Monitoring)
@@ -92,19 +95,21 @@ final class Stream: @unchecked Sendable {
 
   private func out(_ seg: [String: Any], _ final: AttributedString?) {
     gate.withLock {
-      if let final, held != nil {
-        held!.append(seg)
+      if let final {
         said += String(final.characters) + " "
         sure += final.runs.reduce(0) { $0 + ($1.transcriptionConfidence ?? 0) }
-      } else if !muted { emit(seg) }
+      }
+      if final != nil, held != nil { held!.append(seg) } else if !muted { emit(seg) }
     }
   }
+  /** Everything it heard to the end so far, as one text. */
+  var heardText: String { gate.withLock { said.trimmingCharacters(in: .whitespaces) } }
   /** Until settled: lines wait; `muted`, nothing else comes out either. */
   func hold(muted: Bool = false) { gate.withLock { held = []; self.muted = muted } }
-  /** Settled: what it held comes out and it carries on (`keep`), or it goes quiet for good. */
-  func settle(keep: Bool) {
+  /** Settled: what it held comes out (unless `flush` is off: it was said another way) and it carries on (`keep`), or it goes quiet for good. */
+  func settle(keep: Bool, flush: Bool = true) {
     gate.withLock {
-      if keep { held?.forEach(emit) }
+      if keep && flush { held?.forEach(emit) }
       held = nil
       muted = !keep
     }
@@ -562,26 +567,90 @@ func record(_ lang: String, _ micUID: String?) async {
   exit(0)
 }
 
-/** Dictation: the system default mic only, one language, no meeting bookkeeping; until "stop", stdin EOF or SIGTERM. */
-func dictate(_ lang: String) async {
-  let s = Stream("me", await locale(lang))
-  await ensureModel(s, lang)
-  do { try await s.start() } catch { fail("Couldn't start transcription: \(error)") }
+/** What's dictated: `lang` types as it's heard, the other language listens too (muted) until one is clearly what's spoken. */
+final class Tongues: @unchecked Sendable {
+  private let lock = NSLock()
+  private var cur: Stream
+  private var alt: Stream?
+  init(_ s: Stream) { cur = s }
+  var me: Stream { lock.withLock { cur } }
+  func feed(_ b: AVAudioPCMBuffer) {
+    let (s, o) = lock.withLock { (cur, alt) }
+    s.feed(b); o?.feed(b)
+  }
+  func listen(_ o: Stream) {
+    o.hold(muted: true)
+    lock.withLock { alt = o }
+  }
+  /** Once either is `enough` sure (0: whichever leads): the other one finishes. If it was the other language, what was
+   *  said so far is said again in it and it carries on. */
+  func decide(_ enough: Double) async {
+    guard let (s, o) = lock.withLock({ alt.map { (cur, $0) } }) else { return }
+    let langs = [s.nl, o.nl]
+    let mine = s.score(langs), theirs = o.score(langs)
+    guard max(mine, theirs) >= enough, max(mine, theirs) > 0 else { return }
+    let switched = theirs > mine
+    lock.withLock { alt = nil; if switched { cur = o } }
+    if switched {
+      o.settle(keep: true, flush: false)
+      emit(["t": "redo", "text": o.heardText])
+      emit(["t": "lang", "lang": o.lang, "auto": true])
+      s.settle(keep: false)
+      await s.finish()
+    } else {
+      o.settle(keep: false)
+      await o.finish()
+    }
+  }
+  var all: [Stream] { lock.withLock { [cur] + (alt.map { [$0] } ?? []) } }
+}
+
+/** Dictation: the system default mic only, no meeting bookkeeping; until "stop", stdin EOF or SIGTERM. `file`: that instead of the mic, to the end. */
+func dictate(_ lang: String, file: String? = nil) async {
+  let tongues = Tongues(Stream("me", await locale(lang)))
+  await ensureModel(tongues.me, lang)
+  do { try await tongues.me.start() } catch { fail("Couldn't start transcription: \(error)") }
+  // The other language too, if its model is here (downloaded for next time if not: dictation doesn't wait for it)
+  if let other = LANGS.first(where: { $0 != lang }), let loc = await supported(other) {
+    let o = Stream("me", loc)
+    if let req = try? await AssetInventory.assetInstallationRequest(supporting: [o.transcriber]) {
+      Task { try? await req.downloadAndInstall() }
+    } else if (try? await o.start()) != nil { tongues.listen(o) }
+  }
+  if let file {
+    do {
+      let f = try AVAudioFile(forReading: URL(fileURLWithPath: file))
+      guard let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 8192) else { fail("Can't read \(file).") }
+      while f.framePosition < f.length {
+        try f.read(into: buf)
+        tongues.feed(buf)
+      }
+    } catch { fail("\(error)") }
+    for s in tongues.all { await s.finish() }
+    await tongues.decide(0)
+    emit(["t": "status", "s": "stopped"])
+    exit(0)
+  }
   guard await AVAudioApplication.requestRecordPermission() else { fail("Microphone access is off for Those guys (System Settings → Privacy & Security → Microphone).") }
-  let mic = MicInput { s.feed($0) }
+  let mic = MicInput { tongues.feed($0) }
   mic.use(nil)
   guard mic.on else { fail("\(mic.name) didn't start.") }
   emit(["t": "status", "s": "recording"])
   let meter = Task {
+    var n = 0
     while !Task.isCancelled {
       try? await Task.sleep(for: .milliseconds(100))
-      emit(["t": "level", "me": s.takePeak()])
+      emit(["t": "level", "me": tongues.me.takePeak()])
+      n += 1
+      // a few clear words decide it; a stray "ok" in the other language doesn't
+      if n % 5 == 0 { await tongues.decide(6) }
     }
   }
   await stopRequested(onLang: { _ in }, onMic: { _ in }, onPause: { _ in })
   meter.cancel()
   mic.stop()
-  await s.finish()
+  for s in tongues.all { await s.finish() }
+  await tongues.decide(0) // too short to tell while it listened: whichever it sounded more like
   emit(["t": "status", "s": "stopped"])
   exit(0)
 }
@@ -893,6 +962,7 @@ Task {
   case ("record", 3), ("record", 4): await record(args[2], args.count > 3 ? args[3] : nil)
   case ("mics", _): listMics()
   case ("dictate", 3): await dictate(args[2])
+  case ("dictate", 5) where args[3] == "--file": await dictate(args[2], file: args[4])
   case ("file", 4): await transcribeFile(args[2], args[3])
   case ("watch", _): watch()
   case ("screens", 4), ("screens", 5): await screens(args[2], Double(args[3]) ?? 0, args.count > 4 && args[4] == "--debug")

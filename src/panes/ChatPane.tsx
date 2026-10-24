@@ -1053,7 +1053,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
         setImgs((x) => [...x, n])
         continue
       }
-      const p = slash(window.tg.pathOf(f))
+      const p = slash(await window.tg.pathOf(f))
       if (!p) continue // not a file on disk
       if (root && p.startsWith(slash(root) + '/')) paths.push(p.slice(slash(root).length + 1))
       else if (f.size > MAX_DROP) toast(t('{name} is over 50 MB; copy it into the project instead.', { name: f.name }))
@@ -1121,7 +1121,7 @@ export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string
   const accountId = chat?.meta.model.accountId
   // dictated text goes out through submit, which is made after the loading check below
   const sendRef = useRef<(s: string) => void>(() => {})
-  const dict = useDictation(text, setText, (s) => sendRef.current(s))
+  const dict = useDictation(text, setText, (s) => sendRef.current(s), chat?.meta.projectId)
   const rest = guess && text.startsWith(guess.base) && guess.full.startsWith(text) ? guess.full.slice(text.length) : ''
   // a past prompt that starts the same way right away, else the agent's cheapest model once typing pauses
   useEffect(() => {

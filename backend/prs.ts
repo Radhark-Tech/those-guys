@@ -162,7 +162,7 @@ const flat = (s: string, max = 300) => { const v = s.replace(/\s*\n\s*/g, ' ').t
 
 /* ---------- the list ---------- */
 
-type Found = { number: number; title: string; repository: { nameWithOwner: string }; author: { login: string }; updatedAt: string; url: string; isDraft: boolean }
+type Found = { id?: string; number: number; title: string; repository: { nameWithOwner: string }; author: { login: string }; updatedAt: string; url: string; isDraft: boolean }
 /** The searches as one list: a PR in both is asked of you and assigned to you; `other` (the repos' own) is neither. Newest first. */
 export function mergePrs(asked: Found[], assigned: Found[], other: Found[] = []): Pr[] {
   const out = new Map<string, Pr>()
@@ -218,15 +218,35 @@ export async function listPrs(scope: 'mine' | 'repos' = 'mine', q = '', fresh = 
   })
 }
 const found = new Map<string, { at: number; prs: Pr[] }>() // GitHub's last answer per filter
+const ROLLUP: Record<string, Pr['checks']> = { SUCCESS: 'ok', FAILURE: 'fail', ERROR: 'fail', PENDING: 'pending', EXPECTED: 'pending' }
+const SIZES = 'query($ids:[ID!]!){nodes(ids:$ids){... on PullRequest{number repository{nameWithOwner} additions deletions changedFiles commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}'
+/** Each PR's size and its checks at its last commit, in one GraphQL ask (the search can't say); as they were when GitHub won't. */
+export async function withSizes(prs: Pr[], found: Found[]): Promise<Pr[]> {
+  const ids = [...new Set(found.flatMap((f) => f.id ?? []))].slice(0, 100)
+  if (!ids.length) return prs
+  try {
+    const out = JSON.parse(await gh('api', 'graphql', '-f', `query=${SIZES}`, ...ids.flatMap((id) => ['-f', `ids[]=${id}`])))
+    const by = new Map<string, Pick<Pr, 'size' | 'checks'>>()
+    for (const n of out?.data?.nodes ?? []) {
+      if (!n?.repository) continue
+      const state = n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state
+      by.set(key(n.repository.nameWithOwner, n.number), { size: { add: n.additions, del: n.deletions, files: n.changedFiles }, ...(ROLLUP[state] ? { checks: ROLLUP[state] } : {}) })
+    }
+    return prs.map((p) => ({ ...p, ...by.get(key(p.repo, p.number)) }))
+  } catch (err: any) {
+    log('prs', `sizes: ${err?.message ?? err}`)
+    return prs
+  }
+}
 async function searchPrs(scope: 'mine' | 'repos', q: string): Promise<Pr[]> {
   const words = searchWords(q)
   const state = words.some((w) => /^(state|is):(open|closed|merged)$/i.test(w)) ? [] : ['--state=open']
   // after --, a -author:x is GitHub's, not a flag of gh's
   const search = async (...flags: string[]) =>
-    JSON.parse(await gh('search', 'prs', ...flags, ...state, '--limit=100', '--json=number,title,repository,author,updatedAt,url,isDraft', '--', ...words)) as Found[]
+    JSON.parse(await gh('search', 'prs', ...flags, ...state, '--limit=100', '--json=id,number,title,repository,author,updatedAt,url,isDraft', '--', ...words)) as Found[]
   if (scope === 'mine') {
     const [asked, assigned] = await Promise.all([search('--review-requested=@me'), search('--assignee=@me')])
-    return mergePrs(asked, assigned)
+    return withSizes(mergePrs(asked, assigned), [...asked, ...assigned])
   }
   // a repo GitHub can't search (gone, no access) fails its whole batch: that batch goes again a repo at a time
   const batch = (b: string[]) => search(...b.map((r) => `--repo=${r}`)).catch((err) =>
@@ -237,7 +257,8 @@ async function searchPrs(scope: 'mine' | 'repos', q: string): Promise<Pr[]> {
   const all = await Promise.allSettled(repoBatches(openRepos(), 240 - q.length).map(batch))
   const bad = all.find((x) => x.status === 'rejected')
   if (bad && all.every((x) => x.status === 'rejected')) throw bad.reason
-  return mergePrs([], [], all.flatMap((x) => (x.status === 'fulfilled' ? x.value : [])))
+  const list = all.flatMap((x) => (x.status === 'fulfilled' ? x.value : []))
+  return withSizes(mergePrs([], [], list), list)
 }
 
 /* ---------- one PR ---------- */

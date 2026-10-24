@@ -1,4 +1,4 @@
-import type { DarkTheme, LightTheme, Sound, Provider } from './types'
+import type { DarkTheme, LightTheme, Sound, Provider, ModelChoice } from './types'
 import type { Lang, LangPref } from './i18n'
 
 export interface Detected {
@@ -63,9 +63,21 @@ export interface Prefs {
   hidden?: RailSection[]
   /** The count of new tasks on Tasks in the sidebar; on unless turned off. */
   taskBadge?: boolean
+  /** The count of unsent reviews on Review in the sidebar; on unless turned off. */
+  reviewBadge?: boolean
   /** Linear among Tasks' sources before it's connected; off unless turned on. */
   linear?: boolean
   snapshots?: boolean
+  /** Summarize each meeting once its recording stops; off unless turned on. */
+  autoSummary?: boolean
+  /** The agent that writes meeting summaries, by hand or on their own. */
+  summaryModel?: ModelChoice
+  /** Seconds after the recording stops before the automatic summary starts (30 unless set). */
+  summaryDelay?: number
+  /** Meetings shorter than this many minutes aren't summarized on their own (2 unless set; 0 = all). */
+  summaryMin?: number
+  /** Labels whose meetings are only summarized by hand. */
+  summarySkip?: string[]
   portSuggest?: boolean
   /** Ghost-text suggestions in the chat composer; on unless turned off. */
   autocomplete?: boolean

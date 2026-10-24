@@ -99,6 +99,76 @@ function Md({ text }: { text: string }) {
   const html = useMemo(() => DOMPurify.sanitize(marked.parse(text, { gfm: true, async: false }) as string), [text])
   return <div className="mdbody" onClick={external} dangerouslySetInnerHTML={{ __html: html }} />
 }
+/** The agent the guide and reviews run with: the one last picked in Review, else the default. */
+const savedModel = () => {
+  const k = stored<ModelChoice>(MODEL_KEY)
+  return k && acct(k.accountId) ? k : defaultModel()
+}
+const PEN = 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z'
+const prKey = (p: { repo: string; number: number }) => `${p.repo}#${p.number}`
+
+/* ---------- what's new since you last looked: PRs not seen before, and ones that moved on since your guide ---------- */
+const SEEN_KEY = 'tg.prSeen'
+const VIEW_KEY = 'tg.prView'
+const REST_KEY = 'tg.prRest'
+/** When the list was last marked seen, and each PR's last update as it was then (or when you opened it). */
+type Seen = { at: number; prs: Record<string, number> }
+type Fresh = 'ask' | 'new' | 'changed'
+const freshOf = (p: Pr, s: Seen | null): Fresh | undefined => {
+  if (!s || p.draft) return
+  const was = s.prs[prKey(p)]
+  if (was === undefined) return p.updatedAt > s.at ? (p.reviewer ? 'ask' : 'new') : undefined // one only another filter showed, quiet since: not news
+  if (p.guide && p.updatedAt > was) return 'changed'
+}
+const FRESH = (): Record<Fresh, [label: string, color: string]> => ({ ask: [t('Asks your review'), '--warn'], new: [t('New'), '--ok'], changed: [t('Changed since your guide'), '--icon'] })
+const snap = (list: Pr[]) => Object.fromEntries(list.map((p) => [prKey(p), p.updatedAt]))
+
+/** A guide or the agent's review of `p`, from the list: the PR page's popover (custom instructions, memory, agent), then it runs in the background. */
+function RunPop({ p, kind }: { p: Pr; kind: 'guide' | 'review' }) {
+  const [model, setModel] = useState<ModelChoice | null>(savedModel)
+  const go = (note: string) => {
+    closePop()
+    if (!model) return toast(t('Pick an agent first.'))
+    if (kind === 'guide') call('prs:guide', p.repo, p.number, model, note).then(() => toast(t('The guide for #{n} is written.', { n: p.number })), (e) => toast(errText(e)))
+    else call('prs:suggest', p.repo, p.number, model, note).then((n) => toast(n ? t('#{pr}: {n} suggestions on the diff.', { pr: p.number, n }) : t('The agent found nothing to comment on.')), (e) => toast(errText(e)))
+  }
+  return (
+    <div className="rsub rwp">
+      <b>{kind === 'guide' ? t('Write the guide') : t('Review with the agent')} <small>#{p.number}</small></b>
+      <small>{kind === 'guide' ? t('An agent checks the PR out, reads the diff and the code around it, and writes the steps, spot-checks and a test plan. It changes nothing.') : t('It reads the PR in its checkout and comments on the diff. Its comments are suggestions: nothing goes to GitHub until you accept them and submit your review.')}</small>
+      <Instructions repo={p.repo} memory={kind === 'review'} label={kind === 'guide' ? t('Write the guide') : t('Review')} icon={kind === 'guide' ? PEN : SPARK} run={go}>
+        <ModelButton model={model} setModel={setModel} />
+      </Instructions>
+    </div>
+  )
+}
+
+/** Runs from the list go one after another: two checkouts of one repo at once would trip over each other. */
+let queue: Promise<unknown> = Promise.resolve()
+/** Guides or reviews of several PRs at once: the agent and a note for all of them; each repo's saved instructions go along as always. */
+function BatchPop({ list, kind, done }: { list: Pr[]; kind: 'guide' | 'review'; done: () => void }) {
+  const [model, setModel] = useState<ModelChoice | null>(savedModel)
+  const [note, setNote] = useState('')
+  const can = list.filter((p) => p.projectId && !(kind === 'guide' ? p.writing : p.reviewing))
+  const go = () => {
+    closePop()
+    if (!model) return toast(t('Pick an agent first.'))
+    done()
+    toast(kind === 'guide' ? t('Writing {n} guides, one after another.', { n: can.length }) : t('Reviewing {n} PRs, one after another.', { n: can.length }))
+    for (const p of can) queue = queue.then(async () => { try { await (kind === 'guide' ? call('prs:guide', p.repo, p.number, model, note.trim()) : call('prs:suggest', p.repo, p.number, model, note.trim())) } catch (e) { toast(`#${p.number}: ${errText(e)}`) } })
+  }
+  return (
+    <div className="rsub rwp">
+      <b>{kind === 'guide' ? t('Write the guide') : t('Review with the agent')} <small>{t('{n} PRs', { n: can.length })}</small></b>
+      <small>{list.length > can.length ? t('{n} of them can’t: their repo isn’t open here, or an agent is already on it.', { n: list.length - can.length }) : t('Each repo’s saved instructions go along, as when you start one from its page.')}</small>
+      <div className="rins">
+        <div className="rinsbox"><textarea value={note} rows={3} placeholder={t('Custom instructions (optional), like: focus on the migration, skip the generated client')} onChange={(e) => setNote(e.target.value)} /></div>
+        <div className="rrow"><ModelButton model={model} setModel={setModel} /><button className="ib go" style={{ ['--c' as any]: 'var(--text)' }} disabled={!can.length} onClick={go}><Ic d={kind === 'guide' ? PEN : SPARK} />{kind === 'guide' ? t('Write the guide') : t('Review')}</button></div>
+      </div>
+    </div>
+  )
+}
+
 const Avatar = ({ login, size }: { login: string; size: number }) => (
   <img className="av" src={`https://github.com/${encodeURIComponent(login)}.png?size=${size * 2}`} width={size} height={size} alt="" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
 )
@@ -167,9 +237,51 @@ export function ReviewView() {
     return { ['--cc' as any]: c ? `var(${c})` : 'var(--faint)' }
   }
   const isSel = (p: Pr) => sel?.repo === p.repo && sel.number === p.number
-  // the open one again goes back to the table
-  const pick = (p: Pr) => (isSel(p) ? set({ prSel: null }) : openPr(p.repo, p.number))
+  const [seen, setSeen] = useState<Seen | null>(() => stored(SEEN_KEY))
+  const putSeen = (x: Seen) => (setSeen(x), keep(SEEN_KEY, x))
+  useEffect(() => void (prs && !seen && putSeen({ at: Date.now(), prs: snap(prs) })), [prs]) // the first time: nothing's news yet
+  const seeAll = () => prs && putSeen({ at: Date.now(), prs: { ...seen?.prs, ...snap(prs) } })
+  const seeOne = (p: Pr) => seen && putSeen({ ...seen, prs: { ...seen.prs, [prKey(p)]: p.updatedAt } })
+  const fresh = (p: Pr) => freshOf(p, seen)
+  // the open one again goes back to the table; opening one is seeing it
+  const pick = (p: Pr) => (isSel(p) ? set({ prSel: null }) : (fresh(p) && seeOne(p), openPr(p.repo, p.number)))
+  const [view, setView] = useState<'list' | 'table'>(() => stored(VIEW_KEY) ?? 'list')
+  const [rest, setRest] = useState(() => stored<boolean>(REST_KEY) ?? false)
+  const runFrom = (el: Element, p: Pr, kind: 'guide' | 'review') => popAt(el, <RunPop p={p} kind={kind} />)
+  const [picked, setPicked] = useState<string[]>([])
+  const chosen = (prs ?? []).filter((p) => picked.includes(prKey(p)))
+  const toggle = (p: Pr) => setPicked((x) => (x.includes(prKey(p)) ? x.filter((k) => k !== prKey(p)) : [...x, prKey(p)]))
+  const box = (p: Pr) => (
+    <span className="rcb" role="checkbox" aria-checked={picked.includes(prKey(p))} aria-label={t('Select')} tabIndex={-1}
+      onClick={(e) => (e.stopPropagation(), toggle(p))}><Ic d={CHECK} /></span>
+  )
+  const batch = (el: Element, kind: 'guide' | 'review') => popAt(el, <BatchPop list={chosen} kind={kind} done={() => setPicked([])} />)
+  const why = (p: Pr) => (p.projectId ? undefined : t('Open its folder to check its PRs out'))
+  const acts = (p: Pr) => (
+    <span className="racts2" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      <button className="ib" disabled={!p.projectId || p.writing} title={why(p) ?? t('Write the guide')} onClick={(e) => runFrom(e.currentTarget, p, 'guide')}><Ic d={PEN} />{t('Guide')}</button>
+      <button className="ib go" style={{ ['--c' as any]: 'var(--text)' }} disabled={!p.projectId || p.reviewing} title={why(p) ?? t('Review with the agent')} onClick={(e) => runFrom(e.currentTarget, p, 'review')}><Ic d={SPARK} />{t('Review')}</button>
+    </span>
+  )
+  const rowMenu = (e: MouseEvent<HTMLElement>, p: Pr) => {
+    e.preventDefault()
+    const el = e.currentTarget
+    menuAt(el, [
+      { label: `${t('Write the guide')}…`, disabled: !p.projectId || p.writing, onClick: () => runFrom(el, p, 'guide') },
+      { label: `${t('Review with the agent')}…`, disabled: !p.projectId || p.reviewing, onClick: () => runFrom(el, p, 'review') },
+      { sep: true },
+      { label: t('Mark as seen'), disabled: !fresh(p), onClick: () => seeOne(p) },
+      { label: t('Open on GitHub'), onClick: () => window.open(p.url) },
+      { label: t('Copy link'), onClick: () => void navigator.clipboard.writeText(p.url) },
+    ])
+  }
+  const freshChip = (p: Pr) => {
+    const f = fresh(p)
+    return f && <span className="chip" style={{ ['--cc' as any]: `var(${FRESH()[f][1]})` }}>{FRESH()[f][0]}</span>
+  }
+  const rowProps = (p: Pr) => ({ role: 'row', tabIndex: 0, onClick: () => pick(p), onContextMenu: (e: MouseEvent<HTMLElement>) => rowMenu(e, p), onKeyDown: (e: ReactKeyboardEvent) => e.key === 'Enter' && pick(p) })
   const led = (p: Pr) => <span className={`led ${p.writing ? 'busy' : p.guide ? 'on' : 'off'}`} style={{ ['--sc' as any]: `var(${p.writing ? '--claude' : '--ok'})` }} />
+  const lead = (p: Pr) => <span className="rlead">{led(p)}{box(p)}</span>
   const chip = (p: Pr) => (p.waiting ? <span className="chip" style={{ ['--cc' as any]: 'var(--warm)' }} title={t('Comments in its review not sent to GitHub yet: Submit review sends them')}>{t('{n} to send', { n: p.waiting })}</span> : p.draft ? <span className="chip" style={{ ['--cc' as any]: 'var(--faint)' }}>{t('draft')}</span> : p.assignee && !p.reviewer && <span className="chip" style={{ ['--cc' as any]: 'var(--tunnel)' }}>{t('assigned')}</span>)
   const row = (p: Pr) => (
     <button key={p.number} className={`sess pr${p.draft ? ' draft' : ''}`} aria-current={isSel(p)} onClick={() => pick(p)} title={isSel(p) ? t('Back to all PRs') : undefined}>
@@ -190,7 +302,7 @@ export function ReviewView() {
     </div>
   )
   const search = (
-    <div>
+    <div className="rsearch">
       <input className="sfind" type="search" value={q} placeholder={t('GitHub filter: -author:dependabot[bot]')} aria-label={t('GitHub filter')} title={t('GitHub’s search syntax, like -author:dependabot[bot] label:bug draft:false. Enter applies it.')}
         onChange={(e) => (setQ(e.target.value), !e.target.value && filter({ q: '' }))} onKeyDown={(e) => e.key === 'Enter' && filter({ q: q.trim() })} onBlur={() => filter({ q: q.trim() })} />
       <button className="rfbtn" aria-pressed={!!f.q} title={t('Filters')} aria-label={t('Filters')} onClick={pickFilters}><Ic d="M3 4h18l-7 8.5V19l-4 2v-8.5z" /></button>
@@ -231,7 +343,7 @@ export function ReviewView() {
     const step = ({ j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 } as Record<string, number>)[e.key]
     if (!step || (e.target as Element).closest('input')) return
     e.preventDefault()
-    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('.rtrow')]
+    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('.rtrow, .rli')]
     rows[Math.max(0, Math.min(rows.length - 1, rows.indexOf(document.activeElement as HTMLElement) + step))]?.focus()
   }
   return (
@@ -259,13 +371,21 @@ export function ReviewView() {
       {sel ? (
         <Detail key={`${sel.repo}#${sel.number}`} repo={sel.repo} number={sel.number} first={sel.tab} />
       ) : (
-        <main className="rall-main" onKeyDown={walk}>
+        <main className={`rall-main${picked.length ? ' picking' : ''}`} onKeyDown={walk}>
           <div className="rtop">
             <div>
               <h2>{f.scope === 'mine' ? t('{n} PRs waiting on you', { n: live.length }) : t('{n} open PRs', { n: live.length })}</h2>
               <p>{f.scope === 'mine' ? t('Asked to review or assigned to you, on GitHub') : t('Every open PR in the repos open here')}</p>
             </div>
-            {gh === 'ready' && <div className="rfilter">{scope}{search}</div>}
+            {gh === 'ready' && (
+              <div className="rfilter">{scope}{search}
+                <div className="seg rviews" role="radiogroup" aria-label={t('Show as')}>
+                  {([['list', t('List'), 'M4 5h16v5H4zM4 14h16v5H4z'], ['table', t('Table'), 'M3 6h18M3 12h18M3 18h18']] as const).map(([v, label, d]) => (
+                    <button key={v} role="radio" aria-checked={view === v} title={label} aria-label={label} onClick={() => (setView(v), keep(VIEW_KEY, v))}><Ic d={d} /></button>
+                  ))}
+                </div>
+              </div>
+            )}
             {!!prs?.length && (
               <dl className="rstats">
                 {([[live.filter((p) => !p.guide && !p.writing).length, t('not started')], [live.filter((p) => p.guide || p.writing).length, t('in progress')], [prs.length - live.length, t('drafts')]] as const)
@@ -274,7 +394,41 @@ export function ReviewView() {
             )}
             {refresh}
           </div>
-          {!!prs?.length && (
+          {!!prs?.length && <Since list={live.flatMap((p) => { const f = fresh(p); return f ? [{ p, f }] : [] })} at={seen?.at ?? 0} open={pick} menu={rowMenu} seeAll={seeAll} />}
+          {!!prs?.length && view === 'list' && (() => {
+            const needs = live.filter((p) => p.waiting || p.writing || p.reviewing || (p.reviewer && !p.guide) || (p.guide && p.guide.done < p.guide.steps) || fresh(p) === 'changed')
+            const news = live.filter((p) => !needs.includes(p) && fresh(p))
+            const others = (prs ?? []).filter((p) => !needs.includes(p) && !news.includes(p))
+            const item = (p: Pr) => (
+              <div key={prKey(p)} className={`rli${p.draft ? ' draft' : ''}`} {...rowProps(p)}>
+                {lead(p)}
+                <div className="b">
+                  <div className="ttl">{p.title} <small>#{p.number}</small>{freshChip(p)}{chip(p)}</div>
+                  <div className="sub">
+                    <span className="repo" style={tint(p.projectId)}>{p.repo}</span>
+                    <span className="who"><Avatar login={p.author} size={16} />{p.author} · {ago(p.updatedAt)}</span>
+                    {p.size && <span title={t('{n} files changed', { n: p.size.files })}><Nums a={p.size.add} d={p.size.del} /> · {p.size.files === 1 ? t('1 file') : t('{n} files', { n: p.size.files })}</span>}
+                    {p.checks && <span className={`rci ${p.checks}`}><i />{p.checks === 'ok' ? t('checks pass') : p.checks === 'fail' ? t('checks fail') : t('checks running')}</span>}
+                    {p.writing ? <span>{t('writing the guide…')}</span> : p.guide && <span>{t('{done} of {n} steps', { done: p.guide.done, n: p.guide.steps })}</span>}
+                  </div>
+                </div>
+                {acts(p)}
+              </div>
+            )
+            return (
+              <div className="rlist">
+                {!!needs.length && <><h4>{t('Needs you')} <small>{needs.length}</small></h4>{needs.map(item)}</>}
+                {!!news.length && <><h4>{t('New')} <small>{news.length}</small></h4>{news.map(item)}</>}
+                {!!others.length && (
+                  <>
+                    <button className="rlh" aria-expanded={rest} onClick={() => (setRest(!rest), keep(REST_KEY, !rest))}><Ic d="M6 9l6 6 6-6" />{needs.length || news.length ? t('The rest') : t('All')} <small>{others.length}</small></button>
+                    {rest && others.map(item)}
+                  </>
+                )}
+              </div>
+            )
+          })()}
+          {!!prs?.length && view === 'table' && (
             <div className="rtable" role="table">
               <div className="rtr rhd" role="row"><span /><span>{t('PR')}</span><span>{t('Author')}</span><span>{t('Updated')}</span><span>{t('Guide')}</span><span /></div>
               {groups.map(([repo, list]) => (
@@ -284,24 +438,57 @@ export function ReviewView() {
                     <Ic d="M6 9l6 6 6-6" /><span className="dot" />{repo}{!list[0].projectId && <em>{t('not open here')}</em>}<small>{t('{n} open', { n: list.length })}</small>
                   </button>
                   {!folded[repo] && list.map((p) => (
-                    <button key={p.number} className={`rtr rtrow${p.draft ? ' draft' : ''}`} role="row" onClick={() => pick(p)}>
-                      {led(p)}
-                      <span className="ttl">{p.title} <small>#{p.number}</small></span>
+                    <div key={p.number} className={`rtr rtrow${p.draft ? ' draft' : ''}`} {...rowProps(p)}>
+                      {lead(p)}
+                      <span className="ttl">{p.title} <small>#{p.number}</small>{freshChip(p)}</span>
                       <span className="who"><Avatar login={p.author} size={20} />{p.author}</span>
                       <span className="age">{ago(p.updatedAt)}</span>
                       <span className="rprog">{p.writing ? t('writing…') : p.guide ? <><span className="rbar"><b style={{ width: `${(p.guide.done / Math.max(1, p.guide.steps)) * 100}%` }} /></span>{p.guide.done}/{p.guide.steps}</> : '—'}</span>
-                      <span>{chip(p)}</span>
-                    </button>
+                      <span className="rlast"><span className="rchip">{chip(p)}</span>{acts(p)}</span>
+                    </div>
                   ))}
                 </Fragment>
               ))}
             </div>
           )}
           {status}
+          {!!chosen.length && (
+            <div className="rselbar">
+              <b>{t('{n} selected', { n: chosen.length })}</b>
+              <button className="ib go" style={{ ['--c' as any]: 'var(--text)' }} onClick={(e) => batch(e.currentTarget, 'guide')}><Ic d={PEN} />{t('Write guides')}</button>
+              <button className="ib" onClick={(e) => batch(e.currentTarget, 'review')}><Ic d={SPARK} />{t('Review with the agent')}</button>
+              <button className="ib" onClick={() => (seen && putSeen({ ...seen, prs: { ...seen.prs, ...snap(chosen) } }), setPicked([]))}>{t('Mark as seen')}</button>
+              <button className="ib" onClick={() => setPicked([])}>{t('Cancel')}</button>
+            </div>
+          )}
           {!!prs?.length && <div className="rtfoot"><span>{t('{n} open in {r} repos', { n: prs.length, r: groups.length })}</span><span>~/those-guys/reviews</span><span>{t('j/k to move, Enter to open')}</span></div>}
         </main>
       )}
     </div>
+  )
+}
+
+/** What came in since the list was last marked seen: a line saying how much, the first few as cards, and Mark as seen. */
+function Since({ list, at, open, menu, seeAll }: { list: { p: Pr; f: Fresh }[]; at: number; open: (p: Pr) => void; menu: (e: MouseEvent<HTMLElement>, p: Pr) => void; seeAll: () => void }) {
+  if (!list.length) return null
+  const n = (f: Fresh) => list.filter((x) => x.f === f).length
+  const when = new Date(at).toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+  const parts = [n('new') + n('ask') && t('New: {n}', { n: n('new') + n('ask') }), n('ask') && t('Asking your review: {n}', { n: n('ask') }), n('changed') && t('Changed since your guide: {n}', { n: n('changed') })].filter(Boolean)
+  const order: Fresh[] = ['ask', 'changed', 'new']
+  return (
+    <section className="rsince">
+      <div className="rshead"><b>{t('Since {when}', { when })}</b><small>{parts.join(' · ')}</small><button className="btn" onClick={seeAll}>{t('Mark as seen')}</button></div>
+      <div className="cards">
+        {[...list].sort((a, b) => order.indexOf(a.f) - order.indexOf(b.f)).slice(0, 3).map(({ p, f }) => (
+          <button key={prKey(p)} className="card" onClick={() => open(p)} onContextMenu={(e) => menu(e, p)}>
+            <span className="k" style={{ ['--cc' as any]: `var(${FRESH()[f][1]})` }}>{FRESH()[f][0]}</span>
+            <span className="ti">{p.title}</span>
+            <span className="meta"><Avatar login={p.author} size={16} />{p.author} · {p.repo.split('/')[1]} #{p.number} · {ago(p.updatedAt)}</span>
+          </button>
+        ))}
+      </div>
+      {list.length > 3 && <small className="more">{t('And {n} more below.', { n: list.length - 3 })}</small>}
+    </section>
   )
 }
 
@@ -360,10 +547,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
   now.current = st
   const [files, setFiles] = useState<DiffFile[] | null>(null)
   const [tab, setTab] = useState<Tab | null>(first ?? null)
-  const [model, setModel] = useState<ModelChoice | null>(() => {
-    const k = stored<ModelChoice>(MODEL_KEY)
-    return k && acct(k.accountId) ? k : defaultModel()
-  })
+  const [model, setModel] = useState<ModelChoice | null>(savedModel)
   const [busy, setBusy] = useState<'guide' | 'review' | 'checkout' | 'test' | 'cleanup' | null>(null)
   const [err, setErr] = useState('')
   const [jump, setJump] = useState<{ path: string; line?: number; old?: boolean; within?: string; at: number } | null>(null)

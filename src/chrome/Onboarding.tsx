@@ -9,11 +9,13 @@ import { AGENT_NAME, SOUNDS, type Sound, type LightTheme, type DarkTheme, type P
 import { LANGS, dateLocale, notesIn, t, type Lang, type LangPref } from '../../shared/i18n'
 import { AgentMark } from '../panes/AgentMark'
 import { SettingIcon, type RailIconSet } from './RailIcons'
-import { reloadApp } from '../ui'
+import { popAt, reloadApp } from '../ui'
+import { ModelPicker } from '../panes/ModelPicker'
+import { savedMeetModel } from '../meetings/Meetings'
 import { editorPrefs, onEditorPrefs, setEditorPref, LINTERS } from '../code/editorPrefs'
 import { CalendarSettings } from '../meetings/Calendar'
-import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts, updateAgent } from '../state/actions'
-import { acctName, set, toast, useApp } from '../state/store'
+import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts, refreshMeetings, updateAgent } from '../state/actions'
+import { acctLogo, acctName, effortLabel, modelLabel, set, toast, useApp } from '../state/store'
 import { importEditorLook } from './LookPrompt'
 
 /* First run: who you are and what you use the app for (it picks the sidebar; engineers are offered sync with GitHub, which brings the rest from another computer), notifications and the app's look; then your CLI projects. Each step is saved, so a restart resumes it. */
@@ -47,10 +49,10 @@ export async function loadProfile() {
     if (p.lightTheme) applyLight(p.lightTheme)
   })
 }
-/** Critters unless Alive or Solid was picked (a pref from before Pixel was removed reads as Critters). */
+/** Alive unless Critters or Solid was picked (a pref from before Pixel was removed reads as Alive). */
 export const useRailIcons = (): RailIconSet => {
   const v = useProfile((s) => s.prefs?.railIcons)
-  return v === 'alive' || v === 'solid' ? v : 'critters'
+  return v === 'critters' || v === 'solid' ? v : 'alive'
 }
 /** The next calendar meeting at the rail's bottom; on unless turned off. */
 /** The Console in the rail and on ⌘8; off until turned on in Settings. */
@@ -61,6 +63,8 @@ const SHOWN: RailSection[] = []
 /** The sidebar sections turned off in Settings. */
 export const useHidden = () => useProfile((s) => s.prefs?.hidden) ?? SHOWN
 export const useTaskBadge = () => useProfile((s) => s.prefs?.taskBadge) !== false
+/** The count of unsent reviews on Review; on unless turned off. */
+export const useReviewBadge = () => useProfile((s) => s.prefs?.reviewBadge) !== false
 export const useLinearSource = () => !!useProfile((s) => s.prefs?.linear)
 export const useCalRail = () => useProfile((s) => s.prefs?.calRail) !== false
 /** A shell pane's "port in use" offers a free port; on unless turned off. */
@@ -445,15 +449,74 @@ function SidebarSettings() {
   const on = useConsole()
   const hidden = useHidden()
   const badge = useTaskBadge()
+  const reviewBadge = useReviewBadge()
   const linear = useLinearSource()
   return (
     <div className="tgls">
       {SECTIONS.map(([s, label]) => (
         <Toggle key={s} on={!hidden.includes(s)} set={(v) => setPref({ hidden: v ? hidden.filter((x) => x !== s) : [...hidden, s] })} label={label} />
       ))}
+      {!hidden.includes('review') && <Toggle on={reviewBadge} set={(v) => setPref({ reviewBadge: v })} label={t('Count unsent reviews on Review')} hint={t('The number on Review in the sidebar: PRs with comments not sent to GitHub yet. Right-click Review to mark them read.')} />}
       {!hidden.includes('tasks') && <Toggle on={badge} set={(v) => setPref({ taskBadge: v })} label={t('Count new tasks on Tasks')} hint={t('The number on Tasks in the sidebar: action items just in from meetings, not sorted yet.')} />}
       {!hidden.includes('tasks') && <Toggle on={linear} set={(v) => setPref({ linear: v })} label={t('Linear in Tasks')} hint={t('Linear among the sources in Tasks, to connect it. Once connected it stays.')} />}
       <Toggle on={on} set={(v) => setPref({ console: v })} label={t('Console')} hint={t('A sidebar item (⌘8) with terminals and split panes that need no project, opened in your home folder.')} />
+    </div>
+  )
+}
+
+/** The agent meeting summaries are written with: the one picked here or in a meeting, else the default. */
+export const summaryModelPref = () => useProfile.getState().prefs?.summaryModel
+
+function MeetingSettings() {
+  const p = useProfile((s) => s.prefs) ?? {}
+  const k = p.summaryModel
+  const model = useApp((s) => (k && s.accounts.some((a) => a.account.id === k.accountId) ? k : null)) ?? savedMeetModel()
+  const labels = [...new Set(useApp((s) => s.meetings).flatMap((m) => m.label ?? []))].sort()
+  const flows = useApp((s) => s.workflows).filter((w) => w.enabled && w.on === 'meeting-summary')
+  useEffect(() => void refreshMeetings(), [])
+  const on = !!p.autoSummary
+  const skip = p.summarySkip ?? []
+  return (
+    <div className="tgls">
+      <Toggle on={on} set={(v) => setPref({ autoSummary: v, ...(v && model ? { summaryModel: model } : {}) })} label={t('Summarize each meeting when it ends')} hint={t('Once the recording stops, the agent writes the summary with the meeting’s template. You can still rewrite it with another one.')} />
+      <div className={`tglsub${on ? '' : ' off'}`}>
+        <div className="tgl" style={{ cursor: 'default' }}>
+          <span>{t('Agent and reasoning')}<small>{t('The same one the Summarize button in a meeting uses: changing it here changes it there.')}</small></span>
+          <button className="btn" onClick={(e) => popAt(e.currentTarget, <ModelPicker latest value={model} onPick={(x) => void setPref({ summaryModel: x })} />)}>
+            {model ? <>{acctLogo(model.accountId)}{modelLabel(model)} · {effortLabel(model.effort).toLowerCase()}</> : t('Pick an agent')}
+          </button>
+        </div>
+        <label className="tgl">
+          <span>{t('Start after')}<small>{t('Time to finish your notes before the agent reads them. “Summarize now” on the meeting skips the wait.')}</small></span>
+          <select value={p.summaryDelay ?? 30} onChange={(e) => setPref({ summaryDelay: Number(e.target.value) })}>
+            <option value={0}>{t('Right away')}</option>
+            <option value={30}>{t('30 seconds')}</option>
+            <option value={120}>{t('2 minutes')}</option>
+          </select>
+        </label>
+        <label className="tgl">
+          <span>{t('Skip short meetings')}<small>{t('Accidental recordings and mic tests don’t use up a summary.')}</small></span>
+          <select value={p.summaryMin ?? 2} onChange={(e) => setPref({ summaryMin: Number(e.target.value) })}>
+            <option value={0}>{t('Never')}</option>
+            <option value={2}>{t('Under 2 min')}</option>
+            <option value={5}>{t('Under 5 min')}</option>
+          </select>
+        </label>
+        {labels.length > 0 && (
+          <div className="tgl" style={{ cursor: 'default' }}>
+            <span>{t('Only by hand')}<small>{t('Labels whose meetings you summarize yourself (1:1s, interviews, Personal).')}</small></span>
+            <span className="chipz">
+              {labels.map((l) => (
+                <button key={l} className={skip.includes(l) ? 'on' : ''} aria-pressed={skip.includes(l)} onClick={() => setPref({ summarySkip: skip.includes(l) ? skip.filter((x) => x !== l) : [...skip, l] })}>{l}</button>
+              ))}
+            </span>
+          </div>
+        )}
+        {flows.length > 0 && (
+          <div className="wban warn">{t('Workflows that run when a summary is written will run on their own too, before you read it: {names}.', { names: flows.map((w) => w.name).join(', ') })}</div>
+        )}
+      </div>
+      <Toggle on={p.snapshots !== false} set={(v) => setPref({ snapshots: v })} label={t('Snapshot shared screens in meetings')} hint={t('While recording, a picture of each new screen someone shares in Gather, Meet, Teams or Zoom goes into the meeting and its summary. Both ⌘ adds one by hand.')} />
     </div>
   )
 }
@@ -463,7 +526,6 @@ function AppSettings() {
   return (
     <div className="tgls">
       <Toggle on={!!p.awake} set={(v) => setPref({ awake: v })} label={isWin ? t('Keep the PC awake') : isLinux ? t('Keep Linux awake') : t('Keep Mac awake')} hint={t('While the app is open. Closing the lid still sleeps unless an external display is connected.')} />
-      {canRecordMeetings && <Toggle on={p.snapshots !== false} set={(v) => setPref({ snapshots: v })} label={t('Snapshot shared screens in meetings')} hint={t('While recording, a picture of each new screen someone shares in Gather, Meet, Teams or Zoom goes into the meeting and its summary. Both ⌘ adds one by hand.')} />}
       <Toggle on={p.steps !== false} set={(v) => setPref({ steps: v })} label={t('Show the agent’s steps in chats')} hint={kbd(t('A strip over each chat with the agent’s plan and what it’s doing now. Click it to see the steps; ⌘⇧W opens them, makes them full size, then closes them.'))} />
       {isWin && (
         <>
@@ -807,7 +869,7 @@ function EditorSettings() {
   )
 }
 
-type SettingsTab = 'profile' | 'notify' | 'theme' | 'code' | 'sidebar' | 'app' | 'cli' | 'review' | 'calendar' | 'sync' | 'history'
+type SettingsTab = 'profile' | 'notify' | 'theme' | 'code' | 'sidebar' | 'app' | 'cli' | 'review' | 'meetings' | 'calendar' | 'sync' | 'history'
 
 /** Settings, at a tab (the What's new panel opens the command line's). */
 export function openSettings(tab: SettingsTab) {
@@ -849,6 +911,7 @@ export function Settings() {
     ['app', '--brand', 'App', () => <AppSettings />],
     !isWin && ['cli', '--ok', t('Command line'), () => <CliCommands />],
     ['review', '--ok', t('Review'), () => <ReviewSettings />],
+    canRecordMeetings && ['meetings', '--rec', t('Meetings'), () => <MeetingSettings />],
     !isWin && ['calendar', '--db', 'Google Calendar', () => <CalendarPrefs />],
     ['sync', '--gemini', t('Sync'), () => <SyncSettings />],
     ['history', '--tunnel', t('Your CLI history'), () => <>

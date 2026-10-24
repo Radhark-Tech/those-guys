@@ -11,6 +11,8 @@ import { postCard, renderCard } from './slack'
 import { fireMeeting, home, slug } from './workflows'
 import { getPrefs } from './look'
 import { log } from './log'
+import { accountsWithModels } from './accounts'
+import { dictating } from './dictate'
 import { replaceFile } from './store'
 import { dateLocale, t } from '../shared/i18n'
 import { PUBLIC } from '../shared/cal'
@@ -189,7 +191,8 @@ export const prepped = (key: string) => listMeetings().find((m) => m.prep && m.e
 export function resumeMeeting(id: string, mic?: string): Meeting {
   canRecord()
   const old = readMeta(known(id))
-  const meta: Meeting = { ...old, endedAt: undefined, prep: undefined, ...(old.prep ? { startedAt: Date.now() } : {}) }
+  clearTimeout(autoTimers.get(id)) // summarized once this recording stops instead
+  const meta: Meeting = { ...old, endedAt: undefined, prep: undefined, auto: undefined, ...(old.prep ? { startedAt: Date.now() } : {}) }
   writeMeta(meta)
   if (old.prep) {
     writeFileSync(join(dirOf(id), 'transcript.md'), heading(meta))
@@ -290,6 +293,7 @@ function record(meta: Meeting, mic?: string) {
     state({ id, status: error ? 'error' : 'stopped', error })
     changed()
     if (lines && !quitting) fireMeeting('meeting-transcript', dirOf(id)) // on quit the workflows already stopped
+    if (lines) autoSummary(id)
   })
   changed()
 }
@@ -484,10 +488,11 @@ export function renameMeeting(id: string, to: string) {
   changed()
 }
 
-/** `template`: summarized with that one from now on; `focus`: an instruction for just this run. */
-export function summarize(id: string, model: ModelChoice, template?: string, focus?: string): string {
+/** `template`: summarized with that one from now on; `focus`: an instruction for just this run; `after`: once it's over, with why when summary.md wasn't written. */
+export function summarize(id: string, model: ModelChoice, template?: string, focus?: string, after?: (error?: string) => void): string {
+  clearTimeout(autoTimers.get(id)) // asked for by hand: the automatic one is moot
   const chatId = meetingChat(id, model, 'summary')
-  if (template) update(id, { template })
+  update(id, { ...(template ? { template } : {}), auto: after ? { running: true } : undefined })
   setMode(chatId, 'auto') // writing summary.md must not stop on a prompt, also in chats made before this
   const file = join(dirOf(id), 'summary.md')
   const before = mtime(file)
@@ -497,14 +502,19 @@ export function summarize(id: string, model: ModelChoice, template?: string, foc
   const all = listMeetings()
   const glossary = [...new Set([...all.flatMap((x) => x.label ?? []), ...all.slice(0, 30).flatMap((x) => [...(x.untitled ? [] : [x.title]), ...(x.event?.attendees.map(personName) ?? [])])])].slice(0, 80)
   const words = withoutSnapshots(read(id, 'transcript.md')).split(/\s+/).length
+  let failed = ''
   void sendMessage(chatId, SUMMARY(m, { earlier: prev && { title: prev.title, items: openItems(prev.id).items }, notes: !!read(id, 'notes.md').trim(), glossary, words, tpl: templates().find((x) => x.id === m.template), focus }))
-    .catch((err) => log('meetings', `summarize ${id}: ${err?.stack ?? err}`))
+    .catch((err) => {
+      failed = err?.message ?? String(err)
+      log('meetings', `summarize ${id}: ${err?.stack ?? err}`)
+    })
     .finally(() => {
-      if (mtime(file) <= before) return
-      update(id, { edited: undefined })
+      if (mtime(file) <= before) return after?.(failed || t('The agent stopped without writing the summary.'))
+      update(id, { edited: undefined, auto: undefined })
       nameIt(id) // before the workflows run, so they see the name
       changed()
       fireMeeting('meeting-summary', dirOf(id))
+      after?.()
     })
   return chatId
 }
@@ -741,8 +751,8 @@ const chromeMeeting = () =>
 const notify = (title: string, body: string, onClick: () => void) => systemNotify({ title, body }, onClick)
 
 async function micOn() {
-  // ponytail: any app using the mic (dictation, Siri) prompts too; match the Chrome tab only if that gets noisy
-  if (cur || Date.now() - lastPrompt < 5 * 60_000 || getPrefs().notify === false) return
+  // ponytail: any other app using the mic (macOS dictation, Siri) prompts too; match the Chrome tab only if that gets noisy
+  if (cur || dictating() || Date.now() - lastPrompt < 5 * 60_000 || getPrefs().notify === false) return
   lastPrompt = Date.now()
   const title = await chromeMeeting()
   if (cur) return
@@ -750,6 +760,69 @@ async function micOn() {
 }
 
 let quitting = false
+
+/* ---------- summarized on its own once the recording stops (Settings → Meetings), in meeting.json's `auto` so a quit doesn't lose it ---------- */
+
+const autoTimers = new Map<string, NodeJS.Timeout>()
+
+/** The recording `id` just stopped: left out, or summarized after the delay (on the next launch, when the app is quitting). */
+function autoSummary(id: string) {
+  const p = getPrefs()
+  if (!p.autoSummary || !existsSync(dirOf(id))) return
+  const m = readMeta(id)
+  const skipped = m.label && p.summarySkip?.includes(m.label) ? 'label' : (m.endedAt ?? Date.now()) - m.startedAt < (p.summaryMin ?? 2) * 60_000 ? 'short' : undefined
+  const at = Date.now() + (quitting ? 0 : (p.summaryDelay ?? 30) * 1000)
+  update(id, { auto: skipped ? { skipped } : { at } })
+  changed()
+  if (!skipped && !quitting) autoTimers.set(id, setTimeout(() => runAuto(id), at - Date.now()))
+}
+
+/** The one saved in Settings, else the first account's default (it was removed, or none was picked). */
+function summaryModel(): ModelChoice | null {
+  const k = getPrefs().summaryModel
+  const all = accountsWithModels()
+  if (k && all.some((a) => a.account.id === k.accountId)) return k
+  const model = all[0]?.models.find((x) => x.id === all[0].default) ?? all[0]?.models[0]
+  return model ? { accountId: all[0].account.id, model: model.id, effort: model.efforts.includes('high') ? 'high' : (model.efforts[0] ?? 'medium') } : null
+}
+
+/** Its wait is over (or "Summarize now"): the summary is written, and a notification says how it went. */
+export function runAuto(id: string) {
+  clearTimeout(autoTimers.get(id))
+  autoTimers.delete(id)
+  if (!existsSync(dirOf(id)) || !readMeta(id).auto?.at) return // deleted, skipped, or summarized by hand meanwhile
+  const model = summaryModel()
+  const open = () => showApp() && send('meetings:open', { id })
+  const failed = (error: string) => {
+    if (existsSync(dirOf(id))) update(id, { auto: { error } })
+    changed()
+    notify(t('No summary for {title}', { title: readMeta(id).title }), error, open)
+  }
+  if (!model) return failed(t('No agent to write it: add an account first.'))
+  summarize(id, model, undefined, undefined, (error) => {
+    if (error) return failed(error)
+    const m = readMeta(id)
+    const n = actionItems(read(id, 'summary.md')).length
+    notify(t('Summary ready · {title}', { title: m.title }), n ? t('{n} action items. Click to open.', { n }) : t('Click to open.'), open)
+  })
+  changed()
+}
+
+/** "Skip": this one stays unsummarized until asked. */
+export function skipAuto(id: string) {
+  clearTimeout(autoTimers.get(id))
+  autoTimers.delete(id)
+  update(known(id), { auto: undefined })
+  changed()
+}
+
+/** On launch: the ones a quit (or crash) left waiting run now. */
+export function resumeAutos() {
+  for (const m of listMeetings()) if (m.auto?.at || m.auto?.running) {
+    if (m.auto.running) update(m.id, { auto: { at: Date.now() } }) // it was cut off midway
+    runAuto(m.id)
+  }
+}
 /** On quit: the recording ends where it is, once meetingd flushed what it was still hearing (its close handler keeps it and sets a later endedAt), and the mic watcher goes. */
 export function stopAll(): Promise<void> {
   const c = cur
