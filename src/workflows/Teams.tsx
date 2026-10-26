@@ -6,6 +6,7 @@ import { call, errText, mod, kbd } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { TEAM_ICON, teamLine } from '../panes/ChatPane'
 import { TEMPLATES, fromTemplate } from './teamTemplates'
+import { useKept } from './kept'
 import { t } from '../../shared/i18n'
 import type { ModelChoice, PermissionMode, Team, TeamDraft, Worker } from '../../shared/types'
 
@@ -92,7 +93,7 @@ export function TeamsView() {
 }
 
 function Editor({ initial }: { initial: Team }) {
-  const [f, setF] = useState(initial)
+  const [f, setF, forget] = useKept(`team:${initial.id || 'new'}`, initial, (x) => core(x) !== core(initial))
   const upd = (p: Partial<Team>) => setF((x) => ({ ...x, ...p }))
   const setWorker = (i: number, p: Partial<Worker>) => setF((x) => ({ ...x, workers: x.workers.map((w, j) => (j === i ? { ...w, ...p } : w)) }))
   const isNew = !initial.id
@@ -117,6 +118,7 @@ function Editor({ initial }: { initial: Team }) {
       try {
         const saved = await call('teams:save', { ...f, error: undefined })
         setF(saved)
+        if (isNew) forget()
         set({ teamSel: saved.id })
         await refreshTeams()
         if (isNew) toast(t('Saved. Use it from New terminal → Orchestrate… in any project.'))
@@ -134,6 +136,7 @@ function Editor({ initial }: { initial: Team }) {
     yes: t('Delete team'),
     onYes: async () => {
       await call('teams:delete', initial.id)
+      forget()
       set({ teamSel: null })
     },
   })
@@ -158,7 +161,7 @@ function Editor({ initial }: { initial: Team }) {
       </div>
       <div className={`wbody wteam${isNew ? ' tpls' : ''}`}>
         <div className="wform">
-          <Builder f={f} onDraft={(d) => upd({ name: d.name, model: d.model, mode: d.mode, workers: d.workers, instructions: d.instructions })} />
+          <Builder k={`team:${initial.id || 'new'}`} f={f} onDraft={(d) => upd({ name: d.name, model: d.model, mode: d.mode, workers: d.workers, instructions: d.instructions })} />
           <label className="wl">{t('Name')}
             <input value={f.name} placeholder={t('Build & review')} onChange={(e) => upd({ name: e.target.value })} />
           </label>
@@ -249,8 +252,8 @@ function Templates({ cur, onPick }: { cur: string; onPick: (x: Team) => void }) 
 }
 
 /** A sentence in, a team out: the picked model drafts the orchestrator, the workers and the instructions (or changes them). */
-function Builder({ f, onDraft }: { f: Team; onDraft: (d: TeamDraft) => void }) {
-  const [text, setText] = useState('')
+function Builder({ k, f, onDraft }: { k: string; f: Team; onDraft: (d: TeamDraft) => void }) {
+  const [text, setText] = useKept(`${k}:prompt`, '', (x) => !!x.trim())
   const [model, setModel] = useState<ModelChoice | null>(() => defaultModel())
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string>()

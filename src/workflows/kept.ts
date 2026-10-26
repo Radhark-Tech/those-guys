@@ -1,0 +1,18 @@
+import { useEffect, useRef, useState } from 'react'
+
+// Unsaved edits outlive the editor, so hopping to another tab or view and back keeps them, like a chat's draft.
+const kept = new Map<string, unknown>()
+
+/** `useState` kept under `key` when the component goes away while `keep(value)` holds; `forget()` drops it for good (saved, deleted). */
+export function useKept<T>(key: string, initial: T, keep: (v: T) => boolean) {
+  const [v, setV] = useState<T>(() => (kept.has(key) ? (kept.get(key) as T) : initial))
+  const cur = useRef({ v, keep, gone: false })
+  cur.current.v = v
+  cur.current.keep = keep
+  useEffect(() => () => {
+    const c = cur.current
+    if (!c.gone && c.keep(c.v)) kept.set(key, c.v)
+    else kept.delete(key)
+  }, [key])
+  return [v, setV, () => { cur.current.gone = true }] as const
+}

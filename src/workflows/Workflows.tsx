@@ -7,6 +7,7 @@ import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane } from '../panes/ChatPane'
 import { TeamsView, WfTabs, SHIP_ON } from './Teams'
 import { ShipView } from './Ship'
+import { useKept } from './kept'
 import { t, dateLocale } from '../../shared/i18n'
 import type { MeetingEvent, ModelChoice, PermissionMode, Workflow, WorkflowDraft, WorkflowRun } from '../../shared/types'
 
@@ -108,7 +109,7 @@ function FlowsView() {
 
 function Editor({ initial }: { initial: Workflow }) {
   const projects = useApp((s) => s.projects)
-  const [f, setF] = useState(initial)
+  const [f, setF, forget] = useKept(`wf:${initial.id || 'new'}`, initial, (x) => core(x) !== core(initial))
   const upd = (p: Partial<Workflow>) => setF((x) => ({ ...x, ...p }))
   const isNew = !initial.id
   // what the form was last in step with; the recipe changing on disk (hand edit, a toggle) replaces an unedited form
@@ -137,6 +138,7 @@ function Editor({ initial }: { initial: Workflow }) {
       try {
         const saved = await call('workflows:save', { ...w, schedule: w.schedule?.trim() || null, runs: undefined, modelGone: undefined, error: undefined })
         if (!onlyThis) setF(saved)
+        if (isNew) forget()
         set({ wfSel: { id: saved.id } })
         await refreshWorkflows()
         if (isNew) toast(saved.schedule || saved.on ? t('Saved, and paused. Switch it on to run on its own.') : t('Saved. Run it from here or from the project’s bottom bar.'))
@@ -164,6 +166,7 @@ function Editor({ initial }: { initial: Workflow }) {
     yes: t('Delete workflow'),
     onYes: async () => {
       await call('workflows:delete', initial.id)
+      forget()
       set({ wfSel: { id: null } })
     },
   })
@@ -206,7 +209,7 @@ function Editor({ initial }: { initial: Workflow }) {
       )}
       <div className="wbody">
         <div className="wform">
-          <Builder f={f} isNew={isNew} onDraft={(d, model) => upd({ name: d.name, prompt: d.prompt, schedule: d.schedule, ...(d.schedule ? { on: null } : {}), ...(isNew ? { model: { ...model, model: 'default' } } : {}) })} />
+          <Builder k={`wf:${initial.id || 'new'}`} f={f} isNew={isNew} onDraft={(d, model) => upd({ name: d.name, prompt: d.prompt, schedule: d.schedule, ...(d.schedule ? { on: null } : {}), ...(isNew ? { model: { ...model, model: 'default' } } : {}) })} />
           <label className="wl">{t('Name')}
             <input value={f.name} placeholder={t('Release notes')} onChange={(e) => upd({ name: e.target.value })} />
           </label>
@@ -283,9 +286,9 @@ function useNext(schedule: string | null) {
 }
 
 /** A sentence in, a draft out: the picked agent writes the name, schedule and prompt (or changes the current ones). */
-function Builder({ f, isNew, onDraft }: { f: Workflow; isNew: boolean; onDraft: (d: WorkflowDraft, model: ModelChoice) => void }) {
+function Builder({ k, f, isNew, onDraft }: { k: string; f: Workflow; isNew: boolean; onDraft: (d: WorkflowDraft, model: ModelChoice) => void }) {
   const active = useApp((s) => s.projects.find((p) => p.id === s.active)?.path)
-  const [text, setText] = useState('')
+  const [text, setText] = useKept(`${k}:prompt`, '', (x) => !!x.trim())
   const [model, setModel] = useState<ModelChoice | null>(() => defaultModel())
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string>()
