@@ -1371,6 +1371,7 @@ export const PT: Record<string, string> = {
   'Drafts': 'Rascunhos',
   'Hide drafts': 'Esconder rascunhos',
   'Only drafts': 'Só rascunhos',
+  'Only this project’s PRs': 'Só os PRs deste projeto',
   'Author': 'Autor',
   'Mine': 'Meus',
   'Not mine': 'Não meus',

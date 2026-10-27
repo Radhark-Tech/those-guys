@@ -44,6 +44,7 @@ vi.mock('node:fs/promises', async (orig) => {
     mkdtemp: async (p: string) => (h.fakeDirs.size ? [...h.fakeDirs.keys()][0] : real.mkdtemp(p)),
     readdir: async (p: string, ...r: unknown[]) => (h.fakeDirs.has(p) ? h.fakeDirs.get(p)! : h.fakeDirs.size && p.endsWith('mnt') ? ['Those guys.app'] : (real.readdir as any)(p, ...r)),
     rename: async (a: string, b: string) => (h.fakeDirs.size ? undefined : real.rename(a, b)), // ditto is faked: nothing to move
+    access: async (p: string, m?: number) => (p === '/Applications' ? undefined : real.access(p, m)), // writable, though CI's Linux has none
   }
 })
 

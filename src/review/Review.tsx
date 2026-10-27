@@ -1,7 +1,7 @@
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
-import { useApp, get, set, acct, acctLogo, modelLabel, defaultModel, effortLabel, toast, ago, type Side as WinSide } from '../state/store'
+import { useApp, get, set, acct, acctLogo, modelLabel, defaultModel, effortLabel, toast, ago, SideCtx, type Side as WinSide } from '../state/store'
 import { refreshPrs, openPr, loadChat, addProject, prFilter, setPrFilter, followUpPr, splitSide, closeSide, type PrFilter } from '../state/actions'
 import { popAt, closePop, menuAt, confirmDlg } from '../ui'
 import { call, errText, isLinux, isWin, mod, kbd } from '../api'
@@ -111,6 +111,7 @@ const prKey = (p: { repo: string; number: number }) => `${p.repo}#${p.number}`
 const SEEN_KEY = 'tg.prSeen'
 const VIEW_KEY = 'tg.prView'
 const REST_KEY = 'tg.prRest'
+const HERE_KEY = 'tg.prHere' // only the PRs of the side's project
 /** When the list was last marked seen, and each PR's last update as it was then (or when you opened it). */
 type Seen = { at: number; prs: Record<string, number> }
 type Fresh = 'ask' | 'new' | 'changed'
@@ -175,7 +176,11 @@ const Avatar = ({ login, size }: { login: string; size: number }) => (
 
 /** The PRs asked of you (or all in the repos open here) on the left, filtered and grouped by repo; the open one on the right. */
 export function ReviewView() {
-  const prs = useApp((s) => s.prs)
+  const side = useContext(SideCtx)
+  const pid = useApp((s) => s.sides[side]?.pid)
+  const [here, setHere] = useState(() => stored<boolean>(HERE_KEY) ?? false)
+  const all = useApp((s) => s.prs)
+  const prs = useMemo(() => (here && pid ? all?.filter((p) => p.projectId === pid) : all), [all, here, pid])
   const sel = useApp((s) => s.prSel)
   const projects = useApp((s) => s.projects)
   const [gh, setGh] = useState<'missing' | 'login' | 'ready' | null>(null)
@@ -305,6 +310,7 @@ export function ReviewView() {
     <div className="rsearch">
       <input className="sfind" type="search" value={q} placeholder={t('GitHub filter: -author:dependabot[bot]')} aria-label={t('GitHub filter')} title={t('GitHub’s search syntax, like -author:dependabot[bot] label:bug draft:false. Enter applies it.')}
         onChange={(e) => (setQ(e.target.value), !e.target.value && filter({ q: '' }))} onKeyDown={(e) => e.key === 'Enter' && filter({ q: q.trim() })} onBlur={() => filter({ q: q.trim() })} />
+      {pid && <button className="rfbtn" aria-pressed={here} title={t('Only this project’s PRs')} aria-label={t('Only this project’s PRs')} onClick={() => (setHere(!here), keep(HERE_KEY, !here))}><Ic d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></button>}
       <button className="rfbtn" aria-pressed={!!f.q} title={t('Filters')} aria-label={t('Filters')} onClick={pickFilters}><Ic d="M3 4h18l-7 8.5V19l-4 2v-8.5z" /></button>
     </div>
   )
@@ -319,7 +325,7 @@ export function ReviewView() {
           <button className="btn" onClick={() => void load(true)}>{t('Check again')}</button>
         </div>
       )}
-      {gh === 'ready' && prs?.length === 0 && <p className="sempty">{f.q ? t('No PR matches this filter.') : f.scope === 'repos' ? t('No open PRs in the repos open here.') : t('Nothing waiting for your review.')}</p>}
+      {gh === 'ready' && prs?.length === 0 && <p className="sempty">{f.q || (here && pid) ? t('No PR matches this filter.') : f.scope === 'repos' ? t('No open PRs in the repos open here.') : t('Nothing waiting for your review.')}</p>}
       {(gh === null || (gh === 'ready' && !prs)) && <Loader label={t('those guys are asking GitHub')} />}
     </>
   )
