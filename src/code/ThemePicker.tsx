@@ -6,7 +6,7 @@ import { APP_THEMES } from './theme'
 import { previewTheme, type EditorThemePick } from './vscode'
 import { editorPrefs, setEditorPref } from './editorPrefs'
 import { openLookPrompt } from '../chrome/LookPrompt'
-import { fuzzy } from './QuickOpen'
+import { fuzzy } from './fuzzy'
 import { Ci } from './Ci'
 
 /* The Code tab's palette button: VS Code's color theme picker. Arrow keys preview, Enter keeps, Esc puts the old one back.

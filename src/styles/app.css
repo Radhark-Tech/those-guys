@@ -1052,6 +1052,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .sfile small { color:var(--faint); overflow:hidden; text-overflow:ellipsis; font-size:10.5px }
 .sfile .cnt { margin-left:auto; font-size:10px; color:var(--pane); background:var(--faint); border-radius:6px; padding:0 5px }
 .sline { padding-left:26px; color:var(--muted) }
+.search .fl:focus-visible { background:color-mix(in srgb, var(--codex) 16%, var(--raised)); outline:none }
 .sline .ln { color:var(--faint); width:32px; text-align:right; flex:none }
 .qscrim { background:rgba(0,0,0,.25) }
 .qopen { margin-top:52px; width:620px; background:var(--pane); border:1px solid var(--line2); border-radius:8px; box-shadow:var(--shadow); overflow:hidden }

@@ -12,6 +12,9 @@ type Query = SearchOpts & { q: string; repl: string; showRepl: boolean; showGlob
 
 // the query survives switching panels, like VS Code's
 const last = new Map<string, Query>()
+const MAX_HITS = 10_000 // the backend stops there
+let tokens = 0 // tells this search's streamed batches from an older one's, across panels
+
 const blank: Query = { q: '', repl: '', showRepl: false, showGlobs: false, regex: false, caseSensitive: false, wholeWord: false, include: '', exclude: '' }
 
 /** The line around the match, with the match marked (and its replacement, while replacing). */
@@ -34,10 +37,12 @@ export function SearchPanel({ pid }: { pid: string }) {
   const [s, setS] = useState<Query>(last.get(pid) ?? blank)
   const [hits, setHits] = useState<Hit[] | null>(null)
   const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
   const [folded, setFolded] = useState<Record<string, boolean>>({})
   const [run, setRun] = useState(0) // bump to search again (after replacing)
   const input = useRef<HTMLInputElement>(null)
   const seq = useRef(0)
+  const fresh = useRef(0) // the search the hits on screen came from
   const set = (p: Partial<Query>) => setS((x) => ({ ...x, ...p }))
   const opts = (): SearchOpts => ({ regex: s.regex, caseSensitive: s.caseSensitive, wholeWord: s.wholeWord, include: s.include, exclude: s.exclude })
 
@@ -46,22 +51,33 @@ export function SearchPanel({ pid }: { pid: string }) {
     input.current?.select()
   }, [])
   useEffect(() => void last.set(pid, s), [pid, s])
+  // hits stream in while rg runs: the first batch replaces the last search's results, later ones add to them
+  useEffect(() => window.tg.on((ch, p) => {
+    if (ch !== 'search:hits' || p?.token !== seq.current) return
+    setHits((h) => (fresh.current === p.token && h ? [...h, ...p.hits] : p.hits))
+    fresh.current = p.token
+  }), [])
   useEffect(() => {
-    const n = ++seq.current // clearing the query outdates a search still running too
+    const n = (seq.current = ++tokens) // clearing the query outdates a search still running too
     if (!s.q) {
       setHits(null)
+      setBusy(false)
       return
     }
     const timer = setTimeout(async () => {
+      setBusy(true)
       let e = ''
-      const r = await call('fs:search', pid, s.q, opts()).catch((x) => ((e = errText(x)), []))
-      if (n === seq.current) (setHits(r), setErr(e))
+      const r = await call('fs:search', pid, s.q, { ...opts(), token: n }).catch((x) => ((e = errText(x)), []))
+      if (n === seq.current) (setHits(r), setErr(e), setBusy(false), (fresh.current = n))
     }, 220)
     return () => clearTimeout(timer)
   }, [s.q, s.regex, s.caseSensitive, s.wholeWord, s.include, s.exclude, pid, run])
 
+  // a file with more than 10 hits starts collapsed, like VS Code, so one noisy file doesn't bury the rest
+  const shut = (path: string, hs: Hit[]) => folded[path] ?? hs.length > 10
   const groups = new Map<string, Hit[]>()
-  for (const h of hits ?? []) groups.set(h.path, [...(groups.get(h.path) ?? []), h])
+  // rg finishes files in any order: by path, so results don't reshuffle as you type
+  for (const h of [...(hits ?? [])].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) groups.set(h.path, [...(groups.get(h.path) ?? []), h])
 
   // literal replacement preview; regex replacements ($1…) show as typed
   const repl = s.showRepl ? s.repl : null
@@ -74,12 +90,21 @@ export function SearchPanel({ pid }: { pid: string }) {
     }
     setRun((r) => r + 1)
   }
+  // ↓ from the query into the results, ↑↓ between them, ↑ off the top back to the query
+  const nav = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('.sfile, .sline')]
+    const i = rows.indexOf(document.activeElement as HTMLElement)
+    if (i < 0 && (e.target !== input.current || e.key === 'ArrowUp')) return
+    e.preventDefault()
+    ;(e.key === 'ArrowDown' ? rows[i + 1] : rows[i - 1] ?? input.current)?.focus()
+  }
   const toggle = (k: 'regex' | 'caseSensitive' | 'wholeWord', label: string, title: string) => (
     <button className={s[k] ? 'on' : ''} title={title} aria-pressed={!!s[k]} onClick={() => set({ [k]: !s[k] })}>{label}</button>
   )
 
   return (
-    <div className="search">
+    <div className="search" onKeyDown={nav}>
       <div className="vhead">
         {t('Search')}
         <span className="grow" />
@@ -114,18 +139,18 @@ export function SearchPanel({ pid }: { pid: string }) {
           <label>{t('files to exclude')}<input value={s.exclude} onChange={(e) => set({ exclude: e.target.value })} placeholder={t('e.g. **/*.test.ts, docs')} /></label>
         </div>
       )}
-      {hits && <div className="shint">{err || (hits.length ? t('{n} results in {files} files', { n: `${hits.length}${hits.length >= 2000 ? '+' : ''}`, files: groups.size }) : t('No results'))}</div>}
+      {(hits || busy) && <div className="shint">{err || (hits?.length ? t('{n} results in {files} files', { n: hits.length, files: groups.size }) : busy ? t('Searching…') : t('No results'))}{!err && hits && hits.length >= MAX_HITS && <> · {t('only the first {n}: narrow the search', { n: MAX_HITS.toLocaleString() })}</>}</div>}
       {[...groups].map(([path, hs]) => (
         <div key={path}>
-          <div className="fl sfile" role="button" tabIndex={0} onClick={() => setFolded((f) => ({ ...f, [path]: !f[path] }))} title={path} draggable onDragStart={(e) => dragFiles(e, [abs(pid, path)])}>
-            <span className="tw"><Ci name="chevron-right" className={`chev${folded[path] ? '' : ' open'}`} /></span>
+          <div className="fl sfile" role="button" tabIndex={0} aria-expanded={!shut(path, hs)} onClick={() => setFolded((f) => ({ ...f, [path]: !shut(path, hs) }))} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setFolded((f) => ({ ...f, [path]: !shut(path, hs) })))} title={path} draggable onDragStart={(e) => dragFiles(e, [abs(pid, path)])}>
+            <span className="tw"><Ci name="chevron-right" className={`chev${shut(path, hs) ? '' : ' open'}`} /></span>
             <FileIcon name={path.split('/').pop()!} />
             <span className="nm">{path.split('/').pop()}</span>
             <small>{path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''}</small>
             {s.showRepl && <button className="srepl" title={t('Replace in this file')} onClick={(e) => { e.stopPropagation(); replace([path]) }}>{t('Replace')}</button>}
             <span className="cnt">{hs.length}</span>
           </div>
-          {!folded[path] && hs.map((h) => (
+          {!shut(path, hs) && hs.map((h) => (
             <button key={`${h.line}:${h.col}`} className="fl sline" draggable onDragStart={(e) => dragFiles(e, [abs(pid, h.path)])} onClick={() => openFile(pid, abs(pid, h.path), { preview: true, line: h.line, col: h.col })} onDoubleClick={() => openFile(pid, abs(pid, h.path), { line: h.line, col: h.col })}>
               <span className="ln">{h.line}</span>
               <Line h={h} repl={repl} />

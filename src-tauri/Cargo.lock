@@ -4843,6 +4843,7 @@ dependencies = [
  "dirs 6.0.0",
  "fontdue",
  "futures-util",
+ "glob",
  "image",
  "keepawake",
  "keyring",

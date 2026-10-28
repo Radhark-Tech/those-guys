@@ -612,6 +612,8 @@ export const PT: Record<string, string> = {
   'e.g. src, *.ts': 'ex.: src, *.ts',
   'e.g. **/*.test.ts, docs': 'ex.: **/*.test.ts, docs',
   '{n} results in {files} files': '{n} resultados em {files} arquivos',
+  'Searching…': 'Pesquisando…',
+  'only the first {n}: narrow the search': 'só os primeiros {n}: refine a pesquisa',
   'No results': 'Nenhum resultado',
   'Replace in this file': 'Substituir neste arquivo',
   'Click to fit': 'Clique para ajustar',

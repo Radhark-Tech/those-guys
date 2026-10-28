@@ -124,6 +124,7 @@ export interface SearchOpts {
   wholeWord?: boolean
   include?: string
   exclude?: string
+  token?: number // batches arrive as `search:hits` events carrying it while the search runs
 }
 
 export interface ProviderStat {

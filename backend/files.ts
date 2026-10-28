@@ -132,15 +132,17 @@ const globs = (list: string | undefined, neg: boolean) =>
 export function matcher(query: string, o: SearchOpts): RegExp {
   let src = o.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   if (o.wholeWord) src = `(?<!\\w)(?:${src})(?!\\w)` // rg -w: no word character right outside, so `--force` matches in `run --force`
-  const insensitive = !o.caseSensitive && !/[A-Z]/.test(o.regex ? query.replace(/\\./g, '') : query) // ripgrep's smart case: `\S` is no capital
-  return new RegExp(src, insensitive ? 'gim' : 'gm')
+  return new RegExp(src, o.caseSensitive ? 'gm' : 'gim') // case-insensitive unless asked, like VS Code
 }
+
+/** Most hits a search returns; the panel says when it stopped there. */
+const MAX_HITS = 10_000
 
 export async function search(root: string, query: string, o: SearchOpts): Promise<SearchHit[]> {
   if (!query) return []
   const hits: SearchHit[] = []
   try {
-    const args = ['--json', '--max-count', '50', '--max-columns', '300', o.caseSensitive ? '--case-sensitive' : '--smart-case', ...(o.regex ? [] : ['--fixed-strings']), ...(o.wholeWord ? ['-w'] : []), ...globs(o.include, false), ...globs(o.exclude, true), '--path-separator', '/', '--', query, '.']
+    const args = ['--json', '--no-messages', o.caseSensitive ? '--case-sensitive' : '--ignore-case', ...(o.regex ? [] : ['--fixed-strings']), ...(o.wholeWord ? ['-w'] : []), ...globs(o.include, false), ...globs(o.exclude, true), '--hidden', '-g', '!.git', '--path-separator', '/', '--', query, '.']
     const { stdout } = await run(rgCommand(root), args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }).catch((e) => {
       if (e.code === 'ENOENT') throw e // no rg: fall back to git grep below
       if (e.code === 2 && !e.stdout) throw Object.assign(new Error(String(e.stderr).trim().split('\n').pop() || t('Search failed')), { shown: true })
@@ -156,7 +158,7 @@ export async function search(root: string, query: string, o: SearchOpts): Promis
         const col = bytes.subarray(0, sm.start).toString().length + 1
         hits.push({ path: m.path.text.replace(/^\.\//, ''), line: m.line_number, col, len: bytes.subarray(sm.start, sm.end).toString().length, text })
       }
-      if (hits.length >= 2000) break
+      if (hits.length >= MAX_HITS) break
     }
     return hits
   } catch (err: any) {
@@ -165,7 +167,7 @@ export async function search(root: string, query: string, o: SearchOpts): Promis
       if (e.code !== 1) throw new Error(String(e.stderr).trim().split('\n').pop() || t('Search is unavailable: install ripgrep, or open a git repo'))
       return { stdout: e.stdout ?? '' } // exit 1 is just "no matches"
     })
-    for (const line of String(stdout).split('\n').slice(0, 2000)) {
+    for (const line of String(stdout).split('\n').slice(0, MAX_HITS)) {
       const m = line.match(/^(.*?):(\d+):(\d+):(.*)$/)
       if (m) hits.push({ path: m[1], line: +m[2], col: +m[3], len: o.regex ? 0 : query.length, text: m[4] })
     }

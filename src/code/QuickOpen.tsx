@@ -9,34 +9,7 @@ import { lastEditor, monaco, shortcutOf, toggleWordWrap } from './vscode'
 import { symbols, type Sym } from './outline'
 import { FileIcon } from '../look'
 import { t } from '../../shared/i18n'
-
-/** Where a subsequence match puts each query char (the first fit); [] when it doesn't match. */
-export function hits(query: string, s: string): number[] {
-  const p = s.toLowerCase()
-  const at: number[] = []
-  for (const ch of query.toLowerCase().replace(/\s+/g, '')) {
-    const i = p.indexOf(ch, at.length ? at[at.length - 1] + 1 : 0)
-    if (i < 0) return []
-    at.push(i)
-  }
-  return at
-}
-
-/** Subsequence match, scored so filename hits, consecutive runs and word starts win. */
-export function fuzzy(query: string, path: string): number {
-  if (!query.trim()) return 1
-  const at = hits(query, path)
-  if (!at.length) return 0
-  const p = path.toLowerCase()
-  const nameStart = p.lastIndexOf('/') + 1
-  let score = 0
-  let run = 0
-  at.forEach((i, k) => {
-    run = i === (k ? at[k - 1] + 1 : 0) ? run + 1 : 0
-    score += 1 + run * 3 + (i >= nameStart ? 4 : 0) + (i === 0 || '/._-'.includes(p[i - 1]) ? 3 : 0)
-  })
-  return score - p.length * 0.01
-}
+import { fuzzy, hits } from './fuzzy'
 
 /** A shortcut as keycaps: one per chord (⌘K ⌘\\), else one per modifier and the key. */
 export const chips = (s: string) => (s.includes(' ') ? s.split(' ') : s.length > 2 && s.includes('+') ? s.split('+') : s.match(/[⌘⌃⌥⇧]|[^⌘⌃⌥⇧]+/g) ?? [s])

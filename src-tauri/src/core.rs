@@ -6,11 +6,11 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::Write,
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     thread,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const HIDDEN: [&str; 7] = [
@@ -1330,35 +1330,50 @@ fn search_regex(query: &str, options: &Value) -> Result<Regex, String> {
         // same as rg -w: no word character right outside the match, so `--force` still matches in `run --force`
         source = format!(r"\b{{start-half}}(?:{source})\b{{end-half}}");
     }
-    // rg's smart case only counts literal letters: in a regex, `\S` or `\W` is not an uppercase letter
-    let mut escaped = false;
-    let has_upper = query.chars().any(|ch| {
-        let literal = !escaped || !regex;
-        escaped = !escaped && ch == '\\';
-        literal && ch.is_uppercase()
-    });
-    let smart_case = !options
+    // case-insensitive unless asked, like VS Code (rg gets --ignore-case)
+    if !options
         .get("caseSensitive")
         .and_then(Value::as_bool)
         .unwrap_or(false)
-        && !has_upper;
-    if smart_case {
+    {
         source = format!("(?i){source}");
     }
     // `^` and `$` per line, like the search that found the hits (TS used flags `gm`)
     Regex::new(&format!("(?m){source}")).map_err(|error| error.to_string())
 }
 
+/// Most hits a search returns; the panel says when it stopped there.
+const MAX_HITS: usize = 10_000;
+
 fn search(root: &Path, query: &str, options: &Value) -> Result<Value, String> {
+    search_streaming(root, query, options, &mut |_| {})
+}
+
+/// Sends what's new at most every 100ms, so the window shows hits while the search is still going.
+struct Batches<'a> {
+    sent: usize,
+    last: Instant,
+    send: &'a mut dyn FnMut(&[Value]),
+}
+
+impl Batches<'_> {
+    fn offer(&mut self, hits: &[Value]) {
+        if hits.len() > self.sent && self.last.elapsed() >= Duration::from_millis(100) {
+            (self.send)(&hits[self.sent..]);
+            self.sent = hits.len();
+            self.last = Instant::now();
+        }
+    }
+}
+
+/// The search, handing each batch of hits to `on_hits` as rg finds them; the whole list is still returned at the end.
+pub fn search_streaming(root: &Path, query: &str, options: &Value, on_hits: &mut dyn FnMut(&[Value])) -> Result<Value, String> {
     if query.is_empty() {
         return Ok(json!([]));
     }
     let mut args = vec![
         "--json".into(),
-        "--max-count".into(),
-        "50".into(),
-        "--max-columns".into(),
-        "300".into(),
+        "--no-messages".into(), // unreadable files: skip them quietly (a bad regex still errors)
         if options
             .get("caseSensitive")
             .and_then(Value::as_bool)
@@ -1366,7 +1381,7 @@ fn search(root: &Path, query: &str, options: &Value) -> Result<Value, String> {
         {
             "--case-sensitive".into()
         } else {
-            "--smart-case".into()
+            "--ignore-case".into()
         },
     ];
     if !options
@@ -1391,6 +1406,8 @@ fn search(root: &Path, query: &str, options: &Value) -> Result<Value, String> {
         options.get("exclude").and_then(Value::as_str),
         true,
     ));
+    // dotfiles too (.github, .env.example), like VS Code; .gitignore still applies
+    args.extend(["--hidden".into(), "-g".into(), "!.git".into()]);
     args.extend([
         "--path-separator".into(),
         "/".into(),
@@ -1398,109 +1415,124 @@ fn search(root: &Path, query: &str, options: &Value) -> Result<Value, String> {
         query.into(),
         ".".into(),
     ]);
-    let output = rg_command().args(&args).current_dir(root).output();
-    let output = match output {
-        Ok(output) => output,
+    let child = rg_command()
+        .args(&args)
+        .current_dir(root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match child {
+        Ok(child) => child,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(git_search(root, query, options));
+            return scan_search(root, query, options, on_hits);
         }
         Err(error) => return Err(error.to_string()),
     };
-    if !output.status.success() && output.status.code() != Some(1) && output.stdout.is_empty() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
-    }
+    let mut batches = Batches { sent: 0, last: Instant::now(), send: on_hits };
     let mut hits = Vec::new();
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        if !line.starts_with(r#"{"type":"match""#) {
-            continue;
-        }
-        let Ok(value) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        let Some(data) = value.get("data") else {
-            continue;
-        };
-        let Some(path) = data.pointer("/path/text").and_then(Value::as_str) else {
-            continue;
-        };
-        let path = path.strip_prefix("./").unwrap_or(path);
-        let line_number = data.get("line_number").and_then(Value::as_u64).unwrap_or(0);
-        let raw_text = data
-            .pointer("/lines/text")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let text = raw_text.strip_suffix('\n').unwrap_or(raw_text);
-        let matches = data
-            .get("submatches")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_else(|| vec![json!({ "start": 0, "end": 0 })]);
-        for matched in matches {
-            let start = matched.get("start").and_then(Value::as_u64).unwrap_or(0) as usize;
-            let end = matched
-                .get("end")
-                .and_then(Value::as_u64)
-                .unwrap_or(start as u64) as usize;
-            let Some(prefix) = text.get(..start) else {
-                continue;
-            };
-            let Some(found) = text.get(start..end) else {
-                continue;
-            };
-            hits.push(json!({ "path": path, "line": line_number, "col": prefix.chars().count() + 1, "len": found.chars().count(), "text": text }));
-            if hits.len() >= 2000 {
-                return Ok(json!(hits));
+    if let Some(stdout) = child.stdout.take() {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            rg_hits(&line, &mut hits);
+            if hits.len() >= MAX_HITS {
+                hits.truncate(MAX_HITS);
+                let _ = child.kill();
+                break;
             }
+            batches.offer(&hits);
         }
+    }
+    let output = child.wait_with_output().map_err(|error| error.to_string())?;
+    if hits.is_empty() && !output.status.success() && output.status.code() != Some(1) {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
     Ok(json!(hits))
 }
 
-fn git_search(root: &Path, query: &str, options: &Value) -> Value {
-    let mut args = vec!["grep", "-n", "--column"];
-    if !options
-        .get("caseSensitive")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        args.push("-i");
+/// The hits in one line of `rg --json` (none unless it's a match).
+fn rg_hits(line: &str, hits: &mut Vec<Value>) {
+    if !line.starts_with(r#"{"type":"match""#) {
+        return;
     }
-    if options
-        .get("wholeWord")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        args.push("-w");
-    }
-    args.push(
-        if options
-            .get("regex")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
-            "-E"
-        } else {
-            "-F"
-        },
-    );
-    args.extend(["--", query]);
-    let Ok(output) = Command::new("git").args(args).current_dir(root).output() else {
-        return json!([]);
+    let Ok(value) = serde_json::from_str::<Value>(line) else {
+        return;
     };
-    let mut hits = Vec::new();
-    for line in String::from_utf8_lossy(&output.stdout).lines().take(2000) {
-        let Some((path, rest)) = line.split_once(':') else {
+    let Some(data) = value.get("data") else {
+        return;
+    };
+    let Some(path) = data.pointer("/path/text").and_then(Value::as_str) else {
+        return;
+    };
+    let path = path.strip_prefix("./").unwrap_or(path);
+    let line_number = data.get("line_number").and_then(Value::as_u64).unwrap_or(0);
+    let raw_text = data
+        .pointer("/lines/text")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let text = raw_text.strip_suffix('\n').unwrap_or(raw_text);
+    let matches = data
+        .get("submatches")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_else(|| vec![json!({ "start": 0, "end": 0 })]);
+    for matched in matches {
+        let start = matched.get("start").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let end = matched
+            .get("end")
+            .and_then(Value::as_u64)
+            .unwrap_or(start as u64) as usize;
+        let Some(prefix) = text.get(..start) else {
             continue;
         };
-        let Some((line_number, rest)) = rest.split_once(':') else {
+        let Some(found) = text.get(start..end) else {
             continue;
         };
-        let Some((column, text)) = rest.split_once(':') else {
-            continue;
-        };
-        hits.push(json!({ "path": path, "line": line_number.parse::<u64>().unwrap_or(0), "col": column.parse::<u64>().unwrap_or(0), "len": if options.get("regex").and_then(Value::as_bool).unwrap_or(false) { 0 } else { query.chars().count() }, "text": text }));
+        hits.push(json!({ "path": path, "line": line_number, "col": prefix.chars().count() + 1, "len": found.chars().count(), "text": text }));
     }
-    json!(hits)
+}
+
+/// Include/exclude globs as rg reads them: one without a slash matches a name anywhere in the path.
+fn glob_match(list: Option<&str>, path: &str) -> bool {
+    let globs = glob_args(list, false);
+    globs.iter().skip(1).step_by(2).any(|glob| {
+        let Ok(pattern) = glob::Pattern::new(glob) else {
+            return false;
+        };
+        let options = glob::MatchOptions { require_literal_separator: glob.contains('/'), ..Default::default() };
+        pattern.matches_with(path, options)
+            || (!glob.contains('/') && path.split('/').any(|part| pattern.matches(part)))
+    })
+}
+
+/// No rg installed: the same search in-process, over quick open's file list (git's view, untracked included).
+fn scan_search(root: &Path, query: &str, options: &Value, on_hits: &mut dyn FnMut(&[Value])) -> Result<Value, String> {
+    let regex = search_regex(query, options)?;
+    let mut batches = Batches { sent: 0, last: Instant::now(), send: on_hits };
+    let include = options.get("include").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+    let exclude = options.get("exclude").and_then(Value::as_str);
+    let files = all_files(root);
+    let mut hits = Vec::new();
+    for path in files.as_array().into_iter().flatten().filter_map(Value::as_str) {
+        if include.is_some_and(|list| !glob_match(Some(list), path)) || glob_match(exclude, path) {
+            continue;
+        }
+        let Ok(bytes) = fs::read(root.join(path)) else {
+            continue;
+        };
+        if bytes.len() > 4 << 20 || bytes.iter().take(8192).any(|&b| b == 0) {
+            continue; // binary or huge, like rg skips
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        for (n, line) in text.lines().enumerate() {
+            for found in regex.find_iter(line) {
+                hits.push(json!({ "path": path, "line": n + 1, "col": line[..found.start()].chars().count() + 1, "len": found.as_str().chars().count(), "text": line }));
+                if hits.len() >= MAX_HITS {
+                    return Ok(json!(hits));
+                }
+            }
+        }
+        batches.offer(&hits);
+    }
+    Ok(json!(hits))
 }
 
 fn replace_in(
@@ -3201,12 +3233,13 @@ mod tests {
     }
 
     #[test]
-    fn whole_word_and_smart_case_match_like_rg() {
+    fn whole_word_and_case_match_like_rg() {
         let opts = serde_json::json!({ "wholeWord": true });
         let found = super::search_regex("--force", &opts).unwrap().find_iter("run --force now\nx--force\n").map(|m| m.start()).collect::<Vec<_>>();
         assert_eq!(found, [4]);
         assert!(super::search_regex(r"a\S", &serde_json::json!({ "regex": true })).unwrap().is_match("A1"));
-        assert!(!super::search_regex("A", &serde_json::json!({})).unwrap().is_match("a"));
+        assert!(super::search_regex("A", &serde_json::json!({})).unwrap().is_match("a"));
+        assert!(!super::search_regex("A", &serde_json::json!({ "caseSensitive": true })).unwrap().is_match("a"));
     }
 
     #[test]
@@ -3397,6 +3430,30 @@ mod tests {
         assert!(!project.join("dir/sub/dir").exists());
         assert!(copy("dir/a.txt", "../outside.txt").is_err());
         let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn searches_without_rg_like_rg() {
+        use serde_json::{json, Value};
+        let root = temp_dir("core-scan").join("project");
+        fs::create_dir_all(root.join("src/deep")).unwrap();
+        fs::create_dir_all(root.join(".github")).unwrap();
+        fs::write(root.join("src/deep/a.ts"), "let Foo = foo // foo\n").unwrap();
+        fs::write(root.join("src/a.test.ts"), "foo\n").unwrap();
+        fs::write(root.join(".github/ci.yml"), "foo: 1\n").unwrap();
+        fs::write(root.join("bin.dat"), b"foo\0").unwrap();
+        let paths = |q: &str, o: Value| {
+            let hits = super::scan_search(&root, q, &o, &mut |_| {}).unwrap();
+            let mut v: Vec<String> = hits.as_array().unwrap().iter().map(|h| format!("{}:{}", h["path"].as_str().unwrap(), h["col"])).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(paths("foo", json!({})), [".github/ci.yml:1", "src/a.test.ts:1", "src/deep/a.ts:11", "src/deep/a.ts:18", "src/deep/a.ts:5"]);
+        assert_eq!(paths("Foo", json!({ "caseSensitive": true })), ["src/deep/a.ts:5"]);
+        assert_eq!(paths("Foo", json!({})).len(), 5); // case-insensitive by default, capitals or not
+        assert_eq!(paths("foo", json!({ "include": "src", "exclude": "**/*.test.ts" })).len(), 3);
+        assert_eq!(paths("foo", json!({ "include": "*.yml" })), [".github/ci.yml:1"]);
+        assert!(super::scan_search(&root, "(", &json!({ "regex": true }), &mut |_| {}).is_err());
     }
 
     #[test]

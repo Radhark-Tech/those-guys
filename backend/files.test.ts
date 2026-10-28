@@ -89,12 +89,13 @@ describe('search', () => {
 })
 
 describe('replace in files', () => {
-  it('whole word and smart case match like rg', () => {
+  it('whole word and case match like the search', () => {
     expect([...'run --force now\nx--force\n'.matchAll(matcher('--force', { wholeWord: true }))].map((m) => m.index)).toEqual([4])
-    expect(matcher('a\\S', { regex: true }).flags).toContain('i')
+    expect(matcher('A', {}).flags).toContain('i') // capitals don't make it case-sensitive
+    expect(matcher('a', { caseSensitive: true }).flags).not.toContain('i')
   })
 
-  it('matches like the search: literal, smart case, whole word, regex groups', async () => {
+  it('matches like the search: literal, case, whole word, regex groups', async () => {
     const { replaceIn } = await import('./files')
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'tg-repl-')))
     writeFileSync(join(root, 'a.txt'), 'foo food Foo a.b axb\n')

@@ -280,6 +280,21 @@ async fn tg_call(
     {
         return result;
     }
+    if name == "fs:search" {
+        // hits reach the window in batches as they're found (`search:hits` with the caller's token); the call still returns them all
+        if let Some(root) = args.first().and_then(Value::as_str).and_then(|id| core::project_root(&state.data_dir, id)) {
+            let window = window.clone();
+            return tauri::async_runtime::spawn_blocking(move || {
+                let options = args.get(2).cloned().unwrap_or(Value::Null);
+                let token = options.get("token").cloned().unwrap_or(Value::Null);
+                core::search_streaming(&root, args.get(1).and_then(Value::as_str).unwrap_or(""), &options, &mut |hits| {
+                    let _ = tauri::Emitter::emit_to(&window, window.label(), "tg:event", json!(["search:hits", { "token": token, "hits": hits }]));
+                })
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        }
+    }
     let data_dir = state.data_dir.clone();
     let core_name = name.clone();
     let core_args = args.clone();
