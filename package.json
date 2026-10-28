@@ -1,6 +1,6 @@
 {
   "name": "those-guys",
-  "version": "0.51.0",
+  "version": "0.51.1",
   "private": true,
   "description": "A developer super app: terminal-native chats across your Claude and Codex accounts, your own shells, and the code, in one window.",
   "type": "module",
