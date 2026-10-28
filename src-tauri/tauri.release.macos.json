@@ -8,7 +8,8 @@
       "../out/widgets/libtgwidgets.dylib": "widgets/libtgwidgets.dylib"
     },
     "macOS": {
-      "signingIdentity": "Those guys Dev",
+      "hardenedRuntime": true,
+      "signingIdentity": "Developer ID Application: RADHARK DESENVOLVIMENTO E CONSULTORIA EM TECNOLOGIA LTDA (L4H67RWUPJ)",
       "files": {
         "PlugIns/TGWidgets.appex": "../out/widgets/TGWidgets.appex"
       }
