@@ -25,6 +25,9 @@ const lines = new Map<string, string>()
 /** PowerShell 7 when installed, else the one Windows ships. */
 let pwsh: string | undefined
 const winShell = () => (pwsh ??= which('pwsh.exe') ? 'pwsh.exe' : 'powershell.exe')
+// PowerShell's cd doesn't move the process's own folder: its prompt says where it is (OSC 9;9, Windows Terminal's), which
+// the Rust shell reads back at quit to reopen the pane there. Wraps the prompt the user's profile set.
+const PS_HOOK = `$__tg = $function:prompt; function global:prompt { $l = $executionContext.SessionState.Path.CurrentLocation; if ($l.Provider.Name -eq 'FileSystem') { [Console]::Write(('{0}]9;9;"{1}"{2}' -f [char]27, $l.ProviderPath, [char]7)) }; & $__tg }`
 
 /** Escape sequences and carriage returns out of terminal output. */
 // eslint-disable-next-line no-control-regex
@@ -85,7 +88,7 @@ export async function createShell(wc: Page, owner: string, cwd: string, cmd?: st
   // A folder inside WSL gets that Linux's own login shell (wsl.exe starts it when there's no command).
   const args = w
     ? ['-d', w.distro, '--cd', w.linux, ...(cmd ? ['--exec', 'bash', '-lc', `${cmd}; exec "\${SHELL:-bash}" -l`] : [])]
-    : isWin ? ['-NoLogo', ...(cmd ? ['-NoExit', '-Command', cmd] : [])] : cmd ? ['-l', '-c', `${cmd}; exec ${shell} -l`] : ['-l']
+    : isWin ? ['-NoLogo', '-NoExit', '-Command', cmd ? `${PS_HOOK}; ${cmd}` : PS_HOOK] : cmd ? ['-l', '-c', `${cmd}; exec ${shell} -l`] : ['-l']
   const env = { ...process.env, TERM_PROGRAM: 'those-guys', COLORTERM: 'truecolor', TERM: 'xterm-256color' } as Record<string, string>
   // Unique across restarts: the shell makes ids that saved panes can never match.
   creating++
@@ -130,9 +133,8 @@ export function killShell(id: string): void {
   inOrder(id, 'pty.kill', { id })
 }
 
-/** Shells with something running, not just a prompt: a command pane still in its `sh -c <cmd>` phase, or a foreground job. */
-// ponytail: Windows' pty only reports the shell itself, so running servers aren't flagged at quit
-export const busyShells = async (): Promise<string[]> => (isWin || !live.size ? [] : host<string[]>('pty.busy', { ids: [...live.keys()] }).catch(() => []))
+/** Shells with something running, not just a prompt: a command pane still in its `sh -c <cmd>` phase, or a foreground job (Windows: any child process). */
+export const busyShells = async (): Promise<string[]> => (!live.size ? [] : host<string[]>('pty.busy', { ids: [...live.keys()] }).catch(() => []))
 
 /** Quit: hang up every shell, then SIGKILL any process group that ignored it (servers that trap SIGHUP). */
 export async function killAll() {

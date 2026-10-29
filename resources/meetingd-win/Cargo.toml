@@ -1,0 +1,16 @@
+[package]
+name = "meetingd"
+version = "0.1.0"
+edition = "2021"
+
+# nests inside the hostapp Cargo workspace like src-tauri: the empty table keeps cargo from adopting it
+[workspace]
+
+[dependencies]
+cpal = "0.18"
+whisper-rs = "0.16"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+strip = true

@@ -141,11 +141,10 @@ function createWindow() {
   }))
   chats.attach(win.page)
   widgets.pageLoading()
-  // The red close button hides the window: the app keeps running (quick bar, calendar, schedules), back from the Dock or
-  // the menu bar icon; ⌘Q quits. Windows quits, asking first like ⌘Q.
+  // The close button hides the window: the app keeps running (quick bar, calendar, schedules, a recording), back from the
+  // Dock or the menu bar / tray icon; ⌘Q (the tray's Quit on Windows) quits.
   win.onClose(() => {
     if (quitting) return true
-    if (isWin) return void app.quit()
     // hidden while full screen, its Space would stay behind, black
     if (win.fullScreen) {
       win.once('leave-full-screen', () => win.hide())
@@ -636,16 +635,16 @@ if (process.env.TG_USER_DATA) app.setPath('userData', process.env.TG_USER_DATA)
 /**
  * Our own menu: the default one binds ⌘W to close the window, which the app uses for tabs and panes.
  * No undo/redo items either, so ⌘Z reaches the editor and inputs instead of the native menu.
- * On macOS, the menu bar icon too: the way back to a closed window.
+ * The menu bar (tray on Windows) icon too: the way back to a closed window.
  */
 function setMenu() {
-  if (!isWin) {
-    tray.set({
-      icon: app.packaged ? join(app.resources, 'tray/trayTemplate.png') : join(import.meta.dirname, '../resources/tray/trayTemplate.png'),
-      tooltip: 'Those guys',
-      menu: [{ label: t('Open those guys'), click: showWindow }, { label: t('Check for Updates…'), click: () => void checkForUpdate(true) }, { type: 'separator' }, { label: t('Quit those guys'), click: () => app.quit() }],
-    })
-  }
+  // Windows: the app's colored icon (a black template one disappears on a dark taskbar)
+  const icon = isWin ? 'tray/tray.png' : 'tray/trayTemplate.png'
+  tray.set({
+    icon: app.packaged ? join(app.resources, icon) : join(import.meta.dirname, '../resources', icon),
+    tooltip: 'Those guys',
+    menu: [{ label: t('Open those guys'), click: showWindow }, { label: t('Check for Updates…'), click: () => void checkForUpdate(true) }, { type: 'separator' }, { label: t('Quit those guys'), click: () => app.quit() }],
+  })
   // Windows shows no menu bar (the top bar is the title bar), only its shortcuts work, and Ctrl+C/Ctrl+R there
   // belong to terminals and the composer: no Edit menu or reload; the Agents and Help items are in Profile too.
   const mac: MenuItem[] = [{ role: 'appMenu' }, { label: t('Edit'), submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }]

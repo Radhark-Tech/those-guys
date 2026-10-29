@@ -116,6 +116,35 @@ fn cwd_of(pid: u32) -> Option<String> {
 fn cwd_of(_pid: u32) -> Option<String> {
     None
 }
+/// Where a PowerShell pane's prompt last said it was (OSC 9;9, backend/pty.ts): its cd doesn't move the process's folder.
+fn cwd_said(buffer: &str) -> Option<String> {
+    let rest = &buffer[buffer.rfind("\x1b]9;9;\"")? + 7..];
+    Some(rest[..rest.find("\"\x07")?].to_string()).filter(|p| !p.is_empty())
+}
+
+/// Windows: each process's parent and exe name, for what runs under a shell (no process groups or `ps` there).
+#[cfg(windows)]
+fn children() -> HashMap<u32, Vec<String>> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    let mut kids: HashMap<u32, Vec<String>> = HashMap::new();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return kids;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snap, &mut entry) != 0;
+        while more {
+            let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+            kids.entry(entry.th32ParentProcessID).or_default().push(String::from_utf16_lossy(&entry.szExeFile[..len]));
+            more = Process32NextW(snap, &mut entry) != 0;
+        }
+        CloseHandle(snap);
+    }
+    kids
+}
 
 /// What a restored shell shows first: its old output, out of a full-screen program it was left in, colors reset, and
 /// mouse and focus reporting off (a TUI left them on: the new shell would get the reports typed at its prompt).
@@ -331,7 +360,8 @@ impl Ptys {
         let at = now();
         for (id, shell) in shells {
             let buffer = shell.buffer.lock().unwrap().clone();
-            saved.insert(id.clone(), Saved { cwd: shell.pid.and_then(cwd_of), buffer, at });
+            let cwd = shell.pid.and_then(cwd_of).or_else(|| cwd_said(&buffer));
+            saved.insert(id.clone(), Saved { cwd, buffer, at });
         }
         if let Ok(text) = serde_json::to_string(&*saved) {
             let _ = fs::write(file, text);
@@ -500,7 +530,19 @@ impl Ptys {
             }
             busy
         }
-        #[cfg(not(unix))]
+        // a prompt has no children; a command (and a command pane's) runs as one. WSL's Linux processes don't show.
+        #[cfg(windows)]
+        {
+            let kids = children();
+            ids.iter()
+                .filter_map(|id| {
+                    let shell = self.get(id)?;
+                    let name = kids.get(&shell.pid?)?.iter().find(|name| !name.eq_ignore_ascii_case("conhost.exe"))?;
+                    Some(shell.cmd.clone().unwrap_or_else(|| name.trim_end_matches(".exe").to_string()))
+                })
+                .collect()
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = ids;
             Vec::new()
@@ -631,6 +673,13 @@ mod tests {
         assert_eq!(sh_quote("/Users/me/Library/Application Support/x"), "'/Users/me/Library/Application Support/x'");
         assert_eq!(sh_quote("it's"), r"'it'\''s'");
         let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn reads_the_folder_a_powershell_prompt_reported_last() {
+        assert_eq!(cwd_said("a\x1b]9;9;\"C:\\one\"\x07PS> cd two\r\n\x1b]9;9;\"C:\\one\\two\"\x07PS> "), Some(r"C:\one\two".into()));
+        assert_eq!(cwd_said("no prompt yet"), None);
+        assert_eq!(cwd_said("\x1b]9;9;\"C:\\cut off"), None);
     }
 
     #[test]

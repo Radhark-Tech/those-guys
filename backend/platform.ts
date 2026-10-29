@@ -5,6 +5,8 @@ import { delimiter } from 'node:path'
 import { slashPath } from '../shared/os'
 
 export const isWin = process.platform === 'win32'
+/** Where the system keeps secrets, for errors that name it. */
+export const KEYCHAIN = isWin ? 'Windows Credential Manager' : 'macOS Keychain'
 
 /** A program on PATH, or null. On Windows `where` also finds npm's .cmd shims. */
 export function which(bin: string): string | null {

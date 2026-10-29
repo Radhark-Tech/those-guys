@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useApp, set, shown, toast } from '../state/store'
 import { openMeeting, quickMeeting, recordEvent, refreshCal, refreshMeetings } from '../state/actions'
-import { call, canRecordMeetings, errText } from '../api'
+import { call, canRecordMeetings, errText, isWin } from '../api'
 import { closePop, confirmDlg, openMenu, popAt, type MenuItem } from '../ui'
 import type { CalEvent, Meeting } from '../../shared/types'
 import { dateLocale, t } from '../../shared/i18n'
@@ -292,7 +292,7 @@ export function CalendarSettings({ children }: { children?: ReactNode }) {
   if (!cal.configured) return <p className="mnote">{t('Google Calendar isn’t set up in this build.')}</p>
   return (
     <div className="ccfg">
-      {!cal.accounts.length && <p className="mnote">{t('Meetings shows what’s coming up, offers to record a meeting as it starts, and can add its summary to the event. Read on this Mac; nothing goes anywhere else.')}</p>}
+      {!cal.accounts.length && <p className="mnote">{isWin ? t('Meetings shows what’s coming up, offers to record a meeting as it starts, and can add its summary to the event. Read on this PC; nothing goes anywhere else.') : t('Meetings shows what’s coming up, offers to record a meeting as it starts, and can add its summary to the event. Read on this Mac; nothing goes anywhere else.')}</p>}
       {cal.accounts.map((a) => (
         <div key={a.email} className="cacct">
           <div className="mrow">

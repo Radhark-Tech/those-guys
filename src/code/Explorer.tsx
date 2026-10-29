@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import { call, OS, kbd, mod } from '../api'
+import { call, OS, isWin, kbd, mod } from '../api'
 import { useApp, toast, ago } from '../state/store'
 import { openMenu, menuAt, confirmDlg } from '../ui'
 import { useCode, upd, openFile, bumpTree, rel, closeTab, pc, tabPath, renameFile, projectOf, revealInExplorer, openToSide, allTabs, focusGroup, saveAll, SECS, secOpen, toggleSec, dragFiles, dragTab, setClip, pasteFiles, type Group } from './codeStore'
@@ -24,7 +24,7 @@ let compareLeft = ''
 function trash(pid: string, paths: string[], after: () => void) {
   confirmDlg({
     title: paths.length > 1 ? t('Move {n} items to the Trash?', { n: paths.length }) : t('Move {name} to the Trash?', { name: paths[0].split('/').pop()! }),
-    body: t('You can put it back from the Trash in Finder.'),
+    body: isWin ? t('You can put it back from the Recycle Bin.') : t('You can put it back from the Trash in Finder.'),
     yes: t('Move to Trash'),
     onYes: async () => {
       for (const p of paths) {
@@ -96,9 +96,9 @@ function Dir({ pid, dir, depth, edit, setEdit, badges, ex }: { pid: string; dir:
     if (!ex.sel.has(it.path)) ex.setSel(new Set([it.path]))
     const parent = it.dir ? it.path : it.path.slice(0, it.path.lastIndexOf('/'))
     const clip = (paths: string[]) => [
-      { icon: <span className="cdi" />, label: t('Cut'), kbd: '⌘X', onClick: () => ex.clip(paths, true) },
-      { icon: <Ci name="copy" />, label: t('Copy'), kbd: '⌘C', onClick: () => ex.clip(paths, false) },
-      ...(useCode.getState().clip ? [{ icon: <Ci name="clippy" />, label: t('Paste'), kbd: '⌘V', onClick: () => ex.paste(parent) }] : []),
+      { icon: <span className="cdi" />, label: t('Cut'), kbd: kbd('⌘X'), onClick: () => ex.clip(paths, true) },
+      { icon: <Ci name="copy" />, label: t('Copy'), kbd: kbd('⌘C'), onClick: () => ex.clip(paths, false) },
+      ...(useCode.getState().clip ? [{ icon: <Ci name="clippy" />, label: t('Paste'), kbd: kbd('⌘V'), onClick: () => ex.paste(parent) }] : []),
       { sep: true },
     ]
     if (ex.sel.has(it.path) && ex.sel.size > 1) {
@@ -187,7 +187,7 @@ function Dir({ pid, dir, depth, edit, setEdit, badges, ex }: { pid: string; dir:
               <span className="grow" />
               {!it.dir && (
                 <span className="rh">
-                  <Hov icon="split-horizontal" title={t('Open to the side (⌥-click)')} onClick={() => openToSide(pid, it.path)} />
+                  <Hov icon="split-horizontal" title={kbd(t('Open to the side (⌥-click)'))} onClick={() => openToSide(pid, it.path)} />
                   {code && <Hov icon="diff" title={t('Open changes')} onClick={() => openFile(pid, it.path, { kind: 'diff' })} />}
                 </span>
               )}
@@ -427,7 +427,7 @@ export function Explorer({ pid }: { pid: string }) {
         <div className="tree" ref={root} onKeyDown={onKey} onClick={(e) => { if (e.target === e.currentTarget) setSel(new Set()) }} onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, [
           { icon: <Ci name="new-file" />, label: t('New file…'), onClick: () => setEdit({ kind: 'new-file', parent: project.path }) },
           { icon: <Ci name="new-folder" />, label: t('New folder…'), onClick: () => setEdit({ kind: 'new-dir', parent: project.path }) },
-          ...(useCode.getState().clip ? [{ sep: true as const }, { icon: <Ci name="clippy" />, label: t('Paste'), kbd: '⌘V', onClick: () => paste(project.path) }] : []),
+          ...(useCode.getState().clip ? [{ sep: true as const }, { icon: <Ci name="clippy" />, label: t('Paste'), kbd: kbd('⌘V'), onClick: () => paste(project.path) }] : []),
         ]) }}>
           <Dir pid={pid} dir={project.path} depth={0} edit={edit} setEdit={setEdit} badges={badges} ex={ex} />
         </div>

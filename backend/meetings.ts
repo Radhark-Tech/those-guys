@@ -20,8 +20,11 @@ import { PUBLIC } from '../shared/cal'
 /** ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/: meeting.json, transcript.md, notes.md (what the user typed), snapshots/<hh-mm-ss>.jpg (screens shared in it), summary.md, and actions.json (what's still open) once summarized. */
 export const meetingsDir = () => join(home(), 'meetings')
 const dirOf = (id: string) => join(meetingsDir(), id)
-/** The recorder: resources/meetingd/main.swift, built into out/meetingd (dev) or Contents/Resources (packaged). */
-export const helper = () => (app.packaged ? join(app.resources, 'meetingd') : join(import.meta.dirname, '../out/meetingd/meetingd'))
+/** The recorder: resources/meetingd/main.swift (on Windows resources/meetingd-win), built into out/meetingd (dev) or the app's resources (packaged). */
+const exe = process.platform === 'win32' ? '.exe' : ''
+export const helper = () => (app.packaged ? join(app.resources, `meetingd${exe}`) : join(import.meta.dirname, `../out/meetingd/meetingd${exe}`))
+/** Recording works here: on the Mac, and on Windows with whisper.cpp (whose model it downloads into userData/whisper). Dictation, snapshots and the mic watch stay Mac only. */
+const canHelp = () => (process.platform === 'darwin' || process.platform === 'win32') && existsSync(helper())
 
 const readMeta = (id: string): Meeting => ({ ...JSON.parse(readFileSync(join(dirOf(id), 'meeting.json'), 'utf8')), id }) // the folder is the id: a copied folder's stale one must not write over the original
 function writeMeta(m: Meeting) {
@@ -131,9 +134,9 @@ function state(s: MeetingState) {
 
 /** The microphones, and the system default's uid; empty when the recorder isn't built. */
 export function listMics(): Promise<MicList> {
-  if (process.platform !== 'darwin' || !existsSync(helper())) return Promise.resolve({ default: null, list: [] })
+  if (!canHelp()) return Promise.resolve({ default: null, list: [] })
   return new Promise((resolve) =>
-    execFile(helper(), ['mics'], { timeout: 5000 }, (err, out) => {
+    execFile(helper(), ['mics'], { timeout: 5000, windowsHide: true }, (err, out) => {
       try {
         const r = JSON.parse(out)
         resolve({ default: r.default ?? null, list: r.list ?? [] })
@@ -166,7 +169,7 @@ function create(title: string, lang: MeetingLang, at: Date, label?: string, even
 const heading = (m: Meeting) => `# ${m.title}\n\n_${new Date(m.startedAt).toLocaleString()} · ${MEETING_LANGS[m.lang]}_\n\n`
 const canRecord = () => {
   if (cur) throw new Error(t('A meeting is already being recorded.'))
-  if (process.platform !== 'darwin' || !existsSync(helper())) throw new Error(t("The recorder isn't built: run pnpm meetingd (needs macOS 26 and Xcode)."))
+  if (!canHelp()) throw new Error(process.platform === 'win32' ? t("The recorder isn't built: run bun run meetingd (needs Rust, CMake and Visual Studio's C++ tools).") : t("The recorder isn't built: run pnpm meetingd (needs macOS 26 and Xcode)."))
 }
 
 /** `event`: the calendar event it's for, kept in meeting.json (who was invited, its call link, where its summary can go). */
@@ -206,7 +209,7 @@ function record(meta: Meeting, mic?: string) {
   quitting = false // recording again: whatever quit stopped is over
   const { id, title, lang } = meta
   const transcript = join(dirOf(id), 'transcript.md')
-  const proc = spawn(helper(), ['record', lang, ...(mic ? [mic] : [])], { stdio: ['pipe', 'pipe', 'pipe'] })
+  const proc = spawn(helper(), ['record', lang, ...(mic ? [mic] : [])], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, TG_WHISPER_MODEL: join(app.path('userData'), 'whisper', 'ggml-small-q5_1.bin') }, windowsHide: true })
   const shots = getPrefs().snapshots !== false && screenOk() ? watchScreens(id, meta.startedAt) : undefined
   cur = { id, proc, shots, startedAt: meta.startedAt, status: 'starting', mic } // 'installing' only once meetingd says it's downloading a model
   quick.meetingOn() // now rather than on its first status: a calendar nudge hands its corner straight over
@@ -263,7 +266,7 @@ function record(meta: Meeting, mic?: string) {
       if (ev.s !== 'installing') heard = Date.now() // a pause doesn't count toward the quiet stop
       state({ id, status: ev.s })
       // once the speech model's banner is gone, so this one shows
-      if (ev.s === 'recording' && was !== 'paused' && getPrefs().snapshots !== false && !screenOk()) send('meeting:warn', { id, text: t('Snapshots of shared screens need Screen Recording: allow Those guys in System Settings › Privacy & Security › Screen Recording, or turn them off in Settings.') })
+      if (ev.s === 'recording' && was !== 'paused' && process.platform === 'darwin' && getPrefs().snapshots !== false && !screenOk()) send('meeting:warn', { id, text: t('Snapshots of shared screens need Screen Recording: allow Those guys in System Settings › Privacy & Security › Screen Recording, or turn them off in Settings.') })
     }
     else if (ev.t === 'level') {
       send('meeting:level', { id, me: Number(ev.me) || 0, them: Number(ev.them) || 0 })
@@ -298,7 +301,7 @@ function record(meta: Meeting, mic?: string) {
   changed()
 }
 
-const screenOk = () => permissions.status('screen') === 'granted'
+const screenOk = () => process.platform === 'darwin' && permissions.status('screen') === 'granted' // meetingd screens: Mac only
 
 /** meetingd's `screens`: a picture of each new screen someone else shares in the call, while it records. */
 function watchScreens(id: string, startedAt: number) {

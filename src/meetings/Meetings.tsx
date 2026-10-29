@@ -44,7 +44,7 @@ const when = (at: number) => new Date(at).toLocaleString(dateLocale(), { weekday
 const length = (m: Meeting) => (m.endedAt ? ` · ${Math.max(1, Math.round((m.endedAt - m.startedAt) / 60_000))} min` : '')
 /** How loud a side is right now (peak, square-rooted so speech doesn't look faint). */
 const Meter = ({ me, v }: { me?: boolean; v: number }) => (
-  <span className="meter" title={me ? t('What the recorder hears from your microphone') : t('What the recorder hears from this Mac')}>
+  <span className="meter" title={me ? t('What the recorder hears from your microphone') : (isWin ? t('What the recorder hears from this PC') : t('What the recorder hears from this Mac'))}>
     <small>{me ? t('Me') : t('Them')}</small>
     <i><b style={{ width: `${Math.min(100, Math.sqrt(v) * 100)}%` }} /></i>
   </span>
@@ -463,7 +463,7 @@ export function MeetingsView() {
               <p>{t('Recording meetings needs the Mac app for now.')}<br />{t('Meetings recorded there show up here once Sync is on (Profile → Sync).')}</p>
             ) : (
               <>
-                <p>{t('Record a meeting: what this Mac plays and what you say, transcribed on this Mac.')}<br />{t('Nothing joins the call, and the audio isn’t kept.')}</p>
+                <p>{isWin ? t('Record a meeting: what this PC plays and what you say, transcribed on this PC.') : t('Record a meeting: what this Mac plays and what you say, transcribed on this Mac.')}<br />{t('Nothing joins the call, and the audio isn’t kept.')}</p>
                 <button className="btn go" onClick={() => (liveId ? openMeeting(liveId) : set({ meetSel: { id: 'new' } }))}>{liveId ? t('Open the recording') : t('Record a meeting')}</button>
                 <div className="cwel"><CalendarSettings /></div>
               </>
@@ -639,12 +639,12 @@ function Start({ title: initial }: { title?: string }) {
                   {tpl === null && labDefault === tplNow.id && lab ? <small className="def">{t('{label}’s default', { label: shown(lab) })}</small> : tpl === null && !lab && <kbd>/</kbd>}
                 </button>
               )}
-              <button className="mlck" title={t('Transcribed on this Mac. If the meeting turns out to be in the other language, it switches by itself. The first meeting downloads the speech models.')}
+              <button className="mlck" title={isWin ? t('Transcribed on this PC. The first meeting downloads the speech model.') : t('Transcribed on this Mac. If the meeting turns out to be in the other language, it switches by itself. The first meeting downloads the speech models.')}
                 onClick={() => setLang(langNow === 'pt-BR' ? 'en-US' : 'pt-BR')}>
                 <Icon d={GLOBE} />{MEETING_LANGS[langNow]}
               </button>
               {/* ponytail: no level meter, meetingd only hears a mic while recording; add a monitor mode to it for a live meter */}
-              <label className="mlck mic" title={picked ? t('Read straight from this mic, without echo cancellation: wear headphones if the others come out of the speakers.') : t('Follows the Mac’s input setting, with echo cancellation.')}>
+              <label className="mlck mic" title={picked ? t('Read straight from this mic, without echo cancellation: wear headphones if the others come out of the speakers.') : isWin ? t('Follows the Windows input setting, without echo cancellation: wear headphones if the others come out of the speakers.') : t('Follows the Mac’s input setting, with echo cancellation.')}>
                 {MIC}
                 <select value={picked} onFocus={loadMics} onChange={(e) => setMic(e.target.value)}>
                   <option value="">{t('System default')}{fallback ? ` · ${fallback}` : ''}</option>
@@ -652,7 +652,7 @@ function Start({ title: initial }: { title?: string }) {
                 </select>
               </label>
               <span className="grow" />
-              <button className="btn crec" disabled={busy || !!liveId || !canRecordMeetings} title={!canRecordMeetings ? t('Recording needs the Mac app for now') : t('Records what this Mac plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.')} onClick={() => void go()}>
+              <button className="btn crec" disabled={busy || !!liveId || !canRecordMeetings} title={!canRecordMeetings ? t('Recording needs the Mac app for now') : isWin ? t('Records what this PC plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.') : t('Records what this Mac plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.')} onClick={() => void go()}>
                 {prep ? t('Record into Prep notes') : t('Start recording')}<kbd><Icon d={ENTER} /></kbd>
               </button>
             </div>

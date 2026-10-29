@@ -2,6 +2,7 @@ import { secrets } from '../sidecar/host'
 import { host } from '../sidecar/rpc'
 import { load, save } from './store'
 import { t } from '../shared/i18n'
+import { KEYCHAIN } from './platform'
 import { SNAPSHOT_LINE, withoutSnapshots } from '../shared/types'
 
 /**
@@ -73,7 +74,7 @@ export const slackStatus = async () => {
 export async function connectSlack(raw: string) {
   const tok = raw.trim()
   if (!/^xoxb-/.test(tok)) throw new Error(t('That isn’t a bot token: copy the Bot User OAuth Token, it starts with xoxb-.'))
-  if (!(await secrets.available())) throw new Error(t('macOS Keychain isn’t available to keep the token safe.'))
+  if (!(await secrets.available())) throw new Error(t('{keychain} isn’t available to keep the token safe.', { keychain: KEYCHAIN }))
   const r = await api('auth.test', {}, { tok })
   save('slack.json', { token: await secrets.seal(tok), team: r.team } satisfies Saved)
   return { team: String(r.team) }

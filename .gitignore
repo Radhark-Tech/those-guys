@@ -43,6 +43,7 @@ Thumbs.db
 
 # tauri
 src-tauri/target/
+resources/meetingd-win/target/
 src-tauri/binaries/
 src-tauri/gen/
 *.bun-build

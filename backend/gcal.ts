@@ -11,6 +11,7 @@ import * as quick from './quick'
 import { dedupe, guessLabel, plainNotes, toEvent, withNotes } from '../shared/cal'
 import type { CalEvent, GAccount } from '../shared/types'
 import { t } from '../shared/i18n'
+import { KEYCHAIN } from './platform'
 
 /**
  * Google Calendar for Meetings: what's coming up, a nudge when a meeting with a call link starts, and a meeting's summary
@@ -98,7 +99,7 @@ const page = (text: string) =>
 /** Sign a Google account in through the browser (another one, or the same again); its calendars are read right after. */
 export async function connect(): Promise<GAccount[]> {
   if (!configured()) throw new Error(t('Google Calendar isn’t set up in this build.'))
-  if (!FAKE && !(await secrets.available())) throw new Error(t('macOS Keychain isn’t available to keep the sign-in safe.'))
+  if (!FAKE && !(await secrets.available())) throw new Error(t('{keychain} isn’t available to keep the sign-in safe.', { keychain: KEYCHAIN }))
   const verifier = randomBytes(32).toString('base64url')
   const state = randomBytes(16).toString('base64url')
   let redirect = ''
@@ -259,7 +260,7 @@ function check() {
   const now = Date.now()
   const recording = !!meetings.current()
   if (nudge && (now >= nudge.end || recording)) setNudge(null)
-  if (nudge || recording || getPrefs().calNudge === false || process.platform !== 'darwin') return // it offers to record: Mac only
+  if (nudge || recording || getPrefs().calNudge === false || process.platform === 'linux') return // it offers to record: Mac and Windows
   const e = events.find((x) => x.meetUrl && !nudged.has(x.key) && x.start - 5 * 60_000 <= now && now < Math.min(x.end, x.start + 5 * 60_000))
   if (!e) return
   nudged.add(e.key)

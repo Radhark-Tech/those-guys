@@ -3,7 +3,7 @@ import { useApp, get, set, acctIcon, modelLabel, effortLabel, defaultModel, pars
 import { onEvent, loadChat, send, steer, startMeeting, recordEvent, applyTheme, applyDark, applyLight } from '../state/actions'
 import { CAL, VIDEO, hm, who } from '../meetings/Calendar'
 import { Transcript, stitch } from '../panes/ChatPane'
-import { call, errText, slash } from '../api'
+import { call, errText, isWin, slash } from '../api'
 import { noAutocorrect } from '../ui'
 import { AGENT_NAME, QUICK, MEETING_LANGS, type CalEvent, type Meeting, type MeetingBrief, type MeetingLang, type ModelChoice } from '../../shared/types'
 import { dateLocale, getLang, t } from '../../shared/i18n'
@@ -320,7 +320,7 @@ function AskBar({ model, pick, atts, setAtts }: { model: ModelChoice; pick: (m: 
           : <button className={`qsend${text.trim() || atts.length ? '' : ' off'}`} aria-label={t('Send')} onClick={submit} disabled={sending}>{UP}</button>}
       </div>
       <Perms />
-      <button className="qx" onClick={hide} title={t('Close (or double-tap left ⌘)')} aria-label={t('Close')}>{X}</button>
+      <button className="qx" onClick={hide} title={isWin ? t('Close') : t('Close (or double-tap left ⌘)')} aria-label={t('Close')}>{X}</button>
       {dragging && <div className="qdrop">{PLUS}{t('Drop to attach')}</div>}
     </div>
   )
@@ -519,7 +519,7 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
           ? <button className="qsend" title={t('Stop')} aria-label={t('Stop')} onClick={() => call('chats:interrupt', chatId!)}>{STOP}</button>
           : <button className={`qsend${text.trim() ? '' : ' off'}`} aria-label={t('Send')} onClick={ask}>{UP}</button>}
       </div>
-      <button className="qx" onClick={hide} title={t('Hide (keeps recording; double-tap left ⌘ to bring it back)')} aria-label={t('Hide')}>{X}</button>
+      <button className="qx" onClick={hide} title={isWin ? t('Hide (keeps recording)') : t('Hide (keeps recording; double-tap left ⌘ to bring it back)')} aria-label={t('Hide')}>{X}</button>
     </div>
   )
 }

@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "../out/meetingd/meetingd.exe": "meetingd.exe"
+    }
+  }
+}

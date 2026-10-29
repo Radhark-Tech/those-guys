@@ -7,7 +7,7 @@ import { join } from 'node:path'
 
 const fake = vi.hoisted(() => ({ home: '', procs: [] as any[], sent: [] as [string, any][], fired: [] as [string, string][], created: [] as any[], messages: [] as string[], titles: [] as [string, string][], firedAs: [] as string[], onSend: null as null | (() => void), screen: 'denied', prefs: {} as Record<string, any> }))
 vi.mock('../sidecar/host', () => ({
-  app: { packaged: false, resources: '' }, desktop: { trash: vi.fn() }, notify: () => {}, Window: { all: () => [] },
+  app: { packaged: false, resources: '', path: (name: string) => name }, desktop: { trash: vi.fn() }, notify: () => {}, Window: { all: () => [] },
   permissions: { status: () => fake.screen }, // Screen Recording: not allowed unless a test says so
   image: { jpeg: async (b: Buffer) => Buffer.concat([Buffer.from('jpg:'), b]) },
 }))

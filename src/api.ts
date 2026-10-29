@@ -33,7 +33,9 @@ export const call: Window['tg']['call'] = (name, ...args) => {
 }
 export const isWin = window.tg.platform === 'win32'
 export const isLinux = window.tg.platform === 'linux'
-export const canRecordMeetings = window.tg.platform === 'darwin'
+export const canRecordMeetings = window.tg.platform === 'darwin' || isWin
+/** Dictation (and meetings' screen snapshots) use macOS speech and screen capture: Mac only. */
+export const canDictate = window.tg.platform === 'darwin'
 /** A path from the editor (VS Code's fsPath is `c:\\x` on Windows) as the rest of the app writes it: `C:/x`. */
 export const slash = (p: string) => slashPath(p, isWin)
 /** This OS's names in UI text. */

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp, set, get, acct, shown, toast, defaultModel } from '../state/store'
 import { chatWithDraft, openMeeting, openProject, refreshMeetings, refreshTasks, revealChat } from '../state/actions'
 import { menuAt, openMenu, popAt, closePop, confirmDlg, NewButton, useUi, type MenuItem } from '../ui'
-import { call, errText } from '../api'
+import { call, errText, kbd } from '../api'
 import { Icon, CHECK, dueGroup, dueText, stored, keep, focusSoon } from '../meetings/Meetings'
 import { tint, hm } from '../meetings/Calendar'
 import { bubbles, lineAt, type Bubble } from '../meetings/bubbles'
@@ -654,7 +654,7 @@ export function TasksView() {
                 : cur.ref ? <><code>{cur.ref}</code><button className="mlink" onClick={() => window.open(cur.url)}>{t('Open in {tracker}', { tracker: TRACKER[cur.source as 'jira'] })}</button></>
                   : <span>{t('Your own')}</span>}
               <span className="grow" />
-              <button className="cb ic" title={t('Every command (⌘K)')} aria-label={t('Every command (⌘K)')} onClick={(e) => menuAt(e.currentTarget, commands(cur))}><Icon d="M5.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM12 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM18.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2z" /></button>
+              <button className="cb ic" title={kbd(t('Every command (⌘K)'))} aria-label={kbd(t('Every command (⌘K)'))} onClick={(e) => menuAt(e.currentTarget, commands(cur))}><Icon d="M5.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM12 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM18.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2z" /></button>
             </div>
             {cur.source === 'local' ? (
               <h2><input key={cur.key} ref={editRef} defaultValue={cur.text} aria-label={t('Task')} onKeyDown={(e) => { if (e.key === 'Escape') e.currentTarget.value = cur.text; if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur() }}

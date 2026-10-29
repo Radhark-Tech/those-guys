@@ -144,7 +144,7 @@ export function ProjectTabs({ i }: { i: number }) {
       {i === 0 && <div className="lights" data-tauri-drag-region />}
       <div className="ptabs" role="tablist" aria-label={t('Projects')} ref={strip}>
         {hasQuick && (
-          <button className="ptab" role="tab" aria-selected={inQuick} style={{ ['--c' as any]: 'var(--brand)' }} onClick={here(openQuick)} title={t('From the quick bar (double-tap left ⌘)')}>
+          <button className="ptab" role="tab" aria-selected={inQuick} style={{ ['--c' as any]: 'var(--brand)' }} onClick={here(openQuick)} title={isWin ? t('From the quick bar') : t('From the quick bar (double-tap left ⌘)')}>
             <i>{t('Quick chat')[0]}</i>
             <b>{t('Quick chat')}</b>
           </button>

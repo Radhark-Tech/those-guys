@@ -407,7 +407,7 @@ export function Onboarding() {
         {step === 'notify' && (
           <>
             <h3>{t('Know when an agent needs you')}</h3>
-            <p>{withEl(t("While you're in another app, {brand} pings you when an agent asks for permission, has a question or a plan to review. macOS asks you to allow it the first time."), 'brand', <Brand />)}</p>
+            <p>{withEl(t("While you're in another app, {brand} pings you when an agent asks for permission, has a question or a plan to review."), 'brand', <Brand />)}{!isWin && ` ${t('macOS asks you to allow it the first time.')}`}</p>
             <div className="onbrow">
               <button className={`btn${asked ? '' : ' go'}`} onClick={() => { window.tg.call('notify:test', asked ? t('Test notification') : t("You're all set, {name}", { name: prefs.name ?? t('friend') }), t('This is how those guys tells you an agent needs you.')); setAsked(true) }}>{asked ? t('Send a test notification') : t('Enable notifications')}</button>
               <button className="btn ghost" onClick={() => window.tg.call('notify:settings')}>{t('Open notification settings ↗')}</button>
@@ -459,7 +459,7 @@ function SidebarSettings() {
       {!hidden.includes('review') && <Toggle on={reviewBadge} set={(v) => setPref({ reviewBadge: v })} label={t('Count unsent reviews on Review')} hint={t('The number on Review in the sidebar: PRs with comments not sent to GitHub yet. Right-click Review to mark them read.')} />}
       {!hidden.includes('tasks') && <Toggle on={badge} set={(v) => setPref({ taskBadge: v })} label={t('Count new tasks on Tasks')} hint={t('The number on Tasks in the sidebar: action items just in from meetings, not sorted yet.')} />}
       {!hidden.includes('tasks') && <Toggle on={linear} set={(v) => setPref({ linear: v })} label={t('Linear in Tasks')} hint={t('Linear among the sources in Tasks, to connect it. Once connected it stays.')} />}
-      <Toggle on={on} set={(v) => setPref({ console: v })} label={t('Console')} hint={t('A sidebar item (⌘8) with terminals and split panes that need no project, opened in your home folder.')} />
+      <Toggle on={on} set={(v) => setPref({ console: v })} label={t('Console')} hint={kbd(t('A sidebar item (⌘8) with terminals and split panes that need no project, opened in your home folder.'))} />
     </div>
   )
 }
@@ -516,7 +516,7 @@ function MeetingSettings() {
           <div className="wban warn">{t('Workflows that run when a summary is written will run on their own too, before you read it: {names}.', { names: flows.map((w) => w.name).join(', ') })}</div>
         )}
       </div>
-      <Toggle on={p.snapshots !== false} set={(v) => setPref({ snapshots: v })} label={t('Snapshot shared screens in meetings')} hint={t('While recording, a picture of each new screen someone shares in Gather, Meet, Teams or Zoom goes into the meeting and its summary. Both ⌘ adds one by hand.')} />
+      {!isWin && <Toggle on={p.snapshots !== false} set={(v) => setPref({ snapshots: v })} label={t('Snapshot shared screens in meetings')} hint={t('While recording, a picture of each new screen someone shares in Gather, Meet, Teams or Zoom goes into the meeting and its summary. Both ⌘ adds one by hand.')} />}
     </div>
   )
 }
@@ -847,7 +847,7 @@ function EditorSettings() {
     <div className="tgls">
       {num('fontSize', t('Font size'), 8, 32, 12.5)}
       {num('tabSize', t('Tab size'), 1, 8, 2)}
-      <Toggle on={!!e.wordWrap} set={(v) => setEditorPref({ wordWrap: v })} label={t('Word wrap')} hint={t('⌥Z in the editor.')} />
+      <Toggle on={!!e.wordWrap} set={(v) => setEditorPref({ wordWrap: v })} label={t('Word wrap')} hint={kbd(t('⌥Z in the editor.'))} />
       <Toggle on={e.minimap !== false} set={(v) => setEditorPref({ minimap: v })} label={t('Minimap')} />
       <label className="tgl">
         <span>{t('Auto save')}</span>
@@ -857,7 +857,7 @@ function EditorSettings() {
           <option value="onFocusChange">{t('When the editor loses focus')}</option>
         </select>
       </label>
-      <Toggle on={!!e.formatOnSave} set={(v) => setEditorPref({ formatOnSave: v })} label={t('Format on save')} hint={t('With the language server’s formatter; ⇧⌥F formats any time.')} />
+      <Toggle on={!!e.formatOnSave} set={(v) => setEditorPref({ formatOnSave: v })} label={t('Format on save')} hint={kbd(t('With the language server’s formatter; ⇧⌥F formats any time.'))} />
       <Toggle on={!!e.trimTrailingWhitespace} set={(v) => setEditorPref({ trimTrailingWhitespace: v })} label={t('Trim trailing whitespace on save')} />
       <Toggle on={!!e.insertFinalNewline} set={(v) => setEditorPref({ insertFinalNewline: v })} label={t('Insert final newline on save')} />
       <KeysIn value={e.keybindings ?? ''} set={(v) => setEditorPref({ keybindings: v || undefined })} />

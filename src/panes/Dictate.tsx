@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { call, canRecordMeetings, errText } from '../api'
+import { call, canDictate, errText } from '../api'
 import { toast } from '../state/store'
 import { stored, keep } from '../meetings/Meetings'
 import { getLang, t } from '../../shared/i18n'
@@ -90,7 +90,7 @@ export function useDictation(text: string, setText: (s: string) => void, onSend:
 
   /** The composer's keys; true when dictation took it. */
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.code === 'Space' && e.altKey && !e.metaKey && !e.ctrlKey && canRecordMeetings) {
+    if (e.code === 'Space' && e.altKey && !e.metaKey && !e.ctrlKey && canDictate) {
       e.preventDefault()
       if (!e.repeat) press()
       return true
@@ -102,7 +102,7 @@ export function useDictation(text: string, setText: (s: string) => void, onSend:
   }
   const onKeyUp = (e: KeyboardEvent) => (e.code === 'Space' || e.key === 'Alt') && release()
 
-  const bar = canRecordMeetings && (
+  const bar = canDictate && (
     <span className="dict">
       {phase !== 'off' && (
         <span className="dhint">

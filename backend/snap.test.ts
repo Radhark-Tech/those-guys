@@ -18,7 +18,7 @@ const fake = vi.hoisted(() => ({
   barOpen: false, captures: 0,
 }))
 vi.mock('../sidecar/host', () => ({
-  app: { packaged: false, resources: '' }, desktop: { trash: vi.fn() }, notify: () => {}, Window: { all: () => [] },
+  app: { packaged: false, resources: '', path: (name: string) => name }, desktop: { trash: vi.fn() }, notify: () => {}, Window: { all: () => [] },
   permissions: { status: () => 'granted' },
   image: { jpeg: (b: Buffer) => fake.jpeg!(b) }, // converted by the shell: asynchronous (it was a synchronous nativeImage call)
   screens: {

@@ -9,6 +9,7 @@ import { openActions } from './meetings'
 import { gitBase, gitBranches, gitFetch, gitStatus, gitSwitch } from './git'
 import { branchFor, fold, type Task, type TaskMark } from '../shared/types'
 import { t } from '../shared/i18n'
+import { KEYCHAIN } from './platform'
 
 /**
  * Tasks: every meeting's action items (their actions.json, ticked there too) plus ~/those-guys/tasks.json, which holds the ones made
@@ -180,7 +181,7 @@ export const cancelJira = () => cancel?.()
 /** Signs an Atlassian account in through the browser (any number of them, each its own tokens); the Jira sites it can read, to pick from with addJiraSites. */
 export async function signInJira(): Promise<Site[]> {
   if (!ID() || !SECRET()) throw new Error(t('The Atlassian sign-in isn’t set up in this build.'))
-  if (!(await secrets.available())) throw new Error(t('macOS Keychain isn’t available to keep the sign-in safe.'))
+  if (!(await secrets.available())) throw new Error(t('{keychain} isn’t available to keep the sign-in safe.', { keychain: KEYCHAIN }))
   cancel?.()
   const state = randomBytes(16).toString('base64url'), verifier = randomBytes(32).toString('base64url')
   const code = await new Promise<string>((resolve, reject) => {
@@ -235,7 +236,7 @@ export async function addJiraSites(ids: string[]): Promise<string> {
 export async function connectTracker(k: Tracker, token: string, site?: string, email?: string): Promise<string> {
   const c = { token: token.trim(), site: `https://${(site ?? '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')}`, email: email?.trim() }
   if (!c.token || (k === 'jira' && (c.site === 'https://' || !c.email))) throw new Error(t('Fill in every field.'))
-  if (!(await secrets.available())) throw new Error(t('macOS Keychain isn’t available to keep the token safe.'))
+  if (!(await secrets.available())) throw new Error(t('{keychain} isn’t available to keep the token safe.', { keychain: KEYCHAIN }))
   if (k === 'linear') {
     const name = String((await linear(c.token, '{ viewer { name } }')).viewer.name)
     save('linear.json', { token: await secrets.seal(c.token), name } satisfies Conn)
