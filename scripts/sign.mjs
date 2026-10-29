@@ -2,7 +2,8 @@
 // else the local "Those guys Dev" cert, else ad hoc.
 import { execFileSync } from 'node:child_process'
 
-const found = execFileSync('security', ['find-identity', '-v', '-p', 'codesigning'], { encoding: 'utf8' })
+// imported on every OS (bundle-claude.mjs signs only on darwin), and `security` is macOS-only
+const found = process.platform === 'darwin' ? execFileSync('security', ['find-identity', '-v', '-p', 'codesigning'], { encoding: 'utf8' }) : ''
 const developerId = found.match(/"(Developer ID Application: [^"]+)"/)?.[1]
 export const identity = developerId ?? (found.includes('"Those guys Dev"') ? 'Those guys Dev' : '-')
 
