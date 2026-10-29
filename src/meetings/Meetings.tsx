@@ -338,7 +338,7 @@ export function MeetingsView() {
   const list = useApp((s) => s.meetings)
   const sel = useApp((s) => s.meetSel)
   const liveId = useApp((s) => s.meetLive?.id)
-  const hasCal = useApp((s) => !!s.cal?.accounts.length) && canRecordMeetings
+  const hasCal = useApp((s) => !!s.cal?.accounts.length)
   useEffect(() => void refreshMeetings(), [])
   const cur = list.find((m) => m.id === sel.id) ?? (sel.ev ? list.find((m) => !m.prep && m.event?.key === sel.ev) : undefined) // an event once recorded opens its meeting
   const prepEv = useApp((s) => (sel.ev && !cur ? s.cal?.events.find((e) => e.key === sel.ev) : undefined)) ?? (cur?.prep ? cur.event : undefined)

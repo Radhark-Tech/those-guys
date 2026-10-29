@@ -569,7 +569,7 @@ function CalendarPrefs() {
   return (
     <CalendarSettings>
       <div className="tgls">
-        <Toggle on={p.calNudge !== false} set={(v) => setPref({ calNudge: v })} label={t('Offer to record as a meeting starts')} hint={t('5 minutes before a meeting with a call link, the quick bar asks, with what was still open after the last related meeting. Nothing records without a click.')} />
+        {canRecordMeetings && <Toggle on={p.calNudge !== false} set={(v) => setPref({ calNudge: v })} label={t('Offer to record as a meeting starts')} hint={t('5 minutes before a meeting with a call link, the quick bar asks, with what was still open after the last related meeting. Nothing records without a click.')} />}
         <Toggle on={p.calRail !== false} set={(v) => setPref({ calRail: v })} label={t('Show the next meeting in the rail')} />
       </div>
     </CalendarSettings>
@@ -912,7 +912,7 @@ export function Settings() {
     !isWin && ['cli', '--ok', t('Command line'), () => <CliCommands />],
     ['review', '--ok', t('Review'), () => <ReviewSettings />],
     canRecordMeetings && ['meetings', '--rec', t('Meetings'), () => <MeetingSettings />],
-    !isWin && ['calendar', '--db', 'Google Calendar', () => <CalendarPrefs />],
+    ['calendar', '--db', 'Google Calendar', () => <CalendarPrefs />],
     ['sync', '--gemini', t('Sync'), () => <SyncSettings />],
     ['history', '--tunnel', t('Your CLI history'), () => <>
       <p>{agy ? t("Bring in projects and sessions from Claude Code, Codex and OpenCode. Antigravity's stay in agy for now.") : t('Bring in projects and sessions from Claude Code, Codex and OpenCode.')}</p>

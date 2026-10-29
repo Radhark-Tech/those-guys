@@ -39,6 +39,12 @@ jobs:
           workspaces: src-tauri
       - run: bun install --frozen-lockfile
       - run: bun run dist
+        # the Google Calendar and Jira sign-ins' OAuth clients, compiled into the sidecar (the Mac build reads .env.local)
+        env:
+          MAIN_VITE_GOOGLE_CLIENT_ID: ${{ secrets.MAIN_VITE_GOOGLE_CLIENT_ID }}
+          MAIN_VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.MAIN_VITE_GOOGLE_CLIENT_SECRET }}
+          MAIN_VITE_ATLASSIAN_CLIENT_ID: ${{ secrets.MAIN_VITE_ATLASSIAN_CLIENT_ID }}
+          MAIN_VITE_ATLASSIAN_CLIENT_SECRET: ${{ secrets.MAIN_VITE_ATLASSIAN_CLIENT_SECRET }}
       - run: gh release upload $env:TAG (Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe).FullName --clobber
         env:
           GH_TOKEN: ${{ github.token }}

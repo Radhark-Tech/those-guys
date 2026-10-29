@@ -32,13 +32,14 @@ export const releaseAsset = (name: string, platform = process.platform, arch = p
 const GLOB = isWin ? '*_x64-setup.exe' : `*_${process.arch === 'arm64' ? 'aarch64' : 'x64'}.dmg`
 
 // Windows: the installer waits for us to quit (the quit dialog can still cancel; it then runs on the next quit),
-// replaces the app and starts it again.
+// replaces the app and starts it again: /P shows only a progress bar, /R relaunches, /UPDATE is what Tauri's own updater passes.
 async function installWin(tag: string): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'those-guys-update-'))
   await run('gh', ['release', 'download', tag, '-R', REPO, '-p', GLOB, '-D', dir], { timeout: 600000 })
   const exe = (await readdir(dir)).find((f) => f.endsWith('.exe'))
   if (!exe) throw new Error(t('no Windows installer in release {tag}', { tag }))
-  const ps = `Wait-Process -Id ${process.ppid} -ErrorAction SilentlyContinue; Start-Process -FilePath '${join(dir, exe).replace(/'/g, "''")}'`
+  const q = (p: string) => `'${p.replace(/'/g, "''")}'`
+  const ps = `Wait-Process -Id ${process.ppid} -ErrorAction SilentlyContinue; Start-Process -FilePath ${q(join(dir, exe))} -ArgumentList '/P','/R','/UPDATE' -Wait; Remove-Item -LiteralPath ${q(dir)} -Recurse -Force`
   spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
   app.quit()
 }

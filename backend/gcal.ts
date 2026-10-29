@@ -259,7 +259,7 @@ function check() {
   const now = Date.now()
   const recording = !!meetings.current()
   if (nudge && (now >= nudge.end || recording)) setNudge(null)
-  if (nudge || recording || getPrefs().calNudge === false) return
+  if (nudge || recording || getPrefs().calNudge === false || process.platform !== 'darwin') return // it offers to record: Mac only
   const e = events.find((x) => x.meetUrl && !nudged.has(x.key) && x.start - 5 * 60_000 <= now && now < Math.min(x.end, x.start + 5 * 60_000))
   if (!e) return
   nudged.add(e.key)
