@@ -1,14 +1,15 @@
-import { app, Window, backend, dialog, desktop, clipboard, image, menu, tray, power, assets, type MenuItem, type Page } from '../sidecar/host'
+import { app, Window, backend, dialog, desktop, clipboard, image, menu, tray, power, permissions, assets, type MenuItem, type Page } from '../sidecar/host'
 import { pathToFileURL } from 'node:url'
 import { join, basename, dirname, normalize, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { CONSOLE, FILES, QUICK, isPrPid, type Project } from '../shared/types'
 import { ARGS, badArgs, GuideInstructionsSchema, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, QuickSendSchema, ReviewMarkSchema, ReviewMemorySchema, ShipFlowSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
 import { load, save, withLock } from './store'
-import { onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
+import { host, onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
 import * as pty from './pty'
 import * as ports from './ports'
 import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitCleanBranches, gitBranchGroups, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitStageContent, gitStash, gitStashPop, gitStashApply, gitStashDrop, gitStashList, gitLog, gitCommitFiles, gitClone, gitBase, isSha } from './git'
@@ -670,6 +671,18 @@ if (app.packaged && !isWin) {
   freshPath()
   // and to the shell's terminals: a command pane's `zsh -l -c` never reads .zshrc (src-tauri pty.rs login_path)
   tell('shell.path', { path: process.env.PATH })
+}
+
+// 0.52.0 moved from the "Those guys Dev" cert to Developer ID: macOS keeps the old grants (the toggle shows on) but refuses
+// the new signature, so snapshots warn and "Them" records silence. Clear them once; the next use asks again.
+if (app.packaged && process.platform === 'darwin' && !getPrefs().tccReset) {
+  void host<{ screen: string }>('perm.get').then(({ screen }) => {
+    setPrefs({ tccReset: true })
+    if (screen === 'granted') return // a grant that works: nothing stale
+    execFile('tccutil', ['reset', 'AudioCapture', 'com.thoseguys.app'], () => {}) // the next meeting's tap asks
+    // asking puts the app back in the Screen Recording list, where the person turns it on
+    execFile('tccutil', ['reset', 'ScreenCapture', 'com.thoseguys.app'], () => { if (getPrefs().snapshots !== false) void permissions.ask('screen') })
+  }).catch(() => {})
 }
 
 /** What a saved pref change does here; the renderer's side is its own (a language change reloads it). */
