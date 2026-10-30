@@ -675,11 +675,15 @@ if (app.packaged && !isWin) {
 
 // 0.52.0 moved from the "Those guys Dev" cert to Developer ID: macOS keeps the old grants (the toggle shows on) but refuses
 // the new signature, so snapshots warn and "Them" records silence. Clear them once; the next use asks again.
+// System Audio has no check to tell a stale grant from a good one (a refused tap just hears silence), so it's always cleared.
+if (app.packaged && process.platform === 'darwin' && !getPrefs().audioReset) {
+  setPrefs({ audioReset: true })
+  execFile('tccutil', ['reset', 'AudioCapture', 'com.thoseguys.app'], () => {}) // the next meeting's tap asks
+}
 if (app.packaged && process.platform === 'darwin' && !getPrefs().tccReset) {
   void host<{ screen: string }>('perm.get').then(({ screen }) => {
     setPrefs({ tccReset: true })
     if (screen === 'granted') return // a grant that works: nothing stale
-    execFile('tccutil', ['reset', 'AudioCapture', 'com.thoseguys.app'], () => {}) // the next meeting's tap asks
     // asking puts the app back in the Screen Recording list, where the person turns it on
     execFile('tccutil', ['reset', 'ScreenCapture', 'com.thoseguys.app'], () => { if (getPrefs().snapshots !== false) void permissions.ask('screen') })
   }).catch(() => {})

@@ -51,6 +51,7 @@ export interface Prefs {
   sync?: { backend: 'git'; url: string }
   wsl?: { distro: string; home: string }
   wslAsked?: boolean
+  audioReset?: boolean // the System Audio grant from the old cert was cleared
   tccReset?: boolean // the stale Screen Recording / System Audio grants from the old cert were cleared
   installAsked?: Provider[]
   updateAsked?: Partial<Record<Provider, string>>
