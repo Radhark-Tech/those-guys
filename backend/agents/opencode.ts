@@ -15,7 +15,7 @@ import { t } from '../../shared/i18n'
 export const opencodeEnv = (a: Account): NodeJS.ProcessEnv => ({ ...process.env, ...(a.configDir && { XDG_DATA_HOME: a.configDir }) })
 
 export const spawnOpencode = (a: Account, args: string[], cwd?: string, extra: NodeJS.ProcessEnv = {}) =>
-  spawn('opencode', args, { cwd, env: { ...opencodeEnv(a), ...extra }, stdio: ['pipe', 'pipe', 'pipe'] })
+  spawn('opencode', args, { cwd, env: { ...opencodeEnv(a), ...extra }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
 
 /** An `opencode` subcommand's stdout. */
 export function opencodeOut(a: Account, args: string[]): Promise<string> {

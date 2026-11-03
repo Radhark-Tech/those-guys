@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -225,11 +225,11 @@ impl Servers {
                 program.extension().and_then(|ext| ext.to_str()),
                 Some("cmd") | Some("bat")
             ) {
-            let mut command = Command::new("cmd.exe");
+            let mut command = crate::command("cmd.exe");
             command.arg("/C").arg(&program).args(&args);
             command
         } else {
-            let mut command = Command::new(&program);
+            let mut command = crate::command(&program);
             command.args(&args);
             command
         };
@@ -367,7 +367,7 @@ fn command(app: &tauri::AppHandle, server_id: &str) -> Option<(PathBuf, Vec<Stri
 /// A program on the login PATH, or where Homebrew, cargo, go and npm put them.
 pub(crate) fn which(program: &str) -> Option<PathBuf> {
     if cfg!(windows) {
-        let mut probe = Command::new("where");
+        let mut probe = crate::command("where");
         probe.arg(program);
         if let Some(path) = crate::pty::login_path() {
             probe.env("PATH", path);

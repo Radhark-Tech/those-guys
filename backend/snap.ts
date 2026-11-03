@@ -18,7 +18,7 @@ import { t } from '../shared/i18n'
  */
 
 const run = (cmd: string, args: string[]) =>
-  new Promise<string>((ok, no) => execFile(cmd, args, { timeout: 10000 }, (err, out, errOut) => (err ? no(new Error(errOut || err.message)) : ok(out.trim()))))
+  new Promise<string>((ok, no) => execFile(cmd, args, { timeout: 10000, windowsHide: true }, (err, out, errOut) => (err ? no(new Error(errOut || err.message)) : ok(out.trim()))))
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /** Runs JS in Chrome's front tab; needs View › Developer › Allow JavaScript from Apple Events. */
@@ -101,7 +101,7 @@ async function snap(appId: string, win?: number) {
 let busy = false
 export function watchSnapKeys() {
   if (process.platform !== 'darwin' || !existsSync(helper())) return
-  const p = spawn(helper(), ['keys'], { stdio: ['pipe', 'pipe', 'ignore'] })
+  const p = spawn(helper(), ['keys'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
   createInterface({ input: p.stdout! }).on('line', (l) => {
     try {
       const ev = JSON.parse(l)

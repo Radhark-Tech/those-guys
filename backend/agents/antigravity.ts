@@ -11,7 +11,7 @@ import { t } from '../../shared/i18n'
 
 /** `agy models`' stdout ("Fetching…" goes to stderr). */
 function agyOut(args: string[]): Promise<string> {
-  const child = spawn('agy', args, { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn('agy', args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
   let out = ''
   let err = ''
   child.stdout.on('data', (d) => (out += d))
@@ -210,7 +210,7 @@ export async function runAntigravity(o: RunOptions): Promise<void> {
     ]
     const asked = session
     const workspace = [o.cwd, ...(o.dirs ?? []), ...imgs.map(dirname)]
-    const child = spawn('agy', [...flags, '--output-format', 'stream-json', '--input-format', 'stream-json'], { cwd: o.cwd, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn('agy', [...flags, '--output-format', 'stream-json', '--input-format', 'stream-json'], { cwd: o.cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     exited = new Promise((r) => (child.on('close', r), child.on('error', r)))
     let stderr = ''
     child.stderr.on('data', (d) => {

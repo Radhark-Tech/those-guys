@@ -21,7 +21,7 @@ export const dictating = () => !!cur || Date.now() - endedAt < 5000
 export function startDictation(lang: MeetingLang) {
   if (process.platform !== 'darwin' || !existsSync(helper())) throw new Error(t("The recorder isn't built: run pnpm meetingd (needs macOS 26 and Xcode)."))
   cur?.kill() // another composer's: it already let go
-  const proc = spawn(helper(), ['dictate', lang], { stdio: ['pipe', 'pipe', 'pipe'] })
+  const proc = spawn(helper(), ['dictate', lang], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   cur = proc
   let error = ''
   const mine = () => cur === proc // a cancelled one's last lines don't land in the next

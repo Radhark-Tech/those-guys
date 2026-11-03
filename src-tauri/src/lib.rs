@@ -33,6 +33,15 @@ use std::{
 };
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindow};
 
+/// A program run in the background. On Windows a GUI app's console children each flash up a console window without CREATE_NO_WINDOW.
+pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    command
+}
+
 /// Where the start spends its time, on stderr (`TG_BENCH=1`): milliseconds since the process began.
 pub fn trace(what: &str) {
     use std::sync::OnceLock;
@@ -630,7 +639,7 @@ fn direct_pty_call(
                 .filter(|cmd| !cmd.is_empty());
             let from = args.get(2).and_then(Value::as_str);
             let (shell, shell_args, cwd) = if cfg!(windows) {
-                let shell = if Command::new("where")
+                let shell = if command("where")
                     .arg("pwsh.exe")
                     .output()
                     .is_ok_and(|output| output.status.success())

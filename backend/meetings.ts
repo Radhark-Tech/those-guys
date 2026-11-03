@@ -305,7 +305,7 @@ const screenOk = () => process.platform === 'darwin' && permissions.status('scre
 
 /** meetingd's `screens`: a picture of each new screen someone else shares in the call, while it records. */
 function watchScreens(id: string, startedAt: number) {
-  const p = spawn(helper(), ['screens', join(dirOf(id), 'snapshots'), String(startedAt)], { stdio: ['pipe', 'pipe', 'pipe'] })
+  const p = spawn(helper(), ['screens', join(dirOf(id), 'snapshots'), String(startedAt)], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   createInterface({ input: p.stdout! }).on('line', (l) => {
     try {
       const ev = JSON.parse(l)
@@ -715,7 +715,7 @@ let lastPrompt = 0
 
 export function watchMic() {
   if (process.platform !== 'darwin' || !existsSync(helper())) return
-  const p = (watcher = spawn(helper(), ['watch'], { stdio: ['pipe', 'pipe', 'ignore'] }))
+  const p = (watcher = spawn(helper(), ['watch'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }))
   createInterface({ input: p.stdout! }).on('line', (l) => {
     try {
       const ev = JSON.parse(l)

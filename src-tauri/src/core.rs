@@ -946,7 +946,7 @@ fn slash(path: &Path) -> String {
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
+    let output = crate::command("git")
         .args(args)
         .current_dir(root)
         .output()
@@ -969,7 +969,7 @@ fn git_failure(output: &std::process::Output) -> String {
 }
 
 fn git_owned(root: &Path, args: &[String]) -> Result<String, String> {
-    let output = Command::new("git")
+    let output = crate::command("git")
         .args(args)
         .current_dir(root)
         .output()
@@ -981,7 +981,7 @@ fn git_owned(root: &Path, args: &[String]) -> Result<String, String> {
 }
 
 fn rg_command() -> Command {
-    let mut command = Command::new("rg");
+    let mut command = crate::command("rg");
     if cfg!(target_os = "macos") {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut paths = std::env::split_paths(&path).collect::<Vec<_>>();
@@ -1102,7 +1102,7 @@ fn git_stage_content(root: &Path, path: &str, text: &str) -> Result<Value, Strin
     let prefix = git(&root, &["rev-parse", "--show-prefix"])?
         .trim()
         .to_string();
-    let mut child = Command::new("git")
+    let mut child = crate::command("git")
         .args(["hash-object", "-w", "--stdin"])
         .current_dir(&root)
         .stdin(std::process::Stdio::piped())
@@ -1766,7 +1766,7 @@ fn git_remote(root: &Path) -> Value {
         return Value::Null;
     };
     let (alias, path) = key.split_once('/').unwrap();
-    let host = Command::new("ssh")
+    let host = crate::command("ssh")
         .args(["-G", alias])
         .current_dir(root)
         .output()

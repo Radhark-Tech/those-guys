@@ -157,7 +157,7 @@ export function attribute(raw: Raw[], c: Ctx): Listener[] {
 /* ---------- scanning ---------- */
 
 const run = (cmd: string, args: string[], timeout = 4000) =>
-  new Promise<string>((r) => execFile(cmd, args, { encoding: 'utf8', timeout, maxBuffer: 16 << 20 }, (_err, out) => r(out ?? ''))) // lsof exits 1 when it finds nothing
+  new Promise<string>((r) => execFile(cmd, args, { encoding: 'utf8', timeout, maxBuffer: 16 << 20, windowsHide: true }, (_err, out) => r(out ?? ''))) // lsof exits 1 when it finds nothing
 
 interface Deps { projects: () => Project[]; window: () => Page | undefined }
 let deps: Deps | null = null
@@ -270,7 +270,7 @@ export async function cleanDead() {
 
 export async function dockerStop(id: string) {
   if (!last.some((l) => l.docker?.id === id)) throw new Error(t('That container isn’t running anymore.'))
-  await new Promise<void>((r, j) => execFile('docker', ['stop', id], { timeout: 30_000 }, (e, _o, err) => (e ? j(new Error(err.trim() || e.message)) : r())))
+  await new Promise<void>((r, j) => execFile('docker', ['stop', id], { timeout: 30_000, windowsHide: true }, (e, _o, err) => (e ? j(new Error(err.trim() || e.message)) : r())))
   tick()
 }
 
@@ -301,7 +301,7 @@ const PRUNE: Record<DockerPrune, string[]> = {
 /** Docker cleanup; returns the space it freed ("1.2GB"). */
 export async function dockerPrune(what: DockerPrune): Promise<string> {
   const out = await new Promise<string>((r, j) =>
-    execFile('docker', PRUNE[what], { encoding: 'utf8', timeout: 600_000, maxBuffer: 16 << 20 }, (e, o, err) => (e ? j(new Error(err.trim().split('\n').at(-1) || e.message)) : r(o))))
+    execFile('docker', PRUNE[what], { encoding: 'utf8', timeout: 600_000, maxBuffer: 16 << 20, windowsHide: true }, (e, o, err) => (e ? j(new Error(err.trim().split('\n').at(-1) || e.message)) : r(o))))
   tick()
   return out.match(/Total reclaimed space:\s*(\S+)/)?.[1] ?? '0B'
 }
@@ -424,7 +424,7 @@ export function share(port: number): Promise<string> {
   const had = shares.get(port)
   if (had?.url) return Promise.resolve(had.url)
   had?.child.kill()
-  const child = spawn('ngrok', ['http', `http://localhost:${port}`, '--log', 'stdout', '--log-format', 'json'])
+  const child = spawn('ngrok', ['http', `http://localhost:${port}`, '--log', 'stdout', '--log-format', 'json'], { windowsHide: true })
   const entry: { child: ChildProcess; url?: string } = { child }
   shares.set(port, entry)
   return new Promise((resolve, reject) => {

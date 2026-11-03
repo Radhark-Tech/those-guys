@@ -82,6 +82,8 @@ fn shebang_sh(path: &Path) -> bool {
 
 async fn exec(exe: &Path, args: &[String], cwd: &Path) -> Result<Output, String> {
     let mut cmd = Command::new(exe);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // no console window
     cmd.args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
