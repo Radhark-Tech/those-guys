@@ -23,7 +23,7 @@ import { replaceFile } from './store'
 import { gh, ghRaw } from './sync'
 import { home } from './workflows'
 import { unc } from './wsl'
-import { LANGS, getLang, t } from '../shared/i18n'
+import { LANGS, getLang, t, type Lang } from '../shared/i18n'
 
 export const reviewsDir = () => join(home(), 'reviews')
 /** Where a PR's review lives; + '.json', + '.diff', or the worktree itself. repo and n come from the renderer: only their real shape. */
@@ -112,6 +112,23 @@ export function setInstructions(repo: string, list: GuideInstruction[]) {
   replaceFile(f + '.tmp', f)
 }
 
+/** The language a repo's guides, reviews and test chats are written in, over Settings › Review's; unset: Settings'. */
+const langFile = (repo: string) => join(dirname(base(repo, 1)), 'lang.json')
+export function getRepoLang(repo: string): Lang | null {
+  try {
+    const l = JSON.parse(readFileSync(langFile(repo), 'utf8'))
+    return l in LANGS ? l : null
+  } catch {
+    return null
+  }
+}
+export function setRepoLang(repo: string, lang: Lang | 'app') {
+  const f = langFile(repo)
+  if (lang === 'app') return rmSync(f, { force: true })
+  mkdirSync(dirname(f), { recursive: true })
+  writeFileSync(f, JSON.stringify(lang))
+}
+
 /* ---------- review memory: the agent's comments you dismissed with a reason, per repo, as rules sent with every review of it while on ---------- */
 
 const memoryFile = (repo: string) => join(dirname(base(repo, 1)), 'memory.json')
@@ -149,7 +166,7 @@ const DISTILL = 'A code reviewer dismissed a comment an AI reviewer left on thei
 /** A rule's comment and reason, generalised by the cheapest model into one line the reviewer reads and the agent follows; kept as is on failure. */
 async function distill(repo: string, l: ReviewLesson) {
   try {
-    const rule = flat(await cheapOnce(DISTILL, `Comment: ${flat(l.title, 120)}: ${flat(l.body, 600)}\nTheir reason: ${flat(l.why!, 600)}\n\nWrite the rule in ${reviewLang()}.`), 400)
+    const rule = flat(await cheapOnce(DISTILL, `Comment: ${flat(l.title, 120)}: ${flat(l.body, 600)}\nTheir reason: ${flat(l.why!, 600)}\n\nWrite the rule in ${reviewLang(repo)}.`), 400)
     const m = getMemory(repo)
     if (rule) setMemory(repo, { ...m, list: m.list.map((x) => (x.at === l.at ? { ...x, rule } : x)) })
   } catch (err: any) {
@@ -483,8 +500,8 @@ export async function reveal(repo: string, n: number) {
 
 /* ---------- the guide: one read-only turn on the picked agent ---------- */
 
-/** What the guide and the test chat are written in: Review's own pref, else the app's language. */
-const reviewLang = () => { const l = getPrefs().reviewLang; return LANGS[l && l !== 'app' ? l : getLang()] }
+/** What the guide and the test chat are written in: the repo's own, else Review's pref, else the app's language. */
+const reviewLang = (repo: string) => { const l = getRepoLang(repo) ?? getPrefs().reviewLang; return LANGS[l && l !== 'app' ? l : getLang()] }
 
 /** The PR, its files, and where its diff and checkout are: what a guide's and a review's agent both start from. */
 function prContext(d: PrDetail, diffFile: string, cwd: string) {
@@ -527,7 +544,7 @@ export function guidePrompt(d: PrDetail, diffFile: string, cwd: string, custom: 
     '',
     ...(custom.length ? ["The reviewer's custom instructions for this guide. Follow them where they don't change the reply's format:", ...custom.map((x) => `- ${x.replace(/\s*\n\s*/g, ' ')}`), ''] : []),
     ...(rules.length ? ["The reviewer's rules: issues they dismissed before, with their reason. Raise no issue (a check with a priority) that a rule's reason rules out, however it's worded or wherever it is:", ...rules.map((l) => `- They dismissed "${flat(l.title, 120)}" (${flat(l.body, 200)}). Their reason: ${flat(l.why!, 600)}`), ''] : []),
-    `Write all of the guide's text (purpose, overview, titles, paragraphs, checks, previews, highlight, tests) in ${reviewLang()}, though these instructions are in English. JSON keys, code, names, paths and commands stay as they are.`,
+    `Write all of the guide's text (purpose, overview, titles, paragraphs, checks, previews, highlight, tests) in ${reviewLang(d.repo)}, though these instructions are in English. JSON keys, code, names, paths and commands stay as they are.`,
     '',
     'Reply with one JSON code block and nothing else:',
     '```json',
@@ -695,7 +712,7 @@ export function reviewPrompt(d: PrDetail, diffFile: string, cwd: string, custom:
     '- "priority": for a bug, 0 (breaks for everyone, loses data or opens a hole), 1 (breaks a real case, fix before merging), 2 (an edge case or a smaller bug) or 3 (minor). Left out for the rest.',
     '- "title": up to 10 words naming the fix, like "Stop retrying after 8 attempts".',
     '- "body": the comment as you\'d post it on GitHub, in markdown, 1 to 4 sentences: when it goes wrong (the inputs or order that trigger it), what happens then and how to fix it. Inline `code` in backticks, no code blocks.',
-    `Write titles and bodies in ${reviewLang()}, though these instructions are in English. Keys, code, names and paths stay as they are.`,
+    `Write titles and bodies in ${reviewLang(d.repo)}, though these instructions are in English. Keys, code, names and paths stay as they are.`,
     '',
     'Outside the blocks write nothing but, at the very end, one line like "Done: 3 comments."',
   ].join('\n')
@@ -771,7 +788,7 @@ export async function buildReview(repo: string, n: number, model: ModelChoice, n
 
 /** together: the user says what to check, the agent does it; alone: it runs the plan and reports. Both keep evidence. */
 export function testPrompt(d: PrDetail, g: ReviewGuide | undefined, mode: TestMode) {
-  const lang = `Write to the user in ${reviewLang()}.`
+  const lang = `Write to the user in ${reviewLang(d.repo)}.`
   const evidence = `Keep evidence in the Artifacts folder under pr-${d.number}-test/: a screenshot of what you saw (screencapture on macOS, or a headless browser for a web page) and the log or command output that proves a result, each named after its check, like 01-sign-in.png and 01-sign-in.log.`
   const mock = "If a check needs a backend or API response you can't get here (a service that's down, needs credentials, or data in a shape you need, like several plans of different lengths), mocking that response is fine, in the app's network layer or with the browser's request interception, never in the PR's code. Ask the user before mocking, saying what you'd mock and why, and mark which checks ran on mocked data."
   const manual = g?.tests.manual.map((m, i) => `${i + 1}. ${m}`) ?? []

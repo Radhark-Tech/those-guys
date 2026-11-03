@@ -553,7 +553,7 @@ function ReviewSettings() {
         </select>
       </label>
       <label className="tgl">
-        <span>{t('Review language')}<small>{t('The language guides and test chats are written in. A guide already written changes when you rewrite it.')}</small></span>
+        <span>{t('Review language')}<small>{t('The language guides, reviews and test chats are written in. A repo can have its own, picked where you start its guide or review. A guide already written changes when you rewrite it.')}</small></span>
         <select value={p.reviewLang ?? 'app'} onChange={(e) => setPref({ reviewLang: e.target.value as Lang | 'app' })}>
           <option value="app">{t('Same as the app')}</option>
           {Object.entries(LANGS).map(([k, name]) => <option key={k} value={k}>{name}</option>)}

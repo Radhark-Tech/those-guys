@@ -18,7 +18,7 @@ vi.mock('./log', () => ({ log: () => {} }))
 import { runClaude } from './agents/claude'
 import { searchWords } from '../shared/types'
 import { parseDiff } from '../src/review/diff'
-import { base, buildGuide, checkOf, discussion, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, getMemory, setMemory, reviewPrompt, againstRules, mark, mergePrs, withSizes, parseGuide, parseSuggestions, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt, waiting } from './prs'
+import { base, buildGuide, checkOf, discussion, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, getMemory, getRepoLang, setRepoLang, setMemory, reviewPrompt, againstRules, mark, mergePrs, withSizes, parseGuide, parseSuggestions, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt, waiting } from './prs'
 
 const found = (repo: string, number: number, updatedAt: string) => ({ number, title: `t${number}`, repository: { nameWithOwner: repo }, author: { login: 'ana' }, updatedAt, url: '', isDraft: false })
 
@@ -308,6 +308,12 @@ describe('prs', () => {
     fake.prefs = { ...fake.prefs, reviewLang: 'pt-BR' }
     expect(guidePrompt(d, 'd', 'c')).toMatch(/text .* in Português \(Brasil\)/)
     expect(testPrompt(d, undefined, 'alone')).toContain('Write to the user in Português (Brasil).')
+    setRepoLang('acme/app', 'en') // the repo's own wins over Settings'
+    expect(guidePrompt(d, 'd', 'c')).toMatch(/text .* in English/)
+    expect(getRepoLang('acme/app')).toBe('en')
+    setRepoLang('acme/app', 'app')
+    expect(getRepoLang('acme/app')).toBeNull()
+    expect(guidePrompt(d, 'd', 'c')).toMatch(/text .* in Português \(Brasil\)/)
     fake.prefs = { ...fake.prefs, reviewLang: undefined }
   })
 })

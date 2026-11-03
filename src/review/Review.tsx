@@ -13,7 +13,7 @@ import { stored, keep } from '../meetings/Meetings'
 import { parseDiff, findFile, fileKey, reviewBody, withLines, excerpt, zoomAt, type DiffFile, type DiffLine, type Quote, type View } from './diff'
 import { Ask } from './Ask'
 import { prPid, searchWords, suggestionKey, type Suggestion, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type GuideInstruction, type ReviewLesson, type ReviewMemory, type ReviewState, type TestMode } from '../../shared/types'
-import { t, dateLocale } from '../../shared/i18n'
+import { t, dateLocale, getLang, LANGS, type Lang } from '../../shared/i18n'
 
 type Tab = 'overview' | 'guide' | 'diff' | 'test'
 type Tick = (key: string, on: boolean) => void
@@ -976,6 +976,7 @@ function Instructions({ repo, label, icon, disabled, memory, run, children }: { 
   }
   return (
     <div className="rins">
+      <RepoLang repo={repo} />
       {list.length > 0 && (
         <>
           <h6>{t('Custom instructions')} <small>{repo}</small></h6>
@@ -996,6 +997,27 @@ function Instructions({ repo, label, icon, disabled, memory, run, children }: { 
       </div>
       <div className="rrow">{children}<button className="ib go" style={{ ['--c' as any]: 'var(--text)' }} disabled={disabled} onClick={() => void go()}><Ic d={icon} />{label}</button></div>
     </div>
+  )
+}
+
+/** What this repo's guides, reviews and test chats are written in; Settings: Settings › Review's choice, shown by name. */
+function RepoLang({ repo }: { repo: string }) {
+  const [l, setL] = useState<Lang | 'app'>()
+  const [global, setGlobal] = useState<Lang>(getLang())
+  useEffect(() => {
+    void call('prs:lang', repo).then((x) => setL(x ?? 'app'), () => {})
+    void call('prefs:get').then((p) => p.reviewLang && p.reviewLang !== 'app' && setGlobal(p.reviewLang), () => {})
+  }, [repo])
+  if (!l) return null
+  const pick = (x: Lang | 'app') => (setL(x), call('prs:setLang', repo, x).catch((e) => toast(errText(e))))
+  return (
+    <>
+      <h6>{t('Language')} <small>{repo}</small></h6>
+      <div className="seg" role="radiogroup" aria-label={t('Language for {repo}', { repo })}>
+        <button role="radio" aria-checked={l === 'app'} title={t('Follow Settings › Review')} onClick={() => pick('app')}>{t('Settings ({lang})', { lang: LANGS[global] })}</button>
+        {(Object.keys(LANGS) as Lang[]).map((k) => <button key={k} role="radio" aria-checked={l === k} title={t('Always {lang} for {repo}', { lang: LANGS[k], repo })} onClick={() => pick(k)}>{LANGS[k]}</button>)}
+      </div>
+    </>
   )
 }
 

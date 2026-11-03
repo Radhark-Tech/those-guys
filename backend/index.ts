@@ -586,6 +586,8 @@ function registerIpc() {
   handle('prs:suggest', (_e, repo, n, model, note) => prs.buildReview(repo, n, ModelChoiceSchema.parse(model), note))
   handle('prs:instructions', (_e, repo) => prs.getInstructions(repo))
   handle('prs:setInstructions', (_e, repo, list) => prs.setInstructions(repo, GuideInstructionsSchema.parse(list)))
+  handle('prs:lang', (_e, repo) => prs.getRepoLang(repo))
+  handle('prs:setLang', (_e, repo, lang) => prs.setRepoLang(repo, lang))
   handle('prs:memory', (_e, repo) => prs.getMemory(repo))
   handle('prs:setMemory', (_e, repo, m) => prs.setMemory(repo, ReviewMemorySchema.parse(m)))
   handle('prs:testChat', (_e, repo, n, model, mode) => prs.testChat(repo, n, ModelChoiceSchema.parse(model), mode === 'together' ? 'together' : 'alone'))

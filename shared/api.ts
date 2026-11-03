@@ -2,7 +2,7 @@
 import { z } from 'zod'
 import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
-import { t } from './i18n'
+import { t, type Lang } from './i18n'
 import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release } from './contracts'
 
 /** The editor's file provider gets errors as values, so VS Code can map them to its own codes. */
@@ -421,6 +421,8 @@ export interface Calls {
   'prs:instructions': (repo: string) => GuideInstruction[]
   'prs:setInstructions': (repo: string, list: GuideInstruction[]) => void
   /** What the agent learned from how you handled its comments on a repo, sent with every review of it while on. */
+  'prs:lang': (repo: string) => Lang | null
+  'prs:setLang': (repo: string, lang: Lang | 'app') => void
   'prs:memory': (repo: string) => ReviewMemory
   'prs:setMemory': (repo: string, m: ReviewMemory) => void
   /** A chat that builds, runs and tests the PR in its checkout; returns its id. */
@@ -709,6 +711,8 @@ export const ARGS: { [K in CallName]: string } = {
   'prs:suggest': 's n o s?',
   'prs:instructions': 's',
   'prs:setInstructions': 's o[]',
+  'prs:lang': 's',
+  'prs:setLang': 's app|en|pt-BR',
   'prs:memory': 's',
   'prs:setMemory': 's o',
   'prs:testChat': 's n o s',
