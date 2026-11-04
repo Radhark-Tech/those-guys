@@ -39,6 +39,7 @@ const FRAME: usize = 480; // 30 ms
 const PRE: usize = 10 * FRAME; // kept before speech starts, so its first syllable isn't cut
 const QUIET: usize = 20; // frames of quiet (600 ms) that end an utterance
 const LONGEST: usize = 15 * RATE as usize;
+const MERGED: usize = 28 * RATE as usize; // under whisper's 30 s window
 
 /// Cuts one source's 16 kHz audio into utterances by loudness against its noise floor.
 struct Chunker {
@@ -315,7 +316,17 @@ fn transcribe(ctx: WhisperContext, rx: Receiver<(&'static str, Utterance)>, lang
         .create_state()
         .unwrap_or_else(|e| fail(format!("Couldn't start the speech model: {e}")));
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as i32;
-    for (who, (began, mut pcm)) in rx {
+    let mut next = None;
+    while let Some((who, (began, mut pcm))) = next.take().or_else(|| rx.recv().ok()) {
+        // whisper encodes 30 s whatever it's given: behind, the same speaker's queued utterances go in one call to catch up
+        while let Ok((w, (b, more))) = rx.try_recv() {
+            if w != who || pcm.len() + more.len() > MERGED {
+                next = Some((w, (b, more)));
+                break;
+            }
+            pcm.extend(std::iter::repeat(0.0).take(RATE as usize / 4));
+            pcm.extend(more);
+        }
         pcm.resize(pcm.len().max(RATE as usize * 11 / 10), 0.0); // whisper skips anything under a second
         let code = lang.lock().unwrap()[..2].to_string();
         let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });

@@ -1619,6 +1619,12 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mck:hover { border-color:var(--ok) }
 .mck[aria-checked="true"] { background:var(--ok); border-color:var(--ok) }
 .mck .ico { width:11px; height:11px; color:#fff; stroke-width:3 }
+.mck.q { border-radius:50% } .mck.q:hover { border-color:var(--tunnel) } .mck.q[aria-checked="true"] { background:var(--tunnel); border-color:var(--tunnel) }
+.mdel { width:22px; height:22px; flex:none; border-radius:5px; display:grid; place-items:center; color:var(--faint); opacity:0 }
+.mact:hover .mdel, .mact:focus-within .mdel { opacity:1 } .mdel:hover { color:var(--err); background:color-mix(in srgb, var(--err) 12%, transparent) }
+.mdel .ico { width:14px; height:14px }
+.mq { flex:none; font-size:10px; letter-spacing:.06em; text-transform:uppercase; color:var(--tunnel) }
+.msum .mact .mdel { margin-top:2px }
 .mdue { font-size:11.5px; color:var(--muted); white-space:nowrap; font-variant-numeric:tabular-nums }
 .mdue.over { color:var(--err) }
 .mact.done .mdue { color:var(--faint) }

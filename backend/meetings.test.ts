@@ -55,7 +55,7 @@ vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
 vi.mock('./accounts', () => ({ accountsWithModels: () => [{ account: { id: 'a1' }, models: [{ id: 'm', efforts: ['low', 'high'] }], default: 'm' }] }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
-import { resumeAutos, askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
+import { resumeAutos, askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, setGone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
 import { actionItems, transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
 
@@ -489,6 +489,17 @@ describe('briefs', () => {
     expect(fake.sent.filter(([ch]) => ch === 'meetings:changed')).toHaveLength(2)
     setDone('w1', 0, true) // ticked where it was agreed: the copy w2 carried on is done too
     expect(openItems('w2').items.map((x) => x.text)).toEqual(['Deck', 'Tiers'])
+  })
+  it('open questions are items too; deleted ones stay in the file as gone, and an edited bullet keeps the questions', () => {
+    put('q', {}, { 'summary.md': '## Action items\n- deck\n## Open questions\n- why?', 'actions.json': JSON.stringify({ open: [{ text: 'deck' }, { text: 'why?', question: true }] }) })
+    expect(storedItems('q')).toMatchObject([{ text: 'deck', i: 0 }, { text: 'why?', question: true, i: 1 }])
+    expect(getMeeting('q').actions!.some((x) => x.earlier)).toBe(false) // more items than bullets, but not an old file's earlier ones
+    setGone('q', 0, true)
+    expect(storedItems('q')).toMatchObject([{ text: 'why?', i: 1 }])
+    expect(JSON.parse(readFileSync(join(fake.home, 'those-guys/meetings/q/actions.json'), 'utf8')).open[0]).toMatchObject({ text: 'deck', gone: true })
+    setGone('q', 0, false)
+    saveSummary('q', '## Action items\n- the deck\n## Open questions\n- why?')
+    expect(storedItems('q')).toMatchObject([{ text: 'the deck' }, { text: 'why?', question: true }])
   })
   it('a summary without actions.json ticks into one; its action bullets edited are actions.json’s', () => {
     put('o', {}, { 'summary.md': '## Action items\n- **Ana:** deck\n- tiers' })

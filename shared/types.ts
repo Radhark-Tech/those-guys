@@ -320,8 +320,8 @@ export interface MeetingHit {
   n: number
 }
 /** An action item: from a summary's actions.json (written by the summary chat), or read off an older summary's action items. */
-/** `due`: YYYY-MM-DD (free text in older actions.json); `at`: the transcript's hh:mm:ss where it was agreed; `done`/`doneAt`: ticked by the user (actions.json only); `earlier`: carried on from an earlier meeting. */
-export type ActionItem = { text: string; owner?: string; due?: string; at?: string; done?: boolean; doneAt?: number; earlier?: boolean }
+/** `due`: YYYY-MM-DD (free text in older actions.json); `at`: the transcript's hh:mm:ss where it was agreed; `done`/`doneAt`: ticked by the user (actions.json only); `earlier`: carried on from an earlier meeting; `question`: an open question, ticked once answered. */
+export type ActionItem = { text: string; owner?: string; due?: string; at?: string; done?: boolean; doneAt?: number; earlier?: boolean; question?: boolean }
 /** An actions.json item and its place in the file (what a tick points at); on Meetings' home also its meeting and whether it's the user's. */
 export type StoredItem = ActionItem & { i: number }
 export type OpenItem = StoredItem & { id: string; mine: boolean }
@@ -632,11 +632,12 @@ export interface PortConflict {
 }
 
 const ACTIONS = /^#{1,6}\s*\W*\s*(action items?|next steps|itens de a[çc][ãa]o|a[çc][õo]es|pr[óo]ximos passos|tarefas|encaminhamentos)/i
+export const QUESTIONS = /^#{1,6}\s*\W*\s*(open questions?|perguntas( em aberto)?|quest[õo]es em aberto|d[úu]vidas)/i
 const BULLET = /^\s*(?:[-*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*\S)/
-/** Where a summary's action items are: the bullet lines under its action items heading. */
-export function actionLines(lines: string[]): number[] {
+/** Where a summary's action items are (or its open questions, with QUESTIONS): the bullet lines under that heading. */
+export function actionLines(lines: string[], heading = ACTIONS): number[] {
   const out: number[] = []
-  const from = lines.findIndex((l) => ACTIONS.test(l.trim()))
+  const from = lines.findIndex((l) => heading.test(l.trim()))
   for (let i = from + 1; from >= 0 && i < lines.length && !/^#{1,6}\s/.test(lines[i]); i++) if (BULLET.test(lines[i])) out.push(i)
   return out
 }

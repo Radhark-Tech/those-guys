@@ -75,7 +75,7 @@ const snapshots = (id: string) => {
 // a summary from before actions.json: its action items' bullets, ticked into one on the first tick
 export const getMeeting = (id: string) => ({ meta: readMeta(known(id)), transcript: read(id, 'transcript.md'), notes: read(id, 'notes.md'), summary: read(id, 'summary.md'), snapshots: snapshots(id), actions: withEarlier(storedItems(id), actionItems(read(id, 'summary.md')).length) ?? actionItems(read(id, 'summary.md')).map((x, i) => ({ ...x, i })) })
 /** An actions.json from before `earlier` was written lists this meeting's items first, then the earlier ones it carried on: those past the summary's `n` bullets. */
-const withEarlier = (all: StoredItem[] | null, n: number) => (!all || all.length <= n || all.some((x) => x.earlier) ? all : all.map((x, k) => (k < n ? x : { ...x, earlier: true as const })))
+const withEarlier = (all: StoredItem[] | null, n: number) => (!all || all.length <= n || all.some((x) => x.earlier || x.question) ? all : all.map((x, k) => (k < n ? x : { ...x, earlier: true as const })))
 function save(id: string, file: string, text: string) {
   const f = join(dirOf(known(id)), file)
   writeFileSync(f + '.tmp', text)
@@ -93,14 +93,14 @@ export function saveSummary(id: string, text: string) {
   save(id, 'summary.md', text)
   const was = actionItems(before), now = actionItems(text), all = withEarlier(storedItems(id), was.length)
   if (all && JSON.stringify(was) !== JSON.stringify(now)) {
-    const own = all.filter((x) => !x.earlier)
+    const own = all.filter((x) => !x.earlier && !x.question) // ponytail: questions aren't paired with the summary's bullets, so editing them there leaves actions.json's as they were
     // ponytail: the agent words actions.json apart from the bullets, so they pair up by place when the counts match, else by text
     const items = now.map((b, k) => {
       const j = was.findIndex((w) => w.text === b.text && w.owner === b.owner) // a bullet left as it was
       const old = own.length === was.length ? own[j >= 0 ? j : k] : own.find((x) => fold(x.text) === fold(b.text))
       return j >= 0 && old ? old : { ...old, text: b.text, owner: b.owner ?? old?.owner }
     })
-    save(id, 'actions.json', JSON.stringify({ open: [...items, ...all.filter((x) => x.earlier)].map(({ i: _, ...x }) => x) }, null, 2) + '\n')
+    save(id, 'actions.json', JSON.stringify({ open: [...items, ...all.filter((x) => x.earlier || x.question)].map(({ i: _, ...x }) => x) }, null, 2) + '\n')
   }
   update(id, { edited: true })
   changed()
@@ -338,7 +338,7 @@ export function stopMeeting() {
   if (!c || c.status === 'stopping') return
   state({ id: c.id, status: 'stopping' })
   c.proc.stdin?.write('stop\n')
-  setTimeout(() => c.proc.exitCode === null && c.proc.kill('SIGKILL'), 15_000).unref()
+  setTimeout(() => c.proc.exitCode === null && c.proc.kill('SIGKILL'), 90_000).unref() // Windows transcribes what's still queued first
 }
 
 /** "Call ended" answered with Keep recording: no stop, and no asking again this recording. */
@@ -418,7 +418,7 @@ export function templates(): SummaryTemplate[] {
   ].filter((b) => !mine.some((x) => x.id === b.id)).concat(mine)
 }
 
-const item = (i: ActionItem) => [i.text, i.owner, i.due].filter(Boolean).join(' · ')
+const item = (i: ActionItem) => (i.question ? '(question) ' : '') + [i.text, i.owner, i.due].filter(Boolean).join(' · ')
 /** A guest's name: their calendar name, else their email's local part (ana.souza@ → Ana Souza). */
 const ymd = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
 /** `earlier`: what was still open after the last related meeting, for the summary to say what this one finished. */
@@ -451,7 +451,8 @@ const SUMMARY = (m: Meeting, o: { earlier?: { title: string; items: ActionItem[]
     : '') +
   `Then write actions.json in this folder: {"open": [{"text": "…", "owner": "…", "due": "YYYY-MM-DD", "at": "hh:mm:ss"}]}, every action item still open after this meeting, ` +
   (earlier?.items.length ? `this meeting's and the earlier ones it didn't finish (one it didn't mention stays open, as written above), each earlier one with "earlier": true, ` : '') +
-  `in ${MEETING_LANGS[lang]}; if actions.json is already there, the items in it marked done stay as they are. owner: who does it, named as above, left out when not said. due: the date said for it, worked out from the meeting's date (${new Date(m.startedAt).toLocaleDateString('en-US', { weekday: 'long' })} ${ymd(m.startedAt)}), left out when none was said. ` +
+  `then every question still unanswered at its end, the same way with "question": true (owner: who's to answer it, when said; no due)${earlier?.items.length ? ', an earlier "(question)" one answered here left out' : ''}, ` +
+  `in ${MEETING_LANGS[lang]}; if actions.json is already there, the items in it marked done or gone stay as they are. owner: who does it, named as above, left out when not said. due: the date said for it, worked out from the meeting's date (${new Date(m.startedAt).toLocaleDateString('en-US', { weekday: 'long' })} ${ymd(m.startedAt)}), left out when none was said. ` +
   `at: the transcript's time ([hh:mm:ss]) where it was agreed${earlier?.items.length ? ', left out for earlier ones' : ''}. Then reply with just the action items.`
 }
 
@@ -645,13 +646,13 @@ export function previous(list: Meeting[], m: { key?: string; label?: string; ema
   }
 }
 
-/** actions.json's items as written, each with its place in the file; null when there's none. */
+/** actions.json's items as written, each with its place in the file, less the ones the user deleted (`gone`); null when there's none. */
 export function storedItems(id: string): StoredItem[] | null {
   try {
     const open = JSON.parse(read(id, 'actions.json')).open
     if (!Array.isArray(open)) return null
     const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
-    return open.flatMap((x, i) => (s(x?.text) ? [{ text: s(x.text)!, owner: s(x.owner), due: s(x.due), at: s(x.at), ...(x.earlier === true && { earlier: true }), ...(x.done === true && { done: true, doneAt: typeof x.doneAt === 'number' ? x.doneAt : undefined }), i }] : []))
+    return open.flatMap((x, i) => (s(x?.text) && x.gone !== true ? [{ text: s(x.text)!, owner: s(x.owner), due: s(x.due), at: s(x.at), ...(x.earlier === true && { earlier: true }), ...(x.question === true && { question: true }), ...(x.done === true && { done: true, doneAt: typeof x.doneAt === 'number' ? x.doneAt : undefined }), i }] : []))
   } catch {
     return null
   }
@@ -661,32 +662,34 @@ export function openItems(id: string): { items: ActionItem[]; known: boolean } {
   const all = storedItems(id)
   return all ? { items: all.filter((x) => !x.done).map(({ i: _, ...x }) => x), known: true } : { items: actionItems(read(id, 'summary.md')), known: false }
 }
-/** Ticks (or unticks) a meeting's actions.json items that `pick` picks (made from its summary's bullets when it has none); the text of the first, if any. */
-function tick(id: string, pick: (x: any, i: number) => boolean, done: boolean): string | undefined {
+/** Ticks (or unticks) a meeting's actions.json items that `pick` picks (made from its summary's bullets when it has none), or with `key` 'gone' deletes (or brings back) them; the text of the first, if any. */
+function tick(id: string, pick: (x: any, i: number) => boolean, done: boolean, key: 'done' | 'gone' = 'done'): string | undefined {
   const raw = read(id, 'actions.json')
   const j = raw ? JSON.parse(raw) : { open: actionItems(read(id, 'summary.md')) }
   const hit = (Array.isArray(j.open) ? j.open : []).filter((x: any, i: number) => x && typeof x === 'object' && typeof x.text === 'string' && pick(x, i))
   if (!hit.length) return
   for (const x of hit) {
-    if (done) Object.assign(x, { done: true, doneAt: Date.now() })
+    if (done) Object.assign(x, key === 'done' ? { done: true, doneAt: Date.now() } : { gone: true })
     else {
-      delete x.done
-      delete x.doneAt
+      delete x[key]
+      if (key === 'done') delete x.doneAt
     }
   }
   save(id, 'actions.json', JSON.stringify(j, null, 2) + '\n')
   return hit[0].text
 }
 /** Ticks (or unticks) actions.json's `i`th item, and the same item in the later related meetings that carried it on (Home shows the latest copy). */
-export function setDone(id: string, i: number, done: boolean) {
-  const text = tick(known(id), (_, n) => n === i, done)
+export function setDone(id: string, i: number, done: boolean, key: 'done' | 'gone' = 'done') {
+  const text = tick(known(id), (_, n) => n === i, done, key)
   if (text === undefined) return
   const same = (x: { text: string }) => fold(x.text.trim()) === fold(text.trim())
   const list = summarized().sort((a, b) => a.startedAt - b.startedAt)
   const chain = new Set([id]), from = readMeta(id).startedAt
-  for (const m of list) if (m.startedAt > from && chain.has(previous(list, about(m.event, m.label), m.startedAt)?.id ?? '') && tick(m.id, same, done) !== undefined) chain.add(m.id)
+  for (const m of list) if (m.startedAt > from && chain.has(previous(list, about(m.event, m.label), m.startedAt)?.id ?? '') && tick(m.id, same, done, key) !== undefined) chain.add(m.id)
   changed()
 }
+/** Deletes (or brings back) actions.json's `i`th item, here and where later meetings carried it on: kept in the file as `gone`, so the places ticks point at don't move. */
+export const setGone = (id: string, i: number, gone: boolean) => setDone(id, i, gone, 'gone')
 /** "Gabriel Panza", "Gabriel" or "Ana, Gabriel" is the user's (`me`: their names, folded). */
 const isMine = (owner: string | undefined, me: string[]) => !!owner && fold(owner).split(/\s*(?:[,;/&+]|\be\b|\band\b)\s*/).some((p) => me.some((n) => p === n || p === n.split(' ')[0]))
 /** Every item still open, for Meetings' home (and Tasks, with those ticked since `doneSince`): each meeting's actions.json, except a meeting whose items a later related one's summary carried on. */

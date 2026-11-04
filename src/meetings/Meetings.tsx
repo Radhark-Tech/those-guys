@@ -13,7 +13,7 @@ import { again, labelStats } from './launcher'
 import { tint, ComingUp, CalendarSettings, EventLine, EventNotes, useNow, record, hm, pick, CAL, VIDEO, MIC } from './Calendar'
 import { Home, AskIcon, allMeetings, type Scope } from './Ask'
 import { openSettings, setPref, summaryModelPref } from '../chrome/Onboarding'
-import { MEETING_LANGS, SNAPSHOT_LINE, actionItems, type ActionItem, type CalEvent, type MeetingBrief, actionLines, fold, personName, withoutSnapshots, type Meeting, type OpenItem, type StoredItem, type MeetingHit, type MeetingLang, type MicList, type ModelChoice, type SlackChannel, type SummaryTemplate } from '../../shared/types'
+import { MEETING_LANGS, QUESTIONS, SNAPSHOT_LINE, actionItems, type ActionItem, type CalEvent, type MeetingBrief, actionLines, fold, personName, withoutSnapshots, type Meeting, type OpenItem, type StoredItem, type MeetingHit, type MeetingLang, type MicList, type ModelChoice, type SlackChannel, type SummaryTemplate } from '../../shared/types'
 import { t, dateLocale, getLang } from '../../shared/i18n'
 
 const LANG_KEY = 'tg.meetLang'
@@ -716,17 +716,19 @@ function Start({ title: initial }: { title?: string }) {
 
 const shotAt = (f: string) => f.slice(0, 8).replace(/-/g, ':')
 const shotSrc = (id: string, f: string) => `tg-asset://meet/${id}/${f}`
-/** summary.md, the snapshots it placed folded to thumbs in the margin level with the line they back; `shots.open`'s unfolded under it. `mine`: notes it enhanced, the agent's lines greyed. `acts`: actions.json, ticked in place of the action items' bullets. */
-const summaryDoc = (id: string, text: string, shots: { open: string | null; toggle: (f: string) => void; unfold: (f: string, alt: string) => ReactNode }, mine?: (line: string) => boolean, acts?: { items: StoredItem[]; tick: (x: StoredItem) => void; jump: (at: string) => void }) => {
+/** summary.md, the snapshots it placed folded to thumbs in the margin level with the line they back; `shots.open`'s unfolded under it. `mine`: notes it enhanced, the agent's lines greyed. `acts`: actions.json, ticked (or deleted) in place of the action items' and open questions' bullets. */
+const summaryDoc = (id: string, text: string, shots: { open: string | null; toggle: (f: string) => void; unfold: (f: string, alt: string) => ReactNode }, mine?: (line: string) => boolean, acts?: { items: StoredItem[]; tick: (x: StoredItem) => void; del: (x: StoredItem) => void; jump: (at: string) => void }) => {
   const lines = text.replace(/^\s*#\s+.*\n+/, '').split('\n') // its name is already atop the page
+  const own = acts?.items.filter((x) => !x.earlier && !x.question) ?? [], asked = acts?.items.filter((x) => !x.earlier && x.question) ?? []
   const bullets = acts?.items.length ? actionLines(lines) : []
+  const qs = asked.length ? actionLines(lines, QUESTIONS) : [] // none: under the action items, headed
   const hosts = new Map<number, [string, string][]>() // the line a screen backs (the text right above it) → its screens
   lines.forEach((l, i) => {
     const s = SNAPSHOT_LINE.exec(l)
     if (!s) return
     let h = i
     while (h > 0 && (SNAPSHOT_LINE.test(lines[h - 1]) || !lines[h - 1].trim())) h--
-    const at = h > 0 && !bullets.includes(h - 1) ? h - 1 : i // nothing above it: on its own line
+    const at = h > 0 && !bullets.includes(h - 1) && !qs.includes(h - 1) ? h - 1 : i // nothing above it: on its own line
     hosts.set(at, [...(hosts.get(at) ?? []), [s[2], s[1]]])
   })
   const earlier = bullets.length ? acts!.items.filter((x) => x.earlier) : [] // carried on from the last related meeting: apart, so this one's own read on their own
@@ -735,8 +737,9 @@ const summaryDoc = (id: string, text: string, shots: { open: string | null; togg
   const to = from < 0 ? -1 : lines.findIndex((l, i) => i > from && /^#{1,6}\s/.test(l))
   return lines.map((l, i) => {
     if ((from >= 0 && i >= from && (to < 0 || i < to)) || (!l.trim() && SNAPSHOT_LINE.test(lines[i + 1] ?? ''))) return null // a screen folds to the margin, the gap before it too
-    const row = (x: StoredItem) => <ActionRow key={x.i} x={x} onTick={() => acts!.tick(x)} onOpen={x.at ? () => acts!.jump(x.at!) : undefined} />
-    if (bullets.includes(i)) return i === bullets[0] && <div key={i} className="macts">{acts!.items.filter((x) => !x.earlier).map(row)}{earlier.length > 0 && <details><summary className="sh"><Icon d="M9 6l6 6-6 6" />{t('From earlier')} · {earlier.length}</summary>{earlier.map(row)}</details>}</div>
+    const row = (x: StoredItem) => <ActionRow key={x.i} x={x} onTick={() => acts!.tick(x)} onDelete={() => acts!.del(x)} onOpen={x.at ? () => acts!.jump(x.at!) : undefined} />
+    if (qs.includes(i)) return i === qs[0] && <div key={i} className="macts">{asked.map(row)}</div>
+    if (bullets.includes(i)) return i === bullets[0] && <div key={i} className="macts">{own.map(row)}{!qs.length && asked.length > 0 && <><div className="sh">{t('Open questions')}</div>{asked.map(row)}</>}{earlier.length > 0 && <details><summary className="sh"><Icon d="M9 6l6 6-6 6" />{t('From earlier')} · {earlier.length}</summary>{earlier.map(row)}</details>}</div>
     const s = SNAPSHOT_LINE.exec(l)
     const body = s ? shots.open === s[2] && shots.unfold(s[2], s[1]) : mine && !mine(l) ? <div className="mai">{md(l)}</div> : md(l)
     const th = hosts.get(i)
@@ -771,15 +774,30 @@ export const dueText = (due: string) => {
   return g === 'none' ? due : g === 'over' ? (n === -1 ? t('1 day late') : t('{n} days late', { n: -n })) : g === 'today' ? t('Today')
     : new Date(`${due.slice(0, 10)}T12:00`).toLocaleDateString(dateLocale(), g === 'week' ? { weekday: 'short', day: 'numeric' } : { day: 'numeric', month: 'short' })
 }
-/** A checkbox, its text, who and when; `onOpen`: the text (and its time) jumps to where it was said. `from`: the meeting's name, on the home. */
-function ActionRow({ x, from, onTick, onOpen }: { x: ActionItem; from?: string; onTick?: () => void; onOpen?: () => void }) {
+/** ↑↓ from a row's checkbox to the next row's; ⌫ deletes the row, the next one taking the focus, so a list sorts fast. */
+function rowKey(e: KeyEvent<HTMLDivElement>, onDelete?: () => void) {
+  const row = e.currentTarget, go = (el: Element | null) => (el?.querySelector<HTMLElement>('.mck')?.focus(), e.preventDefault())
+  const next = () => row.nextElementSibling?.classList.contains('mact') ? row.nextElementSibling : null, prev = () => row.previousElementSibling?.classList.contains('mact') ? row.previousElementSibling : null
+  if (e.key === 'ArrowDown') go(next())
+  else if (e.key === 'ArrowUp') go(prev())
+  else if ((e.key === 'Backspace' || e.key === 'Delete') && onDelete) {
+    const n = Array.from(row.parentElement!.querySelectorAll('.mact')).indexOf(row), list = row.parentElement!
+    onDelete()
+    e.preventDefault()
+    requestAnimationFrame(() => { const rows = list.querySelectorAll('.mact'); rows[Math.min(n, rows.length - 1)]?.querySelector<HTMLElement>('.mck')?.focus() })
+  }
+}
+/** A checkbox (round for an open question: ticked once answered), its text, who and when; `onOpen`: the text (and its time) jumps to where it was said. `from`: the meeting's name, on the home. */
+function ActionRow({ x, from, onTick, onOpen, onDelete }: { x: ActionItem; from?: string; onTick?: () => void; onOpen?: () => void; onDelete?: () => void }) {
   const sub = [x.owner, from].filter(Boolean).join(' · ')
+  const tip = x.question ? (x.done ? t('Mark as not answered') : t('Mark as answered')) : x.done ? t('Mark as not done') : t('Mark as done')
   return (
-    <div className={`mact${x.done ? ' done' : ''}`}>
-      {onTick && <button className="mck" role="checkbox" aria-checked={!!x.done} title={x.done ? t('Mark as not done') : t('Mark as done')} onClick={onTick}>{x.done && <Icon d={CHECK} />}</button>}
-      <button className="t" disabled={!onOpen} title={onOpen ? (x.at ? t('Where it was said') : t('Open the meeting')) : undefined} onClick={onOpen}><b>{x.text}</b>{sub && <small>{sub}</small>}</button>
+    <div className={`mact${x.done ? ' done' : ''}`} onKeyDown={(e) => rowKey(e, onDelete)}>
+      {onTick && <button className={`mck${x.question ? ' q' : ''}`} role="checkbox" aria-checked={!!x.done} title={tip} onClick={onTick}>{x.done && <Icon d={CHECK} />}</button>}
+      <button className="t" disabled={!onOpen} title={onOpen ? (x.at ? t('Where it was said') : t('Open the meeting')) : undefined} onClick={onOpen}><b>{x.text}</b>{from && x.question && <span className="mq">{t('Question')}</span>}{sub && <small>{sub}</small>}</button>
       {x.due && !(x.done && dueGroup(x.due) === 'over') && <span className={`mdue ${dueGroup(x.due)}`}>{dueText(x.due)}</span>}
       {x.at && onOpen && !from && <button className="mjump" onClick={onOpen}>{x.at.replace(/^00:/, '')}</button>}
+      {onDelete && <button className="mdel" tabIndex={-1} title={t('Delete (⌫)')} aria-label={t('Delete')} onClick={onDelete}><Icon d={TRASH} /></button>}
     </div>
   )
 }
@@ -802,7 +820,11 @@ function OpenCard() {
   const late = rows.filter((x) => dueGroup(x.due) === 'over').length
   const tick = (x: OpenItem) => {
     setItems((xs) => xs.filter((y) => y !== x))
-    call('meetings:done', x.id, x.i, true).then(() => toast(t('Marked done'), () => void call('meetings:done', x.id, x.i, false))).catch((err) => toast(errText(err)))
+    call('meetings:done', x.id, x.i, true).then(() => toast(x.question ? t('Marked answered') : t('Marked done'), () => void call('meetings:done', x.id, x.i, false))).catch((err) => toast(errText(err)))
+  }
+  const del = (x: OpenItem) => {
+    setItems((xs) => xs.filter((y) => y !== x))
+    call('meetings:gone', x.id, x.i, true).then(() => toast(t('Deleted'), () => void call('meetings:gone', x.id, x.i, false))).catch((err) => toast(errText(err)))
   }
   return (
     <div className="mopen">
@@ -827,7 +849,7 @@ function OpenCard() {
             return (
               <Fragment key={`${x.id}/${x.i}`}>
                 {(n === 0 || dueGroup(shownRows[n - 1].due) !== g) && <div className={`sh${g === 'over' ? ' late' : ''}`}>{groups.find(([k]) => k === g)![1]}</div>}
-                <ActionRow x={x} from={m && shown(m.title)} onTick={() => tick(x)} onOpen={() => openMeeting(x.id, undefined, x.at ? { at: x.at } : undefined)} />
+                <ActionRow x={x} from={m && shown(m.title)} onTick={() => tick(x)} onDelete={() => del(x)} onOpen={() => openMeeting(x.id, undefined, x.at ? { at: x.at } : undefined)} />
               </Fragment>
             )
           })}
@@ -1132,6 +1154,11 @@ function Detail({ m }: { m: Meeting }) {
     setDoc((d) => d && { ...d, actions: d.actions!.map((y) => (y.i === x.i ? { ...y, done: !x.done } : y)) })
     call('meetings:done', m.id, x.i, !x.done).catch((err) => toast(errText(err)))
   }
+  const drop = (x: StoredItem) => {
+    const put = (back: boolean) => setDoc((d) => d && { ...d, actions: back ? [...d.actions!, x].sort((a, b) => a.i - b.i) : d.actions!.filter((y) => y.i !== x.i) })
+    put(false)
+    call('meetings:gone', m.id, x.i, true).then(() => toast(t('Deleted'), () => void call('meetings:gone', m.id, x.i, false).then(() => put(true)))).catch((err) => (put(true), toast(errText(err))))
+  }
   const copied = (s: string) => navigator.clipboard.writeText(s).then(() => toast(t('Copied')))
   const summaryMd = () => `# ${shown(m.title)}\n\n${withoutSnapshots(doc?.summary ?? '').replace(/^\s*#\s+.*\n+/, '')}` // the name it has now, not the one it was summarized under
   const copySummary = () => copyRich(DOMPurify.sanitize(mdHtml.parse(summaryMd(), { gfm: true, async: false }) as string), summaryMd())
@@ -1321,7 +1348,7 @@ function Detail({ m }: { m: Meeting }) {
                 ? <div className="mnotes"><NotesPad id={m.id} text={doc!.summary} live={false} onDone={() => setEditing(false)} onSaved={(summary) => setDoc((d) => d && { ...d, summary })} /></div>
                 : (
                   <div className={`msum${n ? ' wrail' : ''}`}>
-                    {summaryDoc(m.id, doc!.summary, { open: shot, toggle: (f) => setShot(shot === f ? null : f), unfold }, mine, doc!.actions ? { items: doc!.actions, tick, jump: jumpTo } : undefined)}
+                    {summaryDoc(m.id, doc!.summary, { open: shot, toggle: (f) => setShot(shot === f ? null : f), unfold }, mine, doc!.actions ? { items: doc!.actions, tick, del: drop, jump: jumpTo } : undefined)}
                     {unplaced.length > 0 && (
                       <div className="mthmore">
                         <button className="mth" title={t('Screens the summary didn’t place')} onClick={(e) => tray(e.currentTarget, unplaced, t('Not placed in the summary'))}>

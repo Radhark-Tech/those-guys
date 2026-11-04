@@ -323,6 +323,8 @@ export interface Calls {
   'meetings:get': (id: string) => { meta: Meeting; transcript: string; notes: string; summary: string; snapshots: string[]; actions: StoredItem[] | null }
   /** Tick (or untick) the `i`th item of a meeting's actions.json. */
   'meetings:done': (id: string, i: number, done: boolean) => void
+  /** Delete (or bring back) a meeting's action item or open question. */
+  'meetings:gone': (id: string, i: number, gone: boolean) => void
   /** Every action item still open, across meetings. */
   'meetings:actions': () => OpenItem[]
   /** The meeting being recorded right now, if any. */
@@ -658,6 +660,7 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:list': '',
   'meetings:get': 's',
   'meetings:done': 's n b',
+  'meetings:gone': 's n b',
   'meetings:actions': '',
   'meetings:current': '',
   'meetings:start': 's pt-BR|en-US s? s? s? s?',

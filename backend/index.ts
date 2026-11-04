@@ -512,6 +512,7 @@ function registerIpc() {
   handle('meetings:list', () => meetings.listMeetings())
   handle('meetings:get', (_e, id) => meetings.getMeeting(id))
   handle('meetings:done', (_e, id, i, done) => meetings.setDone(id, i, done))
+  handle('meetings:gone', (_e, id, i, gone) => meetings.setGone(id, i, gone))
   handle('meetings:actions', () => meetings.openActions())
   handle('meetings:current', () => meetings.current())
   handle('meetings:start', (_e, title, lang, mic, label, key, template) => {
