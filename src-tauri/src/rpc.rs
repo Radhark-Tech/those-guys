@@ -83,6 +83,17 @@ impl Sidecar {
             let _ = child.start_kill();
         }
     }
+
+    /// Waits for it to be gone after `kill`, at most `limit`.
+    pub fn wait_gone(&self, limit: std::time::Duration) {
+        let until = std::time::Instant::now() + limit;
+        while std::time::Instant::now() < until {
+            if self.child.lock().unwrap().as_mut().is_none_or(|child| !matches!(child.try_wait(), Ok(None))) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
 }
 
 /// How to start the sidecar: the compiled binary beside the app's own when packaged, `bun` on the source in development.

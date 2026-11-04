@@ -63,6 +63,10 @@ pub async fn handle(app: AppHandle, method: String, params: Value) -> Result<Val
             crate::request_quit(&app);
             Ok(Value::Null)
         }
+        "app.installOnExit" => {
+            *state.installer.lock().unwrap() = Some(text(&params, "path")?.into());
+            Ok(Value::Null)
+        }
         "app.exit" => {
             crate::quit(&app, params.get("code").and_then(Value::as_i64).unwrap_or(0) as i32);
             Ok(Value::Null)

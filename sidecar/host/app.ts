@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { onNotice, serve, tell } from '../rpc'
+import { host, onNotice, serve, tell } from '../rpc'
 
 /** The places the app asks for: the shell passes them in the environment (`TG_PATHS`, JSON). */
 const paths: Record<string, string> = { home: homedir(), temp: tmpdir(), ...JSON.parse(process.env.TG_PATHS ?? '{}') }
@@ -25,6 +25,8 @@ class App extends EventEmitter {
   ready() { return this.up ? Promise.resolve() : new Promise<void>((ok) => this.waiting.push(ok)) }
   /** Asks to quit: the handler of `onQuit` may say no (it asks the person first). */
   quit() { tell('app.requestQuit') }
+  /** Windows: runs this installer once the app has quit (an update). */
+  installOnExit(path: string) { return host('app.installOnExit', { path }) }
   /** Quits now, whatever. */
   exit(code = 0) { tell('app.exit', { code }) }
   /** What happens when something asks to quit (⌘Q, the menu, an update): return `'cancel'` to stay. */

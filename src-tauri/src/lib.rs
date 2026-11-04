@@ -62,6 +62,8 @@ pub struct Shared {
     pub watchers: watch::Watchers,
     pub awake: native::Awake,
     pub quitting: AtomicBool,
+    /// A Windows update's installer, run once the app has quit (backend/update.ts).
+    pub installer: Mutex<Option<PathBuf>>,
 }
 
 /// Someone asked to quit (⌘Q, the menu, the tray, an update): the app decides, and may ask the person first.
@@ -777,6 +779,7 @@ pub fn run() {
         watchers: watch::Watchers::default(),
         awake: native::Awake::default(),
         quitting: AtomicBool::new(false),
+        installer: Mutex::new(None),
     };
     shared.ptys.restore_from(shared.data_dir.join("shells.json"));
 
@@ -894,6 +897,13 @@ pub fn run() {
             state.ptys.kill_all();
             state.lsp.stop_all();
             state.sidecar.kill();
+            // Started from here: a child of the sidecar didn't outlive it. Once the sidecar is gone (it and what it started
+            // hold the app's files); the installer itself closes this app if it's still exiting (Restart Manager, /P).
+            let installer = state.installer.lock().unwrap().take();
+            if let Some(installer) = installer {
+                state.sidecar.wait_gone(std::time::Duration::from_secs(5));
+                let _ = Command::new(installer).args(["/P", "/R", "/UPDATE"]).spawn();
+            }
         }
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {

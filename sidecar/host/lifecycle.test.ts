@@ -487,6 +487,23 @@ describe('updates', () => {
     expect(h.spawn).toHaveBeenCalledTimes(1)
   })
 
+  it('Windows: downloads the installer, has the shell run it once the app has quit, THEN asks to quit', async () => {
+    const exe = 'Those guys_9.9.9_x64-setup.exe'
+    const dir = join(tmpdir(), 'those-guys-update-win')
+    h.fakeDirs.set(dir, [exe])
+    h.fakeDirs.set(tmpdir(), ['those-guys-update-old']) // an earlier update's download, removed first (and no real folder is)
+    h.run.mockImplementation(gh(exe))
+    const c = await boot({ platform: 'win32', env: { TG_PACKAGED: '1', TG_VERSION: '0.1.0' }, responders: dialogQueue([0]) })
+    h.run.mockImplementation(gh(exe))
+    const update = await import('../../backend/update')
+    await update.checkForUpdate()
+    await vi.waitFor(() => expect(c.sent('app.requestQuit')).toHaveLength(1))
+    expect(h.run.mock.calls[1][1]).toEqual(expect.arrayContaining(['release', 'download', 'v9.9.9', '-p', '*_x64-setup.exe', '-D', dir]))
+    expect(c.sent('app.installOnExit').map((m) => m.params)).toEqual([{ path: join(dir, exe) }])
+    expect(h.order.indexOf('shell:app.installOnExit')).toBeLessThan(h.order.indexOf('shell:app.requestQuit'))
+    expect(h.spawn).not.toHaveBeenCalled() // nothing of ours has to outlive the app
+  })
+
   it('a failed download in the background asks nothing (the next check tries again)', async () => {
     const seen: any[] = []
     const { c, update } = await bootUpdate({ answers: [0], seen })

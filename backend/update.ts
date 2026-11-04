@@ -31,33 +31,17 @@ export const releaseAsset = (name: string, platform = process.platform, arch = p
   platform === 'win32' ? /_x64-setup\.exe$/.test(name) : new RegExp(`_${arch === 'arm64' ? 'aarch64' : 'x64'}\\.dmg$`).test(name)
 const GLOB = isWin ? '*_x64-setup.exe' : `*_${process.arch === 'arm64' ? 'aarch64' : 'x64'}.dmg`
 
-// Windows: the installer waits for us to quit (the quit dialog can still cancel; it then runs on the next quit),
-// replaces the app and starts it again: /P shows only a progress bar, /R relaunches, /UPDATE is what Tauri's own updater passes.
+// Windows: the shell runs the installer once the app has quit (lib.rs; the quit dialog can still cancel, it then runs on the
+// next quit). A process started from here doesn't do: the hidden PowerShell that waited for the quit never ran the installer.
+// /P shows only a progress bar, /R relaunches, /UPDATE is what Tauri's own updater passes.
 async function installWin(tag: string): Promise<void> {
+  // the downloads of earlier updates (~130 MB each), run or not
+  for (const d of await readdir(tmpdir())) if (d.startsWith('those-guys-update-')) await rm(join(tmpdir(), d), { recursive: true, force: true }).catch(() => {})
   const dir = await mkdtemp(join(tmpdir(), 'those-guys-update-'))
   await run('gh', ['release', 'download', tag, '-R', REPO, '-p', GLOB, '-D', dir], { timeout: 600000 })
   const exe = (await readdir(dir)).find((f) => f.endsWith('.exe'))
   if (!exe) throw new Error(t('no Windows installer in release {tag}', { tag }))
-  const q = (p: string) => `'${p.replace(/'/g, "''")}'`
-  // Waits for the shell, then for every process running from the install folder (this sidecar, meetingd…): the installer
-  // can't replace a file in use, and it skips those silently, leaving a half-updated app. Whatever is left after 30 s is stopped.
-  // The installer's exit code goes to update.log next to the download, which stays when it fails.
-  const root = dirname(process.execPath)
-  const log = join(dir, 'update.log')
-  const ps = [
-    `$ErrorActionPreference = 'Continue'`,
-    `Wait-Process -Id ${process.ppid} -ErrorAction SilentlyContinue`, // no time limit: a quit cancelled in its dialog keeps the app, and the update waits for the next quit
-    `$root = ${q(root + '\\')}`,
-    `$left = { Get-Process | Where-Object { $_.Id -ne $PID -and $_.Path -and $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) } }`,
-    `$until = (Get-Date).AddSeconds(30)`,
-    `while ((& $left) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 300 }`,
-    `& $left | Stop-Process -Force -ErrorAction SilentlyContinue`,
-    `Start-Sleep -Seconds 1`,
-    `$p = Start-Process -FilePath ${q(join(dir, exe))} -ArgumentList '/P','/R','/UPDATE' -Wait -PassThru`,
-    `"installer exit code $($p.ExitCode)" | Out-File -LiteralPath ${q(log)}`,
-    `if ($p.ExitCode -eq 0) { Remove-Item -LiteralPath ${q(dir)} -Recurse -Force }`,
-  ].join('; ')
-  spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+  await app.installOnExit(join(dir, exe))
   app.quit()
 }
 
