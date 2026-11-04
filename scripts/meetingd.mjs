@@ -7,8 +7,11 @@ import { sign } from './sign.mjs'
 
 const run = (cmd, args, env) => execFileSync(cmd, args, { stdio: 'inherit', env: { ...process.env, ...env } })
 if (process.platform === 'win32') {
-  // GGML_NATIVE off: whisper.cpp for any AVX2 CPU, not just the build machine's
-  run('cargo', ['build', '--release', '--manifest-path', 'resources/meetingd-win/Cargo.toml'], { GGML_NATIVE: 'OFF' })
+  // GGML_NATIVE off: whisper.cpp for any AVX2 CPU, not just the build machine's. The cmake crate replaces the Release
+  // flags with cc's, which leave out /O2: unoptimized, whisper ran ~9x slower and meetings lost what it hadn't transcribed.
+  // cc's flags still reach CMAKE_<LANG>_FLAGS, so Release only needs the optimization back
+  const opt = '/O2 /Ob2 /DNDEBUG'
+  run('cargo', ['build', '--release', '--manifest-path', 'resources/meetingd-win/Cargo.toml'], { GGML_NATIVE: 'OFF', CMAKE_C_FLAGS_RELEASE: opt, CMAKE_CXX_FLAGS_RELEASE: opt })
   mkdirSync('out/meetingd', { recursive: true })
   copyFileSync('resources/meetingd-win/target/release/meetingd.exe', 'out/meetingd/meetingd.exe')
   process.exit(0)
