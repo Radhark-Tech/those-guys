@@ -221,8 +221,8 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .arts .atype { padding:4px 6px; border:1px solid var(--line2); border-radius:6px; background:var(--pane); color:var(--text); font:inherit; font-size:12px; outline:none }
 .arts .afilter { margin-left:0 }
 .arts .atype { margin-left:auto }
+.arts .g { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
 .alayout button { padding:3px 7px; display:grid; place-items:center }
-.alayout .g { width:14px; height:14px }
 .alist.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(var(--tile), 1fr)); gap:6px; align-content:start }
 .alist.small { --tile:96px; --thumb:64px }
 .alist.medium { --tile:150px; --thumb:112px }
