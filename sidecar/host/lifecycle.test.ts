@@ -424,9 +424,9 @@ describe('updates', () => {
 
   it('stages the newer release first, then offers Install / Later / Open on GitHub; Later does nothing', async () => {
     const seen: any[] = []
-    const { c, update } = await bootUpdate({ answers: [1], seen })
+    const { c, update } = await bootUpdate({ answers: [2], seen })
     await update.checkForUpdate()
-    expect(seen[0].options).toMatchObject({ message: 'Those guys 9.9.9 is available', buttons: ['Install and restart', 'Later', 'Open on GitHub'], cancelId: 1 })
+    expect(seen[0].options).toMatchObject({ message: 'Those guys 9.9.9 is available', buttons: ['Install and restart', 'Open on GitHub', 'Later'], cancelId: 2 })
     expect(h.run.mock.calls.map(([cmd]) => cmd)).toEqual(['gh', 'gh', 'hdiutil', 'ditto', 'hdiutil']) // downloaded and copied out before asking
     expect(h.spawn).not.toHaveBeenCalled()
     expect(c.sent('app.requestQuit')).toHaveLength(0)
@@ -436,7 +436,7 @@ describe('updates', () => {
   })
 
   it('"Open on GitHub" opens the release page and installs nothing', async () => {
-    const { update, opened } = await bootUpdate({ answers: [2] })
+    const { update, opened } = await bootUpdate({ answers: [1] })
     await update.checkForUpdate()
     expect(opened).toEqual(['https://github.com/r/releases/v9.9.9'])
     expect(h.spawn).not.toHaveBeenCalled()

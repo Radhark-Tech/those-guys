@@ -39,7 +39,24 @@ async function installWin(tag: string): Promise<void> {
   const exe = (await readdir(dir)).find((f) => f.endsWith('.exe'))
   if (!exe) throw new Error(t('no Windows installer in release {tag}', { tag }))
   const q = (p: string) => `'${p.replace(/'/g, "''")}'`
-  const ps = `Wait-Process -Id ${process.ppid} -ErrorAction SilentlyContinue; Start-Process -FilePath ${q(join(dir, exe))} -ArgumentList '/P','/R','/UPDATE' -Wait; Remove-Item -LiteralPath ${q(dir)} -Recurse -Force`
+  // Waits for the shell, then for every process running from the install folder (this sidecar, meetingd…): the installer
+  // can't replace a file in use, and it skips those silently, leaving a half-updated app. Whatever is left after 30 s is stopped.
+  // The installer's exit code goes to update.log next to the download, which stays when it fails.
+  const root = dirname(process.execPath)
+  const log = join(dir, 'update.log')
+  const ps = [
+    `$ErrorActionPreference = 'Continue'`,
+    `Wait-Process -Id ${process.ppid} -ErrorAction SilentlyContinue`, // no time limit: a quit cancelled in its dialog keeps the app, and the update waits for the next quit
+    `$root = ${q(root + '\\')}`,
+    `$left = { Get-Process | Where-Object { $_.Id -ne $PID -and $_.Path -and $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) } }`,
+    `$until = (Get-Date).AddSeconds(30)`,
+    `while ((& $left) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 300 }`,
+    `& $left | Stop-Process -Force -ErrorAction SilentlyContinue`,
+    `Start-Sleep -Seconds 1`,
+    `$p = Start-Process -FilePath ${q(join(dir, exe))} -ArgumentList '/P','/R','/UPDATE' -Wait -PassThru`,
+    `"installer exit code $($p.ExitCode)" | Out-File -LiteralPath ${q(log)}`,
+    `if ($p.ExitCode -eq 0) { Remove-Item -LiteralPath ${q(dir)} -Recurse -Force }`,
+  ].join('; ')
   spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
   app.quit()
 }
@@ -122,10 +139,11 @@ export async function checkForUpdate(manual = false): Promise<void> {
     const response = await dialog.ask({
       title: t('Those guys {version} is available', { version: tag.replace(/^v/, '') }),
       detail: t('You have {version}. Install it and restart?', { version: app.version }),
-      buttons: [t('Install and restart'), t('Later'), t('Open on GitHub')],
-      cancel: 1,
+      // Later last: the dialog's third button is its cancel one, which is what closing the window answers
+      buttons: [t('Install and restart'), t('Open on GitHub'), t('Later')],
+      cancel: 2,
     })
-    if (response === 2) return void desktop.open(url)
+    if (response === 1) return void desktop.open(url)
     if (response !== 0 || installing) return
     installing = true
     await (isWin ? installWin : install)(tag).catch((err) => {
