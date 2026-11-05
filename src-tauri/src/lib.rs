@@ -42,6 +42,34 @@ pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     command
 }
 
+/// Runs a Windows update's installer. Installed where this user can't write (Program Files, picked when installing as
+/// admin), it's started with the "runas" verb: Windows asks for admin then, instead of the installer failing quietly. The
+/// installer relaunches the app as the user, not elevated (RunAsUser).
+fn run_installer(installer: &std::path::Path) {
+    const ARGS: &str = "/P /R /UPDATE";
+    #[cfg(windows)]
+    if !app_dir_writable() {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        let wide = |s: &std::ffi::OsStr| s.encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+        let (verb, file, args) = (wide("runas".as_ref()), wide(installer.as_os_str()), wide(ARGS.as_ref()));
+        // > 32 is success; a declined prompt leaves this version in place, the update is offered again
+        unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), args.as_ptr(), std::ptr::null(), SW_SHOWNORMAL) };
+        return;
+    }
+    let _ = Command::new(installer).args(ARGS.split(' ')).spawn();
+}
+
+/// Whether this user can write the app's folder: a file created and removed there.
+#[cfg(windows)]
+fn app_dir_writable() -> bool {
+    let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) else { return true };
+    let probe = dir.join(format!(".write-test-{}", std::process::id()));
+    let ok = OpenOptions::new().write(true).create_new(true).open(&probe).is_ok();
+    let _ = fs::remove_file(&probe);
+    ok
+}
+
 /// Where the start spends its time, on stderr (`TG_BENCH=1`): milliseconds since the process began.
 pub fn trace(what: &str) {
     use std::sync::OnceLock;
@@ -902,7 +930,7 @@ pub fn run() {
             let installer = state.installer.lock().unwrap().take();
             if let Some(installer) = installer {
                 state.sidecar.wait_gone(std::time::Duration::from_secs(5));
-                let _ = Command::new(installer).args(["/P", "/R", "/UPDATE"]).spawn();
+                run_installer(&installer);
             }
         }
         #[cfg(target_os = "macos")]
