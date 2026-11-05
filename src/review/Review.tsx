@@ -1,7 +1,7 @@
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
-import { useApp, get, set, acct, acctLogo, modelLabel, defaultModel, effortLabel, toast, ago, SideCtx, type Side as WinSide } from '../state/store'
+import { useApp, get, set, acct, acctLogo, modelLabel, defaultModel, effortLabel, toast, ago, SideCtx, useVisible, type Side as WinSide } from '../state/store'
 import { refreshPrs, openPr, loadChat, addProject, prFilter, setPrFilter, followUpPr, splitSide, closeSide, type PrFilter } from '../state/actions'
 import { popAt, closePop, menuAt, confirmDlg } from '../ui'
 import { call, errText, isLinux, isWin, mod, kbd } from '../api'
@@ -12,7 +12,8 @@ import { FileIcon } from '../look'
 import { stored, keep } from '../meetings/Meetings'
 import { parseDiff, findFile, fileKey, reviewBody, withLines, excerpt, zoomAt, type DiffFile, type DiffLine, type Quote, type View } from './diff'
 import { Ask } from './Ask'
-import { ContextFrom, ContextPick, FromList, ScoreRow, shareScorecard, useSourcesTip } from './Scorecard'
+import { ContextFrom, ContextPick, FromList, ITEM, ScoreRow, shareScorecard, useSourcesTip } from './Scorecard'
+import { itemKey, type CardItem, type ItemKind } from '../../shared/scorecard'
 import { prPid, searchWords, suggestionKey, type ContextSource, type Suggestion, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type GuideInstruction, type ReviewLesson, type ReviewMemory, type ReviewState, type TestMode } from '../../shared/types'
 import { t, dateLocale, getLang, LANGS, type Lang } from '../../shared/i18n'
 
@@ -20,6 +21,8 @@ type Tab = 'overview' | 'guide' | 'diff' | 'test'
 type Tick = (key: string, on: boolean) => void
 type Go = (path: string, line?: number, within?: string) => void // within: the id of the part of the tab to look in first, 'diff' for the Diff tab, or 'code' for Code when it's beside
 type Drafts = NonNullable<ReviewState['drafts']>
+/** The scorecard's items a dismissal with a reason teaches the repo's memory: intent and slop, not security. */
+const LEARNS = new Set<ItemKind>(['missing', 'partial', 'unsure', 'done', 'extra', 'debug', 'todo', 'weakened', 'slop'])
 type Side = LineComment['side']
 type Check = ReviewGuide['steps'][number]['checks'][number]
 /** An issue the guide raised, known like a suggestion: one dismissed is gone from the guide and the agent's reviews. */
@@ -214,13 +217,15 @@ export function ReviewView() {
     await refreshPrs(force)
     setLoading(false)
   }
+  const visible = useVisible() // kept behind another view: no refresh until it's back
   useEffect(() => {
+    if (!visible) return
     void load()
     const every = setInterval(() => void load(true), 5 * 60_000)
     const focus = () => void load()
     addEventListener('focus', focus)
     return () => (clearInterval(every), removeEventListener('focus', focus))
-  }, [])
+  }, [visible])
   const groups = useMemo(() => {
     const m = new Map<string, Pr[]>()
     for (const p of prs ?? []) m.set(p.repo, [...(m.get(p.repo) ?? []), p])
@@ -230,6 +235,7 @@ export function ReviewView() {
   const fold = (next: Record<string, boolean>) => (setFolded(next), keep(FOLD_KEY, next))
   // ⌥⌘[ folds every repo, ⌥⌘] opens them all, like VS Code's folding (e.code: ⌥ changes e.key)
   useEffect(() => {
+    if (!visible) return
     const key = (e: KeyboardEvent) => {
       const all = ({ BracketLeft: true, BracketRight: false } as Record<string, boolean>)[e.code]
       if (!mod(e) || !e.altKey || e.shiftKey || all === undefined) return
@@ -238,7 +244,7 @@ export function ReviewView() {
     }
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
-  }, [groups])
+  }, [groups, visible])
   const tint = (pid?: string) => {
     const c = projects.find((p) => p.id === pid)?.color
     return { ['--cc' as any]: c ? `var(${c})` : 'var(--faint)' }
@@ -335,7 +341,7 @@ export function ReviewView() {
   // On the window: opening a PR drops the focus to the page, outside this view.
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!sel) return
+    if (!sel || !visible) return
     const esc = (e: KeyboardEvent) => {
       const el = e.target as Element
       if (e.key !== 'Escape' || e.defaultPrevented || !root.current?.offsetParent) return
@@ -345,7 +351,7 @@ export function ReviewView() {
     }
     addEventListener('keydown', esc)
     return () => removeEventListener('keydown', esc)
-  }, [sel])
+  }, [sel, visible])
   // j/k (or the arrows) walk the table's rows; Enter opens the focused one
   const walk = (e: ReactKeyboardEvent<HTMLElement>) => {
     const step = ({ j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 } as Record<string, number>)[e.key]
@@ -564,7 +570,9 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
   const body = useRef<HTMLDivElement>(null)
   // ⌘F finds in the tab shown, like in a chat; 0 = closed. Not while focus is in another side (Code's editor has its own)
   const [find, setFind] = useState(0)
+  const shownHere = useVisible() // Review kept behind another view: its ⌘F
   useEffect(() => {
+    if (!shownHere) return
     const key = (e: KeyboardEvent) => {
       const a = document.activeElement, root = body.current?.parentElement
       if (!mod(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f' || !root?.offsetParent || (a && a !== document.body && !root.contains(a))) return
@@ -573,7 +581,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     }
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
-  }, [])
+  }, [shownHere])
   const findIn = useMemo(() => [tab, files, st], [tab, files, st]) // a new tab or state: found again
   const writing = busy === 'guide' || !!pr?.writing
   const reviewing = busy === 'review' || !!pr?.reviewing
@@ -588,6 +596,16 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
   const loads = useRef(0)
   const load = async () => {
     const n = ++loads.current
+    if (!d) { // opened: the PR as read last time at once, GitHub's answer replaces it
+      const [old, s] = await Promise.all([call('prs:last', repo, number), call('prs:state', repo, number)]).catch(() => [null, null])
+      if (old && s && n === loads.current) {
+        const { diff, ...pd } = old
+        setD(pd)
+        setFiles(parseDiff(diff))
+        setSt(s)
+        setTab((x) => x ?? (s.guide ? 'guide' : 'overview'))
+      }
+    }
     try {
       const { diff, ...pd } = await call('prs:get', repo, number) // details and diff at one commit
       const s = await call('prs:state', repo, number) // after: a tick saved while GitHub answered is in it
@@ -614,14 +632,34 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     return () => clearInterval(id)
   }, [reviewing, repo, number])
 
-  const save = (patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: Drafts; drop?: string[]; learn?: Omit<ReviewLesson, 'at'>[] }) => {
+  const save = (patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: Drafts; questions?: string[]; drop?: string[]; learn?: Omit<ReviewLesson, 'at'>[] }) => {
     const s = now.current
     const drop = new Set(patch.drop)
     if (s) setSt((now.current = {
-      ...s, done: { ...s.done, ...patch.done }, notes: { ...s.notes, ...patch.notes }, ...(patch.drafts ? { drafts: patch.drafts } : {}),
+      ...s, done: { ...s.done, ...patch.done }, notes: { ...s.notes, ...patch.notes }, ...(patch.drafts ? { drafts: patch.drafts } : {}), ...(patch.questions ? { questions: patch.questions } : {}),
+      ...(drop.size ? { dropped: [...new Set([...(s.dropped ?? []), ...drop])] } : {}),
       ...(s.suggested && drop.size ? { suggested: { ...s.suggested, list: s.suggested.list.filter((x) => !drop.has(suggestionKey(x))) } } : {}),
     }))
     call('prs:mark', repo, number, patch).catch((e) => toast(errText(e)))
+  }
+  /** A scorecard item to the PR's author: a pending comment on its line when the diff has it, else a question in the review's message. */
+  const askAuthor = (x: CardItem) => {
+    const s = now.current
+    if (!s || !d || !files) return
+    const q = x.question ?? (x.kind === 'extra' ? t('{text}: is this intended?', { text: x.text }) : t('Does this PR cover it: {text}?', { text: x.text })) // a guide from before questions
+    const f = x.file ? findFile(files, x.file) : undefined
+    const onDiff = !!f && !!x.line && f.hunks.some((h) => h.lines.some((l) => l.k !== '-' && l.new === x.line))
+    save({ done: { [`a:${itemKey(x)}`]: true }, ...(onDiff ? { drafts: [...(s.drafts ?? []), { path: f.path, line: x.line!, side: 'RIGHT' as const, body: q, sha: d.headSha }] } : { questions: [...(s.questions ?? []), q] }) })
+    toast(onDiff ? t('Added to your review as a pending comment') : t('Added to your review’s message'))
+  }
+  /** An item off this PR's scorecard; with a reason, intent and slop ones are a rule for the repo's later guides (security isn't learned away). */
+  const dropItem = (x: CardItem, el: Element) => {
+    if (!LEARNS.has(x.kind)) return save({ drop: [itemKey(x)] })
+    popAt(el, (
+      <div className="rsub">
+        <WhyForm onCancel={closePop} onDismiss={(why) => (closePop(), save({ drop: [itemKey(x)], ...(why.trim() ? { learn: [{ kind: 'dismissed', title: x.text, body: `${ITEM()[x.kind]}${x.why ? `: ${x.why}` : ''}`, why: why.trim() }] } : {}) }))} />
+      </div>
+    ))
   }
   const tick: Tick = (k, on) => save({ done: { [k]: on } })
   const act = async (what: NonNullable<typeof busy>, f: () => Promise<unknown>) => {
@@ -886,7 +924,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
           writing ? (
             reading
           ) : g ? (
-            <Guide g={g} st={st} files={files} tick={tick} go={go} jump={jump?.path} editContext={rewrite}
+            <Guide g={g} st={st} files={files} tick={tick} go={go} jump={jump?.path} editContext={rewrite} ask={askAuthor} drop={dropItem}
               leave={(id) => { const off = [...(st.ctxOff ?? []), id]; setSt((x) => x && (now.current = { ...x, ctxOff: off })); call('prs:setContext', repo, number, off).then(() => toast(t('Left out of the next guide. Rewrite it to drop it now.')), (e) => toast(errText(e))) }} />
           ) : (
             <div className="rempty">
@@ -1064,7 +1102,7 @@ function Memory({ repo }: { repo: string }) {
 /** A bug the guide's agent found, ranked like Codex's review: P0 worst. */
 const Prio = ({ p }: { p: number }) => <span className={`prio p${p}`}>P{p}</span>
 
-function Guide({ g, st, files, tick, go, jump, editContext, leave }: { g: ReviewGuide; st: ReviewState; files: DiffFile[]; tick: Tick; go: Go; jump?: string; editContext: (el: Element) => void; leave: (id: string) => void }) {
+function Guide({ g, st, files, tick, go, jump, editContext, leave, ask, drop }: { g: ReviewGuide; st: ReviewState; files: DiffFile[]; tick: Tick; go: Go; jump?: string; editContext: (el: Element) => void; leave: (id: string) => void; ask: (x: CardItem) => void; drop: (x: CardItem, el: Element) => void }) {
   const toStep = (i: number) => document.getElementById(`rs-${i}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   // a spot-check's file the PR doesn't change (a config the change relies on): shown in its step around the line
   const unchanged = useMemo(() => new Map(g.steps.flatMap((s) => s.checks).filter((c) => !findFile(files, c.file))
@@ -1081,7 +1119,7 @@ function Guide({ g, st, files, tick, go, jump, editContext, leave }: { g: Review
           {g.sources && g.sources.length > 0 && <FromList sources={g.sources.filter((x) => !st.ctxOff?.includes(x.id))} onLeave={leave} onEdit={editContext} />}
         </section>
       )}
-      {g.facts && <ScoreRow g={g} st={st} sources={g.sources ?? []} go={(path, line) => go(path, line)} />}
+      {g.facts && <ScoreRow g={g} st={st} sources={g.sources ?? []} go={(path, line) => go(path, line)} ask={ask} drop={drop} />}
       {issues.length > 0 && (
         <section className="rbugs">
           <h6>{t('Issues found')} <small>{issues.length}</small></h6>
@@ -1579,8 +1617,9 @@ function DiffTab({ repo, n, commits, files: all, st, tick, go, jump }: { repo: s
   const accepts = list.filter((x) => files.some((f) => f.path === x.path && f.hunks.some((h) => h.lines.some((l) => l.k !== '-' && l.new === x.line)))) // on a line GitHub takes comments on
   /** After a, d: the next one, or none left. */
   const after = (x: Sug) => { const rest = list.filter((y) => y !== x); sg!.pick(rest[Math.min(list.indexOf(x), rest.length - 1)]?.key) }
+  const visible = useVisible()
   useEffect(() => {
-    if (!sg || sha) return
+    if (!sg || sha || !visible) return
     const key = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, textarea, [contenteditable]')) return
       if (e.key === 'n' || e.key === 'N') step(e.key === 'n' ? 1 : -1)

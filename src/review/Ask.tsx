@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { useApp, get, acctLogo, modelLabel, effortLabel, shown, lowest, toast, ago } from '../state/store'
+import { useApp, get, useVisible, acctLogo, modelLabel, effortLabel, shown, lowest, toast, ago } from '../state/store'
 import { loadChat, send, steer, keepInSessions, finishChat, revealChat, setChatModel } from '../state/actions'
 import { Transcript } from '../panes/ChatPane'
 import { ModelPicker } from '../panes/ModelPicker'
@@ -67,7 +67,8 @@ export function Ask({ repo, n, d, st, files, model, tab, open, setOpen, quote, s
   const card = useRef<HTMLElement>(null)
   const [size, setSize] = useState(() => stored<{ w: number; h: number }>(SIZE_KEY) ?? { w: 420, h: 600 })
   const [sel, setSel] = useState<{ q: Quote; x: number; y: number } | null>(null)
-  const shut = tab === 'test'
+  const visible = useVisible()
+  const shut = tab === 'test' || !visible // or Review kept behind another view: ⌘J is theirs
 
   useEffect(() => void (last && loadChat(last)), [last])
   useEffect(() => void (open && asks.forEach(loadChat)), [open]) // the Earlier list

@@ -204,7 +204,7 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
   }
 })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:state', 'prs:file', 'prs:context', 'prs:sourcesMissing', 'prs:copyScorecard', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename', 'history:sync', 'history:prompts', 'install:missing', 'chats:commands', 'chats:complete', 'agents:outdated', 'links:take', 'antigravity:noAuto'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:last', 'prs:state', 'prs:file', 'prs:context', 'prs:sourcesMissing', 'prs:copyScorecard', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename', 'history:sync', 'history:prompts', 'install:missing', 'chats:commands', 'chats:complete', 'agents:outdated', 'links:take', 'antigravity:noAuto'])
 // What the user typed stays out of the log.
 const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'tasks:connect', 'chats:send', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build'])
 
@@ -579,6 +579,7 @@ function registerIpc() {
     return list
   })
   handle('prs:get', (_e, repo, n) => prs.snapshot(repo, n))
+  handle('prs:last', (_e, repo, n) => prs.lastSnapshot(repo, n))
   handle('prs:checkout', (_e, repo, n) => prs.checkout(repo, n))
   handle('prs:cleanup', (_e, repo, n) => prs.cleanup(repo, n))
   handle('prs:state', (_e, repo, n) => prs.getState(repo, n))

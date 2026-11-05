@@ -1,0 +1,244 @@
+<!doctype html>
+<html data-theme="dark" lang="pt-BR">
+<meta charset="utf-8">
+<title>0.60 · Windows e Revisão · demo</title>
+<!-- The app's own styles, so the demo is the real thing. render(t) draws second t; release-video/scripts/shots.mjs films stills of it. -->
+<link rel="stylesheet" href="../src/styles/app.css">
+<style>
+body { background:#000 }
+#root { position:fixed; inset:0; overflow:hidden; background:radial-gradient(120% 90% at 20% 10%, #3b3466 0%, #1f2440 45%, #121424 100%) }
+#root * { animation:none !important; transition:none !important } /* the frame is drawn from t, not from the clock */
+.d-cap { position:absolute; left:40px; top:16px; color:#fff }
+.d-cap small { display:block; font-size:12px; letter-spacing:.12em; text-transform:uppercase; color:#b7b3e0; font-weight:600; margin-bottom:6px }
+.d-cap b { display:block; font-size:26px; line-height:1.15; font-weight:700; letter-spacing:-.01em }
+.d-win { position:absolute; left:32px; top:86px; width:1216px; height:616px; border-radius:12px; overflow:hidden; background:var(--bg); box-shadow:0 30px 60px -20px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.09) }
+.d-win .lights { display:flex; align-items:center; gap:8px; padding:0 0 8px 14px }
+.d-win .lights i { width:12px; height:12px; border-radius:50%; background:#ff5f57 } .d-win .lights i:nth-child(2) { background:#febc2e } .d-win .lights i:nth-child(3) { background:#28c840 }
+.d-scene { position:absolute; inset:0 }
+.d-hint { position:absolute; right:32px; top:20px; display:flex; align-items:center; gap:8px; padding:10px 16px 10px 10px; border-radius:14px; background:rgba(18,20,36,.92); box-shadow:0 14px 40px -10px rgba(0,0,0,.7), 0 0 0 1px rgba(255,255,255,.12); color:#fff; font:600 14px var(--sans); z-index:50; white-space:nowrap }
+.d-hint kbd { all:unset; box-sizing:border-box; min-width:36px; height:36px; padding:0 8px; border-radius:8px; background:linear-gradient(#3b3f5e, #2a2d45); box-shadow:0 3px 0 #15172a, inset 0 0 0 1px rgba(255,255,255,.12); display:grid; place-items:center; font:500 16px var(--sans) }
+.d-hint kbd.down { translate:0 2px; box-shadow:0 1px 0 #15172a, inset 0 0 0 2px #ff7a45 }
+.d-hint kbd .ico { width:18px; height:18px; color:#fff }
+.d-hint span { margin-left:4px }
+.d-cur { position:absolute; width:22px; height:22px; z-index:100; pointer-events:none; filter:drop-shadow(0 2px 3px rgba(0,0,0,.5)) }
+.d-cur.click::after { content:""; position:absolute; left:-12px; top:-12px; width:26px; height:26px; border-radius:50%; border:2px solid #fff; opacity:.8 }
+.d-caret { display:inline-block; width:2px; height:1.1em; background:var(--brand); vertical-align:-.15em; margin-left:1px }
+.d-line { flex:1; min-width:0; font-size:20px; color:var(--text); white-space:nowrap; overflow:hidden }
+.d-line.ph { color:var(--faint) }
+.d-notes { flex:1; padding:16px 40px 56px; font-size:15.5px; line-height:1.75; white-space:pre-wrap }
+.d-hov { background:var(--raised) !important; color:var(--text) !important }
+.d-pop { position:absolute; z-index:40 }
+.mfask .d-q { flex:1; min-width:0; font-size:13px; color:var(--faint); white-space:nowrap; overflow:hidden }
+.mfask .d-q.on { color:var(--text) }
+.d-win .mbody { grid-template-columns:minmax(0,1fr) 380px }
+.d-win .mbody.solo { grid-template-columns:minmax(0,1fr) }
+.d-win .wrun .tui { flex:1; padding:12px 14px; overflow:hidden; font-size:12.5px; white-space:pre-wrap }
+.d-win .mfoot .mmic { max-width:130px }
+.d-win .tkq { width:150px } .d-win .tkhead > b { white-space:nowrap }
+.d-flash { box-shadow:0 0 0 2px var(--ok); border-radius:7px }
+.ctxp .tgm { flex:none !important; width:16px }
+.rsub h6 { font-size:10.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); font-weight:600 } .rsub h6 small { letter-spacing:0; text-transform:none; margin-left:6px }
+</style>
+<div id="root"></div>
+<script>
+const CURSOR = '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M5 2l14 11-6.5 1.2L16 21l-3 1.4-3.4-6.8L5 19z" fill="#fff" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/></svg>'
+const I = (d) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`
+const G = (d) => `<svg class="g" viewBox="0 0 24 24"><path d="${d}"/></svg>`
+// the app's own paths (Meetings.tsx, Calendar.tsx, Tasks.tsx)
+const PLUS = 'M12 5v14M5 12h14', CHECK = 'M5 12.5l4.5 4.5L19 7.5', SEARCH = 'M11 4.5a6.5 6.5 0 110 13 6.5 6.5 0 010-13zM16 16l4.5 4.5'
+const TAG = 'M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM8 6.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3'
+const DOC = 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4'
+const GLOBE = 'M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18'
+const REDO = 'M20 7v5h-5M20 12a8 8 0 1 0-2.3 5.7', ENTER = 'M20 5v7a3 3 0 0 1-3 3H5M9 11l-4 4 4 4'
+const MICP = 'M9 3h6v11H9zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21'
+const CALP = 'M6 5h12a2.5 2.5 0 0 1 2.5 2.5v10A2.5 2.5 0 0 1 18 20H6a2.5 2.5 0 0 1-2.5-2.5v-10A2.5 2.5 0 0 1 6 5zM3.5 10h17M8 3v4M16 3v4'
+const STOP = 'M8.5 6.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z', PAUSE = 'M9 6v12M15 6v12'
+const LINES = 'M5 6.5h14M5 10.5h10M5 14.5h14M5 18.5h7'
+const COPY = 'M10.5 8.5h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3'
+const DOTS = 'M5.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM12 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM18.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2z'
+const CHEV = 'M6 9l6 6 6-6', UP = 'M12 19V5M6 11l6-6 6 6', XP = 'M18 6L6 18M6 6l12 12'
+const MISSED = 'M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17zM12 7.5V12l3 2'
+const QUESTION = 'M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17zM9.6 9.3a2.5 2.5 0 1 1 3.4 2.4c-.6.3-1 .8-1 1.5v.4M12 16.8v.1'
+const REPLY = 'M9.5 14.5L4.5 9.5l5-5M4.5 9.5h9a6 6 0 0 1 6 6v3'
+const JIRA = 'M12 3l9 9-9 9-9-9z', DOT = 'M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8'
+const BRANCH = 'M6 3v12M18 9a3 3 0 1 0 0-6a3 3 0 1 0 0 6zM6 21a3 3 0 1 0 0-6a3 3 0 1 0 0 6zM18 9a9 9 0 0 1-9 9'
+const CLOCK = MISSED, PLAY = 'M8 5.5v13l10-6.5z', BOT = 'M5 8h14v11H5zM12 4v4M9 13h.01M15 13h.01'
+const FILTER = 'M4 5h16l-6 7.5V19l-4-2v-4.5z'
+const SUN = 'M12 4V2M12 22v-2M4 12H2M22 12h-2M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10', LIST = 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01'
+const SRC = { meeting: MICP, local: DOT, jira: JIRA }
+const CLAUDE_LOGO = '<svg viewBox="0 0 24 24" width="1em" height="1em"><path fill="#D97757" d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>'
+const SLACK = '<svg viewBox="0 0 122.8 122.8" width="1em" height="1em"><path d="M25.8 77.6a12.9 12.9 0 1 1-12.9-12.9h12.9zm6.5 0a12.9 12.9 0 0 1 25.8 0v32.3a12.9 12.9 0 0 1-25.8 0z" fill="#E01E5A"/><path d="M45.2 25.8a12.9 12.9 0 1 1 12.9-12.9v12.9zm0 6.5a12.9 12.9 0 0 1 0 25.8H12.9a12.9 12.9 0 0 1 0-25.8z" fill="#36C5F0"/><path d="M97 45.2a12.9 12.9 0 1 1 12.9 12.9H97zm-6.5 0a12.9 12.9 0 0 1-25.8 0V12.9a12.9 12.9 0 0 1 25.8 0z" fill="#2EB67D"/><path d="M77.6 97a12.9 12.9 0 1 1-12.9 12.9V97zm0-6.5a12.9 12.9 0 0 1 0-25.8h32.3a12.9 12.9 0 0 1 0 25.8z" fill="#ECB22E"/></svg>'
+
+// RailIcons.tsx, the Critters set
+const CR = {
+  sessions: '<path class="f" d="M3 7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-4 3.5V17H6a3 3 0 0 1-3-3z"/><g class="eyes"><circle cx="9" cy="10.5" r="1.5"/><circle cx="15" cy="10.5" r="1.5"/></g>',
+  code: '<path d="M7.5 4H7a2 2 0 0 0-2 2v4l-2 2 2 2v4a2 2 0 0 0 2 2h.5M16.5 4h.5a2 2 0 0 1 2 2v4l2 2-2 2v4a2 2 0 0 1-2 2h-.5"/><path class="cur" d="M12 9v6"/>',
+  review: '<circle class="f" cx="7" cy="7" r="4"/><circle class="f" cx="18" cy="18" r="3"/><path d="M7 11v10M11 7h4a3 3 0 0 1 3 3v5"/><g class="eyes"><circle cx="5.6" cy="7" r="1.1"/><circle cx="8.4" cy="7" r="1.1"/></g>',
+  skills: '<path class="f" d="M12 2.5l2.4 5.6 6.1.6-4.6 4 1.4 6-5.3-3.2-5.3 3.2 1.4-6-4.6-4 6.1-.6z"/><g class="eyes"><circle cx="10.2" cy="11" r="1.2"/><circle cx="13.8" cy="11" r="1.2"/></g>',
+  artifacts: '<path class="f" d="M4 10h16v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path class="lid" d="M3 6.5h18V10H3z"/><path d="M10 13.5h4"/>',
+  workflows: '<rect class="f" x="2.5" y="3" width="9" height="9" rx="3"/><rect class="f" x="13.5" y="13" width="8" height="8" rx="3"/><path d="M7 12v3a2 2 0 0 0 2 2h4.5"/>',
+  meetings: '<rect class="f" x="8" y="2.5" width="8" height="12" rx="4"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5"/><path class="wave" d="M2.5 7v4M21.5 7v4"/>',
+  tasks: '<rect class="f" x="4" y="4.5" width="16" height="17" rx="3"/><path d="M9 2.5h6v3.5H9z"/><g class="eyes"><circle cx="9.5" cy="12.5" r="1.3"/><circle cx="14.5" cy="12.5" r="1.3"/></g><path d="M10 16.5a2.5 2 0 0 0 4 0"/>',
+  theme: '<path class="f" d="M12 2.5C6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c1 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.6-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3 0 5.5-2.5 5.5-5.5 0-4.4-4.3-8.1-9.5-8.1z"/><g class="eyes"><circle cx="9" cy="10" r="1.3"/><circle cx="14" cy="10" r="1.3"/></g>',
+}
+const icon = (n) => `<svg class="g critters" viewBox="0 0 24 24">${CR[n]}</svg>`
+
+const clamp = (x) => Math.max(0, Math.min(1, x))
+const seg = (t, a, b) => clamp((t - a) / (b - a))
+const ease = (x) => (x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2)
+const lerp = (a, b, k) => a + (b - a) * k
+const typed = (s, t, a, b) => s.slice(0, Math.round(s.length * seg(t, a, b)))
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+const k = (key) => (key ? ` data-k="${key}"` : '')
+const caret = (t) => (Math.floor(t * 2.5) % 2 ? '' : '<i class="d-caret"></i>')
+// tint() from Calendar.tsx: a label always gets the same colour
+const TINTS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db', '--new', '--shell']
+const tint = (l) => `--cc:var(${l ? TINTS[[...l].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % TINTS.length] : '--faint'})`
+const av = (name) => `<span class="tkav" style="${tint(name)}">${name.slice(0, 1)}</span>`
+
+const JIRA_M = 'M11.571 11.513H0a5.218 5.218 0 0 0 5.232 5.215h2.13v2.057A5.215 5.215 0 0 0 12.575 24V12.518a1.005 1.005 0 0 0-1.005-1.005zm5.723-5.756H5.736a5.215 5.215 0 0 0 5.215 5.214h2.129v2.058a5.218 5.218 0 0 0 5.215 5.214V6.758a1.001 1.001 0 0 0-1.001-1.001zM23.013 0H11.455a5.215 5.215 0 0 0 5.215 5.215h2.129v2.057A5.215 5.215 0 0 0 24 12.483V1.005A1.001 1.001 0 0 0 23.013 0Z'
+const SPARK = 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z'
+const SHARE = 'M12 3v12M7 8l5-5 5 5M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5'
+const EXT = 'M15 3h6v6M10 14L21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'
+const SPLIT = 'M4 4h16v16H4zM12 4v16'
+// Scorecard.tsx: each source's own mark
+const tgm = '<span class="tgm"><i>t</i><i>g</i><i>_</i></span>'
+const MARK = {
+  jira: `<svg class="mk" viewBox="0 0 24 24"><path fill="#2684FF" d="${JIRA_M}"/></svg>`,
+  session: '<svg class="mk str" viewBox="0 0 24 24" style="color:var(--claude)"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M7 10l3 2-3 2M13 15h4"/></svg>',
+  meeting: tgm, task: tgm,
+}
+const KIND = { jira: 'Jira', meeting: 'Reuniões', task: 'Tarefa de reunião', session: 'Sessões' }
+
+/* ---------- the shell, Mac or Windows ---------- */
+const WINCTL = `<div class="wincontrols"><button><svg viewBox="0 0 10 10"><path d="M0 5.5h10" fill="none" stroke="currentColor"/></svg></button><button><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button><button class="close"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" fill="none" stroke="currentColor"/></svg></button></div>`
+const strip = (win) => `<div class="top">${win ? '' : '<div class="lights"><i></i><i></i><i></i></div>'}<div class="ptabs">
+  <button class="ptab" aria-selected="true" style="--c:var(--claude)"><i>L</i><b>Loja</b></button><button class="ptab" aria-selected="false" style="--c:var(--gemini)"><i>S</i><b>Site</b></button></div>
+  <button class="padd"><svg viewBox="0 0 24 24"><path d="${PLUS}"/></svg></button>${win ? '<span class="grow" style="flex:1"></span>' + WINCTL : ''}</div>`
+const nv = (v, label, cur, extra = '') => `<button class="nv" aria-current="${cur}">${icon(v)}${extra}<small>${label}</small></button>`
+function rail(view, o = {}) {
+  const items = [['sessions', 'Sessões'], ['code', 'Código'], ['review', 'Revisão'], ['skills', 'Skills'], ['artifacts', 'Artefatos'], ['workflows', 'Workflows']]
+  return `<nav class="rail">${items.map(([v, l]) => nv(v, l, view === v)).join('')}<hr class="rsep">
+    ${nv('meetings', o.rec ? 'Gravando' : 'Reuniões', view === 'meetings', o.rec ? '<span class="led rec" style="--sc:var(--rec)"></span>' : '')}
+    ${nv('tasks', 'Tarefas', view === 'tasks', '<span class="nbadge">2</span>')}
+    ${nv('theme', 'Tema', false).replace('class="nv"', 'class="nv theme"')}</nav>`
+}
+const bar = (win) => `<div class="bar"><button class="bseg"><svg class="ico" viewBox="0 0 24 24"><path d="${BRANCH}"/></svg><span class="mono">main</span></button>
+  <div class="right"><span style="color:var(--faint)">14:02</span></div></div>`
+const lane = (body, view, o = {}) => `<div class="app"><section class="lane focus" style="flex:1">${strip(o.win)}${rail(view, o)}<div class="lbody">${body}</div>${bar(o.win)}</section></div>`
+
+/* ---------- 1 · Windows: Meetings, transcribed on the PC ---------- */
+const TITLE = 'Revisão de preços com a Acme'
+const PAST = [['Daily', 'Hoje 09:30 · 14 min', 'Interno'], ['Triagem do bug do checkout', 'Ontem · 32 min', 'Acme'], ['1:1 com o Bruno', 'Seg · 25 min', 'Interno'], ['Roadmap do Q4', '16 out · 48 min', 'Northwind']]
+function mlist(live) {
+  const rows = [...(live ? [[TITLE, 'Gravando', 'Acme', 'rec']] : []), ...PAST]
+  return `<nav class="slist"><div class="shead"><b>Reuniões</b><button class="ib" style="--c:var(--brand)">${G(PLUS)}Novo</button></div>
+    <label class="msearch">${I(SEARCH)}<input placeholder="Buscar reuniões"></label>
+    <div class="sfilt"><button aria-selected="true">Data</button><button aria-selected="false">Etiqueta</button></div>
+    <div class="sscroll">${rows.map(([nm, em, l, st], i) => `<button class="sess" aria-current="${live && i === 0}"><span class="led on" style="--sc:var(${st === 'rec' ? '--err' : '--db'})"></span><span class="nm">${nm}<em>${em}</em></span><span class="chip" style="${tint(l)}">${l}</span></button>`).join('')}</div>
+    <div class="sfoot"><span>C:\\Users\\ana\\those-guys\\meetings</span></div></nav>`
+}
+function winNew() {
+  const EV = [['Revisão de preços com a Acme', 'em 2 min', '--shell', 'Acme'], ['1:1 com a Ana', '16:30', '--gemini', 'Interno'], ['Planejamento semanal', 'Amanhã 10:00', '--tunnel', 'Interno']]
+  const AG = [['Daily', 'Interno'], ['Triagem do bug do checkout', 'Acme'], ['1:1 com o Bruno', 'Interno']]
+  const body = `<div class="view skills wf">${mlist(false)}<div class="wmain"><div class="tbar"><b>Nova reunião</b><span class="grow"></span></div>
+    <div class="mlaunch"><div class="mlc">
+      <div class="mlbox">
+        <div class="mlin"><i class="mrdot"></i><span class="d-line">${TITLE}<i class="d-caret"></i></span></div>
+        <div class="mlmeta">
+          <button class="mlck lab" style="${tint('Acme')}">${I(TAG)}Acme</button>
+          <button class="mlck">${I(DOC)}Call com cliente</button>
+          <button class="mlck">${I(GLOBE)}Português</button>
+          <label class="mlck mic"><svg class="ico" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>Microfone (Realtek Audio)</label>
+          <span class="grow"></span>
+          <button class="btn crec d-hov">Começar a gravar<kbd>${I(ENTER)}</kbd></button>
+        </div>
+        <div class="myget"><b>Você recebe</b><span><em>Contexto · Decisões · Ações · Perguntas em aberto</em></span></div>
+      </div>
+      <div class="mltwo">
+        <div class="mlcard"><div class="sh"><svg class="ico" viewBox="0 0 24 24"><path d="${CALP}"/></svg>Próximas na sua agenda</div>
+          ${EV.map(([n, w, c, l], i) => `<button class="mlev" style="--cc:var(${c})"><span class="t"><b>${n}</b><small class="${i === 0 ? 'soon' : ''}">${w}</small></span>${l ? `<span class="mchip" style="${tint(l)}">${l}</span>` : ''}</button>`).join('')}</div>
+        <div class="mlcard"><div class="sh">${I(REDO)}De novo<small>das suas reuniões passadas, um clique</small></div>
+          ${AG.map(([n, l]) => `<button class="mlagain"><b>${n}</b><span class="mchip" style="${tint(l)}">${l}</span></button>`).join('')}</div>
+      </div>
+    </div></div></div></div>`
+  return lane(body, 'meetings', { win: true })
+}
+function winRec() {
+  const tbar = `<div class="tbar mh live"><b class="mname">${TITLE}</b><button class="mchip" style="${tint('Acme')}">Acme</button><small class="mrec"><span class="led on" style="--sc:var(--err)"></span>Gravando<span class="t">12:41</span></small>
+    <span class="meters"><span class="meter"><small>Eu</small><i><b style="width:46%"></b></i></span><span class="meter"><small>Eles</small><i><b style="width:78%"></b></i></span></span><span class="grow"></span></div>`
+  const LINES_ = [['them', '12:01', 'Dá pra ver os números novos antes da promoção?'], ['me', '12:05', 'A Ana manda a tabela nova até sexta.'], ['them', '12:22', 'E o limite de cupons por pedido?'], ['me', '12:30', 'Dois no máximo. O Bruno já está mexendo no checkout.']]
+  const tx = `<div class="mtx chat" style="padding:18px 40px">${LINES_.map(([w, a, p]) => `<div class="mb ${w}"><small>${w === 'me' ? 'Eu' : 'Eles'} · ${a}</small><p>${p}</p></div>`).join('')}</div>`
+  const foot = `<div class="mfoot"><span class="hair"><b style="width:62%"></b></span>
+    <div class="l"><button class="cb ic rec">${I(STOP)}</button><button class="cb ic">${I(PAUSE)}</button><select class="mmic"><option>Microfone (Realtek Audio)</option></select></div>
+    <label class="mfask"><span class="d-q">Pergunte sobre o que está sendo dito…</span><button class="mdl">${CLAUDE_LOGO}Opus 5.5</button><kbd>Ctrl+J</kbd><button class="go">${I(UP)}</button></label>
+    <div class="r"><button class="cb">${I(LINES)}<span>Transcrição</span></button><button class="cb ic">${I(DOTS)}</button></div></div>`
+  const body = `<div class="view skills wf">${mlist(true)}<div class="wmain">${tbar}<div></div>
+    <div class="wbody mbody solo"><div class="mdoc"><div class="mpanes"><div class="mpaper"><div class="mphead"><h3>${TITLE}</h3><small>Quarta, 4 de novembro · Acme</small></div>${tx}</div></div>${foot}</div></div></div></div>`
+  return lane(body, 'meetings', { win: true, rec: true })
+}
+
+/* ---------- 2 · Review: the guide reads more than the diff ---------- */
+const SOURCES = [
+  ['jira', 'ACME-142 · Total errado com dois cupons', 'citado na branch e no título'],
+  ['meeting', TITLE, 'falou de cupons e do checkout'],
+  ['task', 'Limitar cupons a dois por pedido', 'da reunião de 4 nov'],
+  ['session', 'Claude Code · acme-142-two-coupons', 'sessão na branch do PR'],
+]
+const prHead = () => `<div class="tbar"><button class="rback">${I('M15 18l-6-6 6-6')}Todos os PRs</button>
+  <div class="stitle"><b>Checkout: no máximo dois cupons por pedido</b><small>acme/loja #212 · bruno · <code>acme-142-two-coupons</code> para <code>main</code> · <span class="nums"><span style="color:var(--ok)">+184</span> <span style="color:var(--err)">−37</span></span> · <span class="ci pass">${I(CHECK)}Checks passando</span></small></div></div>
+  <div class="rbar"><button class="ib">${CLAUDE_LOGO}Opus 5.5</button><button class="ib">${I(SPARK)}Revisão</button><button class="ib">${I(REDO)}Reescrever o guia</button><span class="rsep"></span>
+  <button class="ib">${I(EXT)}GitHub</button><button class="ib">${I(BRANCH)}Com checkout</button><button class="ib" style="--c:var(--codex)">${I(SPLIT)}Código ao lado</button><span class="grow"></span>
+  <button class="ib sq shr" data-k="share">${I(SHARE)}</button><button class="ib go" style="--c:var(--ok)">${I(CHECK)}Enviar revisão</button></div>
+  <div class="rtabs" role="tablist"><button role="tab" aria-selected="false">Visão geral</button><button role="tab" aria-selected="true">Guia</button><button role="tab" aria-selected="false">Diff<small>9</small></button><button role="tab" aria-selected="false">Teste</button>
+  <span class="prog">2 de 5 passos · 3 de 9 arquivos<i style="--v:33%"></i></span></div>`
+const intent = () => `<section class="rpur rint"><div><h6>Intenção</h6><blockquote class="rpurpose">Limitar cada pedido a dois cupons, com o total certo quando os dois se somam, e uma mensagem clara ao tentar o terceiro. O plano anual ganha 15% de desconto.</blockquote></div>
+  <aside class="from"><h6>De</h6>${SOURCES.map(([k, ti]) => `<div class="fr">${MARK[k]}<b>${ti}</b><small>${KIND[k]}</small><button class="scx">${I(XP)}</button></div>`).join('')}<button class="ed">+ Editar contexto</button></aside></section>`
+const gauge = (v, c) => { const r = 22, len = 2 * Math.PI * r; return `<svg class="scg" viewBox="0 0 56 56"><circle cx="28" cy="28" r="${r}" fill="none" stroke="var(--raised)" stroke-width="5"/><circle cx="28" cy="28" r="${r}" fill="none" stroke="${c}" stroke-width="5" stroke-dasharray="${(len * v) / 100} ${len}" transform="rotate(-90 28 28)"/><text x="28" y="33" text-anchor="middle">${v}</text></svg>` }
+const pill = (l, c) => `<span class="scpill" style="--c:${c}">${l}</span>`
+const ERR = 'var(--err)', WARN = 'var(--warn)', OK = 'var(--ok)'
+const p = (b, c, s, mk) => `<p><b style="color:${c}">${b}</b><span>${s}</span>${mk ? `<span class="scmk">${MARK[mk]}</span>` : ''}</p>`
+function scoreRow(sel) {
+  const card = (k, cls, title, pl, pc, v, rows, more) => `<div class="scc ${cls}${sel === k ? ' sel' : ''}"><div class="sch"><div><b>${title}</b>${pill(pl, pc)}</div>${v == null ? `<span class="scbars">${[0, 1, 2].map((i) => `<i class="${i < 2 ? 'lit' : ''}" style="height:${10 + i * 8}px"></i>`).join('')}</span>` : gauge(v, pc)}</div>${rows}${more ? `<span class="scmore">+${more} mais</span>` : ''}</div>`
+  return `<section class="scr"><div class="scrow">
+    <div class="sct" style="--c:${WARN}"><div class="sctn"><b>74</b><small>/100</small></div><span class="screc">Olhe antes</span><span class="scdl">▲ 9 desde 3f2a9c1</span></div>
+    <div class="scs">
+      ${card('intent', 'look', 'Desvio de intenção', 'Vale olhar', WARN, 78, p('Falta', ERR, 'Teste do reembolso com dois cupons', 'meeting') + p('Parcial', WARN, 'Erro do 3º cupom sem tradução', 'jira'), 1)}
+      <div class="scc risk" style="--c:${WARN}"><div class="sch"><div><b>Risco</b>${pill('Médio', WARN)}</div><span class="scbars">${[0, 1, 2].map((i) => `<i class="${i < 2 ? 'lit' : ''}" style="height:${10 + i * 8}px"></i>`).join('')}</span></div>${p('Mexe em', WARN, 'cálculo do total no checkout')}${p('Sem teste', WARN, 'coupons/limit.ts')}</div>
+      ${card('slop', 'good', 'Slop', 'Bom', OK, 88, p('Debug', WARN, 'console.log esquecido em cart.ts'))}
+      ${card('security', 'good', 'Segurança', 'Bom', OK, 96, '<p class="none">Nada encontrado</p>')}
+    </div></div>
+    <div class="scd"><header><b>Desvio de intenção</b>${pill('Vale olhar', WARN)}<span class="grow"></span><small>Passe o mouse num cartão para vê-lo aqui · clique para fixar</small></header>
+    <div class="scdg">${[
+      ['Falta', ERR, 'Teste do reembolso com dois cupons', '', 'meeting', TITLE, 'Reuniões · 15:30'],
+      ['Parcial', WARN, 'Erro do 3º cupom sem tradução', 'CouponField.tsx:41', 'jira', 'ACME-142', 'Jira · critérios de aceite'],
+      ['Feito', OK, 'No máximo dois cupons por pedido', 'limit.ts:12', 'task', 'Limitar cupons a dois por pedido', 'Tarefa de reunião'],
+      ['Feito', OK, 'Total certo com dois cupons somados', 'total.ts:58', 'jira', 'ACME-142', 'Jira · descrição'],
+      ['Não pedido', 'var(--shell)', 'Plano anual com 15% de desconto', 'plans.ts:7', 'meeting', TITLE, 'Reuniões · 09:40'],
+      ['Feito', OK, 'Mensagem ao tentar o terceiro cupom', 'CouponField.tsx:38', 'session', 'Claude Code', 'Sessões · acme-142'],
+    ].map(([b, c, s, f, mk, ti, wh]) => `<div class="scdi" role="button"><div class="scd1"><b style="color:${c}">${b}</b><span>${s}</span>${f ? `<span class="scf">${f}</span>` : ''}</div><div class="scd2"><span class="sm">${MARK[mk]}</span><span><b>${ti}</b> <small>${wh}</small></span></div></div>`).join('')}</div></div></section>`
+}
+function guide(o = {}) {
+  const body = `<div class="view skills wf rall"><div class="rmain">${prHead()}<div class="rbody" id="rb">${o.score ? '' : intent()}${scoreRow('intent')}</div></div></div>`
+  return lane(body, 'review')
+}
+function ctxPop() {
+  return `<div class="pop d-pop" style="right:150px; top:150px"><div class="rsub rwp"><b>Escrever o guia</b><small>Com o agente escolhido, no último commit do PR.</small>
+    <div class="rins"><h6>Contexto <small>o diff é sempre lido</small></h6><div class="rrules ctxp">${SOURCES.map(([k, ti, why], i) => `<label class="rrule${i === 3 ? ' off' : ''}"><input type="checkbox"${i === 3 ? '' : ' checked'}>${MARK[k]}<span>${ti}<small>${KIND[k]} · ${why}</small></span></label>`).join('')}</div>
+    <div class="rrow"><button class="btn ghost sm">Só o diff</button></div>
+    <div class="rrow"><button class="btn ghost">Cancelar</button><button class="ib go" style="--c:var(--text)">${I(SPARK)}Escrever o guia</button></div></div></div></div>`
+}
+
+/* ---------- the stills ---------- */
+// 1 Windows new meeting · 2 Windows recording · 3 context popover · 4 the guide's intent and score · 5 the scorecard · 6 copied as an image
+function render(t) {
+  const s = Math.floor(t)
+  const scene = s <= 1 ? winNew() : s === 2 ? winRec() : s <= 4 ? guide() : guide({ score: true })
+  root.innerHTML = `<div class="d-win"><div class="d-scene">${scene}</div></div>
+    ${s === 3 ? ctxPop() : ''}
+    ${s === 6 ? '<div class="toast" style="bottom:56px">Placar da revisão copiado como imagem. Cole no Slack, no PR ou onde quiser.<button>Mostrar</button></div>' : ''}
+    <div class="d-cur" id="cur" hidden>${CURSOR}</div>`
+}
+render(Number(location.hash.slice(1)) || 1)
+</script>
+</html>

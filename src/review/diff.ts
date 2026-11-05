@@ -148,7 +148,8 @@ export const findFile = (files: DiffFile[], path: string) =>
  */
 export function reviewBody(s: ReviewState, shas: string[] = []): string {
   const old = (s.drafts ?? []).filter((c) => !shas.includes(c.sha)).map((c) => `**${c.path}:${c.line}** (${c.sha.slice(0, 7)})\n${c.body.trim()}`)
-  return old.length ? `${t('## Comments on an older commit')}\n${old.join('\n\n')}` : ''
+  const asked = (s.questions ?? []).map((q) => `- ${q.trim()}`) // from the scorecard, with no line of the diff to go on
+  return [asked.length ? `${t('## Questions')}\n${asked.join('\n')}` : '', old.length ? `${t('## Comments on an older commit')}\n${old.join('\n\n')}` : ''].filter(Boolean).join('\n\n')
 }
 
 /** Lines of the PR a question is about (picked in a diff, or a spot-check's), with `note` saying what they are. */

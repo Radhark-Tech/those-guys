@@ -84,15 +84,15 @@ function putState(repo: string, n: number, s: ReviewState): ReviewState {
   if (waiting(s) !== was) changed() // the rail's Review badge
   return s
 }
-/** Comments not sent yet: drafts, and the agent's review not gone through since it was written (each one accepted, dismissed, or a review sent after it). */
-export const waiting = (s: ReviewState) => (s.drafts?.length ?? 0) + (s.suggested && !((s.submitted?.at ?? 0) > s.suggested.at) ? s.suggested.list.length : 0)
-/** Ticks and notes, merged into what's saved; drafts replace the saved ones; drop: the suggestions accepted or dismissed, by key; learn: into the repo's memory. */
-export function mark(repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: ReviewState['drafts']; drop?: string[]; learn?: (Omit<ReviewLesson, 'at'> & { against?: number })[] }): ReviewState {
+/** Comments not sent yet: drafts, questions, and the agent's review not gone through since it was written (each one accepted, dismissed, or a review sent after it, here or on GitHub: reviewedAt). */
+export const waiting = (s: ReviewState, reviewedAt = 0) => (s.drafts?.length ?? 0) + (s.questions?.length ?? 0) + (s.suggested && !(Math.max(s.submitted?.at ?? 0, reviewedAt) > s.suggested.at) ? s.suggested.list.length : 0)
+/** Ticks and notes, merged into what's saved; drafts and questions replace the saved ones; drop: the suggestions accepted or dismissed, by key; learn: into the repo's memory. */
+export function mark(repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: ReviewState['drafts']; questions?: string[]; drop?: string[]; learn?: (Omit<ReviewLesson, 'at'> & { against?: number })[] }): ReviewState {
   if (patch.learn?.length) learn(repo, patch.learn)
   const s = getState(repo, n)
   const drop = new Set(patch.drop)
   return putState(repo, n, {
-    ...s, done: { ...s.done, ...patch.done }, notes: { ...s.notes, ...patch.notes }, ...(patch.drafts ? { drafts: patch.drafts } : {}),
+    ...s, done: { ...s.done, ...patch.done }, notes: { ...s.notes, ...patch.notes }, ...(patch.drafts ? { drafts: patch.drafts } : {}), ...(patch.questions ? { questions: patch.questions } : {}),
     ...(drop.size ? { dropped: [...new Set([...(s.dropped ?? []), ...drop])], ...(s.suggested ? { suggested: { ...s.suggested, list: s.suggested.list.filter((x) => !drop.has(suggestionKey(x))) } } : {}) } : {}),
   })
 }
@@ -232,24 +232,26 @@ export async function listPrs(scope: 'mine' | 'repos' = 'mine', q = '', fresh = 
       ...(s.guide ? { guide: { steps: s.guide.steps.length, done: s.guide.steps.filter((_, i) => s.done[`s${i}`]).length } } : {}),
       ...(writing.has(key(p.repo, p.number)) ? { writing: true } : {}),
       ...(reviewing.has(key(p.repo, p.number)) ? { reviewing: true } : {}),
-      ...(waiting(s) ? { waiting: waiting(s) } : {}),
+      ...(waiting(s, p.reviewedAt) ? { waiting: waiting(s, p.reviewedAt) } : {}),
     }
   })
 }
 const found = new Map<string, { at: number; prs: Pr[] }>() // GitHub's last answer per filter
 const ROLLUP: Record<string, Pr['checks']> = { SUCCESS: 'ok', FAILURE: 'fail', ERROR: 'fail', PENDING: 'pending', EXPECTED: 'pending' }
-const SIZES = 'query($ids:[ID!]!){nodes(ids:$ids){... on PullRequest{number repository{nameWithOwner} additions deletions changedFiles commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}'
-/** Each PR's size and its checks at its last commit, in one GraphQL ask (the search can't say); as they were when GitHub won't. */
+const SIZES = 'query($ids:[ID!]!){viewer{login} nodes(ids:$ids){... on PullRequest{number repository{nameWithOwner} additions deletions changedFiles commits(last:1){nodes{commit{statusCheckRollup{state}}}} latestReviews(last:30){nodes{author{login} submittedAt}}}}}'
+/** Each PR's size, its checks at its last commit and when you last reviewed it on GitHub, in one GraphQL ask (the search can't say); as they were when GitHub won't. */
 export async function withSizes(prs: Pr[], found: Found[]): Promise<Pr[]> {
   const ids = [...new Set(found.flatMap((f) => f.id ?? []))].slice(0, 100)
   if (!ids.length) return prs
   try {
     const out = JSON.parse(await gh('api', 'graphql', '-f', `query=${SIZES}`, ...ids.flatMap((id) => ['-f', `ids[]=${id}`])))
-    const by = new Map<string, Pick<Pr, 'size' | 'checks'>>()
+    const by = new Map<string, Pick<Pr, 'size' | 'checks' | 'reviewedAt'>>()
+    const me = out?.data?.viewer?.login
     for (const n of out?.data?.nodes ?? []) {
       if (!n?.repository) continue
       const state = n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state
-      by.set(key(n.repository.nameWithOwner, n.number), { size: { add: n.additions, del: n.deletions, files: n.changedFiles }, ...(ROLLUP[state] ? { checks: ROLLUP[state] } : {}) })
+      const mine = Date.parse((n.latestReviews?.nodes ?? []).find((r: { author?: { login?: string } }) => me && r.author?.login === me)?.submittedAt ?? '')
+      by.set(key(n.repository.nameWithOwner, n.number), { size: { add: n.additions, del: n.deletions, files: n.changedFiles }, ...(ROLLUP[state] ? { checks: ROLLUP[state] } : {}), ...(mine ? { reviewedAt: mine } : {}) })
     }
     return prs.map((p) => ({ ...p, ...by.get(key(p.repo, p.number)) }))
   } catch (err: any) {
@@ -388,9 +390,20 @@ export async function snapshot(repo: string, n: number): Promise<PrDetail & { di
   for (let i = 0; i < 3; i++) {
     const d = await getPr(repo, n)
     const diff = await getDiff(repo, n)
-    if (JSON.parse(await gh('pr', 'view', String(n), '--repo', repo, '--json', 'headRefOid')).headRefOid === d.headSha) return { ...d, diff }
+    if (JSON.parse(await gh('pr', 'view', String(n), '--repo', repo, '--json', 'headRefOid')).headRefOid === d.headSha) {
+      writeFileSync(base(repo, n) + '.pr.json', JSON.stringify({ ...d, diff })) // for lastSnapshot, next time it opens
+      return { ...d, diff }
+    }
   }
   throw new Error(t('The PR keeps changing. Try again in a minute.'))
+}
+/** The PR as snapshot last read it, shown at once while it asks GitHub again; null before the first. */
+export function lastSnapshot(repo: string, n: number): (PrDetail & { diff: string }) | null {
+  try {
+    return JSON.parse(readFileSync(base(repo, n) + '.pr.json', 'utf8'))
+  } catch {
+    return null
+  }
 }
 
 /** gh in a project folder (a WSL project uses its own), also when installed after the app started. */
@@ -550,18 +563,18 @@ export function guidePrompt(d: PrDetail, diffFile: string, cwd: string, custom: 
     '- In a step that changes what a person sees (a component, page, styles, an email, a CLI\'s output), "preview": one self-contained HTML document that shows the changed UI as the PR leaves it, so the reviewer sees it before running anything. Use the real text and layout, read from the code and its styles, colored only with these CSS variables, already set, which follow the reader\'s dark or light theme: --bg (page), --pane (cards), --raised, --text, --muted, --line, --accent, --ok, --warn, --err; and put the states the step touches side by side (empty, loading, error; before and after when it changes an existing look), each labelled. Inline CSS only: scripts don\'t run and nothing outside the document loads. It\'s a still picture the reader zooms and pans in the app, so draw no zoom buttons or other controls. Only the system-ui and ui-monospace fonts exist there, so name no other. Put text in HTML elements laid out with flex or grid, so it wraps and its box grows with it; use SVG for lines and arrows only, never for text longer than a few words, and keep labels clear of the boxes. Leave "preview" out on steps with nothing to see.',
     '- "highlight": one self-contained HTML document showing the single most valuable thing the PR changes, so a reviewer gets it at a glance. When it changes what people see, a mock-up of that screen as the PR leaves it (before and after side by side when it changes an existing look), with the real text and layout. Otherwise a diagram of the new behavior in inline SVG or CSS boxes and arrows (what triggers what, where data goes, which states it moves through), labelled in plain words, with what the PR adds or changes marked. It shows in a box about 900 by 460 pixels: one view, no scrolling. Inline CSS only: scripts don\'t run and nothing outside the document loads. It\'s a still picture the reader zooms and pans in the app, so draw no zoom buttons or other controls. Only the system-ui and ui-monospace fonts exist there, so name no other. Put text in HTML elements laid out with flex or grid, so it wraps and its box grows with it; use SVG for lines and arrows only, never for text longer than a few words, and keep labels clear of the boxes. Color everything, a mock-up too, only with these CSS variables, already set, which follow the reader\'s dark or light theme: --bg (page), --pane (cards), --raised, --text, --muted, --line, --accent, --ok (added or good), --warn (changed), --err.',
     '- "tests": "run" (the commands that start it, from the repo\'s own scripts, if it runs), "manual" (3 to 8 one-sentence steps a person follows to check the PR by hand: what to do and what to expect) and "agent" (one paragraph for a coding agent working alone in this checkout: how to build and run it, what to exercise, what to report).',
-    `- "asks": each thing the PR was asked to do, one per item, the most important first, up to 12: from the context (a ticket's acceptance criteria and description, a meeting's decisions and the tasks it left, what the person asked in the session), then the description, the title and what people said on it. Each has "text" (up to 12 plain words, like "Refund each product on its own"), "state" ("done": the diff does it; "partial": part of it; "missing": it isn't there; "unsure": you can't tell from the code), the "file" and "line" where it's done or belongs when you can name one, and ${CTX}.`,
-    `- "extra": behaviour the diff changes that no ask covers (not refactors, renames, formatting or tests), like "Webhook retry backoff 30 s to 5 s": "text" (up to 12 words), "file", "line", and "ctx" when the context shows where it came from, like a session's turn. None is fine.`,
+    `- "asks": each thing the PR was asked to do, one per item, the most important first, up to 12: from the context (a ticket's acceptance criteria and description, a meeting's decisions and the tasks it left, what the person asked in the session), then the description, the title and what people said on it. Each has "text" (up to 12 plain words, like "Refund each product on its own"), "state" ("done": the diff does it; "partial": part of it; "missing": it isn't there; "unsure": you can't tell from the code), the "file" and "line" where it's done or belongs when you can name one, and ${CTX}. One not "done" has "why": one sentence on what makes it so, naming what's unclear or left out, like "The ticket asks to refund each product but doesn't say if bundles count". One "unsure" also has "question": what to ask the PR's author to settle it, one sentence, like "Should a bundle be refunded per product too?".`,
+    `- "extra": behaviour the diff changes that no ask covers (not refactors, renames, formatting or tests), an assumption the author made, like "Webhook retry backoff 30 s to 5 s": "text" (up to 12 words), "why" (one sentence on what it assumes and that nothing asked for it, like "Assumes a shorter backoff is fine; the ticket says nothing about retries"), "question" (what to ask the author about it, one sentence, like "Was the 5 s backoff agreed with the payments team?"), "file", "line", and "ctx" when the context shows where it came from, like a session's turn. None is fine.`,
     '- "slop": agent leftovers and code that doesn\'t fit: a helper that already exists in the repo (search for it before saying so, and name it), dead code, an abstraction nobody asked for, code that ignores the patterns of the files around it (another library, naming, structure), a description or comment padded with filler or listing changes the diff doesn\'t make. Each has "text" (up to 14 words), "file" and "line". Debug prints and TODOs are found without you: leave them out. None is fine.',
     `- "security": security holes the PR brings in that you can show from the code: injection, an auth or permission check skipped, a secret exposed, unsafe deserialization, a known-vulnerable package from the context that this code calls into. Look harder at auth, payments, infrastructure and workflow files. Each has "text" (up to 14 words), "severity" ("critical", "high", "medium" or "low"), "file", "line" and ${CTX}. None is fine.`,
     '',
     ...(custom.length ? ["The reviewer's custom instructions for this guide. Follow them where they don't change the reply's format:", ...custom.map((x) => `- ${x.replace(/\s*\n\s*/g, ' ')}`), ''] : []),
-    ...(rules.length ? ["The reviewer's rules: issues they dismissed before, with their reason. Raise no issue (a check with a priority) that a rule's reason rules out, however it's worded or wherever it is:", ...rules.map((l) => `- They dismissed "${flat(l.title, 120)}" (${flat(l.body, 200)}). Their reason: ${flat(l.why!, 600)}`), ''] : []),
+    ...(rules.length ? ["The reviewer's rules: issues and scorecard items they dismissed before, with their reason. Raise no issue (a check with a priority), ask, extra or slop that a rule's reason rules out, however it's worded or wherever it is:", ...rules.map((l) => `- They dismissed "${flat(l.title, 120)}" (${flat(l.body, 200)}). Their reason: ${flat(l.why!, 600)}`), ''] : []),
     `Write all of the guide's text (purpose, overview, titles, paragraphs, checks, previews, highlight, tests, asks, extra, slop, security) in ${reviewLang(d.repo)}, though these instructions are in English. JSON keys, code, names, paths, commands and quotes stay as they are.`,
     '',
     'Reply with one JSON code block and nothing else:',
     '```json',
-    '{"purpose": "...", "overview": "...", "steps": [{"title": "...", "text": ["...", "..."], "files": ["src/a.ts"], "checks": [{"title": "...", "claim": "...", "file": "src/a.ts", "line": 42, "end": 47}, {"title": "...", "claim": "...", "file": "src/a.ts", "line": 60, "priority": 1, "ctx": [{"source": "jira:BILL-212", "where": "acceptance criterion 3", "quote": "..."}]}]}], "highlight": "<!doctype html>...", "tests": {"run": ["npm install", "npm run dev"], "manual": ["..."], "agent": "..."}, "asks": [{"text": "...", "state": "missing", "file": "src/b.ts", "line": 12, "ctx": [{"source": "jira:BILL-212", "where": "acceptance criterion 3", "quote": "..."}]}], "extra": [{"text": "...", "file": "src/c.ts", "line": 8}], "slop": [{"text": "...", "file": "src/a.ts", "line": 70}], "security": [{"text": "...", "severity": "high", "file": "src/d.ts", "line": 5, "ctx": [{"source": "https://osv.dev/vulnerability/GHSA-..."}]}]}',
+    '{"purpose": "...", "overview": "...", "steps": [{"title": "...", "text": ["...", "..."], "files": ["src/a.ts"], "checks": [{"title": "...", "claim": "...", "file": "src/a.ts", "line": 42, "end": 47}, {"title": "...", "claim": "...", "file": "src/a.ts", "line": 60, "priority": 1, "ctx": [{"source": "jira:BILL-212", "where": "acceptance criterion 3", "quote": "..."}]}]}], "highlight": "<!doctype html>...", "tests": {"run": ["npm install", "npm run dev"], "manual": ["..."], "agent": "..."}, "asks": [{"text": "...", "state": "missing", "why": "...", "file": "src/b.ts", "line": 12, "ctx": [{"source": "jira:BILL-212", "where": "acceptance criterion 3", "quote": "..."}]}], "extra": [{"text": "...", "why": "...", "question": "...", "file": "src/c.ts", "line": 8}], "slop": [{"text": "...", "file": "src/a.ts", "line": 70}], "security": [{"text": "...", "severity": "high", "file": "src/d.ts", "line": 5, "ctx": [{"source": "https://osv.dev/vulnerability/GHSA-..."}]}]}',
     '```',
   ].join('\n')
 }
@@ -951,7 +964,7 @@ export async function submitReview(repo: string, n: number, event: ReviewEvent, 
     const same = (x: typeof c) => x.sha === c.sha && x.path === c.path && x.side === c.side && x.line === c.line && x.body === c.body
     putState(repo, n, { ...getState(repo, n), drafts: (getState(repo, n).drafts ?? []).filter((x) => !same(x)) }) // a retry doesn't post it twice
   }
-  if (event === 'comment' && !body.trim() && !drafts.length) return void putState(repo, n, { ...getState(repo, n), drafts: [], submitted: { at: Date.now(), event } }) // all went on their commits
+  if (event === 'comment' && !body.trim() && !drafts.length) return void putState(repo, n, { ...getState(repo, n), drafts: [], questions: [], submitted: { at: Date.now(), event } }) // all went on their commits
   const comments = drafts.map(({ path, line, side, body, startLine }) => ({ path, line, side, body, ...(startLine && startLine < line ? { start_line: startLine, start_side: side } : {}) }))
   mkdirSync(dirname(f), { recursive: true })
   writeFileSync(f, JSON.stringify({ commit_id: sha, event: EVENTS[event], ...(body.trim() ? { body: body.trim() } : {}), comments })) // an array of objects: too much for -f
@@ -960,7 +973,7 @@ export async function submitReview(repo: string, n: number, event: ReviewEvent, 
   } finally {
     rmSync(f, { force: true })
   }
-  putState(repo, n, { ...getState(repo, n), drafts: [], submitted: { at: Date.now(), event } })
+  putState(repo, n, { ...getState(repo, n), drafts: [], questions: [], submitted: { at: Date.now(), event } })
 }
 
 /** A file of the PR as it is at `sha`, as text: the lines around a spot-check the diff doesn't show. */

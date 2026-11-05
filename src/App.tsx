@@ -1,6 +1,6 @@
-import { Component, Fragment, lazy, Suspense, useEffect, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
+import { Component, Fragment, lazy, Suspense, useEffect, useRef, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { mod, call } from './api'
-import { useApp, set, get, curSession, modelLabel, shown, tabsOf, SideCtx, type Side } from './state/store'
+import { useApp, set, get, curSession, modelLabel, shown, tabsOf, SideCtx, VisibleCtx, type Side } from './state/store'
 import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide, refreshMeetings, refreshTasks, prFilter } from './state/actions'
 import { ProjectTabs, Rail, SessionList, QuickList, Toolbar, StatusBar, openEnv, toggleDark } from './chrome/Chrome'
 import { PaneTree } from './panes/PaneTree'
@@ -151,7 +151,7 @@ const Code = ({ pid, dir }: { pid: string; dir?: string }) => (
 )
 
 /** What a side shows: its project in its view, or an app-wide view. */
-function Body({ side: { pid, view, pr } }: { side: Side }) {
+function View({ side: { pid, view, pr } }: { side: Side }) {
   const hasWs = useApp((s) => !!(pid && s.ws[pid]))
   const quickSel = useApp((s) => s.quickSel)
   const lazyView = (node: ReactNode) => <ViewBoundary key={view}><Suspense fallback={<Loader label={t('Loading')} />}>{node}</Suspense></ViewBoundary>
@@ -192,6 +192,39 @@ function Body({ side: { pid, view, pr } }: { side: Side }) {
     )
   ) : (
     <Welcome />
+  )
+}
+
+/** Opened once, these stay mounted behind the view shown, so coming back shows them as they were instead of loading again. */
+const KEPT = new Set(['workflows', 'meetings', 'tasks', 'review'])
+const CODE_KEPT = 3 // Code of the projects (and PRs) shown last: an editor each, while its models are kept anyway
+const keptKey = ({ pid, view, pr }: Side, open: boolean) =>
+  KEPT.has(view) ? view : pid && open && !['sessions', 'skills', 'artifacts', 'files', 'quick', 'settings', 'console'].includes(view) ? `code ${pr ? prPid(pr.repo, pr.number) : pid}` : null
+
+/** The side's view, with the kept ones hidden beside it; a closed project's Code goes with it. */
+function Body({ side }: { side: Side }) {
+  const open = useApp((s) => Object.keys(s.ws).join(' '))
+  const nodes = useRef(new Map<string, { pid: string; node: ReactNode }>()).current // in the order first shown: moving one would remount its frames
+  const used = useRef<string[]>([]).current // most recent first
+  const key = keptKey(side, !!side.pid && open.split(' ').includes(side.pid))
+  const node = <View side={side} />
+  // ponytail: kept by ref, written during render (idempotent); Code evicted least recently shown past CODE_KEPT
+  if (key) {
+    nodes.set(key, { pid: side.pid ?? '', node })
+    used.splice(0, used.length, key, ...used.filter((k) => k !== key))
+  }
+  for (const [k, v] of nodes) if (k.startsWith('code ') && !open.split(' ').includes(v.pid)) nodes.delete(k)
+  used.filter((k) => k.startsWith('code ')).slice(CODE_KEPT).forEach((k) => nodes.delete(k))
+  used.splice(0, used.length, ...used.filter((k) => nodes.has(k)))
+  return (
+    <>
+      {[...nodes].map(([k, v]) => (
+        <div key={k} className={k === key ? 'keep' : 'keep off'} inert={k !== key}>
+          <VisibleCtx.Provider value={k === key}>{v.node}</VisibleCtx.Provider>
+        </div>
+      ))}
+      {!key && <div key="now" className="keep">{node}</div>}
+    </>
   )
 }
 

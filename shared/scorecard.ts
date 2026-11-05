@@ -7,7 +7,9 @@ import { suggestionKey, type CtxRef, type ReviewGuide, type Severity } from './t
  */
 export type Sev = 'bad' | 'caution' | 'ok' | 'extra'
 export type ItemKind = 'missing' | 'partial' | 'unsure' | 'done' | 'extra' | 'sensitive' | 'migration' | 'untested' | 'size' | 'ci' | 'debug' | 'todo' | 'weakened' | 'slop' | 'cve' | 'oldcve' | 'secret' | 'risky' | 'security' | 'alerts'
-export interface CardItem { kind: ItemKind; text: string; sev: Sev; file?: string; line?: number; ctx?: CtxRef[]; blocker?: true }
+export interface CardItem { kind: ItemKind; text: string; sev: Sev; file?: string; line?: number; ctx?: CtxRef[]; blocker?: true; why?: string; question?: string }
+/** What an item is known by in ReviewState.dropped once dismissed from this PR's scorecard. */
+export const itemKey = (x: Pick<CardItem, 'kind' | 'text'>) => `card:${x.kind} — ${x.text}`
 export type Status = 'crit' | 'look' | 'good'
 export interface Card { score: number; status: Status; items: CardItem[] }
 export interface Scorecard {
@@ -36,17 +38,18 @@ const status = (score: number, items: CardItem[]): Status => (score < 50 || item
 const VULN: Record<Severity, number> = { critical: 80, high: 60, medium: 30, low: 10 }
 const AGENT_SEC: Record<Severity, number> = { critical: 60, high: 40, medium: 16, low: 8 }
 
-/** `open`: the priorities of the guide's issues not dismissed (P0 to P3). */
-export function scorecard(g: ReviewGuide, open: number[] = []): Scorecard {
+/** `open`: the priorities of the guide's issues not dismissed (P0 to P3); `dropped`: its items dismissed (itemKey), left out. */
+export function scorecard(g: ReviewGuide, open: number[] = [], dropped: string[] = []): Scorecard {
+  const kept = (xs: CardItem[]) => xs.filter((x) => !dropped.includes(itemKey(x)))
   const f = g.facts
   const little = !(g.sources ?? []).length
 
   const asks: CardItem[] = (g.asks ?? []).map((a) => ({
-    kind: a.state, text: a.text, file: a.file, line: a.line, ctx: a.ctx,
+    kind: a.state, text: a.text, file: a.file, line: a.line, ctx: a.ctx, why: a.why, question: a.question,
     sev: a.state === 'done' ? 'ok' : a.state === 'missing' ? 'bad' : 'caution', ...(a.state === 'missing' && !little ? { blocker: true as const } : {}),
   }))
-  const extra: CardItem[] = (g.extra ?? []).map((x) => ({ kind: 'extra', text: x.text, file: x.file, line: x.line, ctx: x.ctx, sev: 'extra' }))
-  const intentItems = [...asks, ...extra]
+  const extra: CardItem[] = (g.extra ?? []).map((x) => ({ kind: 'extra', text: x.text, file: x.file, line: x.line, ctx: x.ctx, why: x.why, question: x.question, sev: 'extra' }))
+  const intentItems = kept([...asks, ...extra])
   const intent = little
     ? { score: 100, status: 'good' as Status, items: worstFirst(intentItems) }
     : card(intentItems, (x) => (x.kind === 'missing' ? 24 : x.kind === 'extra' ? 16 : x.kind === 'partial' || x.kind === 'unsure' ? 8 : 0))
@@ -58,10 +61,10 @@ export function scorecard(g: ReviewGuide, open: number[] = []): Scorecard {
     + of('size').reduce((n, r) => n + sizeCost(r.text), 0) + (of('ci').length ? 24 : 0)
   const risk = { level: (points >= 40 ? 3 : points >= 16 ? 2 : 1) as 1 | 2 | 3, items: worstFirst(riskItems) }
 
-  const slopItems: CardItem[] = [
+  const slopItems: CardItem[] = kept([
     ...(f?.slop ?? []).map((s): CardItem => ({ kind: s.kind, text: s.text, file: s.file, line: s.line, sev: s.kind === 'weakened' ? 'bad' : 'caution' })),
     ...(g.slop ?? []).map((s): CardItem => ({ kind: 'slop', text: s.text, file: s.file, line: s.line, sev: 'caution' })),
-  ]
+  ])
   const slop = card(slopItems, (x) => (x.kind === 'weakened' ? 16 : x.kind === 'todo' ? 4 : 8), { debug: 24 })
 
   const big = (s: Severity) => s === 'critical' || s === 'high'
@@ -76,7 +79,7 @@ export function scorecard(g: ReviewGuide, open: number[] = []): Scorecard {
     ...(f?.alerts ? [[{ kind: 'alerts', text: String(f.alerts), sev: 'caution' }, Math.min(16, 4 * f.alerts)] as [CardItem, number]] : []),
   ]
   const costs = new Map(sec)
-  const security = card(sec.map(([x]) => x), (x) => costs.get(x) ?? 0, { oldcve: 30, risky: 48 }) // the repo's old ones cap: a PR isn't sunk by debt it didn't bring
+  const security = card(kept(sec.map(([x]) => x)), (x) => costs.get(x) ?? 0, { oldcve: 30, risky: 48 }) // the repo's old ones cap: a PR isn't sunk by debt it didn't bring
 
   const total = Math.round((intent.score + slop.score + security.score) / 3)
   const blocked = [intent, slop, security].some((c) => c.items.some((x) => x.blocker)) || open.some((p) => p <= 1)

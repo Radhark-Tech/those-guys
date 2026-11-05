@@ -1,4 +1,4 @@
-import { createContext, createElement } from 'react'
+import { createContext, createElement, useContext } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
 import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Task, Team, Workflow, WorkflowView } from '../../shared/types'
@@ -80,6 +80,9 @@ export interface Side {
 }
 /** The side a component is in: its tabs, rail and status bar act there, its sessions view shows that side's session. */
 export const SideCtx = createContext(0)
+/** False in a view kept mounted behind the one shown (App's Body): its shortcuts and polling wait until it's back. */
+export const VisibleCtx = createContext(true)
+export const useVisible = () => useContext(VisibleCtx)
 
 export interface AppState {
   ready: boolean

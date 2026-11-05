@@ -40,7 +40,7 @@ async function workspace(projectId: string) {
 /* ---------- ui_* (dev builds): read and drive the page the way a user would ---------- */
 
 const PICK = 'button, a[href], input, select, textarea, [role=button], [role=tab], [role=menuitem], [role=option], [role=dialog], [role=status], [contenteditable=true]'
-const shown = (el: Element) => (el as HTMLElement).offsetParent !== null || getComputedStyle(el).position === 'fixed'
+const shown = (el: Element) => el.checkVisibility({ visibilityProperty: true }) // not in a view kept hidden (App's Body), fixed ones too
 const clip = (s: string, n = 80) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 const labelOf = (el: Element) =>
   clip((el.getAttribute('aria-label') || (el as HTMLElement).innerText || el.getAttribute('title') || el.getAttribute('placeholder') || el.getAttribute('name') || '').replace(/\s+/g, ' ').trim())

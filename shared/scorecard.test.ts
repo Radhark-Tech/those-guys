@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { scorecard } from './scorecard'
+import { itemKey, scorecard } from './scorecard'
 import type { PrFacts, ReviewGuide } from './types'
 
 const facts = (f: Partial<PrFacts> = {}): PrFacts => ({ risk: [], slop: [], vulns: [], secrets: [], patterns: [], alerts: 0, ...f })
@@ -24,6 +24,14 @@ describe('scorecard', () => {
     expect([c.intent.score, c.risk.level, c.slop.score, c.security.score, c.total]).toEqual([44, 2, 84, 32, 53])
     expect([c.intent.status, c.slop.status, c.security.status, c.rec]).toEqual(['crit', 'good', 'crit', 'no'])
     expect(c.intent.items[0]!.kind).toBe('missing') // worst first
+  })
+  it('leaves out the items dismissed from the PR, and their points', () => {
+    const g = guide({ asks: [{ text: 'refund each', state: 'missing', why: 'no refund path' }], extra: [{ text: 'webhook backoff', question: 'Agreed?' }] })
+    const all = scorecard(g)
+    expect(all.intent.items.find((x) => x.kind === 'extra')).toMatchObject({ question: 'Agreed?' })
+    expect(all.intent.items[0]).toMatchObject({ why: 'no refund path', blocker: true })
+    const left = scorecard(g, [], [itemKey({ kind: 'missing', text: 'refund each' })])
+    expect([left.intent.items.map((x) => x.kind), left.intent.score, left.intent.status]).toEqual([['extra'], 84, 'good'])
   })
   it('gives full intent points with only the PR to go on, and blocks nothing on it', () => {
     const c = scorecard(guide({ sources: [], asks: [{ text: 'x', state: 'missing' }] }))

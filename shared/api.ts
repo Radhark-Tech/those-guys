@@ -406,6 +406,8 @@ export interface Calls {
   'prs:list': (scope?: 'mine' | 'repos', q?: string, fresh?: boolean) => Pr[]
   /** One PR: its description, files, checks, where it's checked out, and its unified diff, all at one commit (headSha). */
   'prs:get': (repo: string, n: number) => PrDetail & { diff: string }
+  /** The same as prs:get answered last time, from disk: shown while it asks again. null before the first. */
+  'prs:last': (repo: string, n: number) => (PrDetail & { diff: string }) | null
   /** Check it out: a worktree in ~/those-guys/reviews, or the project's branch (Profile → App); returns the folder. */
   'prs:checkout': (repo: string, n: number) => string
   /** Remove its worktree; the guide and your ticks stay. */
@@ -414,7 +416,7 @@ export interface Calls {
   'prs:state': (repo: string, n: number) => ReviewState
   /** Tick or untick (`done`) and note: merged into what's saved. */
   /** learn: the agent's comments you kept or dismissed, added to the repo's review memory. */
-  'prs:mark': (repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: ReviewState['drafts']; drop?: string[]; learn?: (Omit<ReviewLesson, 'at'> & { against?: number })[] }) => ReviewState
+  'prs:mark': (repo: string, n: number, patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: ReviewState['drafts']; questions?: string[]; drop?: string[]; learn?: (Omit<ReviewLesson, 'at'> & { against?: number })[] }) => ReviewState
   /** The picked agent reads the PR in its checkout and writes the guide. */
   'prs:guide': (repo: string, n: number, model: ModelChoice, note?: string) => ReviewGuide
   /** An agent reviews the PR in its checkout: its line comments land in the state as suggestions while it reads. How many. */
@@ -715,6 +717,7 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:brief': 's',
   'prs:list': 'mine|repos? s? b?',
   'prs:get': 's n',
+  'prs:last': 's n',
   'prs:checkout': 's n',
   'prs:cleanup': 's n',
   'prs:state': 's n',
@@ -895,6 +898,7 @@ const ctx = absent(z.preprocess((v) => (Array.isArray(v) ? v : v ? [v] : v), z.a
   return r.success ? [r.data] : []
 }))))
 const at = { file: absent(z.string().trim().min(1)), line: absent(z.coerce.number().int().positive()) }
+const said = { why: absent(z.string().trim().min(1).max(600)), question: absent(z.string().trim().min(1).max(600)) }
 const severity = z.preprocess((v) => (typeof v === 'string' ? v.toLowerCase() : v), z.enum(['critical', 'high', 'medium', 'low']))
 /** One line comment of an agent's review, as it writes it. */
 export const SuggestionSchema = z.object({
@@ -925,8 +929,8 @@ export const ReviewGuideSchema = z.object({
   })),
   tests: z.object({ run: z.array(z.string()).optional(), manual: z.array(z.string()), agent: z.string() }),
   // the scorecard's: an item the agent got wrong is dropped, not the guide
-  asks: absent(loose(z.object({ text: z.string().trim().min(1).max(300), state: z.preprocess((v) => (typeof v === 'string' ? v.toLowerCase() : v), z.enum(['done', 'partial', 'missing', 'unsure'])), ...at, ctx }))),
-  extra: absent(loose(z.object({ text: z.string().trim().min(1).max(300), ...at, ctx }))),
+  asks: absent(loose(z.object({ text: z.string().trim().min(1).max(300), state: z.preprocess((v) => (typeof v === 'string' ? v.toLowerCase() : v), z.enum(['done', 'partial', 'missing', 'unsure'])), ...at, ctx, ...said }))),
+  extra: absent(loose(z.object({ text: z.string().trim().min(1).max(300), ...at, ctx, ...said }))),
   slop: absent(loose(z.object({ text: z.string().trim().min(1).max(300), ...at }))),
   security: absent(loose(z.object({ text: z.string().trim().min(1).max(300), severity, ...at, ctx }))),
 })
@@ -935,6 +939,7 @@ export const ReviewMarkSchema = z.object({
   done: z.record(z.string(), z.boolean()).optional(),
   notes: z.record(z.string(), z.string()).optional(),
   drafts: z.array(LineCommentSchema.extend({ sha: z.string() })).optional(),
+  questions: z.array(z.string().max(2000)).max(100).optional(),
   drop: z.array(z.string()).optional(),
   learn: z.array(ReviewLessonSchema.omit({ at: true }).extend({ against: z.number().optional() })).max(100).optional(),
 }).strict()

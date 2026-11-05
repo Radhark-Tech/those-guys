@@ -2425,6 +2425,9 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .lane { position:relative; flex:1 1 0; min-width:0; min-height:0; overflow:hidden; display:grid; grid-template-columns:76px minmax(0,1fr); grid-template-rows:42px minmax(0,1fr) 26px; grid-template-areas:"top top" "rail body" "rail bar"; container:lane / inline-size }
 .lane:focus { outline:none }
 .lbody { grid-area:body; min-width:0; min-height:0; display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr) }
+/* each view kept mounted (App.tsx's Body) in the same cell, all but the one shown hidden */
+.keep { grid-area:1/1; min-width:0; min-height:0; display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr) }
+.keep.off { visibility:hidden; content-visibility:hidden } /* laid out as it was: back without a relayout (display:none costs one) */
 .lanediv { flex:none; width:1px; background:var(--line); position:relative; z-index:6; cursor:col-resize; touch-action:none }
 .lanediv::after { content:""; position:absolute; inset:0 -3px } /* a wider grip than the 1px line */
 .lanediv:hover, .lanediv.drag { background:var(--brand); box-shadow:0 0 0 1px var(--brand) }
@@ -2855,6 +2858,10 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .scd1 span:nth-child(2) { flex:1; min-width:0 } .scf { flex:none; font:11.5px var(--mono); color:var(--tunnel); white-space:nowrap }
 .scd2 { display:flex; align-items:center; gap:8px; margin:3px 0 0 88px; font-size:11.5px; color:var(--muted) } .scd2 b { font-weight:500; color:var(--text) } .scd2 small { color:var(--faint) }
 .scd2 .sm { display:inline-flex; justify-content:center; min-width:16px }
+.scd1 .scx { flex:none; align-self:center; display:grid; place-items:center; color:var(--faint); visibility:hidden } .scd1 .scx .ico { width:11px; height:11px; stroke-width:2.6; color:inherit }
+.scdi:hover .scx { visibility:visible } .scd1 .scx:hover { color:var(--text) }
+.scw { margin:3px 0 0 88px; font-size:12px; line-height:1.45; color:var(--muted) }
+.scq { margin:6px 0 0 88px; font-size:12px; color:var(--ok) } .scq span { display:inline-flex; align-items:center; gap:4px } .scq .ico { width:12px; height:12px; color:inherit }
 
 .ctxf { display:flex; flex-direction:column; gap:10px; margin:0 12px 10px; padding-top:8px; border-top:1px dashed var(--line2) }
 .ctxl { font-size:10px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--faint) }

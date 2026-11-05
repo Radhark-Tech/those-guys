@@ -3,7 +3,7 @@ import { set, toast } from '../state/store'
 import { openMeeting } from '../state/actions'
 import { call, errText } from '../api'
 import { stored, keep } from '../meetings/Meetings'
-import { scorecard, openIssues, type Card, type CardItem, type ItemKind, type Scorecard as Score, type Status } from '../../shared/scorecard'
+import { scorecard, openIssues, itemKey, type Card, type CardItem, type ItemKind, type Scorecard as Score, type Status } from '../../shared/scorecard'
 import type { ContextSource, CtxRef, ReviewGuide, ReviewState } from '../../shared/types'
 import { t, dateLocale } from '../../shared/i18n'
 
@@ -86,7 +86,7 @@ const STATUS = (): Record<Status, [string, string]> => ({ crit: [t('Critical'), 
 const LEVEL = (): [string, string][] => [[t('Low'), 'var(--ok)'], [t('Medium'), 'var(--warn)'], [t('High'), 'var(--err)']]
 const REC = (): Record<Score['rec'], [string, string]> => ({ no: [t("Don't approve"), 'var(--err)'], look: [t('Look first'), 'var(--warn)'], yes: [t('Approve'), 'var(--ok)'] })
 export const ITEM = (): Record<ItemKind, string> => ({
-  missing: t('Missing'), partial: t('Partial'), unsure: t('Unsure'), done: t('Done::ask'), extra: t('Not asked'),
+  missing: t('Missing'), partial: t('Partial'), unsure: t('Unsure'), done: t('Done::ask'), extra: t('Assumption'),
   sensitive: t('Touches'), migration: t('Migration'), untested: t('Untested'), size: t('Size'), ci: t('CI'),
   debug: t('Debug'), todo: t('TODO'), weakened: t('Weakened'), slop: t('Caution'),
   cve: 'CVE', oldcve: 'CVE', secret: t('Secret'), risky: t('Risky'), security: t('Security'), alerts: t('Repo'),
@@ -116,9 +116,12 @@ type Key = 'intent' | 'risk' | 'slop' | 'security'
 const TITLES = (): Record<Key, string> => ({ intent: t('Intent drift'), risk: t('Risk'), slop: t('Slop'), security: t('Security') })
 const FILE = (x: CardItem) => (x.file ? `${x.file.split('/').pop()}${x.line ? `:${x.line}` : ''}` : '')
 
-/** The score and the recommendation beside four cards; the card hovered (or clicked to keep it) is listed in full below them. */
-export function ScoreRow({ g, st, sources, go }: { g: ReviewGuide; st: ReviewState; sources: ContextSource[]; go: (path: string, line?: number) => void }) {
-  const s = useMemo(() => scorecard(g, openIssues(g, st.dropped)), [g, st.dropped])
+/**
+ * The score and the recommendation beside four cards; the card hovered (or clicked to keep it) is listed in full below them,
+ * each item with why it's there. ask: an unsure ask or an assumption to the author; drop: an item off this PR's scorecard.
+ */
+export function ScoreRow({ g, st, sources, go, ask, drop }: { g: ReviewGuide; st: ReviewState; sources: ContextSource[]; go: (path: string, line?: number) => void; ask?: (x: CardItem) => void; drop?: (x: CardItem, el: Element) => void }) {
+  const s = useMemo(() => scorecard(g, openIssues(g, st.dropped), st.dropped), [g, st.dropped])
   const first: Key = s.intent.status === 'crit' ? 'intent' : s.security.status === 'crit' ? 'security' : 'intent'
   const [shown, setShown] = useState<Key>(first)
   const [pinned, setPinned] = useState<Key | null>(null)
@@ -154,8 +157,18 @@ export function ScoreRow({ g, st, sources, go }: { g: ReviewGuide; st: ReviewSta
             const src = x.ctx?.map((c) => ({ c, r: resolve(c, sources) })).find((y) => y.r)
             return (
               <div key={i} className="scdi" onClick={() => x.file && go(x.file, x.line)} role={x.file ? 'button' : undefined}>
-                <div className="scd1"><b style={{ color: SEV_C[x.sev] }}>{ITEM()[x.kind]}</b><span>{itemText(x)}</span>{x.file && <span className="scf">{FILE(x)}</span>}</div>
+                <div className="scd1">
+                  <b style={{ color: SEV_C[x.sev] }}>{ITEM()[x.kind]}</b><span>{itemText(x)}</span>{x.file && <span className="scf">{FILE(x)}</span>}
+                  {drop && k !== 'risk' && <button className="scx" title={t('Dismiss from this PR')} aria-label={t('Dismiss from this PR')} onClick={(e) => (e.stopPropagation(), drop(x, e.currentTarget))}><Ic d="M6 6l12 12M18 6L6 18" /></button>}
+                </div>
+                {x.why && <p className="scw">{x.why}</p>}
                 {src?.r && <div className="scd2"><span className="sm"><Mark kind={src.r.kind} /></span><span><b>{src.r.title}</b> <small>{[src.r.src && KIND_LABEL()[src.r.src.kind], src.c.where].filter(Boolean).join(' · ')}</small></span></div>}
+                {ask && (x.kind === 'unsure' || x.kind === 'extra') && (
+                  <div className="scq">{st.done[`a:${itemKey(x)}`]
+                    ? <span><Ic d="M5 12l5 5L20 7" />{t('Asked in your review')}</span>
+                    : <button className="btn ghost sm" title={x.question} onClick={(e) => (e.stopPropagation(), ask(x))}>{t('Ask the author')}</button>}
+                  </div>
+                )}
               </div>
             )
           })}</div>
@@ -192,7 +205,7 @@ export function ScoreRow({ g, st, sources, go }: { g: ReviewGuide; st: ReviewSta
 const CSSV = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#888'
 /** The PR's scorecard as a PNG: the score, every card's items in full with their files, and the open P0 to P2 issues. Always dark: it's pasted anywhere. */
 export async function drawScorecard(g: ReviewGuide, st: ReviewState, pr: { repo: string; number: number; title: string; author: string; head: string; base: string; additions: number; deletions: number }): Promise<Uint8Array> {
-  const s = scorecard(g, openIssues(g, st.dropped))
+  const s = scorecard(g, openIssues(g, st.dropped), st.dropped)
   const W = 1040, P = 24, K = 2
   const C = { bg: '#151626', pane: '#1C1E31', line: '#2C2F48', text: '#F1EFFA', muted: '#AEADC8', faint: '#72739A', err: '#FF5C7A', warn: '#FFC53D', ok: '#4ADE80', shell: '#A99BFF', link: '#3DB8FF', t: '#FF7A45', g: '#9AA6FF', u: '#FF3D8B' }
   const sevC = { bad: C.err, caution: C.warn, ok: C.ok, extra: C.shell }

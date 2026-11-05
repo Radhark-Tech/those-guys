@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
-import { useApp, set, acct, acctLogo, effortLabel, modelLabel, defaultModel, shown, toast } from '../state/store'
+import { useApp, set, acct, acctLogo, effortLabel, modelLabel, defaultModel, shown, toast, useVisible } from '../state/store'
 import { openMeeting, refreshMeetings, startMeeting, resumeMeeting, meetingChat, loadChat, askMeetings, send, steer, TEMPLATE_KEY } from '../state/actions'
 import { popAt, closePop, confirmDlg, menuAt, NewButton, viewImages, CallEnded, useUi } from '../ui'
 import { useShallow } from 'zustand/react/shallow'
@@ -1194,8 +1194,9 @@ function Detail({ m }: { m: Meeting }) {
   const alt = (f: string) => placed.find((x) => x.f === f)?.alt || t('Shared screen at {at}', { at: shotAt(f) })
   const view = (files: string[], f: string) => viewImages(files.map((g) => ({ src: shotSrc(m.id, g), alt: alt(g) })), files.indexOf(f))
   const stepShot = (d: number) => setShot((f) => placed[placed.findIndex((x) => x.f === f) + d]?.f ?? f)
+  const visible = useVisible()
   useEffect(() => {
-    if (!shot) return
+    if (!shot || !visible) return
     document.querySelector('.mexp')?.scrollIntoView({ block: 'nearest' })
     const key = (e: KeyboardEvent) => {
       const ui = useUi.getState()
@@ -1205,7 +1206,7 @@ function Detail({ m }: { m: Meeting }) {
     }
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
-  }, [shot, placed])
+  }, [shot, placed, visible])
   const unfold = (f: string, name: string) => {
     const at = shotAt(f)
     const i = placed.findIndex((x) => x.f === f)

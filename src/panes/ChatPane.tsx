@@ -1,5 +1,5 @@
 import { Fragment, memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { useApp, get, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, effortsOf, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
+import { useApp, get, useVisible, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, effortsOf, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
 import { addPane, enqueue, sendToShell, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
 import { call, errText, isWin, slash, kbd, mod, OS } from '../api'
 import { popAt, closePop, menuAt, openMenu, noAutocorrect, type MenuItem } from '../ui'
@@ -980,7 +980,9 @@ function TeamCard({ pid, from }: { pid: string; from: string }) {
 
 // Unsent drafts outlive the pane, so hopping to Code (which unmounts sessions) and back keeps them.
 
-export function ChatPane({ pid, chatId, focused }: { pid: string; chatId: string; focused: boolean }) {
+export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: string; focused: boolean }) {
+  const visible = useVisible()
+  const focused = on && visible // in a view kept hidden (a meeting's chat): not its shortcuts
   const chat = useApp((s) => s.chats[chatId])
   const [text, setText] = useState(() => drafts.get(chatId)?.text ?? '')
   const [imgs, setImgs] = useState<string[]>(() => drafts.get(chatId)?.imgs ?? [])

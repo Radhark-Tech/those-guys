@@ -1,5 +1,5 @@
 import { Fragment, useContext, useEffect, useRef, useState } from 'react'
-import { useApp, toast, SideCtx } from '../state/store'
+import { useApp, toast, SideCtx, useVisible } from '../state/store'
 import { call, mod, kbd, OS } from '../api'
 import { openMenu, menuAt, popAt } from '../ui'
 import { EditorHost, NO_STATUS, type Status } from './EditorHost'
@@ -134,7 +134,8 @@ export function CodeView({ pid }: { pid: string }) {
   const c = useCode((s) => s.byProject[pid])
   const side = useContext(SideCtx)
   const focused = useApp((s) => s.focus === side)
-  const quick = useCode((s) => s.quickOpen) && focused // ⌘P in the focused side's Code
+  const visible = useVisible()
+  const quick = useCode((s) => s.quickOpen) && focused && visible // ⌘P in the focused side's Code shown
   useEffect(() => {
     pc(pid) // load this project's saved tabs and layout
     if (pid !== FILES) call('fs:watch', pid)
@@ -284,15 +285,18 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
   const start = useRef({ sideW: c.sideW, termH: c.termH, splitW: 0.5 })
   const groups = useRef<HTMLDivElement>(null)
   const side = useContext(SideCtx)
+  const visible = useVisible() // another project's Code kept behind this side's: not its commands or shortcuts
 
   useEffect(() => {
+    if (!visible) return
     codeOnSide.set(side, pid)
     void initVscode().then(workbenchCommands)
     return () => { if (codeOnSide.get(side) === pid) codeOnSide.delete(side) }
-  }, [pid, side])
+  }, [pid, side, visible])
 
   // shortcuts (capture, so the editor doesn't swallow them first)
   useEffect(() => {
+    if (!visible) return
     let chord = false
     const key = (e: KeyboardEvent) => {
       // ⌘K in the editor starts a chord (⌘K ⌘J, ⌘K ⌘0…): its second key is the editor's, not ours
@@ -335,7 +339,7 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
     }
     addEventListener('keydown', key, true)
     return () => removeEventListener('keydown', key, true)
-  }, [pid, loose, side])
+  }, [pid, loose, side, visible])
 
   const st = useApp((s) => (loose ? null : s.git[pid]))
   const gitCount = st?.files.length ?? 0

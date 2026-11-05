@@ -392,6 +392,7 @@ export interface Pr {
   waiting?: number // its review's comments not sent to GitHub yet (drafts, and the agent's suggestions)
   size?: { add: number; del: number; files: number }
   checks?: 'ok' | 'fail' | 'pending' // its checks at its last commit; none: it has none
+  reviewedAt?: number // your last review of it on GitHub, from here or not
 }
 /** A comment on a line of a PR's diff: the new side (RIGHT), or the old one (LEFT) for a removed line. */
 export interface LineComment { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string; startLine?: number } // startLine: a multi-line comment's first line, same side
@@ -446,8 +447,9 @@ export interface ReviewGuide {
   flow?: { title?: string; before: string[]; after: { name: string; mark?: 'added' | 'changed'; step?: number }[] } // older guides only: no longer asked for
   tests: { run?: string[]; manual: string[]; agent: string }
   /** Intent drift: each thing asked of the PR and how the diff stands on it, and the behaviour it changes that nobody asked for. */
-  asks?: { text: string; state: 'done' | 'partial' | 'missing' | 'unsure'; file?: string; line?: number; ctx?: CtxRef[] }[]
-  extra?: { text: string; file?: string; line?: number; ctx?: CtxRef[] }[]
+  // why: what makes it so; question: what to ask the author (an unsure ask, an extra: the author's assumption)
+  asks?: { text: string; state: 'done' | 'partial' | 'missing' | 'unsure'; file?: string; line?: number; ctx?: CtxRef[]; why?: string; question?: string }[]
+  extra?: { text: string; file?: string; line?: number; ctx?: CtxRef[]; why?: string; question?: string }[]
   /** The agent's read of agent leftovers (a helper that exists already, dead code, an abstraction nobody asked for, off the repo's patterns, a filler description) and security holes. */
   slop?: { text: string; file?: string; line?: number }[]
   security?: { text: string; severity: Severity; file?: string; line?: number; ctx?: CtxRef[] }[]
@@ -475,7 +477,7 @@ export interface ReviewMemory { on: boolean; list: ReviewLesson[] }
 export interface GuideInstruction { text: string; on: boolean }
 /**
  * ~/those-guys/reviews/<owner>/<repo>/pr-N.json. `done` keys: s<i> a step (its spot-checks with it), t<i> a manual test,
- * f:<path> a file. Notes are per step title, so a rewritten guide keeps them.
+ * f:<path> a file, a:<itemKey> a scorecard item asked of the author. Notes are per step title, so a rewritten guide keeps them.
  */
 export interface ReviewState {
   guide?: ReviewGuide
@@ -486,6 +488,7 @@ export interface ReviewState {
   asks?: string[]
   submitted?: { at: number; event: string }
   drafts?: (LineComment & { sha: string })[] // line comments waiting for the review, each on the diff of its commit
+  questions?: string[] // asked from the scorecard with no line of the diff to go on: in the review's message
   /** The agent's last review of the diff at `sha`: its comments not accepted or dismissed yet. */
   suggested?: { sha: string; at: number; model: ModelChoice; list: Suggestion[]; sources?: ContextSource[] }
   dropped?: string[] // suggestionKey of each one accepted or dismissed
