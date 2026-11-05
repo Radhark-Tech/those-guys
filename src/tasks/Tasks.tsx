@@ -481,7 +481,7 @@ export function TasksView() {
     addEventListener('keydown', f)
     return () => removeEventListener('keydown', f)
   }, [])
-  useEffect(() => document.querySelector('.tkrow[aria-current="true"]')?.scrollIntoView({ block: 'nearest' }), [cur?.key])
+  useEffect(() => void document.querySelector('.tkrow[aria-current="true"]')?.scrollIntoView({ block: 'nearest' }), [cur?.key]) // void: Chromium's scrollIntoView returns a promise, which React would call as the cleanup
 
   const count = (f: (x: Task) => boolean) => mine.filter(f).length
   const navRow = (s: Scope, icon: string | ReactNode, name: string, n: number, extra?: ReactNode, late?: boolean, sub?: ReactNode) => (
