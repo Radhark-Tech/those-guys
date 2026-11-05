@@ -4,11 +4,11 @@
 // ~/those-guys/reviews/<owner>/<repo>/: pr-N.json (the guide, ticks and notes), pr-N.diff (for the agent), pr-N/ (the worktree),
 // instructions.json (the custom instructions sent with every guide of the repo), memory.json (the agent's comments you kept
 // or dismissed and the changes you requested, sent with every review of the repo while on).
-import { desktop } from '../sidecar/host'
+import { clipboard, desktop } from '../sidecar/host'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import { QUICK, isRule, prPid, searchWords, suggestionKey, type Suggestion, type LineComment, type ModelChoice, type Pr, type ChatMeta, type PrDetail, type GuideInstruction, type ReviewLesson, type ReviewMemory, type Project, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../shared/types'
+import { QUICK, isRule, prPid, searchWords, suggestionKey, type ContextSource, type PrFacts, type Suggestion, type LineComment, type ModelChoice, type Pr, type ChatMeta, type PrDetail, type GuideInstruction, type ReviewLesson, type ReviewMemory, type Project, type ReviewEvent, type ReviewGuide, type ReviewState, type TestMode } from '../shared/types'
 import { ReviewGuideSchema, SuggestionSchema } from '../shared/api'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
@@ -24,6 +24,8 @@ import { gh, ghRaw } from './sync'
 import { home } from './workflows'
 import { unc } from './wsl'
 import { LANGS, getLang, t, type Lang } from '../shared/i18n'
+import { openIssues, scorecard } from '../shared/scorecard'
+import { contextMarkdown, facts, gather, missingSources, type Read } from './prcontext'
 
 export const reviewsDir = () => join(home(), 'reviews')
 /** Where a PR's review lives; + '.json', + '.diff', or the worktree itself. repo and n come from the renderer: only their real shape. */
@@ -523,32 +525,43 @@ const talkLines = (cwd: string, talkFile: string | undefined, where: string) => 
   ? ['', `What people and bots (Codex, Copilot, other agents) already said on the PR is in ${pathFor(cwd, talkFile)}: its conversation, review summaries and line threads, outdated ones too. Read it before the code and treat it as leads, not truth: confirm each point in the code at this commit. ${where}; one the code now fixes, or the author answered convincingly, stays out. Don't raise the same thing twice.`]
   : []
 
-export function guidePrompt(d: PrDetail, diffFile: string, cwd: string, custom: string[] = [], talkFile?: string, learned: ReviewLesson[] = []) {
+/** Where the PR's context is (a ticket, meetings and their tasks, sessions on its branch, known vulnerabilities), or that there's none. */
+const ctxLines = (cwd: string, ctxFile: string | undefined) => ctxFile
+  ? ['', `What the PR is about besides its code is in ${pathFor(cwd, ctxFile)}: the Jira or Linear issue it names, meetings about it and the tasks they left, the agent sessions on its branch, and known vulnerabilities in its packages, each under an id in brackets. Read it before the diff. What it asks weighs more than the description; cite a source by its id.`]
+  : ['', 'No ticket, meeting or session is linked to this PR: take what it was asked to do from its title, description and what people said on it.']
+const CTX = '"ctx": where it comes from, [{"source": "<a source id from the context, like jira:BILL-212, or pr for the PR\'s own title, description and comments, or a vulnerability\'s URL>", "where": "the part of it, like acceptance criterion 3, a decision at 14:32, turn 7, @ana\'s comment", "quote": "its words, up to 30"}]'
+
+export function guidePrompt(d: PrDetail, diffFile: string, cwd: string, custom: string[] = [], talkFile?: string, learned: ReviewLesson[] = [], ctxFile?: string) {
   const rules = learned.filter(isRule)
   return [
-    `You're writing a review guide for a GitHub pull request in the app "those guys". A reviewer reads it before the diff: what changed, in what order to read it, what to confirm by looking, and how to test it.`,
+    `You're writing a review guide for a GitHub pull request in the app "those guys". A reviewer reads it before the diff: what it was asked to do and how far it gets, what changed, in what order to read it, what to confirm by looking, and how to test it.`,
     '',
     ...prContext(d, diffFile, cwd),
     ...talkLines(cwd, talkFile, 'A problem raised there that the code still has goes in the guide as a check, saying who raised it, like "Raised by @ana and still there:"'),
+    ...ctxLines(cwd, ctxFile),
     '',
     'Write:',
-    '- "purpose": the PR\'s main point in one plain sentence of up to 20 words, the way you\'d tell a teammate what it\'s for, like "Let people share links and files from other apps straight into a thread." No code.',
+    '- "purpose": the PR\'s intent in one plain sentence of up to 25 words: what it was asked to do, from the context, its title, description and what people said on it, the way you\'d tell a teammate what it\'s for, like "Let people share links and files from other apps straight into a thread." No code.',
     '- "overview": 2 to 4 sentences in plain words: what the PR does and why, as the diff shows it, not as the description promises.',
     '- "steps": 3 to 8 steps in the order a reviewer should read, from where the change starts to its leaves. Each has "title" (up to 8 plain words), "text" (two short paragraphs as two strings, 1 to 3 sentences each, written for a person: what this part now does for the product or the system, then why it deserves a careful look. Plain words a non-author reads at a glance, like "iOS builds now create a signed share extension with its own access to the app group. A release names a provisioning profile for each signed bundle." No code: no backticks, function or variable names, file names, paths, flags, line numbers or diff sizes, and nothing about whitespace or formatting; the code sits next to it in the checks), "files" (changed paths it covers, exactly as listed above; every changed file belongs to a step) and "checks": the critical sections a person has to read and confirm themselves, as many as the step really has (one is fine, ten if there are ten), none for routine code. Each has a "title" (2 to 5 words naming it, like "Lock released on error"), a "claim" (one or two sentences that start with what to do: Confirm, Open, Compare, Search; then where to look, what they find when it\'s right and what breaks when it isn\'t, like "Confirm `unlock()` runs in the `finally` of `save()`: an early return there leaves the file locked for the next write"), its "file", the "line" the section starts at in the new version of the file (a changed line, or an unchanged one the change depends on) and "end", its last line: just the lines that matter, up to 15 (leave "end" out for one line). Next to the step the reviewer sees only these sections, not the whole diff. Not advice: a thing to do and what to see. Put what looks wrong or risky in the checks.',
     '  When what to look at lives outside this checkout (another repo, a module or package at a version, a tag or release, an API\'s docs, an issue), link straight to it in markdown in the claim or the text, like "Open [acme/lb@v1.1.0](https://github.com/acme/lb/tree/v1.1.0) and confirm its `path_matchers` take `route_rules`". Build links only from names the code, diff and description give; never a guessed URL.',
     '  Review the code as well: when a section has a bug the PR brings in (a crash, wrong result, data loss, a race, a security hole, a case it breaks), make it a check with "priority": 0 (P0: breaks for everyone, loses data or opens a hole), 1 (P1: breaks a real case, fix before merging), 2 (P2: an edge case or a smaller bug) or 3 (P3: minor). Its "title" names the fix in up to 10 words, like "Avoid assigning the purchase ID twice in one niche"; its "claim" says when it goes wrong (the inputs or order that trigger it), what happens then and how to fix it, like "When one invoice has two products from the same niche, both get `command.purchase_id` and the unique `ix_purchase_id_niche` index fails the commit. Assign it only when `purchase_niche_ids` doesn\'t have the niche yet." Only problems you can show from the code, each once; not style, naming or taste. No "priority" on the other checks; none at all when you find no bugs.',
+    `  When a check or an issue comes from the context or from what people said (a ticket's criterion, a meeting's decision, a session's turn, a reviewer's comment, a vulnerability's page), add ${CTX}. Left out otherwise.`,
     '- In a step that changes what a person sees (a component, page, styles, an email, a CLI\'s output), "preview": one self-contained HTML document that shows the changed UI as the PR leaves it, so the reviewer sees it before running anything. Use the real text and layout, read from the code and its styles, colored only with these CSS variables, already set, which follow the reader\'s dark or light theme: --bg (page), --pane (cards), --raised, --text, --muted, --line, --accent, --ok, --warn, --err; and put the states the step touches side by side (empty, loading, error; before and after when it changes an existing look), each labelled. Inline CSS only: scripts don\'t run and nothing outside the document loads. It\'s a still picture the reader zooms and pans in the app, so draw no zoom buttons or other controls. Only the system-ui and ui-monospace fonts exist there, so name no other. Put text in HTML elements laid out with flex or grid, so it wraps and its box grows with it; use SVG for lines and arrows only, never for text longer than a few words, and keep labels clear of the boxes. Leave "preview" out on steps with nothing to see.',
     '- "highlight": one self-contained HTML document showing the single most valuable thing the PR changes, so a reviewer gets it at a glance. When it changes what people see, a mock-up of that screen as the PR leaves it (before and after side by side when it changes an existing look), with the real text and layout. Otherwise a diagram of the new behavior in inline SVG or CSS boxes and arrows (what triggers what, where data goes, which states it moves through), labelled in plain words, with what the PR adds or changes marked. It shows in a box about 900 by 460 pixels: one view, no scrolling. Inline CSS only: scripts don\'t run and nothing outside the document loads. It\'s a still picture the reader zooms and pans in the app, so draw no zoom buttons or other controls. Only the system-ui and ui-monospace fonts exist there, so name no other. Put text in HTML elements laid out with flex or grid, so it wraps and its box grows with it; use SVG for lines and arrows only, never for text longer than a few words, and keep labels clear of the boxes. Color everything, a mock-up too, only with these CSS variables, already set, which follow the reader\'s dark or light theme: --bg (page), --pane (cards), --raised, --text, --muted, --line, --accent, --ok (added or good), --warn (changed), --err.',
-    '- "flow": the main call chain before and after the change, for a diagram. "title" says what the chain does in a few words; "before" is the chain\'s names (function, class, handler, command) in call order; "after" is the chain with the PR in it: each item has "name", "mark" ("added" or "changed", left out when untouched) and "step" (the number of the step that covers it). Linear, up to 8 items each. Leave "flow" out when the PR has no call chain worth drawing (docs, config, renames).',
     '- "tests": "run" (the commands that start it, from the repo\'s own scripts, if it runs), "manual" (3 to 8 one-sentence steps a person follows to check the PR by hand: what to do and what to expect) and "agent" (one paragraph for a coding agent working alone in this checkout: how to build and run it, what to exercise, what to report).',
+    `- "asks": each thing the PR was asked to do, one per item, the most important first, up to 12: from the context (a ticket's acceptance criteria and description, a meeting's decisions and the tasks it left, what the person asked in the session), then the description, the title and what people said on it. Each has "text" (up to 12 plain words, like "Refund each product on its own"), "state" ("done": the diff does it; "partial": part of it; "missing": it isn't there; "unsure": you can't tell from the code), the "file" and "line" where it's done or belongs when you can name one, and ${CTX}.`,
+    `- "extra": behaviour the diff changes that no ask covers (not refactors, renames, formatting or tests), like "Webhook retry backoff 30 s to 5 s": "text" (up to 12 words), "file", "line", and "ctx" when the context shows where it came from, like a session's turn. None is fine.`,
+    '- "slop": agent leftovers and code that doesn\'t fit: a helper that already exists in the repo (search for it before saying so, and name it), dead code, an abstraction nobody asked for, code that ignores the patterns of the files around it (another library, naming, structure), a description or comment padded with filler or listing changes the diff doesn\'t make. Each has "text" (up to 14 words), "file" and "line". Debug prints and TODOs are found without you: leave them out. None is fine.',
+    `- "security": security holes the PR brings in that you can show from the code: injection, an auth or permission check skipped, a secret exposed, unsafe deserialization, a known-vulnerable package from the context that this code calls into. Look harder at auth, payments, infrastructure and workflow files. Each has "text" (up to 14 words), "severity" ("critical", "high", "medium" or "low"), "file", "line" and ${CTX}. None is fine.`,
     '',
     ...(custom.length ? ["The reviewer's custom instructions for this guide. Follow them where they don't change the reply's format:", ...custom.map((x) => `- ${x.replace(/\s*\n\s*/g, ' ')}`), ''] : []),
     ...(rules.length ? ["The reviewer's rules: issues they dismissed before, with their reason. Raise no issue (a check with a priority) that a rule's reason rules out, however it's worded or wherever it is:", ...rules.map((l) => `- They dismissed "${flat(l.title, 120)}" (${flat(l.body, 200)}). Their reason: ${flat(l.why!, 600)}`), ''] : []),
-    `Write all of the guide's text (purpose, overview, titles, paragraphs, checks, previews, highlight, tests) in ${reviewLang(d.repo)}, though these instructions are in English. JSON keys, code, names, paths and commands stay as they are.`,
+    `Write all of the guide's text (purpose, overview, titles, paragraphs, checks, previews, highlight, tests, asks, extra, slop, security) in ${reviewLang(d.repo)}, though these instructions are in English. JSON keys, code, names, paths, commands and quotes stay as they are.`,
     '',
     'Reply with one JSON code block and nothing else:',
     '```json',
-    '{"purpose": "...", "overview": "...", "steps": [{"title": "...", "text": ["...", "..."], "files": ["src/a.ts"], "checks": [{"title": "...", "claim": "...", "file": "src/a.ts", "line": 42, "end": 47}, {"title": "...", "claim": "...", "file": "src/a.ts", "line": 60, "priority": 1}]}], "flow": {"title": "...", "before": ["main()", "load()"], "after": [{"name": "main()"}, {"name": "parseArgs()", "mark": "added", "step": 1}, {"name": "load()", "mark": "changed", "step": 2}]}, "highlight": "<!doctype html>...", "tests": {"run": ["npm install", "npm run dev"], "manual": ["..."], "agent": "..."}}',
+    '{"purpose": "...", "overview": "...", "steps": [{"title": "...", "text": ["...", "..."], "files": ["src/a.ts"], "checks": [{"title": "...", "claim": "...", "file": "src/a.ts", "line": 42, "end": 47}, {"title": "...", "claim": "...", "file": "src/a.ts", "line": 60, "priority": 1, "ctx": [{"source": "jira:BILL-212", "where": "acceptance criterion 3", "quote": "..."}]}]}], "highlight": "<!doctype html>...", "tests": {"run": ["npm install", "npm run dev"], "manual": ["..."], "agent": "..."}, "asks": [{"text": "...", "state": "missing", "file": "src/b.ts", "line": 12, "ctx": [{"source": "jira:BILL-212", "where": "acceptance criterion 3", "quote": "..."}]}], "extra": [{"text": "...", "file": "src/c.ts", "line": 8}], "slop": [{"text": "...", "file": "src/a.ts", "line": 70}], "security": [{"text": "...", "severity": "high", "file": "src/d.ts", "line": 5, "ctx": [{"source": "https://osv.dev/vulnerability/GHSA-..."}]}]}',
     '```',
   ].join('\n')
 }
@@ -595,8 +608,11 @@ export function parseGuide(reply: string, headSha: string): ReviewGuide {
   }
 }
 
-/** What a guide's or a review's agent reads: the PR at the commit checked out, its diff and talk beside it, and the instructions. */
-type Reading = { d: PrDetail; cwd: string; diffFile: string; talkFile?: string; custom: string[] }
+/**
+ * What a guide's or a review's agent reads: the PR at the commit checked out, its diff, talk and context beside it, and the
+ * instructions; sources: the context it was given (on ones), facts: what main found itself (a guide's only).
+ */
+type Reading = { d: PrDetail; cwd: string; diffFile: string; talkFile?: string; ctxFile?: string; custom: string[]; sources: ContextSource[]; facts?: PrFacts }
 /**
  * Check the PR out, then one read-only turn on the picked agent there; it may read anything but change nothing, and
  * whatever it asks for is declined. `start` runs once it's checked out, `text` on the reply so far as it comes.
@@ -604,7 +620,7 @@ type Reading = { d: PrDetail; cwd: string; diffFile: string; talkFile?: string; 
  * more turn in the same session to fix it.
  */
 async function readPr<T>(repo: string, n: number, model: ModelChoice, note: string | undefined, o: {
-  prompt: (x: Reading) => string; parse: (reply: string, x: Reading) => T; fix: (cause: unknown) => string; start?: (x: Reading) => void; text?: (reply: string, x: Reading) => void
+  prompt: (x: Reading) => string; parse: (reply: string, x: Reading) => T; fix: (cause: unknown) => string; start?: (x: Reading) => void; text?: (reply: string, x: Reading) => void; facts?: boolean
 }): Promise<{ out: T; x: Reading }> {
   const account = getAccount(model.accountId)
   if (!account) throw new Error(t('That agent account is gone. Pick another.'))
@@ -622,7 +638,15 @@ async function readPr<T>(repo: string, n: number, model: ModelChoice, note: stri
   const talkFile = said ? base(repo, n) + '.comments.md' : undefined
   if (talkFile) writeFileSync(talkFile, said + '\n')
   const custom = [...getInstructions(repo).filter((x) => x.on).map((x) => x.text), ...(note?.trim() ? [note.trim()] : [])]
-  const x: Reading = { d, cwd, diffFile, talkFile, custom }
+  // its ticket, meetings, tasks and sessions, and (for a guide) what's found with no agent; any of it failing reads without it
+  const read = await gather(d, await projectFor(repo), getState(repo, n).ctxOff).catch((err) => (log('prs', `context ${repo}#${n}: ${err?.message ?? err}`), [] as Read[]))
+  const found = o.facts ? await facts(d, d.diff, cwd).catch((err) => (log('prs', `facts ${repo}#${n}: ${err?.message ?? err}`), undefined)) : undefined
+  const md = contextMarkdown(read, found)
+  const ctxFile = md ? base(repo, n) + '.context.md' : undefined
+  if (ctxFile) writeFileSync(ctxFile, md)
+  else rmSync(base(repo, n) + '.context.md', { force: true })
+  const sources = read.filter((r) => r.on).map(({ text: _, ...r }) => r)
+  const x: Reading = { d, cwd, diffFile, talkFile, ctxFile, custom, sources, ...(found ? { facts: found } : {}) }
   o.start?.(x)
   const signal = AbortSignal.timeout(15 * 60_000)
   let reply = ''
@@ -669,12 +693,15 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice, no
   writing.add(k)
   changed()
   try {
-    const { out: guide } = await readPr(repo, n, model, note, {
-      prompt: (x) => guidePrompt(x.d, x.diffFile, x.cwd, x.custom, x.talkFile, learned(repo)),
+    const { out, x } = await readPr(repo, n, model, note, {
+      prompt: (x) => guidePrompt(x.d, x.diffFile, x.cwd, x.custom, x.talkFile, learned(repo), x.ctxFile),
       parse: (reply, x) => parseGuide(reply, x.d.headSha),
       fix: (cause) => `Your JSON isn't a valid guide: ${cause}. Reply with the whole guide again as one corrected JSON code block and nothing else.`,
+      facts: true,
     })
     const s = getState(repo, n)
+    const was = s.guide?.facts && { total: scorecard(s.guide, openIssues(s.guide, s.dropped)).total, sha: s.guide.headSha } // the last guide's score, for the delta
+    const guide: ReviewGuide = { ...out, sources: x.sources, ...(x.facts ? { facts: x.facts } : {}), ...(was ? { prev: was } : {}) }
     putState(repo, n, { ...s, guide, done: Object.fromEntries(Object.entries(s.done).filter(([k]) => k.startsWith('f:'))) })
     return guide
   } finally {
@@ -683,17 +710,38 @@ export async function buildGuide(repo: string, n: number, model: ModelChoice, no
   }
 }
 
+/* ---------- the PR's context, and its scorecard as an image ---------- */
+
+/** What the next guide or review of the PR reads besides its diff, and what's left out; found again every 5 minutes. */
+export async function getContext(repo: string, n: number): Promise<ContextSource[]> {
+  const d = await getPr(repo, n)
+  return (await gather(d, await projectFor(repo), getState(repo, n).ctxOff)).map(({ text: _, ...x }) => x)
+}
+/** The sources (ContextSource.id) left out of the PR's next guides and reviews. */
+export const setContextOff = (repo: string, n: number, off: string[]) => void putState(repo, n, { ...getState(repo, n), ctxOff: [...new Set(off)] })
+/** The scorecard drawn by Review, on the clipboard and beside the review (Show opens it there). */
+export function copyScorecard(repo: string, n: number, png: Uint8Array) {
+  const f = base(repo, n) + '.scorecard.png'
+  mkdirSync(dirname(f), { recursive: true })
+  writeFileSync(f, png)
+  clipboard.image(Buffer.from(png))
+}
+export const showScorecard = (repo: string, n: number) => void desktop.openPath(base(repo, n) + '.scorecard.png')
+/** What's not connected that would give a review more to read: no Jira or Linear, no meeting recorded. */
+export const reviewSourcesMissing = () => missingSources()
+
 /* ---------- the agent's review: line comments for yours ---------- */
 
-export function reviewPrompt(d: PrDetail, diffFile: string, cwd: string, custom: string[] = [], talkFile?: string, skip: string[] = [], learned: ReviewLesson[] = []) {
+export function reviewPrompt(d: PrDetail, diffFile: string, cwd: string, custom: string[] = [], talkFile?: string, skip: string[] = [], learned: ReviewLesson[] = [], ctxFile?: string) {
   const rules = learned.filter(isRule)
   return [
     `You're reviewing a GitHub pull request in the app "those guys", like a careful teammate leaving line comments on it. The reviewer sees each comment on its line of the diff and keeps, edits or drops it before anything goes to GitHub.`,
     '',
     ...prContext(d, diffFile, cwd),
     ...talkLines(cwd, talkFile, 'A problem raised there that the code still has gets a comment, saying who raised it, like "Raised by @ana and still there:"'),
+    ...ctxLines(cwd, ctxFile),
     '',
-    'Comment on what a good reviewer would raise: bugs the PR brings in (a crash, a wrong result, data loss, a race, a security hole, a case it breaks), risky changes, a case the change creates that nothing handles or tests, and what the custom instructions below ask for. Only what you can show from the code at this commit, each once. Not style, naming or taste unless the instructions ask for it; no praise, no summary. No comment at all is fine when the PR is sound.',
+    'Comment on what a good reviewer would raise: what the PR was asked to do (by the context, its description or title) and doesn\'t do, bugs the PR brings in (a crash, a wrong result, data loss, a race, a security hole, a case it breaks), risky changes, a case the change creates that nothing handles or tests, and what the custom instructions below ask for. Only what you can show from the code at this commit, each once. Not style, naming or taste unless the instructions ask for it; no praise, no summary. No comment at all is fine when the PR is sound.',
     ...(custom.length ? ['', "The reviewer's custom instructions. Comment wherever the PR goes against one:", ...custom.map((c, i) => `${i + 1}. ${c.replace(/\s*\n\s*/g, ' ')}`)] : []),
     ...(rules.length ? [
       '', "The reviewer's rules: comments of yours they dismissed, with their reason. They outweigh your own judgement: leave out anything a rule's reason rules out, however it's worded or wherever it is.",
@@ -712,6 +760,7 @@ export function reviewPrompt(d: PrDetail, diffFile: string, cwd: string, custom:
     '- "priority": for a bug, 0 (breaks for everyone, loses data or opens a hole), 1 (breaks a real case, fix before merging), 2 (an edge case or a smaller bug) or 3 (minor). Left out for the rest.',
     '- "title": up to 10 words naming the fix, like "Stop retrying after 8 attempts".',
     '- "body": the comment as you\'d post it on GitHub, in markdown, 1 to 4 sentences: when it goes wrong (the inputs or order that trigger it), what happens then and how to fix it. Inline `code` in backticks, no code blocks.',
+    `- ${CTX}: when the comment comes from the context or from what people said. Left out otherwise. It stays in the app: never mention sessions or meetings in the body.`,
     `Write titles and bodies in ${reviewLang(d.repo)}, though these instructions are in English. Keys, code, names and paths stay as they are.`,
     '',
     'Outside the blocks write nothing but, at the very end, one line like "Done: 3 comments."',
@@ -763,12 +812,12 @@ export async function buildReview(repo: string, n: number, model: ModelChoice, n
   const put = (list: Suggestion[], x: Reading) => {
     const s = getState(repo, n)
     const dropped = new Set(s.dropped)
-    putState(repo, n, { ...s, suggested: { sha: x.d.headSha, at: Date.now(), model, list: againstRules(list, rules).filter((c) => !dropped.has(suggestionKey(c))) } })
+    putState(repo, n, { ...s, suggested: { sha: x.d.headSha, at: Date.now(), model, list: againstRules(list, rules).filter((c) => !dropped.has(suggestionKey(c))), sources: x.sources } })
     return list.length
   }
   try {
     const { out } = await readPr(repo, n, model, note, {
-      prompt: (x) => reviewPrompt(x.d, x.diffFile, x.cwd, x.custom, x.talkFile, getState(repo, n).dropped, mem),
+      prompt: (x) => reviewPrompt(x.d, x.diffFile, x.cwd, x.custom, x.talkFile, getState(repo, n).dropped, mem, x.ctxFile),
       start: (x) => put([], x),
       text: (reply, x) => {
         const list = parseSuggestions(reply)

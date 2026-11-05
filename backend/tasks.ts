@@ -255,6 +255,35 @@ export function disconnectTracker(k: Tracker, site?: string) {
   save('atlassian.json', accts().filter((a) => left.some((c) => c.account === a.id)))
 }
 
+/** Whether Jira or Linear is connected: either is enough for a review to read the issue a PR names. */
+export const trackerConnected = () => jiras().length > 0 || !!conn('linear')
+
+/**
+ * One issue by its key (BILL-212), for a PR's review: its title, link and text (description and its last comments), from the
+ * first connected tracker that has it; null when none does or none is connected. Read only, like the rest.
+ */
+export async function trackerIssue(ref: string): Promise<{ source: 'jira' | 'linear'; ref: string; title: string; url: string; text: string } | null> {
+  if (!/^[A-Z][A-Z0-9]{0,9}-\d{1,7}$/.test(ref)) return null
+  for (const c of jiras()) {
+    try {
+      const r = await jira({ ...c, token: c.token && (await secrets.unseal(c.token)) }, `/rest/api/2/issue/${ref}?fields=summary,description,comment`) // v2: the description as text, not Atlassian's document JSON
+      const comments = (r.fields?.comment?.comments ?? []).slice(-5).map((x: any) => `${x.author?.displayName ?? 'someone'}: ${String(x.body ?? '').trim()}`)
+      return { source: 'jira', ref, title: String(r.fields?.summary ?? ref), url: `${c.site}/browse/${ref}`, text: [String(r.fields?.description ?? '').trim(), ...(comments.length ? ['Comments:', ...comments] : [])].filter(Boolean).join('\n\n') }
+    } catch {} // not on this site, or it refused: the next one
+  }
+  const lin = conn('linear')
+  if (!lin) return null
+  try {
+    const d = await linear(await secrets.unseal(lin.token), `{ issue(id: "${ref}") { identifier title description url comments(first: 5) { nodes { body user { name } } } } }`)
+    const x = d?.issue
+    if (!x) return null
+    const comments = (x.comments?.nodes ?? []).map((c: any) => `${c.user?.name ?? 'someone'}: ${String(c.body ?? '').trim()}`)
+    return { source: 'linear', ref: x.identifier, title: String(x.title), url: x.url, text: [String(x.description ?? '').trim(), ...(comments.length ? ['Comments:', ...comments] : [])].filter(Boolean).join('\n\n') }
+  } catch {
+    return null
+  }
+}
+
 /** Open issues assigned to you in each connected tracker (every Jira site), with Tasks' marks; one that fails says why in `errors`, by site for Jira. */
 export async function trackerIssues(): Promise<{ tasks: Task[]; errors: Record<string, string> }> {
   const errors: Record<string, string> = {}

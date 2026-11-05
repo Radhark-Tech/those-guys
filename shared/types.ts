@@ -418,18 +418,46 @@ export interface PrDetail {
   checkout?: string // the folder it's checked out in, when it is
   checkoutSha?: string // the commit there, which can be behind headSha
 }
+/** Where a finding came from: one of the PR's context sources (its id), the PR itself ('pr': title, description, comments), or a web page (an https URL). */
+export interface CtxRef { source: string; where?: string; quote?: string } // where: the part of it (acceptance criterion 3, turn 7, a decision at 14:32); quote: what it says there
+/**
+ * What a PR's guide and review read besides the diff, found with no agent: a Jira or Linear issue it names, a meeting (or a
+ * task one left) about it, an agent session on its branch. id: stable across reads (jira:BILL-212, task:<key>, session:<id>);
+ * on: read by the next guide or review (the user can leave one out); why: how it was found.
+ */
+export interface ContextSource { id: string; kind: 'jira' | 'linear' | 'meeting' | 'task' | 'session'; title: string; url?: string; why: string; on: boolean; meetingId?: string; at?: number }
+export type Severity = 'critical' | 'high' | 'medium' | 'low'
+/** What main finds in the PR with no agent: what it touches, leftovers on its added lines, and known holes (OSV, secrets, risky code, the repo's open alerts). */
+export interface PrFacts {
+  risk: { kind: 'sensitive' | 'migration' | 'untested' | 'size' | 'ci'; text: string; files?: string[] }[]
+  slop: { kind: 'debug' | 'todo' | 'weakened'; text: string; file: string; line?: number }[]
+  vulns: { pkg: string; version: string; id: string; cve?: string; severity: Severity; summary: string; url: string; file: string; ours: boolean }[] // ours: the PR adds or bumps it
+  secrets: { text: string; file: string; line?: number; ours: boolean }[]
+  patterns: { text: string; file: string; line: number }[]
+  alerts: number // open Dependabot alerts on the repo, not from this PR
+}
 /** What the agent writes from the PR's diff and checkout: how to read it, what to confirm by looking, how to test it. */
 export interface ReviewGuide {
   headSha: string // the commit it was written for; newer commits make it stale
-  purpose?: string // the PR's point in one plain sentence, shown big atop the guide
+  purpose?: string // the PR's intent in one plain sentence (from its title, description, comments and context), shown big atop the guide
   overview: string
-  steps: { title: string; text: string[]; files: string[]; checks: { title?: string; claim: string; file: string; line?: number; end?: number; priority?: number }[]; preview?: string }[] // claim: what to do and what to see; line..end: the section to read; priority: 0-3, a bug the agent found (P0 worst); preview: HTML of the UI it changes
+  steps: { title: string; text: string[]; files: string[]; checks: { title?: string; claim: string; file: string; line?: number; end?: number; priority?: number; ctx?: CtxRef[] }[]; preview?: string }[] // claim: what to do and what to see; line..end: the section to read; priority: 0-3, a bug the agent found (P0 worst); ctx: what it comes from; preview: HTML of the UI it changes
   highlight?: string // HTML: a mock-up or diagram of the PR's most valuable change
-  flow?: { title?: string; before: string[]; after: { name: string; mark?: 'added' | 'changed'; step?: number }[] }
+  flow?: { title?: string; before: string[]; after: { name: string; mark?: 'added' | 'changed'; step?: number }[] } // older guides only: no longer asked for
   tests: { run?: string[]; manual: string[]; agent: string }
+  /** Intent drift: each thing asked of the PR and how the diff stands on it, and the behaviour it changes that nobody asked for. */
+  asks?: { text: string; state: 'done' | 'partial' | 'missing' | 'unsure'; file?: string; line?: number; ctx?: CtxRef[] }[]
+  extra?: { text: string; file?: string; line?: number; ctx?: CtxRef[] }[]
+  /** The agent's read of agent leftovers (a helper that exists already, dead code, an abstraction nobody asked for, off the repo's patterns, a filler description) and security holes. */
+  slop?: { text: string; file?: string; line?: number }[]
+  security?: { text: string; severity: Severity; file?: string; line?: number; ctx?: CtxRef[] }[]
+  /** Set by main: what it found itself, the sources read (as they were), and the last guide's score. */
+  facts?: PrFacts
+  sources?: ContextSource[]
+  prev?: { total: number; sha: string }
 }
 /** A line comment an agent suggests for your review, on the new side of the diff. */
-export interface Suggestion { path: string; line: number; priority?: number; title: string; body: string; against?: number } // against: the `at` of the rule (ReviewLesson) it goes against
+export interface Suggestion { path: string; line: number; priority?: number; title: string; body: string; against?: number; ctx?: CtxRef[] } // against: the `at` of the rule (ReviewLesson) it goes against; ctx: what it comes from
 /** What a suggestion is known by across reviews: a re-review doesn't raise one the user accepted or dismissed. */
 export const suggestionKey = (s: Pick<Suggestion, 'path' | 'title'>) => `${s.path} — ${s.title}`
 /**
@@ -459,8 +487,10 @@ export interface ReviewState {
   submitted?: { at: number; event: string }
   drafts?: (LineComment & { sha: string })[] // line comments waiting for the review, each on the diff of its commit
   /** The agent's last review of the diff at `sha`: its comments not accepted or dismissed yet. */
-  suggested?: { sha: string; at: number; model: ModelChoice; list: Suggestion[] }
+  suggested?: { sha: string; at: number; model: ModelChoice; list: Suggestion[]; sources?: ContextSource[] }
   dropped?: string[] // suggestionKey of each one accepted or dismissed
+  /** Context sources (ContextSource.id) the user left out of this PR's guides and reviews. */
+  ctxOff?: string[]
 }
 export type ReviewEvent = 'approve' | 'request-changes' | 'comment'
 /** How a PR is tested: with the user saying what to check, or by the agent alone. */

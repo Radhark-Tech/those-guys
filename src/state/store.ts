@@ -132,6 +132,8 @@ export interface AppState {
   git: Record<string, GitStatus | null>
   toast: string | null
   toastUndo: (() => void) | null
+  /** The toast's button when it isn't Undo (Show…). */
+  toastLabel?: string
 }
 
 export const useApp = create<AppState>(() => ({
@@ -346,8 +348,8 @@ export const ago = (ms: number) => {
 
 let tt: ReturnType<typeof setTimeout>
 /** `undo`: an Undo button in it, kept up a bit longer. */
-export function toast(msg: string, undo?: () => void) {
-  set({ toast: msg, toastUndo: undo ?? null })
+export function toast(msg: string, undo?: () => void, label?: string) {
+  set({ toast: msg, toastUndo: undo ?? null, toastLabel: label })
   clearTimeout(tt)
   tt = setTimeout(() => set({ toast: null, toastUndo: null }), undo ? 6000 : 3200)
 }

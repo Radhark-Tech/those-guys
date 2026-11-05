@@ -1,6 +1,6 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t, type Lang } from './i18n'
 import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release } from './contracts'
@@ -442,6 +442,15 @@ export interface Calls {
   'prs:comment': (repo: string, n: number, sha: string, c: LineComment) => void
   /** Show its checkout (or the reviews folder) in Finder. */
   'prs:reveal': (repo: string, n: number) => void
+  /** What the next guide or review reads besides the diff (its ticket, meetings and their tasks, sessions on its branch), each on or left out. */
+  'prs:context': (repo: string, n: number) => ContextSource[]
+  /** The sources left out of the PR's next guides and reviews, by id. */
+  'prs:setContext': (repo: string, n: number, off: string[]) => void
+  /** The scorecard as a PNG Review drew: on the clipboard, and kept beside the review. */
+  'prs:copyScorecard': (repo: string, n: number, png: Uint8Array) => void
+  'prs:showScorecard': (repo: string, n: number) => void
+  /** What isn't connected that a review could read: Jira or Linear, recorded meetings. */
+  'prs:sourcesMissing': () => { tracker: boolean; meetings: boolean }
 
   /** Files opened from Finder since the last ask, now readable by the editor. */
   'files:take': () => string[]
@@ -726,6 +735,11 @@ export const ARGS: { [K in CallName]: string } = {
   'prs:file': 's n s s',
   'prs:commitDiff': 's n s',
   'prs:reveal': 's n',
+  'prs:context': 's n',
+  'prs:setContext': 's n s[]',
+  'prs:copyScorecard': 's n u8',
+  'prs:showScorecard': 's n',
+  'prs:sourcesMissing': '',
   'files:take': '',
   'links:take': '',
   'code:dirty': 's[]',
@@ -871,8 +885,17 @@ export const TeamDraftSchema = z.object({
 
 /** Left out, or null as agents often write it: either way absent. */
 const absent = <T extends z.ZodType>(s: T) => z.preprocess((v) => v ?? undefined, s.optional())
+/** A list whose items that don't fit are left out. */
+const loose = <T extends z.ZodType>(item: T) => z.array(z.unknown()).transform((xs) => xs.flatMap((x) => { const r = item.safeParse(x); return r.success ? [r.data as z.output<T>] : [] }))
 /** A bug's priority, 0 to 3: "P1" as agents write it too. */
 const priority = absent(z.preprocess((v) => (typeof v === 'string' ? Number(v.replace(/^p/i, '')) : v), z.number().int().min(0).max(3)))
+/** Where a finding came from, as the agent cites it; a slip drops that citation, not the finding. */
+const ctx = absent(z.preprocess((v) => (Array.isArray(v) ? v : v ? [v] : v), z.array(z.unknown()).transform((xs) => xs.flatMap((x) => {
+  const r = z.object({ source: z.string().trim().min(1).max(300), where: absent(z.string().trim().max(160)), quote: absent(z.string().trim().max(400)) }).safeParse(x)
+  return r.success ? [r.data] : []
+}))))
+const at = { file: absent(z.string().trim().min(1)), line: absent(z.coerce.number().int().positive()) }
+const severity = z.preprocess((v) => (typeof v === 'string' ? v.toLowerCase() : v), z.enum(['critical', 'high', 'medium', 'low']))
 /** One line comment of an agent's review, as it writes it. */
 export const SuggestionSchema = z.object({
   file: z.string().trim().min(1),
@@ -881,6 +904,7 @@ export const SuggestionSchema = z.object({
   title: z.string().trim().min(1).max(160),
   body: z.string().trim().min(1),
   against: z.preprocess((v) => (typeof v === 'string' ? Number(v.replace(/\D/g, '')) || undefined : v ?? undefined), z.number().int().positive().optional()), // R2 or 2: the rule's number in the prompt
+  ctx,
 })
 /** What the agent replies with for a review guide; main adds the commit it was written for. */
 export const ReviewGuideSchema = z.object({
@@ -890,7 +914,7 @@ export const ReviewGuideSchema = z.object({
     title: z.string().trim().min(1).max(160),
     text: z.array(z.string()).min(1).max(4),
     files: z.array(z.string()),
-    checks: z.array(z.object({ title: absent(z.string().trim().max(80)), claim: z.string().trim().min(1), file: z.string(), line: absent(z.number().int().positive()), end: absent(z.number().int().positive()), priority })).default([]),
+    checks: z.array(z.object({ title: absent(z.string().trim().max(80)), claim: z.string().trim().min(1), file: z.string(), line: absent(z.number().int().positive()), end: absent(z.number().int().positive()), priority, ctx })).default([]),
     preview: absent(z.string().trim()),
   })).min(1).max(15),
   highlight: absent(z.string().trim()),
@@ -900,6 +924,11 @@ export const ReviewGuideSchema = z.object({
     after: z.array(z.object({ name: z.string().min(1), mark: absent(z.enum(['added', 'changed'])), step: absent(z.number().int().positive()) })).min(1),
   })),
   tests: z.object({ run: z.array(z.string()).optional(), manual: z.array(z.string()), agent: z.string() }),
+  // the scorecard's: an item the agent got wrong is dropped, not the guide
+  asks: absent(loose(z.object({ text: z.string().trim().min(1).max(300), state: z.preprocess((v) => (typeof v === 'string' ? v.toLowerCase() : v), z.enum(['done', 'partial', 'missing', 'unsure'])), ...at, ctx }))),
+  extra: absent(loose(z.object({ text: z.string().trim().min(1).max(300), ...at, ctx }))),
+  slop: absent(loose(z.object({ text: z.string().trim().min(1).max(300), ...at }))),
+  security: absent(loose(z.object({ text: z.string().trim().min(1).max(300), severity, ...at, ctx }))),
 })
 export const LineCommentSchema = z.object({ path: z.string().min(1), line: z.number().int().positive(), side: z.enum(['LEFT', 'RIGHT']), body: z.string(), startLine: z.number().int().positive().optional() }).strict()
 export const ReviewMarkSchema = z.object({

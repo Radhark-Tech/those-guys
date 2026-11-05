@@ -218,6 +218,7 @@ export function Overlays() {
   const { menu, pop, confirm, view } = useUi()
   const toast = useApp((s) => s.toast)
   const undo = useApp((s) => s.toastUndo)
+  const undoLabel = useApp((s) => s.toastLabel)
   // on the meeting's own page it's a banner there instead
   const ended = useApp((s) => (s.meetLive?.status === 'recording' && !(s.view === 'meetings' && s.meetSel.id === s.meetLive.id) ? s.meetLive.ended : undefined))
   useEffect(() => {
@@ -245,7 +246,7 @@ export function Overlays() {
       {confirm && <Confirm />}
       {view && <Viewer />}
       {ended && <CallEnded until={ended} />}
-      {toast && <div className="toast" role="status">{toast}{undo && <button onClick={() => (undo(), set({ toast: null, toastUndo: null }))}>{t('Undo')}</button>}</div>}
+      {toast && <div className="toast" role="status">{toast}{undo && <button onClick={() => (undo(), set({ toast: null, toastUndo: null }))}>{undoLabel ?? t('Undo')}</button>}</div>}
     </>
   )
 }

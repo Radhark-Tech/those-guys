@@ -235,6 +235,30 @@ export async function scan(seen: Set<string>, knownPaths: Set<string>, userData:
     .sort((x, y) => y.sessions[0].updatedAt - x.sessions[0].updatedAt)
 }
 
+/**
+ * Claude Code and Codex sessions from the last 30 days in this folder on this git branch, newest first: a PR's review reads
+ * the prompts of the sessions that made it. ponytail: Codex's are all read to find the folder's; an index by cwd if that's slow
+ */
+export async function branchSessions(path: string, branch: string, max = 3): Promise<{ sessionId: string; provider: Provider; title: string; at: number; prompts: string[] }[]> {
+  const since = Date.now() - DAYS * 864e5
+  const out: { sessionId: string; provider: Provider; title: string; at: number; prompts: string[] }[] = []
+  for (const a of listAccounts()) {
+    if (a.provider !== 'claude' && a.provider !== 'codex') continue
+    for (const file of await files(a, a.provider === 'claude' ? path : undefined)) {
+      const at = (await stat(file).catch(() => null))?.mtimeMs ?? 0
+      if (at < since) continue
+      const lines = await head(file).catch(() => [] as string[])
+      const meta = lines.slice(0, 40).map(json).find((o) => o && (o.gitBranch || o.type === 'session_meta'))
+      const on = a.provider === 'claude' ? meta?.gitBranch : meta?.payload?.git?.branch
+      if (on !== branch || (a.provider === 'codex' && !samePath(slash(meta?.payload?.cwd ?? ''), path))) continue
+      const p = (a.provider === 'claude' ? parseClaude : parseCodex)(lines, a.id)
+      if (!p || out.some((x) => x.sessionId === p.sessionId)) continue
+      out.push({ sessionId: p.sessionId, provider: a.provider, title: p.title, at, prompts: p.entries.flatMap((e) => (e.t === 'user' ? [e.text] : [])) })
+    }
+  }
+  return out.sort((x, y) => y.at - x.at).slice(0, max)
+}
+
 /** The whole session, for importing. */
 export async function readSession(s: Found): Promise<Parsed | null> {
   if (s.provider === 'opencode') {

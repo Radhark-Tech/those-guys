@@ -12,7 +12,8 @@ import { FileIcon } from '../look'
 import { stored, keep } from '../meetings/Meetings'
 import { parseDiff, findFile, fileKey, reviewBody, withLines, excerpt, zoomAt, type DiffFile, type DiffLine, type Quote, type View } from './diff'
 import { Ask } from './Ask'
-import { prPid, searchWords, suggestionKey, type Suggestion, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type GuideInstruction, type ReviewLesson, type ReviewMemory, type ReviewState, type TestMode } from '../../shared/types'
+import { ContextFrom, ContextPick, FromList, ScoreRow, shareScorecard, useSourcesTip } from './Scorecard'
+import { prPid, searchWords, suggestionKey, type ContextSource, type Suggestion, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type GuideInstruction, type ReviewLesson, type ReviewMemory, type ReviewState, type TestMode } from '../../shared/types'
 import { t, dateLocale, getLang, LANGS, type Lang } from '../../shared/i18n'
 
 type Tab = 'overview' | 'guide' | 'diff' | 'test'
@@ -38,6 +39,7 @@ const Lines = createContext<{
   checks: Check[]; fileAt: (path: string) => Promise<string>; ask: (q: Quote) => void; drop: (c: Check, why: string) => void
   beside?: (path: string, line?: number) => void; inCode: boolean // Code beside, at a line; Code shows this PR already
   sg: Suggested
+  sources: ContextSource[] // what the guide read besides the diff: its checks cite them
 } | null>(null)
 /**
  * The agent's review on the diff: its comments not accepted or dismissed yet, the one picked (n, N, a, e, d act on it) and
@@ -45,7 +47,7 @@ const Lines = createContext<{
  * One accepted, sent or dismissed on its own goes into the repo's review memory; the all buttons teach nothing.
  */
 type Suggested = {
-  list: Sug[]; outdated: boolean; running: boolean; logo?: ReactNode; focus?: string; editing?: string; why?: string
+  list: Sug[]; outdated: boolean; running: boolean; logo?: ReactNode; focus?: string; editing?: string; why?: string; sources: ContextSource[]
   pick: (key?: string) => void; edit: (key?: string) => void; ask: (key?: string) => void; rerun: () => void
   accept: (list: Sug[], body?: string) => void; sent: (s: Sug, body: string) => void; dismiss: (list: Sug[], why?: string) => void
 }
@@ -137,7 +139,7 @@ function RunPop({ p, kind }: { p: Pr; kind: 'guide' | 'review' }) {
     <div className="rsub rwp">
       <b>{kind === 'guide' ? t('Write the guide') : t('Review with the agent')} <small>#{p.number}</small></b>
       <small>{kind === 'guide' ? t('An agent checks the PR out, reads the diff and the code around it, and writes the steps, spot-checks and a test plan. It changes nothing.') : t('It reads the PR in its checkout and comments on the diff. Its comments are suggestions: nothing goes to GitHub until you accept them and submit your review.')}</small>
-      <Instructions repo={p.repo} memory={kind === 'review'} label={kind === 'guide' ? t('Write the guide') : t('Review')} icon={kind === 'guide' ? PEN : SPARK} run={go}>
+      <Instructions repo={p.repo} n={p.number} memory={kind === 'review'} label={kind === 'guide' ? t('Write the guide') : t('Review')} icon={kind === 'guide' ? PEN : SPARK} run={go}>
         <ModelButton model={model} setModel={setModel} />
       </Instructions>
     </div>
@@ -634,12 +636,13 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     }
   }
   const withModel = (f: (m: ModelChoice) => Promise<unknown>) => (model ? f(model) : toast(t('Pick an agent first.')))
-  const writeGuide = (note?: string) => withModel((m) => act('guide', async () => (await call('prs:guide', repo, number, m, note), setTab('guide'))))
+  const [tip, checkTip] = useSourcesTip() // after a run: what isn't connected that it could have read
+  const writeGuide = (note?: string) => withModel((m) => act('guide', async () => (await call('prs:guide', repo, number, m, note), setTab('guide'), checkTip())))
   const rewrite = (el: Element) => popAt(el, (
     <div className="rsub rwp">
       <b>{t('Rewrite the guide')}</b>
       <small>{t('With the agent picked, at the PR’s latest commit. Steps start over; reviewed files stay.')}</small>
-      <Instructions repo={repo} label={t('Rewrite')} icon="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" run={(note) => (closePop(), writeGuide(note))}>
+      <Instructions repo={repo} n={number} label={t('Rewrite')} icon="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" run={(note) => (closePop(), writeGuide(note))}>
         <button className="btn ghost" onClick={closePop}>{t('Cancel')}</button>
       </Instructions>
     </div>
@@ -650,12 +653,13 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     const x = await call('prs:state', repo, number)
     setSt((s) => s && (now.current = { ...s, suggested: x.suggested, dropped: x.dropped }))
     toast(n ? (n === 1 ? t('1 suggestion on the diff: n goes through them') : t('{n} suggestions on the diff: n goes through them', { n })) : t('The agent found nothing to comment on.'))
+    checkTip()
   }))
   const reviewPop = (el: Element) => popAt(el, (
     <div className="rsub rwp">
       <b>{t('Review with the agent')}</b>
       <small>{t('It reads the PR in its checkout and comments on the diff. Its comments are suggestions: nothing goes to GitHub until you accept them and submit your review.')}</small>
-      <Instructions repo={repo} memory label={t('Review')} icon={SPARK} run={(note) => (closePop(), review(note))}>
+      <Instructions repo={repo} n={number} memory label={t('Review')} icon={SPARK} run={(note) => (closePop(), review(note))}>
         <button className="btn ghost" onClick={closePop}>{t('Cancel')}</button>
       </Instructions>
     </div>
@@ -757,8 +761,10 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     },
     beside: d.projectId ? beside : undefined,
     inCode,
+    sources: st.guide?.sources ?? [],
     sg: {
       list: (st.suggested?.list ?? []).map((x) => ({ ...x, key: suggestionKey(x), path: (files && findFile(files, x.path)?.path) ?? x.path })),
+      sources: st.suggested?.sources ?? [],
       outdated: !!st.suggested && st.suggested.sha !== d.headSha,
       running: reviewing,
       logo: st.suggested && acct(st.suggested.model.accountId) ? acctLogo(st.suggested.model.accountId) : model ? acctLogo(model.accountId) : undefined,
@@ -847,6 +853,11 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
           : <button className="ib" disabled={!!busy} onClick={checkout}><Ic d="M6 3.5v12M18 9a6 6 0 0 1-6 6H8.5M6 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" />{busy === 'checkout' ? t('Checking out…') : t('Check out')}</button>)}
         <button className={`ib${inCode ? ' press' : ''}`} style={{ ['--c' as any]: 'var(--codex)' }} disabled={!d?.projectId || !!busy} title={t('The PR’s checkout in Code, on the right')} onClick={() => beside()}><Ic d={SPLIT} />{t('Code beside')}</button>
         <span className="grow" />
+        {g?.facts && d && st && (
+          <button className="ib sq shr" aria-label={t('Copy the review scorecard to clipboard')} data-tip={t('Copy the review scorecard to clipboard')} onClick={() => void shareScorecard(g, st, d)}>
+            <Ic d="M12 3v12M7 8l5-5 5 5M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" />
+          </button>
+        )}
         <button className="ib go" style={{ ['--c' as any]: 'var(--ok)' }} onClick={(e) => submit(e.currentTarget)}><Ic d={CHECK} />{t('Submit review')}{pending > 0 && <small className="cnt" title={t('Line comments waiting for the review')}>{pending}</small>}</button>
       </div>
       <div className="rtabs" role="tablist">
@@ -875,12 +886,13 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
           writing ? (
             reading
           ) : g ? (
-            <Guide g={g} st={st} files={files} tick={tick} go={go} jump={jump?.path} />
+            <Guide g={g} st={st} files={files} tick={tick} go={go} jump={jump?.path} editContext={rewrite}
+              leave={(id) => { const off = [...(st.ctxOff ?? []), id]; setSt((x) => x && (now.current = { ...x, ctxOff: off })); call('prs:setContext', repo, number, off).then(() => toast(t('Left out of the next guide. Rewrite it to drop it now.')), (e) => toast(errText(e))) }} />
           ) : (
             <div className="rempty">
               <b>{t('No guide yet')}</b>
               <p>{t('An agent checks the PR out, reads the diff and the code around it, and writes the steps, spot-checks and a test plan. It changes nothing.')}</p>
-              <Instructions repo={repo} label={t('Write the guide')} icon="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" disabled={!d.projectId} run={writeGuide}>
+              <Instructions repo={repo} n={number} label={t('Write the guide')} icon="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" disabled={!d.projectId} run={writeGuide}>
                 <ModelButton model={model} setModel={setModel} />
               </Instructions>
             </div>
@@ -896,6 +908,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
         <Ask repo={repo} n={number} d={d} st={st} files={files} model={model} tab={tab} open={asking} setOpen={setAsking} quote={quote} setQuote={setQuote}
           go={(path, line) => go(path, line, 'code')} comment={comment} />
       )}
+      {tip}
     </div>
   )
 }
@@ -963,7 +976,7 @@ function FileRow({ f, done, on, onClick }: { f: DiffFile; done: boolean; on?: bo
  * Custom instructions for the agent that writes the guide: the repo's saved ones, each sent while ticked, and an optional
  * one for this run, saved for the repo when asked; for a review, the repo's memory too. `children` sit left of the run button.
  */
-function Instructions({ repo, label, icon, disabled, memory, run, children }: { repo: string; label: string; icon: string; disabled?: boolean; memory?: boolean; run: (note: string) => void; children?: ReactNode }) {
+function Instructions({ repo, n, label, icon, disabled, memory, run, children }: { repo: string; n?: number; label: string; icon: string; disabled?: boolean; memory?: boolean; run: (note: string) => void; children?: ReactNode }) {
   const [list, setList] = useState<GuideInstruction[]>([])
   const [note, setNote] = useState('')
   const [save, setSave] = useState(false)
@@ -989,6 +1002,7 @@ function Instructions({ repo, label, icon, disabled, memory, run, children }: { 
           ))}</div>
         </>
       )}
+      {n !== undefined && <ContextPick repo={repo} n={n} />}
       {memory && <Memory repo={repo} />}
       <div className="rinsbox">
         <textarea value={note} rows={3} placeholder={t('Custom instructions (optional), like: focus on the migration, skip the generated client')} onChange={(e) => setNote(e.target.value)}
@@ -1050,7 +1064,7 @@ function Memory({ repo }: { repo: string }) {
 /** A bug the guide's agent found, ranked like Codex's review: P0 worst. */
 const Prio = ({ p }: { p: number }) => <span className={`prio p${p}`}>P{p}</span>
 
-function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewState; files: DiffFile[]; tick: Tick; go: Go; jump?: string }) {
+function Guide({ g, st, files, tick, go, jump, editContext, leave }: { g: ReviewGuide; st: ReviewState; files: DiffFile[]; tick: Tick; go: Go; jump?: string; editContext: (el: Element) => void; leave: (id: string) => void }) {
   const toStep = (i: number) => document.getElementById(`rs-${i}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   // a spot-check's file the PR doesn't change (a config the change relies on): shown in its step around the line
   const unchanged = useMemo(() => new Map(g.steps.flatMap((s) => s.checks).filter((c) => !findFile(files, c.file))
@@ -1061,7 +1075,13 @@ function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewSta
   const issues = g.steps.flatMap((s, i) => s.checks.flatMap((c) => (c.priority === undefined ? [] : [{ c, i }]))).sort((a, b) => a.c.priority! - b.c.priority!)
   return (
     <>
-      {g.purpose && <section className="rpur"><h6>{t('Purpose of the PR')}</h6><blockquote className="rpurpose">{prose(g.purpose)}</blockquote></section>}
+      {(!!g.purpose || !!g.sources?.length) && (
+        <section className="rpur rint">
+          <div>{g.purpose && <><h6>{t('Intent')}</h6><blockquote className="rpurpose">{prose(g.purpose)}</blockquote></>}</div>
+          {g.sources && g.sources.length > 0 && <FromList sources={g.sources.filter((x) => !st.ctxOff?.includes(x.id))} onLeave={leave} onEdit={editContext} />}
+        </section>
+      )}
+      {g.facts && <ScoreRow g={g} st={st} sources={g.sources ?? []} go={(path, line) => go(path, line)} />}
       {issues.length > 0 && (
         <section className="rbugs">
           <h6>{t('Issues found')} <small>{issues.length}</small></h6>
@@ -1083,7 +1103,6 @@ function Guide({ g, st, files, tick, go, jump }: { g: ReviewGuide; st: ReviewSta
           </ol>
         </div>
         <div className="rviz">
-          {g.flow && <Flow f={g.flow} toStep={toStep} />}
           {g.highlight && <Sketch className="hl" html={g.highlight} title={t('The main change')} note={t("The agent's sketch from the code, not the running app")} themed />}
         </div>
       </section>
@@ -1238,34 +1257,6 @@ function Board({ children, wheelPans }: { children: ReactNode; wheelPans: boolea
   )
 }
 
-/** The call chain before and after, as chips: + added, ~ changed, with the step that covers each. */
-function Flow({ f, toStep }: { f: NonNullable<ReviewGuide['flow']>; toStep: (i: number) => void }) {
-  const arrow = <svg className="fa" viewBox="0 0 26 10" aria-hidden><path d="M1 5h22M19 1.5l4 3.5-4 3.5" /></svg>
-  const added = f.after.filter((x) => x.mark === 'added').length
-  const changed = f.after.filter((x) => x.mark === 'changed').length
-  return (
-    <div className="rflow">
-      <header><b>{t('Before / after')}</b><span className="grow" />{added > 0 && <span className="pl">+{added}</span>}{changed > 0 && <span className="wn">~{changed}</span>}</header>
-      {f.title && <small>{f.title}</small>}
-      {f.before.length > 0 && (
-        <div className="frow"><span className="fl">{t('Before')}</span>{f.before.map((x, i) => <Fragment key={i}>{i > 0 && arrow}<span className="fchip">{x}</span></Fragment>)}</div>
-      )}
-      <div className="frow">
-        <span className="fl">{t('After')}</span>
-        {f.after.map((x, i) => (
-          <Fragment key={i}>
-            {i > 0 && arrow}
-            <span className={`fchip${x.mark === 'added' ? ' add' : x.mark === 'changed' ? ' chg' : ''}`}>
-              {x.mark && <i>{x.mark === 'added' ? '+' : '~'}</i>}{x.name}
-              {x.step && <button title={t('Go to step {n}', { n: x.step })} onClick={() => toStep(x.step! - 1)}>{pad(x.step)}</button>}
-            </span>
-          </Fragment>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 /** The editor's colours for a file's hunks, once it's open; null until then (plain text shows). */
 function useColors(f: DiffFile, on: boolean): (string[] | null)[] | null {
   const [made, setMade] = useState<{ f: DiffFile; html: (string[] | null)[] } | null>(null) // with the diff they were made from
@@ -1343,6 +1334,7 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut, co
         {cm && c.priority !== undefined && c.title && why !== c && <button className="btn ghost sm" title={t('Later guides and reviews of this repo learn from why')} onClick={() => setWhy(c)}><Ic d={CLOSE} />{t('Dismiss')}</button>}
       </header>
       <p>{inline(c.claim)}</p>
+      {cm && <ContextFrom ctx={c.ctx} sources={cm.sources} />}
       {cm && why === c && <WhyForm onCancel={() => setWhy(null)} onDismiss={(x) => (setWhy(null), cm.drop(c, x))} />}
     </div>
   )
@@ -1483,6 +1475,7 @@ function SuggestionCard({ s, onLine }: { s: Sug; onLine: boolean }) {
       ) : (
         <>
           <Md text={s.body} />
+          <ContextFrom ctx={s.ctx} sources={sg.sources} />
           <footer>
             <button className="btn sm ok" disabled={!can} title={can ? undefined : sg.outdated ? t('Written for an older commit: review again') : t('GitHub takes comments only on lines the diff shows')} onClick={() => sg.accept([s])}><Ic d={CHECK} />{t('Accept')}<kbd>a</kbd></button>
             <button className="btn ghost sm" disabled={!can} onClick={() => sg.edit(s.key)}><Ic d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />{t('Edit')}<kbd>e</kbd></button>

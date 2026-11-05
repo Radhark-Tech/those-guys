@@ -2802,3 +2802,80 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .tkpal { width:340px } .tkpal .mlrow { font-size:12.5px; color:var(--text) } .tkpal .mlrow kbd { margin-left:auto } .tkpal .mlrow.bad { color:var(--err) }
 .tkpp { display:flex; flex-direction:column; gap:1px; text-align:left } .tkpp em { margin-left:8px; font-style:normal; font-size:11px; color:var(--dev) }
 .tkpp small { font-size:11px; color:var(--faint) } .tkpp small.bad { color:var(--warn) }
+
+/* ---------- review: intent and its sources, the scorecard, Context from (the guide read more than the diff) ---------- */
+.rpur.rint { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:28px; align-items:center; padding:10px 0 14px }
+.rpur.rint .rpurpose { font-size:18px; line-height:1.45; max-width:none; padding-left:30px; text-wrap:pretty }
+.rpur.rint .rpurpose::before { font-size:44px; top:-8px }
+.rpur.rint .rpurpose::after { content:'\201D'; color:var(--faint); margin-left:3px }
+.rpur.rint h6 { margin-bottom:8px }
+.from { display:grid; grid-template-columns:16px auto auto 14px; column-gap:10px; row-gap:2px; align-items:center; border-left:1px solid var(--line); padding-left:18px }
+.from h6, .from .ed { grid-column:1 / -1; justify-self:start; margin:0 0 2px }
+.from .fr { display:contents }
+.from .fr b { font-weight:500; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:260px }
+.from .fr small { color:var(--faint); font-size:11.5px; white-space:nowrap }
+.from .scx { display:grid; place-items:center; color:var(--faint); visibility:hidden } .from .scx .ico { width:11px; height:11px; stroke-width:2.6; color:inherit }
+.from .fr:hover .scx { visibility:visible } .from .scx:hover { color:var(--text) }
+.from .ed { margin-top:4px; font-size:12px; color:var(--faint) } .from .ed:hover { color:var(--text) }
+.mk { width:16px; height:16px; flex:none } .mk.str { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+.tgm { display:inline-flex; align-items:center; justify-content:center; flex:none; width:16px; height:16px; border-radius:4px; background:#1c1e31; box-shadow:0 0 0 1px var(--line2); font:800 8.5px/1 var(--mono); letter-spacing:-.04em }
+.tgm i { font-style:normal } .tgm i:nth-child(1) { color:#FF7A45 } .tgm i:nth-child(2) { color:#9AA6FF } .tgm i:nth-child(3) { color:#FF3D8B }
+.tglk { display:inline-flex; flex-direction:column; align-items:center; gap:2px; flex:none } .tglk small { font:600 8.5px/1 var(--sans); color:var(--muted) }
+
+.scr { padding:6px 0 22px; border-bottom:1px solid var(--line); margin-bottom:6px }
+.scrow { display:flex; gap:14px; align-items:center; border-top:1px solid var(--line); padding-top:18px }
+.sct { display:flex; flex-direction:column; align-items:flex-start; flex:none; padding-right:6px }
+.sctn { display:flex; align-items:baseline; gap:3px } .sctn b { font-size:60px; line-height:1; font-weight:700; letter-spacing:-.02em } .sctn small { font-size:15px; color:var(--faint) }
+.screc { font-size:15px; font-weight:700; color:var(--c); white-space:nowrap }
+.scdl { margin-top:1px; font-size:12px; color:var(--faint); white-space:nowrap }
+.scs { flex:1; min-width:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px }
+.scc { display:block; text-align:left; border:1px solid var(--line); border-radius:10px; background:var(--pane); padding:10px 12px 12px; min-width:0; cursor:pointer }
+.scc.crit { border-color:color-mix(in srgb, var(--err) 55%, var(--line)); background:color-mix(in srgb, var(--err) 6%, var(--pane)) }
+.scc.look, .scc.risk { border-color:color-mix(in srgb, var(--warn) 45%, var(--line)); background:color-mix(in srgb, var(--warn) 6%, var(--pane)) }
+.scc.risk { border-color:color-mix(in srgb, var(--c) 45%, var(--line)); background:color-mix(in srgb, var(--c) 6%, var(--pane)) }
+.scc.good { border-color:color-mix(in srgb, var(--ok) 40%, var(--line)); background:color-mix(in srgb, var(--ok) 5%, var(--pane)) }
+.scc.sel { outline:2px solid var(--text); outline-offset:2px }
+.sch { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; margin-bottom:6px }
+.sch > div { display:flex; flex-direction:column; align-items:flex-start; gap:5px } .sch b { font-size:13.5px; font-weight:600 }
+.scpill { display:inline-flex; font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--c); padding:1px 7px; border-radius:4px; background:color-mix(in srgb, var(--c) 14%, transparent) }
+.scg { width:58px; height:58px; flex:none; margin-top:-2px } .scg text { font:700 15px var(--sans); fill:var(--text) }
+.scbars { display:flex; align-items:flex-end; gap:4px; height:34px; padding:4px 4px 0 0 } .scbars i { width:9px; border-radius:2px; background:var(--raised) } .scbars i.lit { background:var(--c) }
+.scc p { display:flex; align-items:center; margin:2px 0 0; font-size:12px; color:var(--muted); white-space:nowrap; min-width:0 }
+.scc p b { font-size:10.5px; letter-spacing:.05em; text-transform:uppercase; margin-right:6px; flex:none }
+.scc p span { overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.scc p.little { white-space:normal; color:var(--warn); font-size:11.5px; margin:0 0 4px }
+.scc p.none, .scd p.none { color:var(--faint) }
+.scmk { display:inline-flex; margin-left:6px; flex:none } .scmk .mk, .scmk .tgm { width:14px; height:14px }
+.scmore { display:inline-block; margin-top:4px; font-size:12px; color:var(--codex) }
+.scd { margin-top:12px; border:1px solid var(--line); border-radius:10px; background:var(--pane); padding:12px 16px 10px }
+.scd header { display:flex; align-items:center; gap:8px; margin-bottom:6px } .scd header b { font-size:14px } .scd header small { color:var(--faint); font-size:11.5px }
+.scdg { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); column-gap:28px }
+.scdi { padding:7px 8px; margin:0 -8px; border-radius:6px } .scdi[role=button] { cursor:pointer } .scdi[role=button]:hover { background:var(--raised) }
+.scd1 { display:flex; align-items:baseline; gap:8px; font-size:13px } .scd1 b { flex:none; width:80px; font-size:10.5px; letter-spacing:.05em; text-transform:uppercase }
+.scd1 span:nth-child(2) { flex:1; min-width:0 } .scf { flex:none; font:11.5px var(--mono); color:var(--tunnel); white-space:nowrap }
+.scd2 { display:flex; align-items:center; gap:8px; margin:3px 0 0 88px; font-size:11.5px; color:var(--muted) } .scd2 b { font-weight:500; color:var(--text) } .scd2 small { color:var(--faint) }
+.scd2 .sm { display:inline-flex; justify-content:center; min-width:16px }
+
+.ctxf { display:flex; flex-direction:column; gap:10px; margin:0 12px 10px; padding-top:8px; border-top:1px dashed var(--line2) }
+.ctxl { font-size:10px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--faint) }
+.ctxr { display:grid; grid-template-columns:56px minmax(0,1fr) auto; column-gap:10px; row-gap:2px; align-items:center; font-size:12.5px }
+.ctxr .sm { grid-row:span 2; display:flex; justify-content:center }
+.ctxr .s1 { display:flex; align-items:baseline; gap:8px; white-space:nowrap; min-width:0 } .ctxr .s1 b { font-weight:600 } .ctxr .s1 small { color:var(--faint); font-size:11.5px; overflow:hidden; text-overflow:ellipsis }
+.ctxr .s2 { grid-column:2 / 4; min-width:0 } .ctxr q { color:var(--muted); font-style:italic }
+.ctxr .url { display:block; font:11.5px var(--mono); color:var(--tunnel); text-decoration:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap } .ctxr .url:hover { text-decoration:underline }
+.ctxr .open { font-size:12px; color:var(--codex); white-space:nowrap } .ctxr .open:hover { text-decoration:underline }
+.sgc .ctxf { margin:4px 12px 4px }
+
+.ib.shr { position:relative } .ib.shr .ico { stroke:var(--muted) }
+.ib.shr:hover::after { content:attr(data-tip); position:absolute; top:calc(100% + 6px); right:0; white-space:nowrap; padding:5px 9px; border-radius:6px; background:var(--raised); border:1px solid var(--line2); box-shadow:var(--shadow); font:500 12px var(--sans); color:var(--text); z-index:30; pointer-events:none }
+
+.sctip { width:380px; padding:12px 14px; font-size:13px }
+.sctip header { display:flex; align-items:center; gap:8px } .sctip header .ico { width:16px; height:16px } .sctip header b { font-size:13.5px }
+.sctip .scx { color:var(--faint); display:grid; place-items:center } .sctip .scx:hover { color:var(--text) } .sctip .scx .ico { color:inherit; width:13px; height:13px }
+.sctip p { margin:6px 0 10px; color:var(--muted); font-size:12.5px; line-height:1.5 }
+.tipl { display:flex; flex-direction:column; gap:4px }
+.tipl button { display:flex; align-items:center; gap:10px; width:100%; padding:7px 10px; border:1px solid var(--line); border-radius:8px; text-align:left; font-size:12.5px }
+.tipl button:hover { background:var(--raised); border-color:var(--line2) }
+.sctip footer { display:flex; align-items:center; margin-top:12px } .sctip .dsa { font-size:11.5px; color:var(--faint) } .sctip .dsa:hover { color:var(--text) }
+.ctxp .rrule { align-items:center; gap:8px; cursor:pointer } .ctxp .rrule span small { display:block; color:var(--faint); font-size:11px }
+.scrim:has(> .sctip) { align-items:center } .dlg.sctip { margin-top:0; gap:0 }

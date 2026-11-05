@@ -223,6 +223,12 @@ describe('prs', () => {
     const d = { repo: 'a/x', number: 1, title: 't', author: 'a', head: 'h', base: 'm', additions: 0, deletions: 0, files: [], body: '' } as unknown as Parameters<typeof guidePrompt>[0]
     expect(guidePrompt(d, '/r/pr-1.diff', '/c', [], '/r/pr-1.comments.md')).toMatch(/pr-1\.comments\.md[^\n]*Raised by @ana/)
     expect(guidePrompt(d, '/r/pr-1.diff', '/c')).not.toMatch(/comments\.md/)
+    // the ticket, meetings and sessions beside it, cited by id; none: the PR's own words
+    expect(guidePrompt(d, '/r/pr-1.diff', '/c', [], undefined, [], '/r/pr-1.context.md')).toMatch(/pr-1\.context\.md[^\n]*cite a source by its id/)
+    expect(guidePrompt(d, '/r/pr-1.diff', '/c')).toMatch(/No ticket, meeting or session is linked/)
+    expect(guidePrompt(d, '/r/pr-1.diff', '/c')).toMatch(/"asks"[\s\S]*"extra"[\s\S]*"slop"[\s\S]*"security"/)
+    expect(guidePrompt(d, '/r/pr-1.diff', '/c')).not.toMatch(/"flow"/)
+    expect(reviewPrompt(d, '/r/pr-1.diff', '/c', [], undefined, [], [], '/r/pr-1.context.md')).toMatch(/"ctx"[^\n]*never mention sessions or meetings/)
   })
   it('tests alone with a report, or together waiting for the user; both keep evidence for the PR', () => {
     const d = { number: 12, title: 't', repo: 'a/x', head: 'h', base: 'main', body: '' } as Parameters<typeof testPrompt>[0]
