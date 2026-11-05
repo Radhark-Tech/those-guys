@@ -427,7 +427,7 @@ describe('updates', () => {
     const { c, update } = await bootUpdate({ answers: [2], seen })
     await update.checkForUpdate()
     expect(seen[0].options).toMatchObject({ message: 'Those guys 9.9.9 is available', buttons: ['Install and restart', 'Open on GitHub', 'Later'], cancelId: 2 })
-    expect(h.run.mock.calls.map(([cmd]) => cmd)).toEqual(['gh', 'gh', 'hdiutil', 'ditto', 'hdiutil']) // downloaded and copied out before asking
+    expect(h.run.mock.calls.map(([cmd]) => cmd)).toEqual(['gh', 'gh', 'hdiutil', 'ditto', 'hdiutil', 'codesign']) // downloaded, copied out and checked whole before asking
     expect(h.spawn).not.toHaveBeenCalled()
     expect(c.sent('app.requestQuit')).toHaveLength(0)
     // the same release is offered once per run
@@ -454,7 +454,8 @@ describe('updates', () => {
     await update.checkForUpdate()
     await vi.waitFor(() => expect(c.sent('app.requestQuit')).toHaveLength(1))
     const cmds = h.run.mock.calls.map(([cmd]) => cmd)
-    expect(cmds).toEqual(['gh', 'gh', 'hdiutil', 'ditto', 'hdiutil'])
+    expect(cmds).toEqual(['gh', 'gh', 'hdiutil', 'ditto', 'hdiutil', 'codesign'])
+    expect(h.run.mock.calls[5][1]).toEqual(['--verify', '--deep', '--strict', expect.stringMatching(/next\.app\.part$/)]) // a damaged copy is never staged
     expect(h.run.mock.calls[1][1]).toEqual(expect.arrayContaining(['release', 'download', 'v9.9.9', '-p', `*_${arch}.dmg`]))
     expect(h.spawn).toHaveBeenCalledTimes(1)
     const [sh, args, opts] = h.spawn.mock.calls[0] as [string, string[], any]
@@ -462,7 +463,8 @@ describe('updates', () => {
     expect(opts).toMatchObject({ detached: true, stdio: 'ignore' })
     expect(args[0]).toBe('-c')
     expect(args[3]).toBe(APP) // the running bundle, three levels above the executable
-    expect(args[1]).toMatch(/mv "\$1" "\$2\.old"[\s\S]*open "\$1"/)
+    expect(args[1]).toMatch(/codesign --verify --deep --strict "\$N"[\s\S]*mv "\$P" "\$N\.old"[\s\S]*open "\$P"/) // only a whole, signed copy goes in
+    expect(args.slice(5)).toEqual([expect.stringMatching(/update\.log$/), String(process.ppid), '1'])
     expect(c.sent('app.exit')).toHaveLength(0) // never a forced exit: a cancelled quit keeps the app
   })
 
@@ -473,9 +475,12 @@ describe('updates', () => {
     const { c, update } = await bootUpdate({ answers: [0] })
     await update.checkForUpdate()
     await vi.waitFor(() => expect(c.sent('app.requestQuit')).toHaveLength(1))
-    const script = (h.spawn.mock.calls[0][1] as string[])[1]
-    expect(script).toContain(`kill -0 ${process.ppid}`)
-    expect(script).not.toContain(`kill -0 ${process.pid}`)
+    const args = h.spawn.mock.calls[0][1] as string[]
+    expect(args[1]).toContain('while kill -0 "$4"')
+    expect(args[6]).toBe(String(process.ppid))
+    expect(args[6]).not.toBe(String(process.pid))
+    // then for what the sidecar started from the bundle (an agent's claude, meetingd), stopped after a while: it isn't moved away under them
+    expect(args[1]).toMatch(/pgrep -qf -- "\$PAT"[\s\S]*pkill -9 -f -- "\$PAT"[\s\S]*mv "\$P"/)
   })
 
   it('Install after Later swaps in the copy staged then: one download', async () => {

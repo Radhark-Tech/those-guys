@@ -35,3 +35,46 @@ describe('releaseAsset', () => {
     expect(releaseAsset('Those guys_0.27.0_x64.dmg', 'darwin', 'arm64')).toBe(false)
   })
 })
+
+describe.runIf(process.platform === 'darwin')('the macOS swap', async () => {
+  const { SWAP } = await import('./update')
+  const { execFileSync, spawn } = await import('node:child_process')
+  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  /** A minimal app bundle, ad hoc signed unless `signed` is false; `marker` says which one it is. */
+  const bundle = (dir: string, marker: string, signed = true) => {
+    mkdirSync(join(dir, 'Contents/MacOS'), { recursive: true })
+    copyFileSync('/bin/sleep', join(dir, 'Contents/MacOS/app'))
+    writeFileSync(join(dir, 'Contents/Info.plist'), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>app</string><key>CFBundleIdentifier</key><string>test.${marker}</string></dict></plist>`)
+    writeFileSync(join(dir, 'Contents/marker'), marker)
+    if (signed) execFileSync('codesign', ['-s', '-', '--force', '--deep', dir])
+  }
+  const swap = (p: string, n: string, log: string) => execFileSync('/bin/sh', ['-c', SWAP, 'sh', p, n, log, '999999', '0', '1'])
+
+  it('waits for what still runs from the app, stops it, then swaps in the new copy', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'tg-swap-'))
+    const p = join(root, 'Those guys.app'), n = join(root, 'next.app'), log = join(root, 'update.log')
+    bundle(p, 'old')
+    bundle(n, 'new')
+    const left = spawn(join(p, 'Contents/MacOS/app'), ['60'], { stdio: 'ignore' }) // an agent's claude, still going after quit
+    const gone = new Promise<NodeJS.Signals | null>((ok) => left.once('exit', (_, sig) => ok(sig)))
+    swap(p, n, log)
+    expect(readFileSync(join(p, 'Contents/marker'), 'utf8')).toBe('new')
+    expect(existsSync(`${n}.old`)).toBe(false)
+    expect(await gone).toBe('SIGKILL') // stopped before the bundle moved
+    expect(readFileSync(log, 'utf8')).toMatch(/still running after 1 s, stopped: \d+ .*Those guys\.app\/Contents\/MacOS\/app 60[\s\S]*updated/)
+  }, 20000)
+
+  it('keeps the installed app when the new copy is damaged', () => {
+    const root = mkdtempSync(join(tmpdir(), 'tg-swap-'))
+    const p = join(root, 'Those guys.app'), n = join(root, 'next.app'), log = join(root, 'update.log')
+    bundle(p, 'old')
+    bundle(n, 'new')
+    writeFileSync(join(n, 'Contents/MacOS/app'), 'cut short') // what macOS emptying old temp files leaves
+    swap(p, n, log)
+    expect(readFileSync(join(p, 'Contents/marker'), 'utf8')).toBe('old')
+    expect(existsSync(n)).toBe(false) // gone, so the next check downloads it again
+    expect(readFileSync(log, 'utf8')).toMatch(/the new copy is damaged: kept the installed app/)
+  }, 20000)
+})

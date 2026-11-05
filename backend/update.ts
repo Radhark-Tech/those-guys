@@ -46,12 +46,14 @@ async function installWin(tag: string): Promise<void> {
 }
 
 const exists = (p: string) => access(p).then(() => true, () => false)
+/** Whether a bundle is whole and signed as shipped: macOS empties old temp files in place, which leaves a staged copy missing parts. */
+const intact = (bundle: string) => run('codesign', ['--verify', '--deep', '--strict', bundle], { timeout: 120000 }).then(() => true, () => false)
 // Pulls the release DMG with `gh` (no quarantine flag, so no Gatekeeper prompt) and copies the app out, ahead of
 // asking: Install then only swaps it in. One folder per release, so a copy staged before a restart is used again.
 async function prepare(tag: string): Promise<string> {
   const dir = join(tmpdir(), `those-guys-update-${tag}`)
   const next = join(dir, 'next.app')
-  if (await exists(next)) return next // renamed into place only once complete
+  if ((await exists(next)) && (await intact(next))) return next // renamed into place only once complete
   await rm(dir, { recursive: true, force: true })
   await mkdir(dir, { recursive: true })
   await run('gh', ['release', 'download', tag, '-R', REPO, '-p', GLOB, '-D', dir], { timeout: 600000 })
@@ -66,6 +68,7 @@ async function prepare(tag: string): Promise<string> {
   } finally {
     await run('hdiutil', ['detach', mnt, '-force']).catch(() => {})
   }
+  if (!(await intact(`${next}.part`))) throw new Error(t('The downloaded app is damaged. Try again, or download it from GitHub.'))
   await rename(`${next}.part`, next)
   await rm(join(dir, dmg), { force: true })
   return next
@@ -80,6 +83,33 @@ function stage(tag: string): Promise<string> {
   return p
 }
 
+/**
+ * The macOS swap, run detached with: the installed bundle ($1), the staged one ($2), the log ($3), the app's pid to wait
+ * for ($4), whether to relaunch ($5, 0 in tests) and how long to wait for what's left ($6, 30 s). It waits for the app to quit (the shell; the quit dialog can still cancel,
+ * the swap then happens on the next quit), then for everything still running from the bundle: the sidecar is killed on quit,
+ * not what it started, so an agent's claude (Resources/claude), meetingd or a language server can still be going. 30 s, then
+ * they're stopped: moving the bundle away under them crashed them. It swaps only a staged copy that's whole and signed,
+ * moves the old bundle aside first and puts it back if the new one can't take its place, and writes each step to the log.
+ * Launch Services then forgets the staged copy and re-reads the installed one: a copy of another version known to it keeps
+ * WidgetKit from redrawing the widgets.
+ */
+export const SWAP = `P=$1 N=$2 LOG=$3
+log() { printf '%s %s\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"$LOG"; }
+while kill -0 "$4" 2>/dev/null; do sleep 0.2; done
+log "the app quit: updating $P"
+PAT="$(printf '%s' "$P" | sed 's/[][\\.*^$+?(){}|]/\\\\&/g')/Contents/"
+end=$(($(date +%s) + \${6:-30}))
+while pgrep -qf -- "$PAT" && [ "$(date +%s)" -lt "$end" ]; do sleep 0.3; done
+if pgrep -qf -- "$PAT"; then log "still running after \${6:-30} s, stopped: $(pgrep -lf -- "$PAT" | tr '\\n' ' ')"; pkill -9 -f -- "$PAT"; sleep 1; fi
+if ! codesign --verify --deep --strict "$N" >>"$LOG" 2>&1; then
+  log "the new copy is damaged: kept the installed app"; rm -rf "$N"
+elif mv "$P" "$N.old"; then
+  if mv "$N" "$P"; then log "updated"; rm -rf "$N.old"; else log "couldn't put the new copy in place: the installed app is back"; mv "$N.old" "$P"; fi
+else log "couldn't move the installed app aside: kept it"; fi
+[ "$5" = 0 ] && exit 0
+LS=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$LS" -u "$N"; "$LS" -f "$P"; open "$P"`
+
 // Swaps the staged app over the running bundle once this process exits, then relaunches.
 // Permissions survive only if every build is signed with the same certificate (build.mac.identity).
 async function install(tag: string): Promise<void> {
@@ -88,13 +118,8 @@ async function install(tag: string): Promise<void> {
   const movable = !current.startsWith('/Volumes/') && !current.includes('/AppTranslocation/') && (await access(dirname(current), constants.W_OK).then(() => true, () => false))
   if (!movable) throw new Error(t('Move Those guys to Applications (or a folder you can write to) and try again.'))
   const next = await stage(tag)
-  // Waits for the app to quit (the shell, our parent; the quit dialog can still cancel, the swap then happens on the next quit).
-  // Moves the old bundle aside first and puts it back if the new one can't take its place. Launch Services then forgets the
-  // staged copy and re-reads the installed one: a copy of another version known to it keeps WidgetKit from redrawing the widgets.
-  const script = `while kill -0 ${process.ppid} 2>/dev/null; do sleep 0.2; done
-LS=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-mv "$1" "$2.old" && { mv "$2" "$1" || mv "$2.old" "$1"; }; rm -rf "$2.old"; "$LS" -u "$2"; "$LS" -f "$1"; open "$1"`
-  spawn('/bin/sh', ['-c', script, 'sh', current, next], { detached: true, stdio: 'ignore' }).unref()
+  await mkdir(app.path('logs'), { recursive: true })
+  spawn('/bin/sh', ['-c', SWAP, 'sh', current, next, join(app.path('logs'), 'update.log'), String(process.ppid), '1'], { detached: true, stdio: 'ignore' }).unref()
   app.quit()
 }
 

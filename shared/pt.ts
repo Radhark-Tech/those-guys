@@ -2423,4 +2423,5 @@ export const PT: Record<string, string> = {
   'Copy the review scorecard to clipboard': 'Copiar o placar da revisão para a área de transferência',
   'Left out of the next guide. Rewrite it to drop it now.': 'Fica de fora do próximo guia. Reescreva para tirar agora.',
   'Intent': 'Intenção',
+  'The downloaded app is damaged. Try again, or download it from GitHub.': 'O app baixado está danificado. Tente de novo, ou baixe pelo GitHub.',
 }
