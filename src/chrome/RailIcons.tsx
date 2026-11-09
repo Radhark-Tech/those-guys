@@ -53,6 +53,7 @@ export function RailIcon({ name, set = 'critters' }: { name: RailIconName; set?:
 
 // Settings' sections, one drawing for all three sets: Critters show the eyes, Alive leaves them out, Solid knocks them out
 const SETTINGS = {
+  bar: <><rect className="f" x="2.5" y="15" width="19" height="5" rx="2" /><rect x="2.5" y="4" width="19" height="16" rx="3" /><path d="M5.5 17.5h3M11 17.5h2M16 17.5h2.5" /></>,
   notify: <><path className="f" d="M6 9.5a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15.5 6 9.5z" /><path d="M10 20.5a2.2 2.2 0 0 0 4 0" /><g className="eyes"><circle cx="10" cy="11" r="1.2" /><circle cx="14" cy="11" r="1.2" /></g></>,
   sidebar: <><rect className="f" x="2.5" y="4" width="7" height="16" rx="2.5" /><rect x="2.5" y="4" width="19" height="16" rx="3" /><path d="M5 8.5h2M5 12h2M5 15.5h2" /></>,
   app: <><rect className="f" x="2.5" y="3.5" width="19" height="14" rx="3" /><path d="M8.5 21h7M12 17.5V21" /><g className="eyes"><circle cx="9.5" cy="10.5" r="1.3" /><circle cx="14.5" cy="10.5" r="1.3" /></g></>,

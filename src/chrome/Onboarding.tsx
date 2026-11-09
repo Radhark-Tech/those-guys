@@ -3,7 +3,7 @@ import { call, canRecordMeetings, errText, isLinux, isWin, kbd, OS } from '../ap
 import { create } from 'zustand'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import type { Prefs, FoundProject, RailSection } from '../../shared/contracts'
+import type { BarItem, Prefs, FoundProject, RailSection } from '../../shared/contracts'
 import type { Detected } from '../look'
 import { AGENT_NAME, SOUNDS, type Sound, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../shared/types'
 import { LANGS, dateLocale, notesIn, t, type Lang, type LangPref } from '../../shared/i18n'
@@ -73,6 +73,9 @@ export const usePortSuggest = () => useProfile((s) => s.prefs?.portSuggest) !== 
 export const useAutocomplete = () => useProfile((s) => s.prefs?.autocomplete) !== false
 /** The Steps strip over a chat; on unless turned off. */
 export const useStepsPref = () => useProfile((s) => s.prefs?.steps) !== false
+const NO_BAR: BarItem[] = []
+/** Status bar items turned off in Settings. */
+export const useBarHidden = () => useProfile((s) => s.prefs?.barHidden ?? NO_BAR)
 /** The recap on coming back to a chat: off, or how it looks (a card unless set to one line). */
 export const useRecapPref = () => useProfile((s) => (s.prefs?.recap === false ? null : s.prefs?.recapStyle ?? 'card'))
 
@@ -447,6 +450,23 @@ export function Onboarding() {
 const SECTIONS: [RailSection, string][] = [['code', t('Code')], ['review', t('Review')], ['skills', 'Skills'], ['artifacts', t('Artifacts')], ['workflows', t('Workflows & teams')], ['meetings', t('Meetings')], ['tasks', t('Tasks')]]
 
 /** Which sections the sidebar shows: all but Sessions can go, and the Console is off until turned on. */
+/** What the status bar at the bottom of the window shows. */
+function BarSettings() {
+  const off = useBarHidden()
+  const items: [BarItem, string, string][] = [
+    ['repo', t('Open repo'), t('The project’s page on GitHub (or wherever its remote is).')],
+    ['env', t('Edit .env'), t('Opens the project’s .env in Code, also with ⌘E.')],
+    ['workflows', t('Workflows'), t('Run the project’s workflows in one click; ▾ lists them all and makes a new one.')],
+    ['usage', t('Usage limits'), t('How much of each agent account’s limit the project’s chats have used.')],
+    ['clock', t('Clock'), t('The time, at the right end.')],
+  ]
+  return (
+    <div className="tgls">
+      {items.map(([k, label, hint]) => <Toggle key={k} on={!off.includes(k)} set={(v) => setPref({ barHidden: v ? off.filter((x) => x !== k) : [...off, k] })} label={label} hint={hint} />)}
+    </div>
+  )
+}
+
 function SidebarSettings() {
   const on = useConsole()
   const hidden = useHidden()
@@ -911,7 +931,7 @@ function EditorSettings() {
   )
 }
 
-type SettingsTab = 'profile' | 'notify' | 'theme' | 'code' | 'sidebar' | 'app' | 'cli' | 'review' | 'meetings' | 'calendar' | 'sync' | 'history'
+type SettingsTab = 'profile' | 'notify' | 'theme' | 'code' | 'sidebar' | 'bar' | 'app' | 'cli' | 'review' | 'meetings' | 'calendar' | 'sync' | 'history'
 
 /** Settings, at a tab (the What's new panel opens the command line's). */
 export function openSettings(tab: SettingsTab) {
@@ -950,6 +970,7 @@ export function Settings() {
     ['theme', '--dev', t('Appearance'), () => <><ThemePick /><LangPick /><FontPick /><AccountColors /></>],
     ['code', '--claude', t('Editor'), () => <EditorSettings />],
     ['sidebar', '--codex', t('Sidebar'), () => <SidebarSettings />],
+    ['bar', '--tunnel', t('Status bar'), () => <BarSettings />],
     ['app', '--brand', 'App', () => <AppSettings />],
     !isWin && ['cli', '--ok', t('Command line'), () => <CliCommands />],
     ['review', '--ok', t('Review'), () => <ReviewSettings />],

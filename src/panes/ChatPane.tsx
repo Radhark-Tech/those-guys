@@ -281,7 +281,7 @@ export const md = (text: string): ReactNode[] =>
   })
 
 // memo: the composer re-renders its pane on every keystroke; the history only changes with its entries
-export const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice }) {
+export const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model, end }: { pid: string; chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice; end?: ReactNode }) {
   const renderEntries = useDeferredValue(entries)
   const cwd = useApp((s) => s.chats[chatId]?.meta.cwd) // where its relative file links point
   // your messages can be edited and resent, except in a worker (read only), a PR's read-only chat and an orchestrator (its workers would lose track)
@@ -294,7 +294,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
     if (renderEntries.slice(seen.current).some((e) => e.t === 'user')) stick.current = true // you just sent (its turn_start lands in the same batch): follow it
     seen.current = renderEntries.length
     if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight
-  }, [renderEntries.length, busy])
+  }, [renderEntries.length, busy, !!end]) // the recap coming in at the end: keep it in view
   useEffect(() => { // the composer or find bar growing shrinks it: keep the end in view
     const el = ref.current!
     const ro = new ResizeObserver(() => { if (stick.current) el.scrollTop = el.scrollHeight })
@@ -310,6 +310,30 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
   // the message that opened each Antigravity account's conversation here: agy got the instructions as text with it
   // ponytail: by the chat's first turn on that account; a session agy lost or a compact starting over isn't marked
   const asText = new Set<number>()
+  // the agent's narration between its tool calls (not a turn's answer, the text after its last call): shown smaller
+  const mid = new Set<number>()
+  let said: number[] = []
+  renderEntries.forEach((e, i) => {
+    if (e.t === 'text') said.push(i)
+    else if (e.t === 'tool_start') (said.forEach((j) => mid.add(j)), (said = []))
+    else if (e.t === 'user' || e.t === 'turn_end') said = []
+  })
+  // turns that ended: their working-out (narration between calls, the calls) folds into one line over the answer
+  const ended = new Set<number>()
+  let opened = -1
+  renderEntries.forEach((e, i) => {
+    if (e.t === 'turn_start') opened = i
+    else if (e.t === 'turn_end' && opened >= 0) ended.add(opened)
+  })
+  const work = new Map<number, { at: number[]; names: string[] }>() // by turn: where its working-out is in `out`, and the calls
+  let turnAt = -1
+  const working = (name?: string) => {
+    if (!ended.has(turnAt)) return
+    const w = work.get(turnAt) ?? { at: [], names: [] }
+    work.set(turnAt, w)
+    w.at.push(out.length)
+    if (name) w.names.push(name)
+  }
   const agyIn = new Set<string>()
   let lastUser = -1
   renderEntries.forEach((e, i) => {
@@ -340,6 +364,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
   }
   renderEntries.forEach((e, i) => {
     const k = i
+    if (e.t === 'turn_start') turnAt = i
     if (e.t === 'turn_start') (ac = `var(${acctColor(e.accountId)})`), (accountId = e.accountId)
     if (e.t === 'user') (asked = e.text), (turnFrom = i)
     const at = ac ? { ['--ac' as any]: ac } : undefined
@@ -356,8 +381,9 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
       case 'text': {
         // The CLI runs some commands (/permissions, /plugin…) only in its terminal UI: one click runs it there, same account and folder.
         const cmd = /^\/\S+ isn't available in this environment\.?$/.test(e.text.trim()) && asked.startsWith('/') ? terminalCmd(accountId, asked) : ''
+        if (mid.has(i)) working()
         out.push(
-          <div key={k} className="say" style={at}>
+          <div key={k} className={mid.has(i) ? 'say mid' : 'say'} style={at}>
             {cached(proseCache, e, (e) => prose(e.text))}
             {cmd && <div><button className="btn go fix" onClick={() => addPane(pid, 'shell', { cmd, name: asked.split(/\s/)[0] })}>{t('Run in terminal')}</button> <span className="res">{t('opens Claude Code in a shell pane')}</span></div>}
           </div>
@@ -369,11 +395,12 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         const tc = { name: e.name, summary: e.summary, r: results.get(e.id), ts: e.ts }
         const wf = e.name === 'Workflow' ? flows.get(e.id) : undefined // once it ended; while it runs, the bar over the composer follows it
         if (wf) out.push(<div key={k} style={at}><ToolLine {...tc} /><WorkflowCard chatId={chatId} wf={wf} /></div>)
-        else if (EDITS.has(e.name) || tc.r?.blocked) out.push(<div key={k} style={at}><ToolLine {...tc} /></div>) // a blocked one shows where it happened
+        else if (EDITS.has(e.name) || tc.r?.blocked) (working(e.name), out.push(<div key={k} style={at}><ToolLine {...tc} /></div>)) // a blocked one shows where it happened
         // nothing rendered since this run's last call: it joins the run
-        else if (run && run.at === out.length) run.calls.push(tc)
+        else if (run && run.at === out.length) (ended.has(turnAt) && work.get(turnAt)?.names.push(e.name), run.calls.push(tc))
         else {
           run = { at: out.length + 1, calls: [tc], live: { on: false } }
+          working(e.name)
           out.push(<ToolRun key={k} style={at} calls={run.calls} live={run.live} />)
         }
         break
@@ -457,6 +484,15 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
   })
 
   // the run still going: its last few calls show as they happen
+  // each ended turn's working-out as one line where it began; open, it shows as it ran
+  const skip = new Set<number>()
+  const folds = new Map<number, ReactNode>()
+  for (const [turn, w] of work) {
+    if (w.at.length < 2 && !w.at.some((j) => mid.has(j))) continue // a single run of calls already folds itself
+    w.at.slice(1).forEach((j) => skip.add(j))
+    folds.set(w.at[0], <WorkFold key={`w${turn}`} names={w.names} style={(out[w.at[0]] as { props?: { style?: object } })?.props?.style}>{w.at.map((j) => out[j])}</WorkFold>)
+  }
+  const view = out.flatMap((n, j) => (skip.has(j) ? [] : folds.has(j) ? [folds.get(j)] : [n]))
   const tail = run as { at: number; live: { on: boolean } } | null // set in the loop above, which TS can't follow
   if (tail && busy && tail.at === out.length) tail.live.on = true
   return (
@@ -470,8 +506,9 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
           <span className="keys"><span><kbd>/</kbd> {t('commands')}</span><span><kbd>↑</kbd> {t('past prompts')}</span><span><kbd>⇧Tab</kbd> {t('plan')}</span><span><kbd>⌘↑↓</kbd> {t('effort')}</span></span>
         </div>
       )}
-      {out}
+      {view}
       {busy && <div className="spin"><i>✻</i> {t('Working…')} <Elapsed since={renderEntries.findLast((e) => e.t === 'turn_start')?.ts} /> {t('(enter to steer · tab to queue · esc to interrupt)')}</div>}
+      {end}
       <Jump scroller={ref} n={renderEntries.filter((e) => e.t === 'text' || e.t === 'tool_start').length} />
     </div>
   )
@@ -587,6 +624,19 @@ function ToolRun({ calls, style, live }: { calls: ToolCall[]; style?: object; li
         <span className="bl">●</span> {head} <svg className="chev" viewBox="0 0 24 24" aria-hidden><path d="M9 6l6 6-6 6" /></svg>
       </button>
       {open && calls.map((c, i) => <div key={i} className="runi"><ToolLine {...c} /></div>)}
+    </div>
+  )
+}
+
+/** A finished turn's working-out (what the agent said between its calls, and the calls) as one line; click to see it as it ran. */
+function WorkFold({ names, style, children }: { names: string[]; style?: object; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className={`wfold${open ? ' open' : ''}`} style={style}>
+      <button className="run" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="bl">●</span> {names.length ? toolDigest(names) : t('Thought it through')} <svg className="chev" viewBox="0 0 24 24" aria-hidden><path d="M9 6l6 6-6 6" /></svg>
+      </button>
+      {open && <div className="wbody">{children}</div>}
     </div>
   )
 }
@@ -1495,9 +1545,9 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
     <>
       {steps && <StepsBar s={steps} busy={busy} size={stepsSize} setSize={setStepsSize} color={color} />}
       {find > 0 && <FindBar watch={entries} tick={find} onClose={endFind} />}
-      <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} />
+      <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model}
+        end={recap && <RecapCard r={recap} since={since} line={recapStyle === 'line'} onClose={() => { dismiss(); setGuess(null) }} />} />
       <WorkflowBars chatId={chatId} />
-      {recap && <RecapCard r={recap} since={since} line={recapStyle === 'line'} onClose={() => { dismiss(); setGuess(null) }} />}
       <WorktreeStrip chatId={chatId} busy={busy} />
       <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})` }}>
         {search && (

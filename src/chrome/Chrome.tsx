@@ -1,13 +1,13 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
-import { useApp, set, get, curSession, isDraft, acctColor, acctIcon, acctName, shown, toast, tabsOf, sideSid, sideSession, SideCtx, type ChatState } from '../state/store'
+import { useApp, set, get, curSession, isDraft, acctColor, acctLogo, acctName, shown, toast, tabsOf, sideSid, sideSession, SideCtx, type ChatState } from '../state/store'
 import { addProject, showProject, closeProject, openProject, splitProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, duplicateSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick } from '../state/actions'
 import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem } from '../ui'
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../shared/types'
 import { call, errText, isWin, kbd, OS } from '../api'
 import { WinControls } from './WinControls'
-import { Avatar, setPref, pickPalette, useRailIcons, useCalRail, useConsole, useHidden, useTaskBadge, useReviewBadge, usePrefsLoaded } from './Onboarding'
+import { Avatar, setPref, pickPalette, useRailIcons, useCalRail, useConsole, useHidden, useTaskBadge, useReviewBadge, usePrefsLoaded, useBarHidden } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
 import { isFresh } from '../tasks/fresh'
 import { PortsButton } from './Ports'
@@ -684,7 +684,7 @@ function UsagePop() {
         const rows = Object.values(limits).filter((l) => l.accountId === a.id)
         return (
           <div key={a.id} style={{ display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px solid var(--line)', paddingTop: 8 }}>
-            <span><span style={{ color: `var(${acctColor(a.id)})` }}>{acctIcon(a.id)}</span> {acctName(a.id)}</span>
+            <span><span style={{ color: `var(${acctColor(a.id)})` }}>{acctLogo(a.id)}</span> {acctName(a.id)}</span>
             {rows.length ? rows.map((l) => (
               <span key={l.kind} className="um mono" style={{ ['--c' as any]: `var(${acctColor(a.id)})`, ['--v' as any]: `${Math.round((l.utilization ?? 0) * 100)}%`, fontSize: 11 }}>
                 {l.kind.replace('five_hour', '5h').replace('seven_day', t('week'))}<em style={{ width: 120 }} /><b>{l.utilization != null ? Math.round(l.utilization * 100) + '%' : l.status}</b>
@@ -788,70 +788,81 @@ export function BranchPop({ pid }: { pid: string }) {
 }
 
 /** The project's workflows, one click each (the first few; the rest in a menu). A run in this folder shows as a spinner. */
-function WorkflowButtons({ pid }: { pid: string }) {
+const BarIcon = ({ d }: { d: string }) => <svg className="g" viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>
+const GLOBE = 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18'
+const KEY = 'M8 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM10.8 12.2L19 4M16 7l2 2M14 9l2 2'
+const PLAY = 'M7 5l12 7-12 7z'
+
+/** The project's workflows as one chip: Run the first (or the one last run), ▾ for the rest and a new one. A spinner while one runs, a red dot when its last run failed (it opens the run). */
+function WorkflowChip({ pid }: { pid: string }) {
   const path = useApp((s) => s.projects.find((p) => p.id === pid)?.path)
   const wfs = useApp(useShallow((s) => s.workflows.filter((w) => !w.error && !!path && w.projects.includes(path))))
-  if (!path || !wfs.length) return null
   const last = (w: Workflow) => w.runs?.find((r) => r.cwd === path)
   const busy = (w: Workflow) => ['running', 'needs'].includes(last(w)?.status ?? '')
-  const tip = (w: Workflow) => [busy(w) ? t('Running') : t('Run {name} in this project', { name: w.name }), last(w)?.status === 'error' && t('the last run failed (dot opens it)')].filter(Boolean).join(' · ')
-  const btn = (w: Workflow) => (
-    <button key={w.id} className="bact wfb" disabled={busy(w)} title={tip(w)} onClick={() => runWorkflow(w.id, path)}>
-      {busy(w) ? <span className="led busy" style={{ ['--sc' as any]: 'var(--tunnel)' }} />
-        : last(w)?.status === 'error' && <span className="led on" role="button" aria-label={t('Open the failed run')} style={{ ['--sc' as any]: 'var(--err)' }} onClick={(e) => { e.stopPropagation(); openWorkflow(w.id, last(w)!.chatId) }} />}
-      {w.name}
-    </button>
-  )
+  const all = (el: HTMLElement) => menuAt(el, [
+    { heading: t('Workflows: an agent runs them here, on its own') },
+    ...wfs.map((w) => ({ icon: <BarIcon d={PLAY} />, label: busy(w) ? `${w.name} · ${t('running')}` : w.name, disabled: busy(w), onClick: () => runWorkflow(w.id, path!) })),
+    ...(wfs.length ? [{ sep: true }] : []),
+    { label: t('New workflow…'), onClick: () => set({ view: 'workflows' }) },
+  ], true)
+  if (!path) return null
+  const w = wfs.find(busy) ?? wfs[0]
+  if (!w) return <button className="bchip" title={t('A prompt an agent runs here in one click or on a schedule')} onClick={() => set({ view: 'workflows' })}><BarIcon d={PLAY} />{t('New workflow…')}</button>
+  const failed = last(w)?.status === 'error'
   return (
-    <>
-      {wfs.slice(0, 4).map(btn)}
-      {wfs.length > 4 && (
-        <button className="bact" onClick={(e) => menuAt(e.currentTarget, [
-          { heading: 'Workflows' },
-          ...wfs.slice(4).map((w) => ({ label: w.name, disabled: busy(w), onClick: () => runWorkflow(w.id, path) })),
-        ])}>{t('{n} more', { n: wfs.length - 4 })} <svg className="ico" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg></button>
-      )}
-    </>
+    <span className="bwf">
+      <button disabled={busy(w)} title={t('{name}: a workflow of this project. An agent runs its prompt here, on its own.', { name: w.name })} onClick={() => runWorkflow(w.id, path)}>
+        {busy(w) ? <span className="led busy" style={{ ['--sc' as any]: 'var(--tunnel)' }} /> : <BarIcon d={PLAY} />}
+        <span className="nm">{t('Run: {name}', { name: w.name })}</span>
+        {failed && !busy(w) && <span className="led on" role="button" title={t('The last run failed: open it')} style={{ ['--sc' as any]: 'var(--err)' }} onClick={(e) => { e.stopPropagation(); openWorkflow(w.id, last(w)!.chatId) }} />}
+      </button>
+      <button title={t('All workflows')} aria-label={t('All workflows')} onClick={(e) => all(e.currentTarget)}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg></button>
+    </span>
   )
 }
 
-/** Side `i`'s status bar: its project's branch, workflows and .env; the clock on the last side. */
+/** The repo's web page and its .env files, looked up once per project: the bar shows only what works. */
+const barInfo = new Map<string, Promise<{ url?: string; env: boolean }>>()
+function useBarInfo(pid: string | null) {
+  const [info, setInfo] = useState<{ url?: string; env: boolean } | null>(null)
+  useEffect(() => {
+    setInfo(null)
+    if (!pid) return
+    let live = true
+    if (!barInfo.has(pid)) barInfo.set(pid, Promise.all([call('git:remote', pid).catch(() => undefined), call('fs:list', pid).then((fs) => fs.some((f) => !f.dir && /^\.env/.test(f.name)), () => false)]).then(([url, env]) => ({ url: url ?? undefined, env })))
+    barInfo.get(pid)!.then((x) => live && setInfo(x))
+    return () => void (live = false)
+  }, [pid])
+  return info
+}
+const hostName = (url: string) => (/github\.com/.test(url) ? 'GitHub' : /gitlab/.test(url) ? 'GitLab' : /bitbucket/.test(url) ? 'Bitbucket' : new URL(url).hostname)
+
+/** Side `i`'s status bar: the project's repo page, .env and workflows, then usage and the clock (each can be hidden in Settings → Status bar). */
 export function StatusBar({ i }: { i: number }) {
   const pid = useApp((s) => s.sides[i]?.pid ?? null)
   const last = useApp((s) => i === s.sides.length - 1)
-  const st = useApp((s) => (pid ? s.git[pid] : null))
   const limits = useApp((s) => s.limits)
+  const off = useBarHidden()
+  const info = useBarInfo(pid)
   const used = useApp(useShallow((s) => [...new Set(Object.values(s.chats).filter((c) => c.meta.projectId === pid && !c.meta.done).map((c) => c.meta.model.accountId))]))
-  const openRepo = async () => {
-    const url = await call('git:remote', pid!)
-    url ? window.open(url) : toast(t('This repo has no remote.')) // the main window opens it in the browser
-  }
   return (
     <div className="bar">
-      {st ? (
-        <>
-          <button className="bseg" title={st.files.map((f) => `${f.code} ${f.path}`).join('\n') || t('Clean')} onClick={(e) => popAt(e.currentTarget, <BranchPop pid={pid!} />)}>
-            ⎇ <span className="mono">{st.branch}</span> <span style={{ color: 'var(--faint)' }}>⌄</span>{st.ahead > 0 && <span className="ah">↑{st.ahead}</span>}{st.behind > 0 && <span className="ah">↓{st.behind}</span>}
-            {st.dirty ? <span className="dy">●{st.dirty}</span> : <span className="cl">✓</span>}
-          </button>
-          <button className="bact" onClick={openRepo}>{t('Open repo')}</button>
-        </>
-      ) : <span className="bseg" style={{ color: 'var(--faint)' }}>{pid && st === null ? t('not a git repo') : ''}</span>}
-      {pid && <WorkflowButtons pid={pid} />}
-      {pid && <button className="bseg envb" title={kbd(t('Open .env in Code ⌘E'))} onClick={(e) => openEnv(pid, e.currentTarget)}>⚙ .env</button>}
+      {pid && info?.url && !off.includes('repo') && <button className="bchip" title={info.url} onClick={() => window.open(info.url)}><BarIcon d={GLOBE} />{t('Open on {host}', { host: hostName(info.url) })}</button>}
+      {pid && info?.env && !off.includes('env') && <button className="bchip" title={t('Open the project’s .env in Code')} onClick={(e) => openEnv(pid, e.currentTarget)}><BarIcon d={KEY} />{t('Edit .env')} <kbd>{kbd('⌘E')}</kbd></button>}
+      {pid && !off.includes('workflows') && <WorkflowChip pid={pid} />}
       <div className="right">
-        <button onClick={(e) => popAt(e.currentTarget, <UsagePop />)} title={t('Usage limits')}>
+        {!off.includes('usage') && <button onClick={(e) => popAt(e.currentTarget, <UsagePop />)} title={t('Usage limits')}>
           {used.length ? used.map((id) => {
             const l = limits[`${id}:five_hour`] ?? limits[`${id}:seven_day`]
             const v = l?.utilization != null ? Math.round(l.utilization * 100) : null
             return (
               <span key={id} className={`um${v != null && v > 70 ? ' hot' : ''}`} style={{ ['--c' as any]: `var(${acctColor(id)})`, ['--v' as any]: `${v ?? 0}%` }}>
-                <i>{acctIcon(id)}</i>{acctName(id).split(' · ')[1]}{v != null && <><em /><b>{v}%</b></>}
+                <i>{acctLogo(id)}</i>{acctName(id).split(' · ')[1]}{v != null && <><em /><b>{v}%</b></>}
               </span>
             )
           }) : t('usage')}
-        </button>
-        {last && <Clock />}
+        </button>}
+        {last && !off.includes('clock') && <Clock />}
       </div>
     </div>
   )

@@ -515,9 +515,13 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tui .u .ebar .go:hover { background:var(--text); color:var(--pane); filter:brightness(1.1) }
 @container pane (max-width:420px) { .tui .u, .tui .u.editing { max-width:100%; width:100% } .tui .u .ub { width:100% } }
 /* The agent's answers read as prose; tool lines and code stay monospace. */
-.tui .say { font:13.5px/1.6 var(--sans); color:var(--text); max-width:84ch }
+.tui .say { font:13.5px/1.6 var(--sans); color:var(--text) }
 .tui .say code { font-family:var(--mono); font-size:.88em; padding:1px 5px; border-radius:4px; background:var(--raised) }
 .tui .say .mh { font-weight:650 }
+/* narration between tool calls: a quiet line with them, so a turn reads as steps then its answer */
+.tui .say.mid { font-size:12.5px; line-height:1.5; color:var(--muted); margin:-4px 0 }
+.tui .wfold .wbody { display:flex; flex-direction:column; gap:10px; margin:8px 0 2px 4px; padding-left:12px; border-left:2px solid var(--line) }
+.tui .wfold .wbody .say.mid { margin:0 }
 .tui .say .mdc pre { font:12px/1.6 var(--mono) }
 .tui .say .mdt { font-size:12.5px }
 /* The run still going: a spinner, its time, and its last three calls coming in */
@@ -802,7 +806,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .brpick .brrow.sel .note { background:var(--pane) }
 .brpick .foot { border-top:1px solid var(--line); padding:8px 4px 0; font-size:11px; color:var(--faint) }
 /* A chat picked back up after a while: what it's about, what got done, what's waiting */
-.recap { flex:none; margin:0 10px 4px; padding:9px 12px 10px; border:1px solid color-mix(in srgb, var(--tunnel) 35%, var(--line)); border-radius:10px; background:color-mix(in srgb, var(--tunnel) 6%, var(--pane)); font-size:12.5px; line-height:1.55; color:var(--text); max-height:40%; overflow:auto; animation:tailin .3s ease-out }
+.recap { flex:none; margin:4px 0 0; padding:9px 12px 10px; white-space:normal; font-family:var(--sans); border:1px solid color-mix(in srgb, var(--tunnel) 35%, var(--line)); border-radius:10px; background:color-mix(in srgb, var(--tunnel) 6%, var(--pane)); font-size:12.5px; line-height:1.55; color:var(--text); animation:tailin .3s ease-out }
 .recap .rh { display:flex; align-items:center; gap:7px; margin-bottom:4px; font-size:11.5px; font-weight:600; color:var(--tunnel) }
 .recap .rh small { font-weight:400; color:var(--faint) }
 .recap .rh .g { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex:none }
@@ -812,7 +816,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .recap dl { display:grid; grid-template-columns:auto 1fr; gap:2px 14px; margin:0; font-size:12px }
 .recap dt { color:var(--faint) } .recap dd { margin:0 }
 .recap code { font:11px var(--mono); color:var(--tunnel) }
-.recap.line { display:flex; align-items:flex-start; gap:8px; margin:0 14px 4px; padding:2px 0; border:0; border-radius:0; background:none; font:12px/1.6 var(--mono); color:var(--muted) }
+.recap.line { display:flex; align-items:flex-start; gap:8px; margin:0; padding:2px 0; border:0; border-radius:0; background:none; font:12px/1.6 var(--mono); color:var(--muted) }
 .recap.line > span { flex:1; min-width:0 }
 .recap.line b { color:var(--tunnel); font-weight:600 }
 .recap.line button { display:grid; place-items:center; width:20px; height:20px; border-radius:4px; color:var(--faint); flex:none }
@@ -1104,6 +1108,17 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .bseg:hover, .bact:hover:not(:disabled) { background:var(--raised); color:var(--text) }
 .bseg .ah { color:var(--tunnel) } .bseg .dy { color:var(--warn) } .bseg .cl { color:var(--ok) }
 .bar .right { margin-left:auto; display:flex; flex:none }
+/* The project's actions: an icon and what each does; the workflows as Run + ▾ */
+.bchip, .bwf > button { display:flex; align-items:center; gap:6px; padding:0 10px; white-space:nowrap; color:var(--muted) }
+.bchip:hover, .bwf > button:hover:not(:disabled) { background:var(--raised); color:var(--text) }
+.bchip .g, .bwf .g { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; flex:none }
+.bchip kbd { font:10px var(--mono); padding:0 4px; border:1px solid var(--line2); border-radius:3px; color:var(--faint) }
+.bwf { display:flex; align-items:stretch; margin-left:4px; color:var(--tunnel) }
+.bwf > button { color:var(--tunnel) } .bwf > button:hover:not(:disabled) { color:var(--tunnel); background:color-mix(in srgb, var(--tunnel) 12%, transparent) }
+.bwf > button + button { padding:0 6px; border-left:1px solid color-mix(in srgb, var(--tunnel) 25%, transparent) }
+.bwf .nm { max-width:220px; overflow:hidden; text-overflow:ellipsis }
+.bwf .led { width:7px; height:7px }
+.um i .g, .um i svg { width:13px; height:13px; display:block }
 /* a long branch name gives way (ellipsis) instead of pushing usage and the clock out */
 .bar > .bseg:first-child { min-width:0; overflow:hidden } .bar > .bseg:first-child .mono { min-width:0; overflow:hidden; text-overflow:ellipsis }
 .bar .right > * { display:flex; align-items:center; gap:8px; padding:0 10px; border-left:1px solid var(--line) }

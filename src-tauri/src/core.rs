@@ -195,6 +195,9 @@ fn valid_pref(key: &str, value: &Value) -> bool {
                 matches!(value.as_str(), Some("code" | "review" | "skills" | "artifacts" | "workflows" | "meetings" | "tasks"))
             })
         }),
+        "barHidden" => value.as_array().is_some_and(|values| {
+            values.iter().all(|value| matches!(value.as_str(), Some("repo" | "env" | "workflows" | "usage" | "clock")))
+        }),
         "installAsked" => value.as_array().is_some_and(|values| {
             values
                 .iter()

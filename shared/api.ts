@@ -856,6 +856,7 @@ export const PrefsPatchSchema = z.object({
   steps: z.boolean(),
   recap: z.boolean(),
   recapStyle: z.enum(['card', 'line']),
+  barHidden: z.array(z.enum(['repo', 'env', 'workflows', 'usage', 'clock'])),
 }).partial().strict()
 
 export const WorkflowSchema = z.object({

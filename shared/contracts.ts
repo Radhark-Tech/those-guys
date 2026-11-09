@@ -91,7 +91,10 @@ export interface Prefs {
   /** A reminder of what a chat is about when you come back to it; on unless turned off. `line`: one line like Claude Code's, else a card. */
   recap?: boolean
   recapStyle?: 'card' | 'line'
+  /** Status bar items turned off in Settings → Status bar. */
+  barHidden?: BarItem[]
 }
+export type BarItem = 'repo' | 'env' | 'workflows' | 'usage' | 'clock'
 
 export type RailSection = 'code' | 'review' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'tasks'
 
