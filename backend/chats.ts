@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { desktop, notify, Window, type Page } from '../sidecar/host'
 import { AGENT_NAME, QUICK, SOUNDS, isStage, type Sound } from '../shared/types'
+import type { Recap } from '../shared/contracts'
 import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
 import { load, save, appendLine, appendLineAsync, appending, flushAppends, readLines, dataDir, replaceFile } from './store'
 import { log } from './log'
@@ -17,7 +18,7 @@ import { basename, join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { getPrefs } from './look'
 import { commandsFor, expandCodexPrompt } from './agents/commands'
-import { pathFor, wslOf } from './platform'
+import { execIn, freshPath, pathFor, which, wslOf } from './platform'
 import { dateLocale, t } from '../shared/i18n'
 
 let metas: Record<string, ChatMeta> | null = null
@@ -304,6 +305,67 @@ export function forkChat(id: string): ChatMeta {
   logs.set(meta.id, copied)
   append(meta.id, { t: 'notice', text: t('Forked from “{title}”.', { title: src.title }), ts: Date.now() })
   return meta
+}
+
+/**
+ * Editing user message `index`: the log is cut just before it and each agent session that took part from there on is
+ * dropped, so the resent message (the renderer sends it next) starts that agent afresh with the kept log as its handoff
+ * pack; the others are told only what they missed, as always. Files the dropped turns changed stay as they are.
+ * ponytail: Claude could resume at the kept turn's last chain entry (resumeSessionAt) and keep its tool results; worth it if the pack loses too much
+ */
+export async function editMessage(id: string, index: number) {
+  const meta = all()[id]
+  if (!meta) throw new Error(t('That chat no longer exists.'))
+  if (isBusy(id)) throw new Error(t('Stop the chat first (esc), then edit.'))
+  const log = logOf(id)
+  if (log[index]?.t !== 'user') throw new Error(t('That message is no longer in the chat.'))
+  await flushAppends()
+  const kept = log.slice(0, index)
+  const took = new Set(log.slice(index).flatMap((e) => (e.t === 'turn_start' ? [e.accountId] : [])))
+  mkdirSync(join(dataDir(), 'chats'), { recursive: true })
+  writeFileSync(chatLogFile(id) + '.tmp', kept.map((e) => JSON.stringify(e) + '\n').join(''))
+  replaceFile(chatLogFile(id) + '.tmp', chatLogFile(id))
+  logs.set(id, kept)
+  const sessions = Object.fromEntries(Object.entries(meta.sessions).filter(([acct, s]) => !took.has(acct) && s.seenUpTo <= index))
+  update(id, { sessions, ...(took.size && { ctx: 0 }) })
+}
+
+const RECAP = 'You remind a developer what a chat with their coding agent was about, now that they come back to it after a while. ' +
+  'Reply with exactly these four lines and nothing else, written in the language the user wrote in (keep the words Goal, Done, Waiting and Next as they are):\n' +
+  'Goal: <one sentence: what they are doing, naming the concrete thing>\n' +
+  'Done: <what got done so far, short, comma-separated>\n' +
+  'Waiting: <what is still open: a question the agent asked them, a failing check, an unanswered review; none if nothing is>\n' +
+  'Next: <the prompt they would most likely send next, under 12 words, in their own voice; none if the work is finished>'
+/** The branch's PR, as one line for the recap: its checks and the reviews and comments on it. '' with none (or no gh). */
+async function prLine(cwd: string): Promise<string> {
+  if (!which('gh')) freshPath()
+  const r = await execIn('gh', ['pr', 'view', '--json', 'number,state,statusCheckRollup,reviews,comments'], { cwd, timeout: 15_000 }).catch(() => null)
+  if (!r) return ''
+  try {
+    const pr = JSON.parse(r.stdout)
+    const checks: any[] = pr.statusCheckRollup ?? []
+    const state = (c: any) => String(c.conclusion || c.state || c.status || '').toUpperCase()
+    const ci = !checks.length ? '' : checks.some((c) => /FAIL|ERROR|CANCEL|TIMED/.test(state(c))) ? 'checks failing' : checks.some((c) => /PENDING|QUEUED|IN_PROGRESS|EXPECTED/.test(state(c))) ? 'checks running' : 'checks passed'
+    const notes = [...(pr.reviews ?? []), ...(pr.comments ?? [])].filter((x: any) => x.body?.trim() || x.state === 'CHANGES_REQUESTED')
+    const who = [...new Set(notes.map((x: any) => `@${x.author?.login ?? '?'}`))].join(', ')
+    return [`#${pr.number} ${String(pr.state).toLowerCase()}`, ci, notes.length ? `${notes.length} review comment${notes.length > 1 ? 's' : ''} from ${who}` : ''].filter(Boolean).join(', ')
+  } catch {
+    return ''
+  }
+}
+/** A chat picked back up: what it's about, done and waiting, written by the cheapest model there is. null with none. */
+export async function recap(id: string): Promise<Recap | null> {
+  const meta = all()[id]
+  if (!meta) return null
+  const said = logOf(id).flatMap((e) => (e.t === 'user' ? [`User: ${e.text}`] : e.t === 'text' ? [`Agent: ${e.text}`] : e.t === 'tool_start' && /^(Edit|Write|MultiEdit)$/.test(e.name) ? [`(edited ${e.summary})`] : [])).slice(-40).map((s) => s.slice(0, 800))
+  if (!said.some((s) => s.startsWith('Agent:'))) return null
+  const pr = meta.projectId && meta.projectId !== QUICK ? await prLine(cwdOf(meta)) : ''
+  const out = await cheapOnce(RECAP, `${pr ? `The pull request of the branch the chat works on: ${pr}\n\n` : ''}The chat:\n${said.join('\n')}`).catch((err) => (log('chats', `recap ${id}: ${err?.message ?? err}`), ''))
+  const line = (k: string) => new RegExp(`^\\W*${k}\\W*:\\s*(.+)$`, 'mi').exec(out)?.[1].trim()
+  const none = (s?: string) => (!s || /^(none|nada|nenhum[a]?|-)\.?$/i.test(s) ? undefined : s)
+  const goal = line('Goal')
+  if (!goal) return null
+  return { goal, done: line('Done') ?? '', waiting: none(line('Waiting')), next: none(line('Next'))?.replace(/^["'“]|["'”]$/g, '') }
 }
 
 /* ---------- sync (sync.ts): a chat travels as its log plus the meta that isn't tied to this computer ---------- */

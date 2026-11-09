@@ -73,6 +73,8 @@ export const usePortSuggest = () => useProfile((s) => s.prefs?.portSuggest) !== 
 export const useAutocomplete = () => useProfile((s) => s.prefs?.autocomplete) !== false
 /** The Steps strip over a chat; on unless turned off. */
 export const useStepsPref = () => useProfile((s) => s.prefs?.steps) !== false
+/** The recap on coming back to a chat: off, or how it looks (a card unless set to one line). */
+export const useRecapPref = () => useProfile((s) => (s.prefs?.recap === false ? null : s.prefs?.recapStyle ?? 'card'))
 
 export function setPref(patch: Partial<Prefs>) {
   useProfile.setState((s) => ({ prefs: { ...s.prefs, ...patch } }))
@@ -527,6 +529,17 @@ function AppSettings() {
     <div className="tgls">
       <Toggle on={!!p.awake} set={(v) => setPref({ awake: v })} label={isWin ? t('Keep the PC awake') : isLinux ? t('Keep Linux awake') : t('Keep Mac awake')} hint={t('While the app is open. Closing the lid still sleeps unless an external display is connected.')} />
       <Toggle on={p.steps !== false} set={(v) => setPref({ steps: v })} label={t('Show the agent’s steps in chats')} hint={kbd(t('A strip over each chat with the agent’s plan and what it’s doing now. Click it to see the steps; ⌘⇧W opens them, makes them full size, then closes them.'))} />
+      <Toggle on={p.recap !== false} set={(v) => setPref({ recap: v })} label={t('Recap when you come back to a chat')} hint={t('Back on a chat you left 3 minutes or more ago, a short reminder of what it’s about, what got done and what’s waiting, with the next step as ghost text. Written by the cheapest model.')} />
+      {p.recap !== false && (
+        <label className="tgl">
+          <span>{t('Recap style')}<small>{t('A card over the composer, or one line in the chat like Claude Code’s.')}</small></span>
+          <select value={p.recapStyle ?? 'card'} onChange={(e) => setPref({ recapStyle: e.target.value as 'card' | 'line' })}>
+            <option value="card">those guys</option>
+            <option value="line">Claude Code</option>
+          </select>
+        </label>
+      )}
+      <WorktreePref />
       {isWin && (
         <>
           <Toggle on={!!p.mcp} set={(v) => setPref({ mcp: v })} label={t('Let agents control this app')} hint={t('Claude Code in a terminal can open projects, chats and panes here.')} />
@@ -537,6 +550,35 @@ function AppSettings() {
         </>
       )}
     </div>
+  )
+}
+
+/** Where a chat's own worktree goes (the composer's branch chip, Worktree). */
+function WorktreePref() {
+  const p = useProfile((s) => s.prefs) ?? {}
+  const pick = async () => {
+    const d = await call('projects:pickDir', p.worktreeDir ?? '', t('Where should chats’ worktrees go?'))
+    if (d) setPref({ worktreeAt: 'custom', worktreeDir: d })
+    return !!d
+  }
+  return (
+    <>
+      <label className="tgl">
+        <span>{t('Worktrees for chats go')}<small>{t('A chat set to Worktree in its branch chip gets its own folder there, one per branch.')}</small></span>
+        <select value={p.worktreeAt === 'custom' && !p.worktreeDir ? 'app' : p.worktreeAt ?? 'app'} onChange={(e) => {
+          const v = e.target.value as 'app' | 'beside' | 'custom'
+          if (v === 'custom' && !p.worktreeDir) void pick()
+          else setPref({ worktreeAt: v })
+        }}>
+          <option value="app">{t('In ~/those-guys/worktrees')}</option>
+          <option value="beside">{t('Next to the project, as with git worktree add ../repo-branch')}</option>
+          <option value="custom">{t('In a folder you pick')}</option>
+        </select>
+      </label>
+      {p.worktreeAt === 'custom' && p.worktreeDir && (
+        <div className="onbrow"><code className="wtdir" title={p.worktreeDir}>{p.worktreeDir}</code><button className="btn" onClick={() => void pick()}>{t('Change…')}</button></div>
+      )}
+    </>
   )
 }
 

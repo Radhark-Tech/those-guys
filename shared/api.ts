@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t, type Lang } from './i18n'
-import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release } from './contracts'
+import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release, Recap, WorktreeBranches, WorktreeStat } from './contracts'
 
 /** The editor's file provider gets errors as values, so VS Code can map them to its own codes. */
 export type Provided<T> = { ok: true; value: T } | { ok: false; code: string; message: string }
@@ -162,6 +162,20 @@ export interface Calls {
 
   'chats:create': (projectId: string, model: ModelChoice, mode?: PermissionMode) => ChatMeta
   'chats:fork': (id: string) => ChatMeta
+  /** Cut the log just before user message `index` to resend it edited: the agents that took part from there start over from the kept log. */
+  'chats:edit': (id: string, index: number) => void
+  /** A short reminder of the chat for picking it back up; null with no model that can write one. */
+  'chats:recap': (id: string) => Recap | null
+  'worktree:branches': (projectId: string) => WorktreeBranches
+  /** The chat (not started yet) works on `branch` in a worktree of its own; `create`: a new branch from the base. Returns the folder. */
+  'worktree:open': (chatId: string, branch: string, create: boolean) => string
+  /** Back to the project folder, before the first message. */
+  'worktree:local': (chatId: string) => void
+  /** Sessions closed: their clean worktrees go; returns the folders kept for their changes. */
+  'worktree:release': (chatIds: string[]) => string[]
+  'worktree:stat': (chatId: string) => WorktreeStat | null
+  /** Merges the chat's branch into the base in the project folder; returns the base. */
+  'worktree:merge': (chatId: string) => string
   'chats:get': (id: string) => { meta: ChatMeta; entries: LogEntry[]; busy: boolean }
   /** Flush queued chat log writes before the app quits. */
   'chats:flush': () => void
@@ -581,6 +595,14 @@ export const ARGS: { [K in CallName]: string } = {
   'skills:import': 's s s b?',
   'chats:create': `s o ${MODES.join('|')}?`,
   'chats:fork': 's',
+  'chats:edit': 's n',
+  'chats:recap': 's',
+  'worktree:branches': 's',
+  'worktree:open': 's s b',
+  'worktree:local': 's',
+  'worktree:release': 's[]',
+  'worktree:stat': 's',
+  'worktree:merge': 's',
   'chats:get': 's',
   'chats:flush': '',
   'chats:send': 's s s[]?',
@@ -813,6 +835,8 @@ export const PrefsPatchSchema = z.object({
   installAsked: z.array(z.enum(['claude', 'codex', 'opencode', 'antigravity'])),
   updateAsked: z.object({ claude: z.string(), codex: z.string(), opencode: z.string(), antigravity: z.string() }).partial().strict(),
   reviewCheckout: z.enum(['worktree', 'branch']),
+  worktreeAt: z.enum(['app', 'beside', 'custom']),
+  worktreeDir: z.string().max(1000),
   reviewLang: z.enum(['app', 'en', 'pt-BR']),
   calNudge: z.boolean(),
   calRail: z.boolean(),
@@ -830,6 +854,8 @@ export const PrefsPatchSchema = z.object({
   portSuggest: z.boolean(),
   autocomplete: z.boolean(),
   steps: z.boolean(),
+  recap: z.boolean(),
+  recapStyle: z.enum(['card', 'line']),
 }).partial().strict()
 
 export const WorkflowSchema = z.object({

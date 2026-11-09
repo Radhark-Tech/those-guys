@@ -30,6 +30,7 @@ import * as meetings from './meetings'
 import { startDictation, stopDictation } from './dictate'
 import * as tasks from './tasks'
 import * as prs from './prs'
+import * as worktrees from './worktrees'
 import { watchSnapKeys } from './snap'
 import * as quick from './quick'
 import * as slack from './slack'
@@ -204,9 +205,9 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
   }
 })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:last', 'prs:state', 'prs:file', 'prs:context', 'prs:sourcesMissing', 'prs:copyScorecard', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename', 'history:sync', 'history:prompts', 'install:missing', 'chats:commands', 'chats:complete', 'agents:outdated', 'links:take', 'antigravity:noAuto'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:last', 'prs:state', 'prs:file', 'prs:context', 'prs:sourcesMissing', 'prs:copyScorecard', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename', 'history:sync', 'history:prompts', 'install:missing', 'chats:commands', 'chats:complete', 'worktree:stat', 'worktree:branches', 'agents:outdated', 'links:take', 'antigravity:noAuto'])
 // What the user typed stays out of the log.
-const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'tasks:connect', 'chats:send', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build'])
+const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'tasks:connect', 'chats:send', 'chats:edit', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build'])
 
 // Imports run one at a time, so two at once can't bring in the same session twice.
 let queue: Promise<unknown> = Promise.resolve()
@@ -263,7 +264,8 @@ function registerIpc() {
   fallback('fs:all', (_e, projectId: string) => allFiles(projectPath(projectId)))
   fallback('fs:search', (_e, projectId: string, q: string, o) => search(projectPath(projectId), q, o ?? {}))
   fallback('fs:reveal', (_e, projectId, path) => {
-    if (path.startsWith(projectPath(projectId))) desktop.reveal(normalize(path))
+    // a chat's own worktree is outside its project folder
+    if (path.startsWith(projectPath(projectId)) || chats.allChats().some((m) => m.worktree && m.cwd && samePath(m.cwd, path))) desktop.reveal(normalize(path))
   })
   // ports
   handle('ports:list', () => ports.list())
@@ -398,6 +400,14 @@ function registerIpc() {
     return meta
   })
   handle('chats:fork', (_e, id) => chats.forkChat(id))
+  handle('chats:edit', (_e, id, index) => chats.editMessage(id, index))
+  handle('chats:recap', (_e, id) => chats.recap(id))
+  handle('worktree:branches', (_e, projectId) => worktrees.branches(projectId))
+  handle('worktree:open', (_e, id, branch, create) => worktrees.openTree(id, branch, create))
+  handle('worktree:local', (_e, id) => worktrees.toLocal(id))
+  handle('worktree:release', (_e, ids) => worktrees.release(ids))
+  handle('worktree:stat', (_e, id) => worktrees.stat(id))
+  handle('worktree:merge', (_e, id) => worktrees.merge(id))
   handle('chats:quick', () => chats.allChats().filter((m) => m.projectId === QUICK))
   handle('chats:get', (_e, id) => chats.getChat(id))
   handle('chats:flush', () => chats.flushLogs())
@@ -735,6 +745,7 @@ app.ready().then(() => {
   })
   sync.setProjects(() => projects)
   prs.setProjects(() => projects)
+  worktrees.setProjectLookup((id) => projects.find((p) => p.id === id))
   sync.onSettings((p) => (prefsChanged(p), chats.send('prefs:changed', p))) // another computer's
   chats.onTurnEnd(sync.syncLater)
   chats.armSchedules()

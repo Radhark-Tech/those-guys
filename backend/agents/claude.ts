@@ -421,7 +421,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
         o.emit({ t: 'notice', text: auth.length > 1 ? t('{servers} need sign-in. Run /mcp or use the MCP button.', { servers }) : t('{servers} needs sign-in. Run /mcp or use the MCP button.', { servers }) })
       }
       const ctx = lastInput ? Math.round((lastInput / contextWindowOf(o.account, o.model)) * 100) : undefined
-      o.emit({ t: 'turn_end', ctx, costUsd: m.total_cost_usd })
+      o.emit({ t: 'turn_end', ctx, costUsd: m.total_cost_usd, ...((m as any).usage?.output_tokens && { tokens: (m as any).usage.output_tokens }) })
     }
   }
 }

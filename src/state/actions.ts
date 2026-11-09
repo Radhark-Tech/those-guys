@@ -775,6 +775,9 @@ export async function closeSession(pid: string, id: string, kind?: Pane['kind'])
   const s = w.sessions.find((x) => x.id === id)!
   const owned = s.panes.map((sid) => w.panes[sid]).filter(Boolean)
   await endPanes(owned)
+  // its chats' own worktrees go with it, unless they hold changes
+  const trees = owned.flatMap((p) => (p.chatId && get().chats[p.chatId]?.meta.worktree ? [p.chatId] : []))
+  if (trees.length) void call('worktree:release', trees).then((kept) => kept.forEach((dir) => toast(t('Kept the worktree {dir}: it has changes.', { dir }))), (e) => toast(errText(e)))
   updWs(pid, (w) => {
     const panes = { ...w.panes }
     s.panes.forEach((sid) => delete panes[sid])

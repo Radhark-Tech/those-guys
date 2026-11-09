@@ -175,9 +175,13 @@ pub fn take_files(data_dir: &Path, files: &[String]) -> Result<Value, String> {
 fn valid_pref(key: &str, value: &Value) -> bool {
     match key {
         "mcp" | "awake" | "notify" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
-        | "snapshots" | "console" | "portSuggest" | "autocomplete" | "taskBadge" | "reviewBadge" | "autoSummary" => value.is_boolean(),
+        | "snapshots" | "console" | "portSuggest" | "autocomplete" | "taskBadge" | "reviewBadge" | "autoSummary"
+        | "steps" | "linear" | "recap" => value.is_boolean(),
         "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "monoFont" | "sound"
         | "railIcons" | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
+        "recapStyle" => matches!(value.as_str(), Some("card" | "line")),
+        "worktreeAt" => matches!(value.as_str(), Some("app" | "beside" | "custom")),
+        "worktreeDir" => value.as_str().is_some_and(|dir| dir.len() <= 1000),
         "editor" => value.is_object(),
         "termFont" => value.as_u64().is_some_and(|size| size <= 40),
         "summaryModel" => value.as_object().is_some_and(|model| {

@@ -1,5 +1,5 @@
 import { Fragment, memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { useApp, get, useVisible, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, effortsOf, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
+import { useApp, get, set, useVisible, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, effortsOf, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
 import { addPane, enqueue, sendToShell, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
 import { call, errText, isWin, slash, kbd, mod, OS } from '../api'
 import { popAt, closePop, menuAt, openMenu, noAutocorrect, type MenuItem } from '../ui'
@@ -8,17 +8,18 @@ import { marked } from 'marked'
 import { ModelPicker } from './ModelPicker'
 import { WorkflowBars, WorkflowCard } from './WorkflowCard'
 import { AgentPet } from './AgentMark'
-import { EDITS, toolDigest } from './digest'
+import { EDITS, toolDigest, turnStats } from './digest'
 import type { BlockedAction, LogEntry, ModelChoice, PlanReply, Question, SlashCommand, Team, WorkflowView } from '../../shared/types'
-import type { PastPrompt } from '../../shared/contracts'
+import type { PastPrompt, Recap } from '../../shared/contracts'
 import { envCmd, shq } from '../../shared/os'
 import { dateLocale, t } from '../../shared/i18n'
 import { showArtifact } from '../chrome/Artifacts'
-import { useAutocomplete, useStepsPref } from '../chrome/Onboarding'
+import { useAutocomplete, useRecapPref, useStepsPref } from '../chrome/Onboarding'
 import { StepsBar, type StepsSize } from './Steps'
 import { turnSteps } from './turnSteps'
 import { McpCard } from '../chrome/Mcp'
 import { useDictation } from './Dictate'
+import { BranchChip, WorktreeStrip } from './Worktree'
 
 /** How long the running prompt has been going, in minutes; ticks while shown. */
 function Elapsed({ since }: { since?: number }) {
@@ -221,14 +222,21 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   )
 }
 
-/** Agent text with its fenced code blocks and markdown tables (a header row, a |---| line, rows) as such; the rest as terminal text. */
+/** A line of agent text: a markdown heading bold, a - or * bullet as a dot, the rest as is. */
+const mdLine = (l: string, k: number): ReactNode => {
+  const h = /^#{1,6}\s+(.*)$/.exec(l)
+  if (h) return <b key={k} className="mh">{inline(h[1])}</b>
+  const li = /^(\s*)[-*]\s+(.*)$/.exec(l)
+  return <Fragment key={k}>{li ? <>{li[1]}• {inline(li[2])}</> : inline(l)}</Fragment>
+}
+/** Agent text with its fenced code blocks and markdown tables (a header row, a |---| line, rows) as such; headings and bullets marked; the rest as text. */
 export const prose = (text: string): ReactNode[] => {
   const lines = text.split('\n')
   const out: ReactNode[] = []
   let from = 0
   const flush = (to: number, trim = false) => {
     while (trim && to > from && !lines[to - 1].trim()) to-- // the blank line before a code block is its margin
-    if (to > from) out.push(<Fragment key={out.length}>{inline(lines.slice(from, to).join('\n'))}</Fragment>)
+    if (to > from) out.push(<Fragment key={out.length}>{lines.slice(from, to).flatMap((l, i) => (i ? ['\n', mdLine(l, from + i)] : [mdLine(l, from + i)]))}</Fragment>)
   }
   for (let i = 0; i < lines.length; i++) {
     const f = FENCE.exec(lines[i])
@@ -276,6 +284,8 @@ export const md = (text: string): ReactNode[] =>
 export const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model }: { pid: string; chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice }) {
   const renderEntries = useDeferredValue(entries)
   const cwd = useApp((s) => s.chats[chatId]?.meta.cwd) // where its relative file links point
+  // your messages can be edited and resent, except in a worker (read only), a PR's read-only chat and an orchestrator (its workers would lose track)
+  const editable = useApp((s) => { const m = s.chats[chatId]?.meta; return !!m && !m.lead && !m.team && m.mode !== 'review' })
   const ref = useRef<HTMLDivElement>(null)
   const first = renderEntries.findIndex((e) => e.t !== 'switch') // model switches alone don't count as a conversation
   const stick = useRef(true)
@@ -321,19 +331,23 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
   let ac = '' // lines take the color of the model whose turn they belong to
   let accountId = ''
   let asked = '' // the last thing the user sent, for a command to rerun in the terminal
-  let run: { at: number; calls: ToolCall[] } | null = null // the tool run being folded; its calls array is filled in place before render
+  let run: { at: number; calls: ToolCall[]; live: { on: boolean } } | null = null // the tool run being folded; its calls array is filled in place before render
+  let turnFrom = 0 // where the turn being rendered started, for its numbers at its end
+  // what Edit on each of your messages would drop: the turns after it, and whether they changed files
+  const later = (i: number) => {
+    const rest = renderEntries.slice(i + 1)
+    return { turns: rest.filter((e) => e.t === 'user').length + 1, edits: rest.some((e) => e.t === 'tool_start' && EDITS.has(e.name)) }
+  }
   renderEntries.forEach((e, i) => {
     const k = i
     if (e.t === 'turn_start') (ac = `var(${acctColor(e.accountId)})`), (accountId = e.accountId)
-    if (e.t === 'user') asked = e.text
+    if (e.t === 'user') (asked = e.text), (turnFrom = i)
     const at = ac ? { ['--ac' as any]: ac } : undefined
     switch (e.t) {
       case 'user':
         out.push(
-          <div key={k} className="u">
-            {links(e.text)}{e.images && <Thumbs names={e.images} />}
-            {asText.has(i) && <div className="sub" title={t('agy has no system prompt, so the project instructions go as text before your first message. The model may treat them as something you said.')}>{t('+ project instructions, sent as text with this message')}</div>}
-          </div>
+          <UserMsg key={k} chatId={chatId} index={i} e={e} edit={!editable ? undefined : busy ? null : later(i)}
+            sub={asText.has(i) && <div className="sub" title={t('agy has no system prompt, so the project instructions go as text before your first message. The model may treat them as something you said.')}>{t('+ project instructions, sent as text with this message')}</div>} />
         )
         break
       case 'turn_start':
@@ -343,8 +357,8 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         // The CLI runs some commands (/permissions, /plugin…) only in its terminal UI: one click runs it there, same account and folder.
         const cmd = /^\/\S+ isn't available in this environment\.?$/.test(e.text.trim()) && asked.startsWith('/') ? terminalCmd(accountId, asked) : ''
         out.push(
-          <div key={k} style={at}>
-            <span className="bl">●</span> {cached(proseCache, e, (e) => prose(e.text))}
+          <div key={k} className="say" style={at}>
+            {cached(proseCache, e, (e) => prose(e.text))}
             {cmd && <div><button className="btn go fix" onClick={() => addPane(pid, 'shell', { cmd, name: asked.split(/\s/)[0] })}>{t('Run in terminal')}</button> <span className="res">{t('opens Claude Code in a shell pane')}</span></div>}
           </div>
         )
@@ -352,15 +366,15 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
       }
       case 'tool_start': {
         if (e.name === 'AskUserQuestion' || e.name === 'ExitPlanMode') break // shown as the question / plan itself
-        const tc = { name: e.name, summary: e.summary, r: results.get(e.id) }
+        const tc = { name: e.name, summary: e.summary, r: results.get(e.id), ts: e.ts }
         const wf = e.name === 'Workflow' ? flows.get(e.id) : undefined // once it ended; while it runs, the bar over the composer follows it
         if (wf) out.push(<div key={k} style={at}><ToolLine {...tc} /><WorkflowCard chatId={chatId} wf={wf} /></div>)
         else if (EDITS.has(e.name) || tc.r?.blocked) out.push(<div key={k} style={at}><ToolLine {...tc} /></div>) // a blocked one shows where it happened
         // nothing rendered since this run's last call: it joins the run
         else if (run && run.at === out.length) run.calls.push(tc)
         else {
-          run = { at: out.length + 1, calls: [tc] }
-          out.push(<ToolRun key={k} style={at} calls={run.calls} />)
+          run = { at: out.length + 1, calls: [tc], live: { on: false } }
+          out.push(<ToolRun key={k} style={at} calls={run.calls} live={run.live} />)
         }
         break
       }
@@ -431,17 +445,23 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         )
         break
       }
-      case 'turn_end':
-        out.push(<Fragment key={k} />)
+      case 'turn_end': {
+        const s = turnStats(renderEntries.slice(turnFrom, i + 1))
+        out.push(s.ms >= 3000 || s.files.length ? <TurnLine key={k} pid={pid} root={cwd} s={s} /> : <Fragment key={k} />)
         break
+      }
       case 'mcp':
         out.push(<McpCard key={k} pid={pid} aid={e.accountId} chat={cwd ? chatId : undefined} />)
         break
     }
   })
 
+  // the run still going: its last few calls show as they happen
+  const tail = run as { at: number; live: { on: boolean } } | null // set in the loop above, which TS can't follow
+  if (tail && busy && tail.at === out.length) tail.live.on = true
   return (
     <div className="tui" data-pid={pid} data-root={cwd} ref={ref} onScroll={(ev) => { const t = ev.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40 }}>
+      <Pin scroller={ref} />
       {first < 0 && (
         <div className="empty">
           <span className="pet" style={{ color: `var(${acctColor(model.accountId)})` }}><AgentPet provider={acct(model.accountId)?.account.provider} /></span>
@@ -452,6 +472,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
       )}
       {out}
       {busy && <div className="spin"><i>✻</i> {t('Working…')} <Elapsed since={renderEntries.findLast((e) => e.t === 'turn_start')?.ts} /> {t('(enter to steer · tab to queue · esc to interrupt)')}</div>}
+      <Jump scroller={ref} n={renderEntries.filter((e) => e.t === 'text' || e.t === 'tool_start').length} />
     </div>
   )
 })
@@ -518,7 +539,7 @@ const terminalCmd = (accountId: string, text: string) => {
   return envCmd(dir ? { CLAUDE_CONFIG_DIR: dir } : {}, `claude ${shq(text.trim(), isWin)}`, isWin)
 }
 
-type ToolCall = { name: string; summary: string; r?: Extract<LogEntry, { t: 'tool_result' }> }
+type ToolCall = { name: string; summary: string; r?: Extract<LogEntry, { t: 'tool_result' }>; ts?: number }
 
 function ToolLine({ name, summary, r }: ToolCall) {
   return (
@@ -529,18 +550,171 @@ function ToolLine({ name, summary, r }: ToolCall) {
   )
 }
 
-/** A run of lookups as one line, like the CLI; click for every call. The one still running shows under it. */
-function ToolRun({ calls, style }: { calls: ToolCall[]; style?: object }) {
+/** m:ss since `from`, ticking every second while shown. */
+function Since({ from }: { from?: number }) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const i = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(i)
+  }, [])
+  if (!from) return null
+  const s = Math.max(0, Math.floor((now - from) / 1000))
+  return <>{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</>
+}
+
+/**
+ * A run of lookups as one line, like the CLI; click for every call. While it runs (`live`, set in place by the
+ * transcript) its last three calls show under it as they come, the current one bright, with the time it's been going.
+ */
+function ToolRun({ calls, style, live }: { calls: ToolCall[]; style?: object; live: { on: boolean } }) {
   const [open, setOpen] = useState(false)
   const failed = calls.filter((c) => c.r && !c.r.ok).length
-  const live = calls.at(-1)!.r ? null : calls.at(-1)!
+  const head = <>{toolDigest(calls.map((c) => c.name))}{failed > 0 && <span className="er"> · {t('{n} failed', { n: failed })}</span>}</>
+  if (live.on && !open)
+    return (
+      <div style={style} className="trun live">
+        <button className="run" aria-expanded={false} onClick={() => setOpen(true)}>
+          <span className="sp" aria-hidden /> {head} <em><Since from={calls[0].ts} /></em>
+        </button>
+        <div className="tail">
+          {calls.slice(-3).map((c, i, a) => <div key={calls.length - a.length + i} className={c.r ? (c.r.ok ? 'was' : 'was er') : 'now'}>{c.name}({c.summary})</div>)}
+        </div>
+      </div>
+    )
   return (
-    <div style={style}>
+    <div style={style} className="trun">
       <button className="run" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="bl">●</span> {toolDigest(calls.map((c) => c.name))}{failed > 0 && <span className="er"> · {t('{n} failed', { n: failed })}</span>} <svg className="chev" viewBox="0 0 24 24" aria-hidden><path d="M9 6l6 6-6 6" /></svg>
+        <span className="bl">●</span> {head} <svg className="chev" viewBox="0 0 24 24" aria-hidden><path d="M9 6l6 6-6 6" /></svg>
       </button>
-      {open ? calls.map((c, i) => <div key={i} className="runi"><ToolLine {...c} /></div>)
-        : live && <div className="runi res">⎿  {live.name}({live.summary})</div>}
+      {open && calls.map((c, i) => <div key={i} className="runi"><ToolLine {...c} /></div>)}
+    </div>
+  )
+}
+
+const dur = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60_000)}m ${String(Math.round((ms % 60_000) / 1000)).padStart(2, '0')}s`)
+const kilo = (n: number) => (n < 1000 ? String(n) : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`)
+/** Under a finished turn: how long it took, what the agent wrote, and the lines its edits changed in how many files (a menu of them). */
+function TurnLine({ pid, root, s }: { pid: string; root?: string; s: ReturnType<typeof turnStats> }) {
+  const open = (el: HTMLElement) => {
+    const base = root ?? get().projects.find((p) => p.id === pid)?.path ?? ''
+    menuAt(el, s.files.map((f) => ({ label: f, onClick: () => void openInCode(pid, /^([a-z]:)?[\\/]/i.test(f) ? f : `${base}/${f.replace(/^\.\//, '')}`) })), true)
+  }
+  return (
+    <div className="tstat">
+      {[s.ms >= 1000 && dur(s.ms), s.tokens && t('{n} tok', { n: kilo(s.tokens) })].filter(Boolean).join(' · ')}
+      {s.files.length > 0 && <>
+        {(s.ms >= 1000 || s.tokens) && ' · '}
+        {s.lines && <><span className="add">+{s.add}</span> <span className="del">-{s.del}</span> {t('in')} </>}
+        <button onClick={(e) => open(e.currentTarget)}>{s.files.length === 1 ? t('1 file') : t('{n} files', { n: s.files.length })}</button>
+      </>}
+    </div>
+  )
+}
+
+/** Your message as a card; on hover its time, Copy, and Edit: resend it changed, the turns after it dropped (null: not while the chat works). */
+function UserMsg({ chatId, index, e, sub, edit }: { chatId: string; index: number; e: Extract<LogEntry, { t: 'user' }>; sub?: ReactNode; edit?: { turns: number; edits: boolean } | null }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
+  const box = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    if (draft == null || !box.current) return
+    box.current.focus()
+    box.current.setSelectionRange(draft.length, draft.length)
+  }, [draft == null])
+  const resend = async () => {
+    if (draft == null || (!draft.trim() && !e.images?.length) || sending) return
+    setSending(true)
+    try {
+      await call('chats:edit', chatId, index)
+      const c = get().chats[chatId]
+      if (c) set({ chats: { ...get().chats, [chatId]: { ...c, entries: c.entries.slice(0, index) } } })
+      send(chatId, draft, e.images ?? [])
+    } catch (err) {
+      toast(errText(err))
+      setSending(false)
+    }
+  }
+  if (draft != null && edit)
+    return (
+      <div className="u editing">
+        <textarea {...noAutocorrect} ref={box} rows={1} value={draft} aria-label={t('Edit your message')} onChange={(x) => setDraft(x.target.value)}
+          onKeyDown={(k) => {
+            if (k.key === 'Escape') { k.preventDefault(); setDraft(null) }
+            if (k.key === 'Enter' && !k.shiftKey) { k.preventDefault(); void resend() }
+          }} />
+        <div className="ebar">
+          <span>{edit.turns > 1 ? t('Resending replaces the {n} turns from here', { n: edit.turns }) : t('Resending replaces the reply to it')}{edit.edits && ` · ${t('files they changed stay as they are')}`}</span>
+          <span className="grow" />
+          <button onClick={() => setDraft(null)}>{t('Cancel')}</button>
+          <button className="go" disabled={sending} onClick={() => void resend()}>{t('Resend')}</button>
+        </div>
+      </div>
+    )
+  return (
+    <div className="u" data-u={index}>
+      <div className="ub">{links(e.text)}{e.images && <Thumbs names={e.images} />}{sub}</div>
+      <div className="um">
+        <span>{new Date(e.ts).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' })}</span>
+        {edit !== undefined && <button disabled={!edit} title={edit ? t('Change it and send it again from here') : t('Stop the chat first (esc), then edit')} onClick={() => setDraft(e.text)}>{t('Edit')}</button>}
+        <button onClick={() => navigator.clipboard.writeText(e.text).then(() => toast(t('Copied')))}>{t('Copy')}</button>
+      </div>
+    </div>
+  )
+}
+
+/** Over the transcript once your message scrolls out of view: the prompt of the turn you're reading; click to go back to it. */
+function Pin({ scroller }: { scroller: { current: HTMLDivElement | null } }) {
+  const [pin, setPin] = useState<{ i: string; text: string } | null>(null)
+  useEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    let frame = 0
+    const on = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const top = el.getBoundingClientRect().top
+        let cur: HTMLElement | null = null
+        for (const u of el.querySelectorAll<HTMLElement>(':scope > .u[data-u]')) {
+          if (u.getBoundingClientRect().bottom < top + 2) cur = u
+          else break
+        }
+        const next = cur ? { i: cur.dataset.u!, text: cur.querySelector('.ub')?.textContent ?? '' } : null
+        setPin((p) => (p?.i === next?.i ? p : next))
+      })
+    }
+    el.addEventListener('scroll', on, { passive: true })
+    return () => (cancelAnimationFrame(frame), el.removeEventListener('scroll', on))
+  }, [])
+  return (
+    <div className="pin" aria-hidden={!pin}>
+      {pin && <button title={t('Back to this message')} onClick={() => scroller.current?.querySelector(`:scope > .u[data-u="${pin.i}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })}><i>&gt;</i><span>{pin.text}</span></button>}
+    </div>
+  )
+}
+
+/** At the bottom of the transcript when you've scrolled up and more came in: how much, and a click back to the end. `n`: steps and texts so far. */
+function Jump({ scroller, n }: { scroller: { current: HTMLDivElement | null }; n: number }) {
+  const [from, setFrom] = useState<number | null>(null)
+  const count = useRef(n)
+  count.current = n
+  useEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const on = () => {
+      const away = el.scrollHeight - el.scrollTop - el.clientHeight >= 40
+      setFrom((f) => (away ? f ?? count.current : null))
+    }
+    el.addEventListener('scroll', on, { passive: true })
+    return () => el.removeEventListener('scroll', on)
+  }, [])
+  const fresh = from == null ? 0 : n - from
+  return (
+    <div className="jumpw">
+      {fresh > 0 && (
+        <button className="jump" onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })}>
+          <i /> {fresh === 1 ? t('1 new step') : t('{n} new steps', { n: fresh })} <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
+        </button>
+      )}
     </div>
   )
 }
@@ -990,6 +1164,70 @@ function TeamCard({ pid, from }: { pid: string; from: string }) {
 
 // Unsent drafts outlive the pane, so hopping to Code (which unmounts sessions) and back keeps them.
 
+const AWAY = 3 * 60_000
+/** When each chat was last on screen in this run (its pane closed, its session or view left). One not shown yet this run was left when its last entry came. */
+const leftAt = new Map<string, number>()
+/** Per chat, the recap for the time it was left (written once per return), and whether it was dismissed. */
+const recaps = new Map<string, { at: number; r?: Recap | null; off?: true }>()
+/**
+ * Coming back to a chat you left 3 minutes or more ago (another session, view or project, or the app closed): a
+ * reminder of what it's about, written by the cheapest model, shown until you send something or dismiss it. Staying on
+ * the chat, however long, never makes one; nor does coming back while it works. Not in a team worker's chat (its
+ * orchestrator's is the one you read).
+ */
+function useRecap(chatId: string, entries: LogEntry[], on: boolean) {
+  const loaded = entries.length > 0
+  const [away, setAway] = useState<number | null>(null) // when you left it, if long enough ago
+  const [, bump] = useState(0)
+  const worker = useApp((s) => !!s.chats[chatId]?.meta.lead)
+  useEffect(() => {
+    if (!on || !loaded) return
+    const c = get().chats[chatId]
+    const left = leftAt.get(chatId) ?? c?.entries.at(-1)?.ts ?? 0
+    setAway(left && Date.now() - left > AWAY && !c?.busy ? left : null)
+    return () => void leftAt.set(chatId, Date.now())
+  }, [chatId, on, loaded])
+  const sent = (entries.findLast((e) => e.t === 'user')?.ts ?? 0) > (away ?? Infinity) // you've said something since
+  const due = on && away != null && !worker && !sent && entries.some((e) => e.t === 'turn_end') // `on`: also turned off in Settings
+  useEffect(() => {
+    if (!due || recaps.get(chatId)?.at === away) return
+    recaps.set(chatId, { at: away })
+    call('chats:recap', chatId).then((r) => recaps.get(chatId)?.at === away && (recaps.set(chatId, { at: away, r }), bump((n) => n + 1)), () => {})
+  }, [chatId, away, due])
+  const c = recaps.get(chatId)
+  return {
+    recap: due && c?.at === away && !c.off ? c.r ?? null : null,
+    since: away ?? 0,
+    dismiss: () => (away != null && recaps.set(chatId, { at: away, off: true }), bump((n) => n + 1)),
+  }
+}
+const ago = (ms: number) => (ms < 3_600_000 ? t('{n}m', { n: Math.round(ms / 60_000) }) : ms < 86_400_000 ? `${Math.floor(ms / 3_600_000)}h ${Math.round((ms % 3_600_000) / 60_000)}m` : t('{n}d', { n: Math.floor(ms / 86_400_000) }))
+/** The recap over the composer: what the chat is about, what got done, what's waiting; `line`: as one line, like Claude Code's. */
+function RecapCard({ r, since, line, onClose }: { r: Recap; since: number; line?: boolean; onClose: () => void }) {
+  const x = <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>
+  if (line)
+    return (
+      <div className="recap line" role="note">
+        <span><b>※ recap</b> · {ago(Date.now() - since)} · {inline(r.goal)}{r.done && <> · {t('Done::recap')}: {inline(r.done)}</>}{r.waiting && <> · {t('Waiting')}: {inline(r.waiting)}</>}</span>
+        <button onClick={onClose} title={t('Dismiss')} aria-label={t('Dismiss')}>{x}</button>
+      </div>
+    )
+  return (
+    <div className="recap" role="note">
+      <div className="rh">
+        <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6" /></svg>
+        {t('Recap')} <small>· {t('away {time}', { time: ago(Date.now() - since) })}</small>
+        <button onClick={onClose} title={t('Dismiss')} aria-label={t('Dismiss')}>{x}</button>
+      </div>
+      <p>{inline(r.goal)}</p>
+      <dl>
+        {r.done && <><dt>{t('Done::recap')}</dt><dd>{inline(r.done)}</dd></>}
+        {r.waiting && <><dt>{t('Waiting')}</dt><dd>{inline(r.waiting)}</dd></>}
+      </dl>
+    </div>
+  )
+}
+
 export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: string; focused: boolean }) {
   const visible = useVisible()
   const focused = on && visible // in a view kept hidden (a meeting's chat): not its shortcuts
@@ -1159,6 +1397,12 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
     setCmds([])
     if (accountId) call('chats:commands', chatId).then(setCmds)
   }, [chatId, accountId])
+  const recapStyle = useRecapPref()
+  const { recap, since, dismiss } = useRecap(chatId, chat?.entries ?? [], visible && !!recapStyle)
+  // its next step waits in the empty composer as ghost text: Tab takes it
+  useEffect(() => {
+    if (recap?.next && !draft.current.text) setGuess({ base: '', full: recap.next })
+  }, [recap?.next])
 
   if (!chat) return <div className="tui"><span className="res">{t('Loading…')}</span></div>
   const { meta, entries, busy } = chat
@@ -1253,6 +1497,8 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
       {find > 0 && <FindBar watch={entries} tick={find} onClose={endFind} />}
       <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} />
       <WorkflowBars chatId={chatId} />
+      {recap && <RecapCard r={recap} since={since} line={recapStyle === 'line'} onClose={() => { dismiss(); setGuess(null) }} />}
+      <WorktreeStrip chatId={chatId} busy={busy} />
       <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})` }}>
         {search && (
           <div className="slash hist" role="listbox" aria-label={t('Past prompts')}>
@@ -1323,7 +1569,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
         )}
         {imgs.length > 0 && <Thumbs names={imgs} at={agy} onRemove={(n) => setImgs((x) => x.filter((y) => y !== n))} />}
         {stage === 'plan' && <div className="stars" aria-hidden />}
-        {!text && !dict.vol && (
+        {!text && !dict.vol && !rest && (
           // a placeholder can't carry a gradient, so an overlay stands in for it
           <div className="cph" aria-hidden>{team ? t('Give the team a task, or ask how it’s going') : readOnly ? t('Read only: it answers and changes nothing. Pick Build to go on.') : agy && imgs.length ? t('Images go to Antigravity as an @path, and it opens them itself') : askChat ? t('Ask about what’s being said…') : PROMPT[stage]}</div>
         )}
@@ -1382,6 +1628,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
           </button>
           <span className="vr" />
           <ModeSwitch stage={readOnly ? undefined : stage} onPick={setStage} agy={agy} />
+          <BranchChip pid={pid} chatId={chatId} started={entries.some((e) => e.t === 'user')} />
           <span className="grow" />
           {dict.bar}
           {busy

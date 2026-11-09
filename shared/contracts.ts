@@ -57,6 +57,9 @@ export interface Prefs {
   updateAsked?: Partial<Record<Provider, string>>
   seenVersion?: string
   reviewCheckout?: 'worktree' | 'branch'
+  /** Where a chat's own worktree goes: ~/those-guys/worktrees (unset), next to the project (`beside`, like git worktree add ../repo-branch), or under `worktreeDir`. */
+  worktreeAt?: 'app' | 'beside' | 'custom'
+  worktreeDir?: string
   reviewLang?: Lang | 'app'
   calNudge?: boolean
   calRail?: boolean
@@ -85,6 +88,9 @@ export interface Prefs {
   autocomplete?: boolean
   /** The Steps strip over a chat: the agent's plan and what it's doing now; on unless turned off. */
   steps?: boolean
+  /** A reminder of what a chat is about when you come back to it; on unless turned off. `line`: one line like Claude Code's, else a card. */
+  recap?: boolean
+  recapStyle?: 'card' | 'line'
 }
 
 export type RailSection = 'code' | 'review' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'tasks'
@@ -162,3 +168,10 @@ export interface Release {
   tag: string
   notes: string
 }
+
+/** The composer's branch picker: the project folder's branch and how many files changed there, what a new branch starts from, and the branches, newest first (`tree`: checked out in that worktree). */
+export interface WorktreeBranches { cur: string; dirty: number; base: string; list: { name: string; tree?: string }[] }
+/** What a chat's worktree branch changed since it left the base, uncommitted work included. */
+export interface WorktreeStat { branch: string; base: string; files: number; add: number; del: number }
+/** A chat picked back up after a while: what it's about, what got done, and what's waiting (on the user, CI, a review); `next`, the step to suggest. */
+export interface Recap { goal: string; done: string; waiting?: string; next?: string }

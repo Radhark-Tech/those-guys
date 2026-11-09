@@ -48,3 +48,12 @@ describe('repro: work modes', () => {
     }
   })
 })
+
+it('lets the Rust core save every setting the renderer may send', async () => {
+  const { readFileSync } = await import('node:fs')
+  const rust = readFileSync(new URL('../src-tauri/src/core.rs', import.meta.url), 'utf8')
+  const allowed = rust.slice(rust.indexOf('fn valid_pref'), rust.indexOf('pub fn set_prefs'))
+  // photo is synced in from settings.json, never set from the renderer
+  const missing = Object.keys(PrefsPatchSchema.shape).filter((k) => k !== 'photo' && !allowed.includes(`"${k}"`))
+  expect(missing).toEqual([])
+})

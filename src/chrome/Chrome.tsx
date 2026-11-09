@@ -474,6 +474,7 @@ export function SessionList({ pid }: { pid: string }) {
     return {
       x,
       ask: cs.find((c) => c.meta.ask)?.meta.ask, // a PR's Ask chat
+      tree: cs.find((c) => c.meta.worktree)?.meta.worktree?.branch, // a chat in a worktree of its own
       at: cs.find((c) => c.meta.scheduled)?.meta.scheduled?.at, // a prompt set to send later
       shells: x.panes.filter((sid) => w.panes[sid]?.kind === 'shell').length,
       preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '',
@@ -500,7 +501,7 @@ export function SessionList({ pid }: { pid: string }) {
     <button key={r.x.id} className={`sess${r.x.done ? ' done' : ''}${r.unread ? ' unread' : ''}`} aria-current={r.x.id === here} onClick={() => switchSession(pid, r.x.id)}
       onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, [{ icon: FORK_ICON, label: t('Duplicate session'), onClick: () => void duplicateSession(pid, r.x.id) }]) }}>
       {r.x.done ? <span className="ck">✓</span> : <span className={`led on${r.working && !r.needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${r.needs ? '--warn' : r.working ? r.run : '--ok'})` }} />}
-      <span className="nm">{shown(r.x.name)}{r.preview && <em>{r.needs ? t('Waiting for your permission') : r.preview}</em>}{why && <span className="why">{why}</span>}</span>
+      <span className="nm">{shown(r.x.name)}{(r.preview || r.tree) && <em>{r.tree && <span className="wtb" title={t('Works on {branch} in a worktree of its own', { branch: r.tree })}>{r.tree}</span>}{r.tree && r.preview && ' · '}{r.needs ? t('Waiting for your permission') : r.preview}</em>}{why && <span className="why">{why}</span>}</span>
       {r.needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : r.working ? <span className="chip" style={{ ['--cc' as any]: `var(${r.run})` }}>{t('Working')}</span>
         : r.at ? <span className="chip" title={t('Sends {when}', { when: whenText(r.at) })} style={{ ['--cc' as any]: 'var(--muted)' }}><Stroke d={CLOCK} />{whenText(r.at)}</span>
         : r.ask && <span className="chip" title={`${r.ask.repo} #${r.ask.number}`} style={{ ['--cc' as any]: r.x.done ? 'var(--faint)' : 'var(--ok)' }}>#{r.ask.number}</span>}

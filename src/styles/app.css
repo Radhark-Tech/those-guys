@@ -495,10 +495,56 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .findbar .g { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
 ::highlight(find) { background-color:color-mix(in srgb, var(--warn) 30%, transparent) }
 ::highlight(find-cur) { background-color:var(--warn); color:var(--pane) }
-.tui .u { color:var(--text); background:var(--raised); box-shadow:inset 2px 0 0 color-mix(in srgb, var(--icon) 55%, transparent); padding:8px 12px; border-radius:4px }
-.tui .u::before { content:"> "; color:var(--faint) }
-/* A full-width rule above each of your messages after the first splits the chat into turns. */
-.tui .u:not(:first-child) { position:relative; margin-top:12px }
+/* Your messages: cards on the right, the agent's side plain; on hover the time, Edit and Copy under the card. */
+.tui .u { align-self:flex-end; display:flex; flex-direction:column; align-items:flex-end; max-width:82%; min-width:0 }
+.tui .u:not(:first-child) { margin-top:12px }
+.tui .u .ub { max-width:100%; color:var(--text); background:var(--raised); border-radius:12px 12px 4px 12px; padding:9px 13px; font:13.5px/1.5 var(--sans) }
+.tui .u .um { display:flex; gap:2px; margin-top:2px; font:11px var(--sans); color:var(--faint); opacity:0; transition:opacity .15s; white-space:nowrap }
+.tui .u:hover .um, .tui .u:focus-within .um { opacity:1 }
+.tui .u .um span { padding:1px 6px }
+.tui .u .um button { padding:1px 7px; border-radius:4px; color:var(--muted) }
+.tui .u .um button:hover:not(:disabled) { background:var(--raised); color:var(--text) }
+.tui .u .um button:disabled { opacity:.45; cursor:default }
+.tui .u.editing { width:82%; border:1px solid color-mix(in srgb, var(--ac, var(--brand)) 60%, var(--line2)); border-radius:12px; background:var(--sunk); align-items:stretch }
+.tui .u.editing textarea { border:0; outline:0; resize:none; background:none; color:var(--text); font:13.5px/1.5 var(--sans); padding:9px 13px 4px; field-sizing:content; min-height:44px; max-height:40cqh }
+.tui .u .ebar { display:flex; align-items:center; gap:6px; padding:4px 6px 6px 13px; font:11px var(--sans); color:var(--faint); white-space:normal }
+.tui .u .ebar .grow { flex:1 }
+.tui .u .ebar button { padding:3px 10px; border-radius:6px; font-size:11.5px; color:var(--muted); white-space:nowrap }
+.tui .u .ebar button:hover { background:var(--raised); color:var(--text) }
+.tui .u .ebar .go { background:var(--text); color:var(--pane); font-weight:600 }
+.tui .u .ebar .go:hover { background:var(--text); color:var(--pane); filter:brightness(1.1) }
+@container pane (max-width:420px) { .tui .u, .tui .u.editing { max-width:100%; width:100% } .tui .u .ub { width:100% } }
+/* The agent's answers read as prose; tool lines and code stay monospace. */
+.tui .say { font:13.5px/1.6 var(--sans); color:var(--text); max-width:84ch }
+.tui .say code { font-family:var(--mono); font-size:.88em; padding:1px 5px; border-radius:4px; background:var(--raised) }
+.tui .say .mh { font-weight:650 }
+.tui .say .mdc pre { font:12px/1.6 var(--mono) }
+.tui .say .mdt { font-size:12.5px }
+/* The run still going: a spinner, its time, and its last three calls coming in */
+.tui .trun.live .run { color:var(--muted) }
+.tui .trun .sp { display:inline-block; width:10px; height:10px; margin-right:2px; vertical-align:-1px; border-radius:50%; border:2px solid color-mix(in srgb, var(--ac) 30%, transparent); border-top-color:var(--ac); animation:spin .8s linear infinite }
+.tui .trun.live em { font-style:normal; color:var(--faint); font-variant-numeric:tabular-nums; margin-left:4px }
+.tui .trun .tail { padding-left:16px; color:var(--faint) }
+.tui .trun .tail div { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; animation:tailin .25s ease-out }
+.tui .trun .tail .now { color:var(--text) } .tui .trun .tail .now::after { content:'…'; color:var(--faint) }
+.tui .trun .tail .er { color:var(--err) }
+@keyframes tailin { from { opacity:0; transform:translateY(3px) } }
+@media (prefers-reduced-motion: reduce) { .tui .trun .sp, .tui .trun .tail div { animation:none } }
+/* Under a finished turn: its time, tokens and lines changed */
+.tui .tstat { padding-top:5px; border-top:1px dashed var(--line2); font:11.5px var(--sans); color:var(--faint); white-space:normal }
+.tui .tstat .add { color:var(--ok) } .tui .tstat .del { color:var(--err) }
+.tui .tstat button { color:var(--muted); text-decoration:underline; text-decoration-color:var(--line2); text-underline-offset:2px }
+.tui .tstat button:hover { color:var(--text); text-decoration-color:currentColor }
+/* The prompt of the turn you're reading, pinned once it scrolls away; and the way back down when more came in */
+.tui .pin { position:sticky; top:-4px; height:0; z-index:3; margin-bottom:-10px }
+.tui .pin button { position:absolute; left:-14px; right:-14px; top:0; display:flex; gap:8px; padding:6px 14px; background:color-mix(in srgb, var(--pane) 88%, transparent); backdrop-filter:blur(6px); border-bottom:1px solid var(--line); font:12.5px var(--sans); color:var(--muted); text-align:left; animation:tailin .15s ease-out }
+.tui .pin button:hover { color:var(--text) }
+.tui .pin i { font-style:normal; font-family:var(--mono); color:var(--faint) }
+.tui .pin span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
+.tui .jumpw { position:sticky; bottom:0; height:0; z-index:3; margin-top:-10px; display:flex; justify-content:center }
+.tui .jump { position:absolute; bottom:8px; display:inline-flex; align-items:center; gap:6px; padding:4px 11px; border-radius:14px; background:var(--pane); border:1px solid var(--line2); box-shadow:var(--shadow); font:11.5px var(--sans); color:var(--text); white-space:nowrap; animation:tailin .2s ease-out }
+.tui .jump i { width:7px; height:7px; border-radius:50%; background:var(--ac, var(--claude)) }
+.tui .jump .g { width:11px; height:11px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
 .tui .hd { color:var(--ac); font-weight:700 }
 .tui .hd span { color:var(--faint); font-weight:400 }
 .tui .bl { color:var(--ac) }
@@ -721,6 +767,65 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .modes button { position:relative; padding:4px 12px; border-radius:5px; color:var(--muted); font-size:12px; transition:color .2s }
 .modes button:hover { color:var(--text) }
 .modes button[aria-checked="true"] { color:var(--m); font-weight:600 }
+/* The branch chip after Build / Plan: where the chat works. Green once it's a worktree of its own; locked once the chat starts. */
+.brc { display:flex; align-items:center; gap:6px; height:28px; padding:0 9px 0 8px; border-radius:6px; color:var(--muted); font-size:12px; white-space:nowrap; flex:none; min-width:0 }
+.brc:hover, .brc[aria-expanded="true"] { background:var(--raised); color:var(--text) }
+.brc .g { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; flex:none }
+.brc b { font:500 11.5px var(--mono); color:var(--text); max-width:160px; overflow:hidden; text-overflow:ellipsis }
+.brc .chev, .brc .lock { width:10px; height:10px; color:var(--faint) }
+.brc .dirty { width:6px; height:6px; border-radius:50%; background:var(--warn); flex:none }
+.wtb { font-size:10.5px; font-weight:600; padding:0 6px; border-radius:4px; line-height:17px; background:color-mix(in srgb, var(--new) 18%, transparent); color:var(--new) }
+.brc.wt { background:color-mix(in srgb, var(--new) 10%, transparent) } .brc.wt > .g:first-child { color:var(--new) }
+.brc.locked:hover { background:color-mix(in srgb, var(--new) 16%, transparent) }
+@container pane (max-width:600px) { .brc b, .brc .wtb, .brc .chev { display:none } .brc { padding:0 7px } } /* a narrow pane: just the icon (green for a worktree), the branch in its tooltip */
+.brpick { width:350px; padding:10px; display:flex; flex-direction:column; gap:8px }
+.brpick .where { display:grid; grid-template-columns:1fr 1fr; gap:6px }
+.brpick .where button { display:flex; flex-direction:column; align-items:flex-start; gap:2px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; text-align:left }
+.brpick .where button:hover { border-color:var(--line2) }
+.brpick .where span { display:flex; align-items:center; gap:6px; font-weight:600; font-size:12.5px }
+.brpick .where small { color:var(--faint); font-size:11px; line-height:1.3 }
+.brpick .where .g { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round }
+.brpick .where [aria-checked="true"] { border-color:color-mix(in srgb, var(--new) 60%, var(--line2)); background:color-mix(in srgb, var(--new) 8%, var(--pane)) }
+.brpick .where [aria-checked="true"] .g { color:var(--new) }
+.brpick .where .local[aria-checked="true"] { border-color:color-mix(in srgb, var(--icon) 60%, var(--line2)); background:color-mix(in srgb, var(--icon) 8%, var(--pane)) }
+.brpick .where .local[aria-checked="true"] .g { color:var(--icon) }
+.brpick .sfind { margin:0; font-family:var(--mono); font-size:12px }
+.brpick .brlist { max-height:min(300px, 40vh) }
+.brpick .brrow { gap:9px; padding:6px 9px; text-align:left; width:100% }
+.brpick .brrow:disabled { opacity:.6 }
+.brpick .brrow.sel { background:var(--raised) }
+.brpick .brrow b { flex:1; min-width:0; font:500 12px var(--mono) }
+.brpick .brrow.new b { color:var(--new) }
+.brpick .mk { width:14px; flex:none; color:var(--ok) } .brpick .brrow.new .mk { color:var(--new) }
+.brpick .mk .g { display:block; width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+.brpick .note { font-size:10.5px; padding:0 6px; border-radius:4px; line-height:17px; background:var(--raised); color:var(--muted); white-space:nowrap }
+.brpick .brrow.sel .note { background:var(--pane) }
+.brpick .foot { border-top:1px solid var(--line); padding:8px 4px 0; font-size:11px; color:var(--faint) }
+/* A chat picked back up after a while: what it's about, what got done, what's waiting */
+.recap { flex:none; margin:0 10px 4px; padding:9px 12px 10px; border:1px solid color-mix(in srgb, var(--tunnel) 35%, var(--line)); border-radius:10px; background:color-mix(in srgb, var(--tunnel) 6%, var(--pane)); font-size:12.5px; line-height:1.55; color:var(--text); max-height:40%; overflow:auto; animation:tailin .3s ease-out }
+.recap .rh { display:flex; align-items:center; gap:7px; margin-bottom:4px; font-size:11.5px; font-weight:600; color:var(--tunnel) }
+.recap .rh small { font-weight:400; color:var(--faint) }
+.recap .rh .g { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex:none }
+.recap .rh button { margin-left:auto; display:grid; place-items:center; width:20px; height:20px; border-radius:4px; color:var(--faint) }
+.recap .rh button:hover { background:var(--raised); color:var(--text) }
+.recap p { margin:0 0 6px }
+.recap dl { display:grid; grid-template-columns:auto 1fr; gap:2px 14px; margin:0; font-size:12px }
+.recap dt { color:var(--faint) } .recap dd { margin:0 }
+.recap code { font:11px var(--mono); color:var(--tunnel) }
+.recap.line { display:flex; align-items:flex-start; gap:8px; margin:0 14px 4px; padding:2px 0; border:0; border-radius:0; background:none; font:12px/1.6 var(--mono); color:var(--muted) }
+.recap.line > span { flex:1; min-width:0 }
+.recap.line b { color:var(--tunnel); font-weight:600 }
+.recap.line button { display:grid; place-items:center; width:20px; height:20px; border-radius:4px; color:var(--faint); flex:none }
+.recap.line button:hover { background:var(--raised); color:var(--text) }
+.recap.line .g { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+/* Over a worktree chat's composer: what its branch changed, Merge, Open PR */
+.wtstrip { display:flex; align-items:center; gap:10px; margin:0 10px -2px; padding:6px 8px 6px 10px; border-radius:8px; font-size:12px; color:var(--muted); background:color-mix(in srgb, var(--new) 8%, var(--raised)); flex:none; min-width:0 }
+.wtstrip > .g { width:14px; height:14px; fill:none; stroke:var(--new); stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; flex:none }
+.wtstrip b { font:500 11.5px var(--mono); color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
+.wtstrip .diff { font:11px var(--mono); white-space:nowrap } .wtstrip .diff i { font-style:normal } .wtstrip .add { color:var(--ok) } .wtstrip .del { color:var(--err) }
+.wtstrip .btn { padding:3px 10px; font-size:11.5px; white-space:nowrap }
+@container pane (max-width:460px) { .wtstrip .diff { display:none } }
+.sess .nm em .wtb { margin-right:2px; font-family:var(--mono); font-weight:500 }
 /* In plan mode the composer speaks plan: a teal border, a tinted fill. */
 .comp[data-stage=plan] { border-color:color-mix(in srgb, var(--plan) 60%, var(--line2)); background:color-mix(in srgb, var(--plan) 6%, var(--sunk)) }
 /* ...and a field of stars twinkles behind it: two offset layers of dots fading in and out of step. */
@@ -1288,6 +1393,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .onbin:focus { border-color:var(--brand) }
 .onbrow { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
 .onbrow small { color:var(--muted) }
+.onbrow .wtdir { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:12px var(--mono); color:var(--muted) }
 .tgls { display:flex; flex-direction:column }
 .tgl { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:8px 0; cursor:pointer }
 .tgl small { display:block; color:var(--faint); font-size:11.5px }

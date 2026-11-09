@@ -184,7 +184,7 @@ export type AgentEvent =
   | { t: 'steps'; items: PlanStep[] } // the agent's own plan, whole, each time it changes: Claude's todos, Codex's and OpenCode's plan
   | { t: 'plan_done'; reqId: string; reply: PlanReply }
   | { t: 'notice'; text: string; update?: Provider; team?: boolean } // update: offers to update that agent's CLI; team: the team was left here
-  | { t: 'turn_end'; ctx?: number; costUsd?: number }
+  | { t: 'turn_end'; ctx?: number; costUsd?: number; tokens?: number } // tokens: what the agent wrote in the turn, where it says
   | { t: 'workflow'; wf: WorkflowView } // kept in the log once the workflow ends; while it runs, sent live only
   | { t: 'error'; text: string }
   | { t: 'mcp'; accountId: string } // /mcp: a card listing that account's MCP servers for the chat's folder
@@ -257,6 +257,8 @@ export interface ChatMeta {
   /** A workflow run: the workflow it belongs to, and the folder it ran in (kept out of the Sessions sidebar). */
   workflowId?: string
   cwd?: string
+  /** Works in a git worktree of its own (cwd) on this branch, picked in the composer before its first message. */
+  worktree?: { branch: string }
   /** A chat about a recorded meeting (live Q&A or its summary): it works in the meeting's folder. */
   meetingId?: string
   /** Folders outside cwd the agent may use (/add-dir). */
