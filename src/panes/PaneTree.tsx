@@ -7,6 +7,7 @@ import { call, kbd } from '../api'
 import { ShellPane } from './ShellPane'
 import { ChatPane, AUTO_ICON, CHAT_ICON, FORK_ICON, HANDOFF_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from './ChatPane'
 import { setPref, useHandoffPrefs } from '../chrome/Onboarding'
+import { BranchChip } from './Worktree'
 import { CONSOLE } from '../../shared/types'
 import { t } from '../../shared/i18n'
 
@@ -187,7 +188,8 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
           onBlur={(e) => { setEditing(false); const v = e.currentTarget.textContent?.trim(); if (v && v !== shown(pane.name)) renamePane(pid, sid, v); else e.currentTarget.textContent = shown(pane.name) }}
           onKeyDown={(e) => { if (e.key === 'Escape') e.currentTarget.textContent = shown(pane.name); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur() } }}
         >{shown(pane.name)}</b>}
-        {!chat && <span className="pmeta">{pane.cmd ?? 'zsh'}</span>}
+        {pane.cmd && <span className="pmeta">{pane.cmd}</span>}
+        {pane.kind === 'shell' && <BranchChip pid={pid} sid={sid} />}
         <span className="grow" />
         {chat && <ContextRing chatId={pane.chatId!} ctx={chat.meta.ctx} busy={chat.busy} tip={tip} onTipClose={closeTip} />}
         <span className="acts">

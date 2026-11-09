@@ -198,8 +198,8 @@ describe('slack tokens', () => {
     expect(read(slackFile())).not.toContain('xoxb-123')
     expect(calls[0].auth).toBe('Bearer xoxb-123')
     const b = await fresh() // app restarted
-    expect(await b.slack.slackStatus()).toEqual({ team: 'Radhark' })
-    expect(await b.slack.slackChannels()).toEqual([{ id: 'C1', name: 'general', private: false }])
+    expect(await b.slack.slackStatus()).toMatchObject({ team: 'Radhark', listening: false })
+    expect(await b.slack.slackChannels()).toEqual([{ id: 'C1', name: 'general', private: false, member: false }])
     expect(calls.at(-1)!.auth).toBe('Bearer xoxb-123')
   })
 

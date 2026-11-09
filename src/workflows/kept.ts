@@ -16,3 +16,6 @@ export function useKept<T>(key: string, initial: T, keep: (v: T) => boolean) {
   }, [key])
   return [v, setV, () => { cur.current.gone = true }] as const
 }
+
+/** Start `key` off at `v` the next time it's shown (a suggestion that opens the editor already filled in). */
+export const keepFor = <T,>(key: string, v: T) => void kept.set(key, v)

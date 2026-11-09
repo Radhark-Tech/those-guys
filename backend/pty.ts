@@ -36,6 +36,9 @@ export const plain = (s: string) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][
 let conflictFn: ((id: string, port: number) => void) | null = null
 /** Called when a shell's output says a port is taken (-1: without naming it). */
 export const onConflict = (fn: typeof conflictFn) => void (conflictFn = fn)
+let cwdFn: ((id: string, owner: string, cwd: string) => void) | null = null
+/** Called at each prompt of a hooked shell with the folder it's in. */
+export const onCwd = (fn: typeof cwdFn) => void (cwdFn = fn)
 
 // a shell that dies at once says so before pty.create answers: kept here until it does
 const early = new Set<string>()
@@ -53,6 +56,7 @@ onNotice('pty.data', ({ id, data }: { id: string; data: string }) => {
     const t = typedCommands(info.pend ?? '', data)
     info.pend = t.pend
     if (t.cmds.length) (info.typed = t.cmds.at(-1)!.trim() || info.typed, flagged.get(id)?.clear())
+    if (t.cwd) cwdFn?.(id, info.owner, t.cwd)
   }
   const chunks = ((lines.get(id) ?? '') + plain(data)).split('\n')
   lines.set(id, chunks.pop()!.slice(-2000))

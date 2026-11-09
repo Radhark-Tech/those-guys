@@ -13,7 +13,7 @@ vi.mock('./chats', () => ({
 }))
 vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
 vi.mock('./workflows', () => ({ home: () => fake.home }))
-import { branches, merge, openTree, release, setProjectLookup, stat, toLocal } from './worktrees'
+import { branches, merge, openTree, release, setProjectLookup, stat, toLocal, whereIs } from './worktrees'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } })
 
@@ -34,6 +34,13 @@ it('gives a chat a worktree of its own on a branch, counts what it changed, merg
   expect(fake.chats[0]).toMatchObject({ cwd: dir, worktree: { branch: 'feat/login' } })
   expect((await branches('p')).list).toEqual(expect.arrayContaining([{ name: 'main' }, { name: 'feat/login', tree: dir }]))
   await expect(openTree('c', 'main', false)).rejects.toThrow(/project folder/) // main is the project folder's
+  // a shell's folder for its branch chip: the project folder, the worktree (a subfolder too, by a symlink too), elsewhere
+  execFileSync('ln', ['-s', root, join(root, 'link')])
+  expect(await whereIs('p', repo)).toEqual({})
+  expect(await whereIs('p', join(dir, 'sub'))).toEqual({ branch: 'feat/login' })
+  expect(await whereIs('p', join(root, 'link', 'tg', 'worktrees', 'acme', 'feat-login'))).toEqual({ branch: 'feat/login' })
+  expect(await whereIs('p', root)).toBeNull()
+  expect(await whereIs('p', repo + '-other')).toBeNull()
 
   writeFileSync(join(dir, 'a.txt'), 'one\ntwo\n')
   writeFileSync(join(dir, 'b.txt'), 'new\n')

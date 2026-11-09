@@ -83,6 +83,18 @@ async function baseOf(cwd: string) {
   return head.replace(/^origin\//, '') || (await quiet(gh(cwd, 'repo', 'view', '--json', 'defaultBranchRef', '-q', '.defaultBranchRef.name'))) || 'main'
 }
 
+/** A loop met its checks: commit what's left, push the branch and open a draft PR (or return the open one). Its URL. */
+export async function openDraftPr(cwd: string, branch: string, title: string, body: string): Promise<string> {
+  if (await quiet(git(cwd, 'status', '--porcelain'))) await ok(gitCommit(cwd, title, true))
+  const base = await baseOf(cwd)
+  if (!(await quiet(git(cwd, 'log', '--oneline', `origin/${base}..HEAD`))) && !(await quiet(git(cwd, 'log', '--oneline', `${base}..HEAD`)))) throw new Error(t('Nothing was committed, so there’s no PR to open.'))
+  await ok(gitPush(cwd))
+  const open = await openPr(cwd, branch)
+  if (open) return open.url
+  const out = await gh(cwd, 'pr', 'create', '--base', base, '--head', branch, '--title', title, '--body', body, '--draft')
+  return out.split('\n').at(-1) ?? out
+}
+
 async function openPr(cwd: string, branch: string): Promise<{ number: number; title: string; url: string } | null> {
   const p = await quiet(gh(cwd, 'pr', 'view', branch, '--json', 'number,title,url,state'))
   const v = p && JSON.parse(p)

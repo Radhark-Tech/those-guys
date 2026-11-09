@@ -52,7 +52,7 @@ export const localAccountId = (id: string) => (getAccount(id) ?? listAccounts().
 export function installCmd(provider: Provider, cwd: string): string {
   if (provider === 'antigravity' && !wslOf(cwd)) return agyLoginCmd()
   const unix = {
-    claude: 'curl -fsSL https://claude.ai/install.sh | bash && ~/.local/bin/claude /login',
+    claude: 'curl -fsSL https://claude.ai/install.sh | bash && ~/.local/bin/claude auth login',
     codex: 'npm i -g @openai/codex && codex login',
     opencode: 'curl -fsSL https://opencode.ai/install | bash && ~/.opencode/bin/opencode auth login',
     antigravity: 'curl -fsSL https://antigravity.google/cli/install.sh | bash && ~/.local/bin/agy', // its first launch signs in
@@ -60,7 +60,7 @@ export function installCmd(provider: Provider, cwd: string): string {
   const w = getPrefs().wsl
   if (wslOf(cwd)) return unix // the pane is already a shell in that Linux
   if (isWin && w) return `wsl.exe -d ${w.distro} --exec bash -lc ${shq(unix, true)}`
-  if (isWin) return provider === 'claude' ? `irm https://claude.ai/install.ps1 | iex; & ${shq(claudeBin ?? 'claude', true)} /login` : provider === 'codex' ? 'npm i -g @openai/codex; codex login' : unix
+  if (isWin) return provider === 'claude' ? `irm https://claude.ai/install.ps1 | iex; & ${shq(claudeBin ?? 'claude', true)} auth login` : provider === 'codex' ? 'npm i -g @openai/codex; codex login' : unix
   return unix
 }
 
@@ -154,7 +154,7 @@ export function addAccount(provider: Provider, label: string, cwd?: string): { a
   const dir = cwd ? pathFor(cwd, configDir) : configDir
   const ps = isWin && !wslOf(cwd)
   const loginCmd = {
-    claude: () => envCmd({ CLAUDE_CONFIG_DIR: dir }, 'claude /login', ps),
+    claude: () => envCmd({ CLAUDE_CONFIG_DIR: dir }, 'claude auth login', ps),
     codex: () => envCmd({ CODEX_HOME: dir }, 'codex login', ps),
     opencode: () => envCmd({ XDG_DATA_HOME: dir }, 'opencode auth login', ps),
   }[provider]()

@@ -179,3 +179,15 @@ test('a workflow\'s progress (as the SDK streamed it) becomes its phases and age
     ],
   })
 })
+
+test('a mode the CLI quietly dropped (auto off for this plan) is told once, not shown as auto', async () => {
+  const init = (permissionMode: string) => ({ type: 'system', subtype: 'init', session_id: 's', permissionMode })
+  vi.mocked(query).mockImplementation((() => (async function* () { yield init('default'); yield init('default') })()) as any)
+  const notices: string[] = []
+  await runClaude({ ...options(), mode: 'auto', emit: (e) => e.t === 'notice' && notices.push(e.text) })
+  expect(notices).toEqual([expect.stringContaining("can't use auto mode")])
+  vi.mocked(query).mockImplementation((() => (async function* () { yield init('auto') })()) as any)
+  notices.length = 0
+  await runClaude({ ...options(), mode: 'auto', emit: (e) => e.t === 'notice' && notices.push(e.text) })
+  expect(notices).toEqual([])
+})

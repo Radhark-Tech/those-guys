@@ -28,6 +28,17 @@ export function WfTabs() {
   )
 }
 
+/** Skills | Teams, atop the Skills view's list: teams are reusable setups too, used from Orchestrate and by loops. */
+export function SkillsTabs() {
+  const tab = useApp((s) => s.skillsTab)
+  return (
+    <div className="seg wtabs" role="radiogroup" aria-label={t('Skills or teams')}>
+      <button role="radio" aria-checked={tab === 'skills'} onClick={() => set({ skillsTab: 'skills' })}>Skills</button>
+      <button role="radio" aria-checked={tab === 'teams'} onClick={() => set({ skillsTab: 'teams' })}>{t('Teams')}</button>
+    </div>
+  )
+}
+
 /** The orchestrator's permission mode; its workers follow it (or are read only). */
 const MODES: [PermissionMode, string][] = [['auto', t('Auto')], ['acceptEdits', t('Auto-approve edits')], ['default', t('Asks before edits')]]
 const modeName = (m: PermissionMode) => MODES.find(([k]) => k === m)?.[1] ?? m
@@ -60,10 +71,10 @@ export function TeamsView() {
     <div className="view skills wf">
       <nav className="slist" aria-label={t('Teams')}>
         <div className="shead">
-          <b>{t('Workflows')}</b>
+          <b>Skills</b>
           <NewButton title={t('New team')} onClick={() => openTeam('new')} />
         </div>
-        <WfTabs />
+        <SkillsTabs />
         <div className="sscroll">
           {list.length > 0 && <div className="sh">{t('All projects')}</div>}
           {list.map((x) => (

@@ -12,6 +12,9 @@ describe('typed commands', () => {
     expect(a).toEqual({ cmds: [], pend: '\x1b]633;E;make d' })
     expect(typedCommands(a.pend, 'ev\x07more')).toEqual({ cmds: ['make dev'], pend: '' })
   })
+  it("reads the folder of the last prompt", () => {
+    expect(typedCommands('', '\x1b]633;P;Cwd=/a\x07$ cd b\r\n\x1b]633;P;Cwd=/a/b\x07$ ')).toEqual({ cmds: [], cwd: '/a/b', pend: '' })
+  })
 })
 
 describe('shell hook', () => {
@@ -23,10 +26,11 @@ describe('shell hook', () => {
     writeFileSync(join(home, '.zshrc'), 'alias hi="echo from-zshrc"\n')
     writeFileSync(join(home, '.zshenv'), 'export FROM_ZSHENV=1\n')
     const h = writeHooks(mkdtempSync(join(tmpdir(), 'tg-hook-')))
-    const out = run('/bin/zsh', ['-i', '-c', 'echo env=$FROM_ZSHENV; print -l $preexec_functions; echo zd=$ZDOTDIR; hi'], { HOME: home, ZDOTDIR: h.zdotdir, TG_ZDOTDIR: h.zdotdir, TG_USER_ZDOTDIR: home })
+    const out = run('/bin/zsh', ['-i', '-c', 'echo env=$FROM_ZSHENV; print -l $preexec_functions $precmd_functions; echo zd=$ZDOTDIR; hi'], { HOME: home, ZDOTDIR: h.zdotdir, TG_ZDOTDIR: h.zdotdir, TG_USER_ZDOTDIR: home })
     expect(out).toContain('env=1')
     expect(out).toContain('from-zshrc')
     expect(out).toContain('__tg_preexec')
+    expect(out).toContain('__tg_precmd')
     expect(out).toContain(`zd=${home}`) // handed back: subshells and .zlogin use the user's own files
   })
 
@@ -37,6 +41,6 @@ describe('shell hook', () => {
     const out = run('/bin/bash', ['--rcfile', h.bashrc, '-i', '-c', 'echo p=$FROM_PROFILE; trap -p DEBUG; echo "$PROMPT_COMMAND"'], { HOME: home })
     expect(out).toContain('p=1')
     expect(out).toContain('__tg_preexec')
-    expect(out).toContain('__tg_ready=1')
+    expect(out).toContain('__tg_cwd;__tg_ready=1')
   })
 })

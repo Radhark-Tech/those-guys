@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { call } from '../api'
 import { getTerm, peekTerm, disposeTerm } from './terms'
-import { replacePty } from '../state/actions'
+import { replacePty, shellAt } from '../state/actions'
 import type { Pane } from '../state/store'
 import { t } from '../../shared/i18n'
 
@@ -29,6 +29,9 @@ export function ShellPane({ pid, pane, focused }: { pid: string; pane: Pane; foc
       cancelled = true
     }
   }, [pane.ptyId])
+
+  // The branch chip follows the shell's folder: the hook reports it at each prompt.
+  useEffect(() => window.tg.on((ch, p) => void (ch === 'pty:where' && p.id === pane.ptyId && shellAt(pid, pane.sid, p.where))), [pane.ptyId])
 
   // A command ending while it's shown waits for you too (a plain shell that exits is just closed output).
   useEffect(() => {

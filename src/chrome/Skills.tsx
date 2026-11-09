@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useApp, acctColor, acctIcon, acctName, toast } from '../state/store'
+import { TeamsView, SkillsTabs } from '../workflows/Teams'
 import { confirmDlg } from '../ui'
 import { call, mod, kbd } from '../api'
 import { AGENT_NAME, type Provider, type Skill } from '../../shared/types'
@@ -23,6 +24,7 @@ const RUNS = /(^|\/)scripts\/|\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|ps1|bat|exe)
 
 /** Every account's skills (<home>/skills/<name>/SKILL.md), each one editable in place. */
 export function SkillsView() {
+  const tab = useApp((s) => s.skillsTab)
   const accounts = useApp((s) => s.accounts)
   const [lists, setLists] = useState<Record<string, Skill[]>>({})
   const [sel, setSel] = useState(kept.sel)
@@ -77,6 +79,7 @@ export function SkillsView() {
     setSel({ accountId, name })
   }
 
+  if (tab === 'teams') return <TeamsView />
   return (
     <div className="view skills">
       <nav className="slist" aria-label="Skills">
@@ -86,6 +89,7 @@ export function SkillsView() {
           </button>
           <input ref={picker} type="file" accept=".tg" hidden onChange={(e) => { pick(e.target.files?.[0]); e.target.value = '' }} />
         </div>
+        <SkillsTabs />
         <div className="sscroll">
           {accounts.map(({ account: a }) => (
             <div key={a.id} className="sgroup">

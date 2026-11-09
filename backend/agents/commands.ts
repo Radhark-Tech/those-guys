@@ -107,7 +107,8 @@ export function commandsFor(a: Account, cwd: string): Promise<SlashCommand[]> {
   if (hit && Date.now() - hit.at < 60_000) return hit.p
   const p = claudeCommands(a, cwd)
     .then((cs) => [...app(), addDir(), ...cs])
-    .catch(() => [...app(), addDir()])
+    // a failed listing (CLI slow to start, plugins syncing) isn't kept: the next ask tries again
+    .catch(() => (cache.delete(key), [...app(), addDir()]))
   cache.set(key, { at: Date.now(), p })
   return p
 }

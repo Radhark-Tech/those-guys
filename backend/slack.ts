@@ -3,22 +3,24 @@ import { host } from '../sidecar/rpc'
 import { load, save } from './store'
 import { t } from '../shared/i18n'
 import { KEYCHAIN } from './platform'
-import { SNAPSHOT_LINE, withoutSnapshots } from '../shared/types'
+import { SNAPSHOT_LINE, withoutSnapshots, type SlackChannel, type SlackState } from '../shared/types'
 
 /**
- * Posting meetings to Slack with the user's own Slack app ("Those guys", from MANIFEST) and its bot token:
- * a card image with the meeting's name as the message, the summary in its thread. No agent, no tokens.
- * The token is kept encrypted in the Keychain-backed safeStorage, in <userData>/slack.json.
+ * Slack through the user's own Slack app ("Those guys", from MANIFEST). With its bot token it posts: a meeting's card
+ * with the summary in its thread, a loop's answer in the thread it started from. With an app-level token it also
+ * hears Slack, over Socket Mode (no public URL): mentions of the app, reactions, messages and DMs, which start loops.
+ * The tokens are kept encrypted in the Keychain-backed safeStorage, in <userData>/slack.json.
  */
 export const MANIFEST = {
-  display_information: { name: 'Those guys', description: 'Meeting summaries from Those guys', background_color: '#1d1e2b' },
-  features: { bot_user: { display_name: 'Those guys', always_online: false }, app_home: { messages_tab_enabled: true, messages_tab_read_only_enabled: true } },
-  oauth_config: { scopes: { bot: ['chat:write', 'chat:write.public', 'files:write', 'channels:read', 'groups:read', 'users:read'] } },
-  settings: { org_deploy_enabled: false, socket_mode_enabled: false, token_rotation_enabled: false },
+  display_information: { name: 'Those guys', description: 'Meeting summaries and loops from Those guys', background_color: '#1d1e2b' },
+  features: { bot_user: { display_name: 'Those guys', always_online: false }, app_home: { messages_tab_enabled: true, messages_tab_read_only_enabled: false } },
+  oauth_config: { scopes: { bot: ['chat:write', 'chat:write.public', 'files:write', 'channels:read', 'groups:read', 'users:read', 'app_mentions:read', 'channels:history', 'groups:history', 'im:history', 'reactions:read'] } },
+  settings: { event_subscriptions: { bot_events: ['app_mention', 'reaction_added', 'message.channels', 'message.groups', 'message.im'] }, org_deploy_enabled: false, socket_mode_enabled: true, token_rotation_enabled: false },
 }
 
 const API = () => process.env.TG_SLACK_API ?? 'https://slack.com/api' // a local fake Slack in tests
-type Saved = { token: string; team: string }
+/** The bot token and its workspace; the app-level token that hears Slack, the app's id (for links to its settings), and who you are there (from Say hi). */
+type Saved = { token: string; team: string; app?: string; appId?: string; me?: { id: string; name: string } }
 const isLegacyToken = (token: string) => secrets.isLegacy?.(token) ?? false
 
 async function token(): Promise<string | null> {
@@ -66,29 +68,52 @@ async function api(method: string, params: Record<string, unknown>, opts: { form
   return r
 }
 
-export const slackStatus = async () => {
-  const s = load<Saved | null>('slack.json', null)
-  return s?.token && (await token()) ? { team: s.team } : null
+const saved = () => load<Saved | null>('slack.json', null)
+const keep = (patch: Partial<Saved>) => {
+  const s = saved()
+  if (s) save('slack.json', { ...s, ...patch })
 }
+
+let lookedForApp = false
+/** The app's id, for links to its settings page: asked once (connections from before it was kept). */
+async function findApp() {
+  const bot = (await api('auth.test', {})).bot_id
+  if (bot) keep({ appId: String((await api('bots.info', { bot }, { form: true })).bot?.app_id ?? '') || undefined })
+}
+
+export async function slackStatus(): Promise<SlackState | null> {
+  const s = saved()
+  if (!s?.token || !(await token())) return null
+  if (!s.appId && !lookedForApp) {
+    lookedForApp = true
+    await findApp().catch(() => {})
+  }
+  const now = saved() ?? s
+  return { team: now.team, ...(now.appId ? { appId: now.appId } : {}), listening: !!now.app && !sock.error, ...(now.me ? { me: now.me } : {}), ...(sock.error ? { error: sock.error } : {}) }
+}
+/** Who you are on Slack, once you said hi. */
+export const slackMe = () => saved()?.me
 
 export async function connectSlack(raw: string) {
   const tok = raw.trim()
   if (!/^xoxb-/.test(tok)) throw new Error(t('That isn’t a bot token: copy the Bot User OAuth Token, it starts with xoxb-.'))
   if (!(await secrets.available())) throw new Error(t('{keychain} isn’t available to keep the token safe.', { keychain: KEYCHAIN }))
   const r = await api('auth.test', {}, { tok })
-  save('slack.json', { token: await secrets.seal(tok), team: r.team } satisfies Saved)
+  const was = saved()
+  save('slack.json', { ...(was?.team === r.team ? was : {}), token: await secrets.seal(tok), team: r.team } satisfies Saved) // the same workspace keeps its app token and you
+  lookedForApp = false
   return { team: String(r.team) }
 }
 
-export const disconnectSlack = () => save('slack.json', null)
+export const disconnectSlack = () => (stopListening(), save('slack.json', null))
 
 /** Public channels, and the private ones the app was invited to. */
 export async function slackChannels() {
-  const out: { id: string; name: string; private: boolean }[] = []
+  const out: SlackChannel[] = []
   let cursor = ''
   do {
     const r = await api('conversations.list', { types: 'public_channel,private_channel', exclude_archived: 'true', limit: '1000', ...(cursor ? { cursor } : {}) })
-    for (const c of r.channels ?? []) out.push({ id: c.id, name: c.name, private: !!c.is_private })
+    for (const c of r.channels ?? []) out.push({ id: c.id, name: c.name, private: !!c.is_private, member: !!c.is_member })
     cursor = r.response_metadata?.next_cursor ?? ''
   } while (cursor && out.length < 5000)
   return out.sort((a, b) => a.name.localeCompare(b.name))
@@ -186,3 +211,133 @@ export const mrkdwn = (md: string) =>
 export async function renderCard(title: string, meta: string): Promise<Buffer> {
   return Buffer.from(await host<string>('card.render', { title, meta }), 'base64')
 }
+
+/* ---------- hearing Slack: Socket Mode, with the app-level token ---------- */
+
+/** What Slack sends that loops start from (the Events API's event). */
+export type SlackEvent = {
+  type: string
+  user?: string
+  text?: string
+  channel?: string
+  channel_type?: string
+  ts?: string
+  thread_ts?: string
+  subtype?: string
+  bot_id?: string
+  reaction?: string
+  item?: { type: string; channel: string; ts: string }
+}
+
+const sock: { ws?: WebSocket; error?: string; tries: number; timer?: ReturnType<typeof setTimeout> } = { tries: 0 }
+let onEvent: (e: SlackEvent) => void = () => {}
+export const onSlackEvent = (f: (e: SlackEvent) => void) => void (onEvent = f)
+const hi = new Set<(e: SlackEvent) => void>()
+
+/** Check an app-level token, keep it and start hearing Slack. */
+export async function listenSlack(raw: string) {
+  const tok = raw.trim()
+  if (!/^xapp-/.test(tok)) throw new Error(t('That isn’t an app-level token: generate one under Basic Information → App-Level Tokens, with connections:write. It starts with xapp-.'))
+  if (!saved()) throw new Error(t('Connect Slack first.'))
+  await api('apps.connections.open', {}, { tok, form: true })
+  keep({ app: await secrets.seal(tok) })
+  sock.error = undefined
+  await startListening()
+}
+
+/** Open the socket (again): every envelope is acknowledged, its event handed on; a closed socket opens again, a refused token stops it and says so. */
+export async function startListening() {
+  stopListening()
+  const s = saved()
+  if (!s?.app) return
+  let url: string
+  try {
+    url = String((await api('apps.connections.open', {}, { tok: await secrets.unseal(s.app), form: true })).url)
+  } catch (e: any) {
+    if (e?.slack && e.slack !== 'ratelimited') return broke(String(e.message ?? e))
+    return again()
+  }
+  const ws = new WebSocket(url)
+  sock.ws = ws
+  ws.onmessage = (m) => {
+    let x: any
+    try {
+      x = JSON.parse(String(m.data))
+    } catch {
+      return
+    }
+    if (x.envelope_id) ws.send(JSON.stringify({ envelope_id: x.envelope_id }))
+    if (x.type === 'hello') sock.tries = 0
+    else if (x.type === 'disconnect') ws.close() // Slack moves the connection now and then: open a new one
+    else if (x.type === 'events_api' && x.payload?.event) heard(x.payload.event)
+  }
+  ws.onclose = () => sock.ws === ws && again()
+}
+const again = () => void (sock.timer = setTimeout(() => void startListening(), Math.min(60_000, 2000 * 2 ** sock.tries++)))
+export function stopListening() {
+  const ws = sock.ws
+  sock.ws = undefined
+  clearTimeout(sock.timer)
+  ws?.close()
+}
+function broke(why: string) {
+  if (sock.error) return
+  sock.error = why
+  note(`stopped hearing: ${why}`)
+  void import('./inbox').then(({ addInbox }) => addInbox({ tone: 'err', title: t('Slack stopped hearing'), body: t('{why} Loops that start from Slack wait until it’s fixed; the others go on.', { why }), act: 'slack' }))
+}
+// loaded when needed: posting a meeting needs neither (nor what they load)
+const note = (msg: string) => void import('./log').then(({ log }) => log('slack', msg))
+
+function heard(e: SlackEvent) {
+  if (e.type === 'app_mention') for (const f of [...hi]) f(e)
+  try {
+    onEvent(e)
+  } catch (err: any) {
+    note(`event: ${err?.message ?? err}`)
+  }
+}
+
+/** Wait for the next mention of the app: whoever wrote it is you on Slack (kept). null after `ms`, or once stopped. */
+export function waitHi(ms = 5 * 60_000): Promise<{ name: string; channel: string; text: string } | null> {
+  stopHi()
+  return new Promise((done) => {
+    const f = (e: SlackEvent) => {
+      hi.delete(f)
+      clearTimeout(timer)
+      void Promise.all([person(e.user ?? ''), channelName(e.channel ?? '')]).then(([who, channel]) => {
+        if (who) keep({ me: who })
+        done({ name: who?.name ?? '', channel, text: e.text ?? '' })
+      })
+    }
+    const timer = setTimeout(() => (hi.delete(f), done(null)), ms)
+    hi.add(f)
+    stopHi = () => (hi.delete(f), clearTimeout(timer), done(null))
+  })
+}
+/** The steps closed: the next mention is no longer you saying hi (someone else could be first). */
+export let stopHi = () => {}
+
+const names = new Map<string, string>()
+/** A channel's name ('' for a DM). */
+export async function channelName(id: string): Promise<string> {
+  if (!id || id.startsWith('D')) return ''
+  if (!names.has(id)) names.set(id, String((await api('conversations.info', { channel: id }, { form: true }).catch(() => null))?.channel?.name ?? ''))
+  return names.get(id)!
+}
+/** A person by id: their display name. */
+export async function person(id: string): Promise<{ id: string; name: string } | null> {
+  if (!id) return null
+  const u = (await api('users.info', { user: id }, { form: true }).catch(() => null))?.user
+  return u ? { id, name: u.profile?.display_name || u.real_name || u.name } : null
+}
+/** The message at `ts` (a reaction names only that), and its thread if it's in one. */
+export async function slackMessage(channel: string, ts: string): Promise<{ text: string; user?: string; thread?: string } | null> {
+  const find = (r: any) => r?.messages?.find((x: any) => x.ts === ts)
+  const m = find(await api('conversations.history', { channel, latest: ts, inclusive: 'true', limit: '1' }, { form: true }).catch(() => null))
+    ?? find(await api('conversations.replies', { channel, ts, limit: '1' }, { form: true }).catch(() => null))
+  return m ? { text: String(m.text ?? ''), user: m.user, thread: m.thread_ts } : null
+}
+export const slackLink = (channel: string, ts: string) => api('chat.getPermalink', { channel, message_ts: ts }, { form: true }).then((r) => String(r.permalink), () => '')
+/** A reply in the thread of the message at `ts` (markdown, as Slack's mrkdwn). */
+export const replyInThread = (channel: string, ts: string, text: string) => api('chat.postMessage', { channel, thread_ts: ts, text: mrkdwn(text), unfurl_links: false })

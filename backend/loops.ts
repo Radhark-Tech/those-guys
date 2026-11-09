@@ -1,0 +1,528 @@
+// Loops: a workflow that doesn't stop after one turn. A run works on one thing (a ticket, or the loop's own prompt) in
+// its own folder or worktree; after every turn its checks are judged by the cheapest model (and its command, if any),
+// and until they're met it goes again with the reason. It pauses at its turn limit or its share of the plan (picking
+// up by itself when the window resets), opens a draft PR when it's met, and tells you in the bell.
+// The run's state lives on its chat (ChatMeta.loop); the loop's own (tickets seen, plan share, errors) in loops.json.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { InboxItem, LoopRun, LoopSource, LoopState, Task, Workflow } from '../shared/types'
+import { notify as systemNotify } from '../sidecar/host'
+import { getAccount } from './accounts'
+import { resolveModel } from './agents/models'
+import { allChats, cheapOnce, createChat, getChat, getLimits, interrupt, isBusy, noteIn, refreshLimits, send, sendMessage, showApp, update } from './chats'
+import { addInbox, clearRun } from './inbox'
+import { learn, used } from './brain'
+import { getPrefs } from './look'
+import { log } from './log'
+import { execIn } from './platform'
+import { openDraftPr } from './ship'
+import { channelName, person, replyInThread, slackLink, slackMe, slackMessage, type SlackEvent } from './slack'
+import { load, save } from './store'
+import { trackerIssue, trackerIssues } from './tasks'
+import { home, listWorkflows, projectIdFor, slug, UNATTENDED, workspaceOf } from './workflows'
+import { loopTree } from './worktrees'
+import { dateLocale, t } from '../shared/i18n'
+
+type Item = NonNullable<LoopRun['item']>
+type Window = { u: number; reset: number } // % used, when it resets (ms)
+type State = LoopState
+
+const states = () => load<Record<string, State>>('loops.json', {})
+export const loopState = (id: string): State => states()[id] ?? {}
+function putState(id: string, patch: Partial<State>) {
+  const all = states()
+  all[id] = { ...all[id], ...patch }
+  save('loops.json', all)
+  send('workflows:changed', null)
+}
+export const loopStates = () => states()
+
+export const memoryDir = (id: string) => join(home(), 'loops', id)
+export const memoryFile = (id: string) => join(memoryDir(id), 'memory.md')
+export const readMemory = (id: string) => (existsSync(memoryFile(id)) ? readFileSync(memoryFile(id), 'utf8') : '')
+export function writeMemory(id: string, text: string) {
+  mkdirSync(memoryDir(id), { recursive: true })
+  writeFileSync(memoryFile(id), text)
+}
+
+const loopOf = (id: string) => listWorkflows().find((w) => w.id === id && !w.error)
+const runOf = (chatId: string) => getChat(chatId).meta?.loop
+function setRun(chatId: string, patch: Partial<LoopRun>) {
+  const cur = runOf(chatId)
+  if (!cur) return
+  update(chatId, { loop: { ...cur, ...patch } })
+  send('workflows:changed', null)
+}
+
+/* ---------- plan budget: the account's own 5h and weekly readings ---------- */
+
+/** The account's readings now: % used and reset time of its 5h and weekly windows, null when it reports none (an API key, OpenCode). */
+function reading(accountId: string): { five: Window | null; week: Window | null } {
+  const l = getLimits()
+  const w = (k: string): Window | null => {
+    const r = l[`${accountId}:${k}`]
+    return r?.utilization != null ? { u: r.utilization * 100, reset: (r.resetsAt ?? 0) * 1000 } : null
+  }
+  return { five: w('five_hour'), week: w('seven_day') }
+}
+/** Two reset times a few minutes apart are the same window (they drift as they're read). */
+const sameWindow = (a: number, b: number) => Math.abs(a - b) < 10 * 60_000
+/** How much a turn used: what the reading rose by, or all of it when a new window began in between. */
+export const rise = (a: Window | null, b: Window | null) => (!a || !b ? 0 : !b.reset || sameWindow(a.reset, b.reset) ? Math.max(0, b.u - a.u) : b.u)
+/** This loop's share of the current window. */
+export const shareOf = (stored: { reset: number; used: number } | undefined, now: Window | null) => (stored && now && sameWindow(stored.reset, now.reset) ? stored.used : 0)
+
+function addShare(loopId: string, key: string, now: Window | null, used: number) {
+  if (!now || !used) return
+  const usage = { ...loopState(loopId).usage }
+  const prev = usage[key]
+  usage[key] = { reset: now.reset, used: Math.round(((prev && sameWindow(prev.reset, now.reset) ? prev.used : 0) + used) * 10) / 10 }
+  putState(loopId, { usage })
+}
+
+type Gate = { status: 'paused' | 'waiting'; why: string; resumeAt?: number }
+/** Why the next turn can't start now, or null. `force`: past the loop's share (Start now anyway), never past the room kept for you. */
+export function gate(w: Workflow, run: LoopRun, accountId: string, force = false): Gate | null {
+  if (run.turn >= run.max) return { status: 'paused', why: t('Reached its {n}-turn limit.', { n: run.max }) }
+  const r = reading(accountId)
+  const p = getPrefs()
+  const wait = (why: string, win: Window): Gate => (win.reset > Date.now() ? { status: 'waiting', why, resumeAt: win.reset } : { status: 'paused', why })
+  const room5 = p.loopRoom5h ?? 80
+  const roomW = p.loopRoomWeek ?? 90
+  if (r.five && r.five.u >= room5) return wait(t('The account is past {pct}% of its 5h window: the rest is kept for you.', { pct: room5 }), r.five)
+  if (r.week && r.week.u >= roomW) return wait(t('The account is past {pct}% of its week: the rest is kept for you.', { pct: roomW }), r.week)
+  if (force) return null
+  const usage = loopState(w.id).usage ?? {}
+  if (w.pct5h && r.five && shareOf(usage[`${accountId}:five_hour`], r.five) >= w.pct5h) return wait(t('Used its {pct}% of this 5h window.', { pct: w.pct5h }), r.five)
+  if (w.pctWeek && r.week && shareOf(usage[`${accountId}:seven_day`], r.week) >= w.pctWeek) return wait(t('Used its {pct}% of this week.', { pct: w.pctWeek }), r.week)
+  return null
+}
+
+/* ---------- the check after every turn ---------- */
+
+export type Verdict = { met: boolean; impossible: boolean; reason: string; checks: { text: string; ok: boolean }[]; did: string; flags: string[]; cmd?: { ok: boolean; tail: string } }
+
+const CHECK = "You check a coding agent's work for an automated loop. Judge only from the evidence given (the command's output and the diff), never from the agent's own claims. Reply with one JSON object and nothing else."
+
+async function runCheck(cwd: string, cmd: string): Promise<{ ok: boolean; tail: string }> {
+  try {
+    const r = await execIn('/bin/sh', ['-c', cmd], { cwd, timeout: 15 * 60_000, maxBuffer: 32 << 20 })
+    return { ok: true, tail: `${r.stdout}\n${r.stderr}`.trim().slice(-2500) }
+  } catch (e: any) {
+    return { ok: false, tail: (e?.killed ? 'Timed out after 15 minutes.\n' : `Exit ${e?.code ?? '?'}\n`) + `${e?.stdout ?? ''}\n${e?.stderr ?? e?.message ?? ''}`.trim().slice(-2500) }
+  }
+}
+
+const git = (cwd: string, ...args: string[]) => execIn('git', args, { cwd, timeout: 60_000, maxBuffer: 64 << 20 }).then((r) => r.stdout, () => '')
+/** What the run changed since it started: committed and not, against where its branch left the base; '' outside git. */
+async function diffOf(cwd: string): Promise<string> {
+  if (!existsSync(join(cwd, '.git'))) return ''
+  const base = (await git(cwd, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')).trim() || 'main'
+  const mb = (await git(cwd, 'merge-base', 'HEAD', base)).trim() || 'HEAD'
+  const [stat, diff, status] = await Promise.all([git(cwd, 'diff', '--stat', mb), git(cwd, 'diff', mb), git(cwd, 'status', '--porcelain')])
+  const fresh = status.split('\n').filter((l) => l.startsWith('??')).map((l) => l.slice(3)).slice(0, 30)
+  return [stat.trim(), fresh.length ? `New files: ${fresh.join(', ')}` : '', diff.length > 14_000 ? `${diff.slice(0, 14_000)}\n…(cut)` : diff].filter(Boolean).join('\n\n')
+}
+
+/** The JSON the checker wrote, read leniently; whatever it got wrong reads as not met. */
+export function parseVerdict(raw: string, checks: string[], flagIf: string[], cmd?: { ok: boolean; tail: string }): Verdict {
+  let o: any = null
+  try {
+    o = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1))
+  } catch {}
+  const oks: unknown[] = Array.isArray(o?.checks) ? o.checks : []
+  const list = checks.map((text, i) => ({ text, ok: oks[i] === true }))
+  const reason = typeof o?.reason === 'string' && o.reason.trim() ? o.reason.trim() : o ? '' : t('The check’s answer couldn’t be read.')
+  const met = !!o?.met && list.every((c) => c.ok) && (!cmd || cmd.ok)
+  return {
+    met,
+    impossible: !met && !!o?.impossible,
+    reason: reason || (cmd && !cmd.ok ? t('The check command failed.') : ''),
+    checks: list,
+    did: typeof o?.did === 'string' ? o.did.trim().slice(0, 200) : '',
+    flags: Array.isArray(o?.flags) ? o.flags.filter((f: unknown): f is string => typeof f === 'string' && flagIf.includes(f)) : [],
+    cmd,
+  }
+}
+
+async function judge(w: Workflow, run: LoopRun, cwd: string, reply: string): Promise<Verdict> {
+  const checks = w.until ?? []
+  const cmd = w.check?.trim() ? await runCheck(cwd, w.check.trim()) : undefined
+  const [diff, ticket] = await Promise.all([diffOf(cwd), w.acceptance && run.item && run.item.source !== 'slack' ? trackerIssue(run.item.ref).catch(() => null) : null])
+  const prompt = [
+    'Return: {"checks": [true or false for each check, in order], "met": boolean, "impossible": boolean, "reason": "one or two sentences to the agent: what is still missing, or why it is done", "did": "what this turn did, under 15 words", "flags": ["each flag line below that is true, copied exactly"]}',
+    'met is true only when every check holds and the command (if any) passed. impossible is true only when the goal can never be met from here (missing credentials or access, contradictory checks, a decision only a person can make); say why in reason.',
+    '',
+    'Checks:',
+    ...(checks.length ? checks.map((c, i) => `${i + 1}. ${c}`) : ['(none besides the command)']),
+    ...(ticket?.text ? ['', `Also the acceptance criteria in the ticket ${ticket.ref}, if it has any:`, ticket.text.slice(0, 4000)] : []),
+    ...(cmd ? ['', `The command \`${w.check}\` ${cmd.ok ? 'passed (exit 0)' : 'FAILED'}. Its last output:`, cmd.tail] : []),
+    ...(w.flagIf?.length ? ['', 'Flag lines:', ...w.flagIf.map((f) => `- ${f}`)] : []),
+    '',
+    "The agent's last reply:",
+    reply.slice(-4000) || '(nothing)',
+    '',
+    'What changed so far (git, against where the run started):',
+    diff || '(no git here, or no changes)',
+  ].join('\n')
+  const raw = await cheapOnce(CHECK, prompt).catch((e) => (log('loops', `check: ${e?.message ?? e}`), ''))
+  if (!raw) return { met: !!cmd?.ok && !checks.length, impossible: !cmd, reason: t('No Claude or Codex account to check with: add one, or use a check command only.'), checks: checks.map((text) => ({ text, ok: false })), did: '', flags: [], cmd }
+  return parseVerdict(raw, checks, w.flagIf ?? [], cmd)
+}
+
+/* ---------- a run ---------- */
+
+const driving = new Set<string>()
+const stamp = () => new Date().toISOString().slice(2, 16).replace(/[-:T]/g, '')
+
+/** Where a run on `item` works: the folder its project key maps to, else the loop's first project, else its own folder. */
+function folderFor(w: Workflow, item?: Item): string | null {
+  const map = w.projectMap && Object.keys(w.projectMap).length ? w.projectMap : null
+  if (item && map && item.source !== 'slack') return map[item.ref.split('-')[0]] ?? null
+  return w.projects[0] ?? workspaceOf(w.id)
+}
+
+const fill = (s: string, item: Item | undefined, text: string) =>
+  s.replace(/\{issue\.(key|title|url|description)\}/g, (m, k: string) => (!item ? m : k === 'key' ? item.ref : k === 'title' ? item.title : k === 'url' ? item.url : text))
+
+function firstPrompt(w: Workflow, run: LoopRun, issueText: string, extra: string): string {
+  const checks = [...(w.until ?? []), ...(w.check?.trim() ? [`\`${w.check.trim()}\` exits 0`] : [])]
+  return [
+    fill(w.prompt, run.item, issueText),
+    run.item && run.item.source !== 'slack' && !/\{issue\./.test(w.prompt) ? `\n\nThe ticket: ${run.item.ref} ${run.item.title} (${run.item.url})${issueText ? `\n\n${issueText}` : ''}` : '',
+    extra,
+    checks.length ? `\n\nYou're done when all of these hold (someone else checks after every turn, from your changes and the command's output):\n${checks.map((c) => `- ${c}`).join('\n')}` : '',
+    `\n\nThis loop's memory is ${memoryFile(w.id)}: read it first. When you learn something later runs should know (a setup step, a gotcha in this project), add one short line to it. Keep it under 30 lines.`,
+    run.branch ? `\n\nYou're on the branch ${run.branch}, in a worktree of your own. Commit as you go if you like; don't push or open a PR${w.draftPr ? ': the app opens a draft PR when the checks pass' : ''}.` : '',
+    UNATTENDED(w.name),
+  ].join('')
+}
+
+const nextPrompt = (v: Verdict, turn: number) => [
+  `Not done yet (checked after turn ${turn}): ${v.reason}`,
+  ...v.checks.map((c) => `[${c.ok ? 'x' : ' '}] ${c.text}`),
+  ...(v.cmd && !v.cmd.ok ? ['', 'The check command failed. Its last output:', v.cmd.tail] : []),
+  '',
+  'Keep going.',
+].join('\n')
+
+/** Start a run of `w`: on `item` (a ticket), or in `cwd`. Its chat's id. */
+export async function startRun(w: Workflow, opts: { item?: Item; cwd?: string; extra?: string; text?: string } = {}): Promise<string> {
+  const account = getAccount(w.model.accountId)
+  if (!account) throw new Error(t("{workflow} can't run: its agent account was removed. Pick another agent.", { workflow: w.name }))
+  const where = opts.cwd ?? folderFor(w, opts.item)
+  if (!where) throw new Error(t('No project for {ref}: add its project key under Where.', { ref: opts.item?.ref ?? '' }))
+  const projectId = projectIdFor(where) ?? ''
+  let cwd = where
+  let branch: string | undefined
+  if (projectId && existsSync(join(where, '.git'))) {
+    branch = `loop/${slug(opts.item?.ref ?? w.name, 'run')}-${stamp()}`
+    cwd = await loopTree(projectId, branch)
+  } else mkdirSync(cwd, { recursive: true })
+  mkdirSync(memoryDir(w.id), { recursive: true })
+  const at = new Date().toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+  const run: LoopRun = { loopId: w.id, item: opts.item, turn: 0, max: w.turns ?? 12, status: 'running', ...(branch ? { branch } : {}) }
+  const meta = createChat(projectId, { ...w.model, model: resolveModel(account, w.model.model).model }, w.mode, {
+    title: opts.item ? `${opts.item.ref} · ${opts.item.title}` : `${w.name} · ${at}`, workflowId: w.id, cwd, dirs: [memoryDir(w.id)], loop: run,
+  })
+  const issue = opts.item && opts.item.source !== 'slack' ? await trackerIssue(opts.item.ref).catch(() => null) : null
+  known.set(meta.id, new Set(memLines(w.id)))
+  used()
+  void drive(meta.id, firstPrompt(w, run, opts.text ?? issue?.text ?? '', opts.extra ?? ''))
+  send('workflows:changed', null)
+  return meta.id
+}
+
+function tell(w: Workflow, chatId: string, x: Omit<InboxItem, 'id' | 'at' | 'loopId' | 'chatId'>, system = false) {
+  addInbox({ ...x, loopId: w.id, chatId })
+  if (system && w.notifyPause && getPrefs().notify !== false) systemNotify({ title: x.title, body: x.body }, () => void (showApp() && send('workflows:reveal', { workflowId: w.id, chatId })))
+}
+const who = (run: LoopRun, w: Workflow) => (run.item ? `${run.item.ref} · ${w.name}` : w.name)
+
+async function drive(chatId: string, prompt: string, force = false) {
+  if (driving.has(chatId)) return
+  driving.add(chatId)
+  try {
+    for (;;) {
+      const c = getChat(chatId)
+      const run = c.meta?.loop
+      if (!run || run.status === 'stopped') return
+      const w = loopOf(run.loopId)
+      if (!w) return setRun(chatId, { status: 'stopped', why: t('Its loop was deleted.') })
+      const acct = c.meta.model.accountId
+      const g = gate(w, run, acct, force)
+      if (g) {
+        setRun(chatId, { status: g.status, why: g.why, resumeAt: g.resumeAt })
+        return tell(w, chatId, g.status === 'waiting'
+          ? { tone: 'warn', title: t('{loop} waits until {time}', { loop: who(run, w), time: new Date(g.resumeAt!).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' }) }), body: g.why, act: 'now' }
+          : { tone: 'warn', title: t('{loop} paused at turn {n}', { loop: who(run, w), n: run.turn }), body: g.why, act: 'keep' }, g.status === 'paused')
+      }
+      if (c.meta.cwd && !existsSync(c.meta.cwd)) { // its worktree was removed: the agent can't even start there
+        setRun(chatId, { status: 'failed', why: t('Its folder is gone: {path}', { path: c.meta.cwd }) })
+        return tell(w, chatId, { tone: 'err', title: t('{loop} failed', { loop: who(run, w) }), body: t('Its folder is gone: {path}', { path: c.meta.cwd }), act: 'open' })
+      }
+      setRun(chatId, { status: 'running', why: undefined, resumeAt: undefined })
+      const from = c.entries.length
+      const before = reading(acct)
+      await sendMessage(chatId, prompt)
+      await refreshLimits().catch(() => {})
+      const after = reading(acct)
+      addShare(w.id, `${acct}:five_hour`, after.five, rise(before.five, after.five))
+      addShare(w.id, `${acct}:seven_day`, after.week, rise(before.week, after.week))
+      const now = runOf(chatId)!
+      const turn = now.turn + 1
+      setRun(chatId, { turn, used: Math.round(((now.used ?? 0) + rise(before.five, after.five)) * 10) / 10 })
+      if (now.status === 'stopped') return
+      const fresh = getChat(chatId).entries.slice(from)
+      const end = fresh.findLast((e) => e.t === 'turn_end' || e.t === 'error' || (e.t === 'notice' && e.text === 'Interrupted.'))
+      if (end?.t === 'notice') return setRun(chatId, { status: 'paused', why: t('You interrupted it.') })
+      if (!end || end.t === 'error') {
+        const text = end?.t === 'error' ? end.text : t('The turn didn’t start.')
+        const errors = (loopState(w.id).errors ?? 0) + 1
+        putState(w.id, { errors, ...(errors >= 3 ? { paused: t('3 errors in a row: {error}', { error: text.slice(0, 160) }) } : {}) })
+        setRun(chatId, { status: 'failed', why: text.slice(0, 300) })
+        return tell(w, chatId, { tone: 'err', title: errors >= 3 ? t('{loop} paused itself after 3 errors', { loop: w.name }) : t('{loop} failed', { loop: who(run, w) }), body: text.slice(0, 200), act: errors >= 3 ? 'resume' : 'open' }, true)
+      }
+      putState(w.id, { errors: 0 })
+      learnFrom(w, chatId)
+      const reply = fresh.filter((e) => e.t === 'text').map((e) => ('text' in e ? e.text : '')).join('\n')
+      const cwd = c.meta.cwd ?? workspaceOf(w.id)
+      if (!w.until?.length && !w.check?.trim()) return finish(w, chatId, cwd, null, reply)
+      const v = await judge(w, now, cwd, reply)
+      noteIn(chatId, v.met ? t('Loop · turn {n}: met. {reason}', { n: turn, reason: v.reason }) : v.impossible ? t('Loop · turn {n}: can’t be met. {reason}', { n: turn, reason: v.reason }) : t('Loop · turn {n}: not yet. {reason}', { n: turn, reason: v.reason }))
+      setRun(chatId, { checks: v.checks, flags: v.flags, did: [...(now.did ?? []), v.did || t('Turn {n}', { n: turn })].slice(-40) })
+      if (runOf(chatId)?.status === 'stopped') return
+      if (v.met) return finish(w, chatId, cwd, v, reply)
+      if (v.impossible) {
+        setRun(chatId, { status: 'failed', why: v.reason })
+        answer(now, t('I couldn’t get this done: {why}', { why: v.reason }))
+        return tell(w, chatId, { tone: 'err', title: t('{loop} can’t be met', { loop: who(run, w) }), body: v.reason, act: 'open' }, true)
+      }
+      if (turn >= now.max) {
+        setRun(chatId, { status: 'paused', why: t('Reached its {n}-turn limit. {reason}', { n: now.max, reason: v.reason }) })
+        return tell(w, chatId, { tone: 'warn', title: t('{loop} paused at {n} turns', { loop: who(run, w), n: turn }), body: v.reason, act: 'keep' }, true)
+      }
+      prompt = nextPrompt(v, turn)
+    }
+  } catch (e: any) {
+    log('loops', `${chatId}: ${e?.stack ?? e}`)
+    setRun(chatId, { status: 'failed', why: String(e?.message ?? e).slice(0, 300) })
+  } finally {
+    driving.delete(chatId)
+  }
+}
+
+/** A run that started from a Slack message answers in its thread. */
+function answer(run: LoopRun, text: string) {
+  const th = run.item?.thread
+  if (th && text.trim()) void replyInThread(th.channel, th.ts, text.trim().slice(0, 3500)).catch((e) => log('loops', `slack reply: ${e?.message ?? e}`))
+}
+
+async function finish(w: Workflow, chatId: string, cwd: string, v: Verdict | null, reply = '') {
+  const run = runOf(chatId)!
+  let pr: string | undefined
+  let prErr = ''
+  if (w.draftPr && run.branch) {
+    const title = run.item ? `${run.item.ref}: ${run.item.title}` : w.name
+    const body = [
+      run.item ? `Ticket: ${run.item.url}` : '',
+      `Opened by the loop "${w.name}" in those guys after ${run.turn} turn${run.turn === 1 ? '' : 's'}.`,
+      v?.checks.length ? `\nChecks:\n${v.checks.map((c) => `- [x] ${c.text}`).join('\n')}` : '',
+      w.check ? `- [x] \`${w.check}\` exits 0` : '',
+      v?.flags.length ? `\nFlagged: ${v.flags.join('; ')}` : '',
+    ].filter(Boolean).join('\n')
+    try {
+      pr = await openDraftPr(cwd, run.branch, title, body)
+      noteIn(chatId, t('Opened a draft PR: {url}', { url: pr }))
+    } catch (e: any) {
+      prErr = String(e?.message ?? e).split('\n')[0]
+      noteIn(chatId, t('Couldn’t open the draft PR: {error}', { error: prErr }))
+    }
+  }
+  setRun(chatId, { status: 'met', why: v?.reason || undefined, ...(pr ? { pr } : {}) })
+  answer(run, [pr ? t('Draft PR: {url}', { url: pr }) : '', reply.trim() || v?.reason || ''].filter(Boolean).join('\n\n'))
+  const flagged = v?.flags.length ? t('Flagged: {flags}', { flags: v.flags.join('; ') }) : ''
+  tell(w, chatId, pr
+    ? { tone: flagged ? 'warn' : 'ok', title: t('Draft PR ready: {loop}', { loop: who(run, w) }), body: flagged || v?.reason, url: pr, act: 'review' }
+    : { tone: prErr ? 'warn' : 'ok', title: t('{loop} is done', { loop: who(run, w) }), body: prErr ? t('Couldn’t open the draft PR: {error}', { error: prErr }) : flagged || v?.reason, act: 'open' })
+}
+
+/** The run's agent asked for a permission or a question mid-turn: it waits on you (answered in its chat). */
+export function needs(chatId: string, what: string) {
+  const run = runOf(chatId)
+  const w = run && loopOf(run.loopId)
+  if (w) tell(w, chatId, { tone: 'warn', title: t('{loop} needs you', { loop: who(run, w) }), body: what, act: 'open' })
+}
+
+/* ---------- what you can do to a run ---------- */
+
+/** A paused run goes on: `extra` more turns when it stopped at its limit. */
+export function keepGoing(chatId: string, extra = 6) {
+  const run = runOf(chatId)
+  if (!run || driving.has(chatId) || isBusy(chatId)) return
+  clearRun(chatId)
+  setRun(chatId, { max: run.turn >= run.max ? run.turn + extra : run.max, status: 'running', why: undefined, resumeAt: undefined })
+  void drive(chatId, run.why ? `Keep going. Where it stood: ${run.why}` : 'Keep going.')
+}
+/** A run waiting on the plan goes now: past the loop's share, never past the room kept for you. */
+export function startNow(chatId: string) {
+  const run = runOf(chatId)
+  if (!run || driving.has(chatId)) return
+  clearRun(chatId)
+  void drive(chatId, 'Carry on toward the checks.', true)
+}
+export function stopRun(chatId: string) {
+  if (!runOf(chatId)) return
+  setRun(chatId, { status: 'stopped', why: t('Stopped by you.'), resumeAt: undefined })
+  clearRun(chatId)
+  if (isBusy(chatId)) interrupt(chatId)
+}
+/** A loop that paused itself after errors goes back on. */
+export const resumeLoop = (id: string) => putState(id, { paused: undefined, errors: 0 })
+
+/* ---------- triggers: tickets assigned to you ---------- */
+
+const matches = (w: Workflow, x: Task) => {
+  const s = w.source!
+  return s.kind !== 'slack' && x.source === s.kind && !!x.ref && (!s.types.length || s.types.some((k) => k.toLowerCase() === (x.kind ?? '').toLowerCase())) && (!s.projects.length || s.projects.includes(x.ref.split('-')[0]))
+}
+const itemOf = (x: Task): Item => ({ ref: x.ref!, title: x.text, url: x.url ?? '', source: x.source as Item['source'] })
+
+/** The open tickets assigned to you that the loop's When matches (for Run on… and its preview). */
+export async function loopIssues(id: string): Promise<{ items: (Item & { kind?: string })[]; error?: string }> {
+  const w = listWorkflows().find((x) => x.id === id)
+  if (!w?.source) return { items: [] }
+  const { tasks, errors } = await trackerIssues()
+  return { items: tasks.filter((x) => matches(w, x)).map((x) => ({ ...itemOf(x), kind: x.kind })), error: Object.values(errors)[0] }
+}
+
+/** Run `id` now on ticket `ref`, or (no tracker) in each of its folders. */
+export async function runLoop(id: string, ref?: string): Promise<string[]> {
+  const w = loopOf(id)
+  if (!w) throw new Error(t('That workflow is gone.'))
+  if (ref) {
+    const x = (await trackerIssues()).tasks.find((y) => y.ref === ref)
+    const issue = x ? null : await trackerIssue(ref)
+    const item: Item | null = x ? itemOf(x) : issue ? { ref: issue.ref, title: issue.title, url: issue.url, source: issue.source } : null
+    if (!item) throw new Error(t('Couldn’t find {ref} in your trackers.', { ref }))
+    return [await startRun(w, { item })]
+  }
+  const targets = w.projects.length ? w.projects : [workspaceOf(id)]
+  return Promise.all(targets.map((cwd) => startRun(w, { cwd })))
+}
+
+/** Whether a cheap model agrees `what` fits the loop's "only if" sentence (no model to ask: it does). */
+async function fits(sentence: string, what: string): Promise<boolean> {
+  const a = await cheapOnce('Answer yes or no, nothing else.', `Does this fit: "${sentence}"?\n\n${what.slice(0, 3500)}`).catch(() => '')
+  return !a || /^\s*yes/i.test(a)
+}
+async function agrees(sentence: string, x: Task): Promise<boolean> {
+  const issue = await trackerIssue(x.ref!).catch(() => null)
+  return fits(sentence, `${x.ref} ${x.text}\n\n${issue?.text ?? ''}`)
+}
+
+let polling = false
+/** Look at the trackers: each loop starts a run on every new ticket it matches. The first look only marks what's there. */
+export async function pollSources() {
+  const loops = listWorkflows().filter((w) => w.enabled && w.source && w.source.kind !== 'slack' && !w.error && !loopState(w.id).paused)
+  if (!loops.length || polling) return
+  polling = true
+  try {
+    const { tasks } = await trackerIssues()
+    for (const w of loops) {
+      const st = loopState(w.id)
+      const found = tasks.filter((x) => matches(w, x))
+      if (!st.primed) {
+        putState(w.id, { primed: true, seen: found.map((x) => x.ref!) })
+        continue
+      }
+      const seen = new Set(st.seen ?? [])
+      for (const x of found) {
+        if (seen.has(x.ref!)) continue
+        seen.add(x.ref!)
+        putState(w.id, { seen: [...seen].slice(-500) })
+        const skip = (why: string) => putState(w.id, { skipped: [{ ref: x.ref!, why, at: Date.now() }, ...(loopState(w.id).skipped ?? [])].slice(0, 20) })
+        if (w.onlyIf?.trim() && !(await agrees(w.onlyIf, x))) {
+          skip(t('Didn’t fit “only if”.'))
+          continue
+        }
+        await startRun(w, { item: itemOf(x) }).catch((e) => skip(String(e?.message ?? e)))
+      }
+    }
+  } catch (e: any) {
+    log('loops', `poll: ${e?.message ?? e}`)
+  } finally {
+    polling = false
+  }
+}
+
+/* ---------- triggers: Slack ---------- */
+
+/** Whether a Slack event starts a run of a loop with this When. `chan`: the channel's name ('' for a DM); `me`: your Slack id. */
+export function slackMatches(s: LoopSource, e: SlackEvent, chan: string, me?: string): boolean {
+  if (s.kind !== 'slack') return false
+  const on = s.on ?? 'react'
+  const dm = e.channel_type === 'im' || !!e.channel?.startsWith('D')
+  const kind = e.type === 'reaction_added' ? 'react' : e.type === 'app_mention' ? 'mention' : e.type === 'message' && !e.subtype && !e.bot_id ? (dm ? 'dm' : 'message') : null
+  if (kind !== on) return false
+  if (on === 'react' && (s.emoji || 'robot_face').replace(/:/g, '') !== e.reaction) return false
+  if (on === 'message' && e.thread_ts && e.thread_ts !== e.ts) return false // a reply in a thread isn't a new message
+  if (on !== 'dm' && s.channels?.length && !s.channels.some((c) => c.replace(/^#/, '').toLowerCase() === chan.toLowerCase())) return false
+  return s.who !== 'me' || (!!me && e.user === me)
+}
+
+/** Something happened in Slack: each loop it matches starts a run on that message, once per message. */
+export async function fromSlack(e: SlackEvent) {
+  const loops = listWorkflows().filter((w) => w.enabled && w.source?.kind === 'slack' && !w.error && !loopState(w.id).paused)
+  const at = e.item ?? (e.channel && e.ts ? { channel: e.channel, ts: e.ts } : null)
+  if (!loops.length || !at) return
+  const chan = await channelName(at.channel).catch(() => '')
+  for (const w of loops) {
+    if (!slackMatches(w.source!, e, chan, slackMe()?.id)) continue
+    const key = `${at.channel}:${at.ts}`
+    if (loopState(w.id).seen?.includes(key)) continue
+    putState(w.id, { seen: [...(loopState(w.id).seen ?? []), key].slice(-500) })
+    const msg = e.type === 'reaction_added' ? await slackMessage(at.channel, at.ts) : { text: e.text ?? '', user: e.user, thread: e.thread_ts }
+    if (!msg) continue
+    const ref = chan ? `#${chan}` : 'DM'
+    const skip = (why: string) => putState(w.id, { skipped: [{ ref, why, at: Date.now() }, ...(loopState(w.id).skipped ?? [])].slice(0, 20) })
+    if (w.onlyIf?.trim() && !(await fits(w.onlyIf, msg.text))) {
+      skip(t('Didn’t fit “only if”.'))
+      continue
+    }
+    const [who, url] = await Promise.all([person(msg.user ?? ''), slackLink(at.channel, at.ts)])
+    const item: Item = { ref, title: msg.text.split('\n')[0].slice(0, 120) || ref, url, source: 'slack', thread: { channel: at.channel, ts: msg.thread ?? at.ts } }
+    const extra = `\n\nThis run started from a Slack message${chan ? ` in #${chan}` : ''}${who ? ` by ${who.name}` : ''}${url ? ` (${url})` : ''}:\n\n${msg.text}\n\nWhen it's done, the app posts your last message as a reply in that thread: write it for whoever wrote the message, short.`
+    await startRun(w, { item, extra, text: msg.text }).catch((err) => skip(String(err?.message ?? err)))
+  }
+}
+
+/* ---------- what a run learned ---------- */
+
+const known = new Map<string, Set<string>>() // a run's chat → the lines its loop's memory had (learned = lines added since)
+const memLines = (id: string) => readMemory(id).split('\n').map((l) => l.replace(/^\s*[-*\d.]+\s*/, '').trim()).filter((l) => l.length > 3 && !l.startsWith('#'))
+/** Lines the run added to its loop's memory wait in the bell, to keep for every loop. After a restart it starts counting again. */
+function learnFrom(w: Workflow, chatId: string) {
+  const now = memLines(w.id)
+  const before = known.get(chatId)
+  known.set(chatId, new Set(now))
+  if (before) learn(now.filter((l) => !before.has(l)), w.id, w.name)
+}
+
+/* ---------- every minute ---------- */
+
+/** Runs waiting on the plan pick up when their window has reset; trackers are looked at every 5 minutes. */
+export function tick(now: Date) {
+  for (const m of allChats()) {
+    if (m.loop?.status === 'waiting' && m.loop.resumeAt && m.loop.resumeAt <= now.getTime() && !driving.has(m.id)) {
+      clearRun(m.id)
+      void drive(m.id, 'The plan window reset: carry on toward the checks.')
+    }
+  }
+  if (now.getMinutes() % 5 === 0) void pollSources()
+}
+
+/** On launch: a run that was mid-turn when the app closed is paused (Keep going picks it up). */
+export function recover() {
+  for (const m of allChats()) if (m.loop?.status === 'running' && !driving.has(m.id)) update(m.id, { loop: { ...m.loop, status: 'paused', why: t('The app closed during turn {n}.', { n: m.loop.turn + 1 }) } })
+}

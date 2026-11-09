@@ -17,12 +17,13 @@ import { CalendarSettings } from '../meetings/Calendar'
 import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts, refreshMeetings, updateAgent } from '../state/actions'
 import { acctLogo, acctName, effortLabel, modelLabel, set, toast, useApp } from '../state/store'
 import { importEditorLook } from './LookPrompt'
+import { KnowStep } from '../you/You'
 
-/* First run: who you are and what you use the app for (it picks the sidebar; engineers are offered sync with GitHub, which brings the rest from another computer), notifications and the app's look; then your CLI projects. Each step is saved, so a restart resumes it. */
+/* First run: who you are and what you use the app for (it picks the sidebar; engineers are offered sync with GitHub, which brings the rest from another computer), notifications and the app's look, the apps it gets to know you from; then your CLI projects. Each step is saved, so a restart resumes it. */
 
 type Step = NonNullable<Prefs['onboard']>
 type Role = 'engineer' | 'designer' | 'pm' | 'sales'
-const STEPS: Step[] = ['name', 'role', 'sync', 'notify', 'look', 'import']
+const STEPS: Step[] = ['name', 'role', 'sync', 'notify', 'look', 'know', 'import']
 /** Each role's sidebar, Sessions always in it; engineers get everything. Only the sections are set: Settings › Sidebar changes them later. */
 const ROLES: [Role, string, RailSection[]][] = [
   ['engineer', t('Software engineer'), []],
@@ -58,6 +59,8 @@ export const useRailIcons = (): RailIconSet => {
 /** The Console in the rail and on ⌘8; off until turned on in Settings. */
 export const useConsole = () => useProfile((s) => s.prefs?.console) === true
 export const usePrefsLoaded = () => useProfile((s) => s.prefs !== null)
+/** Loops stop at these % of an account's 5h window and week, keeping the rest for you. */
+export const useLoopRoom = (): [number, number] => [useProfile((s) => s.prefs?.loopRoom5h ?? 80), useProfile((s) => s.prefs?.loopRoomWeek ?? 90)]
 export const consoleOn = () => useProfile.getState().prefs?.console === true
 const SHOWN: RailSection[] = []
 /** The sidebar sections turned off in Settings. */
@@ -209,7 +212,9 @@ const withEl = (text: string, slot: string, el: ReactNode) => {
 
 const initial = (name?: string) => (name?.trim()[0] ?? '?').toUpperCase()
 /** Inside an .avatar: the Google picture when there is one (backend/gcal.ts), else the name's initial. */
-function Face({ name }: { name?: string }) {
+/** The name you gave (the avatar's initial). */
+export const useMyName = () => useProfile((s) => s.prefs?.name)
+export function Face({ name }: { name?: string }) {
   const photo = useProfile((s) => s.prefs?.photo)
   return photo ? <img src={photo} alt="" /> : <>{initial(name)}</>
 }
@@ -442,17 +447,18 @@ export function Onboarding() {
             ))}
             <div className="acts">
               <button className="btn ghost" onClick={() => go('notify')} style={{ marginRight: 'auto' }}>{t('Back')}</button>
-              <button className="btn go" onClick={() => go('import')}>{t('Continue')}</button>
+              <button className="btn go" onClick={() => go('know')}>{t('Continue')}</button>
             </div>
           </>
         )}
+        {step === 'know' && <KnowStep back={() => go('look')} next={() => go('import')} />}
         {step === 'import' && <ImportStep onDone={finish} />}
       </div>
     </div>
   )
 }
 
-const SECTIONS: [RailSection, string][] = [['code', t('Code')], ['review', t('Review')], ['skills', 'Skills'], ['artifacts', t('Artifacts')], ['workflows', t('Workflows & teams')], ['meetings', t('Meetings')], ['tasks', t('Tasks')]]
+const SECTIONS: [RailSection, string][] = [['code', t('Code')], ['review', t('Review')], ['skills', 'Skills'], ['artifacts', t('Artifacts')], ['workflows', t('Loops')], ['meetings', t('Meetings')], ['tasks', t('Tasks')]]
 
 /** Which sections the sidebar shows: all but Sessions can go, and the Console is off until turned on. */
 /** What the status bar at the bottom of the window shows. */
@@ -577,6 +583,17 @@ function AppSettings() {
           </span>
         </label>
       )}
+      <label className="tgl">
+        <span>{t('Loops keep room for you')}<small>{t('No loop starts or goes on while an account is past this much of its 5-hour window, or of its week.')}</small></span>
+        <span className="slider">
+          <input type="range" min={10} max={100} step={5} value={p.loopRoom5h ?? 80} onChange={(e) => setPref({ loopRoom5h: Number(e.target.value) })} aria-label={t('5-hour window')} />
+          <output>{t('5h {n}%', { n: p.loopRoom5h ?? 80 })}</output>
+        </span>
+        <span className="slider">
+          <input type="range" min={10} max={100} step={5} value={p.loopRoomWeek ?? 90} onChange={(e) => setPref({ loopRoomWeek: Number(e.target.value) })} aria-label={t('Week')} />
+          <output>{t('week {n}%', { n: p.loopRoomWeek ?? 90 })}</output>
+        </span>
+      </label>
       <WorktreePref />
       {isWin && (
         <>

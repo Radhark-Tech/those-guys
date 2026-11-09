@@ -20,6 +20,7 @@ import { getPrefs } from './look'
 import { commandsFor, expandCodexPrompt } from './agents/commands'
 import { execIn, freshPath, pathFor, which, wslOf } from './platform'
 import { dateLocale, t } from '../shared/i18n'
+import { brief, getBrain } from './brain'
 
 let metas: Record<string, ChatMeta> | null = null
 
@@ -103,6 +104,9 @@ export function logOf(id: string): LogEntry[] {
   }
   return entries
 }
+
+/** A line from the app in the chat (a loop's verdicts). */
+export const noteIn = (id: string, text: string) => append(id, { t: 'notice', text, ts: Date.now() })
 
 function append(id: string, entry: LogEntry) {
   logOf(id).push(entry)
@@ -262,8 +266,13 @@ const REVIEW = 'Review mode: review the code for this request (bugs, risks, simp
 /** macOS's own alert sounds; no audio files to ship. ponytail: silent on Windows, where the notification itself chimes */
 export const chime = (sound?: string) => process.platform === 'darwin' && execFile('afplay', [`/System/Library/Sounds/${SOUNDS[sound as Sound] ?? 'Ping'}.aiff`], () => {})
 
+// Set by index.ts: a loop's run waiting on you goes in the bell (loops.ts).
+let loopNeeds: (id: string, what: string) => void = () => {}
+export const onLoopNeeds = (f: typeof loopNeeds) => (loopNeeds = f)
+
 /** The agent is waiting on the user and the app isn't in front: a macOS notification that opens the pane. */
 function notifyNeeded(id: string, e: Extract<LogEntry, { t: 'permission' | 'question' | 'plan' }>) {
+  if (all()[id]?.loop) loopNeeds(id, e.t === 'permission' ? (e.summary ? t('Wants to run {tool}: {summary}', { tool: e.tool, summary: e.summary }) : t('Wants to run {tool}', { tool: e.tool })) : e.t === 'question' ? e.questions[0]?.question ?? t('Has a question for you') : t('The plan is ready for your review'))
   const win = appWindow()
   if (!win || (win.focused && win.visible) || getPrefs().notify === false) return
   const meta = all()[id]
@@ -279,7 +288,7 @@ export const update = (id: string, patch: Partial<ChatMeta>) => {
   send('chat:meta', all()[id])
 }
 
-export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId' | 'team' | 'lead' | 'pr' | 'ask' | 'dirs' | 'meetingsAsk'> = { title: 'New chat' }): ChatMeta {
+export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId' | 'team' | 'lead' | 'pr' | 'ask' | 'dirs' | 'meetingsAsk' | 'loop'> = { title: 'New chat' }): ChatMeta {
   const meta: ChatMeta = { id: randomUUID(), projectId, model, mode, ctx: 0, sessions: {}, ...extra }
   all()[meta.id] = meta
   persist()
@@ -421,7 +430,7 @@ export function runsOf(workflowId: string, max = 20): WorkflowRun[] {
       const needs = log.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId))
       const end = log.findLast((e) => e.t === 'turn_end' || e.t === 'error' || (e.t === 'notice' && e.text === 'Interrupted.'))
       const status: WorkflowRun['status'] = running.get(m.id)?.busy ? (needs ? 'needs' : 'running') : end?.t === 'turn_end' ? 'ok' : end?.t === 'error' ? 'error' : 'stopped'
-      return { chatId: m.id, cwd: cwdOf(m), projectId: m.projectId, at: log[0]?.ts ?? 0, status }
+      return { chatId: m.id, cwd: cwdOf(m), projectId: m.projectId, at: log[0]?.ts ?? 0, status, ...(m.loop ? { loop: m.loop } : {}) }
     })
     .sort((a, b) => b.at - a.at)
     .slice(0, max)
@@ -828,6 +837,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       meta.ask ? askNote(meta, cwd) : '',
       meta.meetingsAsk ? meetingsNote(meta.meetingsAsk) : '',
       meta.pastTeam ? `Earlier in this chat you led the team "${meta.pastTeam.name}"; that is over. You now work alone: make the changes yourself.` : '',
+      meta.loop || getBrain().chats ? brief() : '', // what You knows: always for loops, for chats when the user lets them
     ].filter(Boolean).join('\n'),
     // an orchestrator gets its team's tools and never edits; a worker can't ask the user anything
     ...(meta.team ? { mcp: crew.serve(id), disallow: ['Edit', 'Write', 'NotebookEdit'] } : meta.lead ? { disallow: ['AskUserQuestion'] } : {}),

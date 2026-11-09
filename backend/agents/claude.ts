@@ -305,7 +305,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
     },
     setMode: (m) => {
       const s = sdkMode(m)
-      if (s) q.setPermissionMode(s).catch(() => {})
+      if (s) q.setPermissionMode(s).catch((e) => o.emit({ t: 'notice', text: t("Claude didn't switch modes: {reason}", { reason: e?.message ?? e }) }))
     },
     steer: async (text, images) => {
       if (input.closed) return false
@@ -317,6 +317,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
   })
 
   let lastInput = 0
+  let toldMode = false
   const bash = new Map<string, string>() // Bash call id → its command, to tell a lookup's miss from a failure
   // Claude's plan: TodoWrite sends it whole; the Task tools build it a task at a time, so it's kept here and sent whole
   const tasks = new Map<string, PlanStep>() // task id → its step, in the order they were made
@@ -331,7 +332,16 @@ export async function runClaude(o: RunOptions): Promise<void> {
   const workflows = new Map<string, WorkflowView>() // by task id
   for await (const m of q as AsyncIterable<SDKMessage>) {
     if (o.signal.aborted) break // whatever the CLI says while it shuts down (abort errors, retries) is not part of the chat
-    if (m.type === 'system' && (m as any).subtype === 'init') o.onSession(m.session_id)
+    if (m.type === 'system' && (m as any).subtype === 'init') {
+      o.onSession(m.session_id)
+      // The CLI quietly runs a mode it can't use (auto off for the plan, model, fast mode or settings) as default, saying so only in its terminal UI.
+      const want = sdkMode(o.mode)
+      const got = (m as any).permissionMode
+      if (want && got && want !== got && !toldMode) {
+        toldMode = true
+        o.emit({ t: 'notice', text: want === 'auto' ? t("Claude can't use auto mode here (your plan, this model, fast mode or disableAutoMode in your settings), so it's asking for each action. Pick Auto-approve edits or another model.") : t('Claude is running in {mode} mode, not {want}.', { mode: got, want }) })
+      }
+    }
     else if (m.type === 'system' && m.subtype === 'background_tasks_changed') {
       bgTasks = m.tasks.length
       bgWork = m.tasks.filter((t) => !t.ambient && t.task_type !== 'local_bash').map((t) => t.description)

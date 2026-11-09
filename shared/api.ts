@@ -1,6 +1,6 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft } from './types'
+import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft, InboxItem, LoopState, Brain, YouApps, SlackState } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t, type Lang } from './i18n'
 import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release, Recap, WorktreeBranches, WorktreeStat } from './contracts'
@@ -173,6 +173,8 @@ export interface Calls {
   /** A started chat forked onto `branch` in a worktree; the original stays. Returns the copy. */
   'worktree:fork': (chatId: string, branch: string, create: boolean) => ChatMeta
   'worktree:local': (chatId: string) => void
+  /** A shell pane into `branch`'s worktree, or back to the project folder without one: the folder. */
+  'worktree:shell': (projectId: string, ptyId: string, branch?: string, create?: boolean) => string
   /** Sessions closed: their clean worktrees go; returns the folders kept for their changes. */
   'worktree:release': (chatIds: string[]) => string[]
   'worktree:stat': (chatId: string) => WorktreeStat | null
@@ -299,6 +301,34 @@ export interface Calls {
   /** When a schedule fires next (epoch ms), or why it can't be read. */
   'workflows:next': (schedule: string) => { at: number | null; error?: string }
 
+  /** Loops (loops.ts): run now (on ticket `ref`), the tickets its When matches, and what to do with a run. */
+  'loops:run': (id: string, ref?: string) => string[]
+  'loops:issues': (id: string) => { items: { ref: string; title: string; url: string; source: 'jira' | 'linear' | 'slack'; kind?: string }[]; error?: string }
+  'loops:keep': (chatId: string) => void
+  'loops:now': (chatId: string) => void
+  'loops:stop': (chatId: string) => void
+  /** A loop that paused itself after 3 errors goes back on. */
+  'loops:resume': (id: string) => void
+  /** Each loop's own state: plan share, errors, skipped tickets. */
+  'loops:state': () => Record<string, LoopState>
+  'loops:memory': (id: string) => string
+  'loops:setMemory': (id: string, text: string) => void
+  /** The bell: what's waiting on you; read one, or all (''). */
+  'inbox:list': () => InboxItem[]
+  'inbox:read': (id: string) => void
+  /** You (brain.ts): what those guys knows about you, and who you are in each app. */
+  'brain:get': () => Brain
+  /** Read the apps again for who you are in each; their facts as read now. */
+  'brain:apps': () => YouApps
+  'brain:tell': (text: string) => void
+  /** Correct a fact in your words: it stays yours, whatever the app says next. */
+  'brain:edit': (id: string, text: string) => void
+  'brain:forget': (id: string) => void
+  /** Keep learned facts for every loop, or (only) leave them in their loop's memory. */
+  'brain:keep': (ids: string[], keep: boolean) => void
+  /** You looked: what's new is counted from now. */
+  'brain:seen': () => void
+  'brain:chats': (on: boolean) => void
   /** Every team in ~/those-guys/teams. Global, and kept apart from workflows. */
   'teams:list': () => Team[]
   /** Write the team file (a new one gets an id from its name); returns it as saved. */
@@ -368,7 +398,12 @@ export interface Calls {
   /** Post the meeting's card (its name) to a Slack channel or a person's DM, with its summary in the thread. */
   'meetings:slack': (id: string, channel: string, name: string) => { link?: string; image: boolean }
   /** The connected Slack workspace, or null. */
-  'slack:status': () => { team: string } | null
+  'slack:status': () => SlackState | null
+  /** Check an app-level token (xapp-, Socket Mode) with Slack, keep it and start hearing Slack. */
+  'slack:listen': (token: string) => void
+  /** Wait for a mention of the app (up to 5 minutes): who said it is you on Slack. null if none came. */
+  'slack:hi': () => { name: string; channel: string; text: string } | null
+  'slack:hiStop': () => void
   /** Check a bot token with Slack and keep it (encrypted). */
   'slack:connect': (token: string) => { team: string }
   'slack:disconnect': () => void
@@ -605,6 +640,7 @@ export const ARGS: { [K in CallName]: string } = {
   'worktree:open': 's s b',
   'worktree:fork': 's s b',
   'worktree:local': 's',
+  'worktree:shell': 's s s? b?',
   'worktree:release': 's[]',
   'worktree:stat': 's',
   'worktree:merge': 's',
@@ -677,6 +713,25 @@ export const ARGS: { [K in CallName]: string } = {
   'workflows:build': 's o s? o?',
   'workflows:reveal': 's',
   'workflows:next': 's',
+  'loops:run': 's s?',
+  'loops:issues': 's',
+  'loops:keep': 's',
+  'loops:now': 's',
+  'loops:stop': 's',
+  'loops:resume': 's',
+  'loops:state': '',
+  'loops:memory': 's',
+  'loops:setMemory': 's s',
+  'inbox:list': '',
+  'inbox:read': 's',
+  'brain:get': '',
+  'brain:apps': '',
+  'brain:tell': 's',
+  'brain:edit': 's s',
+  'brain:forget': 's',
+  'brain:keep': 's[] b',
+  'brain:seen': '',
+  'brain:chats': 'b',
   'teams:list': '',
   'teams:save': 'o',
   'teams:delete': 's',
@@ -721,6 +776,9 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:reveal': 's',
   'meetings:slack': 's s s',
   'slack:status': '',
+  'slack:listen': 's',
+  'slack:hi': '',
+  'slack:hiStop': '',
   'slack:connect': 's',
   'slack:disconnect': '',
   'slack:channels': '',
@@ -828,7 +886,7 @@ export const PrefsPatchSchema = z.object({
   awake: z.boolean(),
   name: z.string(),
   photo: z.string().max(300_000).regex(/^(data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+)?$/), // only a picture, synced from settings.json
-  onboard: z.enum(['name', 'role', 'notify', 'look', 'sync', 'import', 'done']),
+  onboard: z.enum(['name', 'role', 'notify', 'look', 'sync', 'know', 'import', 'done']),
   theme: z.enum(['system', 'light', 'dark']),
   darkTheme: z.enum(Object.keys(DARK_THEMES) as [DarkTheme, ...DarkTheme[]]),
   lightTheme: z.enum(Object.keys(LIGHT_THEMES) as [LightTheme, ...LightTheme[]]),
@@ -865,10 +923,31 @@ export const PrefsPatchSchema = z.object({
   recapStyle: z.enum(['card', 'line']),
   autoHandoff: z.boolean(),
   handoffAt: z.number().int().min(50).max(95),
+  loopRoom5h: z.number().int().min(10).max(100),
+  loopRoomWeek: z.number().int().min(10).max(100),
   handoffTip: z.boolean(),
   barHidden: z.array(z.enum(['repo', 'env', 'workflows', 'usage', 'clock'])),
 }).partial().strict()
 
+/** A loop's parts on a workflow (see Workflow): every one optional. */
+const line = z.string().trim().min(1).max(400)
+export const LoopPartsSchema = z.object({
+  source: z.object({
+    kind: z.enum(['jira', 'linear', 'slack']), types: z.array(z.string().trim().min(1).max(60)).max(20), projects: z.array(z.string().trim().min(1).max(20)).max(30),
+    on: z.enum(['react', 'mention', 'message', 'dm']).optional(), emoji: z.string().trim().max(80).optional(), channels: z.array(z.string().trim().min(1).max(80)).max(30).optional(), who: z.enum(['me', 'anyone']).optional(),
+  }).nullable().optional(),
+  onlyIf: z.string().trim().max(400).optional(),
+  projectMap: z.record(z.string().trim().min(1).max(20), z.string().trim().min(1)).optional(),
+  until: z.array(line).max(20).optional(),
+  check: z.string().trim().max(400).optional(),
+  acceptance: z.boolean().optional(),
+  turns: z.number().int().min(1).max(100).optional(),
+  pct5h: z.number().min(1).max(100).optional(),
+  pctWeek: z.number().min(1).max(100).optional(),
+  draftPr: z.boolean().optional(),
+  notifyPause: z.boolean().optional(),
+  flagIf: z.array(line).max(10).optional(),
+})
 export const WorkflowSchema = z.object({
   id: z.string().regex(/^\w[\w.-]*$/, { error: () => t('use letters, digits, - and _ in the file name') }).or(z.literal('')), // the file name; '' = new
   name: z.string().trim().min(1).max(120),
@@ -879,12 +958,14 @@ export const WorkflowSchema = z.object({
   mode: z.enum(MODES),
   enabled: z.boolean(),
   projects: z.array(z.string().trim().min(1)), // folders (any OS), or a git remote like github.com/org/repo
+  ...LoopPartsSchema.shape,
 })
 export const WorkflowDraftSchema = z.object({
   name: z.string().trim().min(1).max(120),
   prompt: z.string().trim().min(1),
   schedule: z.string().trim().min(1).nullable(),
   note: z.string().optional(),
+  ...LoopPartsSchema.shape,
 })
 
 export const WorkerSchema = z.object({

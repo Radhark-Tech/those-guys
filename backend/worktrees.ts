@@ -2,14 +2,15 @@
 // message, so several chats work on different branches at once without touching the project folder. Where worktrees go
 // is a setting (Settings → App): ~/those-guys/worktrees/<repo>/<branch> by default, next to the project like
 // `git worktree add ../repo-branch`, or a folder of the user's.
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import type { ChatMeta, Project } from '../shared/types'
 import type { WorktreeBranches, WorktreeStat } from '../shared/contracts'
 import { allChats, forkChat, isBusy, logOf, update } from './chats'
 import { gitBase, gitStatus } from './git'
 import { getPrefs } from './look'
-import { execIn, pathFor, samePath, wslOf } from './platform'
+import { execIn, isWin, pathFor, samePath, wslOf } from './platform'
+import { shellState, writeShell } from './pty'
 import { home } from './workflows'
 import { unc } from './wsl'
 import { t } from '../shared/i18n'
@@ -122,6 +123,51 @@ export const forkToTree = (id: string, branch: string, create: boolean) => seria
   update(copy.id, { cwd: dir, worktree: { branch: branch.trim() }, sessions: {} })
   return chatOf(copy.id)
 })
+
+/** A loop run's own worktree: a new branch `branch` from the base, in project `projectId`. Returns the folder. */
+export const loopTree = (projectId: string, branch: string) => serial(async () => {
+  const p = projectOf(projectId)
+  if (!p) throw new Error(t('That project isn’t open.'))
+  return treeFor(p, branch, true)
+})
+
+/**
+ * A shell pane moves into `branch`'s worktree (made if it has none), or back to the project folder without one, by a
+ * cd typed at its prompt: its history and output stay. Returns the folder.
+ * ponytail: the worktree doesn't know a shell is in it; a chat's goes when that chat closes clean, shell or not
+ */
+export const shellTree = (projectId: string, ptyId: string, branch?: string, create = false) => serial(async () => {
+  const p = projectOf(projectId)
+  if (!p) throw new Error(t('That project isn’t open.'))
+  const state = await shellState(ptyId)
+  if (!state) throw new Error(t('That shell isn’t running anymore.'))
+  if (state !== 'idle') throw new Error(t('Something is running in this shell. Stop it first.'))
+  const dir = branch ? await treeFor(p, branch.trim(), create) : p.path
+  const w = wslOf(dir)
+  const path = w?.linux ?? dir
+  // the line cleared first (^U, PowerShell's Esc), so a half-typed command doesn't run with it
+  writeShell(ptyId, isWin && !w ? `\x1bcd '${path.replaceAll("'", "''")}'\r` : `\x15cd '${path.replaceAll("'", "'\\''")}'\r`)
+  return dir
+})
+
+/**
+ * Where folder `cwd` is for project `projectId`'s branch chip: {} in the project folder, its branch in one of the repo's
+ * worktrees, null anywhere else (another repo included: the chip can only act on this one).
+ */
+export async function whereIs(projectId: string, cwd: string): Promise<{ branch?: string } | null> {
+  const p = projectOf(projectId)
+  if (!p) return null
+  const w = wslOf(p.path)
+  // symlinks resolved on both sides: the shell says /tmp/x where git says /private/tmp/x
+  const real = (d: string) => { try { return realpathSync(d) } catch { return d } }
+  const at = real(w && cwd.startsWith('/') ? unc(w.distro, cwd) : cwd)
+  const inside = (d: string) => { const dir = real(d); return samePath(dir, at) || at.startsWith(dir.replace(/[\\/]+$/, '') + (at.includes('\\') ? '\\' : '/')) }
+  // the deepest match: a worktree may sit inside the project folder
+  const [home, ...rest] = await trees(p).catch(() => [])
+  const tree = rest.filter((x) => inside(x.dir)).sort((a, b) => real(b.dir).length - real(a.dir).length)[0]
+  if (tree) return tree.branch ? { branch: tree.branch } : {}
+  return home && inside(home.dir) ? {} : null
+}
 
 /** The folder `name` is checked out in, made if it has none (`create`: a new branch from the base, without tracking it). */
 async function treeFor(p: Project, name: string, create: boolean): Promise<string> {

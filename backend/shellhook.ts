@@ -1,5 +1,6 @@
 // Shell integration for the app's shell panes: before each command, zsh and bash print it as OSC 633;E
-// (VS Code's sequence; xterm ignores it), so the app knows what to rerun on another port.
+// (VS Code's sequence; xterm ignores it), so the app knows what to rerun on another port. At each prompt they print
+// their folder as OSC 633;P;Cwd=, so the pane header's branch chip follows a cd.
 // The hook lives in the app's data folder and sources the user's own startup files: their config is never written.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -17,7 +18,8 @@ ZDOTDIR="$TG_ZDOTDIR"
 // /etc/zshrc set HISTFILE while ZDOTDIR was ours: point it back at the user's, so the pane shares Terminal's history.
 const ZSHRC = `[[ "$HISTFILE" == "$TG_ZDOTDIR"/* ]] && HISTFILE="\${TG_USER_ZDOTDIR:-$HOME}/.zsh_history"
 ${zsource('.zshrc')}__tg_preexec() { builtin printf '\\e]633;E;%s\\a' "\${1//[[:cntrl:]]/ }"; }
-autoload -Uz add-zsh-hook && add-zsh-hook preexec __tg_preexec
+__tg_precmd() { builtin printf '\\e]633;P;Cwd=%s\\a' "\${PWD//[[:cntrl:]]/ }"; }
+autoload -Uz add-zsh-hook && add-zsh-hook preexec __tg_preexec && add-zsh-hook precmd __tg_precmd
 ZDOTDIR="\${TG_USER_ZDOTDIR:-$HOME}"
 `
 
@@ -33,7 +35,8 @@ __tg_preexec() {
   builtin printf '\\e]633;E;%s\\a' "\${c//[[:cntrl:]]/ }"
 }
 trap '__tg_preexec' DEBUG
-PROMPT_COMMAND="\${PROMPT_COMMAND:+$PROMPT_COMMAND;}__tg_ready=1"
+__tg_cwd() { builtin printf '\\e]633;P;Cwd=%s\\a' "\${PWD//[[:cntrl:]]/ }"; }
+PROMPT_COMMAND="\${PROMPT_COMMAND:+$PROMPT_COMMAND;}__tg_cwd;__tg_ready=1" # the folder first: once ready, the DEBUG trap would take __tg_cwd for a typed command
 `
 
 /** Write the hook files into `dir` (rewritten every launch, so an app update's hook applies). */
@@ -47,10 +50,14 @@ export function writeHooks(dir: string) {
   return { zdotdir: z, bashrc: join(dir, 'bashrc') }
 }
 
-/** The commands typed in a stretch of output, and what to keep for the next one (a sequence split across chunks). */
-export function typedCommands(pend: string, data: string): { cmds: string[]; pend: string } {
+/**
+ * The commands typed in a stretch of output, the folder its last prompt was in, and what to keep for the next one (a
+ * sequence split across chunks).
+ */
+export function typedCommands(pend: string, data: string): { cmds: string[]; cwd?: string; pend: string } {
   const s = pend + data
   const cmds = [...s.matchAll(/\x1b\]633;E;([^\x07]*)\x07/g)].map((m) => m[1])
+  const cwd = [...s.matchAll(/\x1b\]633;P;Cwd=([^\x07]*)\x07/g)].at(-1)?.[1]
   const cut = s.lastIndexOf('\x1b]633;')
-  return { cmds, pend: cut >= 0 && !s.includes('\x07', cut) ? s.slice(cut, cut + 4096) : '' }
+  return { cmds, ...(cwd && { cwd }), pend: cut >= 0 && !s.includes('\x07', cut) ? s.slice(cut, cut + 4096) : '' }
 }

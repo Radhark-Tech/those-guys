@@ -1,10 +1,10 @@
 // The composer's branch chip: where a chat works. Local is the project folder on its branch, as before; Worktree is a
 // git worktree of its own on a branch, picked before the first message, so several chats work on different branches
 // at once. Once the chat starts, a worktree chat stays where it is, and a strip over the composer shows what its branch
-// changed, with Merge and Open PR.
+// changed, with Merge and Open PR. A shell pane's header has the same chip (`sid`): Worktree moves the shell there.
 import { useEffect, useState } from 'react'
 import { useApp, get, toast } from '../state/store'
-import { forkToWorktree, refreshGit } from '../state/actions'
+import { forkToWorktree, moveShell, refreshGit } from '../state/actions'
 import { call, errText, OS } from '../api'
 import { closePop, confirmDlg, menuAt, popAt } from '../ui'
 import { BranchPop } from '../chrome/Chrome'
@@ -26,10 +26,12 @@ const own = (pid: string, chatId: string) => {
   return !!m && m.projectId === pid && !m.meetingId && !m.pr && !m.ask && !m.meetingsAsk && !m.workflowId && !m.team && !m.lead && (!m.cwd || !!m.worktree)
 }
 
-export function BranchChip({ pid, chatId, started }: { pid: string; chatId: string; started: boolean }) {
+/** A chat's (`chatId`) or a shell pane's (`sid`): a shell is never locked, it moves with a cd. */
+export function BranchChip({ pid, chatId = '', sid, started }: { pid: string; chatId?: string; sid?: number; started?: boolean }) {
   const git = useApp((s) => s.git[pid])
-  const tree = useApp((s) => s.chats[chatId]?.meta.worktree)
-  if (!own(pid, chatId) || (!git && !tree)) return null
+  const tree = useApp((s) => (sid != null ? s.ws[pid]?.panes[sid]?.tree : s.chats[chatId]?.meta.worktree))
+  const out = useApp((s) => sid != null && !!s.ws[pid]?.panes[sid]?.out)
+  if ((sid == null && !own(pid, chatId)) || out || (!git && !tree)) return null
   const lockedMenu = (el: HTMLElement) => {
     const dir = get().chats[chatId]?.meta.cwd ?? ''
     menuAt(el, [
@@ -41,13 +43,13 @@ export function BranchChip({ pid, chatId, started }: { pid: string; chatId: stri
   if (tree)
     return (
       <button className={`brc wt${started ? ' locked' : ''}`} title={t('Works on {branch} in a worktree of its own', { branch: tree.branch })}
-        onClick={(e) => (started ? lockedMenu(e.currentTarget) : popAt(e.currentTarget, <BranchPicker pid={pid} chatId={chatId} />))}>
+        onClick={(e) => (started ? lockedMenu(e.currentTarget) : popAt(e.currentTarget, <BranchPicker pid={pid} chatId={chatId} sid={sid} />))}>
         <G d={BRANCH} /><b>{tree.branch}</b><span className="wtb">{t('worktree')}</span><G d={started ? LOCK : CHEV} className={started ? 'g lock' : 'g chev'} />
       </button>
     )
   return (
-    <button className="brc" title={[git?.branch, git?.dirty ? t('{n} uncommitted files in the project folder', { n: git.dirty }) : t('Where this chat works')].filter(Boolean).join(' · ')}
-      onClick={(e) => { const el = e.currentTarget; popAt(el, started ? <BranchPop pid={pid} onTree={() => popAt(el, <BranchPicker pid={pid} chatId={chatId} fork />)} /> : <BranchPicker pid={pid} chatId={chatId} />) }}>
+    <button className="brc" title={[git?.branch, git?.dirty ? t('{n} uncommitted files in the project folder', { n: git.dirty }) : sid != null ? t('Where this shell is') : t('Where this chat works')].filter(Boolean).join(' · ')}
+      onClick={(e) => { const el = e.currentTarget; popAt(el, started ? <BranchPop pid={pid} onTree={() => popAt(el, <BranchPicker pid={pid} chatId={chatId} fork />)} /> : <BranchPicker pid={pid} chatId={chatId} sid={sid} />) }}>
       <G d={BRANCH} /><b>{git?.branch || t('detached')}</b>{!!git?.dirty && <span className="dirty" />}<G d={CHEV} className="g chev" />
     </button>
   )
@@ -55,10 +57,11 @@ export function BranchChip({ pid, chatId, started }: { pid: string; chatId: stri
 
 /**
  * Local or Worktree, then the branch: in Local it switches the project's branch, in Worktree it gives the chat one of
- * its own. `fork`: the chat started already, so only Worktree, and a copy of it goes there.
+ * its own. `fork`: the chat started already, so only Worktree, and a copy of it goes there. `sid`: a shell pane's, which
+ * moves to the folder picked.
  */
-function BranchPicker({ pid, chatId, fork }: { pid: string; chatId: string; fork?: true }) {
-  const tree = useApp((s) => s.chats[chatId]?.meta.worktree)
+function BranchPicker({ pid, chatId, sid, fork }: { pid: string; chatId: string; sid?: number; fork?: true }) {
+  const tree = useApp((s) => (sid != null ? s.ws[pid]?.panes[sid]?.tree : s.chats[chatId]?.meta.worktree))
   const [where, setWhere] = useState<'local' | 'tree'>(tree || fork ? 'tree' : 'local')
   const [b, setB] = useState<WorktreeBranches | null>(null)
   const [q, setQ] = useState('')
@@ -95,12 +98,16 @@ function BranchPicker({ pid, chatId, fork }: { pid: string; chatId: string; fork
     }
     if (where === 'tree') {
       if (name === tree?.branch) return closePop()
+      if (sid != null) {
+        if (await run(t('Making the worktree…'), () => moveShell(pid, sid, name, create))) done(t('This shell is on {branch} in its worktree.', { branch: name }))
+        return
+      }
       if (await run(t('Making the worktree…'), () => call('worktree:open', chatId, name, create))) done(t('This chat works on {branch} in a worktree of its own.', { branch: name }))
       return
     }
     // Local: the project folder, on the branch picked (every chat working there switches with it)
-    if (tree && !(await run(t('Back to the project folder…'), () => call('worktree:local', chatId)))) return
-    if (name === b.cur) return done(t('This chat works in the project folder.'))
+    if (tree && !(await run(t('Back to the project folder…'), () => (sid != null ? moveShell(pid, sid) : call('worktree:local', chatId))))) return
+    if (name === b.cur) return done(sid != null ? t('This shell is in the project folder.') : t('This chat works in the project folder.'))
     const sw = async () => {
       const err = await call('git:switch', pid, name, create)
       await refreshGit()
@@ -147,7 +154,7 @@ function BranchPicker({ pid, chatId, fork }: { pid: string; chatId: string; fork
         {b && !rows.length && <p className="sempty">{t('No branch matches.')}</p>}
       </div>
       <div className="foot">
-        {busy || (where === 'tree' ? t('A branch in a worktree opens it there; a new one starts from {base}.', { base: b?.base ?? 'main' }) : t('Switching here switches every chat in the project folder.'))}
+        {busy || (where === 'tree' ? (sid != null ? t('The shell moves to that worktree; a new branch starts from {base}.', { base: b?.base ?? 'main' }) : t('A branch in a worktree opens it there; a new one starts from {base}.', { base: b?.base ?? 'main' })) : t('Switching here switches every chat in the project folder.'))}
       </div>
     </div>
   )

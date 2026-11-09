@@ -36,7 +36,7 @@ export interface Prefs {
   name?: string
   /** the avatar's picture, from a connected Google account (backend/gcal.ts): a data URL, '' for none */
   photo?: string
-  onboard?: 'name' | 'role' | 'notify' | 'look' | 'sync' | 'import' | 'done'
+  onboard?: 'name' | 'role' | 'notify' | 'look' | 'sync' | 'know' | 'import' | 'done'
   theme?: 'system' | 'light' | 'dark'
   darkTheme?: DarkTheme
   lightTheme?: LightTheme
@@ -94,6 +94,9 @@ export interface Prefs {
   /** A chat whose context passes `handoffAt` % hands off to a fresh, briefed session between turns; off unless turned on. */
   autoHandoff?: boolean
   handoffAt?: number
+  /** Loops never start or go on while an account is past this % of its 5-hour window / its week (80 / 90): room kept for you. */
+  loopRoom5h?: number
+  loopRoomWeek?: number
   /** The tip suggesting a hand-off at 70%; on until its Got it. */
   handoffTip?: boolean
   /** Status bar items turned off in Settings → Status bar. */

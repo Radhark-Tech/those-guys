@@ -281,6 +281,8 @@ export interface ChatMeta {
   scheduled?: { text: string; images?: string[]; at: number }
   /** What the agent is doing on the last prompt, in a few words ("Adding drag-and-drop…"), written by the cheapest model; the pane's header shows it. */
   doing?: string
+  /** A loop's run (with workflowId): its turns, last check and state. */
+  loop?: LoopRun
 }
 
 /** A recorded meeting: ~/those-guys/meetings/<id>/ holds meeting.json, transcript.md and (once summarized) summary.md. */
@@ -371,7 +373,7 @@ export interface CalEvent {
   label?: string
 }
 /** A channel, or a person (`person`) to DM. */
-export type SlackChannel = { id: string; name: string; private: boolean; person?: boolean }
+export type SlackChannel = { id: string; name: string; private: boolean; person?: boolean; member?: boolean }
 export type MeetingLang = 'pt-BR' | 'en-US'
 export const MEETING_LANGS: Record<MeetingLang, string> = { 'pt-BR': 'Português', 'en-US': 'English' }
 /** What a workflow can run on besides a schedule: a meeting's transcript being complete, or its summary written. */
@@ -535,6 +537,30 @@ export interface Workflow {
   mode: PermissionMode
   enabled: boolean
   projects: string[] // folder paths; [] = global
+  /* A loop's parts (all optional: a workflow without them runs once, as before). */
+  /** When: an issue assigned to you in a tracker starts a run (polled while the app is open); its type and project keys narrow it ([] = any). */
+  source?: LoopSource | null
+  /** When: a cheap model must agree the issue fits this sentence before a run starts. */
+  onlyIf?: string
+  /** Where, "From the ticket": a tracker project key (API) to the folder its issues are worked in. */
+  projectMap?: Record<string, string>
+  /** Until: done when all of these hold, checked after every turn by the cheapest model ([] = runs once). */
+  until?: string[]
+  /** Until: a command that must exit 0, run in the run's folder after every turn. */
+  check?: string
+  /** Until: plus the ticket's own acceptance criteria. */
+  acceptance?: boolean
+  /** Budget: turns per run before it pauses with a recap (default 12). */
+  turns?: number
+  /** Budget, on a plan account: at most this % of each 5-hour window / of the week, for this loop. */
+  pct5h?: number
+  pctWeek?: number
+  /** Then: open a draft PR from its worktree when it's met. */
+  draftPr?: boolean
+  /** Tell me: a macOS notification when a run pauses or fails (the app's bell always has it). */
+  notifyPause?: boolean
+  /** Tell me: flag a met run's PR when any of these is true. */
+  flagIf?: string[]
   /** derived, never written to the recipe */
   error?: string // the recipe couldn't be read; it never runs
   modelGone?: string // the pinned model the agent no longer offers; runs use its default
@@ -547,6 +573,111 @@ export interface WorkflowRun {
   projectId: string
   at: number
   status: 'running' | 'needs' | 'ok' | 'error' | 'stopped'
+  /** A loop's run: how far it got and why it stopped. */
+  loop?: LoopRun
+}
+
+/** The app's bell: something waiting on you, newest first (loops write to it). */
+export interface InboxItem {
+  id: string
+  at: number
+  tone: 'ok' | 'warn' | 'err'
+  title: string
+  body?: string
+  loopId?: string
+  chatId?: string
+  url?: string
+  /** what its button does: review the PR, keep a paused run going, start a waiting one now, open the run, resume a paused loop; keep or drop learned facts; open You; fix Slack */
+  act?: 'review' | 'keep' | 'now' | 'open' | 'resume' | 'fact' | 'you' | 'slack'
+  /** act 'fact': the facts it asks you to keep */
+  factIds?: string[]
+  read?: boolean
+}
+
+/**
+ * Something those guys knows about you, one sentence: read from an app you connected (and again when it's read
+ * again), learned in a loop's run (waiting for you to keep it), or said by you. Loops read the kept ones at the start
+ * of every run; chats too when you let them.
+ */
+export interface Fact {
+  id: string
+  text: string
+  src: 'git' | 'github' | 'jira' | 'linear' | 'slack' | 'calendar' | 'mac' | 'learned' | 'said'
+  /** an app's fact: the one replaced when the app is read again (unless you corrected or forgot it) */
+  key?: string
+  state: 'kept' | 'pending' | 'gone'
+  at: number
+  /** learned in this loop's run */
+  loopId?: string
+}
+/** What those guys knows about you (brain.json): the facts, when you last looked, whether chats read it, when loops used it. */
+export interface Brain {
+  facts: Fact[]
+  seenAt: number
+  chats?: boolean
+  uses?: number[]
+}
+/** Who you are in the apps You shows, as read now. */
+export interface YouApps {
+  github: string | null | 'missing' // your login, null when gh is signed out
+  jira: { site: string; name: string; who: string }[]
+  linear: string | null
+  calendar: string[] // the Google accounts
+  calendarOn: boolean // this build can connect Google
+  atlassian: boolean // this build can sign in with Atlassian
+  slack: SlackState | null
+}
+/** Slack as connected: the workspace, whether it hears (an app-level token, Socket Mode), who you are there, why it stopped hearing. */
+export interface SlackState {
+  team: string
+  appId?: string
+  listening: boolean
+  me?: { id: string; name: string }
+  error?: string
+}
+
+/** A loop's own state: tickets it has seen (its first look only marks them), its share of each plan window by `account:window`, errors in a row, why it paused itself, tickets it skipped. */
+export interface LoopState {
+  seen?: string[]
+  primed?: boolean
+  usage?: Record<string, { reset: number; used: number }>
+  errors?: number
+  paused?: string
+  skipped?: { ref: string; why: string; at: number }[]
+}
+
+/**
+ * A loop's When from an app: an issue assigned to you in Jira or Linear (`types` and project keys narrow it), or a
+ * Slack message (`on`: you react with `emoji`, someone mentions the app, a new message, a DM to the app) in `channels`
+ * ([] = any it's in), counting only your own reaction or message when `who` is 'me'.
+ */
+export interface LoopSource {
+  kind: 'jira' | 'linear' | 'slack'
+  types: string[]
+  projects: string[]
+  on?: 'react' | 'mention' | 'message' | 'dm'
+  emoji?: string
+  channels?: string[]
+  who?: 'me' | 'anyone'
+}
+/** A loop run's state, kept on its chat: turns done of `max`, the last check, and why it's waiting. */
+export interface LoopRun {
+  loopId: string
+  item?: { ref: string; title: string; url: string; source: 'jira' | 'linear' | 'slack'; thread?: { channel: string; ts: string } }
+  turn: number
+  max: number
+  /** running; paused (a turn limit, an error, the app closed: Keep going); waiting (the plan budget, until `resumeAt`); met; failed (impossible, or an error); stopped by you */
+  status: 'running' | 'paused' | 'waiting' | 'met' | 'failed' | 'stopped'
+  why?: string
+  resumeAt?: number
+  checks?: { text: string; ok: boolean }[]
+  /** what each turn did, one line each, from the check */
+  did?: string[]
+  flags?: string[]
+  pr?: string
+  branch?: string
+  /** % of the account's 5h window this run used, as its readings rose during its turns */
+  used?: number
 }
 
 /** A worker on a team: works in its orchestrator's permission mode ('lead') or read only ('review'). */
@@ -603,7 +734,7 @@ export interface TeamDraft {
 }
 
 /** What the builder agent hands back for a sentence like "every Friday at 5pm, draft release notes". */
-export interface WorkflowDraft {
+export interface WorkflowDraft extends Partial<Pick<Workflow, 'source' | 'onlyIf' | 'projectMap' | 'until' | 'check' | 'acceptance' | 'turns' | 'pct5h' | 'pctWeek' | 'draftPr' | 'notifyPause' | 'flagIf'>> {
   name: string
   prompt: string
   schedule: string | null

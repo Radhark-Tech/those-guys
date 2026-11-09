@@ -28,6 +28,8 @@ const MeetingsView = lazy(() => import('./meetings/Meetings').then((m) => ({ def
 const TasksView = lazy(() => import('./tasks/Tasks').then((m) => ({ default: m.TasksView })))
 const ReviewView = lazy(() => import('./review/Review').then((m) => ({ default: m.ReviewView })))
 const ConsoleView = lazy(() => import('./console/ConsoleView').then((m) => ({ default: m.ConsoleView })))
+const YouView = lazy(() => import('./you/You').then((m) => ({ default: m.YouView })))
+const SlackSheet = lazy(() => import('./you/You').then((m) => ({ default: m.SlackSheet })))
 
 /** Keeps a failing view (e.g. the editor chunk not loading) from blanking the whole window. */
 class ViewBoundary extends Component<{ children: ReactNode }, { err: Error | null }> {
@@ -166,6 +168,8 @@ function View({ side: { pid, view, pr } }: { side: Side }) {
     lazyView(<ConsoleView />)
   ) : view === 'settings' ? (
     <Settings />
+  ) : view === 'you' ? (
+    lazyView(<YouView />)
   ) : view === 'files' ? (
     <Code pid={FILES} />
   ) : view === 'quick' ? (
@@ -198,7 +202,7 @@ function View({ side: { pid, view, pr } }: { side: Side }) {
 const KEPT = new Set(['workflows', 'meetings', 'tasks', 'review'])
 const CODE_KEPT = 3 // Code of the projects (and PRs) shown last: an editor each, while its models are kept anyway
 const keptKey = ({ pid, view, pr }: Side, open: boolean) =>
-  KEPT.has(view) ? view : pid && open && !['sessions', 'skills', 'artifacts', 'files', 'quick', 'settings', 'console'].includes(view) ? `code ${pr ? prPid(pr.repo, pr.number) : pid}` : null
+  KEPT.has(view) ? view : pid && open && !['sessions', 'skills', 'artifacts', 'files', 'quick', 'settings', 'console', 'you'].includes(view) ? `code ${pr ? prPid(pr.repo, pr.number) : pid}` : null
 
 /** The side's view, with the kept ones hidden beside it; a closed project's Code goes with it. */
 function Body({ side }: { side: Side }) {
@@ -243,6 +247,7 @@ function resizeSides(e: PointerEvent<HTMLDivElement>) {
 
 export function App() {
   const ready = useApp((s) => s.ready)
+  const slackSheet = useApp((s) => s.slackSheet)
   const sides = useApp((s) => s.sides)
   const focus = useApp((s) => s.focus)
   useShortcuts()
@@ -273,6 +278,7 @@ export function App() {
         </Fragment>
       ))}
       <Overlays />
+      {slackSheet && <Suspense fallback={null}><SlackSheet /></Suspense>}
       <LookPrompt />
       <WslPrompt />
       <InstallPrompt />

@@ -5,7 +5,7 @@ vi.mock('../sidecar/host', () => ({
 }))
 const saved = vi.hoisted(() => ({ v: null as any }))
 vi.mock('./store', () => ({ load: (_n: string, f: unknown) => saved.v ?? f, save: (_n: string, v: unknown) => void (saved.v = v) }))
-import { connectSlack, mrkdwn, postCard, slackPeople, slackStatus } from './slack'
+import { connectSlack, listenSlack, mrkdwn, onSlackEvent, postCard, slackPeople, slackStatus, stopListening, waitHi, type SlackEvent } from './slack'
 
 type Call = { method: string; auth?: string; body: any }
 let calls: Call[] = []
@@ -32,7 +32,7 @@ describe('slack', () => {
     fakeSlack({ 'auth.test': { ok: true, team: 'Radhark' } })
     expect(await connectSlack(' xoxb-123 ')).toEqual({ team: 'Radhark' })
     expect(saved.v.token).not.toContain('xoxb-123')
-    expect(await slackStatus()).toEqual({ team: 'Radhark' })
+    expect(await slackStatus()).toMatchObject({ team: 'Radhark', listening: false })
   })
 
   it('posts the card, waits out an image Slack hasn’t processed, and threads the summary', async () => {
@@ -84,6 +84,37 @@ describe('slack', () => {
     ])
     expect(thread.text).not.toContain('snapshots/')
     expect(mrkdwn(summary)).toBe('*Board*\n• Ana moved PLLL-9161\n\n*Next*\n• Ship')
+  })
+
+  it('hears Slack over Socket Mode: acknowledges each envelope, hands its event on, and Say hi keeps who you are', async () => {
+    const acks: string[] = []
+    const server = (globalThis as any).Bun.serve({
+      port: 0,
+      fetch: (req: Request, srv: any) => (srv.upgrade(req) ? undefined : new Response('no', { status: 400 })),
+      websocket: {
+        open: (ws: any) => {
+          ws.send(JSON.stringify({ type: 'hello' }))
+          ws.send(JSON.stringify({ type: 'events_api', envelope_id: 'E1', payload: { event: { type: 'app_mention', user: 'U9', text: '<@B1> hi', channel: 'C1', ts: '1.1' } } }))
+        },
+        message: (_ws: unknown, m: string) => void acks.push(JSON.parse(String(m)).envelope_id),
+      },
+    })
+    saved.v = { token: Buffer.from('enc:xoxb-1').toString('base64'), team: 'T' }
+    fakeSlack({ 'apps.connections.open': { ok: true, url: `ws://localhost:${server.port}` }, 'users.info': { ok: true, user: { name: 'gabriel', profile: { display_name: 'Gabriel' } } }, 'conversations.info': { ok: true, channel: { name: 'eng' } } })
+    await expect(listenSlack('xoxb-wrong')).rejects.toThrow(/xapp-/)
+    const events: SlackEvent[] = []
+    onSlackEvent((e) => events.push(e))
+    const hi = waitHi(5000)
+    await listenSlack(' xapp-1-abc ')
+    expect(await hi).toEqual({ name: 'Gabriel', channel: 'eng', text: '<@B1> hi' })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(acks).toEqual(['E1'])
+    expect(events).toMatchObject([{ type: 'app_mention', user: 'U9' }])
+    expect(saved.v.me).toEqual({ id: 'U9', name: 'Gabriel' })
+    expect(saved.v.app).not.toContain('xapp')
+    expect(calls.find((c) => c.method === 'apps.connections.open')?.auth).toBe('Bearer xapp-1-abc')
+    stopListening()
+    server.stop(true)
   })
 
   it('lists people to DM, without bots, Slackbot or deactivated accounts', async () => {

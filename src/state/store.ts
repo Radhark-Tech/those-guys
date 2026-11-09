@@ -1,7 +1,7 @@
 import { createContext, createElement, useContext } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
-import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Task, Team, Workflow, WorkflowView } from '../../shared/types'
+import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Task, Team, Workflow, WorkflowView, InboxItem, LoopState, Brain } from '../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
 import { AGENT_NAME, CONSOLE } from '../../shared/types'
 import { t } from '../../shared/i18n'
@@ -14,6 +14,8 @@ export interface Pane {
   ptyId?: string
   cmd?: string
   chatId?: string
+  tree?: { branch: string } // a shell in one of the project's worktrees: moved there from its branch chip, or cd'd there
+  out?: true // a shell cd'd out of the project and its worktrees: no branch chip
 }
 
 export interface Session {
@@ -89,7 +91,7 @@ export interface AppState {
   projects: Project[]
   /** `active` and `view` mirror `sides[focus]`: see reconcile. */
   active: string | null
-  view: 'sessions' | 'code' | 'files' | 'quick' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'tasks' | 'review' | 'console' | 'settings'
+  view: 'sessions' | 'code' | 'files' | 'quick' | 'skills' | 'artifacts' | 'workflows' | 'meetings' | 'tasks' | 'review' | 'console' | 'settings' | 'you'
   /** The window's sides (1 or 2), left to right, and the one the shortcuts act on (the last clicked). */
   sides: Side[]
   focus: number
@@ -105,6 +107,18 @@ export interface AppState {
   wfSel: { id: string | 'new' | null; chatId?: string }
   /** The Workflows view's tab: workflows, or teams (global, never mixed into the workflow list). */
   wfTab: 'flows' | 'teams' | 'ship'
+  /** A loop's open tab, and the Skills view's (Teams moved there). */
+  loopTab: 'build' | 'runs' | 'performance'
+  skillsTab: 'skills' | 'teams'
+  /** Each loop's own state (plan share, errors), and the bell's list. */
+  loopStates: Record<string, LoopState>
+  inbox: InboxItem[]
+  /** You: what those guys knows about you (null until loaded). */
+  brain: Brain | null
+  /** You: the Slack page open instead of the overview. */
+  youPage: 'home' | 'slack'
+  /** The steps that connect Slack, or let it start loops, open over whatever is shown. */
+  slackSheet: boolean
   teams: Team[]
   /** The team open in the Teams tab ('new' = the empty form). */
   teamSel: string | 'new' | null
@@ -159,6 +173,13 @@ export const useApp = create<AppState>(() => ({
   workflows: [],
   wfSel: { id: null },
   wfTab: 'flows',
+  loopTab: 'build',
+  skillsTab: 'skills',
+  loopStates: {},
+  inbox: [],
+  brain: null,
+  youPage: 'home',
+  slackSheet: false,
   teams: [],
   teamSel: null,
   meetings: [],

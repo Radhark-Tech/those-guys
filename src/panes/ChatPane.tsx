@@ -1463,6 +1463,11 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
     setCmds([])
     if (accountId) call('chats:commands', chatId).then(setCmds)
   }, [chatId, accountId])
+  // asked again each time the menu opens: skills added since, or a first listing that failed, show up
+  const menuOpening = text === '/'
+  useEffect(() => {
+    if (accountId && menuOpening) call('chats:commands', chatId).then(setCmds)
+  }, [menuOpening])
   const recapStyle = useRecapPref()
   const { recap, since, dismiss } = useRecap(chatId, chat?.entries ?? [], visible && !!recapStyle)
   // its next step waits in the empty composer as ghost text: Tab takes it

@@ -23,6 +23,9 @@ import { cliStatus, installCli } from './cliInstall'
 import * as mcpServers from './mcpServers'
 import * as history from './history'
 import * as workflows from './workflows'
+import * as loops from './loops'
+import * as inbox from './inbox'
+import * as brain from './brain'
 import * as teams from './teams'
 import * as ship from './ship'
 import * as crew from './crew'
@@ -205,9 +208,9 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
   }
 })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:last', 'prs:state', 'prs:file', 'prs:context', 'prs:sourcesMissing', 'prs:copyScorecard', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename', 'history:sync', 'history:prompts', 'install:missing', 'chats:commands', 'chats:complete', 'worktree:stat', 'worktree:branches', 'agents:outdated', 'links:take', 'antigravity:noAuto'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:last', 'prs:state', 'prs:file', 'prs:context', 'prs:sourcesMissing', 'prs:copyScorecard', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'loops:state', 'loops:issues', 'loops:memory', 'inbox:list', 'brain:get', 'brain:apps', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename', 'history:sync', 'history:prompts', 'install:missing', 'chats:commands', 'chats:complete', 'worktree:stat', 'worktree:branches', 'agents:outdated', 'links:take', 'antigravity:noAuto'])
 // What the user typed stays out of the log.
-const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'tasks:connect', 'chats:send', 'chats:edit', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build'])
+const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'slack:listen', 'brain:tell', 'brain:edit', 'tasks:connect', 'chats:send', 'chats:edit', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build', 'loops:setMemory'])
 
 // Imports run one at a time, so two at once can't bring in the same session twice.
 let queue: Promise<unknown> = Promise.resolve()
@@ -407,6 +410,8 @@ function registerIpc() {
   handle('worktree:open', (_e, id, branch, create) => worktrees.openTree(id, branch, create))
   handle('worktree:fork', (_e, id, branch, create) => worktrees.forkToTree(id, branch, create))
   handle('worktree:local', (_e, id) => worktrees.toLocal(id))
+  pty.onCwd((id, owner, cwd) => void worktrees.whereIs(owner, cwd).then((where) => chats.send('pty:where', { id, where }), () => {}))
+  handle('worktree:shell', (_e, projectId, ptyId, branch, create) => worktrees.shellTree(projectId, ptyId, branch, create))
   handle('worktree:release', (_e, ids) => worktrees.release(ids))
   handle('worktree:stat', (_e, id) => worktrees.stat(id))
   handle('worktree:merge', (_e, id) => worktrees.merge(id))
@@ -495,6 +500,31 @@ function registerIpc() {
     }
   })
 
+  // loops: workflows that go on until their checks pass (loops.ts); the bell (inbox.ts)
+  const loopKnown = (id: string) => {
+    if (!workflows.listWorkflows().some((w) => w.id === id)) throw new Error(t('That workflow is gone.'))
+  }
+  handle('loops:run', (_e, id, ref) => loops.runLoop(id, ref))
+  handle('loops:issues', (_e, id) => loops.loopIssues(id))
+  handle('loops:keep', (_e, chatId) => loops.keepGoing(chatId))
+  handle('loops:now', (_e, chatId) => loops.startNow(chatId))
+  handle('loops:stop', (_e, chatId) => loops.stopRun(chatId))
+  handle('loops:resume', (_e, id) => loops.resumeLoop(id))
+  handle('loops:state', () => loops.loopStates())
+  handle('loops:memory', (_e, id) => (loopKnown(id), loops.readMemory(id)))
+  handle('loops:setMemory', (_e, id, text) => (loopKnown(id), loops.writeMemory(id, text)))
+  handle('inbox:list', () => inbox.listInbox())
+  handle('inbox:read', (_e, id) => inbox.readInbox(id))
+  // You: what those guys knows about you (brain.ts)
+  handle('brain:get', () => brain.getBrain())
+  handle('brain:apps', () => brain.apps())
+  handle('brain:tell', (_e, text) => brain.tell(text))
+  handle('brain:edit', (_e, id, text) => brain.correct(id, text))
+  handle('brain:forget', (_e, id) => brain.forget(id))
+  handle('brain:keep', (_e, ids, yes) => brain.keep(ids, yes))
+  handle('brain:seen', () => brain.seen())
+  handle('brain:chats', (_e, on) => brain.forChats(on))
+
   // teams: ~/those-guys/teams, global, an orchestrator and its workers (crew.ts gives it the tools)
   handle('teams:list', () => teams.listTeams())
   handle('teams:save', (_e, team) => teams.saveTeam(TeamSchema.parse(team)))
@@ -558,6 +588,9 @@ function registerIpc() {
   handle('meetings:slack', (_e, id, channel, name) => meetings.toSlack(id, channel, name))
   handle('slack:status', () => slack.slackStatus())
   handle('slack:connect', (_e, token) => slack.connectSlack(token))
+  handle('slack:listen', (_e, token) => slack.listenSlack(token))
+  handle('slack:hi', () => slack.waitHi())
+  handle('slack:hiStop', () => slack.stopHi())
   handle('slack:disconnect', () => slack.disconnectSlack())
   handle('slack:channels', () => slack.slackChannels())
   handle('slack:people', () => slack.slackPeople())
@@ -765,6 +798,14 @@ app.ready().then(() => {
   setInterval(() => void checkForUpdate(), 3600_000).unref()
   workflows.watchRecipes()
   teams.watchTeams()
+  workflows.setLoopRunner((w, cwd, extra) => loops.startRun(w, { cwd, extra }))
+  workflows.onMinute(loops.tick)
+  chats.onLoopNeeds(loops.needs)
+  slack.onSlackEvent((e) => void loops.fromSlack(e))
+  void slack.startListening()
+  brain.start()
+  loops.recover()
+  setTimeout(() => void loops.pollSources(), 30_000) // tickets that came in while the app was closed
   workflows.startScheduler()
   meetings.watchMic()
   meetings.resumeAutos()

@@ -47,6 +47,9 @@ document.head.append(Object.assign(document.createElement('style'), { textConten
 export async function boot() {
   const [projects, accounts, limits, , prefs, workflows, live, teams] = await Promise.all([call('projects:list'), call('accounts:list'), call('limits:get'), loadLook(), window.tg.call('prefs:get'), call('workflows:list'), call('meetings:current'), call('teams:list')])
   if (live) set({ meetLive: { ...live, vol: { me: '', them: '' }, lines: [] } }) // a reloaded window picks the recording back up
+  void refreshInbox().catch(() => {})
+  void call('brain:get').then((brain) => set({ brain }), () => {})
+  void call('loops:state').then((loopStates) => set({ loopStates }), () => {})
   if (prefs.theme) applyTheme(prefs.theme)
   applyDark(prefs.darkTheme)
   applyLight(prefs.lightTheme)
@@ -285,7 +288,12 @@ export async function updateAgent(pid: string, provider: Provider, here = false)
 }
 
 export async function refreshWorkflows() {
-  set({ workflows: await call('workflows:list') })
+  const [workflows, loopStates] = await Promise.all([call('workflows:list'), call('loops:state')])
+  set({ workflows, loopStates })
+}
+
+export async function refreshInbox() {
+  set({ inbox: await call('inbox:list') })
 }
 
 export async function refreshTeams() {
@@ -294,13 +302,13 @@ export async function refreshTeams() {
 
 /** The Teams tab of the Workflows view, on a team ('new': an empty one). */
 export function openTeam(id: string | 'new' | null) {
-  set({ view: 'workflows', wfTab: 'teams', teamSel: id })
+  set({ view: 'skills', skillsTab: 'teams', teamSel: id })
 }
 
 /** Open a workflow in its view, with one of its runs beside it. */
 export function openWorkflow(id: string, chatId?: string) {
   if (chatId) void loadChat(chatId)
-  set({ view: 'workflows', wfTab: 'flows', wfSel: { id, chatId } })
+  set({ view: 'workflows', wfTab: 'flows', wfSel: { id, chatId }, ...(chatId ? { loopTab: 'runs' as const } : {}) })
 }
 
 /* ---------- meetings ---------- */
@@ -746,6 +754,18 @@ export const recolorPane = (pid: string, sid: number) =>
 export const replacePty = (pid: string, sid: number, ptyId: string) =>
   updWs(pid, (w) => ({ ...w, panes: { ...w.panes, [sid]: { ...w.panes[sid], ptyId } } }))
 
+/** A shell pane into `branch`'s worktree, or back to the project folder (no branch): a cd at its prompt. */
+export async function moveShell(pid: string, sid: number, branch?: string, create?: boolean) {
+  await call('worktree:shell', pid, get().ws[pid].panes[sid].ptyId!, branch, create)
+  shellAt(pid, sid, branch ? { branch } : {})
+}
+/** Where a shell's prompt is (the hook says at each one): the project folder ({}), a worktree's branch, or outside (null). */
+export function shellAt(pid: string, sid: number, where: { branch?: string } | null) {
+  const p = get().ws[pid]?.panes[sid]
+  if (!p || (p.tree?.branch === where?.branch && !p.out === !!where)) return
+  updWs(pid, (w) => ({ ...w, panes: { ...w.panes, [sid]: { ...w.panes[sid], tree: where?.branch ? { branch: where.branch } : undefined, out: where ? undefined : true } } }))
+}
+
 /* ---------- sessions ---------- */
 
 /** The default experience: a fresh chat (a shell when asked, or when there's no account to chat with). */
@@ -1072,6 +1092,8 @@ export function onEvent(channel: string, payload: any) {
   else if (channel === 'code:open') void openInCode(payload.projectId, payload.path)
   else if (channel === 'files:open') void takeFiles()
   else if (channel === 'workflows:changed') refreshWorkflows()
+  else if (channel === 'inbox') set({ inbox: payload })
+  else if (channel === 'brain') set({ brain: payload })
   else if (channel === 'teams:changed') refreshTeams()
   else if (channel === 'workflows:reveal') openWorkflow(payload.workflowId, payload.chatId)
   else if (channel === 'meetings:changed') {

@@ -44,6 +44,18 @@ describe('recipes', () => {
     expect(parseRecipe('notes', serializeRecipe(meeting))).toEqual(meeting)
     expect(() => parseRecipe('x', '---\nagent: a\non: push\n---\nDo it')).toThrow()
   })
+  it("round-trips a loop's parts, and leaves a plain workflow's file as it was", () => {
+    const loop: Workflow = {
+      ...wf, schedule: null, projects: [], source: { kind: 'jira', types: ['Bug'], projects: ['API', 'WEB'] }, onlyIf: 'a real defect',
+      projectMap: { API: '/a/one', WEB: '/b/two' }, until: ['A new test reproduces it', 'No existing test changed'], check: 'bun test', acceptance: true,
+      turns: 8, pct5h: 10, pctWeek: 3, draftPr: true, notifyPause: true, flagIf: ['It touched a migration'],
+    }
+    expect(parseRecipe('notes', serializeRecipe(loop))).toEqual(loop)
+    const slack: Workflow = { ...wf, schedule: null, projects: [], source: { kind: 'slack', types: [], projects: [], on: 'react', emoji: 'robot_face', channels: ['bugs', 'eng'], who: 'me' }, until: ['It works'] }
+    expect(parseRecipe('notes', serializeRecipe(slack))).toEqual(slack)
+    expect(parseRecipe('notes', serializeRecipe({ ...slack, source: { ...slack.source!, channels: ['#bugs'] } })).source?.channels).toEqual(['bugs'])
+    expect(serializeRecipe(wf)).not.toMatch(/source|until|turns|budget/)
+  })
   it('reads a hand-written one with defaults, comments and quotes', () => {
     const w = parseRecipe('x', '---\n# mine\nname: "Hi: there"\nagent: a1\nprojects: /p\n---\nDo it')
     expect(w).toMatchObject({ name: 'Hi: there', model: { accountId: 'a1', model: 'default', effort: 'high' }, mode: 'auto', enabled: false, projects: ['/p'], schedule: null, prompt: 'Do it' })

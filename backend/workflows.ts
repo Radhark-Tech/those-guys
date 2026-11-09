@@ -13,12 +13,13 @@ import { log } from './log'
 import { replaceFile } from './store'
 import { gitRemote } from './git'
 import { dateLocale, t } from '../shared/i18n'
+import { brief } from './brain'
 
 /** ~/those-guys: recipes/ holds one <id>.md per workflow, workspaces/<id>/ is where a global one works. */
 export const home = () => join(homedir(), 'those-guys')
 export const recipesDir = () => join(home(), 'recipes')
 export const recipeFile = (id: string) => join(recipesDir(), `${id}.md`)
-const workspaceOf = (id: string) => join(home(), 'workspaces', id)
+export const workspaceOf = (id: string) => join(home(), 'workspaces', id)
 
 /* ---------- recipes: a flat key: value header (plus `- item` lists) and the prompt below it ---------- */
 
@@ -59,10 +60,40 @@ export function parseRecipe(id: string, text: string): Workflow {
     mode: (str('mode') || 'auto') as PermissionMode,
     enabled: str('enabled') === 'true',
     projects: Array.isArray(f.projects) ? f.projects : str('projects') ? [str('projects')] : [],
+    ...loopParts(f, str),
   })
   if (w.schedule) parseCron(w.schedule)
   return { ...w, prompt: w.prompt.trim() }
 }
+
+/** A loop's keys in the header, each left out when unset (a plain workflow's recipe stays as it was). */
+function loopParts(f: Record<string, string | string[]>, str: (k: string) => string): Partial<Workflow> {
+  const list = (k: string) => (Array.isArray(f[k]) ? (f[k] as string[]) : str(k) ? [str(k)] : [])
+  const num = (k: string) => (str(k) && Number.isFinite(Number(str(k))) ? Number(str(k)) : undefined)
+  const o: Partial<Workflow> = {}
+  const kind = str('source')
+  if (kind === 'jira' || kind === 'linear') o.source = { kind, types: list('issue-types'), projects: list('issue-projects') }
+  if (kind === 'slack') {
+    const on = str('slack-on')
+    o.source = { kind, types: [], projects: [], on: on === 'mention' || on === 'message' || on === 'dm' ? on : 'react', channels: list('slack-channels'), who: str('slack-who') === 'me' ? 'me' : 'anyone', ...(str('slack-emoji') ? { emoji: str('slack-emoji') } : {}) }
+  }
+  if (str('only-if')) o.onlyIf = str('only-if')
+  const map = list('project-map').map((x) => /^([^=]+?)\s*=\s*(.+)$/.exec(x)).filter((m): m is RegExpExecArray => !!m)
+  if (map.length) o.projectMap = Object.fromEntries(map.map((m) => [m[1].trim(), m[2].trim()]))
+  if (list('until').length) o.until = list('until')
+  if (str('check')) o.check = str('check')
+  if (str('acceptance') === 'true') o.acceptance = true
+  if (num('turns')) o.turns = num('turns')
+  if (num('budget-5h')) o.pct5h = num('budget-5h')
+  if (num('budget-week')) o.pctWeek = num('budget-week')
+  if (str('draft-pr') === 'true') o.draftPr = true
+  if (str('notify-pause') === 'true') o.notifyPause = true
+  if (list('flag-if').length) o.flagIf = list('flag-if')
+  return o
+}
+
+/** Whether it's a loop (checked after each turn, or started by a tracker) rather than a one-turn workflow. */
+export const isLoop = (w: Pick<Workflow, 'until' | 'check' | 'source'>) => !!(w.until?.length || w.check?.trim() || w.source)
 
 export function serializeRecipe(w: Workflow): string {
   const one = (v: string) => v.replace(/\s*\n\s*/g, ' ').trim()
@@ -78,10 +109,38 @@ export function serializeRecipe(w: Workflow): string {
     `enabled: ${w.enabled}`,
     'projects:',
     ...w.projects.map((p) => `  - ${one(p)}`),
+    ...loopLines(w, one),
     '---',
     w.prompt.trim(),
     '',
   ].join('\n')
+}
+
+function loopLines(w: Workflow, one: (v: string) => string): string[] {
+  const out: string[] = []
+  const list = (k: string, xs?: string[]) => xs?.length && out.push(`${k}:`, ...xs.map((x) => `  - ${one(x)}`))
+  if (w.source?.kind === 'slack') {
+    out.push('source: slack', `slack-on: ${w.source.on ?? 'react'}`)
+    if (w.source.emoji?.trim()) out.push(`slack-emoji: ${one(w.source.emoji.replace(/:/g, ''))}`)
+    list('slack-channels', w.source.channels?.map((c) => c.replace(/^#/, ''))) // # starts a comment in the header
+    out.push(`slack-who: ${w.source.who ?? 'anyone'}`)
+  } else if (w.source) {
+    out.push(`source: ${w.source.kind}`)
+    list('issue-types', w.source.types)
+    list('issue-projects', w.source.projects)
+  }
+  if (w.onlyIf?.trim()) out.push(`only-if: ${one(w.onlyIf)}`)
+  list('project-map', Object.entries(w.projectMap ?? {}).map(([k, v]) => `${k} = ${v}`))
+  list('until', w.until)
+  if (w.check?.trim()) out.push(`check: ${one(w.check)}`)
+  if (w.acceptance) out.push('acceptance: true')
+  if (w.turns) out.push(`turns: ${w.turns}`)
+  if (w.pct5h) out.push(`budget-5h: ${w.pct5h}`)
+  if (w.pctWeek) out.push(`budget-week: ${w.pctWeek}`)
+  if (w.draftPr) out.push('draft-pr: true')
+  if (w.notifyPause) out.push('notify-pause: true')
+  list('flag-if', w.flagIf)
+  return out
 }
 
 /* ---------- cron: minute hour day-of-month month day-of-week, local time ---------- */
@@ -165,10 +224,11 @@ export function listWorkflows(): Workflow[] {
   } catch {}
   return files.map((f): Workflow => {
     const id = f.slice(0, -3)
-    const runs = runsOf(id)
+    const runs = runsOf(id, 60)
     try {
       const r = parseRecipe(id, readFileSync(join(recipesDir(), f), 'utf8'))
-      const w = { ...r, model: { ...r.model, accountId: localAccountId(r.model.accountId) }, projects: r.projects.map((x) => (isKey(x) && remotes.toPath(x)) || x) }
+      const local = (x: string) => (isKey(x) && remotes.toPath(x)) || x
+      const w = { ...r, model: { ...r.model, accountId: localAccountId(r.model.accountId) }, projects: r.projects.map(local), ...(r.projectMap ? { projectMap: Object.fromEntries(Object.entries(r.projectMap).map(([k, v]) => [k, local(v)])) } : {}) }
       const a = getAccount(w.model.accountId)
       const gone = a && resolveModel(a, w.model.model).gone
       return { ...w, runs, ...(gone ? { modelGone: w.model.model } : {}) }
@@ -193,7 +253,8 @@ export async function saveWorkflow(input: Workflow): Promise<Workflow> {
     for (let n = 2; existsSync(recipeFile(id)); n++) id = `${slug(w.name)}-${n}`
   }
   const saved: Workflow = { ...w, id, prompt: w.prompt.trim() }
-  writeFileSync(recipeFile(id) + '.tmp', serializeRecipe({ ...saved, projects: await Promise.all(saved.projects.map(keyOf)) }))
+  const projectMap = saved.projectMap && Object.fromEntries(await Promise.all(Object.entries(saved.projectMap).map(async ([k, v]) => [k, await keyOf(v)] as const)))
+  writeFileSync(recipeFile(id) + '.tmp', serializeRecipe({ ...saved, projects: await Promise.all(saved.projects.map(keyOf)), ...(projectMap ? { projectMap } : {}) }))
   replaceFile(recipeFile(id) + '.tmp', recipeFile(id))
   changed()
   return saved
@@ -213,13 +274,18 @@ const changed = () => send('workflows:changed', null)
 
 /* ---------- running ---------- */
 
-const UNATTENDED = (name: string) =>
+export const UNATTENDED = (name: string) =>
   `\n\n---\nThis runs unattended as the workflow "${name}". Nobody is watching: don't ask questions. ` +
   `If you're blocked or a step looks risky, stop and say why. End with a short summary of what you did.`
 
 // Set by index.ts: the open project a folder belongs to, so its runs show under it.
 let projectIdOf: (path: string) => string | undefined = () => undefined
 export const setProjectLookup = (f: typeof projectIdOf) => (projectIdOf = f)
+export const projectIdFor = (path: string) => projectIdOf(path)
+
+// Set by index.ts: a loop's run (loops.ts), so a loop on a schedule, after a meeting or run now goes through it.
+let loopRun: (w: Workflow, cwd: string, extra: string) => Promise<string> = async () => ''
+export const setLoopRunner = (f: typeof loopRun) => (loopRun = f)
 
 /** Told once per workflow and model per launch; the list keeps showing it until a model is picked. */
 const warned = new Set<string>()
@@ -249,6 +315,10 @@ export function runWorkflow(id: string, only?: string, extra = ''): string[] {
     if (cwd === workspaceOf(id)) mkdirSync(cwd, { recursive: true })
     else if (isKey(cwd) || !existsSync(cwd)) {
       notify(t("{workflow} didn't run", { workflow: w.name }), isKey(cwd) ? t("{folder} isn't open on this computer.", { folder: cwd }) : t("{folder} doesn't exist anymore.", { folder: cwd }), id)
+      continue
+    }
+    if (isLoop(w)) {
+      void loopRun(w, cwd, extra).catch((err) => notify(t('{workflow} didn\'t run', { workflow: w.name }), err instanceof Error ? err.message : String(err), id))
       continue
     }
     const at = new Date().toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' })
@@ -294,6 +364,9 @@ function notify(title: string, body: string, workflowId: string, chatId?: string
 /* ---------- schedule ---------- */
 
 let timer: ReturnType<typeof setTimeout> | undefined
+let minuteHook: (now: Date) => void = () => {}
+/** Called every minute with the scheduler (loops resume and poll their trackers there). */
+export const onMinute = (f: typeof minuteHook) => (minuteHook = f)
 // per workflow, the wall-clock minute of its last scheduled run: fall-back's repeated hour
 // (01:30 EDT, then 01:30 EST an hour later) and a timer firing twice in a minute run it once.
 // As cron does, a schedule over every hour (`*/5 * * * *`) still runs in the repeated hour: its key keeps the offset.
@@ -316,6 +389,11 @@ export function startScheduler() {
   const tick = () => {
     arm()
     const now = new Date()
+    try {
+      minuteHook(now)
+    } catch (err) {
+      log('loops', String(err))
+    }
     for (const w of listWorkflows()) {
       try {
         if (dueNow(w, now)) runWorkflow(w.id)
@@ -369,10 +447,20 @@ function builderPrompt(text: string, projectPath: string | undefined, draft?: Wo
     '',
     'Write "prompt" as complete instructions for an agent working alone: nobody answers questions. It runs in the project folder on whichever computer runs it, so refer to the project as "this repo" and never write its absolute path. Name the commands and CLIs to use (git, gh, ...), what to check first, what to do when there is nothing to do, and to stop and report if blocked. Leave the schedule out of the prompt.',
     '',
+    'It can also be a loop: a run that goes on, turn after turn, until checks pass, instead of stopping after one turn. Make it one when the request says "until", names a goal to reach (tests pass, a PR, a ticket handled) or is about tickets:',
+    '- "source": {"kind": "jira" or "linear", "types": ["Bug"], "projects": ["API"]} starts a run on every new issue assigned to the user that matches (types and project keys narrow it; [] = any). It replaces the schedule ("schedule": null).',
+    '- Or "source": {"kind": "slack", "on": "react", "emoji": "robot_face", "channels": ["bugs"], "who": "me", "types": [], "projects": []} starts a run from a Slack message: when the user ("who": "me", or "anyone") reacts with that emoji ("on": "react"), when someone mentions the app ("mention"), on every new message ("message") in those channels (names without #; [] = any the app is in), or a direct message to the app ("dm"). Only when the request mentions Slack. The run answers in the message\'s thread.',
+    '- "onlyIf": a sentence a cheap model must agree an issue fits before a run starts (e.g. "a real defect with a way to reproduce it").',
+    '- "until": short checks, all of which must hold to be done, judged after every turn from the diff and the command output (e.g. "A new test reproduces the bug and passes", "No existing test was changed"). "check": a shell command that must exit 0 (the project\'s test command when you can tell it). "acceptance": true to add the ticket\'s own acceptance criteria.',
+    '- "turns": the turn limit per run (default 12); "pct5h" / "pctWeek": the most of the plan\'s 5-hour window / week it may use (e.g. 10 and 3); "draftPr": true opens a draft PR when it\'s met; "notifyPause": true for a macOS notification when it pauses; "flagIf": lines that flag the PR (e.g. "It touched a migration").',
+    'In a ticket loop\'s prompt, {issue.key}, {issue.title}, {issue.url} and {issue.description} are filled in for each ticket. A one-off workflow leaves all of these out.',
+    '',
     'Reply with one JSON code block and nothing else:',
     '```json',
-    '{"name": "2-4 words", "schedule": null, "prompt": "...", "note": "optional, one sentence"}',
+    '{"name": "2-4 words", "schedule": null, "prompt": "...", "note": "optional, one sentence", "source": null, "until": [], "check": "", "turns": 12, "pct5h": 10, "pctWeek": 3, "draftPr": false}',
     '```',
+    'Leave out the loop keys that don\'t apply.',
+    ...(brief() ? ['', `${brief()}\nUse it to fill in what the request leaves to you (who "me" is, which channel, which repo); don't copy it into the prompt, the agent is told it anyway.`] : []),
     ...(draft ? ['', 'The current draft, to change as asked (keep what the request doesn\'t touch):', '```json', JSON.stringify(draft, null, 2), '```'] : []),
     '',
     `The request: ${text}`,

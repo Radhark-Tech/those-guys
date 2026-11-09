@@ -298,7 +298,8 @@ impl Ptys {
                         }
                         let _ = app.emit_to(&label, "tg:event", json!(["pty:data", { "id": shell_id, "data": text.clone() }]));
                         sidecar_batch.push_str(&text);
-                        if sidecar_batch.len() < SIDECAR_BATCH && !sidecar_batch.contains('\n') {
+                        // a prompt's folder (shellhook.ts) has no newline after it: sent at once, for the pane's branch chip
+                        if sidecar_batch.len() < SIDECAR_BATCH && !sidecar_batch.contains('\n') && !sidecar_batch.contains("\x1b]633;P;") {
                             continue;
                         }
                         if let Some(state) = app.try_state::<crate::Shared>() {

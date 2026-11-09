@@ -7,10 +7,11 @@ import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../shared/types'
 import { call, errText, isWin, kbd, OS } from '../api'
 import { WinControls } from './WinControls'
-import { Avatar, setPref, pickPalette, useRailIcons, useCalRail, useConsole, useHidden, useTaskBadge, useReviewBadge, usePrefsLoaded, useBarHidden } from './Onboarding'
+import { Avatar, Face, useMyName, setPref, pickPalette, useRailIcons, useCalRail, useConsole, useHidden, useTaskBadge, useReviewBadge, usePrefsLoaded, useBarHidden } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
 import { isFresh } from '../tasks/fresh'
 import { PortsButton } from './Ports'
+import { BellButton } from './Bell'
 import { McpButton } from './Mcp'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
 import type { BarItem, RailSection } from '../../shared/contracts'
@@ -177,7 +178,7 @@ export function ProjectTabs({ i }: { i: number }) {
       ])}>
         <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
       </button>
-      {i === n - 1 && <><McpButton /><PortsButton /><Avatar /></>}
+      {i === n - 1 && <><McpButton /><PortsButton /><BellButton /><Avatar /></>}
       {isWin && i === n - 1 && <WinControls />}
       {creating && <NewProject clone={creating === 'clone'} onClose={() => setCreating(null)} />}
       {/* a tab dragged onto the window's left or right half opens there as a side; split, onto the other side it moves there */}
@@ -271,16 +272,18 @@ function markReviewsRead() {
 export function Rail({ i }: { i: number }) {
   const view = useApp((s) => s.sides[i]?.view)
   const split = useApp((s) => s.sides.length > 1)
-  const mirrored = i > 0
   const rec = useApp((s) => s.meetLive?.status)
   const liveId = useApp((s) => s.meetLive?.id)
   const icons = useRailIcons()
+  const name = useMyName()
+  const waiting = useApp((s) => s.brain?.facts.some((f) => f.state === 'pending'))
   const calRail = useCalRail()
   const consoleOn = useConsole()
   const prefsLoaded = usePrefsLoaded()
   const hidden = useHidden()
   const badge = useTaskBadge()
   const fresh = useApp((s) => (badge ? s.tasks?.filter((x) => isFresh(x, s.meetings)).length ?? 0 : 0))
+  const loopsWaiting = useApp((s) => s.inbox.filter((x) => !x.read && x.loopId).length)
   const reviewBadge = useReviewBadge()
   const seen = useSeenReviews()
   const unsent = useApp((s) => (reviewBadge ? s.prs?.filter((p) => (p.waiting ?? 0) > (seen[`${p.repo}#${p.number}`] ?? 0)).length ?? 0 : 0)) // reviews written and not sent yet, past what was marked read
@@ -304,7 +307,7 @@ export function Rail({ i }: { i: number }) {
       {nv('review', t('Review'), '--ok', '⌘3', unsent, t('Reviews not sent to GitHub yet: {n}', { n: unsent }), reviewBadge ? reviewMenu : undefined)}
       {nv('skills', 'Skills', '--gemini', '⌘4')}
       {nv('artifacts', t('Artifacts'), '--brand', '⌘5')}
-      {nv('workflows', t('Workflows & teams'), '--tunnel', '⌘6')}
+      {nv('workflows', t('Loops'), '--shell', '⌘6', loopsWaiting, t('Loops waiting on you: {n}', { n: loopsWaiting }))}
       {consoleOn && nv('console', t('Console'), '--dev', '⌘8')}
       <hr className="rsep" />
       {(!hidden.includes('meetings') || rec) && <button className="nv" aria-current={view === 'meetings'} style={tint('--db')} onClick={() => (focusSide(i), liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? t('Meetings · {status} ⌘7', { status: REC[rec] }) : t('Meetings ⌘7'))}>
@@ -318,9 +321,9 @@ export function Rail({ i }: { i: number }) {
         <small>{t('Tasks')}</small>
       </button>}
       {calRail && !split && !hidden.includes('meetings') && <NextMeeting />}
-      <button className="nv theme" style={tint('--dev')} title={kbd(t('Theme · ⌥⌘T flips light/dark'))} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(mirrored ? r.left - 266 : r.right + 6, r.top, themeMenu(icons)) }}>
-        <RailIcon name="theme" set={icons} />
-        <small>{t('Theme')}</small>
+      <button className={waiting ? 'nv you waits' : 'nv you'} aria-current={view === 'you'} title={waiting ? t('You · something learned waits for you') : t('You · what those guys knows about you')} onClick={() => (focusSide(i), set({ view: 'you', youPage: 'home' }))}>
+        <span className="avatar"><Face name={name} /></span>
+        <small>{t('You')}</small>
       </button>
     </nav>
   )
@@ -867,6 +870,7 @@ export function StatusBar({ i }: { i: number }) {
   const last = useApp((s) => i === s.sides.length - 1)
   const limits = useApp((s) => s.limits)
   const off = useBarHidden()
+  const icons = useRailIcons()
   const info = useBarInfo(pid)
   const used = useApp(useShallow((s) => [...new Set(Object.values(s.chats).filter((c) => c.meta.projectId === pid && !c.meta.done).map((c) => c.meta.model.accountId))]))
   if (BAR_ITEMS.every((k) => off.includes(k))) return null
@@ -876,6 +880,7 @@ export function StatusBar({ i }: { i: number }) {
       {pid && info?.env && !off.includes('env') && <button className="bchip" title={t('Open the project’s .env in Code')} onClick={(e) => openEnv(pid, e.currentTarget)}><BarIcon d={KEY} />{t('Edit .env')}</button>}
       {pid && !off.includes('workflows') && <WorkflowChip pid={pid} />}
       <div className="right">
+        {last && <button className="btheme" title={kbd(t('Theme · ⌥⌘T flips light/dark'))} aria-label={t('Theme')} onClick={(e) => menuAt(e.currentTarget, themeMenu(icons), true)}><RailIcon name="theme" set={icons} /></button>}
         {!off.includes('usage') && <button onClick={(e) => popAt(e.currentTarget, <UsagePop />)} title={t('Usage limits')}>
           {used.length ? used.map((id) => {
             const l = limits[`${id}:five_hour`] ?? limits[`${id}:seven_day`]

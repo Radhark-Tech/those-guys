@@ -1,0 +1,103 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+const fake = vi.hoisted(() => ({ limits: {} as Record<string, any>, prefs: {} as Record<string, any>, state: {} as Record<string, any> }))
+vi.mock('../sidecar/host', () => ({ notify: () => {} }))
+vi.mock('./accounts', () => ({ getAccount: () => ({ id: 'a', provider: 'claude' }) }))
+vi.mock('./agents/models', () => ({ resolveModel: (_a: unknown, m: string) => ({ model: m }) }))
+vi.mock('./chats', () => ({ getLimits: () => fake.limits, send: () => {}, allChats: () => [], getChat: () => ({ entries: [] }), update: () => {}, noteIn: () => {}, refreshLimits: async () => {}, cheapOnce: async () => '', createChat: () => ({}), interrupt: () => {}, isBusy: () => false, sendMessage: async () => {}, showApp: () => false }))
+vi.mock('./inbox', () => ({ addInbox: () => {}, clearRun: () => {} }))
+vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
+vi.mock('./log', () => ({ log: () => {} }))
+vi.mock('./platform', () => ({ execIn: async () => ({ stdout: '', stderr: '' }) }))
+vi.mock('./ship', () => ({ openDraftPr: async () => '' }))
+vi.mock('./store', () => ({ load: () => fake.state, save: (_n: string, d: any) => void (fake.state = d) }))
+vi.mock('./tasks', () => ({ trackerIssue: async () => null, trackerIssues: async () => ({ tasks: [], errors: {} }) }))
+vi.mock('./workflows', () => ({ home: () => '/h', listWorkflows: () => [], projectIdFor: () => undefined, slug: (s: string) => s, UNATTENDED: () => '', workspaceOf: (id: string) => `/h/w/${id}` }))
+vi.mock('./worktrees', () => ({ loopTree: async () => '/tree' }))
+vi.mock('./brain', () => ({ learn: () => {}, used: () => {} }))
+vi.mock('./slack', () => ({}))
+import { gate, parseVerdict, rise, shareOf, slackMatches } from './loops'
+import type { LoopRun, LoopSource, Workflow } from '../shared/types'
+
+const H = 3_600_000
+const w = { id: 'bugs', pct5h: 10, pctWeek: 3 } as Workflow
+const run = { loopId: 'bugs', turn: 2, max: 12, status: 'running' } as LoopRun
+const reading = (five: number, week: number, reset = Date.now() + 2 * H) => {
+  fake.limits = { 'a:five_hour': { utilization: five / 100, resetsAt: reset / 1000 }, 'a:seven_day': { utilization: week / 100, resetsAt: (reset + 100 * H) / 1000 } }
+}
+
+describe('the check after a turn', () => {
+  it('is met only when every check holds and the command passed', () => {
+    const v = parseVerdict('Sure: {"checks": [true, true], "met": true, "reason": "done", "did": "fixed it", "flags": ["It touched a migration", "made up"]}', ['a', 'b'], ['It touched a migration'])
+    expect(v).toMatchObject({ met: true, impossible: false, reason: 'done', did: 'fixed it', flags: ['It touched a migration'], checks: [{ text: 'a', ok: true }, { text: 'b', ok: true }] })
+    expect(parseVerdict('{"checks": [true, false], "met": true}', ['a', 'b'], []).met).toBe(false)
+    expect(parseVerdict('{"checks": [true], "met": true}', ['a'], [], { ok: false, tail: 'Exit 1' }).met).toBe(false)
+  })
+  it('reads a broken answer as not met, with a reason', () => {
+    const v = parseVerdict('no json here', ['a'], [])
+    expect(v.met).toBe(false)
+    expect(v.reason).toBeTruthy()
+    expect(parseVerdict('{"met": false, "impossible": true, "reason": "needs a key"}', [], []).impossible).toBe(true)
+  })
+})
+
+describe('plan budget', () => {
+  beforeEach(() => ((fake.state = {}), (fake.prefs = {})))
+  it("counts a turn as what the reading rose by, or all of it in a new window", () => {
+    const reset = Date.now() + H
+    expect(rise({ u: 40, reset }, { u: 43.5, reset: reset + 60_000 })).toBe(3.5)
+    expect(rise({ u: 40, reset }, { u: 2, reset: reset + 5 * H })).toBe(2)
+    expect(rise(null, { u: 2, reset })).toBe(0)
+    expect(shareOf({ reset, used: 6 }, { u: 50, reset })).toBe(6)
+    expect(shareOf({ reset, used: 6 }, { u: 50, reset: reset + 5 * H })).toBe(0)
+  })
+  it("waits for the reset once the loop has used its share, unless forced", () => {
+    reading(30, 20)
+    expect(gate(w, run, 'a')).toBeNull()
+    fake.state = { bugs: { usage: { 'a:five_hour': { reset: Date.now() + 2 * H, used: 10 } } } }
+    const g = gate(w, run, 'a')
+    expect(g?.status).toBe('waiting')
+    expect(g?.resumeAt).toBeGreaterThan(Date.now())
+    expect(gate(w, run, 'a', true)).toBeNull()
+  })
+  it('keeps the room above the line for you, forced or not, and pauses at the turn limit', () => {
+    reading(85, 20)
+    expect(gate(w, run, 'a', true)?.status).toBe('waiting')
+    fake.prefs = { loopRoom5h: 90 }
+    expect(gate(w, run, 'a', true)).toBeNull()
+    reading(10, 95)
+    expect(gate(w, run, 'a', true)?.status).toBe('waiting')
+    reading(10, 10)
+    expect(gate(w, { ...run, turn: 12 }, 'a')?.status).toBe('paused')
+  })
+  it('has only turns to go by on an account without plan readings', () => {
+    fake.limits = {}
+    expect(gate(w, run, 'a')).toBeNull()
+  })
+})
+
+describe('a Slack message starting a run', () => {
+  const react: LoopSource = { kind: 'slack', types: [], projects: [], on: 'react', emoji: ':robot_face:', channels: ['#bugs'], who: 'me' }
+  const r = { type: 'reaction_added', user: 'U1', reaction: 'robot_face', item: { type: 'message', channel: 'C1', ts: '1.1' } }
+  it('takes your own reaction, with that emoji, in its channels', () => {
+    expect(slackMatches(react, r, 'bugs', 'U1')).toBe(true)
+    expect(slackMatches(react, r, 'BUGS', 'U1')).toBe(true)
+    expect(slackMatches(react, { ...r, user: 'U2' }, 'bugs', 'U1')).toBe(false)
+    expect(slackMatches(react, r, 'bugs')).toBe(false) // who you are isn't known yet
+    expect(slackMatches(react, { ...r, reaction: 'eyes' }, 'bugs', 'U1')).toBe(false)
+    expect(slackMatches(react, r, 'eng', 'U1')).toBe(false)
+    expect(slackMatches({ ...react, who: 'anyone', channels: [] }, { ...r, user: 'U2' }, 'eng', 'U1')).toBe(true)
+  })
+  it('tells mentions, new messages and DMs apart, and skips bots, edits and thread replies', () => {
+    const msg: LoopSource = { kind: 'slack', types: [], projects: [], on: 'message', channels: [] }
+    const m = { type: 'message', user: 'U2', text: 'it broke', channel: 'C1', ts: '2.2' }
+    expect(slackMatches(msg, m, 'bugs')).toBe(true)
+    expect(slackMatches(msg, { ...m, bot_id: 'B1' }, 'bugs')).toBe(false)
+    expect(slackMatches(msg, { ...m, subtype: 'message_changed' }, 'bugs')).toBe(false)
+    expect(slackMatches(msg, { ...m, thread_ts: '1.0' }, 'bugs')).toBe(false)
+    expect(slackMatches(msg, { ...m, channel: 'D1', channel_type: 'im' }, '')).toBe(false)
+    expect(slackMatches({ ...msg, on: 'dm' }, { ...m, channel: 'D1', channel_type: 'im' }, '')).toBe(true)
+    expect(slackMatches({ ...msg, on: 'mention' }, { ...m, type: 'app_mention' }, 'bugs')).toBe(true)
+    expect(slackMatches({ kind: 'jira', types: [], projects: [] }, m, 'bugs')).toBe(false)
+  })
+})
