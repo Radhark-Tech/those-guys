@@ -43,6 +43,19 @@ export async function installBridge() {
     landed = false
   }, true)
 
+  // WebView2 serves the shell's `tg-asset://` scheme only as http://tg-asset.localhost/ (a `tg-asset://` image is a broken one), so point the page's there.
+  if (platform === 'win32') {
+    const rewrite = (value: unknown) => (typeof value === 'string' && value.startsWith('tg-asset://') ? value.replace('tg-asset://', 'http://tg-asset.localhost/') : value)
+    const setAttribute = Element.prototype.setAttribute
+    Element.prototype.setAttribute = function (name: string, value: string) {
+      return setAttribute.call(this, name, (name === 'src' || name === 'href' ? rewrite(value) : value) as string)
+    }
+    const source = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src')
+    if (source?.set) Object.defineProperty(HTMLImageElement.prototype, 'src', { ...source, set(value: string) { source.set!.call(this, rewrite(value)) } })
+    const nativeFetch = window.fetch.bind(window)
+    window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => nativeFetch(typeof input === 'string' || input instanceof URL ? (rewrite(String(input)) as string) : input, init)) as typeof fetch
+  }
+
   // Links the page opens go to the real browser, never into the app's window.
   window.open = (url?: string | URL) => {
     if (url) void invoke('open_external', { url: String(url) }).catch(() => {})

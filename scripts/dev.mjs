@@ -30,11 +30,13 @@ async function freePort(from = 5173) {
 }
 
 const port = await freePort()
-const tauri = join(root, 'node_modules/.bin/tauri' + (process.platform === 'win32' ? '.cmd' : ''))
+const win = process.platform === 'win32'
+// Windows won't spawn the .bin/tauri.cmd shim without a shell (EINVAL), and cmd would mangle the JSON below: run the CLI's script instead
+const [tauri, ...pre] = win ? [process.execPath, join(root, 'node_modules/@tauri-apps/cli/tauri.js')] : [join(root, 'node_modules/.bin/tauri')]
 // Its own app id and data folder, so it runs beside the installed app instead of handing over to it
 const config = { identifier: 'com.thoseguys.app.dev', productName: 'Those guys Dev', build: { devUrl: `http://127.0.0.1:${port}` } }
-const data = process.env.TG_USER_DATA ?? join(homedir(), 'Library', 'Application Support', 'those-guys-dev')
-const child = spawn(tauri, ['dev', '--config', JSON.stringify(config)], {
+const data = process.env.TG_USER_DATA ?? (win ? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'those-guys-dev') : join(homedir(), 'Library', 'Application Support', 'those-guys-dev'))
+const child = spawn(tauri, [...pre, 'dev', '--config', JSON.stringify(config)], {
   cwd: root,
   env: { ...process.env, TG_DEV_PORT: String(port), TG_USER_DATA: data },
   stdio: 'inherit',

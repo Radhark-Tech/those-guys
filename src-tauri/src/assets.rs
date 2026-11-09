@@ -10,11 +10,13 @@ use std::{
 };
 use tauri::{http::Response, Manager, UriSchemeContext, UriSchemeResponder, Wry};
 
-/// WebView2 and Android serve custom schemes as `http://tg-asset.localhost/<host>/<path>`; everywhere else it is `tg-asset://<host>/<path>`.
+/// WebView2 and Android serve custom schemes as `http://tg-asset.localhost/<host>/<path>` (which wry hands over as
+/// `tg-asset://localhost/<host>/<path>`); everywhere else it is `tg-asset://<host>/<path>`.
 fn canonical(uri: &str) -> String {
     match uri
         .strip_prefix("http://tg-asset.localhost/")
         .or_else(|| uri.strip_prefix("https://tg-asset.localhost/"))
+        .or_else(|| uri.strip_prefix("tg-asset://localhost/"))
     {
         Some(rest) => format!("tg-asset://{rest}"),
         None => uri.to_string(),
@@ -194,6 +196,7 @@ mod tests {
             canonical("http://tg-asset.localhost/out/pid/a%20b.png?cache=1"),
             "tg-asset://out/pid/a%20b.png?cache=1"
         );
+        assert_eq!(canonical("tg-asset://localhost/img/p/a.png"), "tg-asset://img/p/a.png");
         assert_eq!(
             asset_parts("tg-asset://out/pid/a%20b.png?cache=1"),
             Some(("out", "pid/a b.png".into()))

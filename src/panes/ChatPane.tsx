@@ -103,8 +103,18 @@ function fileLink(a: HTMLAnchorElement) {
   // an agent in WSL writes its Linux paths (/home/me/x): on Windows they're under the distro's //wsl.localhost/<name>
   const wsl = /^\/\/wsl(?:\.localhost|\$)\/[^/]+/i.exec(root)?.[0]
   const path = slash(f[1])
-  const full = wsl && /^\/[^/]/.test(path) ? wsl + path : /^([a-z]:)?\//i.test(path) ? path : `${root}/${path.replace(/^\.\//, '')}`
-  return { pid, path: full, line: Number(f[2] ?? f[3]) || undefined }
+  const linux = wsl && /^\/[^/]/.test(path)
+  const relative = !linux && !/^([a-z]:)?\//i.test(path)
+  const name = path.replace(/^\.\//, '')
+  const full = linux ? wsl + path : relative ? `${root}/${name}` : path
+  // a name an agent saved to .those-guys/out ("it's in Artifacts") is there, not at the root
+  return { pid, path: full, out: relative ? `${root}/.those-guys/out/${name}` : undefined, line: Number(f[2] ?? f[3]) || undefined }
+}
+/** The link's file, or its copy in .those-guys/out when only that one exists. */
+async function located<F extends { path: string; out?: string }>(f: F): Promise<F> {
+  if (!f.out) return f
+  const found = async (p: string) => (await call('fsp:probe', p).catch(() => null))?.ok
+  return !(await found(f.path)) && (await found(f.out)) ? { ...f, path: f.out } : f
 }
 const HTML = /\.html?$/i
 const browse = (pid: string, path: string) => call('fs:browse', pid, path, t("{name} doesn't exist yet", { name: path.split(/[\\/]/).pop() ?? path })).catch((x) => toast(errText(x)))
@@ -122,7 +132,7 @@ addEventListener('click', (e) => {
   // a PR's Ask card takes a link into the PR's diff for itself (it cancels the event): it shows the line in Review
   const card = a.closest('.rask')
   if (f && card && !card.dispatchEvent(new CustomEvent('tg-file', { detail: f, cancelable: true }))) return
-  if (f) void (HTML.test(f.path) ? browse(f.pid, f.path) : openInCode(f.pid, f.path, f.line))
+  if (f) void (HTML.test(f.path) ? browse(f.pid, f.path) : located(f).then((f) => openInCode(f.pid, f.path, f.line)))
   else if ((isWin ? e.ctrlKey : e.metaKey) && !a.dataset.file) window.open(a.href)
 }, true)
 // capture, so it wins over the pane's own menu
@@ -134,7 +144,7 @@ addEventListener('contextmenu', (e) => {
   e.stopPropagation()
   openMenu(e.clientX, e.clientY, [
     { label: t('Open in Browser'), onClick: () => browse(f.pid, f.path) },
-    { label: t('Open in Code'), onClick: () => openInCode(f.pid, f.path, f.line) },
+    { label: t('Open in Code'), onClick: () => void located(f).then((f) => openInCode(f.pid, f.path, f.line)) },
   ])
 }, true)
 

@@ -38,7 +38,7 @@ pub fn project_root(data_dir: &Path, id: &str) -> Option<PathBuf> {
             projects
                 .into_iter()
                 .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
-                .and_then(|p| p.get("path").and_then(Value::as_str).map(PathBuf::from))
+                .and_then(|p| p.get("path").and_then(Value::as_str).map(|path| PathBuf::from(plain(path))))
                 .filter(|path| {
                     !(cfg!(windows) && path.to_string_lossy().starts_with(r"\\wsl.localhost\"))
                 })
@@ -51,7 +51,13 @@ fn projects(data_dir: &Path) -> Value {
 }
 
 fn load_projects(data_dir: &Path) -> Vec<Value> {
-    load_list(data_dir, "projects.json").unwrap_or_default()
+    let mut list = load_list(data_dir, "projects.json").unwrap_or_default();
+    for project in &mut list {
+        if let Some(path) = project.get("path").and_then(Value::as_str) {
+            project["path"] = Value::String(plain(path));
+        }
+    }
+    list
 }
 
 /// None when the file is missing. One that won't parse is moved aside first, so the next save can't overwrite it.
@@ -942,7 +948,23 @@ fn safe_new_path(root: &Path, path: &str) -> Result<PathBuf, String> {
 }
 
 fn slash(path: &Path) -> String {
-    path.display().to_string().replace('\\', "/")
+    plain(&path.display().to_string().replace('\\', "/"))
+}
+
+/// A path without the `\\?\` canonicalize puts on Windows ones: `/` separated, `//?/C:/x` reads as a share named `?`.
+/// Projects saved before this kept it, so their paths go through here when read too.
+fn plain(path: &str) -> String {
+    if !cfg!(windows) {
+        return path.to_string();
+    }
+    let path = path.replace('\\', "/");
+    if let Some(rest) = path.strip_prefix("//?/UNC/") {
+        format!("//{rest}")
+    } else if let Some(rest) = path.strip_prefix("//?/") {
+        rest.to_string()
+    } else {
+        path
+    }
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
@@ -1926,7 +1948,7 @@ fn provider_roots(data_dir: &Path) -> Vec<PathBuf> {
                 projects
                     .into_iter()
                     .filter(|p| !p.get("closed").and_then(Value::as_bool).unwrap_or(false))
-                    .filter_map(|p| p.get("path").and_then(Value::as_str).map(PathBuf::from)),
+                    .filter_map(|p| p.get("path").and_then(Value::as_str).map(|path| PathBuf::from(plain(path)))),
             );
         }
     }
@@ -2996,6 +3018,16 @@ mod tests {
         assert_eq!(description_of("---\ndescription: Starts\n  wraps\n---\n"), "Starts wraps");
         assert_eq!(description_of("no frontmatter"), "");
     }
+    #[cfg(windows)]
+    #[test]
+    fn projects_saved_with_the_verbatim_prefix_read_without_it() {
+        let data = temp_dir("verbatim");
+        fs::write(data.join("projects.json"), r#"[{"id":"p","path":"//?/C:/Users/me/repo"},{"id":"u","path":"//?/UNC/server/share"}]"#).unwrap();
+        let paths: Vec<_> = super::load_projects(&data).iter().map(|p| p["path"].as_str().unwrap().to_string()).collect();
+        assert_eq!(paths, ["C:/Users/me/repo", "//server/share"]);
+        assert_eq!(project_root(&data, "p"), Some(PathBuf::from("C:/Users/me/repo")));
+        assert!(!super::slash(&fs::canonicalize(&data).unwrap()).starts_with("//?/"));
+    }
     use super::{project_root, safe_path};
     use std::{fs, path::PathBuf};
 
@@ -3720,7 +3752,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .as_str(),
-            Some(fs::canonicalize(&data).unwrap().to_string_lossy().as_ref())
+            Some(super::slash(&fs::canonicalize(&data).unwrap()).as_str())
         );
         super::call(&data, "projects:close", &[serde_json::json!(id)])
             .unwrap()
