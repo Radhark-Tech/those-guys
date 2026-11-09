@@ -23,14 +23,6 @@ import { BranchChip, WorktreeStrip } from './Worktree'
 import { ChatStarters } from '../chrome/Chrome'
 
 /** How long the running prompt has been going, in minutes; ticks while shown. */
-function Elapsed({ since }: { since?: number }) {
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    const i = setInterval(() => setNow(Date.now()), 15000)
-    return () => clearInterval(i)
-  }, [])
-  return since ? <>{Math.floor((now - since) / 60000)}m</> : null
-}
 /** Screen shots taken `y` CSS px apart, `vh` tall, into one page cut in slices: Claude shrinks very tall images past reading. */
 export async function stitch(tiles: { png: Uint8Array; y: number }[], vh: number, put: (blob: Blob) => Promise<void>): Promise<void> {
   if (!tiles.length || vh <= 0) return
@@ -511,7 +503,6 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         </div>
       )}
       {view}
-      {busy && <div className="spin"><i>✻</i> {t('Working…')} <Elapsed since={renderEntries.findLast((e) => e.t === 'turn_start')?.ts} /> {t('(enter to steer · tab to queue · esc to interrupt)')}</div>}
       {end}
       <Jump scroller={ref} n={renderEntries.filter((e) => e.t === 'text' || e.t === 'tool_start').length} />
     </div>
@@ -641,6 +632,22 @@ function WorkFold({ names, style, children }: { names: string[]; style?: object;
         <span className="bl">●</span> {names.length ? toolDigest(names) : t('Thought it through')} <svg className="chev" viewBox="0 0 24 24" aria-hidden><path d="M9 6l6 6-6 6" /></svg>
       </button>
       {open && <div className="wbody">{children}</div>}
+    </div>
+  )
+}
+
+/** Over the composer while the agent works: the keys that steer, queue and stop it, and how long the turn has run. */
+function WorkKeys({ since, agy }: { since?: number; agy: boolean }) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const i = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(i)
+  }, [])
+  return (
+    <div className="wkeys">
+      <span><kbd>↵</kbd>{t('steer')}</span><span><kbd>tab</kbd>{t('queue')}</span><span><kbd>esc</kbd>{agy ? t('stop') : t('interrupt')}</span>
+      <span className="grow" />
+      {since && <span className="el">{dur(now - since)}</span>}
     </div>
   )
 }
@@ -1359,6 +1366,18 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
     if (quoted.length) setText((x) => `${x}${x && !/\s$/.test(x) ? ' ' : ''}${quoted.join(' ')} `)
     ta.current?.focus()
   }
+  // the + : the system's picker for files only, on Recents (the hidden input stays for ui_file)
+  const browseFiles = async () => {
+    const projectId = get().chats[chatId]?.meta.projectId
+    if (!projectId) return
+    const r = await call('chats:pick', projectId).catch((err) => (toast(errText(err)), null))
+    if (!r) return
+    r.big.forEach((name) => toast(t('{name} is over 50 MB; copy it into the project instead.', { name })))
+    if (r.images.length) setImgs((x) => [...x, ...r.images])
+    const quoted = r.paths.map((p) => (/\s/.test(p) ? `"${p}"` : p))
+    if (quoted.length) setText((x) => `${x}${x && !/\s$/.test(x) ? ' ' : ''}${quoted.join(' ')} `)
+    ta.current?.focus()
+  }
   const addRef = useRef(addFiles)
   addRef.current = addFiles
   // Files dropped anywhere on this chat's pane
@@ -1546,6 +1565,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
         end={recap && <RecapCard r={recap} since={since} line={recapStyle === 'line'} onClose={() => { dismiss(); setGuess(null) }} />} />
       <WorkflowBars chatId={chatId} />
       <WorktreeStrip chatId={chatId} busy={busy} />
+      {busy && <WorkKeys since={entries.findLast((e) => e.t === 'turn_start')?.ts} agy={agy} />}
       <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})` }}>
         {search && (
           <div className="slash hist" role="listbox" aria-label={t('Past prompts')}>
@@ -1618,7 +1638,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
         {stage === 'plan' && <div className="stars" aria-hidden />}
         {!text && !dict.vol && !rest && (
           // a placeholder can't carry a gradient, so an overlay stands in for it
-          <div className="cph" aria-hidden>{team ? t('Give the team a task, or ask how it’s going') : readOnly ? t('Read only: it answers and changes nothing. Pick Build to go on.') : agy && imgs.length ? t('Images go to Antigravity as an @path, and it opens them itself') : askChat ? t('Ask about what’s being said…') : PROMPT[stage]}</div>
+          <div className="cph" aria-hidden>{team ? t('Give the team a task, or ask how it’s going') : readOnly ? t('Read only: it answers and changes nothing. Pick Build to go on.') : agy && imgs.length ? t('Images go to Antigravity as an @path, and it opens them itself') : askChat ? t('Ask about what’s being said…') : busy ? t('Type to steer or queue…') : PROMPT[stage]}</div>
         )}
         <div className="tawrap">
         <textarea {...noAutocorrect} ref={ta} rows={1} value={text} readOnly={dict.live} onKeyUp={dict.onKeyUp} aria-label={team ? t('Give the team a task, or ask how it’s going') : PROMPT[stage]}
@@ -1668,7 +1688,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
           : rest && <div className="ghost" ref={ghostEl} aria-hidden>{text}<span>{rest}</span><kbd>tab</kbd></div>}
         </div>
         <div className="crow">
-          <button className="attach" title={t('Attach files')} aria-label={t('Attach files')} onClick={() => pickFiles.current?.click()}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg></button>
+          <button className="attach" title={t('Attach files')} aria-label={t('Attach files')} onClick={browseFiles}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg></button>
           <input ref={pickFiles} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = '' }} />
           <button className="agent" title={acctName(meta.model.accountId)} onClick={(e) => popAt(e.currentTarget, <ModelPicker readOnly={readOnly} value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'auto')} onWork={(m) => call('chats:work', chatId, m)} />)}>
             <span className="ag">{acctLogo(meta.model.accountId)}</span>
@@ -1684,8 +1704,10 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
                 <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" /></svg>
                 {stopping ? t('interrupting…') : <span><b>esc</b> {agy ? t('to stop') : t('to interrupt')}</span>}
               </button>
-            : <button className={`sendb${text.trim() || imgs.length ? ' ready' : ''}`} ref={laterBtn} onClick={() => submit()} onContextMenu={(e) => { e.preventDefault(); later() }}
-                aria-label={armed != null ? t('Schedule') : t('Send')} title={armed != null ? t('Schedule') : kbd(t('Send · right-click or ⇧⌘↩ to send later'))}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d={armed != null ? CLOCK : 'M12 19V5M6 11l6-6 6 6'} /></svg></button>}
+            : <span className={`sendpair${text.trim() || imgs.length ? ' ready' : ''}`}>
+                <button className="sendb" onClick={() => submit()} onContextMenu={(e) => { e.preventDefault(); later() }} aria-label={armed != null ? t('Schedule') : t('Send')} title={armed != null ? t('Schedule') : t('Send')}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d={armed != null ? CLOCK : 'M12 19V5M6 11l6-6 6 6'} /></svg></button>
+                <button className="later" ref={laterBtn} onClick={later} aria-label={t('Send later')} title={kbd(t('Send later ⇧⌘↩'))}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg></button>
+              </span>}
         </div>
       </div>
     </>

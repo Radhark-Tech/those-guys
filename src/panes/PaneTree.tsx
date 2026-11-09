@@ -105,7 +105,7 @@ export function paneMenu(pid: string, sid: number | null): MenuItem[] {
     ...(pane.kind === 'chat' && !useApp.getState().chats[pane.chatId ?? '']?.meta.lead ? [{ icon: FORK_ICON, label: t('Fork chat'), onClick: () => forkChat(pid, sid) }] : []),
     { icon: SPLIT_RIGHT, label: t('Split right'), kbd: '⌘D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },
     { icon: SPLIT_DOWN, label: t('Split down'), kbd: '⌘⇧D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' }) },
-    { icon: zoomed ? UNFULL : FULL, label: zoomed ? t('Exit full size') : t('Full size'), kbd: '⌘⇧↩', onClick: () => toggleZoom(pid, sid) },
+    ...(s?.panes.length === 1 ? [] : [{ icon: zoomed ? UNFULL : FULL, label: zoomed ? t('Exit full size') : t('Full size'), kbd: '⌘⇧↩', onClick: () => toggleZoom(pid, sid) }]),
     ...(pane.kind === 'shell' ? [{ icon: '●', label: t('Change color'), onClick: () => recolorPane(pid, sid) }] : []),
     { sep: true },
     ...add,
@@ -196,7 +196,7 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
             { icon: SPLIT_RIGHT, label: t('Split right'), kbd: '⌘D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },
             { icon: SPLIT_DOWN, label: t('Split down'), kbd: '⌘⇧D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' }) },
           ])}>{CARET}</button>
-          <button className="pa full" title={kbd(zoomed ? t('Back to the layout ⌘⇧↩') : t('Full size ⌘⇧↩'))} aria-label={t('Full size')} aria-pressed={zoomed} onClick={() => toggleZoom(pid, sid)}>{zoomed ? UNFULL : FULL}</button>
+          {!solo && <button className="pa full" title={kbd(zoomed ? t('Back to the layout ⌘⇧↩') : t('Full size ⌘⇧↩'))} aria-label={t('Full size')} aria-pressed={zoomed} onClick={() => toggleZoom(pid, sid)}>{zoomed ? UNFULL : FULL}</button>}
           <button className="pa fin" title={kbd(t('Close pane ⌘W'))} aria-label={t('Close pane')} onClick={() => closePane(pid, sid)}>{CLOSE}</button>
         </span>
       </header>

@@ -213,6 +213,7 @@ export interface Calls {
   /** Add a message to the running turn without stopping it; false when no turn can take it. */
   'chats:steer': (id: string, text: string, images?: string[]) => boolean
   'chats:compact': (id: string) => void
+  'chats:pick': (projectId: string) => { images: string[]; paths: string[]; big: string[] }
   'chats:handoff': (id: string) => void
   'chats:commands': (id: string) => SlashCommand[]
   /** Ghost text for the line being typed in the chat's composer, from its agent's cheapest model; '' when there's none. */
@@ -627,6 +628,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:stopTask': 's s',
   'chats:steer': 's s s[]?',
   'chats:compact': 's',
+  'chats:pick': 's',
   'chats:handoff': 's',
   'chats:commands': 's',
   'chats:complete': 's s',

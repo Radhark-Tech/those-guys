@@ -14,6 +14,11 @@ export const dialog = {
     const r = await host<{ canceled: boolean; filePaths: string[] }>('dialog.open', { options: { properties: ['openDirectory', 'createDirectory'], defaultPath: options.start, message: options.title } })
     return r.canceled ? null : (r.filePaths[0] ?? null)
   },
+  /** Files the person picks (not folders), or none. */
+  files: async (options: { title?: string; start?: string }): Promise<string[]> => {
+    const r = await host<{ canceled: boolean; filePaths: string[] }>('dialog.open', { options: { properties: ['openFile', 'multiSelections'], defaultPath: options.start, message: options.title } })
+    return r.canceled ? [] : r.filePaths
+  },
   /** A question with buttons; the index of the one pressed. (The system's dialog takes up to three.) */
   ask: async (options: { kind?: 'info' | 'warning' | 'error'; title: string; detail?: string; buttons?: string[]; cancel?: number }): Promise<number> => {
     const buttons = options.buttons ?? ['OK']

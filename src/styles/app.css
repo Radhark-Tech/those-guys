@@ -443,8 +443,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .ph .ask .g { width:13px; height:13px; flex:none; color:var(--faint) }
 .ph .ask span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0 }
 .ph .ask:hover .g { color:var(--text) }
-.ph .acts { display:flex; align-items:center; gap:2px; flex:none; opacity:0; transition:opacity .12s }
-.ph:hover .acts, .ph:focus-within .acts { opacity:1 }
+.ph .acts { display:flex; align-items:center; gap:2px; flex:none }
 .ph .pa.car { width:14px; margin-left:-3px } .ph .pa.car .g { width:10px; height:10px }
 .ringw { position:relative; flex:none; cursor:default }
 .pa.ring { width:auto; gap:5px; padding:0 6px; display:flex; font-size:10.5px; font-variant-numeric:tabular-nums }
@@ -508,7 +507,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .console .ph .ix { width:16px; height:16px; font-size:10px }
 .console .ph b { font-size:12px }
 .console .ph .pa { width:20px; height:20px }
-.console .pane.focus .ph .acts { opacity:1 }
 .console .pane.focus .ph { box-shadow:inset 0 -2px var(--sc) }
 .console .tiles > .pane.focus .ph { box-shadow:none }
 .console .termhost { padding:2px 4px 0 6px }
@@ -675,8 +673,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tui .mdch button:hover, .tui .mdch button[aria-pressed="true"] { color:var(--text); border-color:var(--line2) }
 .tui .mdcdoc { max-width:none; margin:0; padding:10px 16px 2px; font-family:var(--sans); white-space:normal } /* text for a document, as it'll look there */
 .tui .mdc pre { margin:0; padding:8px 10px; overflow-x:auto; white-space:pre; color:var(--text); font:inherit }
-.tui .spin { color:var(--ac) }
-.tui .spin i { display:inline-block; font-style:normal; animation:spin 1.6s linear infinite }
 .tui .box { border:1px solid var(--warn); border-radius:4px; padding:8px 12px; display:flex; flex-direction:column; white-space:normal }
 .tui .box .q { color:var(--text); padding-bottom:6px; white-space:pre-wrap }
 .tui .box .opt { text-align:left; color:var(--muted); padding:1px 0 }
@@ -734,6 +730,8 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 
 .comp { margin:10px; border:1px solid var(--line2); border-radius:16px; background:var(--sunk); display:flex; flex-direction:column; transition:border-color .28s, box-shadow .28s; flex:none; box-shadow:0 6px 24px rgb(0 0 0 / .18) }
 .comp:focus-within { border-color:color-mix(in srgb, var(--ac) 45%, var(--line2)); box-shadow:0 6px 24px rgb(0 0 0 / .18), 0 0 0 3px color-mix(in srgb, var(--ac) 14%, transparent) }
+.wkeys { display:flex; align-items:center; gap:12px; padding:0 18px; margin:6px 0 -4px; color:var(--faint); font-size:11.5px; flex:none }
+.wkeys kbd { margin-right:4px } .wkeys .el { font-variant-numeric:tabular-nums }
 .comp { position:relative; isolation:isolate } /* stars sit behind the text, above the fill */
 .slash { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:5; display:flex; flex-direction:column; padding:4px; border:1px solid var(--line2); border-radius:7px; background:var(--pane); box-shadow:0 8px 24px rgba(0,0,0,.25); max-height:260px; overflow:auto }
 .slash button { display:flex; gap:8px; align-items:baseline; text-align:left; padding:6px 8px; border:0; border-radius:4px; background:none; color:var(--text); font-size:13px; white-space:nowrap }
@@ -890,6 +888,15 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .sendb .g { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round }
 .sendb:hover:not(:disabled) { filter:brightness(1.08) }
 .sendb:active:not(:disabled) { transform:scale(.86) }
+/* Send and, after the divider, ▾ Send later: grey until there's something to send */
+.sendpair { display:flex; height:32px; border-radius:16px; background:var(--raised); color:var(--faint); flex:none; overflow:hidden; margin-left:2px; transition:background-color .15s, color .15s }
+.sendpair.ready { background:var(--ac); color:var(--pane) }
+.comp[data-stage=plan] .sendpair.ready { background:var(--plan) }
+.sendpair .sendb { width:34px; padding-left:2px; border-radius:0; background:none; color:inherit; margin:0 }
+.sendpair .sendb:active:not(:disabled) { transform:none } .sendpair .sendb:active:not(:disabled) .g { transform:scale(.86) }
+.sendpair .later { width:24px; display:grid; place-items:center; padding-right:3px; border-left:1px solid color-mix(in srgb, currentColor 25%, transparent) }
+.sendpair .later .g { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2.6; stroke-linecap:round; stroke-linejoin:round }
+.sendpair button:hover:not(:disabled) { background:rgb(255 255 255 / .1) }
 /* Send and Send later share one pill, like Slack's */
 .sendlater { min-width:250px }
 .sendlater button small { margin-left:auto; padding-left:12px; color:var(--faint) }

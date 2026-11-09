@@ -118,6 +118,8 @@ pub fn create(app: &AppHandle, id: u64, options: &Value, hash: &str) -> Result<(
     crate::trace("window: building");
     let window = builder.build().map_err(|error| error.to_string())?;
     crate::trace("window: built");
+    #[cfg(target_os = "macos")]
+    let _ = window.with_webview(|webview| no_siri(webview.inner().cast()));
     if show {
         let _ = window.show().and_then(|_| window.set_focus());
     }
@@ -202,4 +204,21 @@ pub fn edit(app: &AppHandle, id: u64, action: &str) -> Result<(), String> {
         _ => return Ok(()),
     };
     window(app, id)?.eval(&script).map_err(|error| error.to_string())
+}
+
+/// macOS 27's "Write with Siri" glyph at the caret of every text field: WebKit says yes to it for any editable focus, and
+/// neither `writingsuggestions` nor the configuration's `writingToolsBehavior` stops it. Answering NO to
+/// `allowsWritingToolsAffordance` on wry's WKWebView subclass does, for every window (the class is shared).
+#[cfg(target_os = "macos")]
+fn no_siri(webview: *mut objc2::runtime::AnyObject) {
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+    unsafe extern "C-unwind" fn no(_this: *mut AnyObject, _cmd: Sel) -> Bool {
+        Bool::NO
+    }
+    unsafe {
+        // `class`, not `object_getClass`: KVO would hand back its private subclass
+        let class: *const AnyClass = objc2::msg_send![webview, class];
+        let imp: Imp = std::mem::transmute(no as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool);
+        objc2::ffi::class_replaceMethod(class as *mut AnyClass, objc2::sel!(allowsWritingToolsAffordance), imp, c"B@:".as_ptr());
+    }
 }

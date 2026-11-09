@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { desktop, notify, Window, type Page } from '../sidecar/host'
+import { desktop, dialog, notify, Window, type Page } from '../sidecar/host'
 import { AGENT_NAME, QUICK, SOUNDS, isStage, type Sound } from '../shared/types'
 import type { Recap } from '../shared/contracts'
 import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
@@ -13,7 +13,7 @@ import { runAgent } from './agents/turn'
 import { codexHome, modelsFor } from './agents/models'
 import { outdated, outdatedNow } from './agents/versions'
 import { homedir } from 'node:os'
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync, type Dirent } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, type Dirent } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { getPrefs } from './look'
@@ -157,6 +157,21 @@ export function saveFile(projectId: string, name: string, data: Uint8Array): str
   mkdirSync(join(pastesDir(projectId), id), { recursive: true })
   writeFileSync(join(pastesDir(projectId), id, file), data)
   return `.those-guys/pastes/${id}/${file}`
+}
+const IMAGE = /\.(png|jpe?g|gif|webp)$/i
+/** The composer's +: the system's picker for files only (macOS has no way to open it on Recents). Images come back as pastes; a file in the project as its path there, any other copied in. */
+export async function pickFiles(projectId: string): Promise<{ images: string[]; paths: string[]; big: string[] }> {
+  const picked = await dialog.files({})
+  const root = projectPathOf(projectId).replace(/\\/g, '/').replace(/\/$/, '')
+  const out = { images: [] as string[], paths: [] as string[], big: [] as string[] }
+  for (const f of picked) {
+    const p = f.replace(/\\/g, '/')
+    if (IMAGE.test(p)) out.images.push(saveImage(projectId, readFileSync(f), p.split('.').pop()!.toLowerCase().replace('jpg', 'jpeg')))
+    else if (p.startsWith(root + '/')) out.paths.push(p.slice(root.length + 1))
+    else if (statSync(f).size > 50 * 1024 * 1024) out.big.push(basename(p))
+    else out.paths.push(saveFile(projectId, basename(p), readFileSync(f)))
+  }
+  return out
 }
 /** A dropped file, `<projectId>/<8 hex>/<name>`: its copy in the pastes folder. */
 export function droppedPath(name: string): string | null {
