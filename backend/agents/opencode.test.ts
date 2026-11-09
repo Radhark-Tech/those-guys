@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { readFileSync } from 'node:fs'
-import { parseModels, runOpencode } from './opencode'
+import { opencodeModelList, parseModels, runOpencode } from './opencode'
 import type { Live, RunOptions } from './claude'
 import type { AgentEvent } from '../../shared/types'
 
@@ -39,6 +39,22 @@ const options = (o: Partial<RunOptions>): RunOptions => ({
   account: { id: 'oc', provider: 'opencode', label: 'a' }, model: 'opencode/big-pickle', effort: '', mode: 'default', cwd: '/repo', prompt: 'run it',
   signal: new AbortController().signal, emit() {}, onSession() {}, onRateLimit() {},
   askPermission: async () => 'allow', askQuestions: async () => null, askPlan: async () => ({ feedback: '' }), ...o,
+})
+
+test.each([
+  ['//?/C:/Users/me/project', 'C:/Users/me/project'],
+  ['\\\\?\\C:\\Users\\me\\project', 'C:/Users/me/project'],
+  ['//?/UNC/server/share/project', '//server/share/project'],
+  ['\\\\?\\UNC\\server\\share\\project', '//server/share/project'],
+  ['/repo', '/repo'],
+])('OpenCode accepts the project path %s for new and resumed sessions', async (cwd, expected) => {
+  for (const resume of [undefined, 'ses']) {
+    const s = server((r) => r.method === 'session/new' ? { sessionId: 'ses' } : r.method === 'session/prompt' ? { stopReason: 'end_turn' } : {})
+    await runOpencode(options({ cwd, resume }))
+    const request = s.got.find((r) => r.method === (resume ? 'session/resume' : 'session/new'))
+    expect(request.params.cwd).toBe(expected)
+    expect(vi.mocked(spawn).mock.lastCall![2]!.cwd).toBe(expected)
+  }
 })
 
 test('an OpenCode turn: text, a tool that asks first, its result, context used, and the session kept', async () => {
@@ -129,4 +145,44 @@ test('repro #7: opencode exiting mid-turn is one error, not two', async () => {
   await done
   await new Promise((r) => setTimeout(r, 10))
   expect(events.filter((e) => e.t === 'error')).toHaveLength(1)
+})
+
+test('OpenCode 2 plain model IDs preserve nested NVIDIA IDs and paid providers', () => {
+  const models = parseModels('deepseek/deepseek-v4-pro\r\nnvidia/deepseek-ai/deepseek-v4.1-flash\r\nopencode/big-pickle\r\nopencode/beam-free\r\n')
+  expect(models.map((m) => [m.id, m.description, !!m.free])).toEqual([
+    ['deepseek/deepseek-v4-pro', 'deepseek', false],
+    ['nvidia/deepseek-ai/deepseek-v4.1-flash', 'nvidia', false],
+    ['opencode/big-pickle', 'opencode', true],
+    ['opencode/beam-free', 'opencode', true],
+  ])
+  expect(parseModels('ERROR\nCannot load models')).toEqual([])
+})
+
+function modelCommand(code: number, out: string, err = '') {
+  vi.mocked(spawn).mockImplementationOnce(() => {
+    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() })
+    child.stdin.on('finish', () => queueMicrotask(() => {
+      child.stdout.end(out)
+      child.stderr.end(err)
+      child.emit('close', code)
+    }))
+    return child as any
+  })
+}
+
+test('model discovery retries without --verbose when OpenCode 2 rejects the flag', async () => {
+  vi.mocked(spawn).mockClear()
+  modelCommand(1, '', 'ERROR\nUnrecognized flag: --verbose in command opencode models\nUSAGE\nopencode models [flags]')
+  modelCommand(0, 'deepseek/deepseek-v4-pro\nnvidia/openai/gpt-oss-20b\nopencode/big-pickle\n')
+  const list = await opencodeModelList(options({}).account)
+  expect(vi.mocked(spawn).mock.calls.map((call) => call[1])).toEqual([['models', '--verbose'], ['models']])
+  expect(list.default).toBe('deepseek/deepseek-v4-pro')
+  expect(list.known).toHaveLength(3)
+})
+
+test('model discovery preserves other CLI failures without retrying', async () => {
+  vi.mocked(spawn).mockClear()
+  modelCommand(1, '', 'Permission denied')
+  await expect(opencodeModelList(options({}).account)).rejects.toThrow('Permission denied')
+  expect(spawn).toHaveBeenCalledTimes(1)
 })

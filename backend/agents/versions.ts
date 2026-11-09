@@ -5,10 +5,11 @@ import { execFile } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { promisify } from 'node:util'
 import type { Outdated, Provider } from '../../shared/types'
-import { inHost, isWin, which, wslOf } from '../platform'
+import { inHost, isWin, viaShell, which, wslOf } from '../platform'
 import { isNewer } from '../update'
 import { shq } from '../../shared/os'
 import { log } from '../log'
+import { agyBin } from './agyCommand'
 
 const run = promisify(execFile)
 // Claude Code's stable channel trails latest; comparing with latest would nag everyone on stable.
@@ -16,9 +17,10 @@ const PKG: Partial<Record<Provider, { name: string; tag: string }>> = { codex: {
 
 /** `<cli> --version` where the agent runs (inside WSL from a login shell, like its chats); null when it isn't there. */
 export async function installedVersion(p: Provider, cwd?: string): Promise<string | null> {
-  const h = inHost(p === 'antigravity' ? 'agy' : p, ['--version'], cwd, true)
+  const bin = p === 'antigravity' ? (wslOf(cwd) ? 'agy' : agyBin()) : p
+  const h = inHost(bin, ['--version'], cwd, true)
   try {
-    const { stdout } = await run(h.cmd, h.args, { timeout: 20_000, windowsHide: true, shell: isWin && !h.wsl })
+    const { stdout } = await run(h.cmd, h.args, { timeout: 20_000, windowsHide: true, shell: !h.wsl && (p === 'antigravity' ? viaShell(h.cmd) : isWin) })
     return /\d+\.\d+\.\d+/.exec(stdout)?.[0] ?? null
   } catch {
     return null

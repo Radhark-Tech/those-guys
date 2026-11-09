@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AgentLogo } from './AgentMark'
-import { useApp, acct, acctName, acctLogo, acctColor, effortLabel, toast, get, freePicked, setFreePicked, shownModels } from '../state/store'
+import { useApp, acct, acctName, acctLogo, acctColor, effortLabel, toast, get, pickedModels, setPickedModels, shownModels } from '../state/store'
 import { closePop, openMenu, confirmDlg } from '../ui'
 import { call, isWin } from '../api'
 import { addPane, refreshAccounts, updateAgent } from '../state/actions'
@@ -106,14 +106,14 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnl
   }
 
   const [, redraw] = useState(0)
-  /** What the model column lists: the Default row, then the account's shown models (OpenCode hides free ones not picked). */
+  /** What the model column lists: the Default row, then the account's shown models (OpenCode lists only those picked). */
   const listOf = (a: Entry | undefined) => {
     const shown = a ? shownModels(a, sel?.accountId === a.account.id ? sel.model : undefined) : []
     return modelsOf(a, latest).filter((m) => m.id === 'default' || shown.some((x) => x.id === m.id))
   }
-  const toggleFree = (accountId: string, id: string) => {
-    const on = freePicked(accountId)
-    setFreePicked(accountId, on.includes(id) ? on.filter((x) => x !== id) : [...on, id])
+  const toggleModel = (accountId: string, id: string) => {
+    const on = pickedModels(accountId)
+    setPickedModels(accountId, on.includes(id) ? on.filter((x) => x !== id) : [...on, id])
     redraw((n) => n + 1)
   }
   /** OpenCode's own login flow, in a shell pane: pick a provider, paste its key. Its models come in when the picker next opens. */
@@ -139,6 +139,13 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnl
     setSel(m)
     onPick(m)
     done()
+  }
+  const reconnectAgy = async () => {
+    const pid = get().active
+    if (!pid) return toast(t('Open a project first: the login runs in one of its shell panes.'))
+    const { account, loginCmd } = await call('accounts:add', 'antigravity', 'default', pid)
+    closePop()
+    await addPane(pid, 'shell', { cmd: loginCmd, name: `log in · ${account.label}` })
   }
   const add = async () => {
     const pid = get().active
@@ -207,10 +214,10 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnl
             <div className="msh"><button className="mback" onClick={() => setSheet(null)} aria-label={t('Back')}><Ic d={BACK} /></button><b>{t('Add an account')}</b></div>
             <div className="maccts">
               {PROVIDERS.map(([p, blurb]) => p === 'antigravity' && hasAgy ? ( // agy signs in one Google account per user
-                <div key={p} className="macct off" title={t('agy keeps one Google sign-in per user, in the keychain. To switch, sign out in agy (/logout) and sign in again.')}>
+                <div key={p} className="macct" role="button" tabIndex={0} onClick={() => void reconnectAgy()} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void reconnectAgy() } }} title={t('Log in')}>
                   <span className="mlogo"><AgentLogo provider={p} /></span>
                   <b>{AGENT_NAME[p]}</b>
-                  <small>{t('Already added. One Google account per user.')}</small>
+                  <small>{t('Log in')}</small>
                 </div>
               ) : (
                 <div key={p} className={`macct${prov === p ? ' on' : ''}`} style={{ ['--c' as any]: `var(--${p})` }} role="radio" aria-checked={prov === p} tabIndex={0} onClick={() => setProv(p)} onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && setProv(p)}>
@@ -239,16 +246,25 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnl
                 </button>
                 {oc.models.some((m) => !m.free) && <span className="lab">{t('Logged in')}</span>}
                 {[...new Set(oc.models.filter((m) => !m.free).map((m) => m.description))].map((p) => {
-                  const n = oc.models.filter((m) => !m.free && m.description === p).length
-                  return <div key={p} className="mrow static">{p}<small className="r">{n === 1 ? t('1 model') : t('{n} models', { n })}</small></div>
+                  return <div key={p}>
+                    <span className="lab">{p}</span>
+                    {oc.models.filter((m) => !m.free && m.description === p).map((m) => {
+                      const on = pickedModels(oc.account.id).includes(m.id)
+                      return (
+                        <button key={m.id} className={`mrow fr${on ? ' lit' : ''}`} role="switch" aria-checked={on} onClick={() => toggleModel(oc.account.id, m.id)}>
+                          {m.label}<span className="mswitch"><i /></span>
+                        </button>
+                      )
+                    })}
+                  </div>
                 })}
               </div>
               <div className="mhalf">
                 <span className="lab">{t('Free from OpenCode · shown in the list when on')}</span>
                 {oc.models.filter((m) => m.free).map((m) => {
-                  const on = freePicked(oc.account.id).includes(m.id)
+                  const on = pickedModels(oc.account.id).includes(m.id)
                   return (
-                    <button key={m.id} className={`mrow fr${on ? ' lit' : ''}`} role="switch" aria-checked={on} onClick={() => toggleFree(oc.account.id, m.id)}>
+                    <button key={m.id} className={`mrow fr${on ? ' lit' : ''}`} role="switch" aria-checked={on} onClick={() => toggleModel(oc.account.id, m.id)}>
                       {m.label}<span className="mswitch"><i /></span>
                     </button>
                   )

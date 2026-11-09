@@ -267,29 +267,34 @@ export const set = useApp.setState
 
 export const acct = (id: string) => get().accounts.find((a) => a.account.id === id)
 
-/** OpenCode's free models the user picked to show, per account (the picker's Add models). */
-const FREE_KEY = 'tg.freeModels'
-export const freePicked = (accountId: string): string[] => {
+/** The models the user added to an OpenCode account, per account (the picker's Add models): the pickers list only these. */
+const PICK_KEY = 'tg.pickedModels'
+const FREE_KEY = 'tg.freeModels' // what an older picker kept: OpenCode's free ones picked, every provider model shown
+const readPicks = (): Record<string, string[]> => {
+  try {
+    return JSON.parse(localStorage.getItem(PICK_KEY) ?? '{}')
+  } catch {
+    return {}
+  }
+}
+export const pickedModels = (accountId: string): string[] => readPicks()[accountId] ?? ((): string[] => {
+  // nothing picked yet: an account from before this was per model keeps its free ones, a new one starts empty
   try {
     return JSON.parse(localStorage.getItem(FREE_KEY) ?? '{}')[accountId] ?? []
   } catch {
     return []
   }
-}
-export function setFreePicked(accountId: string, ids: string[]) {
+})()
+export function setPickedModels(accountId: string, ids: string[]) {
   try {
-    localStorage.setItem(FREE_KEY, JSON.stringify({ ...JSON.parse(localStorage.getItem(FREE_KEY) ?? '{}'), [accountId]: ids }))
+    localStorage.setItem(PICK_KEY, JSON.stringify({ ...readPicks(), [accountId]: ids }))
   } catch {}
 }
-/**
- * The models an account shows: OpenCode lists its free ones beside those of every provider the user logged into, so a
- * free one shows once picked, or (no login yet) all of them. `keep` stays listed (a chat already on it).
- */
+/** The models an account shows: for OpenCode, the ones added to it. `keep` stays listed (a chat already on it). */
 export function shownModels(e: { account: Account; models: ModelInfo[] }, keep?: string): ModelInfo[] {
   if (e.account.provider !== 'opencode') return e.models
-  const on = freePicked(e.account.id)
-  const shown = e.models.filter((m) => !m.free || on.includes(m.id) || m.id === keep)
-  return shown.some((m) => !m.free) || on.length ? shown : e.models
+  const on = pickedModels(e.account.id)
+  return e.models.filter((m) => on.includes(m.id) || m.id === keep)
 }
 /** The CSS variable an account is drawn in: its own color when the user picked one (--acct-<id>), else its agent's. */
 export const acctColor = (id: string) => {

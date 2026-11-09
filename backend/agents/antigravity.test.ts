@@ -8,6 +8,7 @@ import { firstPrompt, parseModels, runAntigravity } from './antigravity'
 import type { Live, RunOptions } from './claude'
 import type { AgentEvent, BlockedAction } from '../../shared/types'
 
+vi.mock('./agyCommand', () => ({ agyBin: () => 'agy' }))
 vi.mock('../../sidecar/host', () => ({}))
 vi.mock('../store', () => ({ load: (_: string, fallback: unknown) => fallback, save: vi.fn(), replaceFile: vi.fn() }))
 vi.mock('node:child_process', async (original) => ({ ...await original<typeof import('node:child_process')>(), spawn: vi.fn() }))

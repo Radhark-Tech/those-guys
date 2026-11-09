@@ -1,3 +1,4 @@
+import { agyBin } from './agyCommand'
 import { spawn } from 'node:child_process'
 import { readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
@@ -5,13 +6,13 @@ import { createInterface } from 'node:readline'
 import type { RunOptions } from './claude'
 import type { Account, BlockedAction, ModelInfo } from '../../shared/types'
 import { AGY_HOME, CLAUDE, contextWindowOf, defaultModelOf } from './models'
-import { killTree } from '../platform'
+import { killTree, slash } from '../platform'
 import { load, replaceFile, save } from '../store'
 import { t } from '../../shared/i18n'
 
 /** `agy models`' stdout ("Fetching…" goes to stderr). */
 function agyOut(args: string[]): Promise<string> {
-  const child = spawn('agy', args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  const child = spawn(agyBin(), args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
   let out = ''
   let err = ''
   child.stdout.on('data', (d) => (out += d))
@@ -210,7 +211,7 @@ export async function runAntigravity(o: RunOptions): Promise<void> {
     ]
     const asked = session
     const workspace = [o.cwd, ...(o.dirs ?? []), ...imgs.map(dirname)]
-    const child = spawn('agy', [...flags, '--output-format', 'stream-json', '--input-format', 'stream-json'], { cwd: o.cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    const child = spawn(agyBin(), [...flags, '--output-format', 'stream-json', '--input-format', 'stream-json'], { cwd: o.cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     exited = new Promise((r) => (child.on('close', r), child.on('error', r)))
     let stderr = ''
     child.stderr.on('data', (d) => {
@@ -260,7 +261,7 @@ export async function runAntigravity(o: RunOptions): Promise<void> {
         } else if (s.step_type === 'tool') {
           const name = s.tool_name ?? s.tool_info?.name ?? 'tool'
           const target = targetOf(s.tool_info?.parameters)
-          if (name === 'write_to_file' && target.startsWith(join(AGY_HOME, 'brain')) && target.endsWith('.md')) planFile = target
+          if (name === 'write_to_file' && slash(target).startsWith(slash(join(AGY_HOME, 'brain')) + '/') && target.endsWith('.md')) planFile = target
           if (!started.has(s.step_index)) {
             started.add(s.step_index)
             flush()

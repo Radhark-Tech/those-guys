@@ -30,13 +30,21 @@ export function opencodeOut(a: Account, args: string[]): Promise<string> {
     child.on('error', reject)
     child.on('close', (code) => {
       clearTimeout(timer)
-      code === 0 ? resolve(out) : reject(new Error(err.trim().split('\n').at(-1) || `opencode ${args[0]} exited ${code}`))
+      code === 0 ? resolve(out) : reject(new Error(err.trim() || `opencode ${args[0]} exited ${code}`))
     })
   })
 }
 
-/** `opencode models --verbose`: each model's `provider/model` line, then its JSON. */
+/** Older CLIs include JSON metadata; OpenCode 2 lists only provider/model IDs. */
 export function parseModels(out: string): ModelInfo[] {
+  const lines = out.trim().split(/\r?\n/).filter(Boolean)
+  if (lines.length && lines.every((line) => /^[\w.-]+\/\S+$/.test(line))) {
+    return lines.map((id) => {
+      const provider = id.slice(0, id.indexOf('/'))
+      return { id, label: id.slice(id.indexOf('/') + 1), description: provider, efforts: [], contextWindow: 200_000,
+        ...(provider === 'opencode' && (id.endsWith('-free') || id === 'opencode/big-pickle') && { free: true }) }
+    })
+  }
   return out.split(/^(?=[^\s{}"]+\/\S+$)/m).flatMap((block) => {
     const nl = block.indexOf('\n')
     try {
@@ -51,7 +59,14 @@ export function parseModels(out: string): ModelInfo[] {
 
 /** The models this OpenCode offers (every provider the user logged into, plus OpenCode's free ones). */
 export async function opencodeModelList(a: Account): Promise<{ models: ModelInfo[]; default: string; known: string[] }> {
-  const models = parseModels(await opencodeOut(a, ['models', '--verbose']))
+  let out: string
+  try {
+    out = await opencodeOut(a, ['models', '--verbose'])
+  } catch (err) {
+    if (!(err instanceof Error) || !/unknown|unrecognized|unexpected|not (?:defined|recognized)/i.test(err.message) || !/verbose/i.test(err.message)) throw err
+    out = await opencodeOut(a, ['models'])
+  }
+  const models = parseModels(out)
   if (!models.length) throw new Error('opencode listed no models')
   // a provider the user logged into before OpenCode's free models. ponytail: ignores a `model` set in opencode.json
   return { models, default: (models.find((m) => !m.free) ?? models[0]).id, known: models.map((m) => m.id) }
@@ -98,12 +113,21 @@ const promptOf = (text: string, images: string[] = []) => [
   ...images.map((p) => ({ type: 'image', mimeType: MIME[extname(p).toLowerCase()] ?? 'image/png', data: readFileSync(p).toString('base64') })),
 ]
 
+/** OpenCode's location lookup rejects Windows extended paths returned by folder pickers. */
+function acpPath(path: string): string {
+  const slashed = path.replace(/\\/g, '/')
+  if (/^\/\/\?\/UNC\//i.test(slashed)) return slashed.replace(/^\/\/\?\/UNC\//i, '//')
+  if (/^\/\/\?\/[a-z]:\//i.test(slashed)) return slashed.slice(4)
+  return path
+}
+
 /**
  * One turn over `opencode acp` (Agent Client Protocol: JSON-RPC, one JSON object per line on stdio): start or resume the
  * session, pick model, effort and mode, send the prompt. One process per turn, like Codex. A message sent while it runs is
  * another `session/prompt`, which OpenCode folds into the running turn; the turn is over once every prompt has returned.
  */
 export function runOpencode(o: RunOptions): Promise<void> {
+  const cwd = acpPath(o.cwd)
   const rules = RULES[o.mode] && {
     ...RULES[o.mode],
     ...(o.disallow?.includes('Edit') && { edit: 'deny' }),
@@ -114,7 +138,7 @@ export function runOpencode(o: RunOptions): Promise<void> {
     ...(Object.keys(config).length && { OPENCODE_CONFIG_CONTENT: JSON.stringify(config) }),
     ...(o.untrusted && { OPENCODE_DISABLE_PROJECT_CONFIG: '1' }), // a PR's opencode.json and plugins are its author's
   }
-  const child = spawnOpencode(o.account, ['acp'], o.cwd, env)
+  const child = spawnOpencode(o.account, ['acp'], cwd, env)
   let stderr = ''
   child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-4000)))
   child.stdin.on('error', () => {}) // a write after the server exited must not crash main
@@ -265,8 +289,8 @@ export function runOpencode(o: RunOptions): Promise<void> {
   const start = async () => {
     await call('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'those-guys', version: '1' } })
     const mcpServers = o.mcp ? [{ name: 'crew', command: o.mcp.command, args: o.mcp.args, env: Object.entries(o.mcp.env ?? {}).map(([name, value]) => ({ name, value })) }] : []
-    if (session) await call('session/resume', { sessionId: session, cwd: o.cwd, mcpServers })
-    else o.onSession((session = (await call('session/new', { cwd: o.cwd, mcpServers })).sessionId as string))
+    if (session) await call('session/resume', { sessionId: session, cwd, mcpServers })
+    else o.onSession((session = (await call('session/new', { cwd, mcpServers })).sessionId as string))
     if (o.model && o.model !== 'default') await set('model', o.model)
     if (o.effort) await set('effort', o.effort)
     await set('mode', o.mode === 'plan' || o.mode === 'review' ? 'plan' : 'build')

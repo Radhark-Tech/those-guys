@@ -13,8 +13,24 @@ vi.mock('./agents/codex', () => ({ codexModelList: vi.fn() }))
 vi.mock('./agents/antigravity', () => ({ agyModelList: vi.fn() }))
 vi.mock('./agents/opencode', () => ({ opencodeModelList: vi.fn(async () => ({ models: [], default: '', known: [] })) }))
 vi.mock('./agents/models', () => ({ AGY_HOME: '/nowhere/agy', OPENCODE_DATA: '/nowhere/opencode', defaultModelOf: () => '', modelsFor: () => [], setLiveModels: () => {} }))
-import { addAccount } from './accounts'
+import { addAccount, listAccounts } from './accounts'
 import { opencodeModelList } from './agents/opencode'
+
+test('Antigravity reconnects its existing account without creating a duplicate or changing its label', () => {
+  vi.useFakeTimers()
+  try {
+    const first = addAccount('antigravity', 'personal')
+    const again = addAccount('antigravity', 'default')
+    expect(again.account).toBe(first.account)
+    expect(again.account.label).toBe('personal')
+    expect(again.loginCmd).toBe(first.loginCmd)
+    expect(listAccounts().filter((a) => a.provider === 'antigravity')).toHaveLength(1)
+    expect(addAccount('antigravity', 'default', '//wsl.localhost/Ubuntu/home/me/project').loginCmd).not.toContain('install.ps1')
+  } finally {
+    vi.clearAllTimers()
+    vi.useRealTimers()
+  }
+})
 
 test("repro #6: a second OpenCode account's models load once its login lands where OpenCode writes it", async () => {
   data.dir = mkdtempSync(join(tmpdir(), 'accounts-'))

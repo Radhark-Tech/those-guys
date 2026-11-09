@@ -8,13 +8,13 @@ import { AGY_HOME, OPENCODE_DATA, defaultModelOf, modelsFor, setLiveModels } fro
 import { claudeBin, claudeModels } from './agents/claude'
 import { codexModelList } from './agents/codex'
 import { opencodeModelList } from './agents/opencode'
+import { agyLoginCmd } from './agents/agyCommand'
 import { agyModelList } from './agents/antigravity'
 import { log } from './log'
 import { isWin, pathFor, wslOf } from './platform'
 import { envCmd, shq } from '../shared/os'
 import { getPrefs } from './look'
 import { agentHome, unc } from './wsl'
-import { t } from '../shared/i18n'
 
 let accounts: Account[] | null = null
 
@@ -50,6 +50,7 @@ export const localAccountId = (id: string) => (getAccount(id) ?? listAccounts().
  * projects live. Windows logs in with the app's own claude: the one just installed isn't on that shell's PATH yet.
  */
 export function installCmd(provider: Provider, cwd: string): string {
+  if (provider === 'antigravity' && !wslOf(cwd)) return agyLoginCmd()
   const unix = {
     claude: 'curl -fsSL https://claude.ai/install.sh | bash && ~/.local/bin/claude /login',
     codex: 'npm i -g @openai/codex && codex login',
@@ -132,12 +133,16 @@ export function addAccount(provider: Provider, label: string, cwd?: string): { a
   }
   // Antigravity's sign-in lives in the keyring, one per user: only the user's own, signed in by agy's first launch
   if (provider === 'antigravity') {
-    if (listAccounts().some((a) => a.provider === 'antigravity')) throw new Error(t('Antigravity has one account: the one agy is signed in to.'))
+    const existing = listAccounts().find((a) => a.provider === 'antigravity')
+    if (existing) {
+      whenLoggedIn(provider, AGY_HOME, () => void refreshModels([existing.id]))
+      return { account: existing, loginCmd: agyLoginCmd(cwd) }
+    }
     const account: Account = { id: 'antigravity-default', provider, label: label.trim() || 'default' }
     accounts = [...listAccounts(), account]
     save('accounts.json', accounts)
     whenLoggedIn(provider, AGY_HOME, () => void refreshModels([account.id]))
-    return { account, loginCmd: 'agy' }
+    return { account, loginCmd: agyLoginCmd(cwd) }
   }
   const id = `${provider}-${randomUUID().slice(0, 8)}`
   const configDir = join(dataDir(), 'accounts', id)
