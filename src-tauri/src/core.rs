@@ -176,9 +176,10 @@ fn valid_pref(key: &str, value: &Value) -> bool {
     match key {
         "mcp" | "awake" | "notify" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
         | "snapshots" | "console" | "portSuggest" | "autocomplete" | "taskBadge" | "reviewBadge" | "autoSummary"
-        | "steps" | "linear" | "recap" => value.is_boolean(),
+        | "steps" | "linear" | "recap" | "autoHandoff" | "handoffTip" => value.is_boolean(),
         "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "monoFont" | "sound"
         | "railIcons" | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
+        "handoffAt" => value.as_u64().is_some_and(|pct| (50..=95).contains(&pct)),
         "recapStyle" => matches!(value.as_str(), Some("card" | "line")),
         "worktreeAt" => matches!(value.as_str(), Some("app" | "beside" | "custom")),
         "worktreeDir" => value.as_str().is_some_and(|dir| dir.len() <= 1000),

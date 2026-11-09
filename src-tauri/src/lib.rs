@@ -797,6 +797,10 @@ fn open_external(url: String) -> Result<(), String> {
 
 pub fn run() {
     trace("main");
+    // the caret's input-source/dictation badge macOS draws beside text fields: off in this app only
+    #[cfg(target_os = "macos")]
+    objc2_foundation::NSUserDefaults::standardUserDefaults()
+        .setBool_forKey(false, &objc2_foundation::NSString::from_str("TSMLanguageIndicatorEnabled"));
     let sidecar = rpc::Sidecar::new();
     let shared = Shared {
         sidecar: Arc::clone(&sidecar),

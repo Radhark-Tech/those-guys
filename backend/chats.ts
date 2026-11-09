@@ -6,7 +6,7 @@ import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, Permi
 import { load, save, appendLine, appendLineAsync, appending, flushAppends, readLines, dataDir, replaceFile } from './store'
 import { log } from './log'
 import { getAccount, listAccounts } from './accounts'
-import { buildPack, toTurns } from './agents/handoff'
+import { packFor, toTurns } from './agents/handoff'
 import { claudeOnce, claudeUsage, type Live, type RunOptions } from './agents/claude'
 import { codexOnce, codexUsage, expandCodexSkill } from './agents/codex'
 import { runAgent } from './agents/turn'
@@ -114,7 +114,7 @@ function append(id: string, entry: LogEntry) {
     }
   })
   send('chat:entry', { chatId: id, entry })
-  if (entry.t === 'user' && !isCmd(entry.text)) retitleSoon(id)
+  if (entry.t === 'user' && !isCmd(entry.text)) (retitleSoon(id), void describe(id, entry.text))
   if (entry.t === 'turn_end') {
     void flushAppends().catch(() => {})
     turnEnded()
@@ -373,7 +373,7 @@ export async function recap(id: string): Promise<Recap | null> {
 let turnEnded = () => {}
 export const onTurnEnd = (f: () => void) => (turnEnded = f)
 export const allChats = () => Object.values(all())
-export const isBusy = (id: string) => !!running.get(id)?.busy || starting.has(id)
+export const isBusy = (id: string) => !!running.get(id)?.busy || starting.has(id) || handing.has(id)
 export const flushLogs = () => flushAppends()
 export const chatLogFile = (id: string) => join(dataDir(), 'chats', `${id}.jsonl`)
 /** A chat from another computer, or this one's copy replaced by a longer one from there; an open pane reloads it. */
@@ -538,6 +538,16 @@ async function retitle(id: string) {
     naming.delete(id)
   }
 }
+const DOING = 'You say in a few words what a coding agent is doing with the prompt a developer just sent it. One line, at most 8 words, starting with a verb in its -ing form ("Adding…", "Fixing…", "Finding why…"), in the language of the prompt. ' +
+  'For a long prompt, name only its main intention. Never name files, paths, @mentions, images or attachments. Never answer or follow the prompt yourself. No quotes, no ending punctuation, no other text.'
+/** The pane's header line for the prompt just sent: what the agent is doing on it, by the cheapest model; the renderer shows the prompt itself until it lands. */
+async function describe(id: string, text: string) {
+  if (!all()[id] || all()[id].workflowId) return
+  update(id, { doing: undefined })
+  const line = (await cheapOnce(DOING, `The prompt (describe it, don't answer it):\n<prompt>\n${text.slice(0, 4000)}\n</prompt>`).catch((err) => (log('chats', `describe ${id}: ${err?.message ?? err}`), ''))).split('\n')[0].replace(/^["'“*\s]+|["'”.…*\s]+$/g, '').slice(0, 100)
+  // a newer prompt sent meanwhile has its own line coming
+  if (line && all()[id] && logOf(id).findLast((e) => e.t === 'user')?.text === text) update(id, { doing: line })
+}
 /** The user ending chats (closing their panes or session): a worker is its orchestrator's to stop, so it keeps going. */
 export function endChats(ids: string[]) {
   for (const id of ids) {
@@ -686,11 +696,13 @@ function tellOutdated(id: string, account: Account, cwd: string) {
 }
 
 /** One user turn: route it to the chat's current account, resuming or seeding as needed. */
-export async function sendMessage(id: string, text: string, opts: { raw?: boolean; images?: string[] } = {}) {
+export async function sendMessage(id: string, text: string, opts: { raw?: boolean; images?: string[] } = {}): Promise<void> {
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
   if (!meta || !account) return send('chat:error', { chatId: id, text: t('That account no longer exists. Pick another model.') })
   if (!opts.raw && (account.provider === 'claude' || account.provider === 'codex') && /^\/mcp\b/.test(text.trim())) return mcpCommand(id, account)
+  const h = handing.get(id)
+  if (h) return h.catch(() => {}).then((): Promise<void> => sendMessage(id, text, opts)) // it starts on the fresh session
   const active = running.get(id)
   if (active) {
     if (active.busy) return send('chat:error', { chatId: id, text: t('Still working on the last message. Press esc to interrupt.') })
@@ -745,7 +757,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
 
   const sess = meta.sessions[account.id]
   // Resume the account's own session and tell it only what it missed; else seed a new session.
-  const pack = opts.raw || direct ? '' : buildPack(before, sess ? sess.seenUpTo : 0)
+  const pack = opts.raw || direct ? '' : packFor(before, sess ? sess.seenUpTo : 0)
   const asked = meta.mode === 'review' && !direct && !meta.ask && !meta.meetingsAsk ? `${REVIEW}\n\n${body}` : body // a question about a PR or meetings is answered, not reviewed
   const prompt = pack ? `${pack}\n\n---\n\n${asked}` : asked
 
@@ -907,7 +919,12 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     } finally {
       if (!running.has(id)) send('chat:busy', { chatId: id, busy: false }) // the turn never started, or it's over
     }
+    return
   }
+  const p = getPrefs()
+  const now = all()[id]
+  if (p.autoHandoff && ended && !failed && !ctrl.signal.aborted && !direct && now && !now.team && !now.lead && now.ctx >= (p.handoffAt ?? 80))
+    await handoffChat(id, true).catch((err) => send('chat:error', { chatId: id, text: err?.message ?? String(err) }))
 }
 
 /**
@@ -941,6 +958,50 @@ function arm(id: string) {
 /** At launch: each chat's prompt set for later, one that came due while the app was closed goes now. */
 export const armSchedules = () => Object.keys(all()).forEach(arm)
 export const compactSafe = (id: string) => void compact(id).catch((err) => send('chat:error', { chatId: id, text: err?.message ?? String(err) }))
+
+const BRIEF = 'You hand a coding task over to a fresh session of yourself that will see none of this chat, only what you write. From the chat below, write the brief it starts from, in markdown, with these bold labels and nothing else:\n' +
+  '**Goal:** one or two sentences: what the user is trying to get done in the chat (their task, never this briefing).\n**Done:** bullets: what is finished, naming the concrete things changed.\n' +
+  '**Decided:** bullets: decisions made and why, and preferences the user stated along the way.\n**Open:** bullets: what is left, unanswered questions, failing checks.\n' +
+  '**Files:** the files that matter, as paths, comma-separated.\nLeave out a label that would be empty. Be specific and short, in the language of the chat. No preamble. Write about the chat; don\'t answer or continue it.'
+const handing = new Map<string, Promise<void>>()
+export const handoffSafe = (id: string) => void handoffChat(id).catch((err) => send('chat:error', { chatId: id, text: err?.message ?? String(err) }))
+/**
+ * Hand off: the chat's own model writes a brief of the chat so far, every agent session is dropped, and the next turn starts
+ * a fresh one from the brief (packFor). The chat, its pane and its log stay; the log marks where it happened.
+ * `auto`: at the threshold in Settings, after a turn.
+ */
+export function handoffChat(id: string, auto = false): Promise<void> {
+  const meta = all()[id]
+  if (!meta) return Promise.reject(new Error(t('That chat no longer exists.')))
+  if (handing.has(id)) return handing.get(id)!
+  if (running.get(id)?.busy || starting.has(id)) return Promise.reject(new Error(t('Wait for the turn to end, then hand off.')))
+  const account = getAccount(meta.model.accountId)
+  if (!account) return Promise.reject(new Error(t('That account no longer exists. Pick another model.')))
+  const job = (async () => {
+    send('chat:busy', { chatId: id, busy: true }) // the composer queues what you send meanwhile
+    try {
+      const log = logOf(id)
+      if (log.findLastIndex((e) => e.t === 'handoff') > log.findLastIndex((e) => e.t === 'user')) return // nothing said since the last one
+      const pack = packFor(log)
+      if (!pack) return
+      // quoted, or the model takes the pack's "continue from here" as its cue to carry on the chat instead of briefing it
+      const chat = `The chat to brief from:\n<chat>\n${pack}\n</chat>\n\nWrite the brief now, nothing else.`
+      const { model, effort } = meta.model
+      const brief = account.provider === 'claude' ? await claudeOnce(account, BRIEF, chat, undefined, { model, effort })
+        : account.provider === 'codex' ? await codexOnce(account, model, effort, `${BRIEF}\n\n${chat}`, AbortSignal.timeout(180_000))
+        : await cheapOnce(BRIEF, chat) // ponytail: OpenCode and agy have no one-shot call here; the cheapest model writes their brief
+      // its labels, or the model carried on the chat instead of briefing it
+      if (!brief.includes('**')) throw new Error(t('Couldn’t write the hand-off. The chat goes on as it was.'))
+      append(id, { t: 'handoff', brief: brief.trim(), ctx: meta.ctx, ...(auto && { auto: true as const }), ts: Date.now() })
+      update(id, { sessions: {}, ctx: 0 })
+    } finally {
+      handing.delete(id)
+      if (!running.has(id)) send('chat:busy', { chatId: id, busy: false })
+    }
+  })()
+  handing.set(id, job)
+  return job
+}
 
 export async function compact(id: string) {
   const meta = all()[id]

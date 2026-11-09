@@ -561,6 +561,15 @@ export async function forkChat(pid: string, sid: number) {
   }
 }
 
+/** Fork a started chat onto `branch` in a worktree of its own: the copy opens next to it. Throws what went wrong. */
+export async function forkToWorktree(pid: string, chatId: string, branch: string, create: boolean) {
+  const sid = Object.values(get().ws[pid].panes).find((p) => p.chatId === chatId)?.sid
+  if (!roomNext(pid, sid, 'row')) return
+  const meta = await call('worktree:fork', chatId, branch, create)
+  await loadChat(meta.id)
+  place(pid, chatPane(pid, meta, meta.title).sid, sid)
+}
+
 /** A copy of a session under it in the sidebar, opened: the same layout, each chat forked, each shell started again with its command. */
 export async function duplicateSession(pid: string, id: string) {
   const w = get().ws[pid]
@@ -721,6 +730,12 @@ export const renamePane = (pid: string, sid: number, name: string) => {
   updWs(pid, (w) => ({ ...w, panes: { ...w.panes, [sid]: { ...w.panes[sid], name } } }))
   const chatId = get().ws[pid].panes[sid].chatId
   if (chatId) call('chats:title', chatId, name)
+}
+/** Name session `id` yourself; a session of one chat renames the chat too, which stops it following the conversation. */
+export const renameSession = (pid: string, id: string, name: string) => {
+  updWs(pid, (w) => ({ ...w, sessions: w.sessions.map((s) => (s.id === id ? { ...s, name } : s)) }))
+  const s = get().ws[pid].sessions.find((x) => x.id === id)
+  if (s?.panes.length === 1 && get().ws[pid].panes[s.panes[0]]?.chatId) renamePane(pid, s.panes[0], name)
 }
 export const recolorPane = (pid: string, sid: number) =>
   updWs(pid, (w) => {

@@ -200,12 +200,12 @@ export async function claudeUsage(account: Account): Promise<RateLimit[]> {
   }
 }
 
-/** One quick answer from a fast model at its lowest effort, with no tools, MCP servers, thinking, settings or saved session (a few hundred tokens): for small chores like naming a chat. */
-export async function claudeOnce(account: Account, system: string, prompt: string, signal?: AbortSignal): Promise<string> {
+/** One quick answer from a fast model at its lowest effort, with no tools, MCP servers, thinking, settings or saved session (a few hundred tokens): for small chores like naming a chat. `model`: another one, for a bigger chore (a hand-off's brief). */
+export async function claudeOnce(account: Account, system: string, prompt: string, signal?: AbortSignal, model = { model: 'haiku', effort: 'low' }): Promise<string> {
   let out = ''
   const abortController = new AbortController()
   signal?.addEventListener('abort', () => abortController.abort(), { once: true })
-  const q = query({ prompt, options: { cwd: tmpdir(), pathToClaudeCodeExecutable: claudeBin, abortController, model: 'haiku', effort: 'low', systemPrompt: system, tools: [], settingSources: [], strictMcpConfig: true, thinking: { type: 'disabled' }, maxTurns: 1, persistSession: false, env: envOf(account) } })
+  const q = query({ prompt, options: { cwd: tmpdir(), pathToClaudeCodeExecutable: claudeBin, abortController, model: model.model, effort: model.effort as 'low', systemPrompt: system, tools: [], settingSources: [], strictMcpConfig: true, thinking: { type: 'disabled' }, maxTurns: 1, persistSession: false, env: envOf(account) } })
   for await (const m of q) if (m.type === 'result' && m.subtype === 'success') out = m.result
   return out.trim()
 }

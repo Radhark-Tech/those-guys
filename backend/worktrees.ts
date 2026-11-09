@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import type { ChatMeta, Project } from '../shared/types'
 import type { WorktreeBranches, WorktreeStat } from '../shared/contracts'
-import { allChats, isBusy, logOf, update } from './chats'
+import { allChats, forkChat, isBusy, logOf, update } from './chats'
 import { gitBase, gitStatus } from './git'
 import { getPrefs } from './look'
 import { execIn, pathFor, samePath, wslOf } from './platform'
@@ -104,25 +104,39 @@ export const openTree = (id: string, branch: string, create: boolean) => serial(
   const m = chatOf(id)
   notStarted(m)
   const p = projectFor(m)
-  const name = branch.trim()
-  await git(p.path, 'check-ref-format', '--branch', name).catch(() => { throw new Error(t('Not a valid branch name.')) })
-  const wts = await trees(p)
-  const there = wts.find((x) => x.branch === name)
-  if (there && samePath(there.dir, p.path)) throw new Error(t('{branch} is checked out in the project folder: pick Local to work on it there.', { branch: name }))
-  let dir = there?.dir
-  if (!dir) {
-    dir = await dirFor(p, name)
-    if (existsSync(dir)) throw new Error(t('{dir} already exists. Move it, or pick another folder for worktrees in Settings → App.', { dir }))
-    await git(p.path, 'worktree', 'prune') // one removed by hand
-    const base = create ? (await gitBase(p.path)) ?? 'HEAD' : ''
-    // git makes the folders; an existing branch only on a remote becomes a local one tracking it
-    await (create ? git(p.path, 'worktree', 'add', '--quiet', '--no-track', '-b', name, pathFor(p.path, dir), base) : git(p.path, 'worktree', 'add', '--quiet', pathFor(p.path, dir), name)).catch((e) => { throw gitErr(e) })
-  }
+  const dir = await treeFor(p, branch.trim(), create)
   const prev = m.worktree && m.cwd
-  update(id, { cwd: dir, worktree: { branch: name } })
+  update(id, { cwd: dir, worktree: { branch: branch.trim() } })
   if (prev && !samePath(prev, dir)) await removeIfFree(p, prev, [id])
   return dir
 })
+
+/**
+ * A chat already started moves to `branch` in a worktree as a fork: the copy works there and the original stays where
+ * it is. The copy's agents start afresh from its log (their sessions belong to the old folder).
+ */
+export const forkToTree = (id: string, branch: string, create: boolean) => serial(async () => {
+  const m = chatOf(id)
+  const dir = await treeFor(projectFor(m), branch.trim(), create)
+  const copy = forkChat(id)
+  update(copy.id, { cwd: dir, worktree: { branch: branch.trim() }, sessions: {} })
+  return chatOf(copy.id)
+})
+
+/** The folder `name` is checked out in, made if it has none (`create`: a new branch from the base, without tracking it). */
+async function treeFor(p: Project, name: string, create: boolean): Promise<string> {
+  await git(p.path, 'check-ref-format', '--branch', name).catch(() => { throw new Error(t('Not a valid branch name.')) })
+  const there = (await trees(p)).find((x) => x.branch === name)
+  if (there && samePath(there.dir, p.path)) throw new Error(t('{branch} is checked out in the project folder: pick Local to work on it there.', { branch: name }))
+  if (there) return there.dir
+  const dir = await dirFor(p, name)
+  if (existsSync(dir)) throw new Error(t('{dir} already exists. Move it, or pick another folder for worktrees in Settings → App.', { dir }))
+  await git(p.path, 'worktree', 'prune') // one removed by hand
+  const base = create ? (await gitBase(p.path)) ?? 'HEAD' : ''
+  // git makes the folders; an existing branch only on a remote becomes a local one tracking it
+  await (create ? git(p.path, 'worktree', 'add', '--quiet', '--no-track', '-b', name, pathFor(p.path, dir), base) : git(p.path, 'worktree', 'add', '--quiet', pathFor(p.path, dir), name)).catch((e) => { throw gitErr(e) })
+  return dir
+}
 
 /** Back to the project folder, before the first message; the worktree it had goes if nothing else uses it and it's clean. */
 export const toLocal = (id: string) => serial(async () => {

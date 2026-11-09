@@ -20,6 +20,7 @@ import { turnSteps } from './turnSteps'
 import { McpCard } from '../chrome/Mcp'
 import { useDictation } from './Dictate'
 import { BranchChip, WorktreeStrip } from './Worktree'
+import { ChatStarters } from '../chrome/Chrome'
 
 /** How long the running prompt has been going, in minutes; ticks while shown. */
 function Elapsed({ since }: { since?: number }) {
@@ -477,6 +478,9 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         out.push(s.ms >= 3000 || s.files.length ? <TurnLine key={k} pid={pid} root={cwd} s={s} /> : <Fragment key={k} />)
         break
       }
+      case 'handoff':
+        out.push(<HandoffLine key={k} e={e} />)
+        break
       case 'mcp':
         out.push(<McpCard key={k} pid={pid} aid={e.accountId} chat={cwd ? chatId : undefined} />)
         break
@@ -497,13 +501,13 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
   if (tail && busy && tail.at === out.length) tail.live.on = true
   return (
     <div className="tui" data-pid={pid} data-root={cwd} ref={ref} onScroll={(ev) => { const t = ev.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40 }}>
-      <Pin scroller={ref} />
       {first < 0 && (
         <div className="empty">
           <span className="pet" style={{ color: `var(${acctColor(model.accountId)})` }}><AgentPet provider={acct(model.accountId)?.account.provider} /></span>
           <b>{hello()}</b>
           <span>{t('{model} is here and ready when you are.', { model: modelLabel(model) })}</span>
           <span className="keys"><span><kbd>/</kbd> {t('commands')}</span><span><kbd>↑</kbd> {t('past prompts')}</span><span><kbd>⇧Tab</kbd> {t('plan')}</span><span><kbd>⌘↑↓</kbd> {t('effort')}</span></span>
+          <ChatStarters pid={pid} chatId={chatId} />
         </div>
       )}
       {view}
@@ -641,6 +645,22 @@ function WorkFold({ names, style, children }: { names: string[]; style?: object;
   )
 }
 
+/** Where the chat went on in a fresh session: open, the brief that session started from. */
+function HandoffLine({ e }: { e: Extract<LogEntry, { t: 'handoff' }> }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className={`hoff${e.auto ? ' auto' : ''}`}>
+      <button aria-expanded={open} onClick={() => setOpen(!open)}>
+        {e.auto ? AUTO_ICON : HANDOFF_ICON}
+        {e.auto ? t('Handed off automatically at {n}% · fresh context', { n: e.ctx }) : t('Handed off at {n}% · fresh context', { n: e.ctx })}
+        <span className="res">· {t('what was carried')}</span>
+        <svg className="chev" viewBox="0 0 24 24" aria-hidden><path d="M9 6l6 6-6 6" /></svg>
+      </button>
+      {open && <div className="hbrief">{md(e.brief)}</div>}
+    </div>
+  )
+}
+
 const dur = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60_000)}m ${String(Math.round((ms % 60_000) / 1000)).padStart(2, '0')}s`)
 const kilo = (n: number) => (n < 1000 ? String(n) : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`)
 /** Under a finished turn: how long it took, what the agent wrote, and the lines its edits changed in how many files (a menu of them). */
@@ -708,36 +728,6 @@ function UserMsg({ chatId, index, e, sub, edit }: { chatId: string; index: numbe
         {edit !== undefined && <button disabled={!edit} title={edit ? t('Change it and send it again from here') : t('Stop the chat first (esc), then edit')} onClick={() => setDraft(e.text)}>{t('Edit')}</button>}
         <button onClick={() => navigator.clipboard.writeText(e.text).then(() => toast(t('Copied')))}>{t('Copy')}</button>
       </div>
-    </div>
-  )
-}
-
-/** Over the transcript once your message scrolls out of view: the prompt of the turn you're reading; click to go back to it. */
-function Pin({ scroller }: { scroller: { current: HTMLDivElement | null } }) {
-  const [pin, setPin] = useState<{ i: string; text: string } | null>(null)
-  useEffect(() => {
-    const el = scroller.current
-    if (!el) return
-    let frame = 0
-    const on = () => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
-        const top = el.getBoundingClientRect().top
-        let cur: HTMLElement | null = null
-        for (const u of el.querySelectorAll<HTMLElement>(':scope > .u[data-u]')) {
-          if (u.getBoundingClientRect().bottom < top + 2) cur = u
-          else break
-        }
-        const next = cur ? { i: cur.dataset.u!, text: cur.querySelector('.ub')?.textContent ?? '' } : null
-        setPin((p) => (p?.i === next?.i ? p : next))
-      })
-    }
-    el.addEventListener('scroll', on, { passive: true })
-    return () => (cancelAnimationFrame(frame), el.removeEventListener('scroll', on))
-  }, [])
-  return (
-    <div className="pin" aria-hidden={!pin}>
-      {pin && <button title={t('Back to this message')} onClick={() => scroller.current?.querySelector(`:scope > .u[data-u="${pin.i}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })}><i>&gt;</i><span>{pin.text}</span></button>}
     </div>
   )
 }
@@ -1039,6 +1029,8 @@ function SendLater({ accountId, onPick }: { accountId: string; onPick: (at: numb
 export const CHAT_ICON = <G><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /></G>
 export const SHELL_ICON = <G><path d="M5 7l5 5-5 5M12 17h7" /></G>
 export const TEAM_ICON = <G><rect x="9" y="3" width="6" height="5" rx="1.2" /><rect x="3" y="16" width="6" height="5" rx="1.2" /><rect x="15" y="16" width="6" height="5" rx="1.2" /><path d="M12 8v4M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2" /></G>
+export const HANDOFF_ICON = <G><path d="M5 5v14M9 12h11M15 7l5 5-5 5" /></G>
+export const AUTO_ICON = <G><path d="M4 12a8 8 0 0 1 13.7-5.6L20 9M20 4v5h-5M20 12a8 8 0 0 1-13.7 5.6L4 15M4 20v-5h5" /></G>
 export const FORK_ICON = <G><circle cx="6" cy="5" r="2" /><circle cx="18" cy="5" r="2" /><circle cx="12" cy="19" r="2" /><path d="M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7M12 12v5" /></G>
 const PLUS_ICON = <G><path d="M12 5v14M5 12h14" /></G>
 const EDIT_ICON = <G><path d="M4 20h4L19 9l-4-4L4 16z" /></G>
@@ -1341,7 +1333,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
   const endFind = () => { setFind(0); ta.current?.focus() }
   /**
    * Images become attachments; any other file goes into the draft as its path from the project root, for the agent to read.
-   * A file from outside the project (Downloads…) is copied in first, so the agent never reads outside the project.
+   * A file from outside the project (Downloads…), or pasted or picked (no path), is copied in first, so the agent never reads outside the project.
    */
   const addFiles = async (files: File[]) => {
     const projectId = get().chats[chatId]?.meta.projectId
@@ -1353,11 +1345,15 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
         setImgs((x) => [...x, n])
         continue
       }
+      // a pasted or picked file has no path here (only a drop does), but its bytes are enough
       const p = slash(await window.tg.pathOf(f))
-      if (!p) continue // not a file on disk
-      if (root && p.startsWith(slash(root) + '/')) paths.push(p.slice(slash(root).length + 1))
+      if (p && root && p.startsWith(slash(root) + '/')) paths.push(p.slice(slash(root).length + 1))
       else if (f.size > MAX_DROP) toast(t('{name} is over 50 MB; copy it into the project instead.', { name: f.name }))
-      else paths.push(await call('chats:file', projectId, f.name, new Uint8Array(await f.arrayBuffer())))
+      else {
+        const bytes = await f.arrayBuffer().catch(() => null) // a folder has none
+        if (bytes) paths.push(await call('chats:file', projectId, f.name, new Uint8Array(bytes)))
+        else toast(t('{name} can’t be attached: drop a folder from inside the project, or its files.', { name: f.name }))
+      }
     }
     const quoted = paths.map((p) => (/\s/.test(p) ? `"${p}"` : p))
     if (quoted.length) setText((x) => `${x}${x && !/\s$/.test(x) ? ' ' : ''}${quoted.join(' ')} `)
@@ -1398,6 +1394,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
   // Stop takes a moment to land; the button says so until the chat goes idle.
   const [stopping, setStopping] = useState(false)
   const laterBtn = useRef<HTMLButtonElement>(null)
+  const pickFiles = useRef<HTMLInputElement>(null)
   // a time picked before the prompt is written: Enter then schedules it for then
   const [armed, setArmed] = useState<number | null>(null)
   const busyNow = !!useApp((s) => s.chats[chatId]?.busy)
@@ -1671,12 +1668,13 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
           : rest && <div className="ghost" ref={ghostEl} aria-hidden>{text}<span>{rest}</span><kbd>tab</kbd></div>}
         </div>
         <div className="crow">
-          <button className="agent" onClick={(e) => popAt(e.currentTarget, <ModelPicker readOnly={readOnly} value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'auto')} onWork={(m) => call('chats:work', chatId, m)} />)}>
+          <button className="attach" title={t('Attach files')} aria-label={t('Attach files')} onClick={() => pickFiles.current?.click()}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg></button>
+          <input ref={pickFiles} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = '' }} />
+          <button className="agent" title={acctName(meta.model.accountId)} onClick={(e) => popAt(e.currentTarget, <ModelPicker readOnly={readOnly} value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'auto')} onWork={(m) => call('chats:work', chatId, m)} />)}>
             <span className="ag">{acctLogo(meta.model.accountId)}</span>
-            <span className="agt"><b>{acctName(meta.model.accountId)}</b><small>{modelLabel(meta.model)} · {effortLabel(meta.model.effort).toLowerCase()}{meta.model.ultracode && acct(meta.model.accountId)?.account.provider === 'claude' && <> · <span className="uct">Ultracode</span></>}</small></span>
-            <span style={{ color: 'var(--faint)' }}>⌄</span>
+            <span className="agt"><b>{modelLabel(meta.model)}</b><small>· {effortLabel(meta.model.effort).toLowerCase()}{meta.model.ultracode && acct(meta.model.accountId)?.account.provider === 'claude' && <> · <span className="uct">Ultracode</span></>}</small></span>
+            <svg className="g cv" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
           </button>
-          <span className="vr" />
           <ModeSwitch stage={readOnly ? undefined : stage} onPick={setStage} agy={agy} />
           <BranchChip pid={pid} chatId={chatId} started={entries.some((e) => e.t === 'user')} />
           <span className="grow" />
@@ -1686,10 +1684,8 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
                 <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" /></svg>
                 {stopping ? t('interrupting…') : <span><b>esc</b> {agy ? t('to stop') : t('to interrupt')}</span>}
               </button>
-            : <span className="sendpair">
-                <button className="sendb" onClick={() => submit()} aria-label={armed != null ? t('Schedule') : t('Send')} title={armed != null ? t('Schedule') : t('Send')}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d={armed != null ? CLOCK : 'M12 19V5M6 11l6-6 6 6'} /></svg></button>
-                <button className="later" ref={laterBtn} onClick={later} aria-label={t('Send later')} title={kbd(t('Send later ⇧⌘↩'))}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg></button>
-              </span>}
+            : <button className={`sendb${text.trim() || imgs.length ? ' ready' : ''}`} ref={laterBtn} onClick={() => submit()} onContextMenu={(e) => { e.preventDefault(); later() }}
+                aria-label={armed != null ? t('Schedule') : t('Send')} title={armed != null ? t('Schedule') : kbd(t('Send · right-click or ⇧⌘↩ to send later'))}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d={armed != null ? CLOCK : 'M12 19V5M6 11l6-6 6 6'} /></svg></button>}
         </div>
       </div>
     </>

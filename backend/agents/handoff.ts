@@ -60,3 +60,15 @@ export function buildPack(entries: LogEntry[], from = 0): string {
   out.push('', 'Continue from here. The next message is the user’s new request.')
   return out.join('\n')
 }
+
+/**
+ * What a session that saw the log up to `from` is handed. A session from before the chat's latest hand-off (or none)
+ * starts from that hand-off's brief and the turns after it, never the history before it: that's what the hand-off was for.
+ */
+export function packFor(entries: LogEntry[], from = 0): string {
+  const h = entries.findLastIndex((e) => e.t === 'handoff')
+  if (from > h) return buildPack(entries, from)
+  const { brief } = entries[h] as Extract<LogEntry, { t: 'handoff' }>
+  const rest = buildPack(entries, h + 1)
+  return ['You are picking up a task from an earlier session of this chat. Its brief:', '', brief, '', rest || 'Continue from here. The next message is the user’s new request.'].join('\n')
+}

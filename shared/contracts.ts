@@ -91,6 +91,11 @@ export interface Prefs {
   /** A reminder of what a chat is about when you come back to it; on unless turned off. `line`: one line like Claude Code's, else a card. */
   recap?: boolean
   recapStyle?: 'card' | 'line'
+  /** A chat whose context passes `handoffAt` % hands off to a fresh, briefed session between turns; off unless turned on. */
+  autoHandoff?: boolean
+  handoffAt?: number
+  /** The tip suggesting a hand-off at 70%; on until its Got it. */
+  handoffTip?: boolean
   /** Status bar items turned off in Settings → Status bar. */
   barHidden?: BarItem[]
 }

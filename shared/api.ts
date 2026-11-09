@@ -170,6 +170,8 @@ export interface Calls {
   /** The chat (not started yet) works on `branch` in a worktree of its own; `create`: a new branch from the base. Returns the folder. */
   'worktree:open': (chatId: string, branch: string, create: boolean) => string
   /** Back to the project folder, before the first message. */
+  /** A started chat forked onto `branch` in a worktree; the original stays. Returns the copy. */
+  'worktree:fork': (chatId: string, branch: string, create: boolean) => ChatMeta
   'worktree:local': (chatId: string) => void
   /** Sessions closed: their clean worktrees go; returns the folders kept for their changes. */
   'worktree:release': (chatIds: string[]) => string[]
@@ -211,6 +213,7 @@ export interface Calls {
   /** Add a message to the running turn without stopping it; false when no turn can take it. */
   'chats:steer': (id: string, text: string, images?: string[]) => boolean
   'chats:compact': (id: string) => void
+  'chats:handoff': (id: string) => void
   'chats:commands': (id: string) => SlashCommand[]
   /** Ghost text for the line being typed in the chat's composer, from its agent's cheapest model; '' when there's none. */
   'chats:complete': (id: string, text: string) => string
@@ -599,6 +602,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:recap': 's',
   'worktree:branches': 's',
   'worktree:open': 's s b',
+  'worktree:fork': 's s b',
   'worktree:local': 's',
   'worktree:release': 's[]',
   'worktree:stat': 's',
@@ -623,6 +627,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:stopTask': 's s',
   'chats:steer': 's s s[]?',
   'chats:compact': 's',
+  'chats:handoff': 's',
   'chats:commands': 's',
   'chats:complete': 's s',
   'chats:find': 's o[]',
@@ -856,6 +861,9 @@ export const PrefsPatchSchema = z.object({
   steps: z.boolean(),
   recap: z.boolean(),
   recapStyle: z.enum(['card', 'line']),
+  autoHandoff: z.boolean(),
+  handoffAt: z.number().int().min(50).max(95),
+  handoffTip: z.boolean(),
   barHidden: z.array(z.enum(['repo', 'env', 'workflows', 'usage', 'clock'])),
 }).partial().strict()
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildPack, toTurns } from './handoff'
+import { buildPack, packFor, toTurns } from './handoff'
 import type { LogEntry } from '../../shared/types'
 
 const log: LogEntry[] = [
@@ -40,5 +40,16 @@ describe('handoff pack', () => {
     expect(p).toContain(constraint)
     expect(p).toContain('Seeded the geo category.')
     expect(p).not.toContain('[ran Read: pack.ts]')
+  })
+
+  it('starts a session from before a hand-off at its brief, not the history before it', () => {
+    const after: LogEntry[] = [...log, { t: 'handoff', brief: '**Goal:** ship the lobby fix', ctx: 81, ts: 8 }, { t: 'user', text: 'now the tests', ts: 9 }]
+    for (const p of [packFor(after), packFor(after, 3)]) {
+      expect(p).toContain('**Goal:** ship the lobby fix')
+      expect(p).toContain('now the tests')
+      expect(p).not.toContain('fix the lobby 500')
+    }
+    expect(packFor(after, after.length - 1)).toBe(buildPack(after, after.length - 1)) // a session begun after it goes on as usual
+    expect(packFor(log)).toBe(buildPack(log))
   })
 })

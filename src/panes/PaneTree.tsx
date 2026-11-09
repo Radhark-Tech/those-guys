@@ -1,11 +1,12 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { useApp, curSession, acct, acctColor, modelLabel, shown, sideSession, sideSid, SideCtx } from '../state/store'
+import { useApp, curSession, acctColor, shown, sideSession, sideSid, SideCtx, type ChatState } from '../state/store'
 import { addPane, closePane, focusPane, focusSide, forkChat, movePane, recolorPane, renamePane, setTree, swapPanes, toggleZoom } from '../state/actions'
 import { isLeaf, leaves, setSizes, type Node, type Side, type Split } from './tree'
-import { openMenu, type MenuItem } from '../ui'
+import { menuAt, openMenu, type MenuItem } from '../ui'
 import { call, kbd } from '../api'
 import { ShellPane } from './ShellPane'
-import { ChatPane, CHAT_ICON, FORK_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from './ChatPane'
+import { ChatPane, AUTO_ICON, CHAT_ICON, FORK_ICON, HANDOFF_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from './ChatPane'
+import { setPref, useHandoffPrefs } from '../chrome/Onboarding'
 import { CONSOLE } from '../../shared/types'
 import { t } from '../../shared/i18n'
 
@@ -14,6 +15,72 @@ const SPLIT_RIGHT = <Ico d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2
 const SPLIT_DOWN = <Ico d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 12h18" />
 const FULL = <Ico d="M14 4h6v6M10 20H4v-6M20 4l-6 6M4 20l6-6" />
 const UNFULL = <Ico d="M4 14h6v6M20 10h-6V4M14 10l6-6M10 14l-6 6" />
+const CLOSE = <Ico d="M6 6l12 12M18 6L6 18" />
+const CARET = <Ico d="M6 9l6 6 6-6" />
+const ARROW = <Ico d="M5 12h14M13 6l6 6-6 6" />
+const COMPACT = <Ico d="M4 7h16M7 12h10M10 17h4" />
+
+/** Your last prompt as the header says it: what the agent is doing on it, else its first line with files, paths and @mentions left out. */
+export function lastAsk(chat?: ChatState | null): string | null {
+  const u = chat?.entries.findLast((e) => e.t === 'user' && !/^\/[\w:-]+(\s|$)/.test(e.text))
+  if (!u || u.t !== 'user') return null
+  return chat!.meta.doing ?? (bare(u.text) || null)
+}
+export const bare = (text: string) => (text.trim().split('\n')[0] ?? '')
+  .replace(/(^|\s)(@\S+|[~.]?\/?[\w.-]+(?:\/[\w.-]+)+|[\w.-]+\.(?:png|jpe?g|gif|webp|svg|pdf|[cm]?[jt]sx?|md|json|rs|py|go|swift|css|html|ya?ml|toml|txt|sh|lock))(?=[\s,.;:!?)]|$)/gi, '$1')
+  .replace(/\s{2,}/g, ' ').replace(/^[\s,;:]+|[\s,;:]+$/g, '')
+
+/** Tips closed for a chat (✕, Esc, clicking away) until its next hand-off; Got it turns them off everywhere. */
+const tipsClosed = new Set<string>()
+
+/** How full the chat's context is; a click offers Compact or Hand off. Blue with a tick at the threshold when hand-offs are automatic. */
+function ContextRing({ chatId, ctx, busy, tip, onTipClose }: { chatId: string; ctx: number; busy: boolean; tip: boolean; onTipClose: (never: boolean) => void }) {
+  const h = useHandoffPrefs()
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!tip) return
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onTipClose(false)
+    const away = (e: PointerEvent) => !ref.current?.contains(e.target as globalThis.Node) && onTipClose(false)
+    addEventListener('keydown', key)
+    addEventListener('pointerdown', away, true)
+    return () => (removeEventListener('keydown', key), removeEventListener('pointerdown', away, true))
+  }, [tip])
+  if (ctx < 20 && !h.auto && !tip) return null
+  const C = 37.7 // 2πr, r = 6
+  const menu = (el: Element) => menuAt(el, [
+    { heading: t('Context {n}% used', { n: ctx }) },
+    { icon: COMPACT, disabled: busy, label: <span className="mopt">{t('Compact')}<small>{t('Summarize this chat in place and keep going. Older detail may be lost.')}</small></span>, onClick: () => call('chats:compact', chatId) },
+    { icon: HANDOFF_ICON, disabled: busy, label: <span className="mopt">{t('Hand off')}<small>{t('A fresh session in this pane on the same model, briefed with the goal, what’s done and the files that matter.')}</small></span>, onClick: () => call('chats:handoff', chatId) },
+  ])
+  const handoff = () => (onTipClose(false), call('chats:handoff', chatId))
+  return (
+    <div className="ringw" ref={ref}>
+      <button className={`pa ring${h.auto ? ' auto' : ctx >= 70 ? ' hot' : ''}${tip ? ' pulse' : ''}`} onClick={(e) => menu(e.currentTarget)}
+        title={h.auto ? t('Context {n}% · hand-off at {at}%\nPast {at}%, this chat goes on in a fresh session after the turn, briefed with what matters: models get worse as their context fills. Click to compact or hand off now.', { n: ctx, at: h.at }) : t('Context {n}% used · click to compact or hand off', { n: ctx })}>
+        <svg viewBox="0 0 16 16" aria-hidden>
+          <circle className="tr" cx="8" cy="8" r="6" />
+          <circle className="fl" cx="8" cy="8" r="6" strokeDasharray={`${(Math.min(ctx, 100) / 100) * C} ${C}`} />
+          {h.auto && <path className="tk" d="M14.6 8h-2.2" transform={`rotate(${h.at * 3.6} 8 8)`} />}
+        </svg>
+        {h.auto && AUTO_ICON}
+        {ctx}%
+      </button>
+      {tip && (
+        <div className="coach" role="dialog" aria-label={t('Hand-off tip')}>
+          <div className="chd">{HANDOFF_ICON}<b>{t('This chat is {n}% full', { n: ctx })}</b><span className="tag">{t('Tip')}</span>
+            <button className="cx" title={t('Close for this chat')} aria-label={t('Close for this chat')} onClick={() => onTipClose(false)}>{CLOSE}</button>
+          </div>
+          <p>{t('Models get worse as their context fills up. Hand off starts a fresh session in this same pane, briefed with the goal, what’s done and the files that matter.')}</p>
+          <div className="cacts">
+            <button className="btn go" onClick={handoff}>{t('Hand off now')}</button>
+            <button className="btn" onClick={() => (onTipClose(false), setPref({ autoHandoff: true }))}>{t('Do it automatically')}</button>
+            <button className="btn ghost" title={t('Don’t show this tip again')} onClick={() => onTipClose(true)}>{t('Got it')}</button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
 
 // 'New chat' is the stored default name (main and actions.ts compare it), so it's translated only where shown.
 
@@ -32,7 +99,7 @@ export function paneMenu(pid: string, sid: number | null): MenuItem[] {
   const focus = s?.focus
   return [
     { heading: shown(pane.name) },
-    ...(s?.panes.length === 1 && pane.kind === 'chat' ? [] : [{ icon: '✎', label: t('Rename pane'), onClick: () => document.querySelector<HTMLElement>(`[data-sid="${sid}"] .ph b`)?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) }]),
+    ...(pane.kind === 'chat' && (s?.panes.length === 1 || lastAsk(useApp.getState().chats[pane.chatId ?? ''])) ? [] : [{ icon: '✎', label: t('Rename pane'), onClick: () => document.querySelector<HTMLElement>(`[data-sid="${sid}"] .ph b`)?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) }]),
     ...(focus != null && focus !== sid && !zoomed ? [{ icon: '⇄', label: t('Swap with focused pane'), onClick: () => swapPanes(pid, sid, focus) }] : []),
     // a worker is its orchestrator's to run
     ...(pane.kind === 'chat' && !useApp.getState().chats[pane.chatId ?? '']?.meta.lead ? [{ icon: FORK_ICON, label: t('Fork chat'), onClick: () => forkChat(pid, sid) }] : []),
@@ -69,7 +136,15 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
   const zoomed = useApp((s) => sideSession(s, side)?.zoom === sid)
   const [drop, setDrop] = useState<Side | 'swap' | null>(null)
   const [editing, setEditing] = useState(false)
+  const ask = useApp((s) => (pane?.chatId ? lastAsk(s.chats[pane.chatId]) : null))
+  const h = useHandoffPrefs()
+  const hands = useApp((s) => (pane?.chatId ? s.chats[pane.chatId]?.entries.filter((e) => e.t === 'handoff').length ?? 0 : 0))
+  const [, redraw] = useState(0)
   if (!pane) return null
+  const tipKey = `${pane.chatId}:${hands}`
+  const tip = !!chat && focused && !chat.busy && chat.meta.ctx >= 70 && h.tip && !h.auto && !tipsClosed.has(tipKey)
+  const closeTip = (never: boolean) => (never ? void setPref({ handoffTip: false }) : tipsClosed.add(tipKey), redraw((n) => n + 1))
+  const toAsk = (el: HTMLElement) => [...(el.closest('.pane')?.querySelectorAll<HTMLElement>('.tui > .u[data-u]') ?? [])].at(-1)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   const color = pane.kind === 'chat' && chat ? acctColor(chat.meta.model.accountId) : pane.color
 
   return (
@@ -98,31 +173,32 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
         else movePane(pid, dragSid, sid, z)
       }}
     >
-      <header className="ph" draggable={!editing} title={t('Drag to move · double-click the title to rename')}
+      <header className={`ph${chat?.busy ? ' work' : ''}`} draggable={!editing} title={t('Drag to move · double-click the title to rename')}
         onDragStart={(e) => { dragSid = sid; dragPid = pid; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(sid)) }}
         onDragEnd={() => (dragSid = dragPid = null)}>
         {pane.kind === 'shell' && <span className="ix" title={t('Change color')} onClick={() => recolorPane(pid, sid)}>❯</span>}
         {pane.kind === 'shell' && <span className="led on" />}
-        {chat?.busy && <span className="led busy" />}
-        {!(solo && pane.kind === 'chat') && <b
+        {chat && ask
+          ? <button className="ask" title={t('Back to this prompt')} onClick={(e) => toAsk(e.currentTarget)}>{ARROW}<span>{ask}{chat.busy && '…'}</span></button>
+          : !(solo && pane.kind === 'chat') && <b
           contentEditable={editing}
           suppressContentEditableWarning
           onDoubleClick={(e) => { setEditing(true); requestAnimationFrame(() => { const el = e.target as HTMLElement; el.focus(); getSelection()?.selectAllChildren(el) }) }}
           onBlur={(e) => { setEditing(false); const v = e.currentTarget.textContent?.trim(); if (v && v !== shown(pane.name)) renamePane(pid, sid, v); else e.currentTarget.textContent = shown(pane.name) }}
           onKeyDown={(e) => { if (e.key === 'Escape') e.currentTarget.textContent = shown(pane.name); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur() } }}
         >{shown(pane.name)}</b>}
-        <span className="pmeta">{chat ? modelLabel(chat.meta.model) : pane.cmd ?? 'zsh'}</span>
+        {!chat && <span className="pmeta">{pane.cmd ?? 'zsh'}</span>}
         <span className="grow" />
-        {chat && (
-          <button className={`pa ctx${chat.meta.ctx > 60 ? ' hot' : ''}`} disabled={chat.busy} title={t('Context {n}% used · click to /compact', { n: chat.meta.ctx }) + (acct(chat.meta.model.accountId)?.account.provider === 'antigravity' ? `\n${t('Context only. agy reports no cost or plan limits.')}` : '')}
-            onClick={() => call('chats:compact', pane.chatId!)}>{t('compact ({n}%)', { n: chat.meta.ctx })}</button>
-        )}
-        <button className="pa" title={kbd(t('Split right ⌘D'))} aria-label={t('Split right')} onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' })}>{SPLIT_RIGHT}</button>
-        <button className="pa sdown" title={kbd(t('Split down ⌘⇧D'))} aria-label={t('Split down')} onClick={() => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' })}>{SPLIT_DOWN}</button>
-        <button className="pa full" title={kbd(zoomed ? t('Back to the layout ⌘⇧↩') : t('Full size ⌘⇧↩'))} aria-label={t('Full size')} aria-pressed={zoomed} onClick={() => toggleZoom(pid, sid)}>{zoomed ? UNFULL : FULL}</button>
-        <button className="pa fin" title={kbd(t('Close pane ⌘W'))} aria-label={t('Close pane')} onClick={() => closePane(pid, sid)}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-        </button>
+        {chat && <ContextRing chatId={pane.chatId!} ctx={chat.meta.ctx} busy={chat.busy} tip={tip} onTipClose={closeTip} />}
+        <span className="acts">
+          <button className="pa" title={kbd(t('Split right ⌘D · ⌥-click: split down'))} aria-label={t('Split right')} onClick={(e) => addPane(pid, pane.kind, { nextTo: sid, dir: e.altKey ? 'col' : 'row' })}>{SPLIT_RIGHT}</button>
+          <button className="pa car" aria-label={t('Split…')} onClick={(e) => menuAt(e.currentTarget, [
+            { icon: SPLIT_RIGHT, label: t('Split right'), kbd: '⌘D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },
+            { icon: SPLIT_DOWN, label: t('Split down'), kbd: '⌘⇧D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' }) },
+          ])}>{CARET}</button>
+          <button className="pa full" title={kbd(zoomed ? t('Back to the layout ⌘⇧↩') : t('Full size ⌘⇧↩'))} aria-label={t('Full size')} aria-pressed={zoomed} onClick={() => toggleZoom(pid, sid)}>{zoomed ? UNFULL : FULL}</button>
+          <button className="pa fin" title={kbd(t('Close pane ⌘W'))} aria-label={t('Close pane')} onClick={() => closePane(pid, sid)}>{CLOSE}</button>
+        </span>
       </header>
       {pane.kind === 'shell' ? <ShellPane pid={pid} pane={pane} focused={focused} /> : <ChatPane pid={pid} chatId={pane.chatId!} focused={focused} />}
     </section>

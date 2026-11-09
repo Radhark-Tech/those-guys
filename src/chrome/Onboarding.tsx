@@ -76,6 +76,11 @@ export const useStepsPref = () => useProfile((s) => s.prefs?.steps) !== false
 const NO_BAR: BarItem[] = []
 /** Status bar items turned off in Settings. */
 export const useBarHidden = () => useProfile((s) => s.prefs?.barHidden ?? NO_BAR)
+/** Hand-offs: automatic at `at` %, and whether the 70% tip still shows (until its Got it). */
+export function useHandoffPrefs() {
+  const p = useProfile((s) => s.prefs)
+  return { auto: !!p?.autoHandoff, at: p?.handoffAt ?? 80, tip: p?.handoffTip !== false }
+}
 /** The recap on coming back to a chat: off, or how it looks (a card unless set to one line). */
 export const useRecapPref = () => useProfile((s) => (s.prefs?.recap === false ? null : s.prefs?.recapStyle ?? 'card'))
 
@@ -84,7 +89,7 @@ export function setPref(patch: Partial<Prefs>) {
   return window.tg.call('prefs:set', patch)
 }
 
-function Toggle({ on, set, label, hint }: { on: boolean; set: (v: boolean) => void; label: string; hint?: string }) {
+function Toggle({ on, set, label, hint }: { on: boolean; set: (v: boolean) => void; label: ReactNode; hint?: string }) {
   return (
     <label className="tgl">
       <span>{label}{hint && <small>{hint}</small>}</span>
@@ -455,7 +460,7 @@ function BarSettings() {
   const off = useBarHidden()
   const items: [BarItem, string, string][] = [
     ['repo', t('Open repo'), t('The project’s page on GitHub (or wherever its remote is).')],
-    ['env', t('Edit .env'), t('Opens the project’s .env in Code, also with ⌘E.')],
+    ['env', t('Edit .env'), t('Opens the project’s .env in Code.')],
     ['workflows', t('Workflows'), t('Run the project’s workflows in one click; ▾ lists them all and makes a new one.')],
     ['usage', t('Usage limits'), t('How much of each agent account’s limit the project’s chats have used.')],
     ['clock', t('Clock'), t('The time, at the right end.')],
@@ -549,6 +554,7 @@ function AppSettings() {
     <div className="tgls">
       <Toggle on={!!p.awake} set={(v) => setPref({ awake: v })} label={isWin ? t('Keep the PC awake') : isLinux ? t('Keep Linux awake') : t('Keep Mac awake')} hint={t('While the app is open. Closing the lid still sleeps unless an external display is connected.')} />
       <Toggle on={p.steps !== false} set={(v) => setPref({ steps: v })} label={t('Show the agent’s steps in chats')} hint={kbd(t('A strip over each chat with the agent’s plan and what it’s doing now. Click it to see the steps; ⌘⇧W opens them, makes them full size, then closes them.'))} />
+      <Toggle on={p.autocomplete !== false} set={(v) => setPref({ autocomplete: v })} label={t('Autocomplete prompts')} hint={t('Suggests how your prompt goes on as you type (Tab takes it), from Haiku or Codex Luna at their lowest effort. Not on Antigravity.')} />
       <Toggle on={p.recap !== false} set={(v) => setPref({ recap: v })} label={t('Recap when you come back to a chat')} hint={t('Back on a chat you left 3 minutes or more ago, a short reminder of what it’s about, what got done and what’s waiting, with the next step as ghost text. Written by the cheapest model.')} />
       {p.recap !== false && (
         <label className="tgl">
@@ -557,6 +563,18 @@ function AppSettings() {
             <option value="card">those guys</option>
             <option value="line">Claude Code</option>
           </select>
+        </label>
+      )}
+      <Toggle on={!!p.autoHandoff} set={(v) => setPref({ autoHandoff: v })}
+        label={<>{t('Hand off automatically when a chat’s context fills up')}<span className="why" title={t('Why hand off? Models get worse as their context fills: they lose track of early details and repeat themselves. Compacting squeezes it all into a summary you never see; a hand-off writes down what the next step needs, which you can open in the chat, and starts clean.\n\nWhy it’s off by default: the fresh session knows only what the brief says. If it needed something that isn’t there, it has to look it up again. Turn it on once you trust it, or hand off yourself from the context ring.')}><svg viewBox="0 0 24 24" aria-hidden><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg></span></>}
+        hint={t('Instead of compacting, the chat goes on in a fresh session between turns, briefed by its own model with the goal, what’s done, what was decided and the files that matter. Same pane, your history stays.')} />
+      {p.autoHandoff && (
+        <label className="tgl">
+          <span>{t('Hand off at')}<small>{t('How full the context gets first. Lower keeps the model sharper; higher hands off less often.')}</small></span>
+          <span className="slider">
+            <input type="range" min={50} max={95} step={5} value={p.handoffAt ?? 80} onChange={(e) => setPref({ handoffAt: Number(e.target.value) })} aria-label={t('Hand off at')} />
+            <output>{p.handoffAt ?? 80}%</output>
+          </span>
         </label>
       )}
       <WorktreePref />

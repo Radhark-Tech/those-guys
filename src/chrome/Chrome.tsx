@@ -2,7 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEven
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { useApp, set, get, curSession, isDraft, acctColor, acctLogo, acctName, shown, toast, tabsOf, sideSid, sideSession, SideCtx, type ChatState } from '../state/store'
-import { addProject, showProject, closeProject, openProject, splitProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, duplicateSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick } from '../state/actions'
+import { addProject, showProject, closeProject, openProject, splitProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, duplicateSession, renameSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick, send } from '../state/actions'
 import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem } from '../ui'
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../shared/types'
 import { call, errText, isWin, kbd, OS } from '../api'
@@ -13,7 +13,7 @@ import { isFresh } from '../tasks/fresh'
 import { PortsButton } from './Ports'
 import { McpButton } from './Mcp'
 import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
-import type { RailSection } from '../../shared/contracts'
+import type { BarItem, RailSection } from '../../shared/contracts'
 import { CONSOLE, DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../shared/types'
 import { CHAT_ICON, CLOCK, FORK_ICON, SHELL_ICON, TEAM_ICON, teamMenu, whenText } from '../panes/ChatPane'
 import { leaves } from '../panes/tree'
@@ -387,7 +387,7 @@ export function addPaneMenu(pid: string, nextTo?: number): MenuItem[] {
 }
 
 /** Open the repo's .env in Code; with several (.env, .env.local…) pick one. The editor loads lazily, hence the dynamic import. */
-export async function openEnv(pid: string, anchor?: Element | null) {
+async function openEnv(pid: string, anchor?: Element | null) {
   const envs = (await call('fs:list', pid)).filter((f) => !f.dir && /^\.env/.test(f.name))
   if (!envs.length) return toast(t('No .env file at the root of this repo.'))
   const open = (path: string) => {
@@ -414,6 +414,8 @@ export function askDone(pid: string) {
   ].filter(Boolean)
   const { chats } = useApp.getState()
   const talked = s.panes.some((sid) => chats[w.panes[sid]?.chatId ?? '']?.entries.some((e) => e.t === 'user')) // else finishSession removes it
+  // nothing running (no shell, no chat at work): nothing to lose, so it just finishes
+  if (!shells.length && !s.panes.some((sid) => chats[w.panes[sid]?.chatId ?? '']?.busy)) return void finishSession(pid)
   confirmDlg({
     title: t('Finish “{name}”?', { name: shown(s.name) }),
     body: `${parts.length ? `${t('This {what}.', { what: parts.join(` ${t('and')} `) })} ` : ''}${talked ? t('It stays in the sidebar marked done; pick it back up anytime.') : t('Nothing was said in it, so it’s removed.')}`,
@@ -634,6 +636,7 @@ export function Toolbar({ pid }: { pid: string }) {
   const shells = useApp((st) => s?.panes.filter((sid) => st.ws[pid].panes[sid]?.kind === 'shell').length ?? 0)
   const repo = useApp((st) => st.git[pid]) !== null // unknown (not polled yet) counts as one
   const shipping = useShipping((x) => !!s && !!x[s.id])
+  const [editing, setEditing] = useState(false)
   const status = s?.done ? t('Done')
     : [
       needs && (needs === 1 ? t('One pane needs your attention') : t('{n} panes need your attention', { n: needs })),
@@ -642,7 +645,11 @@ export function Toolbar({ pid }: { pid: string }) {
   return (
     <div className="tbar">
       <div className="stitle">
-        <b>{s?.name ?? ''}</b>
+        <b title={t('Double-click to rename')} contentEditable={editing} suppressContentEditableWarning
+          onDoubleClick={(e) => { if (!s) return; setEditing(true); requestAnimationFrame(() => { const el = e.target as HTMLElement; el.focus(); getSelection()?.selectAllChildren(el) }) }}
+          onBlur={(e) => { setEditing(false); const v = e.currentTarget.textContent?.trim(); if (s && v && v !== shown(s.name)) renameSession(pid, s.id, v); else e.currentTarget.textContent = shown(s?.name ?? '') }}
+          onKeyDown={(e) => { if (e.key === 'Escape') e.currentTarget.textContent = shown(s?.name ?? ''); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur() } }}
+        >{shown(s?.name ?? '')}</b>
         <small>
           <span className={`led on${working && !needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${needs ? '--warn' : working ? run : s?.done ? '--faint' : '--ok'})` }} />
           <span className="st">{status}</span>
@@ -698,8 +705,8 @@ function UsagePop() {
   )
 }
 
-/** Switch or create branches; runs git directly in the project folder. */
-export function BranchPop({ pid }: { pid: string }) {
+/** Switch or create branches; runs git directly in the project folder. `onTree`: a chat's, which can go on in a worktree instead. */
+export function BranchPop({ pid, onTree }: { pid: string; onTree?: () => void }) {
   const cur = useApp((s) => s.git[pid]?.branch)
   // local branches in play, ones only on the remote still in play, and local ones whose work is done (Clean up deletes them)
   const [groups, setGroups] = useState<{ local: string[]; remote: string[]; done: string[] } | null>(null)
@@ -782,6 +789,7 @@ export function BranchPop({ pid }: { pid: string }) {
         ? <button className="brnew" disabled={busy || !q.trim()} onClick={create}>{q.trim() ? t('+ Create “{name}” from {from}', { name: q.trim(), from: cur ?? '' }) : t('+ Create branch from {from}', { from: cur ?? '' })}</button>
         : <div className="brfoot">
             <button className="brnew" onClick={() => setCreating(true)}>{t('+ New branch…')}</button>
+            {onTree && <button className="brnew" onClick={onTree} title={t('A fork of this chat works on a branch in its own folder; this one stays here.')}>{t('Continue in a worktree…')}</button>}
           </div>}
     </div>
   )
@@ -792,6 +800,8 @@ const BarIcon = ({ d }: { d: string }) => <svg className="g" viewBox="0 0 24 24"
 const GLOBE = 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18'
 const KEY = 'M8 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM10.8 12.2L19 4M16 7l2 2M14 9l2 2'
 const PLAY = 'M7 5l12 7-12 7z'
+const GITHUB = 'M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4M9 18c-4.51 2-5-2-7-2'
+const RECAP = 'M12 8v4l3 2M3.05 11a9 9 0 1 1 .5 4M3 4v7h7'
 
 /** The project's workflows as one chip: Run the first (or the one last run), ▾ for the rest and a new one. A spinner while one runs, a red dot when its last run failed (it opens the run). */
 function WorkflowChip({ pid }: { pid: string }) {
@@ -836,6 +846,20 @@ function useBarInfo(pid: string | null) {
   return info
 }
 const hostName = (url: string) => (/github\.com/.test(url) ? 'GitHub' : /gitlab/.test(url) ? 'GitLab' : /bitbucket/.test(url) ? 'Bitbucket' : new URL(url).hostname)
+const RepoChip = ({ url }: { url: string }) => <button className="bchip" title={url} onClick={() => window.open(url)}><BarIcon d={/github\.com/.test(url) ? GITHUB : GLOBE} />{t('Open on {host}', { host: hostName(url) })}</button>
+const BAR_ITEMS: BarItem[] = ['repo', 'env', 'workflows', 'usage', 'clock']
+
+/** A new chat's first moves: the repo's page, its workflows and a recap of what changed lately. */
+export function ChatStarters({ pid, chatId }: { pid: string; chatId: string }) {
+  const info = useBarInfo(pid)
+  return (
+    <span className="starters">
+      {info?.url && <RepoChip url={info.url} />}
+      <WorkflowChip pid={pid} />
+      <button className="bchip" onClick={() => send(chatId, t('Recap the latest changes in this project: the recent commits and anything not committed yet.'))}><BarIcon d={RECAP} />{t('Recap latest changes')}</button>
+    </span>
+  )
+}
 
 /** Side `i`'s status bar: the project's repo page, .env and workflows, then usage and the clock (each can be hidden in Settings → Status bar). */
 export function StatusBar({ i }: { i: number }) {
@@ -845,10 +869,11 @@ export function StatusBar({ i }: { i: number }) {
   const off = useBarHidden()
   const info = useBarInfo(pid)
   const used = useApp(useShallow((s) => [...new Set(Object.values(s.chats).filter((c) => c.meta.projectId === pid && !c.meta.done).map((c) => c.meta.model.accountId))]))
+  if (BAR_ITEMS.every((k) => off.includes(k))) return null
   return (
     <div className="bar">
-      {pid && info?.url && !off.includes('repo') && <button className="bchip" title={info.url} onClick={() => window.open(info.url)}><BarIcon d={GLOBE} />{t('Open on {host}', { host: hostName(info.url) })}</button>}
-      {pid && info?.env && !off.includes('env') && <button className="bchip" title={t('Open the project’s .env in Code')} onClick={(e) => openEnv(pid, e.currentTarget)}><BarIcon d={KEY} />{t('Edit .env')} <kbd>{kbd('⌘E')}</kbd></button>}
+      {pid && info?.url && !off.includes('repo') && <RepoChip url={info.url} />}
+      {pid && info?.env && !off.includes('env') && <button className="bchip" title={t('Open the project’s .env in Code')} onClick={(e) => openEnv(pid, e.currentTarget)}><BarIcon d={KEY} />{t('Edit .env')}</button>}
       {pid && !off.includes('workflows') && <WorkflowChip pid={pid} />}
       <div className="right">
         {!off.includes('usage') && <button onClick={(e) => popAt(e.currentTarget, <UsagePop />)} title={t('Usage limits')}>

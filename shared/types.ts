@@ -239,6 +239,8 @@ export interface Paste {
 export type LogEntry =
   | { t: 'user'; text: string; images?: string[]; ts: number }
   | { t: 'switch'; accountId: string; model: string; ts: number }
+  /** The chat went on in a fresh session, briefed: from here the model knows only `brief` and what follows. `ctx`: how full it was; `auto`: at the threshold set in Settings. */
+  | { t: 'handoff'; brief: string; ctx: number; auto?: true; ts: number }
   | ({ ts: number } & AgentEvent)
 
 export interface ChatMeta {
@@ -277,6 +279,8 @@ export interface ChatMeta {
   meetingsAsk?: { scope: string; ids: string[]; all?: true }
   /** A prompt set to send later (the composer's Send later): at `at` (ms), sent as a normal message. */
   scheduled?: { text: string; images?: string[]; at: number }
+  /** What the agent is doing on the last prompt, in a few words ("Adding drag-and-drop…"), written by the cheapest model; the pane's header shows it. */
+  doing?: string
 }
 
 /** A recorded meeting: ~/those-guys/meetings/<id>/ holds meeting.json, transcript.md and (once summarized) summary.md. */

@@ -4,7 +4,7 @@
 // changed, with Merge and Open PR.
 import { useEffect, useState } from 'react'
 import { useApp, get, toast } from '../state/store'
-import { refreshGit } from '../state/actions'
+import { forkToWorktree, refreshGit } from '../state/actions'
 import { call, errText, OS } from '../api'
 import { closePop, confirmDlg, menuAt, popAt } from '../ui'
 import { BranchPop } from '../chrome/Chrome'
@@ -47,16 +47,19 @@ export function BranchChip({ pid, chatId, started }: { pid: string; chatId: stri
     )
   return (
     <button className="brc" title={[git?.branch, git?.dirty ? t('{n} uncommitted files in the project folder', { n: git.dirty }) : t('Where this chat works')].filter(Boolean).join(' · ')}
-      onClick={(e) => popAt(e.currentTarget, started ? <BranchPop pid={pid} /> : <BranchPicker pid={pid} chatId={chatId} />)}>
+      onClick={(e) => { const el = e.currentTarget; popAt(el, started ? <BranchPop pid={pid} onTree={() => popAt(el, <BranchPicker pid={pid} chatId={chatId} fork />)} /> : <BranchPicker pid={pid} chatId={chatId} />) }}>
       <G d={BRANCH} /><b>{git?.branch || t('detached')}</b>{!!git?.dirty && <span className="dirty" />}<G d={CHEV} className="g chev" />
     </button>
   )
 }
 
-/** Local or Worktree, then the branch: in Local it switches the project's branch, in Worktree it gives the chat one of its own. */
-function BranchPicker({ pid, chatId }: { pid: string; chatId: string }) {
+/**
+ * Local or Worktree, then the branch: in Local it switches the project's branch, in Worktree it gives the chat one of
+ * its own. `fork`: the chat started already, so only Worktree, and a copy of it goes there.
+ */
+function BranchPicker({ pid, chatId, fork }: { pid: string; chatId: string; fork?: true }) {
   const tree = useApp((s) => s.chats[chatId]?.meta.worktree)
-  const [where, setWhere] = useState<'local' | 'tree'>(tree ? 'tree' : 'local')
+  const [where, setWhere] = useState<'local' | 'tree'>(tree || fork ? 'tree' : 'local')
   const [b, setB] = useState<WorktreeBranches | null>(null)
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
@@ -86,6 +89,10 @@ function BranchPicker({ pid, chatId }: { pid: string; chatId: string }) {
         setBusy('')
       }
     }
+    if (fork) {
+      if (await run(t('Making the worktree…'), () => forkToWorktree(pid, chatId, name, create))) done(t('Forked this chat onto {branch} in a worktree of its own.', { branch: name }))
+      return
+    }
     if (where === 'tree') {
       if (name === tree?.branch) return closePop()
       if (await run(t('Making the worktree…'), () => call('worktree:open', chatId, name, create))) done(t('This chat works on {branch} in a worktree of its own.', { branch: name }))
@@ -112,14 +119,14 @@ function BranchPicker({ pid, chatId }: { pid: string; chatId: string }) {
   const pick = rows[Math.min(sel, rows.length - 1)]
   return (
     <div className="brpick">
-      <div className="where" role="radiogroup" aria-label={t('Where this chat works')}>
+      {fork ? <div className="brhead"><b>{t('Continue in a worktree')}</b><small>{t('A fork of this chat works there; this one stays in the project folder.')}</small></div> : <div className="where" role="radiogroup" aria-label={t('Where this chat works')}>
         <button role="radio" aria-checked={where === 'local'} className="local" onClick={() => setWhere('local')}>
           <span><G d={FOLDER} />{t('Local')}</span><small>{t('In the project folder, alongside your own changes')}</small>
         </button>
         <button role="radio" aria-checked={where === 'tree'} onClick={() => setWhere('tree')}>
           <span><G d={TREE} />{t('Worktree')}</span><small>{t('Its own folder: run as many as you like in parallel')}</small>
         </button>
-      </div>
+      </div>}
       <input className="sfind" autoFocus value={q} placeholder={t('Find or name a branch…')} aria-label={t('Find or name a branch')}
         onChange={(e) => (setQ(e.target.value), setSel(0))}
         onKeyDown={(e) => {
