@@ -220,6 +220,12 @@ export function codexOnce(a: Account, model: string, effort: string, prompt: str
   })
 }
 
+/** app-server's camelCase back to the snake_case of Codex's own events (keys, and the enum values that differ) */
+const snake = (v: any, key = ''): any =>
+  Array.isArray(v) ? v.map((x) => snake(x))
+    : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase()), snake(x, k)]))
+    : typeof v === 'string' && ['type', 'source', 'protocol'].includes(key) ? v.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase()) : v
+
 export function runCodex(o: RunOptions): Promise<void> {
   // An orchestrator's crew tools: a stdio MCP server for this run only, its tools allowed without asking, long waits allowed.
   // ponytail: not for WSL projects (the socket is on this side); Windows passes these through cmd.exe untested.
@@ -254,6 +260,8 @@ export function runCodex(o: RunOptions): Promise<void> {
   let window = 0
   let plan = ''
   const summaries = new Map<string, string>() // item id → what it does, for its approval prompt
+  const overrides = new Set<Promise<boolean>>() // actions the auto-reviewer blocked, asked to the user; true = allowed once the turn was over
+  let turnOver = false
   /** the turn is over: let the server exit (EOF), and make sure it does */
   const finish = () => {
     if (over) return
@@ -283,6 +291,7 @@ export function runCodex(o: RunOptions): Promise<void> {
 
   const turn = async (text: string, images?: string[], skill?: RunOptions['skill']) => {
     const collaborationMode = { mode: o.mode === 'plan' ? 'plan' : 'default', settings: { model: o.model, reasoning_effort: o.effort || null, developer_instructions: null } }
+    turnOver = false
     turnId = (await call('turn/start', { threadId: thread, input: input(text, images, skill), effort: o.effort, collaborationMode })).turn.id
   }
   const fail = (err: Error) => {
@@ -307,6 +316,26 @@ export function runCodex(o: RunOptions): Promise<void> {
       const d = await o.askPermission(cmd ? 'Bash' : 'Edit', (cmd ? shell(p.command) : '') || summaries.get(p.itemId) || p.reason || '')
       return { decision: o.signal.aborted ? 'cancel' : d === 'allow' ? 'accept' : d === 'always' ? 'acceptForSession' : 'decline' }
     }
+    // Codex asking for more than its sandbox gives (folders, network)
+    if (method === 'item/permissions/requestApproval') {
+      const want = p.permissions ?? {}
+      const paths = [...(want.fileSystem?.write ?? []), ...(want.fileSystem?.read ?? [])]
+      const d = o.mode === 'dontAsk' ? 'deny' : await o.askPermission('Bash', [p.reason, paths.join(', '), want.network?.enabled && t('network access')].filter(Boolean).join(' · '))
+      const granted = d === 'deny' || o.signal.aborted ? {} : Object.fromEntries(Object.entries(want).filter(([, v]) => v != null))
+      return { permissions: granted, scope: d === 'always' ? 'session' : 'turn' }
+    }
+    // An MCP server asking through Codex: a yes/no (its tool's approval, a link to open) asks in the chat.
+    if (method === 'mcpServer/elicitation/request') {
+      const no = { action: 'decline', content: null, _meta: null }
+      if (o.mode === 'dontAsk') return no
+      // ponytail: a form with fields or a verification challenge is declined with a notice; ask its fields in the chat once an MCP server needs them
+      if (p.mode === 'openai/userVerification' || Object.keys(p.requestedSchema?.properties ?? {}).length) {
+        o.emit({ t: 'notice', text: t("{server} asked for input this app can't show yet, so it was declined: {message}", { server: p.serverName, message: p.message ?? p.title ?? '' }) })
+        return no
+      }
+      const d = await o.askPermission(`mcp__${p.serverName}`, [p.message, p.url].filter(Boolean).join('\n'))
+      return o.signal.aborted ? { ...no, action: 'cancel' } : d === 'deny' ? no : { action: 'accept', content: p.mode === 'url' ? null : {}, _meta: null }
+    }
     if (method === 'item/tool/requestUserInput') {
       if (o.disallow?.includes('AskUserQuestion')) throw new Error("You can't ask the user. End your turn with the question; the orchestrator answers it.")
       const qs: any[] = p.questions ?? []
@@ -314,6 +343,32 @@ export function runCodex(o: RunOptions): Promise<void> {
       return { answers: Object.fromEntries(qs.map((q) => [q.id, { answers: a?.[q.question] ? [a[q.question]] : [] }])) }
     }
     throw new Error('not supported by this client')
+  }
+
+  /** Auto mode's reviewer said no: the user can still allow that one action, and Codex is told so it tries again. */
+  const denied = (p: any) => {
+    const a = p.action ?? {}
+    const what = a.command ?? a.argv?.join(' ') ?? a.files?.join(', ') ?? a.target ?? (a.toolName && `${a.server}: ${a.toolName}`) ?? a.reason ?? summaries.get(p.targetItemId) ?? ''
+    const ask = o.askPermission(a.type === 'applyPatch' ? 'Edit' : 'Bash', [t("Codex's auto-reviewer blocked this. Allow it anyway?"), p.review?.rationale, what].filter(Boolean).join('\n'))
+      .then(async (d) => {
+        if (d === 'deny' || o.signal.aborted || !thread) return false
+        await call('thread/approveGuardianDeniedAction', { threadId: thread, event: { id: p.reviewId, turn_id: p.turnId, status: 'denied', action: snake(a) } })
+        return turnOver
+      })
+      .catch(() => false)
+    overrides.add(ask)
+  }
+  /** The turn is over: an action allowed only now gets one more turn to run in; a plan is offered; else the chat's turn ends. */
+  const completed = async (done: any, proposed: string) => {
+    turnOver = true
+    const late = (await Promise.all(overrides)).some(Boolean)
+    overrides.clear()
+    if (o.signal.aborted) return finish()
+    if (late && done.status !== 'failed') return turn('I allowed the action the reviewer blocked. Go ahead with it.').catch(fail)
+    if (done.status === 'completed' && proposed.trim()) return offer(proposed)
+    if (done.status === 'failed') o.emit({ t: 'error', text: withHint(done.error?.message ?? t('Codex failed'), o.cwd) })
+    else if (done.status === 'completed') end()
+    finish()
   }
 
   const notify = (method: string, p: any) => {
@@ -337,14 +392,12 @@ export function runCodex(o: RunOptions): Promise<void> {
       lastInput = p.tokenUsage?.last?.inputTokens ?? lastInput
       window = p.tokenUsage?.modelContextWindow ?? window
     } else if (method === 'warning' && p?.message && !NOISE.test(p.message)) o.emit({ t: 'notice', text: p.message })
+    else if (method === 'item/autoApprovalReview/completed' && (p?.review?.status === 'denied' || p?.review?.status === 'timedOut')) denied(p)
+    else if (method === 'guardianWarning' && p?.message) o.emit({ t: 'notice', text: p.message })
     else if (method === 'turn/completed') {
-      const done = p.turn
       const proposed = plan
       plan = ''
-      if (done.status === 'completed' && proposed.trim()) return void offer(proposed)
-      if (done.status === 'failed') o.emit({ t: 'error', text: withHint(done.error?.message ?? t('Codex failed'), o.cwd) })
-      else if (done.status === 'completed') end()
-      finish()
+      void completed(p.turn, proposed)
     }
   }
 
@@ -369,7 +422,9 @@ export function runCodex(o: RunOptions): Promise<void> {
     } else if (msg.method) notify(msg.method, msg.params)
   })
 
-  const settings = { model: o.model, cwd: pathFor(o.cwd, o.cwd), developerInstructions: o.instructions ?? null, ...POLICY[o.mode], ...(noEdits && { sandbox: 'read-only' }) }
+  // folders added to the chat are writable like its own (runtimeWorkspaceRoots adds to the sandbox; a config override would replace the user's roots)
+  const roots = o.dirs?.length ? { runtimeWorkspaceRoots: [o.cwd, ...o.dirs].map((d) => pathFor(o.cwd, d)) } : {}
+  const settings = { model: o.model, cwd: pathFor(o.cwd, o.cwd), developerInstructions: o.instructions ?? null, ...POLICY[o.mode], ...roots, ...(noEdits && { sandbox: 'read-only' }) }
   const start = async () => {
     // plan mode (collaborationMode) is experimental API
     await call('initialize', { clientInfo: { name: 'those-guys', title: null, version: '1' }, capabilities: { experimentalApi: true, requestAttestation: false } })

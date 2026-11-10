@@ -107,3 +107,58 @@ test('a Codex turn and a live steer send explicit skill inputs and keep images a
     await done
   }
 })
+
+/** a Codex turn against the fake server; `say` writes a server message, `asked` are the chat's permission prompts */
+function turnWith(over: Partial<RunOptions>) {
+  const { child, requests } = server((r) => r.method === 'thread/start' ? { thread: { id: 'thread' } } : r.method === 'turn/start' ? { turn: { id: 'turn' } } : {})
+  const events: AgentEvent[] = []
+  const asked: string[] = []
+  const done = runCodex({
+    account: { id: 'perm', provider: 'codex', label: 'a', configDir: '/account' }, model: 'm', effort: 'low', mode: 'auto', cwd: '/repo', prompt: 'go',
+    signal: new AbortController().signal, emit: (e) => events.push(e), onSession() {}, onRateLimit() {},
+    askPermission: async (_tool, summary) => (asked.push(summary), 'allow'), askQuestions: async () => null, askPlan: async () => ({ feedback: '' }),
+    ...over,
+  })
+  const say = (msg: object) => child.stdout.write(JSON.stringify(msg) + '\n')
+  return { child, requests, events, asked, done, say, started: () => vi.waitFor(() => expect(requests.filter((r) => r.method === 'turn/start')).not.toHaveLength(0)) }
+}
+
+test("an action Codex's auto-reviewer blocked is offered to the user; allowed after the turn ended, Codex is told and gets a turn to run it", async () => {
+  const { child, requests, events, asked, done, say, started } = turnWith({})
+  try {
+    await started()
+    say({ method: 'item/autoApprovalReview/completed', params: { threadId: 'thread', turnId: 'turn', reviewId: 'rev', targetItemId: 'i', review: { status: 'denied', rationale: 'Pushes to a shared branch.' }, action: { type: 'command', source: 'unifiedExec', command: 'git push', cwd: '/repo' } } })
+    say({ method: 'turn/completed', params: { turn: { status: 'completed' } } })
+    await vi.waitFor(() => expect(requests.filter((r) => r.method === 'turn/start')).toHaveLength(2))
+    expect(asked).toEqual(["Codex's auto-reviewer blocked this. Allow it anyway?\nPushes to a shared branch.\ngit push"])
+    expect(requests.find((r) => r.method === 'thread/approveGuardianDeniedAction').params).toEqual({
+      threadId: 'thread', event: { id: 'rev', turn_id: 'turn', status: 'denied', action: { type: 'command', source: 'unified_exec', command: 'git push', cwd: '/repo' } },
+    })
+    expect(events.some((e) => e.t === 'turn_end')).toBe(false) // the chat's turn goes on into the retry
+    say({ method: 'turn/completed', params: { turn: { status: 'completed' } } })
+    await vi.waitFor(() => expect(events.some((e) => e.t === 'turn_end')).toBe(true))
+  } finally {
+    child.kill()
+    await done
+  }
+})
+
+test('Codex asking for more permissions or passing on an MCP approval asks in the chat; added folders are workspace roots', async () => {
+  const { child, requests, events, asked, done, say, started } = turnWith({ dirs: ['/other'] })
+  try {
+    await started()
+    expect(requests.find((r) => r.method === 'thread/start').params.runtimeWorkspaceRoots).toEqual(['/repo', '/other'])
+    const reply = (id: number) => vi.waitFor(() => { const r = requests.find((x) => x.id === id && !x.method); expect(r).toBeTruthy(); return r })
+    say({ id: 90, method: 'item/permissions/requestApproval', params: { reason: 'Install deps', permissions: { network: { enabled: true }, fileSystem: null } } })
+    expect((await reply(90)).result).toEqual({ permissions: { network: { enabled: true } }, scope: 'turn' })
+    say({ id: 91, method: 'mcpServer/elicitation/request', params: { serverName: 'linear', mode: 'form', message: 'Allow create_issue?', requestedSchema: { type: 'object', properties: {} } } })
+    expect((await reply(91)).result).toEqual({ action: 'accept', content: {}, _meta: null })
+    say({ id: 92, method: 'mcpServer/elicitation/request', params: { serverName: 'linear', mode: 'form', message: 'Which team?', requestedSchema: { type: 'object', properties: { team: { type: 'string' } } } } })
+    expect((await reply(92)).result).toEqual({ action: 'decline', content: null, _meta: null })
+    expect(asked).toEqual(['Install deps · network access', 'Allow create_issue?'])
+    expect(events).toContainEqual({ t: 'notice', text: "linear asked for input this app can't show yet, so it was declined: Which team?" })
+  } finally {
+    child.kill()
+    await done
+  }
+})
