@@ -13,7 +13,7 @@ vi.mock('./agents/codex', () => ({ codexModelList: vi.fn() }))
 vi.mock('./agents/antigravity', () => ({ agyModelList: vi.fn() }))
 vi.mock('./agents/opencode', () => ({ opencodeModelList: vi.fn(async () => ({ models: [], default: '', known: [] })) }))
 vi.mock('./agents/models', () => ({ AGY_HOME: '/nowhere/agy', OPENCODE_DATA: '/nowhere/opencode', defaultModelOf: () => '', modelsFor: () => [], setLiveModels: () => {} }))
-import { addAccount, listAccounts } from './accounts'
+import { addAccount, listAccounts, loginAccount } from './accounts'
 import { opencodeModelList } from './agents/opencode'
 
 test('Antigravity reconnects its existing account without creating a duplicate or changing its label', () => {
@@ -44,6 +44,25 @@ test("repro #6: a second OpenCode account's models load once its login lands whe
     await vi.advanceTimersByTimeAsync(3_000)
     expect(vi.mocked(opencodeModelList).mock.calls.map(([a]) => a.id)).toContain(account.id)
   } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('signing in again preserves the account and targets its existing home', () => {
+  data.dir = mkdtempSync(join(tmpdir(), 'accounts-login-'))
+  vi.useFakeTimers()
+  try {
+    for (const provider of ['claude', 'codex', 'opencode'] as const) {
+      const added = addAccount(provider, 'work')
+      const before = [...listAccounts()]
+      expect(loginAccount(added.account.id)).toBe(added.loginCmd)
+      expect(loginAccount(added.account.id)).toContain(added.account.configDir!)
+      expect(listAccounts()).toEqual(before)
+    }
+    expect(loginAccount('opencode-default')).toBe('opencode auth login')
+    expect(() => loginAccount('missing')).toThrow('Account not found')
+  } finally {
+    vi.clearAllTimers()
     vi.useRealTimers()
   }
 })

@@ -2,11 +2,10 @@ import { useEffect, useState } from 'react'
 import { AgentLogo } from './AgentMark'
 import { useApp, acct, acctName, acctLogo, acctColor, effortLabel, toast, get, pickedModels, setPickedModels, shownModels } from '../state/store'
 import { closePop, openMenu, confirmDlg } from '../ui'
-import { call, isWin } from '../api'
+import { call } from '../api'
 import { addPane, refreshAccounts, updateAgent } from '../state/actions'
 import { AGENT_NAME, type ModelChoice, type ModelInfo, type PermissionMode, type Provider } from '../../shared/types'
 import { t } from '../../shared/i18n'
-import { envCmd } from '../../shared/os'
 
 const SHIELD = 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z'
 /** Each mode: its label, a one-line hint under it, the full story on hover, its icon. */
@@ -111,12 +110,13 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnl
     setPickedModels(accountId, on.includes(id) ? on.filter((x) => x !== id) : [...on, id])
     redraw((n) => n + 1)
   }
-  /** OpenCode's own login flow, in a shell pane: pick a provider, paste its key. Its models come in when the picker next opens. */
+  /** Run the provider's login in this account's existing home. */
   const login = async (a: Entry['account']) => {
     const pid = get().active
     if (!pid) return toast(t('Open a project first: the login runs in one of its shell panes.'))
+    const cmd = await call('accounts:login', a.id, pid)
     closePop()
-    await addPane(pid, 'shell', { cmd: envCmd(a.configDir ? { XDG_DATA_HOME: a.configDir } : {}, 'opencode auth login', isWin), name: `log in · ${acctName(a.id)}` })
+    await addPane(pid, 'shell', { cmd, name: `log in · ${acctName(a.id)}` })
   }
 
   const cur = accounts.find((a) => a.account.id === hi)
@@ -184,6 +184,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnl
                   onContextMenu={(e) => {
                     e.preventDefault()
                     openMenu(e.clientX, e.clientY, [
+                      { icon: '↻', label: t('Sign in again'), onClick: () => login(a) },
                       { icon: '✎', label: t('Rename'), onClick: () => setRenaming(a.id) },
                       { sep: true },
                       { icon: '×', label: t('Remove account'), danger: true, onClick: () => remove(a.id) },
@@ -292,6 +293,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnl
               <button className="mlink" onClick={() => { const pid = get().active; if (pid) { closePop(); void updateAgent(pid, behind.provider) } else toast(t('Open a project first: the update runs in one of its shell panes.')) }}>{t('Update now')}</button>
             </div>
           )}
+          {cur && <button className="mghost sm" onClick={() => login(cur.account)}><span className="gtile"><Ic d={KEY} /></span><span>{t('Sign in again')}</span></button>}
           {cur?.account.provider === 'opencode' && (
             <button className="mghost sm" onClick={() => { setSheetFor(cur.account.id); setSheet('models') }}>
               <span className="gtile"><Ic d={PLUS} /></span><span className="gt"><span>{t('Add models')}</span><small>{t('log in, or pick free ones')}</small></span>

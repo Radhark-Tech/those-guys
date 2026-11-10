@@ -151,14 +151,26 @@ export function addAccount(provider: Provider, label: string, cwd?: string): { a
   accounts = [...listAccounts(), account]
   save('accounts.json', accounts)
   whenLoggedIn(provider, provider === 'opencode' ? join(configDir, 'opencode') : configDir, () => void refreshModels([id])) // until now it showed the models of no login
-  const dir = cwd ? pathFor(cwd, configDir) : configDir
+  return { account, loginCmd: loginCommand(account, cwd) }
+}
+
+function loginCommand(account: Account, cwd?: string): string {
+  if (account.provider === 'antigravity') return agyLoginCmd(cwd)
+  const dir = account.configDir && (cwd ? pathFor(cwd, account.configDir) : account.configDir)
   const ps = isWin && !wslOf(cwd)
-  const loginCmd = {
-    claude: () => envCmd({ CLAUDE_CONFIG_DIR: dir }, 'claude auth login', ps),
-    codex: () => envCmd({ CODEX_HOME: dir }, 'codex login', ps),
-    opencode: () => envCmd({ XDG_DATA_HOME: dir }, 'opencode auth login', ps),
-  }[provider]()
-  return { account, loginCmd }
+  const [key, cmd] = {
+    claude: ['CLAUDE_CONFIG_DIR', 'claude auth login'],
+    codex: ['CODEX_HOME', 'codex login'],
+    opencode: ['XDG_DATA_HOME', 'opencode auth login'],
+  }[account.provider]
+  return envCmd(dir ? { [key]: dir } : {}, cmd, ps)
+}
+
+/** Sign in to the same account home, preserving its identity and chats. */
+export function loginAccount(id: string, cwd?: string): string {
+  const account = getAccount(id)
+  if (!account) throw new Error('Account not found')
+  return loginCommand(account, cwd)
 }
 
 export const accountsWithModels = () => listAccounts().map((a) => ({ account: a, models: modelsFor(a), default: defaultModelOf(a) }))

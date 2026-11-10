@@ -379,6 +379,7 @@ function registerIpc() {
   })
 
   // accounts that affect the agent backend
+  handle('accounts:login', (_e, id, projectId) => accounts.loginAccount(id, projectPath(projectId)))
   handle('accounts:add', (_e, provider, label, projectId) => accounts.addAccount(provider, label, projectId && projectPath(projectId)))
   handle('accounts:refresh', () => {
     if (accounts.refreshSoon()) {

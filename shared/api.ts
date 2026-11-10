@@ -139,6 +139,7 @@ export interface Calls {
   /** `default` is the model the agent itself picks when none is named (what a workflow on "Default" runs). */
   'accounts:list': () => { account: Account; models: ModelInfo[]; default: string }[]
   'accounts:add': (provider: Provider, label: string, projectId?: string) => { account: Account; loginCmd: string }
+  'accounts:login': (id: string, projectId: string) => string
   'accounts:rename': (id: string, label: string) => void
   'accounts:remove': (id: string) => void
   /** The account's own color (#rrggbb) in place of its agent's; '' goes back to the agent's. */
@@ -619,6 +620,7 @@ export const ARGS: { [K in CallName]: string } = {
   'lint:run': 's s s[]?',
   'accounts:list': '',
   'accounts:add': 'claude|codex|opencode|antigravity s s?',
+  'accounts:login': 's s',
   'accounts:rename': 's s',
   'accounts:remove': 's',
   'accounts:color': 's s',
