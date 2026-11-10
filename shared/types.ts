@@ -717,6 +717,8 @@ export interface Worker {
   brief: string
   /** The orchestrator may run as many copies as it sees fit ("implementer 2", "implementer 3"…), each its own chat. */
   many?: boolean
+  /** With `many`: at most this many at once, the first included (unset: no limit). */
+  max?: number
 }
 
 /**

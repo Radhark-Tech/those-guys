@@ -40,6 +40,9 @@ describe('team files', () => {
   it('round-trips through the file format', () => {
     expect(parseTeam('build', serializeTeam(team))).toEqual(team)
     expect(serializeTeam(team)).toContain('| lead many |') // a worker that may run several, readable by hand
+    const capped = { ...team, workers: [{ ...team.workers[0], max: 3 }, team.workers[1]] }
+    expect(serializeTeam(capped)).toContain('| lead many 3 |')
+    expect(parseTeam('build', serializeTeam(capped))).toEqual(capped)
   })
   it('reads a hand-written one with defaults', () => {
     const x = parseTeam('x', '---\nagent: a1\nworkers:\n  - tester | a2 | sonnet\n---\nGo')

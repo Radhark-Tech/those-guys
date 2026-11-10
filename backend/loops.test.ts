@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const fake = vi.hoisted(() => ({ limits: {} as Record<string, any>, prefs: {} as Record<string, any>, state: {} as Record<string, any>, workflows: [] as any[], tasks: [] as any[], chats: [] as any[], started: [] as string[] }))
+const fake = vi.hoisted(() => ({ limits: {} as Record<string, any>, prefs: {} as Record<string, any>, state: {} as Record<string, any>, workflows: [] as any[], tasks: [] as any[], chats: [] as any[], started: [] as string[], chat: null as any }))
 vi.mock('../sidecar/host', () => ({ notify: () => {} }))
 vi.mock('./accounts', () => ({ getAccount: () => ({ id: 'a', provider: 'claude' }) }))
 vi.mock('./agents/models', () => ({ resolveModel: (_a: unknown, m: string) => ({ model: m }) }))
 vi.mock('./agents/turn', () => ({ oneTurn: async () => '' }))
-vi.mock('./chats', () => ({ getLimits: () => fake.limits, send: () => {}, allChats: () => fake.chats, getChat: () => ({ entries: [] }), update: () => {}, noteIn: () => {}, refreshLimits: async () => {}, cheapOnce: async () => '', createChat: (_p: string, _m: unknown, _mode: unknown, o: any) => (fake.started.push(o.loop.item.ref), { id: o.loop.item.ref }), interrupt: () => {}, isBusy: () => false, sendMessage: async () => {}, showApp: () => false }))
+vi.mock('./chats', () => ({ getLimits: () => fake.limits, send: () => {}, allChats: () => fake.chats, getChat: () => fake.chat ?? { entries: [] }, update: () => {}, noteIn: () => {}, refreshLimits: async () => {}, cheapOnce: async () => '', createChat: (_p: string, _m: unknown, _mode: unknown, o: any) => (fake.started.push(o.loop.item.ref), { id: o.loop.item.ref }), interrupt: () => {}, isBusy: () => false, sendMessage: async () => {}, showApp: () => false }))
 vi.mock('./inbox', () => ({ addInbox: () => {}, clearRun: () => {} }))
 vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
 vi.mock('./log', () => ({ log: () => {} }))
@@ -17,7 +17,7 @@ vi.mock('./workflows', () => ({ home: () => '/h', listWorkflows: () => fake.work
 vi.mock('./worktrees', () => ({ loopTree: async () => '/tree' }))
 vi.mock('./brain', () => ({ learn: () => {}, used: () => {} }))
 vi.mock('./slack', () => ({}))
-import { gate, parseVerdict, pollSources, rise, shareOf, slackMatches } from './loops'
+import { gate, parseVerdict, pollSources, rise, shareOf, slackMatches, takeOver } from './loops'
 import type { LoopRun, LoopSource, Workflow } from '../shared/types'
 
 const H = 3_600_000
@@ -61,13 +61,15 @@ describe('plan budget', () => {
     expect(g?.resumeAt).toBeGreaterThan(Date.now())
     expect(gate(w, run, 'a', true)).toBeNull()
   })
-  it('keeps the room above the line for you, forced or not, and pauses at the turn limit', () => {
+  it('keeps the room above the line for you unless you start it anyway, and pauses at the turn limit', () => {
     reading(85, 20)
-    expect(gate(w, run, 'a', true)?.status).toBe('waiting')
-    fake.prefs = { loopRoom5h: 90 }
+    expect(gate(w, run, 'a')?.status).toBe('waiting')
     expect(gate(w, run, 'a', true)).toBeNull()
+    fake.prefs = { loopRoom5h: 90 }
+    expect(gate(w, run, 'a')).toBeNull()
     reading(10, 95)
-    expect(gate(w, run, 'a', true)?.status).toBe('waiting')
+    expect(gate(w, run, 'a')?.status).toBe('waiting')
+    expect(gate(w, run, 'a', true)).toBeNull()
     reading(10, 10)
     expect(gate(w, { ...run, turn: 12 }, 'a')?.status).toBe('paused')
   })
@@ -125,5 +127,16 @@ describe('polling a tracker', () => {
     fake.state.bugs.skipped = []
     await pollSources()
     expect(touched()).toEqual([])
+  })
+})
+
+describe('writing in a run\'s chat', () => {
+  const chat = (status: string) => ({ entries: [], meta: { model: { accountId: 'a' }, loop: { loopId: 'gone', turn: 3, max: 12, status } } })
+  it('is the next turn of a run that failed, stopped or paused, and a plain chat turn otherwise', () => {
+    for (const s of ['failed', 'stopped', 'paused']) { fake.chat = chat(s); expect(takeOver('c', 'ignore that test')).toBe(true) }
+    for (const s of ['met', 'running', 'waiting']) { fake.chat = chat(s); expect(takeOver('c', 'hi')).toBe(false) }
+    fake.chat = { entries: [], meta: {} }
+    expect(takeOver('c', 'hi')).toBe(false)
+    fake.chat = null
   })
 })

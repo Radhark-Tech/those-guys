@@ -18,12 +18,12 @@ const teamFile = (id: string) => join(teamsDir(), `${id}.md`)
 
 /* ---------- the file: the workflow header format, a `workers:` list, the orchestrator's instructions below ---------- */
 
-/** `role | agent | model | effort | lead|review [many] | brief`; `many`: the orchestrator runs as many copies as it sees fit. */
+/** `role | agent | model | effort | lead|review [many [N]] | brief`; `many`: the orchestrator runs copies as it sees fit, at most N. */
 function parseWorker(line: string): Worker {
   const [role, accountId, model, effort, mode = '', ...brief] = line.split('|').map((x) => x.trim())
   if (!role || !accountId || !model) throw new Error(t("Can't read this worker: {line}", { line }))
   const words = mode.split(/\s+/)
-  return { role, model: { accountId, model, effort: effort || 'high' }, mode: words.includes('review') ? 'review' : 'lead', brief: brief.join(' '), ...(words.includes('many') && { many: true }) }
+  return { role, model: { accountId, model, effort: effort || 'high' }, mode: words.includes('review') ? 'review' : 'lead', brief: brief.join(' '), ...(words.includes('many') && { many: true, ...(Number(words.at(-1)) > 1 && { max: Math.min(20, Number(words.at(-1))) }) }) }
 }
 
 export function parseTeam(id: string, text: string): Team {
@@ -49,7 +49,7 @@ export function serializeTeam(team: Team): string {
     `effort: ${team.model.effort}`,
     `mode: ${team.mode}`,
     'workers:',
-    ...team.workers.map((w) => `  - ${[w.role, w.model.accountId, w.model.model, w.model.effort, w.many ? `${w.mode} many` : w.mode, w.brief].map(one).join(' | ')}`),
+    ...team.workers.map((w) => `  - ${[w.role, w.model.accountId, w.model.model, w.model.effort, w.many ? `${w.mode} many${w.max ? ` ${w.max}` : ''}` : w.mode, w.brief].map(one).join(' | ')}`),
     '---',
     team.instructions.trim(),
     '',
@@ -148,7 +148,7 @@ function builderPrompt(text: string, draft?: TeamDraft) {
     'You\'re putting together a team in the app "those guys". A team is one orchestrator agent and the workers it hands work to. The user gives the orchestrator a task or an approved plan and talks only to it.',
     'The orchestrator splits the work into steps, sends each step to a worker, checks every result (reads the diff, runs the checks) and reports to the user; it never edits files itself.',
     'Workers share the project folder. Each works in the orchestrator\'s permission mode ("lead") or read only ("review"). Reviewers are read only.',
-    'A worker with "many": true can run in as many copies as the orchestrator sees fit (for work that splits into independent parts, like separate files or modules); leave it out for one at a time.',
+    'A worker with "many": true can run in as many copies as the orchestrator sees fit (for work that splits into independent parts, like separate files or modules); add "max": N to cap how many at once; leave "many" out for one at a time.',
     '',
     'The models there are, by account (use these exact accountId and model ids):',
     ...models,

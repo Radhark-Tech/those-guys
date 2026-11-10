@@ -230,8 +230,12 @@ function Organogram({ f, upd, setWorker }: { f: Team; upd: (p: Partial<Team>) =>
               <button className="pchip" title={t('Permissions: click to change')} onClick={() => setWorker(i, { mode: w.mode === 'review' ? 'lead' : 'review' })}>
                 {w.mode === 'review' ? t('Read only') : t('{mode}, like the orchestrator', { mode: modeName(f.mode) })}
               </button>
-              <button className={`pchip${w.many ? ' on' : ''}`} title={t('How many the orchestrator may run at once: click to change')} onClick={() => setWorker(i, { many: !w.many })}>
-                {w.many ? t('As many as it sees fit') : t('One at a time')}
+              {/* one → up to 2, 3, 5 → as many as it sees fit → one */}
+              <button className={`pchip${w.many ? ' on' : ''}`} title={t('How many the orchestrator may run at once: click to change')} onClick={() => {
+                const next = [undefined, 2, 3, 5, 0][[undefined, 2, 3, 5, 0].indexOf(w.many ? w.max ?? 0 : undefined) + 1]
+                setWorker(i, next === undefined ? { many: undefined, max: undefined } : { many: true, max: next || undefined })
+              }}>
+                {!w.many ? t('One at a time') : w.max ? t('Up to {n} at once', { n: w.max }) : t('As many as it sees fit')}
               </button>
               <textarea className="brief" value={w.brief} placeholder={t('What it’s for, in one line')} aria-label={t('Brief')} onChange={(e) => setWorker(i, { brief: oneLine(e.target.value) })} />
             </div>

@@ -31,7 +31,7 @@ const when = (at: number) => new Date(at).toLocaleString(dateLocale(), { weekday
 const clock = (at: number) => new Date(at).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' })
 const G = ({ d, cls = 'g' }: { d: string; cls?: string }) => <svg className={cls} viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>
 const I = {
-  back: 'm15 6-6 6 6 6', plus: 'M12 5v14M5 12h14', x: 'M18 6 6 18M6 6l12 12', play: 'M7 5v14l11-7z', check: 'M20 6 9 17l-5-5',
+  back: 'm15 6-6 6 6 6', stop: 'M7 7h10v10H7z', ext: 'M14 4h6v6M20 4 10 14M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5', plus: 'M12 5v14M5 12h14', x: 'M18 6 6 18M6 6l12 12', play: 'M7 5v14l11-7z', check: 'M20 6 9 17l-5-5',
   loop: 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3',
   bot: 'M4 8h16v11H4zM12 4v4M9 13h.01M15 13h.01',
   pr: 'M6 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M6 8.5v7M6 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M18 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M18 15.5V9a3 3 0 0 0-3-3h-4',
@@ -52,7 +52,7 @@ function slackWhen(s: LoopSource): string {
   return t('someone messages Those guys')
 }
 /** What the recipe holds, to tell an edited form from the saved one. */
-const core = (w: Workflow) => JSON.stringify([w.name, w.prompt, w.schedule, w.on, w.model, w.mode, w.enabled, w.projects, w.source, w.onlyIf, w.projectMap, w.until, w.check, w.checker, w.acceptance, w.turns, w.pct5h, w.pctWeek, w.draftPr, w.then, w.layout, w.notifyPause, w.flagIf])
+const core = (w: Workflow) => JSON.stringify([w.name, w.prompt, w.schedule, w.on, w.model, w.mode, w.enabled, w.projects, w.source, w.onlyIf, w.backlog, w.projectMap, w.until, w.check, w.checker, w.acceptance, w.turns, w.pct5h, w.pctWeek, w.draftPr, w.then, w.layout, w.notifyPause, w.flagIf])
 const loopRuns = (w: Workflow) => (w.runs ?? []).filter((r) => r.loop)
 const project = (path: string) => get().projects.find((p) => p.path === path)
 
@@ -1261,10 +1261,11 @@ function RunsTab({ w }: { w: Workflow }) {
           <button key={r.chatId} className={cur?.chatId === r.chatId ? 'lp-run cur' : 'lp-run'} onClick={() => openWorkflow(w.id, r.chatId)}>
             <i className={r.loop?.status === 'running' || r.status === 'running' ? 'd run' : 'd'} style={{ ['--c' as any]: `var(${runColor(r)})` }} />
             <span className="k">{r.loop?.item?.ref ?? ''}</span>
-            <span className="t"><span>{runTitle(r, w)}</span><small>{r.at ? when(r.at) : t('Starting')}{r.loop ? ` · ${r.loop.turn === 1 ? t('1 turn') : t('{n} turns', { n: r.loop.turn })}` : ''}{r.loop?.used ? ` · ${t('{n}% of 5h', { n: r.loop.used })}` : ''}</small></span>
+            <span className="t"><span>{runTitle(r, w)}</span><small>{r.at ? when(r.at) : t('Starting')}{r.loop ? ` · ${r.loop.turn === 1 ? t('1 turn') : t('{n} turns', { n: r.loop.turn })}` : ''}{r.loop?.used ? ` · ${t('{n}% of 5h', { n: r.loop.used })}` : ''}</small>{(r.loop?.status === 'failed' || r.loop?.status === 'stopped') && r.loop.why && <small className="why">{r.loop.why}</small>}</span>
             <span className="o" style={{ ['--c' as any]: `var(${runColor(r)})` }}>{outcome(r)}</span>
           </button>
         ))}
+        {filter === 'failed' && list.some((r) => r.loop?.status === 'failed') && <button className="lp-btn lp-out lp-retryall" onClick={() => list.forEach((r) => r.loop?.status === 'failed' && void call('loops:keep', r.chatId))}><G d={I.loop} />{t('Try all again')}</button>}
         {!list.length && <p className="quiet">{all.length ? t('None here.') : t('No runs yet. Run it now, or wait for its trigger.')}</p>}
       </div>
       <div className="r">{cur ? <RunDetail r={cur} w={w} openChat={() => setChat(true)} /> : null}</div>
@@ -1283,7 +1284,8 @@ function RunDetail({ r, w, openChat }: { r: WorkflowRun; w: Workflow; openChat: 
   return (
     <div className="lp-detail">
       <h3>{head}</h3>
-      <p className="lead">{l?.item ? <><span className="k">{l.item.ref}</span>{l.item.title} · </> : null}{r.at ? when(r.at) : ''}{l?.used ? ` · ${t('{n}% of the 5h window', { n: l.used })}` : ''}{l?.branch ? ` · ${l.branch}` : ''}</p>
+      {l?.item && <p className="lp-dtitle">{l.item.title}</p>}
+      <p className="lp-meta">{l?.item && <span className="k">{l.item.ref}</span>}{[r.at ? when(r.at) : '', l?.used ? t('{n}% of the 5h window', { n: l.used }) : ''].filter(Boolean).join(' · ')}{l?.branch && <code>{l.branch}</code>}</p>
       {!!l?.checks?.length && (
         <div className="lp-checks">
           {l.checks.map((c, n) => <div key={n} className="item"><span className={c.ok ? 'b y' : 'b n'}>{c.ok && <G d={I.check} />}</span>{c.text}</div>)}
@@ -1294,13 +1296,33 @@ function RunDetail({ r, w, openChat }: { r: WorkflowRun; w: Workflow; openChat: 
       {!!l?.did?.length && (
         <div className="lp-did"><h4>{t('Turn by turn')}</h4><ol>{l.did.map((d, n) => <li key={n}>{d}</li>)}</ol></div>
       )}
+      {(l?.status === 'failed' || l?.status === 'stopped') && <QuickFix key={r.chatId} chatId={r.chatId} />}
       <div className="lp-acts">
         {l?.status === 'paused' && <button className="lp-btn pri" onClick={() => void call('loops:keep', r.chatId)}>{t('Keep going, 6 more turns')}</button>}
         {l?.status === 'waiting' && <button className="lp-btn pri" onClick={() => void call('loops:now', r.chatId)}>{t('Start now anyway')}</button>}
         {l?.pr && <button className="lp-btn pri" onClick={() => window.open(l.pr)}>{t('Review PR')}</button>}
-        <button className="link q" onClick={openChat}>{t('Open the chat')}</button>
-        {(l?.status === 'running' || l?.status === 'paused' || l?.status === 'waiting') && <button className="link q" onClick={() => void call('loops:stop', r.chatId)}>{t('Stop, keep the branch')}</button>}
-        {l?.item?.url && <button className="link q" onClick={() => window.open(l.item!.url)}>{t('Open the ticket')}</button>}
+        {l?.status === 'paused' && <button className="lp-btn lp-out" title={t('Fixed it in the chat? Run what comes after it (the PR, say) and mark it done, its checks aside.')} onClick={() => void call('loops:finish', r.chatId)}><G d={I.check} />{t('Finish it')}</button>}
+        {/* one primary: the run's own next step, else the chat */}
+        <button className={l?.status === 'paused' || l?.status === 'waiting' || l?.status === 'failed' || l?.status === 'stopped' || l?.pr ? 'lp-btn lp-out' : 'lp-btn pri'} onClick={openChat}><G d={I.chat} />{t('Open the chat')}</button>
+        {l?.item?.url && <button className="lp-btn lp-out" onClick={() => window.open(l.item!.url)}><G d={I.ext} />{t('Open the ticket')}</button>}
+        {(l?.status === 'running' || l?.status === 'paused' || l?.status === 'waiting') && <button className="lp-btn lp-out" onClick={() => void call('loops:stop', r.chatId)}><G d={I.stop} />{t('Stop, keep the branch')}</button>}
+      </div>
+    </div>
+  )
+}
+
+/** A failed or stopped run, fixed from here: what to do next (its next turn, checked like any other), try again, or call it done. */
+function QuickFix({ chatId }: { chatId: string }) {
+  const [note, setNote] = useState('')
+  const send = () => note.trim() && void call('chats:send', chatId, note.trim()).then(() => setNote(''))
+  return (
+    <div className="lp-fix">
+      <textarea rows={2} value={note} placeholder={t('What should it do? e.g. the skipped test was already skipped on main, ignore it')} onChange={(e) => setNote(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && (e.preventDefault(), send())} />
+      <div className="acts">
+        <button className="lp-btn pri" disabled={!note.trim()} onClick={send}><G d={I.play} />{t('Fix it with this')}</button>
+        <button className="lp-btn lp-out" title={t('Another go from where it stood, checked again after.')} onClick={() => void call('loops:keep', chatId)}><G d={I.loop} />{t('Try again')}</button>
+        <button className="lp-btn lp-out" title={t('Fixed it in the chat? Run what comes after it (the PR, say) and mark it done, its checks aside.')} onClick={() => void call('loops:finish', chatId)}><G d={I.check} />{t('Finish it')}</button>
       </div>
     </div>
   )

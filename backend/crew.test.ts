@@ -76,6 +76,15 @@ describe('copies', () => {
     ;['w0', 'w1', 'w2'].forEach((id, i) => finish(id, `done ${i}`))
     expect((await waitFor('lead', undefined, 5)).workers.map((w) => [w.role, w.reply])).toEqual([['implementer', 'done 0'], ['implementer 2', 'done 1'], ['implementer 3', 'done 2']])
   })
+  it('stops at the cap a worker has', () => {
+    fake.metas.lead.team.workers[0].max = 2
+    sendTo('lead', 'implementer', 'a.ts')
+    expect(() => sendTo('lead', 'implementer', 'b.ts')).toThrow(/"implementer 2"\.$/)
+    sendTo('lead', 'implementer 2', 'b.ts')
+    expect(() => sendTo('lead', 'implementer', 'c.ts')).not.toThrow(/Or start another copy/)
+    expect(() => sendTo('lead', 'implementer 3', 'c.ts')).toThrow(/at most 2/)
+    expect(roster('lead').workers[0].copies).toMatch(/up to 2/)
+  })
   it('keeps a one-at-a-time worker single', () => {
     expect(() => sendTo('lead', 'reviewer 2', 'x')).toThrow(/runs as one worker/)
   })

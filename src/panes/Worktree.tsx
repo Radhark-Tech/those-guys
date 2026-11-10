@@ -75,10 +75,25 @@ function BranchPicker({ pid, chatId, sid, fork }: { pid: string; chatId: string;
   const needle = q.trim().toLowerCase()
   const list = (b?.list ?? []).filter((x) => x.name.toLowerCase().includes(needle))
   const exact = !!q.trim() && (b?.list ?? []).some((x) => x.name === q.trim())
-  const rows: { name: string; tree?: string; create?: true }[] = [...list.slice(0, 60), ...(q.trim() && !exact ? [{ name: q.trim(), create: true as const }] : [])]
+  const inTree = where === 'tree' || !!fork
+  // a new branch from the base, named after the chat, without having to make up a name: first in a worktree
+  const fresh = () => {
+    const have = new Set((b?.list ?? []).map((x) => x.name))
+    const s = (get().chats[chatId]?.meta.title ?? '').toLowerCase().normalize('NFD').replace(/[^a-z0-9\s-]/g, '').trim().split(/\s+/).slice(0, 5).join('-') || 'chat'
+    let name = `tg/${s}`
+    for (let i = 2; have.has(name); i++) name = `tg/${s}-${i}`
+    return name
+  }
+  const rows: { name: string; tree?: string; create?: true; fresh?: true }[] = [
+    ...(inTree && b && !q.trim() ? [{ name: fresh(), create: true as const, fresh: true as const }] : []),
+    ...list.slice(0, 60),
+    ...(q.trim() && !exact ? [{ name: q.trim(), create: true as const }] : []),
+  ]
   const cur = where === 'tree' ? tree?.branch : !tree ? b?.cur : undefined
   const go = async (name: string, create: boolean) => {
     if (!b || busy) return
+    // the project folder's branch can't be a worktree too: a new branch from it instead
+    if (inTree && !create && name === b.cur) return go(fresh(), true)
     const done = (ok: string) => (toast(ok), closePop())
     const run = async (label: string, f: () => Promise<unknown>) => {
       setBusy(label)
@@ -146,8 +161,9 @@ function BranchPicker({ pid, chatId, sid, fork }: { pid: string; chatId: string;
         {rows.map((r, i) => (
           <button key={(r.create ? '+' : '') + r.name} disabled={!!busy} className={`brrow${i === Math.min(sel, rows.length - 1) ? ' sel' : ''}${r.create ? ' new' : ''}`} onMouseEnter={() => setSel(i)} onClick={() => void go(r.name, !!r.create)}>
             <span className="mk">{r.create ? <G d={PLUS} /> : r.name === cur && <G d={CHECK} />}</span>
-            <b>{r.create ? t('Create {name} from {base}', { name: r.name, base: where === 'tree' ? b?.base ?? '' : b?.cur ?? '' }) : r.name}</b>
-            {!r.create && r.name === b?.cur && <span className="note">{t('project folder')}</span>}
+            <b>{r.fresh ? t('New branch from {base}', { base: b?.base ?? 'main' }) : r.create ? t('Create {name} from {base}', { name: r.name, base: inTree ? b?.base ?? '' : b?.cur ?? '' }) : r.name}</b>
+            {r.fresh && <span className="note">{r.name}</span>}
+            {!r.create && r.name === b?.cur && <span className="note">{inTree ? t('project folder · new branch from it') : t('project folder')}</span>}
             {!r.create && r.tree && <span className="note" title={r.tree}>{t('in a worktree')}</span>}
           </button>
         ))}

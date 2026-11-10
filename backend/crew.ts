@@ -42,6 +42,7 @@ function worker(leadId: string, name: string) {
   if (!w) throw new Error(`No worker "${name}" on this team. It has: ${roles}.`)
   if (+nth <= 1) return at(w, w.role)
   if (!w.many) throw new Error(`The ${w.role} runs as one worker, without copies.`)
+  if (w.max && +nth > w.max) throw new Error(`The ${w.role} runs at most ${w.max} at once: "${w.role}" to "${w.role} ${w.max}". Reuse one of those.`)
   return at(w, `${w.role} ${+nth}`)
 }
 
@@ -94,7 +95,7 @@ export function roster(leadId: string) {
       permissions: w.mode === 'review' ? 'read only' : `your mode (${leadMode(m)})`,
       brief: w.brief,
       status: status(leadId, w.role),
-      ...(w.many && { copies: `as many as you see fit: "${w.role} 2", "${w.role} 3"…`, running: copiesOf(m, w.role).map((k) => ({ name: k, status: status(leadId, k) })) }),
+      ...(w.many && { copies: w.max ? `up to ${w.max} in all: "${w.role} 2"…"${w.role} ${w.max}"` : `as many as you see fit: "${w.role} 2", "${w.role} 3"…`, running: copiesOf(m, w.role).map((k) => ({ name: k, status: status(leadId, k) })) }),
     })),
   }
 }
@@ -107,7 +108,7 @@ export function sendTo(leadId: string, name: string, text: string) {
   const { m, w, key, chatId } = worker(leadId, name)
   const mode = w.mode === 'review' ? 'review' : leadMode(m)
   if (chatId && chats.getChat(chatId).meta) {
-    if (chats.isBusy(chatId)) throw new Error(`The ${key} is still working. worker_wait for it, or worker_stop it first.${w.many ? ` Or start another copy, like "${w.role} ${copiesOf(m, w.role).length + 2}".` : ''}`)
+    if (chats.isBusy(chatId)) throw new Error(`The ${key} is still working. worker_wait for it, or worker_stop it first.${w.many && (!w.max || copiesOf(m, w.role).length + 2 <= w.max) ? ` Or start another copy, like "${w.role} ${copiesOf(m, w.role).length + 2}".` : ''}`)
     if (chats.getChat(chatId).meta.mode !== mode) chats.setMode(chatId, mode) // the orchestrator's mode changed since
     chats.sendSafe(chatId, text)
     return { sent: true, role: key }

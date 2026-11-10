@@ -285,7 +285,6 @@ export function Rail({ i }: { i: number }) {
   const rec = useApp((s) => s.meetLive?.status)
   const liveId = useApp((s) => s.meetLive?.id)
   const name = useMyName()
-  const waiting = useApp((s) => s.brain?.facts.some((f) => f.state === 'pending'))
   const calRail = useCalRail()
   const consoleOn = useConsole()
   const prefsLoaded = usePrefsLoaded()
@@ -330,7 +329,7 @@ export function Rail({ i }: { i: number }) {
         <small>{t('Tasks')}</small>
       </button>}
       {calRail && !split && !hidden.includes('meetings') && <NextMeeting />}
-      <button className={waiting ? 'nv you waits' : 'nv you'} aria-current={view === 'you'} title={waiting ? t('You · something learned waits for you') : t('You · what those guys knows about you')} onClick={() => (focusSide(i), set({ view: 'you', youPage: 'home' }))}>
+      <button className="nv you" aria-current={view === 'you'} title={t('You · what those guys knows about you')} onClick={() => (focusSide(i), set({ view: 'you', youPage: 'home' }))}>
         <span className="avatar"><Face name={name} /></span>
         <small>{t('You')}</small>
       </button>

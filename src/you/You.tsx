@@ -9,7 +9,7 @@ import { t, dateLocale } from '../../shared/i18n'
 import type { Fact, SlackChannel, SlackState, Workflow, YouApps } from '../../shared/types'
 
 /* You (your picture at the bottom of the sidebar): what those guys knows about you, as sentences you can correct or forget; the
-   apps it reads them from, which loops start from; what loops learned, waiting for you to keep it. Loops read it at
+   apps it reads them from, which loops start from. Loops read it at
    the start of every run. Slack has a page of its own, and the steps that let it start loops. */
 
 const SRC: Record<Fact['src'], string> = { git: 'git', github: 'GitHub', jira: 'Jira', linear: 'Linear', slack: 'Slack', calendar: 'Google Calendar', mac: t('this Mac'), learned: t('learned'), said: t('you said') }
@@ -63,7 +63,6 @@ function Home({ apps, reload }: { apps: YouApps | null; reload: () => void }) {
   const [say, setSay] = useState('')
   useEffect(() => () => void call('brain:seen'), [])
   const facts = (brain?.facts ?? []).filter((f) => f.state === 'kept').sort((a, b) => rank(a) - rank(b) || a.at - b.at)
-  const pending = (brain?.facts ?? []).filter((f) => f.state === 'pending')
   const after = (f: Fact) => since > 0 && f.at > since
   const counts: [number, string][] = [
     [(brain?.facts ?? []).filter((f) => f.src === 'learned' && f.state === 'kept' && after(f)).length, t('learned')],
@@ -116,21 +115,6 @@ function Home({ apps, reload }: { apps: YouApps | null; reload: () => void }) {
           <Apps apps={apps} loops={loops} reload={reload} />
         </div>
         <div>
-          {pending.length > 0 && (
-            <section className="yo-sec">
-              <div className="yo-fl">{t('Learned lately')}</div>
-              {pending.map((f) => (
-                <div key={f.id} className="yo-learn">
-                  {f.text}
-                  <small>{t('{loop} learned this. Keep it for every loop?', { loop: loops.find((w) => w.id === f.loopId)?.name ?? t('A loop') })}</small>
-                  <div className="acts">
-                    <button className="link" onClick={() => void call('brain:keep', [f.id], true)}>{t('Keep for every loop')}</button>
-                    <button className="link q" onClick={() => void call('brain:keep', [f.id], false)}>{t('Only in that loop')}</button>
-                  </div>
-                </div>
-              ))}
-            </section>
-          )}
           <Suggest apps={apps} loops={loops} />
           <section className="yo-sec"><p className="quiet">{t('Every loop reads this at the start of a run, so “me”, “my tickets” and “tell me” mean you. Anything you forget here, loops stop seeing on their next run.')}</p></section>
         </div>

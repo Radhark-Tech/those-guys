@@ -312,6 +312,8 @@ export interface Calls {
   'loops:issues': (id: string) => { items: { ref: string; title: string; url: string; source: 'jira' | 'linear' | 'slack'; kind?: string }[]; error?: string }
   'loops:keep': (chatId: string) => void
   'loops:now': (chatId: string) => void
+  /** You say the run is done: its Then runs (the PR, say), its checks aside. */
+  'loops:finish': (chatId: string) => void
   'loops:stop': (chatId: string) => void
   /** A loop that paused itself after 3 errors goes back on. */
   'loops:resume': (id: string) => void
@@ -331,7 +333,6 @@ export interface Calls {
   'brain:edit': (id: string, text: string) => void
   'brain:forget': (id: string) => void
   /** Keep learned facts for every loop, or (only) leave them in their loop's memory. */
-  'brain:keep': (ids: string[], keep: boolean) => void
   /** You looked: what's new is counted from now. */
   'brain:seen': () => void
   'brain:chats': (on: boolean) => void
@@ -727,6 +728,7 @@ export const ARGS: { [K in CallName]: string } = {
   'loops:test': 'o s? n?',
   'loops:keep': 's',
   'loops:now': 's',
+  'loops:finish': 's',
   'loops:stop': 's',
   'loops:resume': 's',
   'loops:state': '',
@@ -739,7 +741,6 @@ export const ARGS: { [K in CallName]: string } = {
   'brain:tell': 's',
   'brain:edit': 's s',
   'brain:forget': 's',
-  'brain:keep': 's[] b',
   'brain:seen': '',
   'brain:chats': 'b',
   'teams:list': '',
@@ -1000,6 +1001,7 @@ export const WorkerSchema = z.object({
   mode: z.enum(['lead', 'review']),
   brief: z.string().trim().max(300).regex(/^[^|\n]*$/, { error: () => t('a brief is one line, without |') }),
   many: z.boolean().optional(),
+  max: z.number().int().min(2).max(20).optional(),
 })
 const workers = z.array(WorkerSchema).refine((ws) => new Set(ws.map((w) => w.role.toLowerCase())).size === ws.length, { error: () => t('two workers have the same role') })
 export const TeamSchema = z.object({

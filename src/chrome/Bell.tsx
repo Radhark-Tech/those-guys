@@ -30,7 +30,7 @@ function BellPop() {
   const open = (x: InboxItem) => {
     done(x)
     closePop()
-    if (x.act === 'you' || x.act === 'fact') set({ view: 'you', youPage: 'home' })
+    if (x.act === 'you') set({ view: 'you', youPage: 'home' })
     else if (x.act === 'slack') set({ view: 'you', youPage: 'slack', slackSheet: true })
     else if (x.loopId) openWorkflow(x.loopId, x.chatId)
   }
@@ -42,10 +42,6 @@ function BellPop() {
         {x.act === 'keep' && x.chatId && <button className="link" onClick={go(() => call('loops:keep', x.chatId!))}>{t('Keep going')}</button>}
         {x.act === 'now' && x.chatId && <button className="link" onClick={go(() => call('loops:now', x.chatId!))}>{t('Start now anyway')}</button>}
         {x.act === 'resume' && x.loopId && <button className="link" onClick={go(() => call('loops:resume', x.loopId!))}>{t('Turn it back on')}</button>}
-        {x.act === 'fact' && x.factIds && <>
-          <button className="link" onClick={go(() => call('brain:keep', x.factIds!, true))}>{t('Keep for every loop')}</button>
-          <button className="link q" onClick={go(() => call('brain:keep', x.factIds!, false))}>{t('Only in that loop')}</button>
-        </>}
         {x.act === 'you' && <button className="link" onClick={() => open(x)}>{t('Open You')}</button>}
         {x.act === 'slack' && <button className="link" onClick={() => open(x)}>{t('Fix it')}</button>}
         {x.chatId && <button className="link q" onClick={() => open(x)}>{t('Open run')}</button>}

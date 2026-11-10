@@ -12,7 +12,7 @@ import { resolveModel } from './agents/models'
 import { oneTurn } from './agents/turn'
 import { allChats, cheapOnce, createChat, getChat, getLimits, interrupt, isBusy, noteIn, refreshLimits, send, sendMessage, showApp, update } from './chats'
 import { addInbox, clearRun } from './inbox'
-import { learn, used } from './brain'
+import { used } from './brain'
 import { getPrefs } from './look'
 import { log } from './log'
 import { execIn } from './platform'
@@ -82,7 +82,7 @@ function addShare(loopId: string, key: string, now: Window | null, used: number)
 }
 
 type Gate = { status: 'paused' | 'waiting'; why: string; resumeAt?: number }
-/** Why the next turn can't start now, or null. `force`: past the loop's share (Start now anyway), never past the room kept for you. */
+/** Why the next turn can't start now, or null. `force` (you pressed Start now anyway): past the loop's share and the room kept for you; only the turn limit holds. */
 export function gate(w: Workflow, run: LoopRun, accountId: string, force = false): Gate | null {
   if (run.turn >= run.max) return { status: 'paused', why: t('Reached its {n}-turn limit.', { n: run.max }) }
   const r = reading(accountId)
@@ -90,9 +90,9 @@ export function gate(w: Workflow, run: LoopRun, accountId: string, force = false
   const wait = (why: string, win: Window): Gate => (win.reset > Date.now() ? { status: 'waiting', why, resumeAt: win.reset } : { status: 'paused', why })
   const room5 = p.loopRoom5h ?? 80
   const roomW = p.loopRoomWeek ?? 90
+  if (force) return null
   if (r.five && r.five.u >= room5) return wait(t('The account is past {pct}% of its 5h window: the rest is kept for you.', { pct: room5 }), r.five)
   if (r.week && r.week.u >= roomW) return wait(t('The account is past {pct}% of its week: the rest is kept for you.', { pct: roomW }), r.week)
-  if (force) return null
   const usage = loopState(w.id).usage ?? {}
   if (w.pct5h && r.five && shareOf(usage[`${accountId}:five_hour`], r.five) >= w.pct5h) return wait(t('Used its {pct}% of this 5h window.', { pct: w.pct5h }), r.five)
   if (w.pctWeek && r.week && shareOf(usage[`${accountId}:seven_day`], r.week) >= w.pctWeek) return wait(t('Used its {pct}% of this week.', { pct: w.pctWeek }), r.week)
@@ -233,7 +233,6 @@ export async function startRun(w: Workflow, opts: { item?: Item; cwd?: string; e
     title: opts.item ? `${opts.item.ref} · ${opts.item.title}` : `${w.name} · ${at}`, workflowId: w.id, cwd, dirs: [memoryDir(w.id)], loop: run,
   })
   const issue = opts.item && opts.item.source !== 'slack' ? await trackerIssue(opts.item.ref).catch(() => null) : null
-  known.set(meta.id, new Set(memLines(w.id)))
   used()
   void drive(meta.id, firstPrompt(w, run, opts.text ?? issue?.text ?? '', opts.extra ?? ''))
   send('workflows:changed', null)
@@ -291,7 +290,6 @@ async function drive(chatId: string, prompt: string, force = false) {
         return tell(w, chatId, { tone: 'err', title: errors >= 3 ? t('{loop} paused itself after 3 errors', { loop: w.name }) : t('{loop} failed', { loop: who(run, w) }), body: text.slice(0, 200), act: errors >= 3 ? 'resume' : 'open' }, true)
       }
       putState(w.id, { errors: 0 })
-      learnFrom(w, chatId)
       const reply = fresh.filter((e) => e.t === 'text').map((e) => ('text' in e ? e.text : '')).join('\n')
       const cwd = c.meta.cwd ?? workspaceOf(w.id)
       if (!w.until?.length && !w.check?.trim()) return finish(w, chatId, cwd, null, reply)
@@ -400,6 +398,18 @@ export function needs(chatId: string, what: string) {
 
 /* ---------- what you can do to a run ---------- */
 
+/**
+ * You wrote in a run's chat after it failed, stopped or paused: that's its next turn, and the loop takes it from there
+ * (checked after, its Then once met), instead of a plain chat turn that leaves the run failed. False: not such a run.
+ */
+export function takeOver(chatId: string, text: string): boolean {
+  const run = runOf(chatId)
+  if (!run || !['failed', 'stopped', 'paused'].includes(run.status) || driving.has(chatId) || isBusy(chatId) || !text.trim()) return false
+  clearRun(chatId)
+  setRun(chatId, { max: Math.max(run.max, run.turn + 6), status: 'running', why: undefined, resumeAt: undefined })
+  void drive(chatId, text, true)
+  return true
+}
 /** A paused run goes on: `extra` more turns when it stopped at its limit. */
 export function keepGoing(chatId: string, extra = 6) {
   const run = runOf(chatId)
@@ -408,12 +418,27 @@ export function keepGoing(chatId: string, extra = 6) {
   setRun(chatId, { max: run.turn >= run.max ? run.turn + extra : run.max, status: 'running', why: undefined, resumeAt: undefined })
   void drive(chatId, run.why ? `Keep going. Where it stood: ${run.why}` : 'Keep going.')
 }
-/** A run waiting on the plan goes now: past the loop's share, never past the room kept for you. */
+/** A run waiting on the plan goes now: past the loop's share and the room kept for you. */
 export function startNow(chatId: string) {
   const run = runOf(chatId)
   if (!run || driving.has(chatId)) return
   clearRun(chatId)
   void drive(chatId, 'Carry on toward the checks.', true)
+}
+/** You say it's done (say you fixed it in its chat after it failed): its Then runs, its checks aside. */
+export function finishRun(chatId: string) {
+  const run = runOf(chatId)
+  const w = run && loopOf(run.loopId)
+  if (!run || !w || run.status === 'met' || driving.has(chatId) || isBusy(chatId)) return
+  const c = getChat(chatId)
+  const reply = c.entries.findLast((e) => e.t === 'text')
+  clearRun(chatId)
+  noteIn(chatId, t('Loop · finished by you.'))
+  setRun(chatId, { status: 'running', why: undefined, resumeAt: undefined })
+  driving.add(chatId)
+  void finish(w, chatId, c.meta.cwd ?? workspaceOf(w.id), null, reply && 'text' in reply ? reply.text : '')
+    .catch((e) => setRun(chatId, { status: 'failed', why: String(e?.message ?? e).slice(0, 300) }))
+    .finally(() => driving.delete(chatId))
 }
 export function stopRun(chatId: string) {
   if (!runOf(chatId)) return
@@ -553,18 +578,6 @@ export async function fromSlack(e: SlackEvent) {
     const extra = `\n\nThis run started from a Slack message${chan ? ` in #${chan}` : ''}${who ? ` by ${who.name}` : ''}${url ? ` (${url})` : ''}:\n\n${msg.text}\n\nWhen it's done, the app posts your last message as a reply in that thread: write it for whoever wrote the message, short.`
     await startRun(w, { item, extra, text: msg.text }).catch((err) => skip(String(err?.message ?? err)))
   }
-}
-
-/* ---------- what a run learned ---------- */
-
-const known = new Map<string, Set<string>>() // a run's chat → the lines its loop's memory had (learned = lines added since)
-const memLines = (id: string) => readMemory(id).split('\n').map((l) => l.replace(/^\s*[-*\d.]+\s*/, '').trim()).filter((l) => l.length > 3 && !l.startsWith('#'))
-/** Lines the run added to its loop's memory wait in the bell, to keep for every loop. After a restart it starts counting again. */
-function learnFrom(w: Workflow, chatId: string) {
-  const now = memLines(w.id)
-  const before = known.get(chatId)
-  known.set(chatId, new Set(now))
-  if (before) learn(now.filter((l) => !before.has(l)), w.id, w.name)
 }
 
 /* ---------- every minute ---------- */

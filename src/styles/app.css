@@ -114,7 +114,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .nv.you { margin-top:auto }
 .nv.you .avatar { margin:0; width:22px; height:22px; font-size:11px }
 .nv.you[aria-current="true"] .avatar { box-shadow:0 0 0 2px var(--chrome), 0 0 0 3.5px var(--shell) }
-.nv.you.waits::after { content:''; position:absolute; top:6px; right:20px; width:7px; height:7px; border-radius:50%; background:var(--shell); box-shadow:0 0 0 2px var(--chrome) }
 .bar .btheme { color:var(--muted); --c:currentColor; --icon:currentColor } .bar .btheme:hover { background:var(--raised); color:var(--text) }
 .bar .btheme svg { width:14px; height:14px }
 .rsep { width:40px; border:0; border-top:1px solid var(--line); margin:4px 0 }
@@ -3309,9 +3308,18 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .lp-run .t { min-width:0 } .lp-run .t span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .lp-run .t small { display:block; font-size:12px; color:var(--faint) }
 .lp-run .k { margin:0 }
+.lp-run .t small.why { color:var(--err); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.lp-retryall { margin:10px 10px 0 }
+.lp-fix { margin:18px 0 0; padding:14px; border-radius:12px; background:var(--raised) }
+.lp-fix textarea { width:100%; resize:vertical; min-height:56px; padding:9px 11px; border-radius:9px; border:1px solid var(--line2); background:var(--pane); color:var(--text); font:inherit; font-size:13.5px }
+.lp-fix .acts { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px }
+.lp-fix .lp-btn .g { fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
 .lp-run .o { font-size:12.5px; color:var(--c); white-space:nowrap }
 .lp-detail h3 { margin:0; font-size:19px; font-weight:650 }
-.lp-detail .lead { margin:4px 0 20px; font-size:13px }
+.lp-dtitle { margin:6px 0 0; font-size:14px; line-height:1.5; color:var(--text) }
+.lp-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin:6px 0 20px; font-size:12.5px; color:var(--faint) }
+.lp-meta .k { margin:0 }
+.lp-meta code { font:11.5px var(--mono); color:var(--muted) }
 .lp-checks { margin-bottom:16px }
 .lp-checks .item { display:flex; gap:11px; align-items:flex-start; padding:8px 0; border-bottom:1px solid var(--line); font-size:13.5px }
 .lp-checks .item:last-child { border-bottom:0 }
@@ -3323,7 +3331,9 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .lp-detail .prose.flag { color:var(--warn) }
 .lp-did h4 { margin:16px 0 6px; font-size:13px; font-weight:600 }
 .lp-did ol { margin:0; padding-left:20px; color:var(--muted); font-size:13px; line-height:1.6 }
-.lp-acts { display:flex; flex-wrap:wrap; gap:14px; align-items:center; margin-top:22px }
+.lp-acts { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:22px }
+.lp-btn.lp-out { border:1px solid var(--line2); color:var(--text) }
+.lp-acts .lp-btn .g { fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
 .lp-chat { flex:1; margin:12px 16px 16px }
 .lp-runon { width:380px; max-height:420px; overflow:auto; gap:2px }
 .lp-runon > b { padding:4px 4px 6px }
@@ -3412,10 +3422,6 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .yo-mark.lg { width:46px; height:46px; border-radius:12px }
 .yo-mark.lg svg { width:26px; height:26px }
 .yo-connect { background:var(--raised); color:var(--text) }
-.yo-learn { padding:12px 0; border-bottom:1px solid var(--line); font-size:14px }
-.yo-learn:last-child { border-bottom:0 }
-.yo-learn small { display:block; color:var(--faint); font-size:12.5px; margin-top:2px }
-.yo-learn .acts { display:flex; gap:14px; margin-top:6px }
 .yo-sug { display:flex; align-items:center; gap:12px; width:100%; padding:11px 0; border-bottom:1px solid var(--line); text-align:left; font-size:13.5px; color:var(--text) }
 .yo-sug:last-child { border-bottom:0 }
 .yo-sug span { flex:1 }

@@ -1172,7 +1172,7 @@ function teamNote(m: ChatMeta) {
   return [
     `You lead the team "${team.name}" in the app "those guys": you orchestrate and validate, your workers do the work. Never edit files yourself.`,
     'Your workers, through your crew tools (team, worker_send, worker_wait, worker_read, worker_stop). Each role keeps its own chat, so a follow-up to the same role remembers its earlier work:',
-    ...team.workers.map((w) => `- ${w.role} (${w.model.model}, ${w.mode === 'review' ? 'read only' : `works in your permission mode, ${mode}`}${w.many ? `; runs in as many copies as you see fit: "${w.role} 2", "${w.role} 3"…` : ''})${w.brief ? `: ${w.brief}` : ''}`),
+    ...team.workers.map((w) => `- ${w.role} (${w.model.model}, ${w.mode === 'review' ? 'read only' : `works in your permission mode, ${mode}`}${w.many ? (w.max ? `; runs in up to ${w.max} copies at once: "${w.role} 2"…"${w.role} ${w.max}"` : `; runs in as many copies as you see fit: "${w.role} 2", "${w.role} 3"…`) : ''})${w.brief ? `: ${w.brief}` : ''}`),
     'Split the task into steps. Give each step to the right worker with worker_send, with complete instructions (what to do, which files, what done looks like), then worker_wait.',
     'Workers share this folder: run workers that edit at the same time only on separate files, and tell each one which files are its own and which to leave alone. Overlapping work goes to one worker.',
     'Check every result yourself (read the diff, run the checks) before the next step, and send fixes back to whoever made the change. After each step, tell the user in one or two lines where things stand.',
