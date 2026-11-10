@@ -2016,7 +2016,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mevt .mon { display:inline-flex; align-items:center; gap:4px; color:var(--ok); font-weight:500; margin-left:6px }
 .mevt .mon .ico { color:inherit }
 .nv.cnext { margin-top:auto; gap:1px; padding:6px 0 5px; font-size:10px; line-height:1.2; color:var(--muted) }
-.nv.cnext + .nv.theme { margin-top:0 }
+.nv.cnext + .nv.you { margin-top:0 }
 .nv.cnext b { font:600 10.5px var(--mono); color:var(--text) }
 .nv.cnext em { font-style:normal; font-weight:600; color:var(--warn) }
 .nv.cnext:hover { background:var(--raised) }
