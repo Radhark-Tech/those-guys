@@ -7,7 +7,7 @@ import { WorkflowDraftSchema, WorkflowSchema } from '../shared/api'
 import { getAccount, localAccountId } from './accounts'
 import { resolveModel } from './agents/models'
 import { oneTurn } from './agents/turn'
-import { createChat, getChat, runsOf, send, sendMessage, showApp } from './chats'
+import { createChat, followUpsOf, getChat, runsOf, send, sendMessage, showApp } from './chats'
 import { getPrefs } from './look'
 import { log } from './log'
 import { replaceFile } from './store'
@@ -72,7 +72,7 @@ function loopParts(f: Record<string, string | string[]>, str: (k: string) => str
   const num = (k: string) => (str(k) && Number.isFinite(Number(str(k))) ? Number(str(k)) : undefined)
   const o: Partial<Workflow> = {}
   const kind = str('source')
-  if (kind === 'jira' || kind === 'linear') o.source = { kind, types: list('issue-types'), projects: list('issue-projects'), ...(list('issue-reporters').length ? { reporters: list('issue-reporters') } : {}) }
+  if (kind === 'jira' || kind === 'linear') o.source = { kind, types: list('issue-types'), projects: list('issue-projects'), ...(list('issue-reporters').length ? { reporters: list('issue-reporters') } : {}), ...(list('issue-statuses').length ? { statuses: list('issue-statuses') } : {}) }
   if (kind === 'slack') {
     const on = str('slack-on')
     o.source = { kind, types: [], projects: [], on: on === 'mention' || on === 'message' || on === 'dm' ? on : 'react', channels: list('slack-channels'), who: str('slack-who') === 'me' ? 'me' : 'anyone', ...(str('slack-emoji') ? { emoji: str('slack-emoji') } : {}) }
@@ -134,6 +134,7 @@ function loopLines(w: Workflow, one: (v: string) => string): string[] {
     list('issue-types', w.source.types)
     list('issue-projects', w.source.projects)
     if (w.source.kind === 'jira') list('issue-reporters', w.source.reporters)
+    if (w.source.kind === 'jira') list('issue-statuses', w.source.statuses)
   }
   if (w.onlyIf?.trim()) out.push(`only-if: ${one(w.onlyIf)}`)
   list('project-map', Object.entries(w.projectMap ?? {}).map(([k, v]) => `${k} = ${v}`))
@@ -241,7 +242,8 @@ export function listWorkflows(): Workflow[] {
       const w = { ...r, model: { ...r.model, accountId: localAccountId(r.model.accountId) }, projects: r.projects.map(local), ...(r.projectMap ? { projectMap: Object.fromEntries(Object.entries(r.projectMap).map(([k, v]) => [k, local(v)])) } : {}) }
       const a = getAccount(w.model.accountId)
       const gone = a && resolveModel(a, w.model.model).gone
-      return { ...w, runs, ...(gone ? { modelGone: w.model.model } : {}) }
+      const followUps = followUpsOf(id)
+      return { ...w, runs, ...(followUps.length ? { followUps } : {}), ...(gone ? { modelGone: w.model.model } : {}) }
     } catch (err) {
       const error = err instanceof Error ? (err.name === 'ZodError' ? zodText(err) : err.message) : String(err)
       return { id, name: id, prompt: '', schedule: null, on: null, model: { accountId: '', model: 'default', effort: 'high' }, mode: 'auto', enabled: false, projects: [], error, runs }
@@ -458,7 +460,7 @@ function builderPrompt(text: string, projectPath: string | undefined, draft?: Wo
     'Write "prompt" as complete instructions for an agent working alone: nobody answers questions. It runs in the project folder on whichever computer runs it, so refer to the project as "this repo" and never write its absolute path. Name the commands and CLIs to use (git, gh, ...), what to check first, what to do when there is nothing to do, and to stop and report if blocked. Leave the schedule out of the prompt.',
     '',
     'It can also be a loop: a run that goes on, turn after turn, until checks pass, instead of stopping after one turn. Make it one when the request says "until", names a goal to reach (tests pass, a PR, a ticket handled) or is about tickets:',
-    '- "source": {"kind": "jira" or "linear", "types": ["Bug"], "projects": ["API"]} starts a run on every new issue assigned to the user that matches (types and project keys narrow it; [] = any). Jira can add "reporters": ["Ana"] (part of a reporter\'s name) when the request names who opened the tickets. It replaces the schedule ("schedule": null).',
+    '- "source": {"kind": "jira" or "linear", "types": ["Bug"], "projects": ["API"]} starts a run on every new issue assigned to the user that matches (types and project keys narrow it; [] = any). Jira can add "reporters": ["Ana"] (part of a reporter\'s name) when the request names who opened the tickets, and "statuses": ["Done"] (status names) when it names the ticket\'s status. It replaces the schedule ("schedule": null).',
     '- Or "source": {"kind": "slack", "on": "react", "emoji": "robot_face", "channels": ["bugs"], "who": "me", "types": [], "projects": []} starts a run from a Slack message: when the user ("who": "me", or "anyone") reacts with that emoji ("on": "react"), when someone mentions the app ("mention"), on every new message ("message") in those channels (names without #; [] = any the app is in), or a direct message to the app ("dm"). Only when the request mentions Slack. The run answers in the message\'s thread.',
     '- "onlyIf": a sentence a cheap model must agree an issue fits before a run starts (e.g. "a real defect with a way to reproduce it").',
     '- "until": short checks, all of which must hold to be done, judged after every turn from the diff and the command output (e.g. "A new test reproduces the bug and passes", "No existing test was changed"). "check": a shell command that must exit 0 (the project\'s test command when you can tell it). "acceptance": true to add the ticket\'s own acceptance criteria. "backlog": true to also run on the matching tickets already there, not only new ones (only when asked).',

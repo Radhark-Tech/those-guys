@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const fake = vi.hoisted(() => ({ limits: {} as Record<string, any>, prefs: {} as Record<string, any>, state: {} as Record<string, any>, workflows: [] as any[], tasks: [] as any[], chats: [] as any[], started: [] as string[], chat: null as any }))
+const fake = vi.hoisted(() => ({ limits: {} as Record<string, any>, prefs: {} as Record<string, any>, state: {} as Record<string, any>, workflows: [] as any[], tasks: [] as any[], chats: [] as any[], started: [] as string[], chat: null as any, runs: [] as any[], sent: [] as string[], created: null as any }))
 vi.mock('../sidecar/host', () => ({ notify: () => {} }))
 vi.mock('./accounts', () => ({ getAccount: () => ({ id: 'a', provider: 'claude' }) }))
 vi.mock('./agents/models', () => ({ resolveModel: (_a: unknown, m: string) => ({ model: m }) }))
 vi.mock('./agents/turn', () => ({ oneTurn: async () => '' }))
-vi.mock('./chats', () => ({ getLimits: () => fake.limits, send: () => {}, allChats: () => fake.chats, getChat: () => fake.chat ?? { entries: [] }, update: () => {}, noteIn: () => {}, refreshLimits: async () => {}, cheapOnce: async () => '', createChat: (_p: string, _m: unknown, _mode: unknown, o: any) => (fake.started.push(o.loop.item.ref), { id: o.loop.item.ref }), interrupt: () => {}, isBusy: () => false, sendMessage: async () => {}, showApp: () => false }))
+vi.mock('./chats', () => ({ getLimits: () => fake.limits, send: () => {}, allChats: () => fake.chats, getChat: () => fake.chat ?? { entries: [] }, update: () => {}, noteIn: () => {}, refreshLimits: async () => {}, cheapOnce: async () => '', createChat: (p: string, _m: unknown, _mode: unknown, o: any) => o.loop ? (fake.started.push(o.loop.item.ref), { id: o.loop.item.ref }) : ((fake.created = { projectId: p, ...o }), { id: 'fu' }), runsOf: () => fake.runs, sendSafe: (_id: string, text: string) => void fake.sent.push(text), titleOf: (x: string) => x.split('\n')[0], cwdOfChat: () => '/p/api', interrupt: () => {}, isBusy: () => false, sendMessage: async () => {}, showApp: () => false }))
 vi.mock('./inbox', () => ({ addInbox: () => {}, clearRun: () => {} }))
 vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
 vi.mock('./log', () => ({ log: () => {} }))
@@ -17,7 +17,7 @@ vi.mock('./workflows', () => ({ home: () => '/h', listWorkflows: () => fake.work
 vi.mock('./worktrees', () => ({ loopTree: async () => '/tree' }))
 vi.mock('./brain', () => ({ learn: () => {}, used: () => {} }))
 vi.mock('./slack', () => ({}))
-import { gate, parseVerdict, pollSources, rise, shareOf, slackMatches, takeOver } from './loops'
+import { followUpRuns, gate, parseVerdict, pollSources, rise, shareOf, slackMatches, takeOver } from './loops'
 import type { LoopRun, LoopSource, Workflow } from '../shared/types'
 
 const H = 3_600_000
@@ -138,5 +138,24 @@ describe('writing in a run\'s chat', () => {
     fake.chat = { entries: [], meta: {} }
     expect(takeOver('c', 'hi')).toBe(false)
     fake.chat = null
+  })
+})
+
+describe('following up on runs', () => {
+  it('starts a session in their project with each run for the agent, its folders added, and only from one project', () => {
+    fake.workflows = [{ id: 'bugs', name: 'Bugs to PR' }]
+    fake.runs = [
+      { chatId: 'r1', projectId: 'api', cwd: '/tree/api-1', status: 'stopped', loop: { status: 'failed', why: 'tests kept failing', branch: 'loop/api-1', item: { ref: 'API-1', title: 'Off by one' } } },
+      { chatId: 'r2', projectId: 'api', cwd: '/p/api', status: 'ok', loop: { status: 'met', pr: 'https://gh/pr/2', item: { ref: 'API-2', title: 'Typo' } } },
+      { chatId: 'r3', projectId: 'web', cwd: '/p/web', status: 'ok' },
+    ]
+    fake.sent = []
+    followUpRuns('bugs', ['r1', 'r2'], 'Rebase them on main', { accountId: 'a', model: 'm', effort: 'low' })
+    expect(fake.created).toMatchObject({ projectId: 'api', title: 'Rebase them on main', followUp: { loopId: 'bugs', runs: ['r1', 'r2'] } })
+    expect(fake.sent[0]).toMatch(/^Rebase them on main\n\nThese are runs of the loop "Bugs to PR"/)
+    expect(fake.sent[0]).toContain('- API-1 "Off by one" · didn’t finish · tests kept failing · branch loop/api-1 · folder /tree/api-1')
+    expect(fake.sent[0]).toContain('API-2 "Typo" · done · PR https://gh/pr/2')
+    expect(() => followUpRuns('bugs', ['r1', 'r3'], 'x', { accountId: 'a', model: 'm', effort: 'low' })).toThrow()
+    expect(() => followUpRuns('bugs', ['r1'], ' ', { accountId: 'a', model: 'm', effort: 'low' })).toThrow()
   })
 })

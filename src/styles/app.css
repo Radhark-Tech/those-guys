@@ -3274,6 +3274,15 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .lp-inline { display:flex; align-items:center; gap:10px; margin-bottom:8px }
 .lp-inline .l { color:var(--muted); font-size:13px; white-space:nowrap }
 .lp-inline input.key { width:110px }
+.lp-pick { flex:1; min-width:0; display:flex; align-items:center; gap:8px; padding:8px 11px; border-radius:9px; background:var(--raised); color:var(--text); font-size:13.5px; text-align:left }
+.lp-pick span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.lp-pick.any span { color:var(--faint) }
+.lp-pick .g { width:14px; height:14px; flex:none; fill:none; stroke:var(--muted); stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+.lp-pickm { width:280px; gap:4px }
+.lp-pickm input:not([type=checkbox]) { padding:6px 9px; border-radius:7px; background:var(--raised); border:0; color:var(--text); font:inherit; font-size:13px; outline:0 }
+.lp-pickm .list { max-height:260px; overflow:auto; padding:0 6px }
+.lp-pickm .lp-check { padding:6px 2px; font-size:13.5px }
+.lp-pickm .quiet { padding:6px 4px; font-size:12.5px }
 .lp-inline .rm, .lp-lines .rm { color:var(--faint); padding:4px; border-radius:6px }
 .lp-inline .rm:hover, .lp-lines .rm:hover { color:var(--err); background:var(--raised) }
 .lp-seg { display:inline-flex; flex-wrap:wrap; padding:3px; background:var(--raised); border-radius:9px; font-size:12.5px; gap:2px }
@@ -3310,6 +3319,24 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .lp-run .k { margin:0 }
 .lp-run .t small.why { color:var(--err); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .lp-retryall { margin:10px 10px 0 }
+.lp-proj { display:flex; align-items:center; gap:8px; padding:12px 10px 4px; color:var(--faint); font-size:12px }
+.lp-proj > span { flex:1 }
+.lp-fulink { display:flex; gap:6px; align-items:center; color:var(--muted); font-size:12.5px; padding:3px 8px; border-radius:6px }
+.lp-fulink:hover { background:var(--raised); color:var(--text) }
+.lp-fulink .g, .lp-fum .g, .lp-furow > .g, .lp-linked > .g { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; flex:none }
+.lp-fum { color:var(--shell) } .lp-fum .g { width:12px; height:12px; vertical-align:-2px; margin-right:3px }
+.lp-run.lp-furow { grid-template-columns:16px minmax(0,1fr) } .lp-furow > .g { color:var(--shell) }
+.lp-linked { display:flex; gap:12px; align-items:center; margin-top:20px; padding-top:14px; border-top:1px solid var(--line) }
+.lp-linked > .g { color:var(--shell) }
+.lp-linked .t { flex:1; min-width:0 } .lp-linked .t b { display:block; font-weight:550; font-size:13.5px } .lp-linked .t small { color:var(--faint); font-size:12px }
+.lp-follow .lp-folist { margin:14px 0; max-height:260px; overflow:auto }
+.lp-follow .lp-check { align-items:center }
+.lp-follow .lp-check .k { font-family:var(--mono); font-size:12px; color:var(--muted); flex:none }
+.lp-follow .lp-check .tt { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.lp-follow .lp-check small { color:var(--c); white-space:nowrap }
+.lp-follow textarea { width:100%; resize:vertical; min-height:70px; padding:9px 11px; border-radius:9px; border:1px solid var(--line2); background:var(--pane); color:var(--text); font:inherit; font-size:13.5px }
+.lp-follow .lp-acts { align-items:center } .lp-follow .lp-acts .lp-inline { margin:0 } .lp-follow .grow { flex:1 }
+.lp-chat .ph .lp-btn { margin-left:auto }
 .lp-fix { margin:18px 0 0; padding:14px; border-radius:12px; background:var(--raised) }
 .lp-fix textarea { width:100%; resize:vertical; min-height:56px; padding:9px 11px; border-radius:9px; border:1px solid var(--line2); background:var(--pane); color:var(--text); font:inherit; font-size:13.5px }
 .lp-fix .acts { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px }

@@ -299,7 +299,7 @@ export const update = (id: string, patch: Partial<ChatMeta>) => {
   send('chat:meta', all()[id])
 }
 
-export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId' | 'team' | 'lead' | 'pr' | 'ask' | 'dirs' | 'meetingsAsk' | 'loop'> = { title: 'New chat' }): ChatMeta {
+export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId' | 'team' | 'lead' | 'pr' | 'ask' | 'dirs' | 'meetingsAsk' | 'loop' | 'followUp'> = { title: 'New chat' }): ChatMeta {
   const meta: ChatMeta = { id: randomUUID(), projectId, model, mode, ctx: 0, sessions: {}, ...extra }
   all()[meta.id] = meta
   persist()
@@ -442,8 +442,24 @@ function runLog(log: LogEntry[]): RunLog {
 const runLogs = new Map<string, RunLog & { key: string }>()
 /** A workflow's runs, newest first: how each one ended, read from its log. */
 export function runsOf(workflowId: string, max = 20): WorkflowRun[] {
+  const metas = Object.values(all()).filter((m) => m.workflowId === workflowId)
+  // a loop's agent step (Then) is its own chat in the run's folder, named after the run's ticket: it goes under that run
+  const parent = (m: ChatMeta) => !m.loop && metas.find((p) => p.loop && cwdOf(p) === cwdOf(m) && (!p.loop.item || m.title.startsWith(`${p.loop.item.ref} · `)))
+  const steps = new Map<string, string[]>()
+  for (const m of metas) {
+    const p = parent(m)
+    if (p) steps.set(p.id, [...(steps.get(p.id) ?? []), m.id])
+  }
+  const stepIds = new Set([...steps.values()].flat())
+  const byId = new Map(runsWhere((m) => stepIds.has(m.id), Infinity).map((r) => [r.chatId, r]))
+  return runsWhere((m) => m.workflowId === workflowId && !stepIds.has(m.id), max)
+    .map((r) => (steps.has(r.chatId) ? { ...r, steps: steps.get(r.chatId)!.map((id) => byId.get(id)!).filter(Boolean).map(({ chatId, status, at }) => ({ chatId, status, at })) } : r))
+}
+/** The sessions that follow up on a loop's runs, newest first, read like its runs. */
+export const followUpsOf = (loopId: string) => runsWhere((m) => m.followUp?.loopId === loopId, 20)
+function runsWhere(pick: (m: ChatMeta) => boolean, max: number): WorkflowRun[] {
   return Object.values(all())
-    .filter((m) => m.workflowId === workflowId)
+    .filter(pick)
     .map((m) => {
       const cached = logs.get(m.id) // a log in memory is current (writes may still be queued); not logOf: reading every run would flush the cache
       let r: RunLog
@@ -456,7 +472,7 @@ export function runsOf(workflowId: string, max = 20): WorkflowRun[] {
         r = had
       }
       const status: WorkflowRun['status'] = running.get(m.id)?.busy ? (r.needs ? 'needs' : 'running') : r.end === 'turn_end' ? 'ok' : r.end === 'error' ? 'error' : 'stopped'
-      return { chatId: m.id, cwd: cwdOf(m), projectId: m.projectId, at: r.at, status, ...(m.loop ? { loop: m.loop } : {}) }
+      return { chatId: m.id, cwd: cwdOf(m), projectId: m.projectId, at: r.at, status, ...(m.loop ? { loop: m.loop } : {}), ...(m.followUp ? { followUp: { title: m.title, runs: m.followUp.runs } } : {}) }
     })
     .sort((a, b) => b.at - a.at)
     .slice(0, max)
@@ -826,7 +842,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     if (!run || run.busy === value) return
     run.busy = value
     send('chat:busy', { chatId: id, busy: value })
-    if (meta.workflowId) send('workflows:changed', null)
+    if (meta.workflowId || meta.followUp) send('workflows:changed', null)
   }
   const emit = (e: AgentEvent) => {
     // a running workflow reports many times a second: only its final state is kept in the log

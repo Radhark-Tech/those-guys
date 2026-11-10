@@ -5,12 +5,12 @@
 // The run's state lives on its chat (ChatMeta.loop); the loop's own (tickets seen, plan share, errors) in loops.json.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { InboxItem, LoopRun, LoopSource, LoopState, Task, ThenAction, Workflow } from '../shared/types'
+import type { ChatMeta, InboxItem, LoopRun, LoopSource, LoopState, ModelChoice, Task, ThenAction, Workflow } from '../shared/types'
 import { notify as systemNotify } from '../sidecar/host'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
 import { oneTurn } from './agents/turn'
-import { allChats, cheapOnce, createChat, getChat, getLimits, interrupt, isBusy, noteIn, refreshLimits, send, sendMessage, showApp, update } from './chats'
+import { allChats, cheapOnce, createChat, cwdOfChat, getChat, getLimits, interrupt, isBusy, noteIn, refreshLimits, runsOf, send, sendMessage, sendSafe, showApp, titleOf, update } from './chats'
 import { addInbox, clearRun } from './inbox'
 import { used } from './brain'
 import { getPrefs } from './look'
@@ -446,6 +446,28 @@ export function stopRun(chatId: string) {
   clearRun(chatId)
   if (isBusy(chatId)) interrupt(chatId)
 }
+/**
+ * A session in the runs' project that follows up on them: `text` first, then each run (its ticket, where it stood, its
+ * branch and folder) for the agent to pick up; the runs' own folders are added to it. Every run must be from one project.
+ */
+export function followUpRuns(loopId: string, chatIds: string[], text: string, model: ModelChoice): ChatMeta {
+  const w = loopOf(loopId)
+  if (!w) throw new Error(t('That workflow is gone.'))
+  const runs = runsOf(loopId, 60).filter((r) => chatIds.includes(r.chatId))
+  if (!runs.length || !text.trim()) throw new Error(t('Pick a run and say what to do.'))
+  const pid = runs[0].projectId
+  if (runs.some((r) => r.projectId !== pid)) throw new Error(t('Pick runs from one project.'))
+  const meta = createChat(pid, model, undefined, { title: titleOf(text), followUp: { loopId, runs: runs.map((r) => r.chatId) } })
+  const dirs = [...new Set(runs.map((r) => r.cwd))].filter((d) => d !== cwdOfChat(meta.id))
+  if (dirs.length) update(meta.id, { dirs })
+  const STATE: Record<LoopRun['status'], string> = { running: 'still running', paused: 'paused', waiting: 'waiting on the plan budget', met: 'done', failed: 'didn’t finish', stopped: 'stopped' }
+  const line = (r: (typeof runs)[number]) => {
+    const l = r.loop
+    return `- ${[l?.item ? `${l.item.ref} "${l.item.title}"` : getChat(r.chatId).meta?.title, l ? STATE[l.status] : r.status, l?.why, l?.pr && `PR ${l.pr}`, l?.branch && `branch ${l.branch}`, `folder ${r.cwd}`].filter(Boolean).join(' · ')}`
+  }
+  sendSafe(meta.id, `${text.trim()}\n\nThese are runs of the loop "${w.name}"; each worked in its own folder:\n${runs.map(line).join('\n')}`)
+  return getChat(meta.id).meta
+}
 /** A loop that paused itself after errors goes back on. */
 export const resumeLoop = (id: string) => putState(id, { paused: undefined, errors: 0 })
 
@@ -454,7 +476,10 @@ export const resumeLoop = (id: string) => putState(id, { paused: undefined, erro
 const matches = (s: LoopSource, x: Task) => {
   return s.kind !== 'slack' && x.source === s.kind && !!x.ref && (!s.types.length || s.types.some((k) => k.toLowerCase() === (x.kind ?? '').toLowerCase())) && (!s.projects.length || s.projects.includes(x.ref.split('-')[0]))
     && (!s.reporters?.length || s.reporters.some((r) => fold(x.reporter ?? '').includes(fold(r))))
+    && (!s.statuses?.length || s.statuses.some((k) => fold(k) === fold(x.status ?? '')))
 }
+/** The statuses a loop names, so the look also brings resolved tickets in them (Done). */
+const statusesOf = (...ss: (LoopSource | null | undefined)[]) => [...new Set(ss.flatMap((s) => (s?.kind === 'jira' ? s.statuses ?? [] : [])))]
 /** Lowercase without accents: "Assíria" finds "assiria". */
 const fold = (v: string) => v.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
 const itemOf = (x: Task): Item => ({ ref: x.ref!, title: x.text, url: x.url ?? '', source: x.source as Item['source'] })
@@ -463,7 +488,7 @@ const itemOf = (x: Task): Item => ({ ref: x.ref!, title: x.text, url: x.url ?? '
 export async function loopIssues(id: string): Promise<{ items: (Item & { kind?: string })[]; error?: string }> {
   const w = listWorkflows().find((x) => x.id === id)
   if (!w?.source) return { items: [] }
-  const { tasks, errors } = await trackerIssues()
+  const { tasks, errors } = await trackerIssues(statusesOf(w.source))
   return { items: tasks.filter((x) => matches(w.source!, x)).map((x) => ({ ...itemOf(x), kind: x.kind })), error: Object.values(errors)[0] }
 }
 
@@ -472,7 +497,7 @@ export async function runLoop(id: string, ref?: string): Promise<string[]> {
   const w = loopOf(id)
   if (!w) throw new Error(t('That workflow is gone.'))
   if (ref) {
-    const x = (await trackerIssues()).tasks.find((y) => y.ref === ref)
+    const x = (await trackerIssues(statusesOf(w.source))).tasks.find((y) => y.ref === ref)
     const issue = x ? null : await trackerIssue(ref)
     const item: Item | null = x ? itemOf(x) : issue ? { ref: issue.ref, title: issue.title, url: issue.url, source: issue.source } : null
     if (!item) throw new Error(t('Couldn’t find {ref} in your trackers.', { ref }))
@@ -495,7 +520,7 @@ async function agrees(sentence: string, x: Task): Promise<boolean> {
 /** Try a When before saving it: the open tickets it matches now (the first 8) and, with an "only if", whether each would run. */
 /** The first 8 matches; `from` 8 on, the rest (each "only if" is a model call, so the rest only when asked). */
 export async function testWhen(s: LoopSource, onlyIf?: string, from = 0): Promise<{ items: (Item & { kind?: string; runs: boolean })[]; more: number; error?: string }> {
-  const { tasks, errors } = await trackerIssues()
+  const { tasks, errors } = await trackerIssues(statusesOf(s))
   const found = tasks.filter((x) => matches(s, x))
   const items = await Promise.all(found.slice(from, from ? undefined : 8).map(async (x) => ({ ...itemOf(x), kind: x.kind, runs: !onlyIf?.trim() || (await agrees(onlyIf, x)) })))
   return { items, more: Math.max(0, found.length - from - items.length), error: Object.values(errors)[0] }
@@ -508,7 +533,7 @@ export async function pollSources() {
   if (!loops.length || polling) return
   polling = true
   try {
-    const { tasks } = await trackerIssues()
+    const { tasks } = await trackerIssues(statusesOf(...loops.map((w) => w.source)))
     for (const w of loops) {
       const st = loopState(w.id)
       const found = tasks.filter((x) => matches(w.source!, x))

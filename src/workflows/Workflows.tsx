@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp, set, get, acctLogo, acctName, modelLabel, defaultModel, effortLabel, toast } from '../state/store'
-import { openWorkflow, runWorkflow, loadChat, refreshWorkflows } from '../state/actions'
+import { openWorkflow, runWorkflow, loadChat, refreshWorkflows, keepInSessions, switchSession, openProject } from '../state/actions'
 import { popAt, closePop, confirmDlg } from '../ui'
 import { call, errText, mod, kbd } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
@@ -31,6 +31,8 @@ const when = (at: number) => new Date(at).toLocaleString(dateLocale(), { weekday
 const clock = (at: number) => new Date(at).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' })
 const G = ({ d, cls = 'g' }: { d: string; cls?: string }) => <svg className={cls} viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>
 const I = {
+  fu: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-2',
+  chevron: 'm6 9 6 6 6-6',
   back: 'm15 6-6 6 6 6', stop: 'M7 7h10v10H7z', ext: 'M14 4h6v6M20 4 10 14M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5', plus: 'M12 5v14M5 12h14', x: 'M18 6 6 18M6 6l12 12', play: 'M7 5v14l11-7z', check: 'M20 6 9 17l-5-5',
   loop: 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3',
   bot: 'M4 8h16v11H4zM12 4v4M9 13h.01M15 13h.01',
@@ -840,7 +842,7 @@ function SuggestChecks({ f, upd }: { f: Workflow; upd: (p: Partial<Workflow>) =>
 }
 
 /** Which agent does a step: a picked one, or `none` (the default) with a way back to it. */
-function AgentPick({ value, none, set, readOnly }: { value?: ModelChoice; none: string; set: (m?: ModelChoice) => void; readOnly?: boolean }) {
+function AgentPick({ value, none, set, readOnly, noReset }: { value?: ModelChoice; none: string; set: (m?: ModelChoice) => void; readOnly?: boolean; noReset?: boolean }) {
   return (
     <div className="lp-inline">
       {/* the composer's model chip: logo, model, effort; the account on hover */}
@@ -849,7 +851,7 @@ function AgentPick({ value, none, set, readOnly }: { value?: ModelChoice; none: 
         <span className="agt">{value ? <><b>{modelLabel(value)}</b><small>· {effortLabel(value.effort).toLowerCase()}</small></> : <b>{none}</b>}</span>
         <svg className="g cv" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
       </button>
-      {value && <button className="link q" onClick={() => set(undefined)}>{t('Reset')}</button>}
+      {value && !noReset && <button className="link q" onClick={() => set(undefined)}>{t('Reset')}</button>}
     </div>
   )
 }
@@ -1015,9 +1017,7 @@ function StepEditor({ k, f, upd, saved }: { k: Step; f: Workflow; upd: (p: Parti
         {f.source && (
           <>
             {ticketed(f.source) && <Fld label={t('A ticket assigned to me in {tracker}, where', { tracker: tracker(f.source.kind) })} hint={f.backlog ? t('Checked every 5 minutes. The tickets already there start a run too, then each new one.') : t('Checked every 5 minutes. Only tickets new since you turned it on start a run.')}>
-              {f.source.kind === 'jira' && <div className="lp-inline"><span className="l">{t('Type is')}</span><input value={csv(f.source.types)} placeholder={t('Bug, Task (empty: any)')} onChange={(e) => upd({ source: { ...f.source!, types: fromCsv(e.target.value) } })} /></div>}
-              {f.source.kind === 'jira' && <div className="lp-inline"><span className="l">{t('Reported by')}</span><input value={csv(f.source.reporters ?? [])} placeholder={t('Ana, João (empty: anyone)')} onChange={(e) => upd({ source: { ...f.source!, reporters: fromCsv(e.target.value) } })} /></div>}
-              <div className="lp-inline"><span className="l">{t('Project key is')}</span><input className="mono" value={csv(f.source.projects)} placeholder={t('API, WEB (empty: any)')} onChange={(e) => upd({ source: { ...f.source!, projects: fromCsv(e.target.value.toUpperCase()) } })} /></div>
+              {f.source.kind === 'jira' ? <JiraWhen s={f.source} put={(p) => upd({ source: { ...f.source!, ...p } })} /> : <div className="lp-inline"><span className="l">{t('Project key is')}</span><input className="mono" value={csv(f.source.projects)} placeholder={t('API, WEB (empty: any)')} onChange={(e) => upd({ source: { ...f.source!, projects: fromCsv(e.target.value.toUpperCase()) } })} /></div>}
             </Fld>}
             {ticketed(f.source) && <Check on={!!f.backlog} set={(backlog) => upd({ backlog: backlog || undefined })}>{t('Also the tickets already there, not only new ones')}</Check>}
             <Fld label={t('And only if the ticket is')} hint={t('A quick yes or no on each ticket before the agent starts. It’s not the agent’s instructions. Empty: every ticket runs.')}>
@@ -1135,6 +1135,41 @@ const MeLine = ({ children }: { children: ReactNode }) => (
 )
 
 /** A tracker When: who "me" is there, or that it isn't connected yet. */
+let jiraFieldsP: Promise<{ types: string[]; statuses: string[]; projects: string[]; reporters: string[] }> | null = null
+/** A Jira When's filters, each picked from what's on Jira (a value not listed can be typed in its menu). */
+function JiraWhen({ s, put }: { s: LoopSource; put: (p: Partial<LoopSource>) => void }) {
+  const [o, setO] = useState<Awaited<NonNullable<typeof jiraFieldsP>> | null>(null)
+  useEffect(() => void (jiraFieldsP ??= call('tasks:jiraFields').catch((e) => ((jiraFieldsP = null), Promise.reject(e)))).then(setO, () => {}), [])
+  const row = (label: string, k: 'types' | 'statuses' | 'reporters' | 'projects') => (
+    <div className="lp-inline"><span className="l">{label}</span><MultiPick value={s[k] ?? []} options={o?.[k]} set={(v) => put({ [k]: v })} mono={k === 'projects'} /></div>
+  )
+  return <>{row(t('Type is'), 'types')}{row(t('Status is'), 'statuses')}{row(t('Reported by'), 'reporters')}{row(t('Project key is'), 'projects')}</>
+}
+/** A button showing the picked values ("any" when none) that opens a list to tick them in. */
+function MultiPick({ value, options, set: put, mono }: { value: string[]; options?: string[]; set: (v: string[]) => void; mono?: boolean }) {
+  return (
+    <button className={`lp-pick${mono ? ' mono' : ''}${value.length ? '' : ' any'}`} onClick={(e) => popAt(e.currentTarget, <PickMenu value={value} options={options} set={put} />)}>
+      <span>{value.length ? value.join(', ') : t('any')}</span><G d={I.chevron} />
+    </button>
+  )
+}
+function PickMenu({ value, options, set: put }: { value: string[]; options?: string[]; set: (v: string[]) => void }) {
+  const [on, setOn] = useState(value)
+  const [q, setQ] = useState('')
+  const flip = (x: string) => { const v = on.includes(x) ? on.filter((y) => y !== x) : [...on, x]; setOn(v); put(v) }
+  const all = [...new Set([...on, ...(options ?? [])])].filter((x) => x.toLowerCase().includes(q.trim().toLowerCase()))
+  return (
+    <div className="menu lp-pickm">
+      <input autoFocus value={q} placeholder={options ? t('Filter, or type one and press Enter') : t('Loading… type one and press Enter')} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && q.trim() && (on.includes(q.trim()) || flip(q.trim()), setQ(''))} />
+      <div className="list">
+        {all.map((x) => <label key={x} className="lp-check"><input type="checkbox" checked={on.includes(x)} onChange={() => flip(x)} /><span>{x}</span></label>)}
+        {options && !all.length && <p className="quiet">{t('Nothing matches; Enter adds it.')}</p>}
+      </div>
+      {on.length > 0 && <button className="link q" onClick={() => (setOn([]), put([]))}>{t('Clear (any)')}</button>}
+    </div>
+  )
+}
+
 function Tracked({ kind }: { kind: 'jira' | 'linear' | 'slack' }) {
   const [who, setWho] = useState<string[] | null>(null)
   useEffect(() => void call('tasks:trackers').then((x) => setWho(kind === 'jira' ? x.jira.map((j) => `${j.who} (${j.name || j.site})`) : x.linear ? [x.linear] : []), () => setWho([])), [kind])
@@ -1240,15 +1275,34 @@ function StepStats({ k, w, f }: { k: Step; w: Workflow; f: Workflow }) {
 
 function RunsTab({ w }: { w: Workflow }) {
   const sel = useApp((s) => s.wfSel)
+  const projects = useApp((s) => s.projects)
   const [filter, setFilter] = useState<'all' | 'needs' | 'met' | 'failed'>('all')
   const all = w.runs ?? []
+  const fus = w.followUps ?? []
   const list = all.filter((r) => filter === 'all' ? true : filter === 'needs' ? needsYou(r) : filter === 'met' ? r.loop?.status === 'met' || (!r.loop && r.status === 'ok') : r.loop?.status === 'failed' || (!r.loop && r.status === 'error'))
-  const cur = all.find((r) => r.chatId === sel.chatId) ?? list[0]
-  const [chat, setChat] = useState(false)
-  useEffect(() => void (cur && loadChat(cur.chatId)), [cur?.chatId])
-  useEffect(() => setChat(false), [cur?.chatId])
+  const fu = fus.find((r) => r.chatId === sel.chatId)
+  const cur = fu ? undefined : all.find((r) => r.chatId === sel.chatId) ?? list[0]
+  // the run's chat open full size, or one of its agent steps'
+  const [chat, setChat] = useState<string | null>(null)
+  // following up on a project's runs: its id, the form on the right
+  const [follow, setFollow] = useState<string | null>(null)
+  useEffect(() => void ((fu ?? cur) && loadChat((fu ?? cur)!.chatId)), [fu?.chatId, cur?.chatId])
+  useEffect(() => (setChat(null), setFollow(null)), [sel.chatId])
   const count = (f: typeof filter) => all.filter((r) => f === 'needs' ? needsYou(r) : f === 'met' ? r.loop?.status === 'met' || (!r.loop && r.status === 'ok') : r.loop?.status === 'failed' || (!r.loop && r.status === 'error')).length
-  if (chat && cur) return <RunChat r={cur} back={() => setChat(false)} />
+  if (chat && cur) return <RunChat chatId={chat} back={() => setChat(null)} />
+  // grouped by project only when it runs in more than one
+  const pids = [...new Set(list.map((r) => r.projectId))]
+  const pname = (pid: string) => projects.find((p) => p.id === pid)?.name ?? t('Its workspace')
+  const followLink = (pid: string) => <button className="lp-fulink" onClick={() => setFollow(pid)}><G d={I.chat} />{t('Follow up in chat')}</button>
+  const covered = new Set(fus.flatMap((f) => f.followUp?.runs ?? []))
+  const row = (r: WorkflowRun) => (
+    <button key={r.chatId} className={!follow && cur?.chatId === r.chatId ? 'lp-run cur' : 'lp-run'} onClick={() => (setFollow(null), openWorkflow(w.id, r.chatId))}>
+      <i className={r.loop?.status === 'running' || r.status === 'running' ? 'd run' : 'd'} style={{ ['--c' as any]: `var(${runColor(r)})` }} />
+      <span className="k">{r.loop?.item?.ref ?? ''}</span>
+      <span className="t"><span>{runTitle(r, w)}</span><small>{r.at ? when(r.at) : t('Starting')}{r.loop ? ` · ${r.loop.turn === 1 ? t('1 turn') : t('{n} turns', { n: r.loop.turn })}` : ''}{r.loop?.used ? ` · ${t('{n}% of 5h', { n: r.loop.used })}` : ''}{covered.has(r.chatId) && <span className="lp-fum"> · <G d={I.fu} />{t('followed up')}</span>}</small>{(r.loop?.status === 'failed' || r.loop?.status === 'stopped') && r.loop.why && <small className="why">{r.loop.why}</small>}</span>
+      <span className="o" style={{ ['--c' as any]: `var(${runColor(r)})` }}>{outcome(r)}</span>
+    </button>
+  )
   return (
     <div className="lp-runs">
       <div className="l">
@@ -1257,23 +1311,102 @@ function RunsTab({ w }: { w: Workflow }) {
             <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{{ all: t('All'), needs: t('Needs you'), met: t('Met'), failed: t('Failed') }[k]}<em>{k === 'all' ? all.length : count(k)}</em></button>
           ))}
         </div>
-        {list.map((r) => (
-          <button key={r.chatId} className={cur?.chatId === r.chatId ? 'lp-run cur' : 'lp-run'} onClick={() => openWorkflow(w.id, r.chatId)}>
-            <i className={r.loop?.status === 'running' || r.status === 'running' ? 'd run' : 'd'} style={{ ['--c' as any]: `var(${runColor(r)})` }} />
-            <span className="k">{r.loop?.item?.ref ?? ''}</span>
-            <span className="t"><span>{runTitle(r, w)}</span><small>{r.at ? when(r.at) : t('Starting')}{r.loop ? ` · ${r.loop.turn === 1 ? t('1 turn') : t('{n} turns', { n: r.loop.turn })}` : ''}{r.loop?.used ? ` · ${t('{n}% of 5h', { n: r.loop.used })}` : ''}</small>{(r.loop?.status === 'failed' || r.loop?.status === 'stopped') && r.loop.why && <small className="why">{r.loop.why}</small>}</span>
-            <span className="o" style={{ ['--c' as any]: `var(${runColor(r)})` }}>{outcome(r)}</span>
-          </button>
-        ))}
+        {!!fus.length && (
+          <>
+            <div className="lp-proj"><span>{t('Follow-ups')}</span></div>
+            {fus.map((f) => (
+              <button key={f.chatId} className={!follow && fu?.chatId === f.chatId ? 'lp-run lp-furow cur' : 'lp-run lp-furow'} onClick={() => (setFollow(null), openWorkflow(w.id, f.chatId))}>
+                <G d={I.fu} />
+                <span className="t"><span>{f.followUp?.title}</span><small>{f.at ? when(f.at) : t('Starting')} · {f.followUp?.runs.length === 1 ? t('1 run') : t('{n} runs', { n: f.followUp?.runs.length ?? 0 })}{f.status === 'running' || f.status === 'needs' ? <> · <span className="lp-fum">{f.status === 'needs' ? t('waiting on you') : t('working')}</span></> : ''}</small></span>
+              </button>
+            ))}
+          </>
+        )}
+        {pids.length > 1
+          ? pids.map((pid) => <div key={pid}><div className="lp-proj"><span>{pname(pid)}</span>{followLink(pid)}</div>{list.filter((r) => r.projectId === pid).map(row)}</div>)
+          : <>{pids[0] && <div className="lp-proj"><span />{followLink(pids[0])}</div>}{list.map(row)}</>}
         {filter === 'failed' && list.some((r) => r.loop?.status === 'failed') && <button className="lp-btn lp-out lp-retryall" onClick={() => list.forEach((r) => r.loop?.status === 'failed' && void call('loops:keep', r.chatId))}><G d={I.loop} />{t('Try all again')}</button>}
         {!list.length && <p className="quiet">{all.length ? t('None here.') : t('No runs yet. Run it now, or wait for its trigger.')}</p>}
       </div>
-      <div className="r">{cur ? <RunDetail r={cur} w={w} openChat={() => setChat(true)} /> : null}</div>
+      <div className="r">
+        {follow ? <FollowUp key={follow} w={w} runs={all.filter((r) => r.projectId === follow)} ticked={list.filter((r) => r.projectId === follow && (r.loop ? r.loop.status !== 'met' : r.status !== 'ok')).map((r) => r.chatId)} project={pname(follow)} close={() => setFollow(null)} />
+          : fu ? <FollowUpChat r={fu} />
+          : cur ? <RunDetail r={cur} w={w} openChat={(id) => (void loadChat(id ?? cur.chatId), setChat(id ?? cur.chatId))} /> : null}
+      </div>
     </div>
   )
 }
 
-function RunDetail({ r, w, openChat }: { r: WorkflowRun; w: Workflow; openChat: () => void }) {
+/** Follow up on a project's runs: tick them, say what to do, and a session starts in that project knowing them. */
+function FollowUp({ w, runs, ticked, project, close }: { w: Workflow; runs: WorkflowRun[]; ticked: string[]; project: string; close: () => void }) {
+  const [on, setOn] = useState<string[]>(ticked)
+  const [text, setText] = useState('')
+  const [model, setModel] = useState<ModelChoice | undefined>(w.model.accountId ? w.model : defaultModel() ?? undefined)
+  const [busy, setBusy] = useState(false)
+  const go = async () => {
+    if (!model || !on.length || !text.trim()) return
+    setBusy(true)
+    try {
+      const meta = await call('loops:followUp', w.id, on, text.trim(), model)
+      await keepInSessions(meta)
+      await refreshWorkflows()
+      openWorkflow(w.id, meta.id)
+    } catch (e) {
+      toast(errText(e))
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="lp-detail lp-follow">
+      <h3>{t('Follow up in a chat in {project}', { project })}</h3>
+      <p className="lp-dtitle">{t('A new session that knows these runs: their tickets, branches, and why each stopped.')}</p>
+      <div className="lp-folist">
+        {runs.map((r) => (
+          <label key={r.chatId} className="lp-check">
+            <input type="checkbox" checked={on.includes(r.chatId)} onChange={() => setOn(on.includes(r.chatId) ? on.filter((x) => x !== r.chatId) : [...on, r.chatId])} />
+            <span className="k">{r.loop?.item?.ref ?? ''}</span><span className="tt">{runTitle(r, w)}</span><small style={{ ['--c' as any]: `var(${runColor(r)})` }}>{outcome(r)}</small>
+          </label>
+        ))}
+      </div>
+      <textarea autoFocus rows={3} value={text} placeholder={t('What should it do with them? e.g. rebase the failed ones on main and fix what’s left')} onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && (e.preventDefault(), void go())} />
+      <div className="lp-acts">
+        <AgentPick value={model} none={t('Pick an agent')} set={(m) => m && setModel(m)} noReset />
+        <span className="grow" />
+        <button className="lp-btn lp-out" onClick={close}>{t('Cancel')}</button>
+        <button className="lp-btn pri" disabled={busy || !model || !on.length || !text.trim()} onClick={() => void go()}><G d={I.play} />{t('Start the chat')}</button>
+      </div>
+    </div>
+  )
+}
+
+/** A follow-up session, beside the runs: its chat, and the way to it in Sessions. */
+function FollowUpChat({ r }: { r: WorkflowRun }) {
+  const chat = useApp((s) => s.chats[r.chatId])
+  if (!chat) return null
+  const inSessions = async () => {
+    const pid = chat.meta.projectId
+    await openProject(pid)
+    await keepInSessions(chat.meta)
+    set({ view: 'sessions' })
+    const ws = get().ws[pid]
+    const pane = ws && Object.values(ws.panes).find((p) => p.chatId === r.chatId)
+    const s = pane && ws.sessions.find((x) => x.panes.includes(pane.sid))
+    if (s) switchSession(pid, s.id)
+  }
+  return (
+    <section className="pane focus wrun lp-chat">
+      <header className="ph">
+        <b>{chat.meta.title}</b>
+        <span className="pmeta">{modelLabel(chat.meta.model)}</span>
+        <button className="lp-btn lp-out sm" onClick={() => void inSessions()}><G d={I.ext} />{t('Open in Sessions')}</button>
+      </header>
+      <ChatPane pid={chat.meta.projectId} chatId={r.chatId} focused />
+    </section>
+  )
+}
+
+function RunDetail({ r, w, openChat }: { r: WorkflowRun; w: Workflow; openChat: (chatId?: string) => void }) {
   const l = r.loop
   const head = !l ? outcome(r)
     : l.status === 'running' ? (r.status === 'needs' ? t('Waiting on you in its chat') : t('Working · turn {n}', { n: l.turn + 1 }))
@@ -1297,13 +1430,27 @@ function RunDetail({ r, w, openChat }: { r: WorkflowRun; w: Workflow; openChat: 
         <div className="lp-did"><h4>{t('Turn by turn')}</h4><ol>{l.did.map((d, n) => <li key={n}>{d}</li>)}</ol></div>
       )}
       {(l?.status === 'failed' || l?.status === 'stopped') && <QuickFix key={r.chatId} chatId={r.chatId} />}
+      {(r.steps ?? []).map((x) => (
+        <div key={x.chatId} className="lp-linked">
+          <G d={I.bot} />
+          <span className="t"><b>{t('Then: agent step')}</b><small>{[x.at ? when(x.at) : '', x.status === 'running' ? t('working') : x.status === 'needs' ? t('waiting on you') : x.status === 'ok' ? t('Done') : x.status === 'error' ? t('Failed') : t('Stopped')].filter(Boolean).join(' · ')}</small></span>
+          <button className="lp-btn lp-out sm" onClick={() => openChat(x.chatId)}><G d={I.chat} />{t('Open its chat')}</button>
+        </div>
+      ))}
+      {(w.followUps ?? []).filter((f) => f.followUp?.runs.includes(r.chatId)).map((f) => (
+        <div key={f.chatId} className="lp-linked">
+          <G d={I.fu} />
+          <span className="t"><b>{t('Followed up in “{title}”', { title: f.followUp!.title })}</b><small>{[f.at ? when(f.at) : '', f.status === 'running' ? t('working') : f.status === 'needs' ? t('waiting on you') : '', (f.followUp!.runs.length === 2 ? t('with 1 other run') : f.followUp!.runs.length > 2 ? t('with {n} other runs', { n: f.followUp!.runs.length - 1 }) : '')].filter(Boolean).join(' · ')}</small></span>
+          <button className="lp-btn lp-out sm" onClick={() => openWorkflow(w.id, f.chatId)}><G d={I.chat} />{t('Open it')}</button>
+        </div>
+      ))}
       <div className="lp-acts">
         {l?.status === 'paused' && <button className="lp-btn pri" onClick={() => void call('loops:keep', r.chatId)}>{t('Keep going, 6 more turns')}</button>}
         {l?.status === 'waiting' && <button className="lp-btn pri" onClick={() => void call('loops:now', r.chatId)}>{t('Start now anyway')}</button>}
         {l?.pr && <button className="lp-btn pri" onClick={() => window.open(l.pr)}>{t('Review PR')}</button>}
         {l?.status === 'paused' && <button className="lp-btn lp-out" title={t('Fixed it in the chat? Run what comes after it (the PR, say) and mark it done, its checks aside.')} onClick={() => void call('loops:finish', r.chatId)}><G d={I.check} />{t('Finish it')}</button>}
         {/* one primary: the run's own next step, else the chat */}
-        <button className={l?.status === 'paused' || l?.status === 'waiting' || l?.status === 'failed' || l?.status === 'stopped' || l?.pr ? 'lp-btn lp-out' : 'lp-btn pri'} onClick={openChat}><G d={I.chat} />{t('Open the chat')}</button>
+        <button className={l?.status === 'paused' || l?.status === 'waiting' || l?.status === 'failed' || l?.status === 'stopped' || l?.pr ? 'lp-btn lp-out' : 'lp-btn pri'} onClick={() => openChat()}><G d={I.chat} />{t('Open the chat')}</button>
         {l?.item?.url && <button className="lp-btn lp-out" onClick={() => window.open(l.item!.url)}><G d={I.ext} />{t('Open the ticket')}</button>}
         {(l?.status === 'running' || l?.status === 'paused' || l?.status === 'waiting') && <button className="lp-btn lp-out" onClick={() => void call('loops:stop', r.chatId)}><G d={I.stop} />{t('Stop, keep the branch')}</button>}
       </div>
@@ -1328,8 +1475,8 @@ function QuickFix({ chatId }: { chatId: string }) {
   )
 }
 
-function RunChat({ r, back }: { r: WorkflowRun; back: () => void }) {
-  const chat = useApp((s) => s.chats[r.chatId])
+function RunChat({ chatId, back }: { chatId: string; back: () => void }) {
+  const chat = useApp((s) => s.chats[chatId])
   if (!chat) return null
   return (
     <section className="pane focus wrun lp-chat">
@@ -1338,7 +1485,7 @@ function RunChat({ r, back }: { r: WorkflowRun; back: () => void }) {
         <b>{chat.meta.title}</b>
         <span className="pmeta">{modelLabel(chat.meta.model)}</span>
       </header>
-      <ChatPane pid={chat.meta.projectId} chatId={r.chatId} focused />
+      <ChatPane pid={chat.meta.projectId} chatId={chatId} focused />
     </section>
   )
 }

@@ -283,6 +283,8 @@ export interface ChatMeta {
   doing?: string
   /** A loop's run (with workflowId): its turns, last check and state. */
   loop?: LoopRun
+  /** A session that follows up on runs of a loop (started from its Runs): the loop and the runs' chats. */
+  followUp?: { loopId: string; runs: string[] }
 }
 
 /** A recorded meeting: ~/those-guys/meetings/<id>/ holds meeting.json, transcript.md and (once summarized) summary.md. */
@@ -573,6 +575,7 @@ export interface Workflow {
   error?: string // the recipe couldn't be read; it never runs
   modelGone?: string // the pinned model the agent no longer offers; runs use its default
   runs?: WorkflowRun[] // newest first
+  followUps?: WorkflowRun[] // sessions that follow up on its runs, newest first
 }
 
 export interface WorkflowRun {
@@ -583,6 +586,10 @@ export interface WorkflowRun {
   status: 'running' | 'needs' | 'ok' | 'error' | 'stopped'
   /** A loop's run: how far it got and why it stopped. */
   loop?: LoopRun
+  /** A loop run's agent steps (Then): each its own chat in the run's folder. */
+  steps?: { chatId: string; status: WorkflowRun['status']; at: number }[]
+  /** A follow-up session (in `followUps`): its title and the runs it covers. */
+  followUp?: { title: string; runs: string[] }
 }
 
 /** The app's bell: something waiting on you, newest first (loops write to it). */
@@ -657,7 +664,7 @@ export interface LoopState {
 }
 
 /**
- * A loop's When from an app: an issue assigned to you in Jira or Linear (`types`, project keys and, on Jira, `reporters` narrow it), or a
+ * A loop's When from an app: an issue assigned to you in Jira or Linear (`types`, project keys and, on Jira, `reporters` and `statuses` narrow it), or a
  * Slack message (`on`: you react with `emoji`, someone mentions the app, a new message, a DM to the app) in `channels`
  * ([] = any it's in), counting only your own reaction or message when `who` is 'me'.
  */
@@ -667,6 +674,8 @@ export interface LoopSource {
   projects: string[]
   /** Jira: only issues one of these reported (a part of their name, any case or accent). */
   reporters?: string[]
+  /** Jira: only issues in one of these statuses (any case); resolved ones too, so Done works. */
+  statuses?: string[]
   on?: 'react' | 'mention' | 'message' | 'dm'
   emoji?: string
   channels?: string[]

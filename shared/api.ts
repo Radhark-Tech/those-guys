@@ -314,6 +314,7 @@ export interface Calls {
   'loops:now': (chatId: string) => void
   /** You say the run is done: its Then runs (the PR, say), its checks aside. */
   'loops:finish': (chatId: string) => void
+  'loops:followUp': (loopId: string, chatIds: string[], text: string, model: ModelChoice) => ChatMeta
   'loops:stop': (chatId: string) => void
   /** A loop that paused itself after 3 errors goes back on. */
   'loops:resume': (id: string) => void
@@ -364,6 +365,7 @@ export interface Calls {
   'tasks:base': (projectId: string) => string | undefined
   /** The open issues assigned to you in the connected trackers, read only. */
   'tasks:issues': () => { tasks: Task[]; errors: Record<string, string> }
+  'tasks:jiraFields': () => { types: string[]; statuses: string[]; projects: string[]; reporters: string[] }
   'tasks:trackers': () => { jira: { site: string; name: string; who: string }[]; linear: string | null; atlassian: boolean }
   'tasks:connect': (tracker: 'jira' | 'linear', token: string, site?: string, email?: string) => string
   'tasks:disconnect': (tracker: 'jira' | 'linear', site?: string) => void
@@ -729,6 +731,7 @@ export const ARGS: { [K in CallName]: string } = {
   'loops:keep': 's',
   'loops:now': 's',
   'loops:finish': 's',
+  'loops:followUp': 's s[] s o',
   'loops:stop': 's',
   'loops:resume': 's',
   'loops:state': '',
@@ -757,6 +760,7 @@ export const ARGS: { [K in CallName]: string } = {
   'tasks:start': 's s s s?',
   'tasks:base': 's',
   'tasks:issues': '',
+  'tasks:jiraFields': '',
   'tasks:trackers': '',
   'tasks:connect': 'jira|linear s s? s?',
   'tasks:disconnect': 'jira|linear s?',
@@ -957,6 +961,7 @@ export const LoopPartsSchema = z.object({
   source: z.object({
     kind: z.enum(['jira', 'linear', 'slack']), types: z.array(z.string().trim().min(1).max(60)).max(20), projects: z.array(z.string().trim().min(1).max(20)).max(30),
     reporters: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+    statuses: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
     on: z.enum(['react', 'mention', 'message', 'dm']).optional(), emoji: z.string().trim().max(80).optional(), channels: z.array(z.string().trim().min(1).max(80)).max(30).optional(), who: z.enum(['me', 'anyone']).optional(),
   }).nullable().optional(),
   onlyIf: z.string().trim().max(400).optional(),

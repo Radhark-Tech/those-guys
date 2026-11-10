@@ -2,7 +2,7 @@ import { describe, it, expect, test, vi } from 'vitest'
 
 vi.mock('../sidecar/host', () => ({ Window: { ofPage: () => null }, notify: () => {}, desktop: {} }))
 const store = vi.hoisted(() => ({ save: vi.fn(), appendLine: vi.fn(), appendLineAsync: vi.fn(async (_f: string, _e: unknown) => {}), flushAppends: vi.fn(async () => {}) }))
-vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: store.save, appendLine: store.appendLine, appendLineAsync: store.appendLineAsync, flushAppends: store.flushAppends, appending: () => false, readLines: () => [] }))
+vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: store.save, appendLine: store.appendLine, appendLineAsync: store.appendLineAsync, flushAppends: store.flushAppends, appending: () => false, readLines: () => [], dataDir: () => '/nonexistent-tg-test' }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => ({ id, provider: id === 'codex' ? 'codex' : 'claude', label: 'a' }) }))
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 const runClaude = vi.hoisted(() => vi.fn(async (o: any) => o.emit({ t: 'turn_end' })))
@@ -369,4 +369,18 @@ test('a fork copies the log and branches the agent session off on its first turn
   expect(runClaude).toHaveBeenLastCalledWith(expect.objectContaining({ resume: 's2', fork: undefined }))
   await sendMessage(chat.id, 'back here')
   expect(runClaude).toHaveBeenLastCalledWith(expect.objectContaining({ resume: 's1', fork: undefined }))
+})
+
+describe("a loop's runs", () => {
+  it("list an agent step under the run whose folder and ticket it shares, not as a run of its own", () => {
+    const m = { accountId: 'a1', model: 'm', effort: 'low' } as const
+    const loop = (ref: string) => ({ loopId: 'lp', turn: 1, max: 12, status: 'met' as const, item: { ref, title: ref, url: '', source: 'jira' as const } })
+    const a = createChat('p', m, 'auto', { title: 'API-1 · fix', workflowId: 'lp', cwd: '/w', loop: loop('API-1') })
+    const b = createChat('p', m, 'auto', { title: 'API-2 · fix', workflowId: 'lp', cwd: '/w', loop: loop('API-2') })
+    const step = createChat('p', m, 'auto', { title: 'API-2 · Bugs · step', workflowId: 'lp', cwd: '/w' })
+    const runs = runsOf('lp')
+    expect(runs.map((r) => r.chatId).sort()).toEqual([a.id, b.id].sort())
+    expect(runs.find((r) => r.chatId === b.id)?.steps?.map((x) => x.chatId)).toEqual([step.id])
+    expect(runs.find((r) => r.chatId === a.id)?.steps).toBeUndefined()
+  })
 })

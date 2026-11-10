@@ -255,6 +255,20 @@ export function disconnectTracker(k: Tracker, site?: string) {
   save('atlassian.json', accts().filter((a) => left.some((c) => c.account === a.id)))
 }
 
+/** What a Jira loop's When can pick from, across every site: issue types, statuses and project keys, and who reported your recent tickets. */
+export async function jiraFields(): Promise<{ types: string[]; statuses: string[]; projects: string[]; reporters: string[] }> {
+  const names = (xs: unknown) => [...new Set((Array.isArray(xs) ? xs : []).map((x: any) => String(x?.name ?? '')).filter(Boolean))]
+  const per = await Promise.all(jiras().map(async (c) => {
+    const k = { ...c, token: c.token && (await secrets.unseal(c.token)) }
+    const get = (path: string) => jira(k, path).catch(() => null)
+    const [types, statuses, projects, mine] = await Promise.all([get('/rest/api/3/issuetype'), get('/rest/api/3/status'), get('/rest/api/3/project/search?maxResults=100'),
+      get(`/rest/api/3/search/jql?jql=${encodeURIComponent('assignee = currentUser() ORDER BY updated DESC')}&fields=reporter&maxResults=100`)])
+    return { types: names(types), statuses: names(statuses), projects: (projects?.values ?? []).map((p: any) => String(p.key)), reporters: (mine?.issues ?? []).map((x: any) => String(x.fields?.reporter?.displayName ?? '')).filter(Boolean) }
+  }))
+  const all = (k: 'types' | 'statuses' | 'projects' | 'reporters') => [...new Set(per.flatMap((x) => x[k]))].sort((a, b) => a.localeCompare(b))
+  return { types: all('types'), statuses: all('statuses'), projects: all('projects'), reporters: all('reporters') }
+}
+
 /** Whether Jira or Linear is connected: either is enough for a review to read the issue a PR names. */
 export const trackerConnected = () => jiras().length > 0 || !!conn('linear')
 
@@ -285,8 +299,11 @@ export async function trackerIssue(ref: string): Promise<{ source: 'jira' | 'lin
   }
 }
 
-/** Open issues assigned to you in each connected tracker (every Jira site), with Tasks' marks; one that fails says why in `errors`, by site for Jira. */
-export async function trackerIssues(): Promise<{ tasks: Task[]; errors: Record<string, string> }> {
+/**
+ * Open issues assigned to you in each connected tracker (every Jira site), with Tasks' marks; one that fails says why in `errors`, by site for Jira.
+ * `statuses`: on Jira, also the resolved ones in these (a loop on Done tickets).
+ */
+export async function trackerIssues(statuses: string[] = []): Promise<{ tasks: Task[]; errors: Record<string, string> }> {
   const errors: Record<string, string> = {}
   const get = async (k: string, f: () => Promise<Task[]>) => {
     try {
@@ -300,7 +317,7 @@ export async function trackerIssues(): Promise<{ tasks: Task[]; errors: Record<s
   const all = await Promise.all([
     ...jiras().map((c) => get(c.site, async () => {
       const host = new URL(c.site).host
-      const r = await jira({ ...c, token: c.token && (await secrets.unseal(c.token)) }, `/rest/api/3/search/jql?jql=${encodeURIComponent('assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC')}&fields=summary,duedate,project,status,priority,issuetype,reporter&maxResults=50`)
+      const r = await jira({ ...c, token: c.token && (await secrets.unseal(c.token)) }, `/rest/api/3/search/jql?jql=${encodeURIComponent(`assignee = currentUser() AND ${statuses.length ? `(resolution = Unresolved OR status in (${statuses.map((x) => JSON.stringify(x)).join(', ')}))` : 'resolution = Unresolved'} ORDER BY updated DESC`)}&fields=summary,duedate,project,status,priority,issuetype,reporter&maxResults=50`)
       return (r.issues ?? []).map(({ key, fields: f }: any): Task => ({
         key: `j:${host}:${key}`, source: 'jira', text: String(f?.summary ?? key), due: f?.duedate ?? undefined, label: f?.project?.name, ref: key, url: `${c.site}/browse/${key}`, mine: true,
         status: f?.status?.name, priority: f?.priority?.name, kind: f?.issuetype?.name, reporter: f?.reporter?.displayName, doing: f?.status?.statusCategory?.key === 'indeterminate',

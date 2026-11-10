@@ -19,6 +19,7 @@ vi.mock('./chats', () => ({
   send: () => {},
   getChat: () => ({ entries: [] }),
   runsOf: () => fake.runs,
+  followUpsOf: () => [],
   sendMessage: async (_id: string, text: string) => void fake.sent.push(text),
   createChat: (projectId: string, model: unknown, mode: string, extra: any) => {
     const meta = { id: `c${fake.created.length}`, projectId, model, mode, ...extra }
@@ -46,7 +47,7 @@ describe('recipes', () => {
   })
   it("round-trips a loop's parts, and leaves a plain workflow's file as it was", () => {
     const loop: Workflow = {
-      ...wf, schedule: null, projects: [], source: { kind: 'jira', types: ['Bug'], projects: ['API', 'WEB'], reporters: ['Assíria'] }, onlyIf: 'a real defect',
+      ...wf, schedule: null, projects: [], source: { kind: 'jira', types: ['Bug'], projects: ['API', 'WEB'], reporters: ['Assíria'], statuses: ['Done'] }, onlyIf: 'a real defect',
       projectMap: { API: '/a/one', WEB: '/b/two' }, until: ['A new test reproduces it', 'No existing test changed'], check: 'bun test', checker: { accountId: 'codex-1', model: 'gpt-5', effort: 'high' }, acceptance: true,
       turns: 8, pct5h: 10, pctWeek: 3, draftPr: true, notifyPause: true, flagIf: ['It touched a migration'],
     }
