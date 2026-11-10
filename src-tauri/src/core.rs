@@ -2101,6 +2101,27 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 save_json(data_dir, "projects.json", &json!(saved)).map(|_| Value::Null)
             })
         }
+        "projects:recent" => {
+            // closed projects whose folder is still there, last closed first
+            let mut closed: Vec<Value> = load_projects(data_dir)
+                .into_iter()
+                .filter(|p| p.get("closed").and_then(Value::as_bool).unwrap_or(false))
+                .filter(|p| p.get("path").and_then(Value::as_str).is_some_and(|path| Path::new(path).is_dir()))
+                .map(|mut p| {
+                    p["closed"] = Value::Bool(false);
+                    p
+                })
+                .collect();
+            closed.sort_by_key(|p| std::cmp::Reverse(p.get("closedAt").and_then(Value::as_u64).unwrap_or(0)));
+            closed.truncate(10);
+            Ok(visible_projects(closed))
+        }
+        "projects:reopen" => {
+            let Some(path) = args.first().and_then(Value::as_str) else {
+                return Some(Err("projects:reopen: missing path".into()));
+            };
+            open_project(data_dir, path)
+        }
         "projects:startDir" => Ok(Value::String(slash(&project_start_dir(data_dir)))),
         "projects:close" => {
             let Some(id) = args.first().and_then(Value::as_str) else {
@@ -2115,6 +2136,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                     return Err("Unknown project".into());
                 };
                 project["closed"] = Value::Bool(true);
+                project["closedAt"] = json!(SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0));
                 save_json(data_dir, "projects.json", &json!(saved)).map(|_| Value::Null)
             })
         }

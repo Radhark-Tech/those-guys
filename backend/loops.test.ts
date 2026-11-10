@@ -1,23 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const fake = vi.hoisted(() => ({ limits: {} as Record<string, any>, prefs: {} as Record<string, any>, state: {} as Record<string, any> }))
+const fake = vi.hoisted(() => ({ limits: {} as Record<string, any>, prefs: {} as Record<string, any>, state: {} as Record<string, any>, workflows: [] as any[], tasks: [] as any[], chats: [] as any[], started: [] as string[] }))
 vi.mock('../sidecar/host', () => ({ notify: () => {} }))
 vi.mock('./accounts', () => ({ getAccount: () => ({ id: 'a', provider: 'claude' }) }))
 vi.mock('./agents/models', () => ({ resolveModel: (_a: unknown, m: string) => ({ model: m }) }))
 vi.mock('./agents/turn', () => ({ oneTurn: async () => '' }))
-vi.mock('./chats', () => ({ getLimits: () => fake.limits, send: () => {}, allChats: () => [], getChat: () => ({ entries: [] }), update: () => {}, noteIn: () => {}, refreshLimits: async () => {}, cheapOnce: async () => '', createChat: () => ({}), interrupt: () => {}, isBusy: () => false, sendMessage: async () => {}, showApp: () => false }))
+vi.mock('./chats', () => ({ getLimits: () => fake.limits, send: () => {}, allChats: () => fake.chats, getChat: () => ({ entries: [] }), update: () => {}, noteIn: () => {}, refreshLimits: async () => {}, cheapOnce: async () => '', createChat: (_p: string, _m: unknown, _mode: unknown, o: any) => (fake.started.push(o.loop.item.ref), { id: o.loop.item.ref }), interrupt: () => {}, isBusy: () => false, sendMessage: async () => {}, showApp: () => false }))
 vi.mock('./inbox', () => ({ addInbox: () => {}, clearRun: () => {} }))
 vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
 vi.mock('./log', () => ({ log: () => {} }))
 vi.mock('./platform', () => ({ execIn: async () => ({ stdout: '', stderr: '' }) }))
 vi.mock('./ship', () => ({ openDraftPr: async () => '' }))
 vi.mock('./store', () => ({ load: () => fake.state, save: (_n: string, d: any) => void (fake.state = d) }))
-vi.mock('./tasks', () => ({ trackerIssue: async () => null, trackerIssues: async () => ({ tasks: [], errors: {} }) }))
-vi.mock('./workflows', () => ({ home: () => '/h', listWorkflows: () => [], projectIdFor: () => undefined, slug: (s: string) => s, UNATTENDED: () => '', workspaceOf: (id: string) => `/h/w/${id}` }))
+vi.mock('./tasks', () => ({ trackerIssue: async () => null, trackerIssues: async () => ({ tasks: fake.tasks, errors: {} }) }))
+vi.mock('./workflows', () => ({ home: () => '/h', listWorkflows: () => fake.workflows, projectIdFor: () => undefined, slug: (s: string) => s, UNATTENDED: () => '', workspaceOf: (id: string) => `/h/w/${id}` }))
 vi.mock('./worktrees', () => ({ loopTree: async () => '/tree' }))
 vi.mock('./brain', () => ({ learn: () => {}, used: () => {} }))
 vi.mock('./slack', () => ({}))
-import { gate, parseVerdict, rise, shareOf, slackMatches } from './loops'
+import { gate, parseVerdict, pollSources, rise, shareOf, slackMatches } from './loops'
 import type { LoopRun, LoopSource, Workflow } from '../shared/types'
 
 const H = 3_600_000
@@ -100,5 +100,30 @@ describe('a Slack message starting a run', () => {
     expect(slackMatches({ ...msg, on: 'dm' }, { ...m, channel: 'D1', channel_type: 'im' }, '')).toBe(true)
     expect(slackMatches({ ...msg, on: 'mention' }, { ...m, type: 'app_mention' }, 'bugs')).toBe(true)
     expect(slackMatches({ kind: 'jira', types: [], projects: [] }, m, 'bugs')).toBe(false)
+  })
+})
+
+describe('polling a tracker', () => {
+  const tix = ['A-1', 'A-2', 'A-3'].map((ref) => ({ ref, title: ref, url: '', source: 'jira', kind: 'Bug', project: 'A' }))
+  const loop = (more: Partial<Workflow>) => ({ id: 'bugs', name: 'Bugs', enabled: true, projects: [], model: { accountId: 'a', model: 'm', effort: 'low' }, mode: 'auto', source: { kind: 'jira', types: [], projects: [] }, ...more }) as unknown as Workflow
+  const touched = () => [...fake.started, ...((fake.state.bugs?.skipped ?? []) as { ref: string }[]).map((x) => x.ref)].sort()
+  beforeEach(() => { fake.state = {}; fake.tasks = tix; fake.chats = []; fake.started = [] })
+
+  it('only marks the tickets already there on its first look', async () => {
+    fake.workflows = [loop({})]
+    await pollSources()
+    expect(touched()).toEqual([])
+    expect(fake.state.bugs.seen).toEqual(['A-1', 'A-2', 'A-3'])
+  })
+  it('with backlog, runs them too, bar one it ran already, and only once', async () => {
+    fake.workflows = [loop({ backlog: true })]
+    fake.state = { bugs: { primed: true, seen: ['A-1', 'A-2', 'A-3'] } }
+    fake.chats = [{ id: 'c', loop: { loopId: 'bugs', item: { ref: 'A-2' } } }]
+    await pollSources()
+    expect(touched()).toEqual(['A-1', 'A-3'])
+    fake.started = []
+    fake.state.bugs.skipped = []
+    await pollSources()
+    expect(touched()).toEqual([])
   })
 })

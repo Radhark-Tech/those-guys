@@ -630,7 +630,7 @@ async fn notify_sidecar_change(state: &Shared, name: &str, args: &[Value]) {
         sidecar.when_up().await;
         match name.as_str() {
             "projects:close" => sidecar.notify("project.closed", json!({ "id": id })).await,
-            "projects:create" | "projects:open" | "projects:rename" | "projects:order" => {
+            "projects:create" | "projects:open" | "projects:reopen" | "projects:rename" | "projects:order" => {
                 sidecar.notify("projects.changed", Value::Null).await
             }
             "prefs:set" => sidecar.notify("prefs.changed", patch).await,

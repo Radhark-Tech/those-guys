@@ -176,11 +176,15 @@ export function ProjectTabs({ i }: { i: number }) {
           <small>{projects.length}</small>
         </button>
       )}
-      <button className="padd" title={t('New project or open a folder')} aria-label={t('New project or open a folder')} onClick={(e) => menuAt(e.currentTarget, [
+      <button className="padd" title={t('New project or open a folder')} aria-label={t('New project or open a folder')} onClick={async (e) => { const el = e.currentTarget, recent = await call('projects:recent').catch(() => []); menuAt(el, [
         { icon: <Stroke d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5zM12 10.5v5M9.5 13h5" />, label: t('New project…'), onClick: here(() => setCreating('new')) },
         { icon: <Stroke d="M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9" />, label: t('Clone a repo…'), onClick: here(() => setCreating('clone')) },
         { icon: <Stroke d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" />, label: t('Open a folder…'), onClick: here(addProject) },
-      ])}>
+        ...(recent.length ? [{ icon: <Stroke d={CLOCK_D} />, label: t('Open recent'), onClick: (): MenuItem[] => [
+          { heading: t('Recent') },
+          ...recent.map((p) => ({ icon: <i className="pdot" style={{ ['--c' as any]: `var(${p.color})` }} />, label: p.name, onClick: here(() => call('projects:reopen', p.path).then(showProject).catch((x) => toast(errText(x)))) })),
+        ] }] : []),
+      ]) }}>
         <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
       </button>
       {i === n - 1 && <><McpButton /><PortsButton /><BellButton /><SettingsButton /></>}
@@ -214,6 +218,7 @@ const SPLIT = 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 
 const SIDE_L = 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 4v16'
 const SIDE_R = 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM15 4v16'
 
+const CLOCK_D = 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2'
 const CHECK = 'M5 12.5l4.5 4.5L19 7.5'
 const Stroke = ({ d }: { d: string }) => (
   <svg className="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>

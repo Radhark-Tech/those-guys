@@ -444,6 +444,15 @@ function LoopPage({ initial: raw, isNew, ask, onLeave }: { initial: Workflow; is
 function TryWhen({ source, onlyIf }: { source: LoopSource; onlyIf?: string }) {
   const [r, setR] = useState<{ items: { ref: string; title: string; url: string; runs: boolean }[]; more: number; error?: string } | 'busy' | null>(null)
   const go = () => (setR('busy'), call('loops:test', source, onlyIf?.trim() || undefined).then(setR, (e) => setR({ items: [], more: 0, error: errText(e) })))
+  const [busyMore, setBusyMore] = useState(false)
+  // the rest after the first 8, added below them
+  const more = () => {
+    if (!r || r === 'busy') return
+    setBusyMore(true)
+    call('loops:test', source, onlyIf?.trim() || undefined, r.items.length)
+      .then((x) => setR({ ...x, items: [...r.items, ...x.items] }), (e) => setR({ ...r, error: errText(e) }))
+      .finally(() => setBusyMore(false))
+  }
   return (
     <div className="lp-try">
       <button className="lp-btn sm" disabled={r === 'busy'} onClick={go}><G d={I.play} />{r === 'busy' ? t('Checking tickets…') : t('Try it on my tickets')}</button>
@@ -456,7 +465,7 @@ function TryWhen({ source, onlyIf }: { source: LoopSource; onlyIf?: string }) {
               <G d={x.runs ? I.check : I.x} /><span className="k">{x.ref}</span><span className="tt">{x.title}</span><small>{x.runs ? t('runs') : t('skipped')}</small>
             </a>
           ))}
-          {r.more > 0 && <p className="quiet">{t('and {n} more', { n: r.more })}</p>}
+          {r.more > 0 && <button className="link q more" disabled={busyMore} onClick={more}>{busyMore ? t('Checking tickets…') : t('and {n} more', { n: r.more })}</button>}
         </>
       )}
     </div>
@@ -498,7 +507,7 @@ const BW = 210, BH = 88, COL = 260, ROW = 124, PAD = 40
 const ACT_KINDS = ['pr', 'slack', 'notify', 'agent', 'command'] as const
 const actName = (k: ThenAction['kind']) => (k === 'pr' ? t('Draft PR') : k === 'slack' ? t('Slack message') : k === 'notify' ? t('Notification') : k === 'agent' ? t('Agent step') : t('Command'))
 const ACT_ICON: Record<ThenAction['kind'], string> = { pr: I.pr, slack: I.chat, agent: I.bot, command: I.term, notify: I.bell }
-const actTitle = (a: ThenAction) => a.kind === 'pr' ? t('Open a draft PR') : a.kind === 'slack' ? (a.to && a.to !== 'me' ? t('Post in {channel}', { channel: `#${a.to.replace(/^#/, '')}` }) : t('Message me on Slack')) : a.kind === 'agent' ? t('Agent step') : a.kind === 'notify' ? t('Notify me on macOS') : t('Run a command')
+const actTitle = (a: ThenAction) => a.kind === 'pr' ? (a.ready ? t('Open a PR') : t('Open a draft PR')) : a.kind === 'slack' ? (a.to && a.to !== 'me' ? t('Post in {channel}', { channel: `#${a.to.replace(/^#/, '')}` }) : t('Message me on Slack')) : a.kind === 'agent' ? t('Agent step') : a.kind === 'notify' ? t('Notify me on macOS') : t('Run a command')
 const actSub = (a: ThenAction) => a.text?.trim().split('\n')[0] || (a.kind === 'pr' ? t('from the run’s branch') : a.kind === 'slack' ? t('its last reply') : a.kind === 'notify' ? t('the PR link, or its last reply') : t('Click to set it up'))
 const line1 = (s: string, n = 70) => { const x = s.trim().split('\n')[0]; return x.length > n ? `${x.slice(0, n - 1)}…` : x }
 
@@ -584,9 +593,32 @@ function BuildTab({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: Pa
   const bw = Math.max(...xs.map((p) => p[0] + BW)) + PAD
   const bh = Math.max(...xs.map((p) => p[1] + BH)) + PAD + 70
   const sc = Math.max(0.75, Math.min(1, (box.w - 8) / bw, (box.h - 70) / bh))
+  // the board's pan (x, y) and zoom on top of the fit (z); scale = sc * z
+  const [v, setV] = useState({ x: 0, y: 0, z: 1 })
+  const scale = sc * v.z
+  const scRef = useRef(sc)
+  scRef.current = sc
+  /** Zoom by `k` keeping the board point under (cx, cy), in the board's own pixels, where it is. */
+  const zoomAt = (k: number, cx: number, cy: number) => setV((o) => {
+    const s0 = scRef.current * o.z, z = Math.min(2 / scRef.current, Math.max(0.3 / scRef.current, o.z * k)), s1 = scRef.current * z
+    return { z, x: cx - ((cx - o.x) * s1) / s0, y: cy - ((cy - o.y) * s1) / s0 }
+  })
+  useEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    // pinch (ctrlKey on a trackpad) or ⌘/ctrl + wheel zooms at the pointer; any other wheel or two-finger scroll pans
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const r = el.getBoundingClientRect()
+      if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top)
+      else setV((o) => ({ ...o, x: o.x - e.deltaX, y: o.y - e.deltaY }))
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [])
   const point = (e: { clientX: number; clientY: number }) => {
     const r = scroller.current!.querySelector('.lp-inner')!.getBoundingClientRect()
-    return [(e.clientX - r.left) / sc, (e.clientY - r.top) / sc] as [number, number]
+    return [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale] as [number, number]
   }
   const drag = useRef<{ id: string; dx: number; dy: number; moved: boolean; to?: [number, number] } | null>(null)
   const down = (e: React.PointerEvent, id: string) => {
@@ -604,15 +636,14 @@ function BuildTab({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: Pa
     setSel(null)
     setSpot(null)
     const el = scroller.current!
-    pan.current = { x: e.clientX, y: e.clientY, l: el.scrollLeft, t: el.scrollTop }
+    pan.current = { x: e.clientX, y: e.clientY, l: v.x, t: v.y }
     el.setPointerCapture(e.pointerId)
     el.classList.add('panning')
   }
   const move = (e: React.PointerEvent) => {
     const p = pan.current
     if (p) {
-      scroller.current!.scrollLeft = p.l - (e.clientX - p.x)
-      scroller.current!.scrollTop = p.t - (e.clientY - p.y)
+      setV((o) => ({ ...o, x: p.l + e.clientX - p.x, y: p.t + e.clientY - p.y }))
       return
     }
     const l = linkRef.current
@@ -685,13 +716,25 @@ function BuildTab({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: Pa
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
   })
+  const [sideW, setSideW] = useState(() => Number(localStorage.getItem('lp-side')) || 380)
+  // the side panel's left edge, dragged: its width, kept for next time
+  const resizeSide = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    const grip = e.currentTarget, box = grip.closest('.lp-canvas')!.getBoundingClientRect()
+    grip.setPointerCapture(e.pointerId)
+    let w = sideW
+    const move = (m: PointerEvent) => setSideW((w = Math.round(Math.min(Math.max(box.right - m.clientX, 300), box.width - 320))))
+    const up = () => { grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); localStorage.setItem('lp-side', String(w)) }
+    grip.addEventListener('pointermove', move)
+    grip.addEventListener('pointerup', up)
+  }
   const MARKER: Record<string, string> = { n: 'var(--faint)', ok: 'var(--ok)', fail: 'var(--err)', loop: 'var(--shell)' }
   return (
-    <div className="lp-canvas">
+    <div className="lp-canvas" style={{ ['--side' as any]: `${sideW}px` }}>
       <div className="lp-cvwrap">
-        <div className="lp-cv" ref={scroller} onPointerMove={move} onPointerUp={up} onPointerLeave={up} onPointerDown={grab}>
-          <div style={{ width: Math.max(bw * sc, box.w) + box.w / 2, height: Math.max(bh * sc, box.h) + box.h / 2 }}>{/* room past the boxes, so there's always somewhere to pan */}
-            <div className="lp-inner" style={{ width: bw, height: bh, transform: `scale(${sc})` }}>
+        <div className="lp-cv" ref={scroller} style={{ backgroundPosition: `${v.x}px ${v.y}px`, backgroundSize: `${20 * scale}px ${20 * scale}px` }} onPointerMove={move} onPointerUp={up} onPointerLeave={up} onPointerDown={grab}>
+          <div>
+            <div className="lp-inner" style={{ width: bw, height: bh, transform: `translate(${v.x}px, ${v.y}px) scale(${scale})` }}>
               <svg className="lp-arrows" width={bw} height={bh}>
                 <defs>{Object.entries(MARKER).map(([k, c]) => <marker key={k} id={`lp-ah-${k}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style={{ fill: c }} /></marker>)}</defs>
                 {arrows.map((r) => {
@@ -724,6 +767,11 @@ function BuildTab({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: Pa
             </div>
           </div>
         </div>
+        <div className="lp-zoom">
+          <button title={t('Zoom out')} aria-label={t('Zoom out')} onClick={() => zoomAt(1 / 1.2, box.w / 2, box.h / 2)}><G d="M5 12h14" /></button>
+          <button className="pct" title={t('Fit')} onClick={() => setV({ x: 0, y: 0, z: 1 })}>{Math.round(scale * 100)}%</button>
+          <button title={t('Zoom in')} aria-label={t('Zoom in')} onClick={() => zoomAt(1.2, box.w / 2, box.h / 2)}><G d="M12 5v14M5 12h14" /></button>
+        </div>
         <div className="lp-add">
           <span>{t('Add')}</span>
           {ACT_KINDS.map((k) => <button key={k} onClick={() => addAct(k)}><G d={ACT_ICON[k]} />{actName(k)}</button>)}
@@ -732,6 +780,7 @@ function BuildTab({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: Pa
         </div>
       </div>
       <aside className="lp-side">
+        <div className="lp-grip" role="separator" aria-orientation="vertical" title={t('Drag to resize')} onPointerDown={resizeSide} />
         {sel ? <Side id={sel} f={f} upd={upd} saved={saved} close={() => setSel(null)} drop={drop} /> : <BuildChat f={f} upd={upd} put={put} saved={saved} isNew={isNew} ask={ask} />}
       </aside>
     </div>
@@ -794,8 +843,11 @@ function SuggestChecks({ f, upd }: { f: Workflow; upd: (p: Partial<Workflow>) =>
 function AgentPick({ value, none, set, readOnly }: { value?: ModelChoice; none: string; set: (m?: ModelChoice) => void; readOnly?: boolean }) {
   return (
     <div className="lp-inline">
-      <button className="lp-sel" onClick={(e) => popAt(e.currentTarget, <ModelPicker latest readOnly={readOnly} value={value ?? null} onPick={(m) => set(m)} />)}>
-        {value ? <><span className="ag">{acctLogo(value.accountId)}</span>{acctName(value.accountId)} · {modelLabel(value)} · {effortLabel(value.effort).toLowerCase()}</> : none}
+      {/* the composer's model chip: logo, model, effort; the account on hover */}
+      <button className="agent lp-agent" title={value ? acctName(value.accountId) : undefined} onClick={(e) => popAt(e.currentTarget, <ModelPicker latest readOnly={readOnly} value={value ?? null} onPick={(m) => set(m)} />)}>
+        {value && <span className="ag">{acctLogo(value.accountId)}</span>}
+        <span className="agt">{value ? <><b>{modelLabel(value)}</b><small>· {effortLabel(value.effort).toLowerCase()}</small></> : <b>{none}</b>}</span>
+        <svg className="g cv" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
       </button>
       {value && <button className="link q" onClick={() => set(undefined)}>{t('Reset')}</button>}
     </div>
@@ -807,8 +859,9 @@ function ActionEditor({ a, f, put }: { a: ThenAction; f: Workflow; put: (a: Then
   return (
     <>
       <p className="lead">{t('Starts when the loop is done, together with the actions beside it. An arrow out of it runs next: click the arrow to run it only if this worked, or only if it failed.')}</p>
-      <Fld label={t('Does')}><Seg value={a.kind} pick={(kind) => put({ ...a, kind })} options={[['pr', t('Draft PR')], ['slack', 'Slack'], ['notify', t('Notification')], ['agent', t('Agent step')], ['command', t('Command')]]} /></Fld>
-      {a.kind === 'pr' && <p className="hint">{git ? t('Commits what’s left, pushes the run’s branch and opens a draft PR with gh.') : t('Needs a project with git (see Where).')}</p>}
+      <Fld label={t('Does')}><Seg value={a.kind} pick={(kind) => put({ ...a, kind })} options={[['pr', t('PR')], ['slack', 'Slack'], ['notify', t('Notification')], ['agent', t('Agent step')], ['command', t('Command')]]} /></Fld>
+      {a.kind === 'pr' && <Fld label={t('Open as')}><Seg value={a.ready ? 'ready' : 'draft'} pick={(v) => put({ ...a, ready: v === 'ready' || undefined })} options={[['draft', t('Draft')], ['ready', t('Ready for review')]]} /></Fld>}
+      {a.kind === 'pr' && <p className="hint">{!git ? t('Needs a project with git (see Where).') : a.ready ? t('Commits what’s left, pushes the run’s branch and opens a PR ready for review with gh.') : t('Commits what’s left, pushes the run’s branch and opens a draft PR with gh.')}</p>}
       {a.kind === 'slack' && (
         <>
           <Fld label={t('To')} hint={t('me for a DM, or a #channel the app is in.')}><input value={a.to ?? 'me'} onChange={(e) => put({ ...a, to: e.target.value.trim() })} /></Fld>
@@ -825,7 +878,7 @@ function ActionEditor({ a, f, put }: { a: ThenAction; f: Workflow; put: (a: Then
 
 /** Which parts a change touched, in words: "When and Then". */
 function touched(a: Workflow, b: Workflow): string {
-  const k: [Step, (w: Workflow) => unknown][] = [['when', (w) => [w.source, w.schedule, w.on, w.onlyIf]], ['where', (w) => [w.projects, w.projectMap]], ['do', (w) => [w.prompt, w.model, w.mode]], ['until', (w) => [w.until, w.check, w.acceptance]], ['budget', (w) => [w.turns, w.pct5h, w.pctWeek]], ['then', (w) => w.then], ['tell', (w) => [w.notifyPause, w.flagIf]]]
+  const k: [Step, (w: Workflow) => unknown][] = [['when', (w) => [w.source, w.schedule, w.on, w.onlyIf, w.backlog]], ['where', (w) => [w.projects, w.projectMap]], ['do', (w) => [w.prompt, w.model, w.mode]], ['until', (w) => [w.until, w.check, w.acceptance]], ['budget', (w) => [w.turns, w.pct5h, w.pctWeek]], ['then', (w) => w.then], ['tell', (w) => [w.notifyPause, w.flagIf]]]
   const names = k.filter(([, f]) => JSON.stringify(f(a)) !== JSON.stringify(f(b))).map(([s]) => NAME[s])
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} ${t('and')} ${names.at(-1)}` : names[0] ?? ''
 }
@@ -961,11 +1014,12 @@ function StepEditor({ k, f, upd, saved }: { k: Step; f: Workflow; upd: (p: Parti
         {ticketed(f.source) && <Tracked kind={f.source.kind} />}
         {f.source && (
           <>
-            {ticketed(f.source) && <Fld label={t('A ticket assigned to me in {tracker}, where', { tracker: tracker(f.source.kind) })} hint={t('Checked every 5 minutes. Only tickets new since you turned it on start a run.')}>
+            {ticketed(f.source) && <Fld label={t('A ticket assigned to me in {tracker}, where', { tracker: tracker(f.source.kind) })} hint={f.backlog ? t('Checked every 5 minutes. The tickets already there start a run too, then each new one.') : t('Checked every 5 minutes. Only tickets new since you turned it on start a run.')}>
               {f.source.kind === 'jira' && <div className="lp-inline"><span className="l">{t('Type is')}</span><input value={csv(f.source.types)} placeholder={t('Bug, Task (empty: any)')} onChange={(e) => upd({ source: { ...f.source!, types: fromCsv(e.target.value) } })} /></div>}
               {f.source.kind === 'jira' && <div className="lp-inline"><span className="l">{t('Reported by')}</span><input value={csv(f.source.reporters ?? [])} placeholder={t('Ana, João (empty: anyone)')} onChange={(e) => upd({ source: { ...f.source!, reporters: fromCsv(e.target.value) } })} /></div>}
               <div className="lp-inline"><span className="l">{t('Project key is')}</span><input className="mono" value={csv(f.source.projects)} placeholder={t('API, WEB (empty: any)')} onChange={(e) => upd({ source: { ...f.source!, projects: fromCsv(e.target.value.toUpperCase()) } })} /></div>
             </Fld>}
+            {ticketed(f.source) && <Check on={!!f.backlog} set={(backlog) => upd({ backlog: backlog || undefined })}>{t('Also the tickets already there, not only new ones')}</Check>}
             <Fld label={t('And only if the ticket is')} hint={t('A quick yes or no on each ticket before the agent starts. It’s not the agent’s instructions. Empty: every ticket runs.')}>
               <textarea rows={2} value={f.onlyIf ?? ''} placeholder={t('a real defect with a way to reproduce it, not a question or a feature request')} onChange={(e) => upd({ onlyIf: e.target.value })} />
             </Fld>
@@ -1018,8 +1072,10 @@ function StepEditor({ k, f, upd, saved }: { k: Step; f: Workflow; upd: (p: Parti
       <>
         <p className="lead">{t('The agent that does the work, and what it’s told. Nobody answers its questions, so be specific.')}</p>
         <Fld label={t('Agent')}>
-          <button className="lp-sel" onClick={(e) => popAt(e.currentTarget, <ModelPicker latest value={f.model} onPick={(model) => upd({ model })} work={f.mode} onWork={(mode) => upd({ mode })} />)}>
-            <span className="ag">{acctLogo(f.model.accountId)}</span>{acctName(f.model.accountId)} · {modelLabel(f.model)} · {effortLabel(f.model.effort).toLowerCase()} · {MODES[f.mode] ?? f.mode}
+          <button className="agent lp-agent" title={acctName(f.model.accountId)} onClick={(e) => popAt(e.currentTarget, <ModelPicker latest value={f.model} onPick={(model) => upd({ model })} work={f.mode} onWork={(mode) => upd({ mode })} />)}>
+            <span className="ag">{acctLogo(f.model.accountId)}</span>
+            <span className="agt"><b>{modelLabel(f.model)}</b><small>· {effortLabel(f.model.effort).toLowerCase()} · {MODES[f.mode] ?? f.mode}</small></span>
+            <svg className="g cv" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
           </button>
         </Fld>
         <Fld label={t('Instructions')} hint={vars.length ? <>{t('Click to add a ticket field:')} {vars.map((v) => <button key={v} className="lp-var" onClick={() => insert(v)}>{v}</button>)}</> : undefined}>

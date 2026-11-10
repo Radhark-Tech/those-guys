@@ -23,6 +23,10 @@ export interface Calls {
   /** git clone (gh repo clone for owner/repo) into parent, opened as a project */
   'projects:clone': (parent: string, url: string) => Project
   'projects:close': (id: string) => void
+  /** Closed projects whose folder is still there, last closed first. */
+  'projects:recent': () => Project[]
+  /** Opens the folder at `path` again (no picker). */
+  'projects:reopen': (path: string) => Project
   /** Display name only; the folder is untouched. Empty resets to the folder name. */
   'projects:rename': (id: string, name: string) => Project[]
   /** Save the tab order; ids are the open projects left to right. */
@@ -304,7 +308,7 @@ export interface Calls {
 
   /** Loops (loops.ts): run now (on ticket `ref`), the tickets its When matches, and what to do with a run. */
   'loops:run': (id: string, ref?: string) => string[]
-  'loops:test': (source: LoopSource, onlyIf?: string) => { items: { ref: string; title: string; url: string; source: 'jira' | 'linear' | 'slack'; kind?: string; runs: boolean }[]; more: number; error?: string }
+  'loops:test': (source: LoopSource, onlyIf?: string, from?: number) => { items: { ref: string; title: string; url: string; source: 'jira' | 'linear' | 'slack'; kind?: string; runs: boolean }[]; more: number; error?: string }
   'loops:issues': (id: string) => { items: { ref: string; title: string; url: string; source: 'jira' | 'linear' | 'slack'; kind?: string }[]; error?: string }
   'loops:keep': (chatId: string) => void
   'loops:now': (chatId: string) => void
@@ -543,6 +547,8 @@ export const ARGS: { [K in CallName]: string } = {
   'projects:create': 's s s?',
   'projects:clone': 's s',
   'projects:close': 's',
+  'projects:recent': '',
+  'projects:reopen': 's',
   'projects:rename': 's s',
   'projects:order': 's[]',
   'log:renderer': 's s',
@@ -718,7 +724,7 @@ export const ARGS: { [K in CallName]: string } = {
   'workflows:next': 's',
   'loops:run': 's s?',
   'loops:issues': 's',
-  'loops:test': 'o s?',
+  'loops:test': 'o s? n?',
   'loops:keep': 's',
   'loops:now': 's',
   'loops:stop': 's',
@@ -942,6 +948,7 @@ const ThenSchema: z.ZodType<ThenAction> = z.lazy(() => z.object({
   text: z.string().max(4000).optional(),
   to: z.string().trim().max(80).optional(),
   model: ModelChoiceSchema.optional(),
+  ready: z.boolean().optional(),
   ok: z.array(ThenSchema).max(10).optional(),
   fail: z.array(ThenSchema).max(10).optional(),
 }))
@@ -957,6 +964,7 @@ export const LoopPartsSchema = z.object({
   until: z.array(line).max(20).optional(),
   check: z.string().trim().max(400).optional(),
   acceptance: z.boolean().optional(),
+  backlog: z.boolean().optional(),
   turns: z.number().int().min(1).max(100).optional(),
   pct5h: z.number().min(1).max(100).optional(),
   pctWeek: z.number().min(1).max(100).optional(),

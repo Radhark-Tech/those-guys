@@ -83,6 +83,7 @@ function loopParts(f: Record<string, string | string[]>, str: (k: string) => str
   if (list('until').length) o.until = list('until')
   if (str('check')) o.check = str('check')
   if (str('acceptance') === 'true') o.acceptance = true
+  if (str('backlog') === 'true') o.backlog = true
   if (num('turns')) o.turns = num('turns')
   if (num('budget-5h')) o.pct5h = num('budget-5h')
   if (num('budget-week')) o.pctWeek = num('budget-week')
@@ -140,6 +141,7 @@ function loopLines(w: Workflow, one: (v: string) => string): string[] {
   if (w.check?.trim()) out.push(`check: ${one(w.check)}`)
   if (w.checker) out.push(`checker: ${JSON.stringify(w.checker)}`)
   if (w.acceptance) out.push('acceptance: true')
+  if (w.backlog) out.push('backlog: true')
   if (w.turns) out.push(`turns: ${w.turns}`)
   if (w.pct5h) out.push(`budget-5h: ${w.pct5h}`)
   if (w.pctWeek) out.push(`budget-week: ${w.pctWeek}`)
@@ -459,9 +461,9 @@ function builderPrompt(text: string, projectPath: string | undefined, draft?: Wo
     '- "source": {"kind": "jira" or "linear", "types": ["Bug"], "projects": ["API"]} starts a run on every new issue assigned to the user that matches (types and project keys narrow it; [] = any). Jira can add "reporters": ["Ana"] (part of a reporter\'s name) when the request names who opened the tickets. It replaces the schedule ("schedule": null).',
     '- Or "source": {"kind": "slack", "on": "react", "emoji": "robot_face", "channels": ["bugs"], "who": "me", "types": [], "projects": []} starts a run from a Slack message: when the user ("who": "me", or "anyone") reacts with that emoji ("on": "react"), when someone mentions the app ("mention"), on every new message ("message") in those channels (names without #; [] = any the app is in), or a direct message to the app ("dm"). Only when the request mentions Slack. The run answers in the message\'s thread.',
     '- "onlyIf": a sentence a cheap model must agree an issue fits before a run starts (e.g. "a real defect with a way to reproduce it").',
-    '- "until": short checks, all of which must hold to be done, judged after every turn from the diff and the command output (e.g. "A new test reproduces the bug and passes", "No existing test was changed"). "check": a shell command that must exit 0 (the project\'s test command when you can tell it). "acceptance": true to add the ticket\'s own acceptance criteria.',
+    '- "until": short checks, all of which must hold to be done, judged after every turn from the diff and the command output (e.g. "A new test reproduces the bug and passes", "No existing test was changed"). "check": a shell command that must exit 0 (the project\'s test command when you can tell it). "acceptance": true to add the ticket\'s own acceptance criteria. "backlog": true to also run on the matching tickets already there, not only new ones (only when asked).',
     '- "turns": the turn limit per run (default 12); "pct5h" / "pctWeek": the most of the plan\'s 5-hour window / week it may use (e.g. 10 and 3); "notifyPause": true for a macOS notification when it pauses; "flagIf": lines that flag the PR (e.g. "It touched a migration").',
-    '- "then": what happens when the run is done, a list of actions that all start together (a PR first). Each is {"id": "short-unique", "kind": ..., "ok": [actions if it worked], "fail": [actions if it failed]}, kind one of: "pr" (commit, push and open a draft PR; needs a project with git), "slack" ("to": "me" for a DM or "#channel", "text": the message, where {pr}, {summary}, {issue.key} and {issue.title} are filled in; empty text sends the run\'s last reply), "agent" ("text": one more instruction for the same agent, e.g. "comment the PR link on the ticket"), "command" ("text": a shell command run in its folder; it fails on a non-zero exit), "notify" (a macOS notification; "text" filled in like slack\'s, empty: the PR link or its last reply; put it in a "pr" action\'s "ok" for "tell me when the PR opens"). Any workflow can have "then"; with it, it runs as a loop. Keep the draft\'s ids when changing an action.',
+    '- "then": what happens when the run is done, a list of actions that all start together (a PR first). Each is {"id": "short-unique", "kind": ..., "ok": [actions if it worked], "fail": [actions if it failed]}, kind one of: "pr" (commit, push and open a draft PR; "ready": true opens it ready for review instead; needs a project with git), "slack" ("to": "me" for a DM or "#channel", "text": the message, where {pr}, {summary}, {issue.key} and {issue.title} are filled in; empty text sends the run\'s last reply), "agent" ("text": one more instruction for the same agent, e.g. "comment the PR link on the ticket"), "command" ("text": a shell command run in its folder; it fails on a non-zero exit), "notify" (a macOS notification; "text" filled in like slack\'s, empty: the PR link or its last reply; put it in a "pr" action\'s "ok" for "tell me when the PR opens"). Any workflow can have "then"; with it, it runs as a loop. Keep the draft\'s ids when changing an action.',
     'In a ticket loop\'s prompt, {issue.key}, {issue.title}, {issue.url} and {issue.description} are filled in for each ticket. A one-off workflow leaves all of these out.',
     '',
     'Reply with one JSON code block and nothing else:',

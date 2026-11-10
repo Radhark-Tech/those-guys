@@ -552,6 +552,8 @@ export interface Workflow {
   checker?: ModelChoice
   /** Until: plus the ticket's own acceptance criteria. */
   acceptance?: boolean
+  /** When: also the matching tickets already there when it's turned on, not only new ones. */
+  backlog?: boolean
   /** Budget: turns per run before it pauses with a recap (default 12). */
   turns?: number
   /** Budget, on a plan account: at most this % of each 5-hour window / of the week, for this loop. */
@@ -646,6 +648,8 @@ export interface SlackState {
 export interface LoopState {
   seen?: string[]
   primed?: boolean
+  /** The tickets already there got their runs (a loop with `backlog`). */
+  backlogDone?: boolean
   usage?: Record<string, { reset: number; used: number }>
   errors?: number
   paused?: string
@@ -680,6 +684,8 @@ export interface ThenAction {
   to?: string
   /** An agent step on another agent: its own chat in the run's folder (unset: the run's agent, in its chat). */
   model?: ModelChoice
+  /** A PR opened ready for review instead of as a draft. */
+  ready?: boolean
   ok?: ThenAction[]
   fail?: ThenAction[]
 }
@@ -757,7 +763,7 @@ export interface TeamDraft {
 }
 
 /** What the builder agent hands back for a sentence like "every Friday at 5pm, draft release notes". */
-export interface WorkflowDraft extends Partial<Pick<Workflow, 'source' | 'onlyIf' | 'projectMap' | 'until' | 'check' | 'acceptance' | 'turns' | 'pct5h' | 'pctWeek' | 'draftPr' | 'then' | 'notifyPause' | 'flagIf'>> {
+export interface WorkflowDraft extends Partial<Pick<Workflow, 'source' | 'onlyIf' | 'backlog' | 'projectMap' | 'until' | 'check' | 'acceptance' | 'turns' | 'pct5h' | 'pctWeek' | 'draftPr' | 'then' | 'notifyPause' | 'flagIf'>> {
   name: string
   prompt: string
   schedule: string | null

@@ -3168,9 +3168,9 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .lp-tabs sup { font-size:10px; color:var(--shell); margin-left:3px; font-weight:700 }
 
 /* build: the canvas, the open box's editor or the chat beside it */
-.lp-canvas { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) 380px }
+.lp-canvas { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) var(--side, 380px) }
 .lp-cvwrap { position:relative; min-width:0; min-height:0; display:flex }
-.lp-cv { flex:1; overflow:auto; background-color:var(--sunk); background-image:radial-gradient(var(--line2) 1px, transparent 1.2px); background-size:20px 20px; touch-action:none; cursor:grab }
+.lp-cv { flex:1; overflow:hidden; position:relative; background-color:var(--sunk); background-image:radial-gradient(var(--line2) 1px, transparent 1.2px); background-size:20px 20px; touch-action:none; cursor:grab }
 .lp-cv.panning { cursor:grabbing; user-select:none }
 .lp-inner { position:relative; transform-origin:0 0 }
 .lp-arrows { position:absolute; inset:0; overflow:visible; pointer-events:none }
@@ -3190,13 +3190,19 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .lp-box .port { position:absolute; right:-7px; top:50%; width:13px; height:13px; margin-top:-6.5px; border-radius:50%; background:var(--pane); border:2px solid var(--faint); cursor:crosshair }
 .lp-box .port:hover { border-color:var(--shell); background:var(--shell) }
 .lp-box .in { position:absolute; left:-5px; top:50%; width:9px; height:9px; margin-top:-4.5px; border-radius:50%; background:var(--faint) }
+.lp-zoom { position:absolute; right:14px; bottom:14px; display:flex; align-items:center; gap:2px; padding:5px; border-radius:12px; background:var(--pane); border:1px solid var(--line2); box-shadow:0 8px 24px -12px rgb(0 0 0 / .35); font-size:12px }
+.lp-zoom button { display:grid; place-items:center; min-width:28px; height:28px; padding:0 6px; border-radius:8px; color:var(--muted); font-variant-numeric:tabular-nums }
+.lp-zoom button:hover { background:var(--raised); color:var(--text) }
+.lp-zoom .g { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round }
 .lp-add { position:absolute; left:14px; bottom:14px; display:flex; align-items:center; gap:2px; padding:5px; border-radius:12px; background:var(--pane); border:1px solid var(--line2); box-shadow:0 8px 24px -12px rgb(0 0 0 / .35); font-size:13px }
 .lp-add > span { color:var(--muted); font-size:12px; padding:0 6px 0 8px }
 .lp-add > i { width:1px; align-self:stretch; margin:4px 4px; background:var(--line2) }
 .lp-add button { display:flex; align-items:center; gap:7px; padding:6px 10px; border-radius:8px; color:var(--text); white-space:nowrap }
 .lp-add button:hover, .lp-add button[aria-pressed="true"] { background:var(--raised) }
 .lp-add .g { width:14px; height:14px; fill:none; stroke:var(--muted); stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
-.lp-side { min-height:0; border-left:1px solid var(--line2); background:var(--pane); display:flex; flex-direction:column }
+.lp-side { min-height:0; border-left:1px solid var(--line2); background:var(--pane); display:flex; flex-direction:column; position:relative }
+.lp-grip { position:absolute; top:0; bottom:0; left:-4px; width:7px; cursor:col-resize; touch-action:none; z-index:5 }
+.lp-grip:hover, .lp-grip:active { background:linear-gradient(var(--brand),var(--brand)) center/2px 100% no-repeat }
 .lp-sidein { display:flex; flex-direction:column; min-height:0; flex:1 }
 .lp-sidehd { display:flex; align-items:center; gap:14px; padding:14px 18px; border-bottom:1px solid var(--line); font-size:13px }
 .lp-sidehd b { font-size:15px; font-weight:650 }
@@ -3210,6 +3216,7 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .lp-try .row .k { font-family:var(--mono); font-size:11.5px; flex:none }
 .lp-try .row .tt { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .lp-try .row small { color:var(--faint); flex:none }
+.lp-try .more { align-self:flex-start; margin:6px 2px }
 .lp-drop { position:absolute; z-index:5; min-width:190px; transform:translateY(-50%); background:var(--pane); border:1px solid var(--line2); border-radius:12px; box-shadow:0 12px 32px -14px rgb(0 0 0 / .45); font-size:13px }
 .lp-drop > b { padding:6px 9px 4px; font-size:11.5px; font-weight:600; color:var(--muted) }
 .lp-suggest { display:flex; flex-direction:column; gap:2px; margin-top:10px }
@@ -3281,9 +3288,7 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .lp-lines .item input { flex:1; border:0 !important; background:transparent !important; padding:9px 2px !important; font-size:14px !important; border-radius:0 !important }
 .lp-lines .item.add { color:var(--faint) }
 .lp-lines .item.add .g { width:14px; height:14px }
-.lp-sel { display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border-radius:9px; background:var(--raised); font-size:13.5px; color:var(--text); text-align:left }
-.lp-sel .ag { display:grid; place-items:center; width:18px; height:18px }
-.lp-sel .ag svg, .lp-sel .ag img { width:16px; height:16px }
+.lp-agent { border:1px solid var(--line2); height:34px; padding:0 10px 0 9px; min-width:0 }
 .lp-var { font:12px var(--mono); color:var(--shell); margin:0 6px 0 0; padding:1px 4px; border-radius:4px }
 .lp-var:hover { background:var(--raised) }
 .lp-stats h4 { margin:4px 0 10px; font-size:13px; font-weight:600 }

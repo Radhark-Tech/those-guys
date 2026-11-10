@@ -507,7 +507,7 @@ function registerIpc() {
   }
   handle('loops:run', (_e, id, ref) => loops.runLoop(id, ref))
   handle('loops:issues', (_e, id) => loops.loopIssues(id))
-  handle('loops:test', (_e, source, onlyIf) => loops.testWhen(LoopPartsSchema.shape.source.unwrap().unwrap().parse(source), onlyIf))
+  handle('loops:test', (_e, source, onlyIf, from) => loops.testWhen(LoopPartsSchema.shape.source.unwrap().unwrap().parse(source), onlyIf, from))
   handle('loops:keep', (_e, chatId) => loops.keepGoing(chatId))
   handle('loops:now', (_e, chatId) => loops.startNow(chatId))
   handle('loops:stop', (_e, chatId) => loops.stopRun(chatId))

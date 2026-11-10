@@ -345,8 +345,8 @@ async function finish(w: Workflow, chatId: string, cwd: string, v: Verdict | nul
           w.check ? `- [x] \`${w.check}\` exits 0` : '',
           v?.flags.length ? `\nFlagged: ${v.flags.join('; ')}` : '',
         ].filter(Boolean).join('\n')
-        pr = await openDraftPr(cwd, run.branch, title, body)
-        noteIn(chatId, t('Opened a draft PR: {url}', { url: pr }))
+        pr = await openDraftPr(cwd, run.branch, title, body, !a.ready)
+        noteIn(chatId, a.ready ? t('Opened a PR: {url}', { url: pr }) : t('Opened a draft PR: {url}', { url: pr }))
       } else if (a.kind === 'slack') {
         await postSlack(a.to?.trim() || 'me', fill2(a.text?.trim() || '{summary}').slice(0, 3500))
         noteIn(chatId, t('Posted to Slack ({to}).', { to: a.to?.trim() || 'me' }))
@@ -468,11 +468,12 @@ async function agrees(sentence: string, x: Task): Promise<boolean> {
 }
 
 /** Try a When before saving it: the open tickets it matches now (the first 8) and, with an "only if", whether each would run. */
-export async function testWhen(s: LoopSource, onlyIf?: string): Promise<{ items: (Item & { kind?: string; runs: boolean })[]; more: number; error?: string }> {
+/** The first 8 matches; `from` 8 on, the rest (each "only if" is a model call, so the rest only when asked). */
+export async function testWhen(s: LoopSource, onlyIf?: string, from = 0): Promise<{ items: (Item & { kind?: string; runs: boolean })[]; more: number; error?: string }> {
   const { tasks, errors } = await trackerIssues()
   const found = tasks.filter((x) => matches(s, x))
-  const items = await Promise.all(found.slice(0, 8).map(async (x) => ({ ...itemOf(x), kind: x.kind, runs: !onlyIf?.trim() || (await agrees(onlyIf, x)) })))
-  return { items, more: Math.max(0, found.length - 8), error: Object.values(errors)[0] }
+  const items = await Promise.all(found.slice(from, from ? undefined : 8).map(async (x) => ({ ...itemOf(x), kind: x.kind, runs: !onlyIf?.trim() || (await agrees(onlyIf, x)) })))
+  return { items, more: Math.max(0, found.length - from - items.length), error: Object.values(errors)[0] }
 }
 
 let polling = false
@@ -486,11 +487,14 @@ export async function pollSources() {
     for (const w of loops) {
       const st = loopState(w.id)
       const found = tasks.filter((x) => matches(w.source!, x))
-      if (!st.primed) {
-        putState(w.id, { primed: true, seen: found.map((x) => x.ref!) })
-        continue
+      // the first look only marks what's there; with backlog (once, also when it's switched on later) those run too, bar ones it ran already
+      if (!w.backlog && st.backlogDone) putState(w.id, { backlogDone: false })
+      if (!st.primed || (w.backlog && !st.backlogDone)) {
+        const ran = allChats().filter((m) => m.loop?.loopId === w.id && m.loop.item).map((m) => m.loop!.item!.ref)
+        putState(w.id, { primed: true, backlogDone: !!w.backlog, seen: w.backlog ? ran : found.map((x) => x.ref!) })
+        if (!w.backlog) continue
       }
-      const seen = new Set(st.seen ?? [])
+      const seen = new Set(loopState(w.id).seen ?? [])
       for (const x of found) {
         if (seen.has(x.ref!)) continue
         seen.add(x.ref!)
