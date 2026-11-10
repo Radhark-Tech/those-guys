@@ -953,10 +953,10 @@ export async function submitReview(repo: string, n: number, event: ReviewEvent, 
   const f = base(repo, n) + '.review.json'
   commit(sha)
   const all = getState(repo, n).drafts ?? []
-  const drafts = all.filter((c) => c.sha === sha)
+  const drafts = all.filter((c) => c.sha === sha && !c.file)
   const { headRefOid: head, commits = [] } = JSON.parse(await gh('pr', 'view', String(n), '--repo', repo, '--json', 'headRefOid,commits'))
   const ours = new Set((commits as { oid: string }[]).map((c) => c.oid))
-  const others = all.filter((x) => x.sha !== sha && ours.has(x.sha))
+  const others = all.filter((x) => (x.sha !== sha || x.file) && ours.has(x.sha))
   if (event !== 'approve' && !body.trim() && !drafts.length && !others.length) throw new Error(t('Write what to change, or your comment, first.'))
   if (event === 'approve' && head !== sha) throw new Error(t('New commits came in after you opened this PR ({sha} is its head now). Reload it and look at them before approving.', { sha: String(head).slice(0, 7) }))
   for (const c of others) {
@@ -997,5 +997,6 @@ export async function postComment(repo: string, n: number, sha: string, c: LineC
   base(repo, n)
   commit(sha)
   if (!c.body.trim()) throw new Error(t('Write the comment first.'))
+  if (c.file) return void (await gh('api', '--method', 'POST', `repos/${repo}/pulls/${n}/comments`, '-f', `body=${c.body.trim()}`, '-f', `commit_id=${sha}`, '-f', `path=${c.path}`, '-f', 'subject_type=file')) // GitHub takes no line comment outside the diff, but takes one on the file
   await gh('api', '--method', 'POST', `repos/${repo}/pulls/${n}/comments`, '-f', `body=${c.body.trim()}`, '-f', `commit_id=${sha}`, '-f', `path=${c.path}`, '-F', `line=${c.line}`, '-f', `side=${c.side}`, ...(c.startLine && c.startLine < c.line ? ['-F', `start_line=${c.startLine}`, '-f', `start_side=${c.side}`] : []))
 }

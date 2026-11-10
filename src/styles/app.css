@@ -2390,7 +2390,7 @@ table.dt tr.gn .gnote { position:sticky; left:0; margin:8px 14px 10px; width:min
 .gnote p { margin:2px 0 0; padding:0 12px 10px; font-size:13px; line-height:1.6 }
 .gnote a, .rtext a, .rov a { color:var(--codex); text-decoration:none } .gnote a:hover, .rtext a:hover, .rov a:hover { text-decoration:underline }
 /* the agent's review: its comments as suggestions under their lines, until you accept or dismiss them */
-.sgc { max-width:760px; border:1px solid var(--line); border-left:3px solid var(--claude); border-radius:8px; background:var(--pane); box-shadow:var(--lift); cursor:default; scroll-margin:80px }
+.sgc { position:relative; overflow:clip; max-width:760px; border:1px solid var(--line); border-left:3px solid var(--claude); border-radius:8px; background:var(--pane); box-shadow:var(--lift); cursor:default; scroll-margin:80px }
 .sgc.p0 { border-left-color:var(--err) } .sgc.p1 { border-left-color:color-mix(in srgb, var(--err) 45%, var(--warn)) } .sgc.p2 { border-left-color:var(--warn) }
 .sgc.on { outline:2px solid color-mix(in srgb, var(--claude) 55%, transparent); outline-offset:2px }
 .sgc.old { opacity:.65 }
@@ -2530,8 +2530,10 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .rsub.rwp { width:440px; min-height:0 } .rwp .rins { flex:1; min-height:0 } /* in the popover, lists shrink so the run button stays on screen */
 /* custom instructions for the agent that writes the guide: the repo's saved ones, then one for this run */
 .rins { width:min(520px, 100%); display:flex; flex-direction:column; gap:4px; text-align:left }
-.rins h6 { margin:6px 0 4px; display:flex; gap:6px; align-items:baseline }
-.rins h6 small { font-family:var(--mono); color:var(--muted) }
+.rins h6 { margin:10px 0 6px; display:flex; gap:8px; align-items:baseline; font-size:13px; font-weight:600; color:var(--text) }
+.rins h6 small { font-size:12px; font-weight:400; color:var(--faint); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.rins h6 .hlink { margin-left:auto; font-size:12.5px; font-weight:550; color:var(--shell); flex:none }
+.rins h6 .hlink:hover { text-decoration:underline }
 .rrules { display:flex; flex-direction:column; gap:4px; max-height:40vh; min-height:60px; flex:0 1 auto; overflow-y:auto } /* long ones scroll: Rewrite stays in reach */
 .rrule { display:flex; align-items:flex-start; gap:8px; padding:6px 6px 6px 10px; border-radius:7px; font-size:12.5px; line-height:1.5; color:var(--text); background:color-mix(in srgb, var(--raised) 60%, transparent) }
 .rrule input { accent-color:var(--claude); margin:3px 0 0; flex:none }
@@ -3058,7 +3060,7 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .ctxl { font-size:10px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--faint) }
 .ctxr { display:grid; grid-template-columns:56px minmax(0,1fr) auto; column-gap:10px; row-gap:2px; align-items:center; font-size:12.5px }
 .ctxr .sm { grid-row:span 2; display:flex; justify-content:center }
-.ctxr .s1 { display:flex; align-items:baseline; gap:8px; white-space:nowrap; min-width:0 } .ctxr .s1 b { font-weight:600 } .ctxr .s1 small { color:var(--faint); font-size:11.5px; overflow:hidden; text-overflow:ellipsis }
+.ctxr .s1 { display:flex; align-items:baseline; gap:8px; white-space:nowrap; min-width:0; overflow:hidden } .ctxr .s1 b { font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis } .ctxr .s1 small { color:var(--faint); font-size:11.5px; overflow:hidden; text-overflow:ellipsis }
 .ctxr .s2 { grid-column:2 / 4; min-width:0 } .ctxr q { color:var(--muted); font-style:italic }
 .ctxr .url { display:block; font:11.5px var(--mono); color:var(--tunnel); text-decoration:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap } .ctxr .url:hover { text-decoration:underline }
 .ctxr .open { font-size:12px; color:var(--codex); white-space:nowrap } .ctxr .open:hover { text-decoration:underline }

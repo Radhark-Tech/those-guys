@@ -1070,7 +1070,7 @@ export const ReviewGuideSchema = z.object({
   slop: absent(loose(z.object({ text: z.string().trim().min(1).max(300), ...at }))),
   security: absent(loose(z.object({ text: z.string().trim().min(1).max(300), severity, ...at, ctx }))),
 })
-export const LineCommentSchema = z.object({ path: z.string().min(1), line: z.number().int().positive(), side: z.enum(['LEFT', 'RIGHT']), body: z.string(), startLine: z.number().int().positive().optional() }).strict()
+export const LineCommentSchema = z.object({ path: z.string().min(1), line: z.number().int().positive(), side: z.enum(['LEFT', 'RIGHT']), body: z.string(), startLine: z.number().int().positive().optional(), file: z.boolean().optional() }).strict()
 export const ReviewMarkSchema = z.object({
   done: z.record(z.string(), z.boolean()).optional(),
   notes: z.record(z.string(), z.string()).optional(),

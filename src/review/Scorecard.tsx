@@ -54,7 +54,7 @@ export function ContextFrom({ ctx, sources }: { ctx?: CtxRef[]; sources: Context
         return (
           <div key={i} className="ctxr">
             <span className="sm"><Mark kind={x.kind} lockup /></span>
-            <div className="s1"><b>{x.title}</b><small>{[x.src && KIND_LABEL()[x.src.kind], r.where].filter(Boolean).join(' · ')}</small></div>
+            <div className="s1"><b title={x.title}>{x.title}</b><small>{[x.src && KIND_LABEL()[x.src.kind], r.where].filter(Boolean).join(' · ')}</small></div>
             {open && label ? <button className="open" onClick={open}>{label} ↗</button> : <span />}
             {(r.quote || x.kind === 'web') && <div className="s2">{r.quote ? <q>{r.quote}</q> : <a className="url" href={x.url} onClick={(e) => (e.preventDefault(), window.open(x.url))}>{x.url}</a>}</div>}
           </div>
@@ -334,14 +334,13 @@ export function ContextPick({ repo, n }: { repo: string; n: number }) {
   const put = (l: ContextSource[]) => (setList(l), call('prs:setContext', repo, n, l.filter((x) => !x.on).map((x) => x.id)).catch((e) => toast(errText(e))))
   return (
     <>
-      <h6>{t('Context')} <small>{t('the diff is always read')}</small></h6>
+      <h6>{t('Context')} <small>{t('the diff is always read')}</small>{list.some((x) => x.on) && <button className="hlink" onClick={() => put(list.map((y) => ({ ...y, on: false })))}>{t('Diff only')}</button>}</h6>
       <div className="rrules ctxp">{list.map((x) => (
         <label key={x.id} className={`rrule${x.on ? '' : ' off'}`}>
           <input type="checkbox" checked={x.on} onChange={() => put(list.map((y) => (y.id === x.id ? { ...y, on: !y.on } : y)))} />
           <Mark kind={x.kind} /><span>{x.title}<small>{KIND_LABEL()[x.kind]} · {x.why}</small></span>
         </label>
       ))}</div>
-      {list.some((x) => x.on) && <div className="rrow"><button className="btn ghost sm" onClick={() => put(list.map((y) => ({ ...y, on: false })))}>{t('Diff only')}</button></div>}
     </>
   )
 }

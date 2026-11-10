@@ -403,7 +403,7 @@ export interface Pr {
   reviewedAt?: number // your last review of it on GitHub, from here or not
 }
 /** A comment on a line of a PR's diff: the new side (RIGHT), or the old one (LEFT) for a removed line. */
-export interface LineComment { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string; startLine?: number } // startLine: a multi-line comment's first line, same side
+export interface LineComment { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string; startLine?: number; file?: boolean } // startLine: a multi-line comment's first line, same side; file: on a line the diff doesn't show, so it goes on the file as a whole
 /** A PR opened in Review: what gh says about it, and where it's checked out. */
 export interface PrDetail {
   repo: string

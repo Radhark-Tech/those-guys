@@ -55,7 +55,7 @@ type Suggested = {
   accept: (list: Sug[], body?: string) => void; sent: (s: Sug, body: string) => void; dismiss: (list: Sug[], why?: string) => void
 }
 /** A suggestion as your comment: its priority and title in bold, then what it says. */
-const asComment = (s: Suggestion) => `**${s.priority === undefined ? '' : `P${s.priority} · `}${s.title}**\n\n${s.body}`
+const asComment = (s: Suggestion, file = false) => `${file ? `${t('Line {n}', { n: s.line })}: ` : ''}**${s.priority === undefined ? '' : `P${s.priority} · `}${s.title}**\n\n${s.body}`
 /** A suggestion you kept, for the review memory: as you rewrote it, if you did. */
 const SPARK = 'M12 3l1.9 5.6 5.6 1.4-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z'
 const LOOK = 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5'
@@ -813,7 +813,9 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
       edit: setEditing,
       ask: setWhy,
       accept: (list: Sug[], body?: string) => {
-        save({ drafts: [...(now.current?.drafts ?? []), ...list.map((x) => ({ path: x.path, line: x.line, side: 'RIGHT' as const, body: body ?? asComment(x), sha: d.headSha }))], drop: list.map((x) => x.key) })
+        // one on a line the diff doesn't show goes on the file (GitHub takes no line comment there), saying which line
+        const off = (x: Sug) => !files?.some((f) => f.path === x.path && f.hunks.some((h) => h.lines.some((l) => l.k !== '-' && l.new === x.line)))
+        save({ drafts: [...(now.current?.drafts ?? []), ...list.map((x) => ({ path: x.path, line: x.line, side: 'RIGHT' as const, body: body ?? asComment(x, off(x)), sha: d.headSha, ...(off(x) ? { file: true } : {}) }))], drop: list.map((x) => x.key) })
         setEditing(undefined)
         toast(list.length === 1 ? t('Added to your review as a pending comment') : t('{n} added to your review as pending comments', { n: list.length }))
       },
@@ -1068,7 +1070,7 @@ function RepoLang({ repo }: { repo: string }) {
     <>
       <h6>{t('Language')} <small>{repo}</small></h6>
       <div className="seg" role="radiogroup" aria-label={t('Language for {repo}', { repo })}>
-        <button role="radio" aria-checked={l === 'app'} title={t('Follow Settings › Review')} onClick={() => pick('app')}>{t('Settings ({lang})', { lang: LANGS[global] })}</button>
+        <button role="radio" aria-checked={l === 'app'} title={`${t('Follow Settings › Review')}: ${LANGS[global]}`} onClick={() => pick('app')}>{t('Settings')}</button>
         {(Object.keys(LANGS) as Lang[]).map((k) => <button key={k} role="radio" aria-checked={l === k} title={t('Always {lang} for {repo}', { lang: LANGS[k], repo })} onClick={() => pick(k)}>{LANGS[k]}</button>)}
       </div>
     </>
@@ -1366,6 +1368,7 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut, co
   const sugs = !only && onTick ? (cm?.sg.list ?? []).filter((x) => x.path === raw.path) : []
   const commentable = new Set(raw.hunks.flatMap((h) => h.lines.flatMap((l) => (l.k === '-' ? [] : [l.new!]))))
   const offDiff = sugs.filter((x) => !commentable.has(x.line))
+  const onFile = cm && onTick ? cm.drafts.flatMap((c, i) => (c.file && c.sha === cm.sha && c.path === raw.path ? [{ c, i }] : [])) : [] // yours on the file as a whole, waiting for the review
   useEffect(() => void (sugs.some((x) => x.key === cm?.sg.focus) && setOpen(true)), [cm?.sg.focus])
   const card = useRef<HTMLDivElement>(null)
   const html = useColors(f, open, card)
@@ -1408,7 +1411,7 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut, co
   const thread = (side: Side, line?: number) => {
     if (!cm || !(onTick || commit) || !line) return null
     const posted = cm.posted.filter((c) => on(c, side, line))
-    const mine = cm.drafts.flatMap((c, i) => (c.sha === cm.sha && on(c, side, line) ? [{ c, i }] : []))
+    const mine = cm.drafts.flatMap((c, i) => (c.sha === cm.sha && !c.file && on(c, side, line) ? [{ c, i }] : []))
     const edit = form?.edit ? cm.drafts.indexOf(form.edit) : undefined
     const here = form && form.side === side && form.line === line && edit !== -1 ? form : null // -1: the draft was deleted meanwhile
     if (!posted.length && !mine.length && !here) return null
@@ -1441,7 +1444,7 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut, co
         {cm?.beside && f.status !== 'deleted' && <button className="btn ghost sm" onClick={() => cm.beside!(f.path)}><Ic d={SPLIT} />{t('Open in Code')}</button>}
         {onClose && <button className="pa" title={t('Close')} aria-label={t('Close')} onClick={onClose}><Ic d={CLOSE} /></button>}
       </div>
-      {open && (loose.length > 0 || offDiff.length > 0) && <div className="gloose">{loose.map((c, i) => <Fragment key={i}>{note(c, false)}</Fragment>)}{offDiff.map((x) => <SuggestionCard key={x.key} s={x} onLine={false} />)}</div>}
+      {open && (loose.length > 0 || offDiff.length > 0 || onFile.length > 0) && <div className="gloose">{loose.map((c, i) => <Fragment key={i}>{note(c, false)}</Fragment>)}{onFile.map(({ c, i }) => <Note key={`f${i}`} body={c.body} onDelete={() => cm!.put((ds) => ds.filter((_, j) => j !== i))} />)}{offDiff.map((x) => <SuggestionCard key={x.key} s={x} onLine={false} />)}</div>}
       {open && !(loading && !f.hunks.length) && (f.binary || !f.hunks.length ? (
         <p className="dnote">{f.binary ? t('A binary file.') : f.status === 'renamed' ? t('Renamed from {from}, unchanged.', { from: f.from ?? '' }) : t('Nothing to show.')}</p>
       ) : (
@@ -1503,7 +1506,7 @@ function SuggestionCard({ s, onLine }: { s: Sug; onLine: boolean }) {
   const el = useRef<HTMLDivElement>(null)
   const on = sg.focus === s.key
   useEffect(() => void (on && el.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })), [on])
-  const can = onLine && !sg.outdated
+  const can = !sg.outdated
   return (
     <div ref={el} className={`sgc${s.priority === undefined ? '' : ` p${s.priority}`}${on ? ' on' : ''}${sg.outdated ? ' old' : ''}`} onClick={() => sg.pick(s.key)}>
       <header>
@@ -1515,8 +1518,8 @@ function SuggestionCard({ s, onLine }: { s: Sug; onLine: boolean }) {
         <small>{sg.outdated ? t('outdated') : onLine ? t('suggestion') : t('line {n}, outside the diff', { n: s.line })}</small>
       </header>
       {sg.editing === s.key ? (
-        <CommentForm start={asComment(s)} label={t('Add review comment')} onCancel={() => sg.edit(undefined)} onDraft={(body) => sg.accept([s], body)}
-          onSend={async (body) => (await cm.send({ path: s.path, line: s.line, side: 'RIGHT', body }), sg.sent(s, body))} />
+        <CommentForm start={asComment(s, !onLine)} label={t('Add review comment')} onCancel={() => sg.edit(undefined)} onDraft={(body) => sg.accept([s], body)}
+          onSend={async (body) => (await cm.send({ path: s.path, line: s.line, side: 'RIGHT', body, ...(onLine ? {} : { file: true }) }), sg.sent(s, body))} />
       ) : sg.why === s.key ? (
         <>
           <Md text={s.body} />
@@ -1527,7 +1530,7 @@ function SuggestionCard({ s, onLine }: { s: Sug; onLine: boolean }) {
           <Md text={s.body} />
           <ContextFrom ctx={s.ctx} sources={sg.sources} />
           <footer>
-            <button className="btn sm ok" disabled={!can} title={can ? undefined : sg.outdated ? t('Written for an older commit: review again') : t('GitHub takes comments only on lines the diff shows')} onClick={() => sg.accept([s])}><Ic d={CHECK} />{t('Accept')}<kbd>a</kbd></button>
+            <button className="btn sm ok" disabled={!can} title={!can ? t('Written for an older commit: review again') : onLine ? undefined : t('Goes on the file, naming the line: GitHub takes line comments only on lines the diff shows')} onClick={() => sg.accept([s])}><Ic d={CHECK} />{t('Accept')}<kbd>a</kbd></button>
             <button className="btn ghost sm" disabled={!can} onClick={() => sg.edit(s.key)}><Ic d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />{t('Edit')}<kbd>e</kbd></button>
             <button className="btn ghost sm" onClick={() => sg.ask(s.key)}><Ic d={CLOSE} />{t('Dismiss')}<kbd>d</kbd></button>
           </footer>
@@ -1626,7 +1629,7 @@ function DiffTab({ repo, n, commits, files: all, st, tick, go, jump }: { repo: s
     sg.pick(list[i < 0 ? (by > 0 ? 0 : list.length - 1) : (i + by + list.length) % list.length].key)
   }
   const now = list.find((x) => x.key === sg?.focus)
-  const accepts = list.filter((x) => files.some((f) => f.path === x.path && f.hunks.some((h) => h.lines.some((l) => l.k !== '-' && l.new === x.line)))) // on a line GitHub takes comments on
+  const accepts = list // off the diff: on the file, naming the line
   /** After a, d: the next one, or none left. */
   const after = (x: Sug) => { const rest = list.filter((y) => y !== x); sg!.pick(rest[Math.min(list.indexOf(x), rest.length - 1)]?.key) }
   const visible = useVisible()
@@ -1686,7 +1689,7 @@ function DiffTab({ repo, n, commits, files: all, st, tick, go, jump }: { repo: s
               <button className="btn ghost sm" title={t('Previous (N)')} aria-label={t('Previous (N)')} onClick={() => step(-1)}><Ic d="M18 15l-6-6-6 6" /></button>
               <button className="btn ghost sm" title={t('Next (n)')} aria-label={t('Next (n)')} onClick={() => step(1)}><Ic d="M6 9l6 6 6-6" /></button>
               <button className="btn sm" onClick={() => sg.dismiss(list)}><Ic d={CLOSE} />{t('Dismiss all')}</button>
-              {!sg.outdated && accepts.length > 0 && <button className="btn sm ok" title={accepts.length < list.length ? t('Those on lines outside the diff stay: GitHub takes no comments there') : undefined} onClick={() => sg.accept(accepts)}><Ic d={CHECK} />{t('Accept all')}</button>}
+              {!sg.outdated && accepts.length > 0 && <button className="btn sm ok" onClick={() => sg.accept(accepts)}><Ic d={CHECK} />{t('Accept all')}</button>}
             </>}
             {sg.outdated && !sg.running && <button className="btn sm" onClick={sg.rerun}><Ic d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />{t('Review again')}</button>}
           </div>
