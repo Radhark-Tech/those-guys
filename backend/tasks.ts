@@ -262,13 +262,14 @@ export const trackerConnected = () => jiras().length > 0 || !!conn('linear')
  * One issue by its key (BILL-212), for a PR's review: its title, link and text (description and its last comments), from the
  * first connected tracker that has it; null when none does or none is connected. Read only, like the rest.
  */
-export async function trackerIssue(ref: string): Promise<{ source: 'jira' | 'linear'; ref: string; title: string; url: string; text: string } | null> {
+export async function trackerIssue(ref: string): Promise<{ source: 'jira' | 'linear'; ref: string; title: string; url: string; text: string; meta?: string } | null> {
   if (!/^[A-Z][A-Z0-9]{0,9}-\d{1,7}$/.test(ref)) return null
   for (const c of jiras()) {
     try {
-      const r = await jira({ ...c, token: c.token && (await secrets.unseal(c.token)) }, `/rest/api/2/issue/${ref}?fields=summary,description,comment`) // v2: the description as text, not Atlassian's document JSON
+      const r = await jira({ ...c, token: c.token && (await secrets.unseal(c.token)) }, `/rest/api/2/issue/${ref}?fields=summary,description,comment,issuetype,reporter,assignee,status`) // v2: the description as text, not Atlassian's document JSON
       const comments = (r.fields?.comment?.comments ?? []).slice(-5).map((x: any) => `${x.author?.displayName ?? 'someone'}: ${String(x.body ?? '').trim()}`)
-      return { source: 'jira', ref, title: String(r.fields?.summary ?? ref), url: `${c.site}/browse/${ref}`, text: [String(r.fields?.description ?? '').trim(), ...(comments.length ? ['Comments:', ...comments] : [])].filter(Boolean).join('\n\n') }
+      return { source: 'jira', ref, title: String(r.fields?.summary ?? ref), url: `${c.site}/browse/${ref}`, text: [String(r.fields?.description ?? '').trim(), ...(comments.length ? ['Comments:', ...comments] : [])].filter(Boolean).join('\n\n'),
+        meta: [`Type: ${r.fields?.issuetype?.name ?? '?'}`, `Status: ${r.fields?.status?.name ?? '?'}`, `Reporter: ${r.fields?.reporter?.displayName ?? '?'}`, `Assignee: ${r.fields?.assignee?.displayName ?? 'nobody'}`].join('\n') }
     } catch {} // not on this site, or it refused: the next one
   }
   const lin = conn('linear')
@@ -299,10 +300,10 @@ export async function trackerIssues(): Promise<{ tasks: Task[]; errors: Record<s
   const all = await Promise.all([
     ...jiras().map((c) => get(c.site, async () => {
       const host = new URL(c.site).host
-      const r = await jira({ ...c, token: c.token && (await secrets.unseal(c.token)) }, `/rest/api/3/search/jql?jql=${encodeURIComponent('assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC')}&fields=summary,duedate,project,status,priority,issuetype&maxResults=50`)
+      const r = await jira({ ...c, token: c.token && (await secrets.unseal(c.token)) }, `/rest/api/3/search/jql?jql=${encodeURIComponent('assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC')}&fields=summary,duedate,project,status,priority,issuetype,reporter&maxResults=50`)
       return (r.issues ?? []).map(({ key, fields: f }: any): Task => ({
         key: `j:${host}:${key}`, source: 'jira', text: String(f?.summary ?? key), due: f?.duedate ?? undefined, label: f?.project?.name, ref: key, url: `${c.site}/browse/${key}`, mine: true,
-        status: f?.status?.name, priority: f?.priority?.name, kind: f?.issuetype?.name, doing: f?.status?.statusCategory?.key === 'indeterminate',
+        status: f?.status?.name, priority: f?.priority?.name, kind: f?.issuetype?.name, reporter: f?.reporter?.displayName, doing: f?.status?.statusCategory?.key === 'indeterminate',
       }))
     })),
     lin ? get('linear', async () => {

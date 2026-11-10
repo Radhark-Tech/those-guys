@@ -7,7 +7,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { CONSOLE, FILES, QUICK, isPrPid, type Project } from '../shared/types'
-import { ARGS, badArgs, GuideInstructionsSchema, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, QuickSendSchema, ReviewMarkSchema, ReviewMemorySchema, ShipFlowSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
+import { ARGS, badArgs, GuideInstructionsSchema, LoopPartsSchema, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, QuickSendSchema, ReviewMarkSchema, ReviewMemorySchema, ShipFlowSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
 import { load, save, withLock } from './store'
 import { host, onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
 import * as pty from './pty'
@@ -208,7 +208,7 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
   }
 })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:last', 'prs:state', 'prs:file', 'prs:context', 'prs:sourcesMissing', 'prs:copyScorecard', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'loops:state', 'loops:issues', 'loops:memory', 'inbox:list', 'brain:get', 'brain:apps', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename', 'history:sync', 'history:prompts', 'install:missing', 'chats:commands', 'chats:complete', 'worktree:stat', 'worktree:branches', 'agents:outdated', 'links:take', 'antigravity:noAuto'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:last', 'prs:state', 'prs:file', 'prs:context', 'prs:sourcesMissing', 'prs:copyScorecard', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'loops:state', 'loops:issues', 'loops:test', 'loops:memory', 'inbox:list', 'brain:get', 'brain:apps', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename', 'history:sync', 'history:prompts', 'install:missing', 'chats:commands', 'chats:complete', 'worktree:stat', 'worktree:branches', 'agents:outdated', 'links:take', 'antigravity:noAuto'])
 // What the user typed stays out of the log.
 const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'slack:listen', 'brain:tell', 'brain:edit', 'tasks:connect', 'chats:send', 'chats:edit', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build', 'loops:setMemory'])
 
@@ -507,6 +507,7 @@ function registerIpc() {
   }
   handle('loops:run', (_e, id, ref) => loops.runLoop(id, ref))
   handle('loops:issues', (_e, id) => loops.loopIssues(id))
+  handle('loops:test', (_e, source, onlyIf) => loops.testWhen(LoopPartsSchema.shape.source.unwrap().unwrap().parse(source), onlyIf))
   handle('loops:keep', (_e, chatId) => loops.keepGoing(chatId))
   handle('loops:now', (_e, chatId) => loops.startNow(chatId))
   handle('loops:stop', (_e, chatId) => loops.stopRun(chatId))

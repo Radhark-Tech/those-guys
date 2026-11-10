@@ -9,6 +9,7 @@ import type { InboxItem, LoopRun, LoopSource, LoopState, Task, ThenAction, Workf
 import { notify as systemNotify } from '../sidecar/host'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
+import { oneTurn } from './agents/turn'
 import { allChats, cheapOnce, createChat, getChat, getLimits, interrupt, isBusy, noteIn, refreshLimits, send, sendMessage, showApp, update } from './chats'
 import { addInbox, clearRun } from './inbox'
 import { learn, used } from './brain'
@@ -165,7 +166,9 @@ async function judge(w: Workflow, run: LoopRun, cwd: string, reply: string): Pro
     'What changed so far (git, against where the run started):',
     diff || '(no git here, or no changes)',
   ].join('\n')
-  const raw = await cheapOnce(CHECK, prompt).catch((e) => (log('loops', `check: ${e?.message ?? e}`), ''))
+  // a picked checker reads the folder itself (read-only); if it can't answer, the cheapest model does
+  const raw = (w.checker && (await oneTurn(w.checker, cwd, `${CHECK} You may read the files here and run read-only commands to verify.\n\n${prompt}`).catch((e) => (log('loops', `checker: ${e?.message ?? e}`), ''))))
+    || (await cheapOnce(CHECK, prompt).catch((e) => (log('loops', `check: ${e?.message ?? e}`), '')))
   if (!raw) return { met: !!cmd?.ok && !checks.length, impossible: !cmd, reason: t('No Claude or Codex account to check with: add one, or use a check command only.'), checks: checks.map((text) => ({ text, ok: false })), did: '', flags: [], cmd }
   return parseVerdict(raw, checks, w.flagIf ?? [], cmd)
 }
@@ -322,7 +325,7 @@ function answer(run: LoopRun, text: string) {
   if (th && text.trim()) void replyInThread(th.channel, th.ts, text.trim().slice(0, 3500)).catch((e) => log('loops', `slack reply: ${e?.message ?? e}`))
 }
 
-const ACT: Record<ThenAction['kind'], () => string> = { pr: () => t('The draft PR'), slack: () => t('The Slack message'), agent: () => t('The agent step'), command: () => t('The command') }
+const ACT: Record<ThenAction['kind'], () => string> = { pr: () => t('The draft PR'), slack: () => t('The Slack message'), agent: () => t('The agent step'), command: () => t('The command'), notify: () => t('The notification') }
 
 async function finish(w: Workflow, chatId: string, cwd: string, v: Verdict | null, reply = '') {
   const run = runOf(chatId)!
@@ -347,13 +350,22 @@ async function finish(w: Workflow, chatId: string, cwd: string, v: Verdict | nul
       } else if (a.kind === 'slack') {
         await postSlack(a.to?.trim() || 'me', fill2(a.text?.trim() || '{summary}').slice(0, 3500))
         noteIn(chatId, t('Posted to Slack ({to}).', { to: a.to?.trim() || 'me' }))
+      } else if (a.kind === 'notify') {
+        const body = fill2(a.text?.trim() || (pr ? t('Draft PR: {url}', { url: pr }) : '{summary}')).slice(0, 300)
+        systemNotify({ title: who(run, w), body }, () => void (showApp() && send('workflows:reveal', { workflowId: w.id, chatId })))
       } else if (a.kind === 'command') {
         const r = await runCheck(cwd, a.text?.trim() || 'true')
         if (!r.ok) throw new Error(r.tail.split('\n').filter(Boolean).slice(-2).join(' '))
       } else {
-        const from = getChat(chatId).entries.length
-        await sendMessage(chatId, fill2(a.text?.trim() || 'Wrap up.'))
-        const end = getChat(chatId).entries.slice(from).findLast((e) => e.t === 'turn_end' || e.t === 'error')
+        // on another agent: its own chat in the same folder, told what the run did
+        const meta = getChat(chatId).meta
+        const acct = a.model && getAccount(a.model.accountId)
+        if (a.model && !acct) throw new Error(t('That agent account is gone. Pick another.'))
+        const on = a.model && acct ? createChat(meta.projectId, { ...a.model, model: resolveModel(acct, a.model.model).model }, w.mode, { title: `${who(run, w)} · ${t('step')}`, workflowId: w.id, cwd: meta.cwd, dirs: meta.dirs }).id : chatId
+        const ask = fill2(a.text?.trim() || 'Wrap up.') + (on !== chatId ? `\n\nAnother agent just worked on this in this folder${pr ? ` and opened ${pr}` : ''}. What it said at the end:\n${(reply.trim() || v?.reason || '').slice(-3000)}` : '')
+        const from = getChat(on).entries.length
+        await sendMessage(on, ask)
+        const end = getChat(on).entries.slice(from).findLast((e) => e.t === 'turn_end' || e.t === 'error')
         if (end?.t !== 'turn_end') throw new Error(end?.t === 'error' ? end.text : t('The turn didn’t finish.'))
       }
     } catch (e: any) {
@@ -414,10 +426,12 @@ export const resumeLoop = (id: string) => putState(id, { paused: undefined, erro
 
 /* ---------- triggers: tickets assigned to you ---------- */
 
-const matches = (w: Workflow, x: Task) => {
-  const s = w.source!
+const matches = (s: LoopSource, x: Task) => {
   return s.kind !== 'slack' && x.source === s.kind && !!x.ref && (!s.types.length || s.types.some((k) => k.toLowerCase() === (x.kind ?? '').toLowerCase())) && (!s.projects.length || s.projects.includes(x.ref.split('-')[0]))
+    && (!s.reporters?.length || s.reporters.some((r) => fold(x.reporter ?? '').includes(fold(r))))
 }
+/** Lowercase without accents: "Assíria" finds "assiria". */
+const fold = (v: string) => v.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
 const itemOf = (x: Task): Item => ({ ref: x.ref!, title: x.text, url: x.url ?? '', source: x.source as Item['source'] })
 
 /** The open tickets assigned to you that the loop's When matches (for Run on… and its preview). */
@@ -425,7 +439,7 @@ export async function loopIssues(id: string): Promise<{ items: (Item & { kind?: 
   const w = listWorkflows().find((x) => x.id === id)
   if (!w?.source) return { items: [] }
   const { tasks, errors } = await trackerIssues()
-  return { items: tasks.filter((x) => matches(w, x)).map((x) => ({ ...itemOf(x), kind: x.kind })), error: Object.values(errors)[0] }
+  return { items: tasks.filter((x) => matches(w.source!, x)).map((x) => ({ ...itemOf(x), kind: x.kind })), error: Object.values(errors)[0] }
 }
 
 /** Run `id` now on ticket `ref`, or (no tracker) in each of its folders. */
@@ -450,7 +464,15 @@ async function fits(sentence: string, what: string): Promise<boolean> {
 }
 async function agrees(sentence: string, x: Task): Promise<boolean> {
   const issue = await trackerIssue(x.ref!).catch(() => null)
-  return fits(sentence, `${x.ref} ${x.text}\n\n${issue?.text ?? ''}`)
+  return fits(sentence, [`${x.ref} ${x.text}`, issue?.meta, issue?.text].filter(Boolean).join('\n\n'))
+}
+
+/** Try a When before saving it: the open tickets it matches now (the first 8) and, with an "only if", whether each would run. */
+export async function testWhen(s: LoopSource, onlyIf?: string): Promise<{ items: (Item & { kind?: string; runs: boolean })[]; more: number; error?: string }> {
+  const { tasks, errors } = await trackerIssues()
+  const found = tasks.filter((x) => matches(s, x))
+  const items = await Promise.all(found.slice(0, 8).map(async (x) => ({ ...itemOf(x), kind: x.kind, runs: !onlyIf?.trim() || (await agrees(onlyIf, x)) })))
+  return { items, more: Math.max(0, found.length - 8), error: Object.values(errors)[0] }
 }
 
 let polling = false
@@ -463,7 +485,7 @@ export async function pollSources() {
     const { tasks } = await trackerIssues()
     for (const w of loops) {
       const st = loopState(w.id)
-      const found = tasks.filter((x) => matches(w, x))
+      const found = tasks.filter((x) => matches(w.source!, x))
       if (!st.primed) {
         putState(w.id, { primed: true, seen: found.map((x) => x.ref!) })
         continue

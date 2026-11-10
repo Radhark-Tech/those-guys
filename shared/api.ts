@@ -1,6 +1,6 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, Brain, YouApps, SlackState } from './types'
+import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, Brain, YouApps, SlackState } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t, type Lang } from './i18n'
 import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release, Recap, WorktreeBranches, WorktreeStat } from './contracts'
@@ -304,6 +304,7 @@ export interface Calls {
 
   /** Loops (loops.ts): run now (on ticket `ref`), the tickets its When matches, and what to do with a run. */
   'loops:run': (id: string, ref?: string) => string[]
+  'loops:test': (source: LoopSource, onlyIf?: string) => { items: { ref: string; title: string; url: string; source: 'jira' | 'linear' | 'slack'; kind?: string; runs: boolean }[]; more: number; error?: string }
   'loops:issues': (id: string) => { items: { ref: string; title: string; url: string; source: 'jira' | 'linear' | 'slack'; kind?: string }[]; error?: string }
   'loops:keep': (chatId: string) => void
   'loops:now': (chatId: string) => void
@@ -717,6 +718,7 @@ export const ARGS: { [K in CallName]: string } = {
   'workflows:next': 's',
   'loops:run': 's s?',
   'loops:issues': 's',
+  'loops:test': 'o s?',
   'loops:keep': 's',
   'loops:now': 's',
   'loops:stop': 's',
@@ -936,18 +938,21 @@ export const PrefsPatchSchema = z.object({
 const line = z.string().trim().min(1).max(400)
 const ThenSchema: z.ZodType<ThenAction> = z.lazy(() => z.object({
   id: z.string().trim().min(1).max(40),
-  kind: z.enum(['pr', 'slack', 'agent', 'command']),
+  kind: z.enum(['pr', 'slack', 'agent', 'command', 'notify']),
   text: z.string().max(4000).optional(),
   to: z.string().trim().max(80).optional(),
+  model: ModelChoiceSchema.optional(),
   ok: z.array(ThenSchema).max(10).optional(),
   fail: z.array(ThenSchema).max(10).optional(),
 }))
 export const LoopPartsSchema = z.object({
   source: z.object({
     kind: z.enum(['jira', 'linear', 'slack']), types: z.array(z.string().trim().min(1).max(60)).max(20), projects: z.array(z.string().trim().min(1).max(20)).max(30),
+    reporters: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
     on: z.enum(['react', 'mention', 'message', 'dm']).optional(), emoji: z.string().trim().max(80).optional(), channels: z.array(z.string().trim().min(1).max(80)).max(30).optional(), who: z.enum(['me', 'anyone']).optional(),
   }).nullable().optional(),
   onlyIf: z.string().trim().max(400).optional(),
+  checker: ModelChoiceSchema.optional(),
   projectMap: z.record(z.string().trim().min(1).max(20), z.string().trim().min(1)).optional(),
   until: z.array(line).max(20).optional(),
   check: z.string().trim().max(400).optional(),

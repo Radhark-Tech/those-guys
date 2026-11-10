@@ -36,7 +36,7 @@ const I = {
   bot: 'M4 8h16v11H4zM12 4v4M9 13h.01M15 13h.01',
   pr: 'M6 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M6 8.5v7M6 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M18 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M18 15.5V9a3 3 0 0 0-3-3h-4',
   bell: 'M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2',
-  chat: 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z', term: 'M4 17l6-5-6-5M12 19h8',
+  chat: 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z', spark: 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6', term: 'M4 17l6-5-6-5M12 19h8',
 }
 
 export const isLoop = (w: Pick<Workflow, 'until' | 'check' | 'source' | 'then'>) => !!(w.until?.length || w.check?.trim() || w.source || w.then?.length)
@@ -52,7 +52,7 @@ function slackWhen(s: LoopSource): string {
   return t('someone messages Those guys')
 }
 /** What the recipe holds, to tell an edited form from the saved one. */
-const core = (w: Workflow) => JSON.stringify([w.name, w.prompt, w.schedule, w.on, w.model, w.mode, w.enabled, w.projects, w.source, w.onlyIf, w.projectMap, w.until, w.check, w.acceptance, w.turns, w.pct5h, w.pctWeek, w.draftPr, w.then, w.layout, w.notifyPause, w.flagIf])
+const core = (w: Workflow) => JSON.stringify([w.name, w.prompt, w.schedule, w.on, w.model, w.mode, w.enabled, w.projects, w.source, w.onlyIf, w.projectMap, w.until, w.check, w.checker, w.acceptance, w.turns, w.pct5h, w.pctWeek, w.draftPr, w.then, w.layout, w.notifyPause, w.flagIf])
 const loopRuns = (w: Workflow) => (w.runs ?? []).filter((r) => r.loop)
 const project = (path: string) => get().projects.find((p) => p.path === path)
 
@@ -440,6 +440,29 @@ function LoopPage({ initial: raw, isNew, ask, onLeave }: { initial: Workflow; is
   )
 }
 
+/** Try the When as it's set now: the open tickets it matches, and which would start a run. */
+function TryWhen({ source, onlyIf }: { source: LoopSource; onlyIf?: string }) {
+  const [r, setR] = useState<{ items: { ref: string; title: string; url: string; runs: boolean }[]; more: number; error?: string } | 'busy' | null>(null)
+  const go = () => (setR('busy'), call('loops:test', source, onlyIf?.trim() || undefined).then(setR, (e) => setR({ items: [], more: 0, error: errText(e) })))
+  return (
+    <div className="lp-try">
+      <button className="lp-btn sm" disabled={r === 'busy'} onClick={go}><G d={I.play} />{r === 'busy' ? t('Checking tickets…') : t('Try it on my tickets')}</button>
+      {r && r !== 'busy' && (
+        <>
+          {r.error && <p className="quiet">{r.error}</p>}
+          {!r.error && !r.items.length && <p className="quiet">{t('No open ticket assigned to you matches.')}</p>}
+          {r.items.map((x) => (
+            <a key={x.ref} className={x.runs ? 'row' : 'row no'} href={x.url} target="_blank" rel="noreferrer">
+              <G d={x.runs ? I.check : I.x} /><span className="k">{x.ref}</span><span className="tt">{x.title}</span><small>{x.runs ? t('runs') : t('skipped')}</small>
+            </a>
+          ))}
+          {r.more > 0 && <p className="quiet">{t('and {n} more', { n: r.more })}</p>}
+        </>
+      )}
+    </div>
+  )
+}
+
 /** Run on… : the tickets assigned to you that its When matches, newest first. */
 function RunOn({ w }: { w: Workflow }) {
   const [items, setItems] = useState<{ ref: string; title: string; kind?: string }[] | null>(null)
@@ -472,9 +495,11 @@ function RunOn({ w }: { w: Workflow }) {
 type Box = { id: string; k: 'when' | 'do' | 'until' | 'then'; icon: string; label: string; title: string; sub?: string; tone: string; act?: ThenAction }
 type Arrow = { a: string; b: string; tone?: 'ok' | 'fail' | 'loop'; label?: string }
 const BW = 210, BH = 88, COL = 260, ROW = 124, PAD = 40
-const ACT_ICON: Record<ThenAction['kind'], string> = { pr: I.pr, slack: I.chat, agent: I.bot, command: I.term }
-const actTitle = (a: ThenAction) => a.kind === 'pr' ? t('Open a draft PR') : a.kind === 'slack' ? (a.to && a.to !== 'me' ? t('Post in {channel}', { channel: `#${a.to.replace(/^#/, '')}` }) : t('Message me on Slack')) : a.kind === 'agent' ? t('Agent step') : t('Run a command')
-const actSub = (a: ThenAction) => a.text?.trim().split('\n')[0] || (a.kind === 'pr' ? t('from the run’s branch') : a.kind === 'slack' ? t('its last reply') : t('Click to set it up'))
+const ACT_KINDS = ['pr', 'slack', 'notify', 'agent', 'command'] as const
+const actName = (k: ThenAction['kind']) => (k === 'pr' ? t('Draft PR') : k === 'slack' ? t('Slack message') : k === 'notify' ? t('Notification') : k === 'agent' ? t('Agent step') : t('Command'))
+const ACT_ICON: Record<ThenAction['kind'], string> = { pr: I.pr, slack: I.chat, agent: I.bot, command: I.term, notify: I.bell }
+const actTitle = (a: ThenAction) => a.kind === 'pr' ? t('Open a draft PR') : a.kind === 'slack' ? (a.to && a.to !== 'me' ? t('Post in {channel}', { channel: `#${a.to.replace(/^#/, '')}` }) : t('Message me on Slack')) : a.kind === 'agent' ? t('Agent step') : a.kind === 'notify' ? t('Notify me on macOS') : t('Run a command')
+const actSub = (a: ThenAction) => a.text?.trim().split('\n')[0] || (a.kind === 'pr' ? t('from the run’s branch') : a.kind === 'slack' ? t('its last reply') : a.kind === 'notify' ? t('the PR link, or its last reply') : t('Click to set it up'))
 const line1 = (s: string, n = 70) => { const x = s.trim().split('\n')[0]; return x.length > n ? `${x.slice(0, n - 1)}…` : x }
 
 /* Then as a tree: find an action, take it out, put it back under another. */
@@ -573,7 +598,23 @@ function BuildTab({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: Pa
     const [x, y] = point(e)
     drag.current = { id, dx: x - at(id)[0], dy: y - at(id)[1], moved: false }
   }
+  const pan = useRef<{ x: number; y: number; l: number; t: number } | null>(null)
+  const grab = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest('[data-box], .lp-arrows .hit, .lp-drop') || e.button !== 0) return
+    setSel(null)
+    setSpot(null)
+    const el = scroller.current!
+    pan.current = { x: e.clientX, y: e.clientY, l: el.scrollLeft, t: el.scrollTop }
+    el.setPointerCapture(e.pointerId)
+    el.classList.add('panning')
+  }
   const move = (e: React.PointerEvent) => {
+    const p = pan.current
+    if (p) {
+      scroller.current!.scrollLeft = p.l - (e.clientX - p.x)
+      scroller.current!.scrollTop = p.t - (e.clientY - p.y)
+      return
+    }
     const l = linkRef.current
     if (l) {
       const [x, y] = point(e)
@@ -588,11 +629,13 @@ function BuildTab({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: Pa
     setLive((l) => ({ ...l, [d.id]: to }))
   }
   const up = (e: React.PointerEvent) => {
+    if (pan.current) return void ((pan.current = null), scroller.current!.classList.remove('panning'))
     const l = linkRef.current
     if (l) {
       const to = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-box]')?.dataset.box
       setLink(null)
       if (to) connect(l.from, to)
+      else if (Math.hypot(l.x - at(l.from)[0] - BW, l.y - at(l.from)[1] - BH / 2) > 30 && canStart(l.from)) setSpot({ from: l.from, x: l.x, y: l.y })
       return
     }
     const d = drag.current
@@ -603,12 +646,21 @@ function BuildTab({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: Pa
     setLive({})
   }
   // an arrow into an action moves it: under another action (if it works), or onto the loop's end (alongside the rest)
+  const end = f.until?.length || f.check?.trim() ? 'until' : 'do'
+  const canStart = (from: string) => !!findAct(f.then ?? [], from) || from === end || (toast(t('Actions start from {box}, or from another action.', { box: NAME[end as Step] })), false)
   const connect = (from: string, to: string) => {
     const x = findAct(f.then ?? [], to)
-    if (!x || from === to || inside(x, from)) return
-    const end = f.until?.length || f.check?.trim() ? 'until' : 'do'
-    if (!findAct(f.then ?? [], from) && from !== end) return toast(t('Actions start from {box}, or from another action.', { box: NAME[end as Step] }))
+    if (!x || from === to || inside(x, from) || !canStart(from)) return
     upd({ then: putUnder(cut(f.then ?? [], to), findAct(f.then ?? [], from) ? from : null, 'ok', x) })
+  }
+  // the ball dropped on empty space: pick a step, made there and run after `from`
+  const [spot, setSpot] = useState<{ from: string; x: number; y: number } | null>(null)
+  const addAt = (kind: ThenAction['kind']) => {
+    const d = spot!
+    const x: ThenAction = { id: newId(kind), kind, ...(kind === 'slack' ? { to: 'me' } : {}) }
+    upd({ then: putUnder(f.then ?? [], findAct(f.then ?? [], d.from) ? d.from : null, 'ok', x), layout: { ...f.layout, [x.id]: [Math.max(0, Math.round(d.x)), Math.max(0, Math.round(d.y - BH / 2))] } })
+    setSpot(null)
+    setSel(x.id)
   }
   const flip = (r: Arrow) => {
     const x = findAct(f.then ?? [], r.b)
@@ -628,7 +680,7 @@ function BuildTab({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: Pa
     const keys = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) return
       if ((e.key === 'Backspace' || e.key === 'Delete') && sel && findAct(f.then ?? [], sel)) (e.preventDefault(), drop(sel))
-      if (e.key === 'Escape' && sel) setSel(null)
+      if (e.key === 'Escape') (spot ? setSpot(null) : sel && setSel(null))
     }
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
@@ -637,8 +689,8 @@ function BuildTab({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: Pa
   return (
     <div className="lp-canvas">
       <div className="lp-cvwrap">
-        <div className="lp-cv" ref={scroller} onPointerMove={move} onPointerUp={up} onPointerLeave={up} onPointerDown={(e) => !(e.target as HTMLElement).closest('[data-box], .lp-arrows .hit') && setSel(null)}>
-          <div style={{ width: bw * sc, height: bh * sc }}>
+        <div className="lp-cv" ref={scroller} onPointerMove={move} onPointerUp={up} onPointerLeave={up} onPointerDown={grab}>
+          <div style={{ width: Math.max(bw * sc, box.w) + box.w / 2, height: Math.max(bh * sc, box.h) + box.h / 2 }}>{/* room past the boxes, so there's always somewhere to pan */}
             <div className="lp-inner" style={{ width: bw, height: bh, transform: `scale(${sc})` }}>
               <svg className="lp-arrows" width={bw} height={bh}>
                 <defs>{Object.entries(MARKER).map(([k, c]) => <marker key={k} id={`lp-ah-${k}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style={{ fill: c }} /></marker>)}</defs>
@@ -660,15 +712,21 @@ function BuildTab({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: Pa
                   <div className="lb"><span className="ic"><G d={b.icon} /></span>{b.label}</div>
                   <div className="t">{b.title}</div>
                   {b.sub && <div className="s">{b.sub}</div>}
-                  <span className="port" title={t('Drag onto an action to run it after this')} />
+                  <span className="port" title={t('Drag onto an action, or onto empty space for a new step')} />
                 </div>
               ))}
+              {spot && (
+                <div className="menu lp-drop" style={{ left: spot.x, top: spot.y }}>
+                  <b>{t('Then')}</b>
+                  {ACT_KINDS.map((k) => <button key={k} onClick={() => addAt(k)}><i><G d={ACT_ICON[k]} /></i>{actName(k)}</button>)}
+                </div>
+              )}
             </div>
           </div>
         </div>
         <div className="lp-add">
           <span>{t('Add')}</span>
-          {(['pr', 'slack', 'agent', 'command'] as const).map((k) => <button key={k} onClick={() => addAct(k)}><G d={ACT_ICON[k]} />{k === 'pr' ? t('Draft PR') : k === 'slack' ? t('Slack message') : k === 'agent' ? t('Agent step') : t('Command')}</button>)}
+          {ACT_KINDS.map((k) => <button key={k} onClick={() => addAct(k)}><G d={ACT_ICON[k]} />{actName(k)}</button>)}
           <i />
           <button aria-pressed={sel === 'settings'} onClick={() => setSel('settings')}><G d={I.bell} />{t('Tell me & memory')}</button>
         </div>
@@ -687,7 +745,7 @@ function Side({ id, f, upd, saved, close, drop }: { id: string; f: Workflow; upd
   const title = a ? actTitle(a) : id === 'settings' ? t('Tell me & memory') : NAME[id as Step]
   return (
     <div className="lp-sidein">
-      <div className="lp-sidehd"><b>{title}</b><span className="grow" />{a && <button className="link q" onClick={() => drop(a.id)}>{t('Remove')}</button>}<button className="link" onClick={close}>{t('Back to chat')}</button></div>
+      <div className="lp-sidehd"><b>{title}</b><span className="grow" />{a && <button className="link q" onClick={() => drop(a.id)}>{t('Remove')}</button>}<button className="lp-back" onClick={close}><G d={I.chat} />{t('Back to chat')}</button></div>
       <div className="lp-sidebody">
         {a ? <ActionEditor a={a} f={f} put={(x) => upd({ then: mapAct(f.then ?? [], a.id, () => x) })} />
           : id === 'do' ? [sec('do'), sec('where'), sec('budget')]
@@ -700,12 +758,56 @@ function Side({ id, f, upd, saved, close, drop }: { id: string; f: Workflow; upd
 }
 const isSettings = (id: string) => id === 'settings'
 
+/** Suggest checks: the loop's agent reads the project (read-only) and proposes Done-when lines and a test command, each added with a click. */
+function SuggestChecks({ f, upd }: { f: Workflow; upd: (p: Partial<Workflow>) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [got, setGot] = useState<{ until: string[]; check?: string } | null>(null)
+  const go = async () => {
+    setBusy(true)
+    try {
+      const { runs, error, modelGone, layout, ...cur } = f
+      const d = await call('workflows:build', 'Suggest the Until for this loop: 3 to 5 short checks a reviewer can verify from the diff and the command output, specific to this project and this task, and the project\'s test command as "check" if you can tell it. Change nothing else.', f.model, f.projects[0], { ...cur, schedule: f.schedule || null } as WorkflowDraft)
+      setGot({ until: d.until ?? [], check: d.check?.trim() || undefined })
+    } catch (e) {
+      toast(errText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const have = new Set((f.until ?? []).map((x) => x.trim().toLowerCase()))
+  const left = got?.until.filter((x) => !have.has(x.trim().toLowerCase())) ?? []
+  const cmd = got?.check && got.check !== f.check?.trim() ? got.check : ''
+  return (
+    <div className="lp-suggest">
+      {got && left.map((x) => <button key={x} className="row" onClick={() => upd({ until: [...(f.until ?? []), x] })}><G d={I.plus} /><span>{x}</span></button>)}
+      {got && cmd && <button className="row" onClick={() => upd({ check: cmd })}><G d={I.plus} /><span>{t('Command:')} <code>{cmd}</code></span></button>}
+      {got && !left.length && !cmd && <p className="quiet">{t('Nothing to add: it would check the same things.')}</p>}
+      <div className="lp-inline">
+        <button className="lp-btn sm" disabled={busy} onClick={go}><G d={I.spark} />{busy ? t('{agent} is reading the project…', { agent: acctName(f.model.accountId) }) : got ? t('Suggest again') : t('Suggest checks')}</button>
+        {got && left.length > 1 && <button className="link" onClick={() => upd({ until: [...(f.until ?? []), ...left] })}>{t('Add all')}</button>}
+      </div>
+    </div>
+  )
+}
+
+/** Which agent does a step: a picked one, or `none` (the default) with a way back to it. */
+function AgentPick({ value, none, set, readOnly }: { value?: ModelChoice; none: string; set: (m?: ModelChoice) => void; readOnly?: boolean }) {
+  return (
+    <div className="lp-inline">
+      <button className="lp-sel" onClick={(e) => popAt(e.currentTarget, <ModelPicker latest readOnly={readOnly} value={value ?? null} onPick={(m) => set(m)} />)}>
+        {value ? <><span className="ag">{acctLogo(value.accountId)}</span>{acctName(value.accountId)} · {modelLabel(value)} · {effortLabel(value.effort).toLowerCase()}</> : none}
+      </button>
+      {value && <button className="link q" onClick={() => set(undefined)}>{t('Reset')}</button>}
+    </div>
+  )
+}
+
 function ActionEditor({ a, f, put }: { a: ThenAction; f: Workflow; put: (a: ThenAction) => void }) {
   const git = whereMode(f) !== 'none'
   return (
     <>
       <p className="lead">{t('Starts when the loop is done, together with the actions beside it. An arrow out of it runs next: click the arrow to run it only if this worked, or only if it failed.')}</p>
-      <Fld label={t('Does')}><Seg value={a.kind} pick={(kind) => put({ ...a, kind })} options={[['pr', t('Draft PR')], ['slack', 'Slack'], ['agent', t('Agent step')], ['command', t('Command')]]} /></Fld>
+      <Fld label={t('Does')}><Seg value={a.kind} pick={(kind) => put({ ...a, kind })} options={[['pr', t('Draft PR')], ['slack', 'Slack'], ['notify', t('Notification')], ['agent', t('Agent step')], ['command', t('Command')]]} /></Fld>
       {a.kind === 'pr' && <p className="hint">{git ? t('Commits what’s left, pushes the run’s branch and opens a draft PR with gh.') : t('Needs a project with git (see Where).')}</p>}
       {a.kind === 'slack' && (
         <>
@@ -713,7 +815,9 @@ function ActionEditor({ a, f, put }: { a: ThenAction; f: Workflow; put: (a: Then
           <Fld label={t('Message')} hint={t('{pr}, {summary}, {issue.key} and {issue.title} are filled in. Empty: its last reply.')}><textarea rows={4} value={a.text ?? ''} placeholder="{summary}" onChange={(e) => put({ ...a, text: e.target.value })} /></Fld>
         </>
       )}
-      {a.kind === 'agent' && <Fld label={t('One more instruction, in the same chat')} hint={t('Fails when its turn ends in an error.')}><textarea rows={4} value={a.text ?? ''} placeholder={t('Comment the PR link on the ticket')} onChange={(e) => put({ ...a, text: e.target.value })} /></Fld>}
+      {a.kind === 'notify' && <Fld label={t('Says')} hint={t('A macOS notification; clicking it opens the run. {pr}, {summary}, {issue.key} and {issue.title} are filled in. Empty: the PR link, or its last reply.')}><input value={a.text ?? ''} placeholder={t('PR ready: {pr}')} onChange={(e) => put({ ...a, text: e.target.value })} /></Fld>}
+      {a.kind === 'agent' && <Fld label={t('Agent')} hint={a.model ? t('Its own chat in the run’s folder, told what the run did.') : t('The run’s own agent, in the same chat.')}><AgentPick value={a.model} none={t('Same as the loop')} set={(model) => put({ ...a, model })} /></Fld>}
+      {a.kind === 'agent' && <Fld label={t('One more instruction')} hint={t('Fails when its turn ends in an error.')}><textarea rows={4} value={a.text ?? ''} placeholder={t('Comment the PR link on the ticket')} onChange={(e) => put({ ...a, text: e.target.value })} /></Fld>}
       {a.kind === 'command' && <Fld label={t('Command')} hint={t('Run in the run’s folder; it fails on a non-zero exit.')}><input className="mono" value={a.text ?? ''} placeholder="bun run deploy:preview" onChange={(e) => put({ ...a, text: e.target.value })} /></Fld>}
     </>
   )
@@ -744,7 +848,7 @@ function BuildChat({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: P
     setBusy(true)
     try {
       const { runs, error, modelGone, layout, ...cur } = f
-      const d = await call('workflows:build', say, model, f.projects[0], { ...cur, schedule: f.schedule || null } as WorkflowDraft)
+      const d = await call('workflows:build', say, model, f.projects[0], f.prompt.trim() ? ({ ...cur, schedule: f.schedule || null } as WorkflowDraft) : undefined) // a new loop has no prompt yet: build from scratch
       const next = { ...f, ...fromDraft(d), name: f.name.trim() || d.name }
       const what = touched(f, next)
       setMsgs((m) => [...m, { text: d.note || (what ? t('Changed {parts}.', { parts: what }) : t('Nothing to change there.')), undo: what ? f : undefined }])
@@ -857,13 +961,15 @@ function StepEditor({ k, f, upd, saved }: { k: Step; f: Workflow; upd: (p: Parti
         {ticketed(f.source) && <Tracked kind={f.source.kind} />}
         {f.source && (
           <>
-            {ticketed(f.source) && <Fld label={t('A ticket assigned to me in {tracker}, where', { tracker: tracker(f.source.kind) })} hint={t('Checked every 5 minutes while the app is open. The first look only notes the tickets already there; Run on a ticket… runs it on one of those.')}>
+            {ticketed(f.source) && <Fld label={t('A ticket assigned to me in {tracker}, where', { tracker: tracker(f.source.kind) })} hint={t('Checked every 5 minutes. Only tickets new since you turned it on start a run.')}>
               {f.source.kind === 'jira' && <div className="lp-inline"><span className="l">{t('Type is')}</span><input value={csv(f.source.types)} placeholder={t('Bug, Task (empty: any)')} onChange={(e) => upd({ source: { ...f.source!, types: fromCsv(e.target.value) } })} /></div>}
+              {f.source.kind === 'jira' && <div className="lp-inline"><span className="l">{t('Reported by')}</span><input value={csv(f.source.reporters ?? [])} placeholder={t('Ana, João (empty: anyone)')} onChange={(e) => upd({ source: { ...f.source!, reporters: fromCsv(e.target.value) } })} /></div>}
               <div className="lp-inline"><span className="l">{t('Project key is')}</span><input className="mono" value={csv(f.source.projects)} placeholder={t('API, WEB (empty: any)')} onChange={(e) => upd({ source: { ...f.source!, projects: fromCsv(e.target.value.toUpperCase()) } })} /></div>
             </Fld>}
-            <Fld label={t('Only if a cheap model agrees it’s')} hint={t('Read before a run starts, so the agent isn’t woken for nothing. Empty: every match runs.')}>
+            <Fld label={t('And only if the ticket is')} hint={t('A quick yes or no on each ticket before the agent starts. It’s not the agent’s instructions. Empty: every ticket runs.')}>
               <textarea rows={2} value={f.onlyIf ?? ''} placeholder={t('a real defect with a way to reproduce it, not a question or a feature request')} onChange={(e) => upd({ onlyIf: e.target.value })} />
             </Fld>
+            {ticketed(f.source) && <TryWhen source={f.source} onlyIf={f.onlyIf} />}
           </>
         )}
       </>
@@ -925,8 +1031,9 @@ function StepEditor({ k, f, upd, saved }: { k: Step; f: Workflow; upd: (p: Parti
   if (k === 'until') {
     return (
       <>
-        <p className="lead">{t('Checked after every turn by the cheapest model, from the changes and the command’s output, never from what the agent says. Not met: it goes again with the reason. Empty: it runs once.')}</p>
-        <Fld label={t('Done when')}><Lines items={f.until ?? []} set={(until) => upd({ until })} placeholder={t('A new test reproduces the bug and passes')} add={t('Add a check')} /></Fld>
+        <p className="lead">{t('Checked after every turn from the changes and the command’s output, never from what the agent says. Not met: it goes again with the reason. Empty: it runs once.')}</p>
+        <Fld label={t('Checked by')} hint={f.checker ? t('Reads the run’s folder itself, read-only, so it can verify. If it can’t answer, the cheapest model checks.') : t('The cheapest model, from the diff only. Pick an agent (Codex, say) for a second opinion that reads the code.')}><AgentPick readOnly value={f.checker} none={t('Cheapest model')} set={(checker) => upd({ checker })} /></Fld>
+        <Fld label={t('Done when')}><Lines items={f.until ?? []} set={(until) => upd({ until })} placeholder={t('A new test reproduces the bug and passes')} add={t('Add a check')} /><SuggestChecks f={f} upd={upd} /></Fld>
         <Fld label={t('And this command exits 0')} hint={t('Run in the run’s folder after every turn, e.g. bun test. Empty: none.')}>
           <input className="mono" value={f.check ?? ''} placeholder="bun test" onChange={(e) => upd({ check: e.target.value })} />
         </Fld>
@@ -952,10 +1059,13 @@ function StepEditor({ k, f, upd, saved }: { k: Step; f: Workflow; upd: (p: Parti
     )
   }
   if (k === 'tell') {
+    const prAct = ((): ThenAction | undefined => { let r: ThenAction | undefined; walk(f.then ?? [], (a) => { r ??= a.kind === 'pr' ? a : undefined }); return r })()
+    const prPings = (prAct?.ok ?? []).filter((a) => a.kind === 'notify')
     return (
       <>
         <p className="lead">{t('Everything lands in the bell at the top right and on the Loops icon.')}</p>
         <Check on={!!f.notifyPause} set={(notifyPause) => upd({ notifyPause })} hint={t('When a run pauses or fails.')}>{t('A macOS notification too')}</Check>
+        {prAct && <Check on={prPings.length > 0} set={(v) => upd({ then: v ? putUnder(f.then ?? [], prAct.id, 'ok', { id: newId('notify'), kind: 'notify' }) : prPings.reduce((xs, a) => cut(xs, a.id), f.then ?? []) })} hint={t('Only that, nothing else. It’s the bell step after Draft PR on the canvas.')}>{t('A macOS notification when the PR opens')}</Check>}
         <Fld label={t('Flag the result if')}><Lines items={f.flagIf ?? []} set={(flagIf) => upd({ flagIf })} placeholder={t('It touched a migration')} add={t('Add a line')} /></Fld>
       </>
     )

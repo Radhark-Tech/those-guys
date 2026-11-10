@@ -336,7 +336,7 @@ export type OpenItem = StoredItem & { id: string; mine: boolean }
 /** Tasks' own notes on an item (tasks.json): looked at, snoozed till, dismissed, and where its work started (project, branch, chat). */
 export type TaskMark = { seen?: true; snooze?: number; gone?: true; pid?: string; branch?: string; chatId?: string }
 /** A row in Tasks: a meeting's action item (`id`, `i`), one made in Tasks, or an issue assigned to you in Jira or Linear (`ref`, `url`, read only). */
-export type Task = ActionItem & TaskMark & { key: string; source: 'meeting' | 'local' | 'jira' | 'linear'; mine: boolean; id?: string; i?: number; ref?: string; url?: string; label?: string; status?: string; priority?: string; kind?: string; doing?: boolean } // status, priority, kind (issue type): Jira's; doing: in progress there
+export type Task = ActionItem & TaskMark & { key: string; source: 'meeting' | 'local' | 'jira' | 'linear'; mine: boolean; id?: string; i?: number; ref?: string; url?: string; label?: string; status?: string; priority?: string; kind?: string; reporter?: string; doing?: boolean } // status, priority, kind (issue type), reporter (display name): Jira's; doing: in progress there
 /** Before a meeting: the last related one and what was still open after it (`known`: from its actions.json, so done ones are out). */
 export interface MeetingBrief {
   id: string
@@ -548,6 +548,8 @@ export interface Workflow {
   until?: string[]
   /** Until: a command that must exit 0, run in the run's folder after every turn. */
   check?: string
+  /** Until: an agent that checks instead of the cheapest model, reading the run's folder (read-only). */
+  checker?: ModelChoice
   /** Until: plus the ticket's own acceptance criteria. */
   acceptance?: boolean
   /** Budget: turns per run before it pauses with a recap (default 12). */
@@ -651,7 +653,7 @@ export interface LoopState {
 }
 
 /**
- * A loop's When from an app: an issue assigned to you in Jira or Linear (`types` and project keys narrow it), or a
+ * A loop's When from an app: an issue assigned to you in Jira or Linear (`types`, project keys and, on Jira, `reporters` narrow it), or a
  * Slack message (`on`: you react with `emoji`, someone mentions the app, a new message, a DM to the app) in `channels`
  * ([] = any it's in), counting only your own reaction or message when `who` is 'me'.
  */
@@ -659,6 +661,8 @@ export interface LoopSource {
   kind: 'jira' | 'linear' | 'slack'
   types: string[]
   projects: string[]
+  /** Jira: only issues one of these reported (a part of their name, any case or accent). */
+  reporters?: string[]
   on?: 'react' | 'mention' | 'message' | 'dm'
   emoji?: string
   channels?: string[]
@@ -667,13 +671,15 @@ export interface LoopSource {
 /**
  * One thing a loop does when it's met: open a draft PR, message Slack (`to`: 'me' or a #channel; `text` with {pr},
  * {summary}, {issue.key}, {issue.title} filled in, empty for its last reply), a further turn of its agent (`text`: what
- * to do), or a shell command in its folder (`text`). `ok` runs when it worked, `fail` when it didn't.
+ * to do), a shell command in its folder (`text`), or a macOS notification (`text`, filled in like Slack's; empty: the PR or its last reply). `ok` runs when it worked, `fail` when it didn't.
  */
 export interface ThenAction {
   id: string
-  kind: 'pr' | 'slack' | 'agent' | 'command'
+  kind: 'pr' | 'slack' | 'agent' | 'command' | 'notify'
   text?: string
   to?: string
+  /** An agent step on another agent: its own chat in the run's folder (unset: the run's agent, in its chat). */
+  model?: ModelChoice
   ok?: ThenAction[]
   fail?: ThenAction[]
 }

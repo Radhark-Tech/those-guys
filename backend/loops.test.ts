@@ -4,6 +4,7 @@ const fake = vi.hoisted(() => ({ limits: {} as Record<string, any>, prefs: {} as
 vi.mock('../sidecar/host', () => ({ notify: () => {} }))
 vi.mock('./accounts', () => ({ getAccount: () => ({ id: 'a', provider: 'claude' }) }))
 vi.mock('./agents/models', () => ({ resolveModel: (_a: unknown, m: string) => ({ model: m }) }))
+vi.mock('./agents/turn', () => ({ oneTurn: async () => '' }))
 vi.mock('./chats', () => ({ getLimits: () => fake.limits, send: () => {}, allChats: () => [], getChat: () => ({ entries: [] }), update: () => {}, noteIn: () => {}, refreshLimits: async () => {}, cheapOnce: async () => '', createChat: () => ({}), interrupt: () => {}, isBusy: () => false, sendMessage: async () => {}, showApp: () => false }))
 vi.mock('./inbox', () => ({ addInbox: () => {}, clearRun: () => {} }))
 vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))

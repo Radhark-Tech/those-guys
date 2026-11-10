@@ -3168,7 +3168,8 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 /* build: the canvas, the open box's editor or the chat beside it */
 .lp-canvas { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) 380px }
 .lp-cvwrap { position:relative; min-width:0; min-height:0; display:flex }
-.lp-cv { flex:1; overflow:auto; background-color:var(--sunk); background-image:radial-gradient(var(--line2) 1px, transparent 1.2px); background-size:20px 20px; touch-action:none }
+.lp-cv { flex:1; overflow:auto; background-color:var(--sunk); background-image:radial-gradient(var(--line2) 1px, transparent 1.2px); background-size:20px 20px; touch-action:none; cursor:grab }
+.lp-cv.panning { cursor:grabbing; user-select:none }
 .lp-inner { position:relative; transform-origin:0 0 }
 .lp-arrows { position:absolute; inset:0; overflow:visible; pointer-events:none }
 .lp-arrows .e { fill:none; stroke:var(--faint); stroke-width:1.8 }
@@ -3197,6 +3198,25 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .lp-sidein { display:flex; flex-direction:column; min-height:0; flex:1 }
 .lp-sidehd { display:flex; align-items:center; gap:14px; padding:14px 18px; border-bottom:1px solid var(--line); font-size:13px }
 .lp-sidehd b { font-size:15px; font-weight:650 }
+.lp-back { display:inline-flex; align-items:center; gap:6px; padding:5px 11px 5px 9px; border-radius:999px; color:var(--shell); font-size:12.5px; font-weight:550; background:color-mix(in srgb, var(--shell) 9%, transparent); transition:background .15s }
+.lp-try { display:flex; flex-direction:column; gap:2px; margin-top:-6px }
+.lp-try .lp-btn { align-self:flex-start; margin-bottom:6px }
+.lp-try .row { display:flex; align-items:center; gap:8px; padding:5px 2px; font-size:12.5px; color:var(--text); text-decoration:none; min-width:0 }
+.lp-try .row .g { width:13px; height:13px; color:var(--ok) }
+.lp-try .row.no { color:var(--faint) }
+.lp-try .row.no .g { color:var(--faint) }
+.lp-try .row .k { font-family:var(--mono); font-size:11.5px; flex:none }
+.lp-try .row .tt { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.lp-try .row small { color:var(--faint); flex:none }
+.lp-drop { position:absolute; z-index:5; min-width:190px; transform:translateY(-50%); background:var(--pane); border:1px solid var(--line2); border-radius:12px; box-shadow:0 12px 32px -14px rgb(0 0 0 / .45); font-size:13px }
+.lp-drop > b { padding:6px 9px 4px; font-size:11.5px; font-weight:600; color:var(--muted) }
+.lp-suggest { display:flex; flex-direction:column; gap:2px; margin-top:10px }
+.lp-suggest .row { display:flex; align-items:flex-start; gap:8px; padding:7px 4px; border-radius:8px; text-align:left; color:var(--muted); font-size:13.5px }
+.lp-suggest .row:hover { background:var(--raised); color:var(--text) }
+.lp-suggest .row .g { width:14px; height:14px; margin-top:2px; color:var(--shell) }
+.lp-suggest .lp-inline { margin-top:6px; gap:12px }
+.lp-back:hover { background:color-mix(in srgb, var(--shell) 16%, transparent) }
+.lp-back .g { width:14px; height:14px }
 .lp-sidebody { flex:1; overflow:auto; padding:18px 18px 40px }
 .lp-sidebody .lead { color:var(--muted); font-size:13px; margin:0 0 16px; line-height:1.5 }
 .lp-sidebody .lp-fld .lp-fl { color:var(--text); font-weight:600 }
