@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { call, kbd } from '../api'
 import { menuAt } from '../ui'
 import { usePorts } from '../chrome/Ports'
@@ -12,7 +12,7 @@ import { Ci, Ib } from './Ci'
 import { t } from '../../shared/i18n'
 
 /** The bottom panel, like VS Code's: Problems, Output, Terminal and Ports, each with its toolbar, plus maximize and hide. */
-export function Panel({ pid, c, problems }: { pid: string; c: ProjectCode; problems: monaco.editor.IMarker[] }) {
+function PanelView({ pid, c, problems }: { pid: string; c: ProjectCode; problems: monaco.editor.IMarker[] }) {
   const [q, setQ] = useState('')
   const [errsOnly, setErrsOnly] = useState(false)
   const [folded, setFolded] = useState<Record<string, boolean>>({})
@@ -78,3 +78,5 @@ export function Panel({ pid, c, problems }: { pid: string; c: ProjectCode; probl
     </div>
   )
 }
+// memo: the editor reports its cursor on every keystroke, re-rendering the Code view around it
+export const Panel = memo(PanelView)

@@ -187,6 +187,8 @@ async function codexNames(a: Account): Promise<Map<string, string>> {
 
 /** Files, by mtime, that offered nothing to import: unchanged since, they still don't (the seen set only grows). */
 const skipped = new Map<string, number>()
+/** A session file's folder, by mtime: syncing one project (on every focus) then costs other projects' files only a stat. */
+const where = new Map<string, { mtime: number; cwd: string }>()
 
 // Sessions left behind by the app's old follow-up-suggestion runs; they aren't the user's.
 // ponytail: that feature is gone, drop this once those sessions age out of the 30-day window.
@@ -218,14 +220,18 @@ export async function scan(seen: Set<string>, knownPaths: Set<string>, userData:
     const names = a.provider === 'codex' ? await codexNames(a) : new Map<string, string>()
     for (const file of await files(a, only)) {
       const mtime = (await stat(file).catch(() => null))?.mtimeMs ?? 0
-      if (mtime < since || skipped.get(file) === mtime) continue
+      const w = where.get(file)
+      if (mtime < since || skipped.get(file) === mtime || (only && w?.mtime === mtime && !samePath(w.cwd, only))) continue
       const p = (a.provider === 'claude' ? parseClaude : parseCodex)(await head(file).catch(() => []), a.id)
       if (p) p.cwd = a.wsl && p.cwd.startsWith('/') ? `//wsl.localhost/${a.wsl}${p.cwd}` : slash(p.cwd) // a WSL session's folder, as Windows reaches it
       if (!p || seen.has(p.sessionId) || ours(p.title) || scratch(p.cwd) || within(userData, p.cwd) || !existsSync(p.cwd)) {
         skipped.set(file, mtime)
         continue
       }
-      if (only && !samePath(p.cwd, only)) continue
+      if (only && !samePath(p.cwd, only)) {
+        where.set(file, { mtime, cwd: p.cwd })
+        continue
+      }
       const title = names.has(p.sessionId) ? titleOf(names.get(p.sessionId)!) : p.title
       byPath.set(p.cwd, [...(byPath.get(p.cwd) ?? []), { provider: a.provider, accountId: a.id, sessionId: p.sessionId, title, model: p.model, updatedAt: mtime, file }])
     }

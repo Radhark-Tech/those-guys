@@ -7,15 +7,16 @@ import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane } from '../panes/ChatPane'
 import { SHIP_ON } from './Teams'
 import { ShipView } from './Ship'
-import { useKept } from './kept'
+import { keepFor, peek, take, useKept } from './kept'
 import { useLoopRoom } from '../chrome/Onboarding'
 import { t, dateLocale } from '../../shared/i18n'
-import type { LoopRun, LoopSource, MeetingEvent, ModelChoice, PermissionMode, SlackState, Workflow, WorkflowDraft, WorkflowRun } from '../../shared/types'
+import type { LoopRun, LoopSource, MeetingEvent, ModelChoice, PermissionMode, SlackState, ThenAction, Workflow, WorkflowDraft, WorkflowRun } from '../../shared/types'
 import { MARK } from '../you/You'
 
-/* Loops (⌘6): a loop is a workflow that can go on, turn after turn, until its checks pass. It reads as one sentence
-   (When · Do · Where · Until · Budget · Then · Tell me), each part opening its editor below; Runs and Performance show
-   what it did. A workflow without the loop parts runs once, as before. */
+/* Loops (⌘6): a loop is a workflow that can go on, turn after turn, until its checks pass. Build shows it as boxes and
+   arrows (When → Do ⟲ Until → Then, Then's actions branching on whether each worked), a click opening a box's editor
+   beside it, else a chat that changes the loop in your words; Runs and Performance show what it did. A workflow without
+   the loop parts runs once, as before. */
 
 const PRESETS: [string, string][] = [
   [t('Every hour'), '0 * * * *'],
@@ -30,14 +31,15 @@ const when = (at: number) => new Date(at).toLocaleString(dateLocale(), { weekday
 const clock = (at: number) => new Date(at).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' })
 const G = ({ d, cls = 'g' }: { d: string; cls?: string }) => <svg className={cls} viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>
 const I = {
-  back: 'm15 6-6 6 6 6', next: 'm9 6 6 6-6 6', plus: 'M12 5v14M5 12h14', x: 'M18 6 6 18M6 6l12 12', play: 'M7 5v14l11-7z', check: 'M20 6 9 17l-5-5',
-  loop: 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3', spark: 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6',
-  bolt: 'M13 2 4 14h7l-1 8 9-12h-7z', folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', bot: 'M4 8h16v11H4zM12 4v4M9 13h.01M15 13h.01',
-  gauge: 'M4 18a8 8 0 1 1 16 0M12 18l4-6', pr: 'M6 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M6 8.5v7M6 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M18 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M18 15.5V9a3 3 0 0 0-3-3h-4',
-  bell: 'M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0', brain: 'M12 5a3 3 0 0 0-5.8 1A3 3 0 0 0 4 11a3 3 0 0 0 2 5 3 3 0 0 0 6 1V5zM12 5a3 3 0 0 1 5.8 1A3 3 0 0 1 20 11a3 3 0 0 1-2 5 3 3 0 0 1-6 1',
+  back: 'm15 6-6 6 6 6', plus: 'M12 5v14M5 12h14', x: 'M18 6 6 18M6 6l12 12', play: 'M7 5v14l11-7z', check: 'M20 6 9 17l-5-5',
+  loop: 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3',
+  bot: 'M4 8h16v11H4zM12 4v4M9 13h.01M15 13h.01',
+  pr: 'M6 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M6 8.5v7M6 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M18 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M18 15.5V9a3 3 0 0 0-3-3h-4',
+  bell: 'M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2',
+  chat: 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z', term: 'M4 17l6-5-6-5M12 19h8',
 }
 
-export const isLoop = (w: Pick<Workflow, 'until' | 'check' | 'source'>) => !!(w.until?.length || w.check?.trim() || w.source)
+export const isLoop = (w: Pick<Workflow, 'until' | 'check' | 'source' | 'then'>) => !!(w.until?.length || w.check?.trim() || w.source || w.then?.length)
 const tracker = (k: LoopSource['kind']) => (k === 'jira' ? 'Jira' : k === 'linear' ? 'Linear' : 'Slack')
 const ticketed = (s?: LoopSource | null): s is LoopSource => !!s && s.kind !== 'slack'
 /** A Slack When, in words: "I react with :robot_face: in #bugs". */
@@ -50,7 +52,7 @@ function slackWhen(s: LoopSource): string {
   return t('someone messages Those guys')
 }
 /** What the recipe holds, to tell an edited form from the saved one. */
-const core = (w: Workflow) => JSON.stringify([w.name, w.prompt, w.schedule, w.on, w.model, w.mode, w.enabled, w.projects, w.source, w.onlyIf, w.projectMap, w.until, w.check, w.acceptance, w.turns, w.pct5h, w.pctWeek, w.draftPr, w.notifyPause, w.flagIf])
+const core = (w: Workflow) => JSON.stringify([w.name, w.prompt, w.schedule, w.on, w.model, w.mode, w.enabled, w.projects, w.source, w.onlyIf, w.projectMap, w.until, w.check, w.acceptance, w.turns, w.pct5h, w.pctWeek, w.draftPr, w.then, w.layout, w.notifyPause, w.flagIf])
 const loopRuns = (w: Workflow) => (w.runs ?? []).filter((r) => r.loop)
 const project = (path: string) => get().projects.find((p) => p.path === path)
 
@@ -122,7 +124,7 @@ function LoopList() {
   const rest = list.filter((w) => !on.includes(w))
   return (
     <nav className="lp-list" aria-label={t('Loops')}>
-      <div className="hd"><b>{t('Loops')}</b><button className="plus" title={t('New loop')} aria-label={t('New loop')} onClick={() => set({ wfSel: { id: 'new' } })}><G d={I.plus} /></button></div>
+      <div className="hd"><b>{t('Loops')}</b><button className="plus" title={t('New loop')} aria-label={t('New loop')} onClick={() => startNew()}><G d={I.plus} /></button></div>
       <button className="lp-li on"><i className="d" style={{ ['--c' as any]: 'var(--text)' }} /><span className="t"><span>{t('Overview')}</span></span></button>
       {on.length > 0 && <div className="lp-grp">{t('On')}</div>}
       {on.map(row)}
@@ -146,11 +148,11 @@ function Home() {
     <div className="view lp">
       <LoopList />
       <div className="lp-home">
-        <div className="hh"><h3>{t('Overview')}</h3><span className="grow" /><button className="lp-btn pri" onClick={() => set({ wfSel: { id: 'new' } })}><G d={I.plus} />{t('New loop')}</button></div>
+        <div className="hh"><h3>{t('Overview')}</h3><span className="grow" /><button className="lp-btn pri" onClick={() => startNew()}><G d={I.plus} />{t('New loop')}</button></div>
         {!list.length ? (
           <div className="lp-empty">
             <p>{t('A loop takes care of something on its own: a trigger starts it, an agent works on it, and it goes again until its checks pass. Then it tells you, often with a draft PR.')}</p>
-            <p className="q">{t('Start with a sentence, like “every time a bug ticket is assigned to me in Jira, Claude implements it and I get a draft PR”.')}</p>
+            <Templates />
           </div>
         ) : (
           <>
@@ -169,6 +171,7 @@ function Home() {
                 </div></div>
             ))}
             {!waiting.length && !paused.length && <p className="quiet">{t('Nothing right now.')}</p>}
+            <Templates />
             <PlanUse />
             <div className="lp-sec"><h4>{t('Lately')}</h4></div>
             {recent.map(({ r, w }) => (
@@ -219,76 +222,107 @@ function PlanUse() {
   )
 }
 
-/* ---------- a new loop, in your words ---------- */
+/* ---------- templates: loops that fit the apps you connected ---------- */
 
-const EXAMPLES = [
-  t('Every time a bug ticket is assigned to me in Jira, Claude implements it and I get a draft PR'),
-  t('Fix the failing tests in this repo until they pass, without changing a test'),
-  t('Every Monday at 6:00, bump patch and minor dependencies until the build passes, then open a draft PR'),
+type App = 'github' | 'slack' | 'jira' | 'linear'
+const APP: Record<App, string> = { github: 'GitHub', slack: 'Slack', jira: 'Jira', linear: 'Linear' }
+type Tpl = { apps: App[]; name: string; what: string; w: (active?: string) => Partial<Workflow> }
+const fixTicket = (kind: 'jira' | 'linear'): Tpl['w'] => (active) => ({
+  source: { kind, types: kind === 'jira' ? ['Bug'] : [], projects: [] }, projects: active ? [active] : [],
+  onlyIf: 'a real defect with a way to reproduce it, not a question or a feature request',
+  prompt: 'Fix {issue.key}: {issue.title}.\n\n{issue.description}\n\nFirst write a test that reproduces the bug and fails. Then fix the code until it passes. Don\'t change other tests.',
+  until: ['A new test reproduces the bug: it fails without the fix and passes with it', 'No existing test was changed'],
+  then: [{ id: 'pr', kind: 'pr' }],
+})
+const TEMPLATES: Tpl[] = [
+  { apps: ['github', 'slack'], name: t('Morning PR digest'), what: t('Weekdays at 9, what waits on you: reviews asked of you, your PRs with new comments or failing checks, stale ones. On Slack.'),
+    w: () => ({ schedule: '0 9 * * 1-5', prompt: 'Using gh, list the pull requests waiting on me across the repos I work in: reviews requested from me, my open PRs with new comments or failing checks, and my PRs with no activity for 3 days or more. Write a short digest, grouped, one line per PR with its link. If nothing waits on me, say so in one line.', then: [{ id: 'dm', kind: 'slack', to: 'me', text: '{summary}' }] }) },
+  { apps: ['github'], name: t('Fix failing CI on my PRs'), what: t('Every hour on weekdays, a PR of yours with failing checks gets fixed and pushed.'),
+    w: (active) => ({ schedule: '0 * * * 1-5', projects: active ? [active] : [], prompt: 'Using gh, find my open PRs in this repo whose checks fail (gh pr list --author @me, then gh pr checks). For each, check out its branch, read the failing job\'s log (gh run view --log-failed), fix the cause and push. Don\'t change a test just to make it pass. If none fail, stop.', until: ['Every failing check on my PRs was fixed and pushed, or none was failing'] }) },
+  { apps: ['github', 'slack'], name: t('Address review comments'), what: t('Changes asked for on your PRs get made and answered, and you hear what changed on Slack.'),
+    w: (active) => ({ schedule: '0 */2 * * 1-5', projects: active ? [active] : [], prompt: 'Using gh, find my open PRs in this repo with unresolved review comments or changes requested. For each, check out its branch, make the requested changes, reply to each comment with what changed, and push. A comment that asks something you can\'t answer from the code: leave it and list it. If there are none, stop.', then: [{ id: 'dm', kind: 'slack', to: 'me', text: '{summary}' }] }) },
+  { apps: ['slack', 'github'], name: t('Answer questions in #help'), what: t('When someone mentions the app in #help, an agent answers in the thread from your repo, changing nothing.'),
+    w: (active) => ({ source: { kind: 'slack', types: [], projects: [], on: 'mention', channels: ['help'], who: 'anyone' }, projects: active ? [active] : [], prompt: 'Answer the question in the Slack message from this repo\'s code and docs. Read only: change nothing. Be short, and link the files you used. If you can\'t tell, say what you\'d need to know.' }) },
+  { apps: ['jira', 'github'], name: t('Jira bug to draft PR'), what: t('A bug assigned to you gets a test that reproduces it, a fix and a draft PR.'), w: fixTicket('jira') },
+  { apps: ['linear', 'github'], name: t('Linear issue to draft PR'), what: t('An issue assigned to you gets a test that reproduces it, a fix and a draft PR.'), w: fixTicket('linear') },
+  { apps: ['slack'], name: t('Meeting follow-ups'), what: t('After each meeting, its decisions, action items and open questions, as a Slack message to you.'),
+    w: () => ({ on: 'meeting-summary', prompt: 'Read the meeting\'s summary and transcript. Write its follow-ups: the decisions, the action items (with who and when, if said) and the open questions. Short, as a Slack message.', then: [{ id: 'dm', kind: 'slack', to: 'me', text: '{summary}' }] }) },
+  { apps: ['github', 'slack'], name: t('Weekly release notes'), what: t('Fridays at 17:00, the week\'s merged PRs as release notes, posted in #releases.'),
+    w: (active) => ({ schedule: '0 17 * * 5', projects: active ? [active] : [], prompt: 'Using gh and git, list the PRs merged into the default branch of this repo in the last 7 days. Write release notes for its users: what\'s new and what\'s fixed, one line each, grouped. Leave out internal-only changes.', then: [{ id: 'post', kind: 'slack', to: '#releases', text: '{summary}' }] }) },
 ]
 
-function NewLoop() {
+/** Which of the template apps are connected, from You. */
+function useConnected(): Record<App, boolean> | null {
+  const [c, setC] = useState<Record<App, boolean> | null>(null)
+  useEffect(() => void call('brain:apps').then((a) => setC({ github: typeof a.github === 'string' && a.github !== 'missing', slack: !!a.slack, jira: a.jira.length > 0, linear: !!a.linear }), () => setC({ github: false, slack: false, jira: false, linear: false })), [])
+  return c
+}
+
+function Templates() {
+  const conn = useConnected()
   const active = useApp((s) => s.projects.find((p) => p.id === s.active)?.path)
-  const [text, setText] = useKept('loop:new:text', '', (x) => !!x.trim())
-  const [draft, setDraft, forget] = useKept<Workflow | null>('loop:new:draft', null, (x) => !!x)
-  const [model, setModel] = useState<ModelChoice | null>(() => defaultModel())
-  const [busy, setBusy] = useState(false)
-  const build = async () => {
-    if (!text.trim() || !model || busy) return
-    setBusy(true)
-    try {
-      const d = await call('workflows:build', text, model, active)
-      const b = blank()
-      setDraft({ ...b, ...fromDraft(d), model: { ...model, model: 'default' }, projects: active && !d.source ? [active] : [], enabled: false })
-      if (d.note) toast(d.note)
-    } catch (err) {
-      toast(errText(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-  if (draft) return <LoopPage key="new" initial={draft} isNew onLeave={() => (forget(), setDraft(null))} />
+  if (!conn) return null
+  const fits = TEMPLATES.filter((x) => x.apps.every((a) => conn[a]))
+  const near = TEMPLATES.filter((x) => x.apps.filter((a) => !conn[a]).length === 1)
+  const use = (x: Tpl) => startNew({ ...blank(), name: x.name, ...x.w(active) })
+  const card = (x: Tpl, missing?: App) => (
+    <button key={x.name} className={missing ? 'lp-tpl off' : 'lp-tpl'} onClick={() => (missing ? set({ view: 'you', youPage: 'home' }) : use(x))}>
+      <span className="apps">{x.apps.map((a) => <span key={a} className="yo-mark" title={APP[a]}>{MARK[a]}</span>)}</span>
+      <b>{x.name}</b><span className="tx">{x.what}</span>
+      <small>{missing ? t('Connect {app} to use it', { app: APP[missing] }) : t('Use this')}</small>
+    </button>
+  )
   return (
-    <div className="view lp">
-      <div className="lp-page">
-        <div className="lp-hdr"><button className="back" onClick={() => set({ wfSel: { id: null } })}><G d={I.back} />{t('Loops')}</button><span className="ttl">{t('New loop')}</span></div>
-        <div className="lp-new">
-          <h3>{t('What should this loop take care of?')}</h3>
-          <p className="lead">{t('Say what starts it, what the agent does, and when it’s done. The rest gets sensible defaults you can change.')}</p>
-          <div className="ask">
-            <textarea value={text} rows={3} disabled={busy} autoFocus placeholder={EXAMPLES[0]} onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && (mod(e) || !e.shiftKey)) { e.preventDefault(); build() } }} />
-            <div className="bot">
-              <button className="sel" title={t('The agent that writes the loop')} onClick={(e) => popAt(e.currentTarget, <ModelPicker readOnly value={model} onPick={setModel} />)}>
-                <span className="ag">{model && acctLogo(model.accountId)}</span>{model ? `${modelLabel(model)} · ${t('writes the loop')}` : t('Pick an agent')}
-              </button>
-              <span className="grow" />
-              <button className="lp-btn pri sm" disabled={busy || !text.trim() || !model} onClick={build}>{busy ? t('Writing…') : t('Build it')}</button>
-            </div>
-          </div>
-          <div className="ex">
-            <h4>{t('Or start from one of these')}</h4>
-            {EXAMPLES.map((x) => <button key={x} className="lp-row as" onClick={() => setText(x)}><div className="t">{x}</div></button>)}
-            <button className="lp-row as" onClick={() => setDraft({ ...blank(), projects: active ? [active] : [] })}><div className="t q">{t('Or start blank')}</div></button>
-          </div>
-        </div>
+    <>
+      <div className="lp-sec"><h4>{t('Start from a template')}</h4><small>{fits.length ? t('picked from the apps you connected') : t('connect your apps in You for more')}</small></div>
+      <div className="lp-tpls">
+        {fits.map((x) => card(x))}
+        <button className="lp-tpl blank" onClick={() => startNew()}><b>{t('Start blank')}</b><span className="tx">{t('Say what it should do and the chat draws it.')}</span><small>{t('New loop')}</small></button>
       </div>
-    </div>
+      {near.length > 0 && (
+        <>
+          <div className="lp-sec"><h4>{t('With one more app')}</h4></div>
+          <div className="lp-tpls">{near.map((x) => card(x, x.apps.find((a) => !conn[a])))}</div>
+        </>
+      )}
+    </>
   )
 }
 
-/** The builder's answer as form fields (only what it set). */
-function fromDraft(d: WorkflowDraft): Partial<Workflow> {
-  const { note, ...rest } = d
-  return Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined && v !== '' && !(Array.isArray(v) && !v.length))) as Partial<Workflow>
+/* ---------- a new loop: the canvas, empty or from a template, with the chat ---------- */
+
+/** A new loop from scratch, or from `draft` (a template): the last unsaved new one goes. */
+export function startNew(draft?: Workflow) {
+  for (const k of ['wf:new', 'wf:new:chat', 'wf:new:sel', 'loop:new:draft']) take(k)
+  if (draft) keepFor('loop:new:draft', draft)
+  set({ wfSel: { id: 'new' } })
 }
+
+function NewLoop() {
+  const active = useApp((s) => s.projects.find((p) => p.id === s.active)?.path)
+  const [seed] = useState(() => {
+    const ask = take<string>('loop:new:text') // a sentence from You: sent to the chat once
+    if (ask) for (const k of ['wf:new', 'wf:new:chat', 'wf:new:sel', 'loop:new:draft']) take(k)
+    return { w: peek<Workflow>('loop:new:draft') ?? { ...blank(), projects: active ? [active] : [] }, ask: ask ?? '' } // the template stays until it's saved or left
+  })
+  return <LoopPage key="new" initial={seed.w} isNew ask={seed.ask} onLeave={() => take('loop:new:draft')} />
+}
+
+/** The builder's answer as form fields (only what it set); a draft PR becomes the Then that opens one. */
+function fromDraft(d: WorkflowDraft): Partial<Workflow> {
+  const { note, draftPr, ...rest } = d
+  // an empty list it sent back clears that part (no more checks, no more actions); a key it left out stays as it was
+  const o = Object.fromEntries(Object.entries(rest).filter(([k, v]) => v !== undefined && v !== '' && !(Array.isArray(v) && !v.length && !['until', 'then', 'flagIf'].includes(k)))) as Partial<Workflow>
+  if (draftPr && !o.then) o.then = [{ id: 'pr', kind: 'pr' }]
+  return o
+}
+/** An older recipe's draft PR as its Then, so the canvas shows it and saving moves it over. */
+const norm = (w: Workflow): Workflow => (w.draftPr && !w.then?.length ? { ...w, draftPr: undefined, then: [{ id: 'pr', kind: 'pr' }] } : w)
 
 /* ---------- a loop ---------- */
 
 type Step = 'when' | 'where' | 'do' | 'until' | 'budget' | 'then' | 'tell' | 'more'
-const STEPS: Step[] = ['when', 'where', 'do', 'until', 'budget', 'then', 'tell', 'more']
 const NAME: Record<Step, string> = { when: t('When'), where: t('Where'), do: t('Do'), until: t('Until'), budget: t('Budget'), then: t('Then'), tell: t('Tell me'), more: t('More') }
-const ICON: Record<Step, string> = { when: I.bolt, where: I.folder, do: I.bot, until: I.loop, budget: I.gauge, then: I.pr, tell: I.bell, more: I.brain }
 
 type WhereMode = 'none' | 'one' | 'several' | 'ticket'
 const whereMode = (f: Workflow): WhereMode => (f.projectMap && Object.keys(f.projectMap).length ? 'ticket' : !f.projects.length ? 'none' : f.projects.length === 1 ? 'one' : 'several')
@@ -303,13 +337,11 @@ function parts(f: Workflow) {
     when: whenTok, where: whereTok, do: get().accounts.some((a) => a.account.id === f.model.accountId) ? modelLabel(f.model) : t('an agent'),
     until: isLoop(f) && n ? (n === 1 ? t('1 check passes') : t('{n} checks pass', { n })) : t('once'),
     budget: f.pct5h ? t('{pct}% of my 5h window', { pct: f.pct5h }) : t('{n} turns a run', { n: f.turns ?? 12 }),
-    then: f.draftPr ? t('opens a draft PR') : t('stops'),
-    tell: f.notifyPause ? t('tells me, on macOS too') : t('tells me'),
-    more: t('memory, extras'),
   }
 }
 
-function LoopPage({ initial, isNew, onLeave }: { initial: Workflow; isNew?: boolean; onLeave?: () => void }) {
+function LoopPage({ initial: raw, isNew, ask, onLeave }: { initial: Workflow; isNew?: boolean; ask?: string; onLeave?: () => void }) {
+  const initial = norm(raw)
   const tab = useApp((s) => s.loopTab)
   const [f, setF, forget] = useKept(`wf:${initial.id || 'new'}`, initial, (x) => core(x) !== core(initial))
   const upd = (p: Partial<Workflow>) => setF((x) => ({ ...x, ...p }))
@@ -402,7 +434,7 @@ function LoopPage({ initial, isNew, onLeave }: { initial: Workflow; isNew?: bool
             </button>
           ))}
         </div>
-        {tab === 'runs' && !isNew ? <RunsTab w={initial} /> : tab === 'performance' && !isNew ? <PerfTab w={initial} /> : <BuildTab f={f} upd={upd} saved={initial} isNew={!!isNew} />}
+        {tab === 'runs' && !isNew ? <RunsTab w={initial} /> : tab === 'performance' && !isNew ? <PerfTab w={initial} /> : <BuildTab f={f} upd={upd} put={setF} saved={initial} isNew={!!isNew} ask={ask} />}
       </div>
     </div>
   )
@@ -435,86 +467,321 @@ function RunOn({ w }: { w: Workflow }) {
   )
 }
 
-/* ---------- Build: the sentence (or the steps) and the open step's editor ---------- */
+/* ---------- Build: the loop as boxes and arrows, the open box's editor, and a chat that changes it ---------- */
 
-function BuildTab({ f, upd, saved, isNew }: { f: Workflow; upd: (p: Partial<Workflow>) => void; saved: Workflow; isNew: boolean }) {
-  const [step, setStep] = useKept<Step>(`wf:${saved.id || 'new'}:step`, isNew ? 'when' : 'until', () => true)
-  const [view, setView] = useKept<'sentence' | 'steps'>('loop:view', 'sentence', () => true)
-  const [say, setSay] = useState('')
-  const [busy, setBusy] = useState(false)
+type Box = { id: string; k: 'when' | 'do' | 'until' | 'then'; icon: string; label: string; title: string; sub?: string; tone: string; act?: ThenAction }
+type Arrow = { a: string; b: string; tone?: 'ok' | 'fail' | 'loop'; label?: string }
+const BW = 210, BH = 88, COL = 260, ROW = 124, PAD = 40
+const ACT_ICON: Record<ThenAction['kind'], string> = { pr: I.pr, slack: I.chat, agent: I.bot, command: I.term }
+const actTitle = (a: ThenAction) => a.kind === 'pr' ? t('Open a draft PR') : a.kind === 'slack' ? (a.to && a.to !== 'me' ? t('Post in {channel}', { channel: `#${a.to.replace(/^#/, '')}` }) : t('Message me on Slack')) : a.kind === 'agent' ? t('Agent step') : t('Run a command')
+const actSub = (a: ThenAction) => a.text?.trim().split('\n')[0] || (a.kind === 'pr' ? t('from the run’s branch') : a.kind === 'slack' ? t('its last reply') : t('Click to set it up'))
+const line1 = (s: string, n = 70) => { const x = s.trim().split('\n')[0]; return x.length > n ? `${x.slice(0, n - 1)}…` : x }
+
+/* Then as a tree: find an action, take it out, put it back under another. */
+const walk = (xs: ThenAction[], f: (a: ThenAction, list: ThenAction[], parent?: ThenAction) => void, parent?: ThenAction) => xs.forEach((a) => (f(a, xs, parent), walk(a.ok ?? [], f, a), walk(a.fail ?? [], f, a)))
+function findAct(xs: ThenAction[], id: string): ThenAction | undefined { let r: ThenAction | undefined; walk(xs, (a) => { if (a.id === id) r = a }); return r }
+const inside = (a: ThenAction, id: string) => !!findAct([...(a.ok ?? []), ...(a.fail ?? [])], id)
+function cut(xs: ThenAction[], id: string): ThenAction[] {
+  return xs.filter((a) => a.id !== id).map((a) => ({ ...a, ...(a.ok ? { ok: cut(a.ok, id) } : {}), ...(a.fail ? { fail: cut(a.fail, id) } : {}) }))
+}
+function putUnder(xs: ThenAction[], parent: string | null, side: 'ok' | 'fail', x: ThenAction): ThenAction[] {
+  if (!parent) return [...xs, x]
+  return xs.map((a) => (a.id === parent ? { ...a, [side]: [...(a[side] ?? []), x] } : { ...a, ...(a.ok ? { ok: putUnder(a.ok, parent, side, x) } : {}), ...(a.fail ? { fail: putUnder(a.fail, parent, side, x) } : {}) }))
+}
+const mapAct = (xs: ThenAction[], id: string, f: (a: ThenAction) => ThenAction): ThenAction[] => xs.map((a) => (a.id === id ? f(a) : { ...a, ...(a.ok ? { ok: mapAct(a.ok, id, f) } : {}), ...(a.fail ? { fail: mapAct(a.fail, id, f) } : {}) }))
+const newId = (k: string) => `${k}-${Math.random().toString(36).slice(2, 6)}`
+
+/** The loop's boxes, arrows and where each sits: a column per stage, Then's follow-ups to the right of what they follow. */
+function graph(f: Workflow) {
   const p = parts(f)
-  const change = async () => {
-    if (!say.trim() || busy || !f.model.accountId) return
+  const looped = !!(f.until?.length || f.check?.trim())
+  const boxes: Box[] = [
+    { id: 'when', k: 'when', icon: I.clock, label: NAME.when, title: p.when[0].toUpperCase() + p.when.slice(1), tone: '--warn' },
+    { id: 'do', k: 'do', icon: I.bot, label: NAME.do, title: f.prompt.trim() ? line1(f.prompt) : t('Tell it what to do'), sub: `${p.do} · ${p.where} · ${p.budget}`, tone: '--shell' },
+  ]
+  const arrows: Arrow[] = [{ a: 'when', b: 'do' }]
+  if (looped) {
+    boxes.push({ id: 'until', k: 'until', icon: I.loop, label: NAME.until, title: p.until, sub: f.check?.trim() || f.until?.[0], tone: '--shell' })
+    arrows.push({ a: 'do', b: 'until' }, { a: 'until', b: 'do', tone: 'loop', label: t('not met: again') })
+  }
+  const last = looped ? 'until' : 'do'
+  const col: Record<string, number> = { when: 0, do: 1, until: 2 }
+  const add = (xs: ThenAction[], from: string, c: number, tone?: 'ok' | 'fail') => xs.forEach((a, i) => {
+    boxes.push({ id: a.id, k: 'then', icon: ACT_ICON[a.kind], label: NAME.then, title: actTitle(a), sub: actSub(a), tone: '--ok', act: a })
+    arrows.push({ a: from, b: a.id, tone, label: tone === 'ok' ? t('if it works') : tone === 'fail' ? t('if it fails') : looped && from === last && i === 0 ? t('met') : undefined })
+    col[a.id] = c
+    add(a.ok ?? [], a.id, c + 1, 'ok')
+    add(a.fail ?? [], a.id, c + 1, 'fail')
+  })
+  add(f.then ?? [], last, col[last] + 1)
+  const cols: Box[][] = []
+  boxes.forEach((b) => (cols[col[b.id]] ??= []).push(b))
+  const tall = Math.max(...cols.map((c) => c?.length ?? 0))
+  const pos: Record<string, [number, number]> = {}
+  cols.forEach((c, i) => c?.forEach((b, j) => (pos[b.id] = f.layout?.[b.id] ?? [PAD + i * COL, PAD + ((tall - c.length) * ROW) / 2 + j * ROW])))
+  return { boxes, arrows, pos }
+}
+
+/** An arrow's path from box A to box B, and where its label goes: forward on the right, back underneath, down when stacked. */
+function route(A: [number, number], B: [number, number], loop: boolean): [string, number, number] {
+  if (loop || B[0] + BW <= A[0]) {
+    const y = Math.max(A[1], B[1]) + BH + 46, x1 = A[0] + BW / 2, x2 = B[0] + BW / 2
+    return [`M${x1} ${A[1] + BH} C${x1} ${y} ${x2} ${y} ${x2} ${B[1] + BH}`, (x1 + x2) / 2, y + 2]
+  }
+  if (B[0] < A[0] + BW && B[1] > A[1] + BH) {
+    const x1 = A[0] + BW / 2, x2 = B[0] + BW / 2
+    return [`M${x1} ${A[1] + BH} C${x1} ${A[1] + BH + 30} ${x2} ${B[1] - 30} ${x2} ${B[1]}`, x1 + 36, (A[1] + BH + B[1]) / 2]
+  }
+  const x1 = A[0] + BW, y1 = A[1] + BH / 2, x2 = B[0], y2 = B[1] + BH / 2, m = Math.max(40, (x2 - x1) / 2)
+  return [`M${x1} ${y1} C${x1 + m} ${y1} ${x2 - m} ${y2} ${x2} ${y2}`, (x1 + x2) / 2, (y1 + y2) / 2 - 7]
+}
+
+type Sel = string | 'settings' | null
+
+function BuildTab({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: Partial<Workflow>) => void; put: (w: Workflow) => void; saved: Workflow; isNew: boolean; ask?: string }) {
+  const [sel, setSel] = useKept<Sel>(`wf:${saved.id || 'new'}:sel`, null, (x) => !!x)
+  const { boxes, arrows, pos } = graph(f)
+  const [live, setLive] = useState<Record<string, [number, number]>>({})
+  const at = (id: string) => live[id] ?? pos[id]
+  const [link, setLinkState] = useState<{ from: string; x: number; y: number } | null>(null)
+  const linkRef = useRef(link) // read by the pointer handlers, which can run before a render
+  const setLink = (l: typeof link) => setLinkState((linkRef.current = l))
+  const scroller = useRef<HTMLDivElement>(null)
+  const [box, setBox] = useState({ w: 900, h: 600 })
+  useEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const xs = Object.keys(pos).map(at)
+  const bw = Math.max(...xs.map((p) => p[0] + BW)) + PAD
+  const bh = Math.max(...xs.map((p) => p[1] + BH)) + PAD + 70
+  const sc = Math.max(0.75, Math.min(1, (box.w - 8) / bw, (box.h - 70) / bh))
+  const point = (e: { clientX: number; clientY: number }) => {
+    const r = scroller.current!.querySelector('.lp-inner')!.getBoundingClientRect()
+    return [(e.clientX - r.left) / sc, (e.clientY - r.top) / sc] as [number, number]
+  }
+  const drag = useRef<{ id: string; dx: number; dy: number; moved: boolean; to?: [number, number] } | null>(null)
+  const down = (e: React.PointerEvent, id: string) => {
+    if ((e.target as HTMLElement).closest('.port')) {
+      e.stopPropagation()
+      const [x, y] = point(e)
+      return setLink({ from: id, x, y })
+    }
+    const [x, y] = point(e)
+    drag.current = { id, dx: x - at(id)[0], dy: y - at(id)[1], moved: false }
+  }
+  const move = (e: React.PointerEvent) => {
+    const l = linkRef.current
+    if (l) {
+      const [x, y] = point(e)
+      return setLink({ ...l, x, y })
+    }
+    const d = drag.current
+    if (!d) return
+    const [x, y] = point(e)
+    d.moved = true
+    const to: [number, number] = [Math.max(0, Math.round(x - d.dx)), Math.max(0, Math.round(y - d.dy))]
+    d.to = to
+    setLive((l) => ({ ...l, [d.id]: to }))
+  }
+  const up = (e: React.PointerEvent) => {
+    const l = linkRef.current
+    if (l) {
+      const to = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-box]')?.dataset.box
+      setLink(null)
+      if (to) connect(l.from, to)
+      return
+    }
+    const d = drag.current
+    drag.current = null
+    if (!d) return
+    if (!d.moved) return setSel(d.id)
+    upd({ layout: { ...f.layout, [d.id]: d.to! } })
+    setLive({})
+  }
+  // an arrow into an action moves it: under another action (if it works), or onto the loop's end (alongside the rest)
+  const connect = (from: string, to: string) => {
+    const x = findAct(f.then ?? [], to)
+    if (!x || from === to || inside(x, from)) return
+    const end = f.until?.length || f.check?.trim() ? 'until' : 'do'
+    if (!findAct(f.then ?? [], from) && from !== end) return toast(t('Actions start from {box}, or from another action.', { box: NAME[end as Step] }))
+    upd({ then: putUnder(cut(f.then ?? [], to), findAct(f.then ?? [], from) ? from : null, 'ok', x) })
+  }
+  const flip = (r: Arrow) => {
+    const x = findAct(f.then ?? [], r.b)
+    if (!x || !findAct(f.then ?? [], r.a) || !r.tone || r.tone === 'loop') return
+    upd({ then: putUnder(cut(f.then ?? [], r.b), r.a, r.tone === 'ok' ? 'fail' : 'ok', x) })
+  }
+  const addAct = (kind: ThenAction['kind']) => {
+    const x: ThenAction = { id: newId(kind), kind, ...(kind === 'slack' ? { to: 'me' } : {}) }
+    upd({ then: [...(f.then ?? []), x] })
+    setSel(x.id)
+  }
+  const drop = (id: string) => {
+    upd({ then: cut(f.then ?? [], id), layout: f.layout && Object.fromEntries(Object.entries(f.layout).filter(([k]) => k !== id)) })
+    setSel(null)
+  }
+  useEffect(() => {
+    const keys = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]')) return
+      if ((e.key === 'Backspace' || e.key === 'Delete') && sel && findAct(f.then ?? [], sel)) (e.preventDefault(), drop(sel))
+      if (e.key === 'Escape' && sel) setSel(null)
+    }
+    window.addEventListener('keydown', keys)
+    return () => window.removeEventListener('keydown', keys)
+  })
+  const MARKER: Record<string, string> = { n: 'var(--faint)', ok: 'var(--ok)', fail: 'var(--err)', loop: 'var(--shell)' }
+  return (
+    <div className="lp-canvas">
+      <div className="lp-cvwrap">
+        <div className="lp-cv" ref={scroller} onPointerMove={move} onPointerUp={up} onPointerLeave={up} onPointerDown={(e) => !(e.target as HTMLElement).closest('[data-box], .lp-arrows .hit') && setSel(null)}>
+          <div style={{ width: bw * sc, height: bh * sc }}>
+            <div className="lp-inner" style={{ width: bw, height: bh, transform: `scale(${sc})` }}>
+              <svg className="lp-arrows" width={bw} height={bh}>
+                <defs>{Object.entries(MARKER).map(([k, c]) => <marker key={k} id={`lp-ah-${k}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style={{ fill: c }} /></marker>)}</defs>
+                {arrows.map((r) => {
+                  const [d, lx, ly] = route(at(r.a), at(r.b), r.tone === 'loop')
+                  return (
+                    <g key={`${r.a}>${r.b}`}>
+                      <path className={`e ${r.tone ?? ''}`} d={d} markerEnd={`url(#lp-ah-${r.tone ?? 'n'})`} />
+                      <path className="hit" d={d} onClick={() => flip(r)}><title>{r.tone === 'ok' || r.tone === 'fail' ? t('Click: run it only if this worked, or only if it failed') : ''}</title></path>
+                      {r.label && <text className={r.tone ?? ''} x={lx} y={ly} textAnchor="middle">{r.label}</text>}
+                    </g>
+                  )
+                })}
+                {link && (() => { const A = at(link.from); return <path className="e" strokeDasharray="4 4" d={`M${A[0] + BW} ${A[1] + BH / 2} C${A[0] + BW + 60} ${A[1] + BH / 2} ${link.x - 60} ${link.y} ${link.x} ${link.y}`} /> })()}
+              </svg>
+              {boxes.map((b) => (
+                <div key={b.id} data-box={b.id} className={sel === b.id ? 'lp-box on' : 'lp-box'} style={{ left: at(b.id)[0], top: at(b.id)[1], ['--c' as any]: `var(${b.tone})` }} onPointerDown={(e) => down(e, b.id)}>
+                  {b.id !== 'when' && <span className="in" />}
+                  <div className="lb"><span className="ic"><G d={b.icon} /></span>{b.label}</div>
+                  <div className="t">{b.title}</div>
+                  {b.sub && <div className="s">{b.sub}</div>}
+                  <span className="port" title={t('Drag onto an action to run it after this')} />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="lp-add">
+          <span>{t('Add')}</span>
+          {(['pr', 'slack', 'agent', 'command'] as const).map((k) => <button key={k} onClick={() => addAct(k)}><G d={ACT_ICON[k]} />{k === 'pr' ? t('Draft PR') : k === 'slack' ? t('Slack message') : k === 'agent' ? t('Agent step') : t('Command')}</button>)}
+          <i />
+          <button aria-pressed={sel === 'settings'} onClick={() => setSel('settings')}><G d={I.bell} />{t('Tell me & memory')}</button>
+        </div>
+      </div>
+      <aside className="lp-side">
+        {sel ? <Side id={sel} f={f} upd={upd} saved={saved} close={() => setSel(null)} drop={drop} /> : <BuildChat f={f} upd={upd} put={put} saved={saved} isNew={isNew} ask={ask} />}
+      </aside>
+    </div>
+  )
+}
+
+/** The open box's editor, where the chat is, with how that part did in recent runs. */
+function Side({ id, f, upd, saved, close, drop }: { id: string; f: Workflow; upd: (p: Partial<Workflow>) => void; saved: Workflow; close: () => void; drop: (id: string) => void }) {
+  const a = findAct(f.then ?? [], id)
+  const sec = (k: Step, head = true) => <div key={k} className="lp-sec2">{head && <h4>{NAME[k]}</h4>}<StepEditor k={k} f={f} upd={upd} saved={saved} /></div>
+  const title = a ? actTitle(a) : id === 'settings' ? t('Tell me & memory') : NAME[id as Step]
+  return (
+    <div className="lp-sidein">
+      <div className="lp-sidehd"><b>{title}</b><span className="grow" />{a && <button className="link q" onClick={() => drop(a.id)}>{t('Remove')}</button>}<button className="link" onClick={close}>{t('Back to chat')}</button></div>
+      <div className="lp-sidebody">
+        {a ? <ActionEditor a={a} f={f} put={(x) => upd({ then: mapAct(f.then ?? [], a.id, () => x) })} />
+          : id === 'do' ? [sec('do'), sec('where'), sec('budget')]
+          : id === 'settings' ? [sec('tell'), sec('more')]
+          : sec(id as Step, false)}
+        {!isSettings(id) && <StepStats k={a ? 'then' : (id as Step)} w={saved} f={f} />}
+      </div>
+    </div>
+  )
+}
+const isSettings = (id: string) => id === 'settings'
+
+function ActionEditor({ a, f, put }: { a: ThenAction; f: Workflow; put: (a: ThenAction) => void }) {
+  const git = whereMode(f) !== 'none'
+  return (
+    <>
+      <p className="lead">{t('Starts when the loop is done, together with the actions beside it. An arrow out of it runs next: click the arrow to run it only if this worked, or only if it failed.')}</p>
+      <Fld label={t('Does')}><Seg value={a.kind} pick={(kind) => put({ ...a, kind })} options={[['pr', t('Draft PR')], ['slack', 'Slack'], ['agent', t('Agent step')], ['command', t('Command')]]} /></Fld>
+      {a.kind === 'pr' && <p className="hint">{git ? t('Commits what’s left, pushes the run’s branch and opens a draft PR with gh.') : t('Needs a project with git (see Where).')}</p>}
+      {a.kind === 'slack' && (
+        <>
+          <Fld label={t('To')} hint={t('me for a DM, or a #channel the app is in.')}><input value={a.to ?? 'me'} onChange={(e) => put({ ...a, to: e.target.value.trim() })} /></Fld>
+          <Fld label={t('Message')} hint={t('{pr}, {summary}, {issue.key} and {issue.title} are filled in. Empty: its last reply.')}><textarea rows={4} value={a.text ?? ''} placeholder="{summary}" onChange={(e) => put({ ...a, text: e.target.value })} /></Fld>
+        </>
+      )}
+      {a.kind === 'agent' && <Fld label={t('One more instruction, in the same chat')} hint={t('Fails when its turn ends in an error.')}><textarea rows={4} value={a.text ?? ''} placeholder={t('Comment the PR link on the ticket')} onChange={(e) => put({ ...a, text: e.target.value })} /></Fld>}
+      {a.kind === 'command' && <Fld label={t('Command')} hint={t('Run in the run’s folder; it fails on a non-zero exit.')}><input className="mono" value={a.text ?? ''} placeholder="bun run deploy:preview" onChange={(e) => put({ ...a, text: e.target.value })} /></Fld>}
+    </>
+  )
+}
+
+/** Which parts a change touched, in words: "When and Then". */
+function touched(a: Workflow, b: Workflow): string {
+  const k: [Step, (w: Workflow) => unknown][] = [['when', (w) => [w.source, w.schedule, w.on, w.onlyIf]], ['where', (w) => [w.projects, w.projectMap]], ['do', (w) => [w.prompt, w.model, w.mode]], ['until', (w) => [w.until, w.check, w.acceptance]], ['budget', (w) => [w.turns, w.pct5h, w.pctWeek]], ['then', (w) => w.then], ['tell', (w) => [w.notifyPause, w.flagIf]]]
+  const names = k.filter(([, f]) => JSON.stringify(f(a)) !== JSON.stringify(f(b))).map(([s]) => NAME[s])
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} ${t('and')} ${names.at(-1)}` : names[0] ?? ''
+}
+
+type Said = { me?: boolean; text: string; undo?: Workflow }
+
+/** A chat beside the canvas: say what to change and the picked agent rewrites the loop (Undo puts it back). */
+function BuildChat({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: Partial<Workflow>) => void; put: (w: Workflow) => void; saved: Workflow; isNew: boolean; ask?: string }) {
+  const [msgs, setMsgs] = useKept<Said[]>(`wf:${saved.id || 'new'}:chat`, [], (x) => x.length > 0)
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [model, setModel] = useState<ModelChoice | null>(() => (get().accounts.some((a) => a.account.id === f.model.accountId) ? f.model : defaultModel()))
+  const end = useRef<HTMLDivElement>(null)
+  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [msgs.length, busy])
+  const send = async (say: string) => {
+    if (!say.trim() || busy) return
+    if (!model) return toast(t('Pick an agent to build with.'))
+    setMsgs((m) => [...m, { me: true, text: say.trim() }])
+    setText('')
     setBusy(true)
     try {
-      const { runs, error, modelGone, ...cur } = f
-      const d = await call('workflows:build', say, f.model, f.projects[0], { ...cur, schedule: f.schedule || null } as WorkflowDraft)
-      upd(fromDraft(d))
-      if (d.note) toast(d.note)
-      setSay('')
+      const { runs, error, modelGone, layout, ...cur } = f
+      const d = await call('workflows:build', say, model, f.projects[0], { ...cur, schedule: f.schedule || null } as WorkflowDraft)
+      const next = { ...f, ...fromDraft(d), name: f.name.trim() || d.name }
+      const what = touched(f, next)
+      setMsgs((m) => [...m, { text: d.note || (what ? t('Changed {parts}.', { parts: what }) : t('Nothing to change there.')), undo: what ? f : undefined }])
+      if (what || next.name !== f.name) put(next)
     } catch (err) {
-      toast(errText(err))
+      setMsgs((m) => [...m, { text: errText(err) }])
     } finally {
       setBusy(false)
     }
   }
-  const tok = (k: Step, label?: string) => (
-    <button className={step === k ? 'lp-tok on' : 'lp-tok'} onClick={() => setStep(k)}>
-      <span className="lp-lab">{label ?? NAME[k]}</span>{p[k]}{k === 'until' && isLoop(f) && <G d={I.loop} cls="lp-tokloop" />}
-    </button>
-  )
-  const i = STEPS.indexOf(step)
-  useEffect(() => {
-    const keys = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.closest('input, textarea, select')) return
-      if (e.key === 'ArrowRight' && STEPS[i + 1]) setStep(STEPS[i + 1])
-      if (e.key === 'ArrowLeft' && STEPS[i - 1]) setStep(STEPS[i - 1])
-    }
-    window.addEventListener('keydown', keys)
-    return () => window.removeEventListener('keydown', keys)
-  }, [i])
+  const asked = useRef(false)
+  useEffect(() => void (ask?.trim() && !asked.current && ((asked.current = true), send(ask))), [])
+  const empty = !f.prompt.trim()
   return (
-    <div className="lp-build">
-      <div className="lp-viewsw">
-        <button aria-pressed={view === 'sentence'} onClick={() => setView('sentence')}>{t('Sentence')}</button>
-        <button aria-pressed={view === 'steps'} onClick={() => setView('steps')}>{t('Steps')}</button>
+    <div className="lp-chatc">
+      <div className="lp-msgs">
+        <p className="lp-ai">{empty ? t('What should this loop do? Say it in a sentence, like “when CI fails on my PR, fix it and push”, and I’ll draw it. Then move things around, or click a box to change it by hand.') : t('Tell me what to change, like “also tell me on Slack”, “if the PR fails, message me” or “at most 5% of my 5h window”. Or click a box to change it by hand.')}</p>
+        {msgs.map((m, n) => m.me ? <div key={n} className="u"><div className="ub">{m.text}</div></div> : (
+          <div key={n} className="lp-ai">{m.text}{m.undo && <div className="lp-chg"><G d={I.check} />{t('Canvas updated')}<span className="grow" /><button className="link q" onClick={() => (put(m.undo!), setMsgs((x) => x.map((y, i) => (i === n ? { ...y, undo: undefined } : y))))}>{t('Undo')}</button></div>}</div>
+        ))}
+        {busy && <p className="lp-ai q">{t('Changing it…')}</p>}
+        <div ref={end} />
       </div>
-      {view === 'sentence' ? (
-        <div className="lp-band">
-          <p className="lp-sent">
-            {ticketed(f.source) ? <>{t('When')} {tok('when')} {t('is assigned to me,')} </> : f.on ? <>{t('After')} {tok('when')}, </> : f.schedule ? <>{tok('when')}, </> : <>{t('When')} {tok('when')}, </>}
-            {tok('do')} {t('works on it in')} {tok('where')}
-            {isLoop(f) ? <> {t('until')} {tok('until', t('Until · goes again'))}</> : <> {tok('until')}</>}
-            , {t('using at most')} {tok('budget')}. {t('Then it')} {tok('then')} {t('and')} {tok('tell')}. <span className="lp-more">{tok('more')}</span>
-          </p>
-          <div className="lp-say">
-            <G d={I.spark} />
-            <input value={say} disabled={busy} placeholder={busy ? t('Rewriting…') : t('Change it in your own words, e.g. “also for Linear issues”, “at most 5% of my 5h window”')} onChange={(e) => setSay(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && change()} />
-            <kbd>↩</kbd>
-          </div>
+      <div className="comp" style={{ ['--ac' as any]: 'var(--shell)' }}>
+        <textarea rows={1} value={text} disabled={busy} aria-label={t('Change the loop in your own words')} placeholder={t('Change the loop in your own words')} onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(text) } }} />
+        <div className="crow">
+          <button className="agent" title={t('The agent that changes the loop')} onClick={(e) => popAt(e.currentTarget, <ModelPicker readOnly value={model} onPick={setModel} />)}>
+            <span className="ag">{model && acctLogo(model.accountId)}</span>
+            <span className="agt">{model ? <><b>{modelLabel(model)}</b><small>· {effortLabel(model.effort).toLowerCase()}</small></> : <b>{t('Pick an agent')}</b>}</span>
+            <svg className="g cv" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
+          </button>
+          <span className="grow" />
+          <span className={`sendpair${text.trim() ? ' ready' : ''}`}>
+            <button className="sendb" disabled={busy} onClick={() => send(text)} aria-label={t('Send')} title={t('Send')}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>
+          </span>
         </div>
-      ) : (
-        <div className="lp-strip">
-          {STEPS.filter((k) => k !== 'more').map((k, n, a) => (
-            <div key={k} className="lp-stwrap">
-              <button className={step === k ? 'lp-st on' : 'lp-st'} onClick={() => setStep(k)}>
-                <span className="n"><G d={ICON[k]} />{NAME[k]}</span><span className="s">{p[k]}</span>
-              </button>
-              {n < a.length - 1 && <G d={I.next} cls="lp-sep" />}
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="lp-ed">
-        <div className="l">
-          <h3>{NAME[step]}</h3>
-          <StepEditor k={step} f={f} upd={upd} saved={saved} />
-        </div>
-        <div className="r"><StepStats k={step} w={saved} f={f} /></div>
-      </div>
-      <div className="lp-stepnav">
-        {STEPS[i - 1] ? <button onClick={() => setStep(STEPS[i - 1])}><G d={I.back} />{NAME[STEPS[i - 1]]}</button> : <span />}
-        {STEPS[i + 1] ? <button onClick={() => setStep(STEPS[i + 1])}>{NAME[STEPS[i + 1]]}<G d={I.next} /></button> : <span />}
       </div>
     </div>
   )
@@ -681,15 +948,6 @@ function StepEditor({ k, f, upd, saved }: { k: Step; f: Workflow; upd: (p: Parti
           </>
         ) : <p className="hint">{t('{account} reports no plan use (an API key, or an agent that doesn’t say), so turns are its only limit.', { account: acctName(f.model.accountId) })}</p>}
         <p className="hint">{t('No loop starts or goes on while an account is past {a}% of its 5h window or {b}% of its week: that room is kept for you (Settings → App).', { a: r5, b: rW })}</p>
-      </>
-    )
-  }
-  if (k === 'then') {
-    const git = whereMode(f) !== 'none'
-    return (
-      <>
-        <p className="lead">{t('What happens when it’s met. When it isn’t, nothing is opened: the branch stays and it tells you why.')}</p>
-        <Check on={!!f.draftPr} set={(draftPr) => upd({ draftPr })} hint={git ? t('Commits what’s left, pushes the run’s branch and opens a draft PR with gh.') : t('Needs a project with git (see Where).')}>{t('Open a draft PR')}</Check>
       </>
     )
   }

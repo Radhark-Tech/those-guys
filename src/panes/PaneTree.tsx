@@ -137,11 +137,11 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
   const zoomed = useApp((s) => sideSession(s, side)?.zoom === sid)
   const [drop, setDrop] = useState<Side | 'swap' | null>(null)
   const [editing, setEditing] = useState(false)
-  const ask = useApp((s) => (pane?.chatId ? lastAsk(s.chats[pane.chatId]) : null))
   const h = useHandoffPrefs()
-  const hands = useApp((s) => (pane?.chatId ? s.chats[pane.chatId]?.entries.filter((e) => e.t === 'handoff').length ?? 0 : 0))
   const [, redraw] = useState(0)
   if (!pane) return null
+  const ask = lastAsk(chat) // from chat, not a selector: a selector would scan its entries on every store update
+  const hands = chat?.entries.filter((e) => e.t === 'handoff').length ?? 0
   const tipKey = `${pane.chatId}:${hands}`
   const tip = !!chat && focused && !chat.busy && chat.meta.ctx >= 70 && h.tip && !h.auto && !tipsClosed.has(tipKey)
   const closeTip = (never: boolean) => (never ? void setPref({ handoffTip: false }) : tipsClosed.add(tipKey), redraw((n) => n + 1))

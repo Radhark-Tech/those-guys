@@ -19,3 +19,11 @@ export function useKept<T>(key: string, initial: T, keep: (v: T) => boolean) {
 
 /** Start `key` off at `v` the next time it's shown (a suggestion that opens the editor already filled in). */
 export const keepFor = <T,>(key: string, v: T) => void kept.set(key, v)
+/** What's kept under `key`, taken out (a template handed to the next editor, an unsaved draft dropped). */
+export function take<T>(key: string): T | undefined {
+  const v = kept.get(key) as T | undefined
+  kept.delete(key)
+  return v
+}
+/** What's kept under `key`, left there. */
+export const peek = <T,>(key: string) => kept.get(key) as T | undefined

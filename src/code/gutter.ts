@@ -21,17 +21,22 @@ export function attachGutter(e: monaco.editor.IStandaloneCodeEditor, pid: string
   let run = 0
   let index = ''
   let changes: Hunk[] = []
+  let full = true // the staged copy needs reading again; typing only re-diffs against the one read last
   const drop = () => (orig?.dispose(), (orig = null))
   const refresh = async () => {
     const model = e.getModel()
     const n = ++run
     if (!model || model.uri.scheme !== 'file') return bars.clear()
-    const text = await call('git:show', pid, model.uri.fsPath, '').catch(() => '')
-    if (n !== run) return
-    if (!text) return (changes = []), bars.clear()
-    index = text
-    if (orig) orig.setValue(text)
-    else orig = monaco.editor.createModel(text, 'plaintext', model.uri.with({ scheme: 'git-view', query: `index-${Date.now()}` }))
+    if (full) {
+      const text = await call('git:show', pid, model.uri.fsPath, '').catch(() => '')
+      if (n !== run) return // full stays set: the run that superseded this one reads it
+      full = false
+      index = text
+      if (!text) drop()
+      else if (orig) orig.setValue(text)
+      else orig = monaco.editor.createModel(text, 'plaintext', model.uri.with({ scheme: 'git-view', query: `index-${Date.now()}` }))
+    }
+    if (!orig) return (changes = []), bars.clear()
     await initVscode()
     const diff = await (await getService(IEditorWorkerService)).computeDirtyDiff(orig.uri as any, model.uri as any, false)
     if (n !== run) return
@@ -65,6 +70,7 @@ export function attachGutter(e: monaco.editor.IStandaloneCodeEditor, pid: string
         onClick: async () => {
           const err = await call('git:stageContent', pid, model.uri.fsPath, applyHunk(index, model.getValue(), c))
           if (err) toast(err)
+          full = true
           await refresh()
           refreshGit()
         },
@@ -72,9 +78,9 @@ export function attachGutter(e: monaco.editor.IStandaloneCodeEditor, pid: string
       { label: t('Open changes'), onClick: () => void openFile(pid, model.uri.fsPath, { kind: 'diff' }) },
     ])
   })
-  const later = () => (clearTimeout(timer), (timer = setTimeout(refresh, 300)))
-  const subs = [click, e.onDidChangeModel(() => (drop(), refresh())), e.onDidChangeModelContent(later)]
-  const unsub = useCode.subscribe((s, p) => (s.treeRev !== p.treeRev || s.dirty !== p.dirty) && later()) // disk and git changes, saves
+  const later = (fresh: boolean) => (fresh && (full = true), clearTimeout(timer), (timer = setTimeout(refresh, 300)))
+  const subs = [click, e.onDidChangeModel(() => (drop(), (full = true), refresh())), e.onDidChangeModelContent(() => later(false))]
+  const unsub = useCode.subscribe((s, p) => (s.treeRev[pid] !== p.treeRev[pid] || s.dirty !== p.dirty) && later(true)) // disk and git changes, saves
   refresh()
   return () => {
     clearTimeout(timer)

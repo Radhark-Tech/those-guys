@@ -555,8 +555,12 @@ export interface Workflow {
   /** Budget, on a plan account: at most this % of each 5-hour window / of the week, for this loop. */
   pct5h?: number
   pctWeek?: number
-  /** Then: open a draft PR from its worktree when it's met. */
+  /** Then: open a draft PR from its worktree when it's met (older recipes; `then` replaces it). */
   draftPr?: boolean
+  /** Then: what happens when it's met, all at once (a PR first), each with what follows if it works or fails. */
+  then?: ThenAction[]
+  /** Where its boxes sit on the Build canvas, by box id; boxes not here are laid out by themselves. */
+  layout?: Record<string, [number, number]>
   /** Tell me: a macOS notification when a run pauses or fails (the app's bell always has it). */
   notifyPause?: boolean
   /** Tell me: flag a met run's PR when any of these is true. */
@@ -660,6 +664,19 @@ export interface LoopSource {
   channels?: string[]
   who?: 'me' | 'anyone'
 }
+/**
+ * One thing a loop does when it's met: open a draft PR, message Slack (`to`: 'me' or a #channel; `text` with {pr},
+ * {summary}, {issue.key}, {issue.title} filled in, empty for its last reply), a further turn of its agent (`text`: what
+ * to do), or a shell command in its folder (`text`). `ok` runs when it worked, `fail` when it didn't.
+ */
+export interface ThenAction {
+  id: string
+  kind: 'pr' | 'slack' | 'agent' | 'command'
+  text?: string
+  to?: string
+  ok?: ThenAction[]
+  fail?: ThenAction[]
+}
 /** A loop run's state, kept on its chat: turns done of `max`, the last check, and why it's waiting. */
 export interface LoopRun {
   loopId: string
@@ -734,7 +751,7 @@ export interface TeamDraft {
 }
 
 /** What the builder agent hands back for a sentence like "every Friday at 5pm, draft release notes". */
-export interface WorkflowDraft extends Partial<Pick<Workflow, 'source' | 'onlyIf' | 'projectMap' | 'until' | 'check' | 'acceptance' | 'turns' | 'pct5h' | 'pctWeek' | 'draftPr' | 'notifyPause' | 'flagIf'>> {
+export interface WorkflowDraft extends Partial<Pick<Workflow, 'source' | 'onlyIf' | 'projectMap' | 'until' | 'check' | 'acceptance' | 'turns' | 'pct5h' | 'pctWeek' | 'draftPr' | 'then' | 'notifyPause' | 'flagIf'>> {
   name: string
   prompt: string
   schedule: string | null

@@ -87,13 +87,16 @@ function loopParts(f: Record<string, string | string[]>, str: (k: string) => str
   if (num('budget-5h')) o.pct5h = num('budget-5h')
   if (num('budget-week')) o.pctWeek = num('budget-week')
   if (str('draft-pr') === 'true') o.draftPr = true
+  const json = (k: string) => { try { return str(k) ? JSON.parse(str(k)) : undefined } catch { throw new Error(t("Can't read the {field} line", { field: k })) } }
+  if (json('then')?.length) o.then = json('then')
+  if (json('layout')) o.layout = json('layout')
   if (str('notify-pause') === 'true') o.notifyPause = true
   if (list('flag-if').length) o.flagIf = list('flag-if')
   return o
 }
 
 /** Whether it's a loop (checked after each turn, or started by a tracker) rather than a one-turn workflow. */
-export const isLoop = (w: Pick<Workflow, 'until' | 'check' | 'source'>) => !!(w.until?.length || w.check?.trim() || w.source)
+export const isLoop = (w: Pick<Workflow, 'until' | 'check' | 'source' | 'then'>) => !!(w.until?.length || w.check?.trim() || w.source || w.then?.length)
 
 export function serializeRecipe(w: Workflow): string {
   const one = (v: string) => v.replace(/\s*\n\s*/g, ' ').trim()
@@ -138,6 +141,8 @@ function loopLines(w: Workflow, one: (v: string) => string): string[] {
   if (w.pct5h) out.push(`budget-5h: ${w.pct5h}`)
   if (w.pctWeek) out.push(`budget-week: ${w.pctWeek}`)
   if (w.draftPr) out.push('draft-pr: true')
+  if (w.then?.length) out.push(`then: ${JSON.stringify(w.then)}`) // one line of JSON: the header is flat
+  if (w.layout && Object.keys(w.layout).length) out.push(`layout: ${JSON.stringify(w.layout)}`)
   if (w.notifyPause) out.push('notify-pause: true')
   list('flag-if', w.flagIf)
   return out
@@ -452,12 +457,13 @@ function builderPrompt(text: string, projectPath: string | undefined, draft?: Wo
     '- Or "source": {"kind": "slack", "on": "react", "emoji": "robot_face", "channels": ["bugs"], "who": "me", "types": [], "projects": []} starts a run from a Slack message: when the user ("who": "me", or "anyone") reacts with that emoji ("on": "react"), when someone mentions the app ("mention"), on every new message ("message") in those channels (names without #; [] = any the app is in), or a direct message to the app ("dm"). Only when the request mentions Slack. The run answers in the message\'s thread.',
     '- "onlyIf": a sentence a cheap model must agree an issue fits before a run starts (e.g. "a real defect with a way to reproduce it").',
     '- "until": short checks, all of which must hold to be done, judged after every turn from the diff and the command output (e.g. "A new test reproduces the bug and passes", "No existing test was changed"). "check": a shell command that must exit 0 (the project\'s test command when you can tell it). "acceptance": true to add the ticket\'s own acceptance criteria.',
-    '- "turns": the turn limit per run (default 12); "pct5h" / "pctWeek": the most of the plan\'s 5-hour window / week it may use (e.g. 10 and 3); "draftPr": true opens a draft PR when it\'s met; "notifyPause": true for a macOS notification when it pauses; "flagIf": lines that flag the PR (e.g. "It touched a migration").',
+    '- "turns": the turn limit per run (default 12); "pct5h" / "pctWeek": the most of the plan\'s 5-hour window / week it may use (e.g. 10 and 3); "notifyPause": true for a macOS notification when it pauses; "flagIf": lines that flag the PR (e.g. "It touched a migration").',
+    '- "then": what happens when the run is done, a list of actions that all start together (a PR first). Each is {"id": "short-unique", "kind": ..., "ok": [actions if it worked], "fail": [actions if it failed]}, kind one of: "pr" (commit, push and open a draft PR; needs a project with git), "slack" ("to": "me" for a DM or "#channel", "text": the message, where {pr}, {summary}, {issue.key} and {issue.title} are filled in; empty text sends the run\'s last reply), "agent" ("text": one more instruction for the same agent, e.g. "comment the PR link on the ticket"), "command" ("text": a shell command run in its folder; it fails on a non-zero exit). Any workflow can have "then"; with it, it runs as a loop. Keep the draft\'s ids when changing an action.',
     'In a ticket loop\'s prompt, {issue.key}, {issue.title}, {issue.url} and {issue.description} are filled in for each ticket. A one-off workflow leaves all of these out.',
     '',
     'Reply with one JSON code block and nothing else:',
     '```json',
-    '{"name": "2-4 words", "schedule": null, "prompt": "...", "note": "optional, one sentence", "source": null, "until": [], "check": "", "turns": 12, "pct5h": 10, "pctWeek": 3, "draftPr": false}',
+    '{"name": "2-4 words", "schedule": null, "prompt": "...", "note": "optional, one sentence", "source": null, "until": [], "check": "", "turns": 12, "pct5h": 10, "pctWeek": 3, "then": [{"id": "pr", "kind": "pr", "fail": [{"id": "tell", "kind": "slack", "to": "me", "text": "Couldn\'t open the PR for {issue.key}"}]}]}',
     '```',
     'Leave out the loop keys that don\'t apply.',
     ...(brief() ? ['', `${brief()}\nUse it to fill in what the request leaves to you (who "me" is, which channel, which repo); don't copy it into the prompt, the agent is told it anyway.`] : []),

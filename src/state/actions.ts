@@ -65,8 +65,10 @@ export async function boot() {
   } catch {}
   if (!projects.find((p) => p.id === active)) active = projects[0]?.id ?? null
   set({ projects, accounts, limits, active, workflows, teams, ready: true, ...(sides.length > 1 ? { sides, focus } : {}) })
+  // before the workspaces load: a running chat's busy, entries and MCP calls sent meanwhile aren't lost (chats not loaded yet get them in their snapshot)
+  window.tg.on(onEvent)
   if (sides.length > 1) {
-    for (const s of sides) await loadWs(s.pid!)
+    await Promise.all([...new Set(sides.map((s) => s.pid!))].map(loadWs))
     refreshGit()
   } else if (active) await openProject(active)
   useApp.subscribe((s, p) => {
@@ -78,7 +80,6 @@ export async function boot() {
   useApp.subscribe(freshBeside)
   void refreshQuick()
   void refreshCal()
-  window.tg.on(onEvent)
   void call('agents:outdated').then((outdated) => set({ outdated })) // asks npm: not in the way of the window
   void takeFiles()
   for (const [channel, payload] of await call('links:take')) onEvent(channel, payload) // a widget link that launched the app
@@ -205,14 +206,23 @@ function freshBeside(s: AppState) {
 }
 
 /** Bring a project's saved workspace into memory (a fresh session if it has none) without showing it. */
-export async function loadWs(pid: string) {
+const loadingWs = new Map<string, Promise<void>>()
+export function loadWs(pid: string): Promise<void> {
+  // one load per project at a time: two at once (boot and an early event) would each make a fresh session
+  if (!loadingWs.has(pid)) loadingWs.set(pid, readWs(pid).finally(() => loadingWs.delete(pid)))
+  return loadingWs.get(pid)!
+}
+async function readWs(pid: string) {
   if (!get().ws[pid]) {
     const saved = parseWs(await call('ws:get', pid))
     const ws = saved?.sessions.length ? saved : { sessions: [], cur: '', nextSid: 1, panes: {} }
     set({ ws: { ...get().ws, [pid]: ws } })
     if (!curSession(ws)) await newSession(pid, pid === CONSOLE ? 'shell' : 'chat') // the Console has terminals only
-    // chats referenced by panes need their logs in memory
-    await Promise.all(Object.values(get().ws[pid].panes).filter((p) => p.chatId).map((p) => loadChat(p.chatId!)))
+    // chats referenced by panes need their logs in memory: the open sessions' first, done ones (the CLIs' history too) after, not waited for
+    const w = get().ws[pid], done = new Set(w.sessions.filter((s) => s.done).flatMap((s) => s.panes))
+    const chatsOf = (inDone: boolean) => Object.values(w.panes).filter((p) => p.chatId && done.has(p.sid) === inDone).map((p) => loadChat(p.chatId!))
+    await Promise.all(chatsOf(false))
+    void Promise.all(chatsOf(true)).catch(() => {})
     if (pid !== CONSOLE) void syncHistory(pid)
   }
 }
@@ -1070,6 +1080,8 @@ export function onEvent(channel: string, payload: any) {
   } else if (channel === 'chat:busy') {
     if (!payload.busy) dropFlow(payload.chatId)
     const c = chats[payload.chatId]
+    const pid = c?.meta.projectId
+    if (!payload.busy && c?.busy && !c.meta.loop && pid && !get().sides.some((s) => s.pid === pid) && !get().doneTabs.includes(pid)) set({ doneTabs: [...get().doneTabs, pid] })
     if (c) set({ chats: { ...chats, [payload.chatId]: { ...c, busy: payload.busy } } })
     const next = !payload.busy && !c?.meta.team?.paused && c?.queue?.[0] // a paused orchestrator holds its queue until Resume
     if (next) {

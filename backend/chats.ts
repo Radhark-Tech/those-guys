@@ -282,6 +282,17 @@ function notifyNeeded(id: string, e: Extract<LogEntry, { t: 'permission' | 'ques
   })
 }
 
+/** A reply finished and the app isn't in front: a macOS notification with its last words that opens the pane. */
+function notifyDone(id: string) {
+  const win = appWindow()
+  if (!win || (win.focused && win.visible)) return
+  const meta = all()[id]
+  const last = logOf(id).findLast((e) => e.t === 'text')
+  notify({ title: t('{title} is done', { title: meta?.title ?? t('A chat') }), body: last?.t === 'text' ? last.text.slice(0, 180) : '' }, () => {
+    if (showApp()) send('chat:reveal', { chatId: id, projectId: meta?.projectId })
+  })
+}
+
 export const update = (id: string, patch: Partial<ChatMeta>) => {
   all()[id] = { ...all()[id], ...patch }
   persist()
@@ -351,7 +362,7 @@ export async function editMessage(id: string, index: number) {
   replaceFile(chatLogFile(id) + '.tmp', chatLogFile(id))
   logs.set(id, kept)
   const sessions = Object.fromEntries(Object.entries(meta.sessions).filter(([acct, s]) => !took.has(acct) && s.seenUpTo <= index))
-  update(id, { sessions, ...(took.size && { ctx: 0 }) })
+  update(id, { sessions, rewrite: randomUUID().slice(0, 8), ...(took.size && { ctx: 0 }) } as Partial<ChatMeta>) // rewrite: sync.ts takes the cut log over the longer synced one
 }
 
 const RECAP = 'You remind a developer what a chat with their coding agent was about, now that they come back to it after a while. ' +
@@ -420,17 +431,32 @@ export const knownSessions = () => new Set(Object.values(all()).flatMap((m) => O
 
 export const getChat = (id: string) => ({ meta: all()[id], entries: logOf(id), busy: isBusy(id) })
 
+type RunLog = { at: number; needs: boolean; end?: LogEntry['t'] }
+function runLog(log: LogEntry[]): RunLog {
+  const answered = new Set(log.flatMap((e) => (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done' ? [e.reqId] : [])))
+  const needs = log.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId))
+  const end = log.findLast((e) => e.t === 'turn_end' || e.t === 'error' || (e.t === 'notice' && e.text === 'Interrupted.'))
+  return { at: log[0]?.ts ?? 0, needs, end: end?.t }
+}
+/** What runsOf read from a log file, by chat, with the file's size and time it read: the scheduler asks every minute and most runs are long over. */
+const runLogs = new Map<string, RunLog & { key: string }>()
 /** A workflow's runs, newest first: how each one ended, read from its log. */
 export function runsOf(workflowId: string, max = 20): WorkflowRun[] {
   return Object.values(all())
     .filter((m) => m.workflowId === workflowId)
     .map((m) => {
-      const log = logOf(m.id)
-      const answered = new Set(log.flatMap((e) => (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done' ? [e.reqId] : [])))
-      const needs = log.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId))
-      const end = log.findLast((e) => e.t === 'turn_end' || e.t === 'error' || (e.t === 'notice' && e.text === 'Interrupted.'))
-      const status: WorkflowRun['status'] = running.get(m.id)?.busy ? (needs ? 'needs' : 'running') : end?.t === 'turn_end' ? 'ok' : end?.t === 'error' ? 'error' : 'stopped'
-      return { chatId: m.id, cwd: cwdOf(m), projectId: m.projectId, at: log[0]?.ts ?? 0, status, ...(m.loop ? { loop: m.loop } : {}) }
+      const cached = logs.get(m.id) // a log in memory is current (writes may still be queued); not logOf: reading every run would flush the cache
+      let r: RunLog
+      if (cached) r = runLog(cached)
+      else {
+        const st = statSync(chatLogFile(m.id), { throwIfNoEntry: false })
+        const key = `${st?.size}:${st?.mtimeMs}`
+        let had = runLogs.get(m.id)
+        if (had?.key !== key) runLogs.set(m.id, (had = { ...runLog(readLines<LogEntry>(`chats/${m.id}.jsonl`)), key }))
+        r = had
+      }
+      const status: WorkflowRun['status'] = running.get(m.id)?.busy ? (r.needs ? 'needs' : 'running') : r.end === 'turn_end' ? 'ok' : r.end === 'error' ? 'error' : 'stopped'
+      return { chatId: m.id, cwd: cwdOf(m), projectId: m.projectId, at: r.at, status, ...(m.loop ? { loop: m.loop } : {}) }
     })
     .sort((a, b) => b.at - a.at)
     .slice(0, max)
@@ -948,6 +974,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   }
   const p = getPrefs()
   const now = all()[id]
+  if (p.notifyDone && ended && !failed && !ctrl.signal.aborted && now && !now.loop) notifyDone(id)
   if (p.autoHandoff && ended && !failed && !ctrl.signal.aborted && !direct && now && !now.team && !now.lead && now.ctx >= (p.handoffAt ?? 80))
     await handoffChat(id, true).catch((err) => send('chat:error', { chatId: id, text: err?.message ?? String(err) }))
 }

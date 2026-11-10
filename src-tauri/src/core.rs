@@ -174,11 +174,11 @@ pub fn take_files(data_dir: &Path, files: &[String]) -> Result<Value, String> {
 
 fn valid_pref(key: &str, value: &Value) -> bool {
     match key {
-        "mcp" | "awake" | "notify" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
+        "mcp" | "awake" | "notify" | "doneTab" | "notifyDone" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
         | "snapshots" | "console" | "portSuggest" | "autocomplete" | "taskBadge" | "reviewBadge" | "autoSummary"
         | "steps" | "linear" | "recap" | "autoHandoff" | "handoffTip" => value.is_boolean(),
         "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "monoFont" | "sound"
-        | "railIcons" | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
+        | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
         "handoffAt" => value.as_u64().is_some_and(|pct| (50..=95).contains(&pct)),
         "loopRoom5h" | "loopRoomWeek" => value.as_u64().is_some_and(|pct| (10..=100).contains(&pct)),
         "recapStyle" => matches!(value.as_str(), Some("card" | "line")),
@@ -980,6 +980,8 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let output = crate::command("git")
         .args(args)
         .current_dir(root)
+        // the 3s status poll must not take index.lock and fail an agent's git
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .output()
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
@@ -1003,6 +1005,8 @@ fn git_owned(root: &Path, args: &[String]) -> Result<String, String> {
     let output = crate::command("git")
         .args(args)
         .current_dir(root)
+        // as in git(): no optional locks
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .output()
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
@@ -2316,19 +2320,7 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
                 .collect::<String>();
             let value = args.get(1).cloned().unwrap_or(Value::Null);
-            (|| {
-                let dir = data_dir.join("ws");
-                fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-                let temp = dir.join(format!("{id}.json.tmp"));
-                fs::write(
-                    &temp,
-                    serde_json::to_vec_pretty(&value).map_err(|error| error.to_string())?,
-                )
-                .map_err(|error| error.to_string())?;
-                fs::rename(temp, dir.join(format!("{id}.json")))
-                    .map_err(|error| error.to_string())?;
-                Ok(Value::Null)
-            })()
+            save_json(&data_dir.join("ws"), &format!("{id}.json"), &value).map(|()| Value::Null)
         }
         "skills:list" => {
             let Some(account_id) = args.first().and_then(Value::as_str) else {

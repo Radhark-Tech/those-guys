@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { call, errText, mod, kbd } from '../api'
 import { ago, toast } from '../state/store'
 import { refreshGit } from '../state/actions'
@@ -6,7 +6,7 @@ import { confirmDlg, menuAt } from '../ui'
 import { FileIcon } from '../look'
 import { Ci, Ib, type CiName } from './Ci'
 import { Fold } from './Explorer'
-import { useCode, openFile, abs, dragFiles } from './codeStore'
+import { openFile, abs, dragFiles, useTreeRev } from './codeStore'
 import type { Changes, Change, Commit } from '../../shared/contracts'
 import { t, dateLocale } from '../../shared/i18n'
 
@@ -19,20 +19,31 @@ const nameOf = (p: string) => p.split('/').pop()!
 const drafts = new Map<string, string>()
 
 /** VS Code's Source Control: stage, unstage, discard, commit, stashes, pull/push, and the commit graph. */
-export function ScmPanel({ pid }: { pid: string }) {
+function ScmPanelView({ pid }: { pid: string }) {
   const [ch, setCh] = useState<Changes | null | undefined>(undefined)
   const [msg, setMsg] = useState(drafts.get(pid) ?? '')
   const [busy, setBusy] = useState('')
   const [log, setLog] = useState<Commit[]>([])
   const [stashes, setStashes] = useState<string[]>([])
   const [folded, setFolded] = useState<Record<string, boolean>>({})
-  const rev = useCode((s) => s.treeRev) // files changed on disk
+  const rev = useTreeRev(pid) // its files changed on disk
 
+  // one load at a time, plus one more if asked meanwhile: a slow read never lands after a newer one
+  const loading = useRef<'idle' | 'busy' | 'again'>('idle')
   const load = async () => {
-    setCh(await call('git:changes', pid).catch(() => null))
-    setLog(await call('git:log', pid, 0).catch(() => []))
-    setStashes(await call('git:stashList', pid).catch(() => []))
-    refreshGit()
+    if (loading.current !== 'idle') return void (loading.current = 'again')
+    loading.current = 'busy'
+    try {
+      const [c, l, s] = await Promise.all([call('git:changes', pid).catch(() => null), call('git:log', pid, 0).catch(() => []), call('git:stashList', pid).catch(() => [])])
+      setCh(c)
+      setLog(l)
+      setStashes(s)
+      refreshGit() // the status bar's branch and counts follow commits, stashes and pulls made here
+    } finally {
+      const again = (loading.current as string) === 'again' // set by a call made during the await
+      loading.current = 'idle'
+      if (again) void load()
+    }
   }
   useEffect(() => {
     load()
@@ -194,6 +205,8 @@ export function ScmPanel({ pid }: { pid: string }) {
     </div>
   )
 }
+// memo: the editor reports its cursor on every keystroke, re-rendering the Code view around it
+export const ScmPanel = memo(ScmPanelView)
 
 function CommitRow({ pid, c }: { pid: string; c: Commit }) {
   const [files, setFiles] = useState<Change[] | null>(null)

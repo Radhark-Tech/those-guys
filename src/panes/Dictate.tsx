@@ -19,7 +19,7 @@ let owner: { release: () => void } | null = null
 
 /**
  * Dictation into a composer, on-device (meetingd). ⌥Space or the mic: hold to talk, or tap to start and tap again
- * to stop; Enter stops and sends, Esc stops (a held one: throws that take away). Final words land in the text,
+ * to stop (the mic's second tap also sends); Enter stops and sends, Esc stops (a held one: throws that take away). Final words land in the text,
  * the ones still being heard are `vol`, for a ghost after it.
  */
 export function useDictation(text: string, setText: (s: string) => void, onSend: (s: string) => void, project = '') {
@@ -77,11 +77,14 @@ export function useDictation(text: string, setText: (s: string) => void, onSend:
     if (cancel) cb.current.setText(r.base)
     void call('dictate:stop', cancel)
   }
-  const press = () => {
+  const press = (send = false) => {
     if (phase === 'off') {
       start()
       r.downAt = Date.now()
-    } else stop()
+    } else {
+      r.send = send
+      stop()
+    }
   }
   const release = () => {
     if (r.downAt && Date.now() - r.downAt > HOLD_MS) stop()
@@ -109,8 +112,8 @@ export function useDictation(text: string, setText: (s: string) => void, onSend:
           {phase === 'on' ? <><Meter /><b>{t('Listening')}</b> <small>{t('↩ sends · esc stops')}</small></> : phase === 'installing' ? t('Getting the speech model ready…') : t('Starting…')}
         </span>
       )}
-      <button className={phase === 'off' ? 'dmic' : 'dmic on'} aria-label={phase === 'off' ? t('Dictate') : t('Stop dictating')} title={phase === 'off' ? t('Dictate: hold ⌥Space to talk, or tap it') : t('Stop dictating')}
-        onPointerDown={(e: PointerEvent) => { e.preventDefault(); press() }} onPointerUp={release}>
+      <button className={phase === 'off' ? 'dmic' : 'dmic on'} aria-label={phase === 'off' ? t('Dictate') : t('Send')} title={phase === 'off' ? t('Dictate: hold ⌥Space to talk, or tap it') : t('Send')}
+        onPointerDown={(e: PointerEvent) => { e.preventDefault(); press(true) }} onPointerUp={release}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
       </button>
     </span>

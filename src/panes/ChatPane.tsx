@@ -350,13 +350,27 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
   let asked = '' // the last thing the user sent, for a command to rerun in the terminal
   let run: { at: number; calls: ToolCall[]; live: { on: boolean } } | null = null // the tool run being folded; its calls array is filled in place before render
   let turnFrom = 0 // where the turn being rendered started, for its numbers at its end
-  // what Edit on each of your messages would drop: the turns after it, and whether they changed files
-  const later = (i: number) => {
-    const rest = renderEntries.slice(i + 1)
-    return { turns: rest.filter((e) => e.t === 'user').length + 1, edits: rest.some((e) => e.t === 'tool_start' && EDITS.has(e.name)) }
-  }
+  // what Edit on each of your messages would drop: the turns after it, and whether they changed files (one pass from the end)
+  const later = new Map<number, { turns: number; edits: boolean }>()
+  if (editable && !busy)
+    for (let i = renderEntries.length - 1, turns = 1, edits = false; i >= 0; i--) {
+      const e = renderEntries[i]
+      if (e.t === 'user') later.set(i, { turns: turns++, edits })
+      else if (e.t === 'tool_start' && EDITS.has(e.name)) edits = true
+    }
+  // each of your messages and what followed it, with everything it shows from (`sig`): a streamed entry re-renders only the last one
+  const chunks: { at: number; key: number; sig: unknown[] }[] = [{ at: 0, key: -1, sig: [] }]
   renderEntries.forEach((e, i) => {
     const k = i
+    if (e.t === 'user') chunks.push({ at: out.length, key: i, sig: [] })
+    const sig = chunks[chunks.length - 1].sig
+    if (!sig.length) sig.push(pid, chatId, busy, editable, cwd, model.accountId, ac)
+    sig.push(e)
+    if (e.t === 'user') sig.push(later.get(i)?.turns, later.get(i)?.edits)
+    else if (e.t === 'tool_start') sig.push(results.get(e.id), flows.get(e.id))
+    else if (e.t === 'permission') sig.push(answered.get(e.reqId))
+    else if (e.t === 'question') sig.push(replies.has(e.reqId), replies.get(e.reqId))
+    else if (e.t === 'plan') sig.push(plans.get(e.reqId))
     if (e.t === 'turn_start') turnAt = i
     if (e.t === 'turn_start') (ac = `var(${acctColor(e.accountId)})`), (accountId = e.accountId)
     if (e.t === 'user') (asked = e.text), (turnFrom = i)
@@ -364,7 +378,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
     switch (e.t) {
       case 'user':
         out.push(
-          <UserMsg key={k} chatId={chatId} index={i} e={e} edit={!editable ? undefined : busy ? null : later(i)}
+          <UserMsg key={k} chatId={chatId} index={i} e={e} edit={!editable ? undefined : busy ? null : later.get(i)}
             sub={asText.has(i) && <div className="sub" title={t('agy has no system prompt, so the project instructions go as text before your first message. The model may treat them as something you said.')}>{t('+ project instructions, sent as text with this message')}</div>} />
         )
         break
@@ -488,7 +502,8 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
     w.at.slice(1).forEach((j) => skip.add(j))
     folds.set(w.at[0], <WorkFold key={`w${turn}`} names={w.names} style={(out[w.at[0]] as { props?: { style?: object } })?.props?.style}>{w.at.map((j) => out[j])}</WorkFold>)
   }
-  const view = out.flatMap((n, j) => (skip.has(j) ? [] : folds.has(j) ? [folds.get(j)] : [n]))
+  const shownAt = (j: number) => (skip.has(j) ? [] : folds.has(j) ? [folds.get(j)] : [out[j]])
+  const view = chunks.map((c, n) => <Chunk key={c.key} sig={c.sig} nodes={out.slice(c.at, chunks[n + 1]?.at ?? out.length).flatMap((_, d) => shownAt(c.at + d))} />)
   const tail = run as { at: number; live: { on: boolean } } | null // set in the loop above, which TS can't follow
   if (tail && busy && tail.at === out.length) tail.live.on = true
   return (
@@ -508,6 +523,9 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
     </div>
   )
 })
+
+/** A turn's nodes, kept as they were while nothing it shows changed. ponytail: accounts or the language changing don't redraw ended turns until their next change */
+const Chunk = memo(({ nodes }: { nodes: ReactNode[]; sig: unknown[] }) => <>{nodes}</>, (a, b) => a.sig.length === b.sig.length && a.sig.every((x, i) => Object.is(x, b.sig[i])))
 
 /**
  * ⌘F: finds text in what's right after the bar (a chat's transcript, a PR in Review), highlighting every match natively (CSS highlights, no DOM changes);
@@ -1474,6 +1492,9 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
   useEffect(() => {
     if (recap?.next && !draft.current.text) setGuess({ base: '', full: recap.next })
   }, [recap?.next])
+  // kept across renders so a keystroke doesn't rebuild the memo'd transcript; dismiss only closes over chatId and since
+  const recapEnd = useMemo(() => recap && <RecapCard r={recap} since={since} line={recapStyle === 'line'} onClose={() => { dismiss(); setGuess(null) }} />,
+    [recap, since, recapStyle, chatId])
 
   if (!chat) return <div className="tui"><span className="res">{t('Loading…')}</span></div>
   const { meta, entries, busy } = chat
@@ -1566,8 +1587,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
     <>
       {steps && <StepsBar s={steps} busy={busy} size={stepsSize} setSize={setStepsSize} color={color} />}
       {find > 0 && <FindBar watch={entries} tick={find} onClose={endFind} />}
-      <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model}
-        end={recap && <RecapCard r={recap} since={since} line={recapStyle === 'line'} onClose={() => { dismiss(); setGuess(null) }} />} />
+      <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} end={recapEnd} />
       <WorkflowBars chatId={chatId} />
       <WorktreeStrip chatId={chatId} busy={busy} />
       {busy && <WorkKeys since={entries.findLast((e) => e.t === 'turn_start')?.ts} agy={agy} />}

@@ -7,13 +7,13 @@ import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../shared/types'
 import { call, errText, isWin, kbd, OS } from '../api'
 import { WinControls } from './WinControls'
-import { Avatar, Face, useMyName, setPref, pickPalette, useRailIcons, useCalRail, useConsole, useHidden, useTaskBadge, useReviewBadge, usePrefsLoaded, useBarHidden } from './Onboarding'
+import { SettingsButton, Face, useMyName, setPref, pickPalette, useCalRail, useConsole, useHidden, useTaskBadge, useReviewBadge, usePrefsLoaded, useBarHidden, useDoneTab } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
 import { isFresh } from '../tasks/fresh'
 import { PortsButton } from './Ports'
 import { BellButton } from './Bell'
 import { McpButton } from './Mcp'
-import { RailIcon, type RailIconName, type RailIconSet } from './RailIcons'
+import { RailIcon, type RailIconName } from './RailIcons'
 import type { BarItem, RailSection } from '../../shared/contracts'
 import { CONSOLE, DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../shared/types'
 import { CHAT_ICON, CLOCK, FORK_ICON, SHELL_ICON, TEAM_ICON, teamMenu, whenText } from '../panes/ChatPane'
@@ -27,7 +27,7 @@ import { SHIP_ON } from '../workflows/Teams'
 const useDrag = create<{ pid: string | null; from: number }>(() => ({ pid: null, from: 0 }))
 const endDrag = () => useDrag.setState({ pid: null })
 
-/** Side `i`'s strip: its projects (all of them with one side), the Quick and Files tabs, + and, on the last side, ports and the avatar. */
+/** Side `i`'s strip: its projects (all of them with one side), the Quick and Files tabs, + and, on the last side, ports, the bell and Settings. */
 export function ProjectTabs({ i }: { i: number }) {
   const projects = useApp((s) => s.projects)
   const ids = useApp(useShallow((s) => tabsOf(s, i)))
@@ -38,6 +38,11 @@ export function ProjectTabs({ i }: { i: number }) {
   const hasQuick = useApp((s) => s.quick.some((id) => quickOpen(s.chats[id])))
   const n = useApp((s) => s.sides.length)
   const split = n > 1
+  // a project's tab: a pulsing dot while a chat in it works, a green one once a reply finished unseen (cleared on opening it)
+  const flag = useDoneTab()
+  const working = useApp((s) => Object.values(s.chats).filter((c) => c.busy && !c.meta.loop).map((c) => c.meta.projectId).join('\n')).split('\n')
+  const doneTabs = useApp((s) => s.doneTabs)
+  useEffect(() => { if (active && doneTabs.includes(active)) set({ doneTabs: doneTabs.filter((x) => x !== active) }) }, [active, doneTabs])
   const mine = ids.map((id) => projects.find((p) => p.id === id)!)
   // the last quick chat done: the tab goes, and so does its view
   useEffect(() => {
@@ -100,7 +105,7 @@ export function ProjectTabs({ i }: { i: number }) {
   }
   const other = i === 0 ? 'right' : 'left'
   const tab = (p: Project, sel: boolean, open: () => void) => (
-    <button key={p.id} data-pid={p.id} className={dragging === p.id ? 'ptab drag' : 'ptab'} role="tab" aria-selected={sel} style={{ ['--c' as any]: `var(${p.color})` }} onClick={open} title={`${p.name} · ${p.path}`}
+    <button key={p.id} data-pid={p.id} className={`ptab${dragging === p.id ? ' drag' : ''}${!flag ? '' : working.includes(p.id) ? ' working' : doneTabs.includes(p.id) ? ' done' : ''}`} role="tab" aria-selected={sel} style={{ ['--c' as any]: `var(${p.color})` }} onClick={open} title={`${p.name} · ${p.path}`}
       onDoubleClick={() => setEditing(p.id)}
       // a middle click splits the project: it on both sides
       onMouseDown={(e) => e.button === 1 && e.preventDefault()}
@@ -178,7 +183,7 @@ export function ProjectTabs({ i }: { i: number }) {
       ])}>
         <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
       </button>
-      {i === n - 1 && <><McpButton /><PortsButton /><BellButton /><Avatar /></>}
+      {i === n - 1 && <><McpButton /><PortsButton /><BellButton /><SettingsButton /></>}
       {isWin && i === n - 1 && <WinControls />}
       {creating && <NewProject clone={creating === 'clone'} onClose={() => setCreating(null)} />}
       {/* a tab dragged onto the window's left or right half opens there as a side; split, onto the other side it moves there */}
@@ -274,7 +279,6 @@ export function Rail({ i }: { i: number }) {
   const split = useApp((s) => s.sides.length > 1)
   const rec = useApp((s) => s.meetLive?.status)
   const liveId = useApp((s) => s.meetLive?.id)
-  const icons = useRailIcons()
   const name = useMyName()
   const waiting = useApp((s) => s.brain?.facts.some((f) => f.state === 'pending'))
   const calRail = useCalRail()
@@ -292,10 +296,10 @@ export function Rail({ i }: { i: number }) {
     { label: t('Hide this count'), onClick: () => void setPref({ reviewBadge: false }) },
   ]) }
   useEffect(() => { if (prefsLoaded && view === 'console' && !consoleOn) (focusSide(i), set({ view: 'sessions' })) }, [view, consoleOn, prefsLoaded]) // turned off while open
-  const tint = (c: string) => ({ ['--c' as any]: icons === 'solid' ? 'var(--text)' : `var(${c})` }) // Solid has no per-view colour
+  const tint = (c: string) => ({ ['--c' as any]: `var(${c})` })
   const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, keys: string, n = 0, why = '', menu?: (e: React.MouseEvent<HTMLElement>) => void) => !hidden.includes(v as RailSection) && (
     <button className="nv" aria-current={view === v} style={tint(c)} onClick={() => (focusSide(i), set({ view: v }))} onContextMenu={menu} title={kbd(`${label} ${keys}`) + (n ? `\n${why}` : '')}>
-      <RailIcon name={v} set={icons} />
+      <RailIcon name={v} />
       {n > 0 && <span className="nbadge">{n}</span>}
       <small>{label}</small>
     </button>
@@ -311,12 +315,12 @@ export function Rail({ i }: { i: number }) {
       {consoleOn && nv('console', t('Console'), '--dev', '⌘8')}
       <hr className="rsep" />
       {(!hidden.includes('meetings') || rec) && <button className="nv" aria-current={view === 'meetings'} style={tint('--db')} onClick={() => (focusSide(i), liveId ? openMeeting(liveId) : set({ view: 'meetings' }))} title={kbd(rec ? t('Meetings · {status} ⌘7', { status: REC[rec] }) : t('Meetings ⌘7'))}>
-        <RailIcon name="meetings" set={icons} />
+        <RailIcon name="meetings" />
         {rec && <span className={rec === 'recording' ? 'led rec' : 'led busy rec'} style={{ ['--sc' as any]: 'var(--rec)' }} />}
         <small>{rec === 'recording' ? t('Recording') : rec === 'paused' ? t('Paused') : t('Meetings')}</small>
       </button>}
       {!hidden.includes('tasks') && <button className="nv" aria-current={view === 'tasks'} style={tint('--warm')} onClick={() => (focusSide(i), set({ view: 'tasks' }))} title={kbd(t('Tasks ⌘9'))}>
-        <RailIcon name="tasks" set={icons} />
+        <RailIcon name="tasks" />
         {fresh > 0 && <span className="nbadge">{fresh}</span>}
         <small>{t('Tasks')}</small>
       </button>}
@@ -346,8 +350,8 @@ const PALETTES: Record<LightTheme | DarkTheme, string> = {
   dracula: 'Dracula', tokyo: 'Tokyo Night', gruvbox: 'Gruvbox', rosepine: 'Rosé Pine', midnight: t('Midnight'),
 }
 
-/** Palettes for whichever mode is showing (dark ones at night), the mode itself, then the rail's icon set. Current state is read off <html>. */
-function themeMenu(icons: RailIconSet, mode = document.documentElement.dataset.theme ?? 'system'): MenuItem[] {
+/** Palettes for whichever mode is showing (dark ones at night), then the mode itself. Current state is read off <html>. */
+function themeMenu(mode = document.documentElement.dataset.theme ?? 'system'): MenuItem[] {
   const root = document.documentElement.dataset
   // a mode just picked may still be animating in, so it's worked out here rather than read off <html>
   const dark = mode === 'system' ? matchMedia('(prefers-color-scheme: dark)').matches : mode === 'dark'
@@ -367,14 +371,7 @@ function themeMenu(icons: RailIconSet, mode = document.documentElement.dataset.t
     ...(['light', 'dark', 'system'] as const).map((m) => ({
       label: bold(m === mode, m === 'system' ? t('Match {os}', { os: OS.name }) : m === 'light' ? t('Light') : t('Dark')),
       kbd: m === (dark ? 'light' : 'dark') ? '⌥⌘T' : undefined,
-      onClick: () => (applyTheme(m, true), setPref({ theme: m }), themeMenu(icons, m)),
-    })),
-    { sep: true },
-    { heading: t('Rail icons') },
-    ...([['critters', t('Critters')], ['alive', t('Alive')], ['solid', t('Solid')]] as const).map(([set, label]) => ({
-      icon: <span style={{ ['--c' as any]: 'var(--claude)' }}><RailIcon name="sessions" set={set} /></span>,
-      label: bold(set === icons, label),
-      onClick: () => (setPref({ railIcons: set }), themeMenu(set, mode)),
+      onClick: () => (applyTheme(m, true), setPref({ theme: m }), themeMenu(m)),
     })),
   ]
 }
@@ -458,7 +455,8 @@ export function SessionList({ pid }: { pid: string }) {
     const j = s.sides.findIndex((x, k) => k !== side && x.view === 'sessions' && x.pid === pid)
     return j >= 0 ? sideSid(s, j) : undefined
   })
-  const chats = useApp((s) => s.chats)
+  // only this project's chats: a chat streaming elsewhere doesn't rebuild these rows (isDraft reads the same ones)
+  const chats = useApp(useShallow((s) => Object.fromEntries(Object.values(s.ws[pid]?.panes ?? {}).flatMap((p) => (p?.chatId ? [[p.chatId, s.chats[p.chatId]]] : [])))))
   const [q, setQ] = useState('')
   // by meaning: the query asked, and what came back (null while it's out)
   const [meant, setMeant] = useState<{ q: string; hits: { id: string; why: string }[] | null } | null>(null)
@@ -574,7 +572,7 @@ export function QuickList() {
     const c = chats[id]
     if (!c?.entries.some((e) => e.t === 'user')) return []
     const last = c.entries.findLast((e) => e.t === 'user' || e.t === 'text')
-    return [{ c, needs: waitingOnUser(c.entries), working: c.busy, preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '' }]
+    return [{ c, needs: sum(c).needs, working: c.busy, preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '' }]
   })
   const row = ({ c, needs, working, preview }: (typeof rows)[number]) => (
     <button key={c.meta.id} className={`sess${c.meta.done ? ' done' : ''}`} aria-current={sel === c.meta.id} onClick={() => openQuick(c.meta.id)}>
@@ -595,12 +593,6 @@ export function QuickList() {
       </div>
     </nav>
   )
-}
-
-/** A chat is waiting on the user: a permission, question or plan with no answer yet. */
-const waitingOnUser = (entries: LogEntry[]) => {
-  const answered = new Set(entries.flatMap((e) => (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done' ? [e.reqId] : [])))
-  return entries.some((e) => (e.t === 'permission' || e.t === 'question' || e.t === 'plan') && !answered.has(e.reqId))
 }
 
 const SAILBOAT = 'M22 18H2a4 4 0 0 0 4 4h12a4 4 0 0 0 4-4zM21 14 10 2 3 14h18zM10 2v16'
@@ -633,8 +625,8 @@ export function Toolbar({ pid }: { pid: string }) {
   const s = useApp((st) => sideSession(st, side))
   const [needs, working, run] = useApp(useShallow((st) => {
     const cs = (s?.panes ?? []).map((sid) => st.chats[st.ws[pid].panes[sid]?.chatId ?? '']).filter(Boolean)
-    const busy = cs.filter((c) => c.busy && !waitingOnUser(c.entries))
-    return [cs.filter((c) => waitingOnUser(c.entries)).length, busy.length, busy[0] ? acctColor(busy[0].meta.model.accountId) : '--claude'] as const
+    const busy = cs.filter((c) => c.busy && !sum(c).needs)
+    return [cs.filter((c) => sum(c).needs).length, busy.length, busy[0] ? acctColor(busy[0].meta.model.accountId) : '--claude'] as const
   }))
   const shells = useApp((st) => s?.panes.filter((sid) => st.ws[pid].panes[sid]?.kind === 'shell').length ?? 0)
   const repo = useApp((st) => st.git[pid]) !== null // unknown (not polled yet) counts as one
@@ -870,7 +862,6 @@ export function StatusBar({ i }: { i: number }) {
   const last = useApp((s) => i === s.sides.length - 1)
   const limits = useApp((s) => s.limits)
   const off = useBarHidden()
-  const icons = useRailIcons()
   const info = useBarInfo(pid)
   const used = useApp(useShallow((s) => [...new Set(Object.values(s.chats).filter((c) => c.meta.projectId === pid && !c.meta.done).map((c) => c.meta.model.accountId))]))
   if (BAR_ITEMS.every((k) => off.includes(k))) return null
@@ -880,7 +871,7 @@ export function StatusBar({ i }: { i: number }) {
       {pid && info?.env && !off.includes('env') && <button className="bchip" title={t('Open the project’s .env in Code')} onClick={(e) => openEnv(pid, e.currentTarget)}><BarIcon d={KEY} />{t('Edit .env')}</button>}
       {pid && !off.includes('workflows') && <WorkflowChip pid={pid} />}
       <div className="right">
-        {last && <button className="btheme" title={kbd(t('Theme · ⌥⌘T flips light/dark'))} aria-label={t('Theme')} onClick={(e) => menuAt(e.currentTarget, themeMenu(icons), true)}><RailIcon name="theme" set={icons} /></button>}
+        {last && <button className="btheme" title={kbd(t('Theme · ⌥⌘T flips light/dark'))} aria-label={t('Theme')} onClick={(e) => menuAt(e.currentTarget, themeMenu(), true)}><RailIcon name="theme" /></button>}
         {!off.includes('usage') && <button onClick={(e) => popAt(e.currentTarget, <UsagePop />)} title={t('Usage limits')}>
           {used.length ? used.map((id) => {
             const l = limits[`${id}:five_hour`] ?? limits[`${id}:seven_day`]

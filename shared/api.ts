@@ -1,6 +1,6 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, Workflow, WorkflowDraft, InboxItem, LoopState, Brain, YouApps, SlackState } from './types'
+import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, Brain, YouApps, SlackState } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t, type Lang } from './i18n'
 import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release, Recap, WorktreeBranches, WorktreeStat } from './contracts'
@@ -892,9 +892,10 @@ export const PrefsPatchSchema = z.object({
   lightTheme: z.enum(Object.keys(LIGHT_THEMES) as [LightTheme, ...LightTheme[]]),
   monoFont: z.enum(['jetbrains', 'fira']),
   notify: z.boolean(),
+  doneTab: z.boolean(),
+  notifyDone: z.boolean(),
   soundDecision: z.boolean(),
   sound: z.enum(Object.keys(SOUNDS) as [Sound, ...Sound[]]),
-  railIcons: z.enum(['critters', 'alive', 'solid']),
   lang: z.enum(['system', 'en', 'pt-BR']),
   wslAsked: z.boolean(),
   installAsked: z.array(z.enum(['claude', 'codex', 'opencode', 'antigravity'])),
@@ -931,6 +932,14 @@ export const PrefsPatchSchema = z.object({
 
 /** A loop's parts on a workflow (see Workflow): every one optional. */
 const line = z.string().trim().min(1).max(400)
+const ThenSchema: z.ZodType<ThenAction> = z.lazy(() => z.object({
+  id: z.string().trim().min(1).max(40),
+  kind: z.enum(['pr', 'slack', 'agent', 'command']),
+  text: z.string().max(4000).optional(),
+  to: z.string().trim().max(80).optional(),
+  ok: z.array(ThenSchema).max(10).optional(),
+  fail: z.array(ThenSchema).max(10).optional(),
+}))
 export const LoopPartsSchema = z.object({
   source: z.object({
     kind: z.enum(['jira', 'linear', 'slack']), types: z.array(z.string().trim().min(1).max(60)).max(20), projects: z.array(z.string().trim().min(1).max(20)).max(30),
@@ -945,6 +954,8 @@ export const LoopPartsSchema = z.object({
   pct5h: z.number().min(1).max(100).optional(),
   pctWeek: z.number().min(1).max(100).optional(),
   draftPr: z.boolean().optional(),
+  then: z.array(ThenSchema).max(20).optional(),
+  layout: z.record(z.string().max(40), z.tuple([z.number(), z.number()])).optional(),
   notifyPause: z.boolean().optional(),
   flagIf: z.array(line).max(10).optional(),
 })

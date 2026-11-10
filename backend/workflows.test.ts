@@ -55,6 +55,8 @@ describe('recipes', () => {
     expect(parseRecipe('notes', serializeRecipe(slack))).toEqual(slack)
     expect(parseRecipe('notes', serializeRecipe({ ...slack, source: { ...slack.source!, channels: ['#bugs'] } })).source?.channels).toEqual(['bugs'])
     expect(serializeRecipe(wf)).not.toMatch(/source|until|turns|budget/)
+    const then: Workflow = { ...wf, then: [{ id: 'pr', kind: 'pr', ok: [{ id: 'dm', kind: 'slack', to: 'me', text: 'PR: {pr} # done' }], fail: [{ id: 'fix', kind: 'agent', text: 'Fix it' }] }], layout: { pr: [300, 40] } }
+    expect(parseRecipe('notes', serializeRecipe(then))).toEqual(then)
   })
   it('reads a hand-written one with defaults, comments and quotes', () => {
     const w = parseRecipe('x', '---\n# mine\nname: "Hi: there"\nagent: a1\nprojects: /p\n---\nDo it')

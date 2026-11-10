@@ -43,12 +43,15 @@ export function EditorHost({ pid, tab, live, onStatus, diffRef, inline }: { pid:
       const e = monaco.editor.create(host.current, { model: null, automaticLayout: true })
       ed.current = e
       animateFolds(e)
+      let last = ''
       const report = () => {
         const s = e.getSelection()
         const m = e.getModel()
         if (s && m) {
           const o = m.getOptions()
-          onStatus({ line: s.positionLineNumber, col: s.positionColumn, sel: m.getValueInRange(s).length, lang: languageName(m.getLanguageId()), langId: m.getLanguageId(), tabSize: o.tabSize, spaces: o.insertSpaces, eol: m.getEOL() === '\r\n' ? 'CRLF' : 'LF' })
+          const st: Status = { line: s.positionLineNumber, col: s.positionColumn, sel: m.getValueInRange(s).length, lang: languageName(m.getLanguageId()), langId: m.getLanguageId(), tabSize: o.tabSize, spaces: o.insertSpaces, eol: m.getEOL() === '\r\n' ? 'CRLF' : 'LF' }
+          const key = JSON.stringify(st)
+          if (key !== last) (last = key), onStatus(st) // typing fires both a content and a cursor event: one re-render
         }
       }
       e.onDidChangeCursorSelection(report)

@@ -31,8 +31,12 @@ class IpcWriter extends AbstractMessageWriter {
   constructor(private key: string) {
     super()
   }
-  async write(msg: Message) {
-    if (!this.dead) await window.tg.call('lsp:send', this.key, msg)
+  private last: Promise<unknown> = Promise.resolve()
+  // each call is its own task in the shell, so one waits for the previous: a completion must not overtake its didChange
+  write(msg: Message) {
+    const sent = this.last.then(() => { if (!this.dead) return window.tg.call('lsp:send', this.key, msg) })
+    this.last = sent.catch(() => {}) // a failed write doesn't hold up the next
+    return sent
   }
   end() {}
 }

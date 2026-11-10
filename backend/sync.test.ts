@@ -117,6 +117,26 @@ describe('two computers', () => {
     expect(readFileSync(join(a.data, 'chats', 'c1.jsonl'), 'utf8')).toContain('pcs')
   })
 
+  it('takes an edited message over the longer log it cut, on both computers', async () => {
+    const line = (text: string) => JSON.stringify({ t: 'user', text, ts: 1700000000000 }) + '\n'
+    const log = (m: Machine) => readFileSync(join(m.data, 'chats', 'c2.jsonl'), 'utf8')
+    a.metas.set('c2', { id: 'c2', title: 'Edited', projectId: 'pa', model: { provider: 'claude', accountId: 'claude-default', model: 'x' } } as unknown as ChatMeta)
+    writeFileSync(join(a.data, 'chats', 'c2.jsonl'), line('hi') + line('old answer that is long'))
+    await on(a)
+    await on(b)
+    b.metas.set('c2', { ...b.metas.get('c2')!, sessions: { 'claude-default': { id: 's1', seenUpTo: 2 } } })
+    const chats = b.metas.size
+    // editMessage on the mac: the log cut, a rewrite token, the resent message
+    writeFileSync(join(a.data, 'chats', 'c2.jsonl'), line('hi') + line('new'))
+    a.metas.set('c2', { ...a.metas.get('c2')!, rewrite: 'r1' } as ChatMeta)
+    await on(a)
+    expect(log(a)).toBe(line('hi') + line('new'))
+    await on(b)
+    expect(log(b)).toBe(line('hi') + line('new'))
+    expect(b.metas.size).toBe(chats) // no fork
+    expect(b.metas.get('c2')!.sessions).toEqual({})
+  })
+
   it('brings settings over, keeping what each side changed', async () => {
     Object.assign(a.prefs, { name: 'Ana', theme: 'dark', awake: true })
     await on(a)

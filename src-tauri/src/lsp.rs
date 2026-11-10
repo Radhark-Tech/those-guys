@@ -8,7 +8,7 @@ use std::{
     process::{Child, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        mpsc, Arc, Mutex,
     },
     thread,
 };
@@ -16,7 +16,10 @@ use tauri::{Emitter, Manager};
 
 struct Running {
     stopped: AtomicBool,
+    /// the child lock is only for kill/wait, never held across a write
     child: Mutex<Child>,
+    /// framed messages for the writer thread, in send order
+    stdin: mpsc::Sender<Vec<u8>>,
 }
 
 #[derive(Clone, Default)]
@@ -245,7 +248,8 @@ impl Servers {
         let Ok(mut child) = spawned else {
             return Some(false);
         };
-        let Some(mut stdout) = child.stdout.take() else {
+        let (Some(mut stdout), Some(stdin)) = (child.stdout.take(), child.stdin.take()) else {
+            let _ = child.kill();
             return Some(false);
         };
         if let Some(mut stderr) = child.stderr.take() {
@@ -254,9 +258,13 @@ impl Servers {
                 while stderr.read(&mut sink).ok().is_some_and(|n| n > 0) {}
             });
         }
+        // a server that stops reading blocks only this thread; it ends when the channel closes or a write fails
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        thread::spawn(move || write_messages(stdin, rx));
         let running = Arc::new(Running {
             stopped: AtomicBool::new(false),
             child: Mutex::new(child),
+            stdin: tx,
         });
         self.0
             .lock()
@@ -300,21 +308,7 @@ impl Servers {
         let Some(running) = self.0.lock().unwrap().get(key).cloned() else {
             return false;
         };
-        let Ok(mut child) = running.child.lock() else {
-            return false;
-        };
-        let Some(stdin) = child.stdin.as_mut() else {
-            return false;
-        };
-        let Ok(body) = serde_json::to_vec(message) else {
-            return false;
-        };
-        let header = format!("Content-Length: {}\r\n\r\n", body.len());
-        stdin
-            .write_all(header.as_bytes())
-            .and_then(|_| stdin.write_all(&body))
-            .and_then(|_| stdin.flush())
-            .is_ok()
+        frame(message).is_some_and(|bytes| running.stdin.send(bytes).is_ok())
     }
 
     pub fn stop(&self, key: &str) {
@@ -401,6 +395,22 @@ pub(crate) fn which(program: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+/// A message with its Content-Length header, as it goes on the wire.
+fn frame(message: &Value) -> Option<Vec<u8>> {
+    let body = serde_json::to_vec(message).ok()?;
+    let mut bytes = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
+    bytes.extend_from_slice(&body);
+    Some(bytes)
+}
+
+fn write_messages(mut stdin: impl Write, rx: mpsc::Receiver<Vec<u8>>) {
+    for bytes in rx {
+        if stdin.write_all(&bytes).and_then(|_| stdin.flush()).is_err() {
+            return;
+        }
+    }
+}
+
 fn read_messages(reader: &mut impl Read, app: &tauri::AppHandle, label: &str, key: &str) {
     let mut bytes = Vec::new();
     let mut chunk = [0u8; 8192];
@@ -440,6 +450,22 @@ fn read_messages(reader: &mut impl Read, app: &tauri::AppHandle, label: &str, ke
 #[cfg(test)]
 mod tests {
     use super::servers_for;
+
+    #[test]
+    fn writes_framed_messages_in_order() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for id in [1, 2] {
+            tx.send(super::frame(&serde_json::json!({ "id": id })).unwrap())
+                .unwrap();
+        }
+        drop(tx);
+        let mut out = Vec::new();
+        super::write_messages(&mut out, rx);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "Content-Length: 8\r\n\r\n{\"id\":1}Content-Length: 8\r\n\r\n{\"id\":2}"
+        );
+    }
 
     fn ids(language: &str, root: Option<&std::path::Path>) -> Vec<&'static str> {
         servers_for(language, root).iter().map(|s| s.id).collect()

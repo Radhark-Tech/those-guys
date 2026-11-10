@@ -44,9 +44,12 @@ export interface Prefs {
   editor?: { fontSize?: number; tabSize?: number; wordWrap?: boolean; minimap?: boolean; lintOff?: string[]; autoSave?: 'off' | 'afterDelay' | 'onFocusChange'; formatOnSave?: boolean; trimTrailingWhitespace?: boolean; insertFinalNewline?: boolean; keybindings?: string; theme?: { id: string; label: string; uiTheme: string } } /* keybindings: VS Code's keybindings.json, as typed; theme: the editor's own color theme (the Code tab's palette button); `id` is 'app:<name>' or an editor's theme file */ // the Code tab's editor, over the imported look
   termFont?: number // the terminals' font size (⌘+/⌘- in one); 0 or unset: your editor's
   notify?: boolean
+  /** a project's tab shows a dot while its chats work and once a reply is ready (on unless false) */
+  doneTab?: boolean
+  /** a macOS notification when a reply is ready (off unless true) */
+  notifyDone?: boolean
   soundDecision?: boolean
   sound?: Sound
-  railIcons?: 'critters' | 'alive' | 'solid'
   lang?: LangPref
   sync?: { backend: 'git'; url: string }
   wsl?: { distro: string; home: string }

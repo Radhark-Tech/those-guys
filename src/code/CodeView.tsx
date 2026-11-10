@@ -395,7 +395,7 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
       </div>
       {(c.side || sideOut) && (
         <>
-          <aside className={`side${c.side ? '' : ' out'}`}>{(c.side ?? sideOut) === 'search' ? <SearchPanel pid={pid} /> : (c.side ?? sideOut) === 'git' ? <ScmPanel key={pid} pid={pid} /> : <Explorer pid={pid} />}</aside>
+          <aside className={`side${c.side ? '' : ' out'}`}>{(c.side ?? sideOut) === 'search' ? <SearchPanel pid={pid} /> : (c.side ?? sideOut) === 'git' ? <ScmPanel key={pid} pid={pid} /> : <Explorer pid={pid} problems={problems} />}</aside>
           <Resizer dir="x" onDrag={(d, s) => { if (s) start.current.sideW = pc(pid).sideW; else upd(pid, (p) => ({ ...p, sideW: Math.max(180, Math.min(560, start.current.sideW + d)) })) }} />
         </>
       )}

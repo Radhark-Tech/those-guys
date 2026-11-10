@@ -1,13 +1,12 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { memo, useEffect, useRef, useState, type RefObject } from 'react'
 import { call, OS, isWin, kbd, mod } from '../api'
 import { useApp, toast, ago } from '../state/store'
 import { openMenu, menuAt, confirmDlg } from '../ui'
-import { useCode, upd, openFile, bumpTree, rel, closeTab, pc, tabPath, renameFile, projectOf, revealInExplorer, openToSide, allTabs, focusGroup, saveAll, SECS, secOpen, toggleSec, dragFiles, dragTab, setClip, pasteFiles, type Group } from './codeStore'
+import { useCode, upd, openFile, bumpTree, useTreeRev, rel, closeTab, pc, tabPath, renameFile, projectOf, revealInExplorer, openToSide, allTabs, focusGroup, saveAll, SECS, secOpen, toggleSec, dragFiles, dragTab, setClip, pasteFiles, type Group } from './codeStore'
 import type { DirEntry } from '../../shared/types'
 import type { Commit } from '../../shared/contracts'
 import { FileIcon } from '../look'
 import { Ci, Ib, SymIcon, type CiName } from './Ci'
-import { useProblems } from './Problems'
 import { useSymbols, symbolPath, type Sym } from './outline'
 import { monaco, lastEditor } from './vscode'
 import { t, dateLocale } from '../../shared/i18n'
@@ -37,7 +36,7 @@ function trash(pid: string, paths: string[], after: () => void) {
         allTabs(pc(pid)).filter((x) => x.path === p || x.path.startsWith(p + '/')).forEach((x) => closeTab(pid, x.key, true))
       }
       after()
-      bumpTree()
+      bumpTree(pid)
     },
   })
 }
@@ -61,7 +60,7 @@ function NameInput({ initial, depth, onDone }: { initial: string; depth: number;
 
 function Dir({ pid, dir, depth, edit, setEdit, badges, ex }: { pid: string; dir: string; depth: number; edit: Edit; setEdit: (e: Edit) => void; badges: Map<string, string>; ex: Ex }) {
   const [items, setItems] = useState<DirEntry[] | null>(null)
-  const rev = useCode((s) => s.treeRev)
+  const rev = useTreeRev(pid)
   const expanded = useCode((s) => s.byProject[pid]?.expanded ?? NONE)
   const activePath = useCode((s) => s.byProject[pid]?.tabs.find((t) => t.key === s.byProject[pid].active)?.path)
   const all = useCode((s) => !!s.byProject[pid]?.showAll)
@@ -85,7 +84,7 @@ function Dir({ pid, dir, depth, edit, setEdit, badges, ex }: { pid: string; dir:
       const path = `${e.parent}/${name}`
       await call('fs:create', pid, path, e.kind === 'new-dir')
       if (e.kind === 'new-file') openFile(pid, path)
-      bumpTree()
+      bumpTree(pid)
     } catch (err: any) {
       toast(err?.message ?? t('That did not work'))
     }
@@ -313,13 +312,12 @@ function Timeline({ pid, path }: { pid: string; path?: string }) {
   )
 }
 
-export function Explorer({ pid }: { pid: string }) {
+function ExplorerView({ pid, problems }: { pid: string; problems: monaco.editor.IMarker[] }) {
   const project = useApp(() => projectOf(pid))!
   const git = useApp((s) => s.git[pid])
   const active = useCode((s) => s.byProject[pid]?.active)
   const showAll = useCode((s) => !!s.byProject[pid]?.showAll)
   const unsaved = useCode((s) => new Set(allTabs(s.byProject[pid]).map((x) => x.path).filter((p) => s.dirty[p])).size)
-  const problems = useProblems(pid)
   const [follow, setFollow] = useState(true)
   const [folded, setFolded] = useState<Set<string>>(new Set())
   const [edit, setEdit] = useState<Edit>(null)
@@ -420,7 +418,7 @@ export function Explorer({ pid }: { pid: string }) {
         tools={<>
           <Ib icon="new-file" title={t('New file…')} onClick={() => newIn('new-file')} />
           <Ib icon="new-folder" title={t('New folder…')} onClick={() => newIn('new-dir')} />
-          <Ib icon="refresh" title={t('Refresh')} onClick={bumpTree} />
+          <Ib icon="refresh" title={t('Refresh')} onClick={() => bumpTree(pid)} />
           <Ib icon={showAll ? 'eye' : 'eye-closed'} title={t('Show excluded files')} on={showAll} onClick={() => upd(pid, (c) => ({ ...c, showAll: !c.showAll }))} />
           <Ib icon="collapse-all" title={t('Collapse folders')} onClick={() => upd(pid, (c) => ({ ...c, expanded: {} }))} />
         </>}>
@@ -444,3 +442,5 @@ export function Explorer({ pid }: { pid: string }) {
     </div>
   )
 }
+// memo: the editor reports its cursor on every keystroke, re-rendering the Code view around it
+export const Explorer = memo(ExplorerView)

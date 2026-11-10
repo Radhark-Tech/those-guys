@@ -58,8 +58,10 @@ export function decide(here: string | null, there: string): 'import' | 'take' | 
   return 'fork' // both went on: the synced one keeps the id, this computer's turns become a chat of their own
 }
 
-const PORTABLE = ['id', 'title', 'titlePinned', 'model', 'mode', 'work', 'done', 'workflowId', 'meetingId', 'team', 'lead'] as const
-const portable = (m: ChatMeta) => Object.fromEntries(PORTABLE.filter((k) => m[k] !== undefined).map((k) => [k, m[k]]))
+/** `rewrite`: a token chats.ts editMessage sets when it cuts the log. ponytail: belongs on ChatMeta in shared/types.ts */
+type Meta = ChatMeta & { rewrite?: string }
+const PORTABLE = ['id', 'title', 'titlePinned', 'model', 'mode', 'work', 'done', 'workflowId', 'meetingId', 'team', 'lead', 'rewrite'] as const
+const portable = (m: Meta) => Object.fromEntries(PORTABLE.filter((k) => m[k] !== undefined).map((k) => [k, m[k]]))
 const lastTs = (log: string) => {
   try {
     return (JSON.parse(log.trimEnd().split('\n').pop()!) as LogEntry).ts
@@ -84,11 +86,12 @@ function arrive(meta: ChatMeta, log: string) {
   save(ARRIVED, all)
 }
 
-/** The synced chats' meta files by path: read before a merge, what this computer last agreed on. */
+/** The synced chats' meta files by path, and their logs' sizes: read before a merge, what this computer last agreed on. */
 function metaFiles(): Map<string, string> {
   const root = join(home(), 'chats')
   if (!existsSync(root)) return new Map()
-  return new Map((readdirSync(root, { recursive: true }) as string[]).filter((r) => r.endsWith('.json')).map((r) => [r, readFileSync(join(root, r), 'utf8')]))
+  return new Map((readdirSync(root, { recursive: true }) as string[]).flatMap((r): [string, string][] =>
+    r.endsWith('.json') ? [[r, readFileSync(join(root, r), 'utf8')]] : r.endsWith('.jsonl') ? [[r, String(statSync(join(root, r)).size)]] : []))
 }
 
 // ponytail: the model's account id differs per computer, so a model change comes over with the chat's next turn (take)
@@ -118,7 +121,7 @@ function reconcile(base: Map<string, string>) {
     const project = byRemote.get(key)
     if (key !== MEETINGS && !project) continue // a repo that isn't open on this computer
     const thereFile = join(root, rel.slice(0, -5) + '.jsonl')
-    let meta: ChatMeta, size: number
+    let meta: Meta, size: number
     try {
       meta = JSON.parse(readFileSync(join(root, rel), 'utf8'))
       size = statSync(thereFile).size
@@ -127,10 +130,12 @@ function reconcile(base: Map<string, string>) {
     }
     // ids and meeting ids become file names here
     if (!/^[\w-]+$/.test(meta.id) || (meta.meetingId && !/^[\w-][\w.-]*$/.test(meta.meetingId))) continue
-    const mine = local.get(meta.id)
+    const mine: Meta | undefined = local.get(meta.id)
     if (mine && chats.isBusy(mine.id)) continue // a turn is writing it; next time
+    // an edited message cut the log on a side (a new rewrite token): it no longer only grows
+    const rewritten = !!mine && mine.rewrite !== meta.rewrite
     // logs only grow: the same size and the same tail is the same log, neither needs reading in full (two computers can append different lines of one length)
-    const same = !!mine && statSync(chats.chatLogFile(mine.id), { throwIfNoEntry: false })?.size === size && tail(chats.chatLogFile(mine.id), size).equals(tail(thereFile, size))
+    const same = !rewritten && !!mine && statSync(chats.chatLogFile(mine.id), { throwIfNoEntry: false })?.size === size && tail(chats.chatLogFile(mine.id), size).equals(tail(thereFile, size))
     let here: string | null = null, there = ''
     if (!same)
       try {
@@ -139,19 +144,27 @@ function reconcile(base: Map<string, string>) {
       } catch {
         continue
       }
-    const synced = { ...portable(meta), model: { ...meta.model, accountId: localAccountId(meta.model.accountId) } } as Partial<ChatMeta>
-    const how = same ? 'keep' : decide(here, there)
+    // rewrite even when theirs has none (an older version drops it): a stale token here would count as a new edit every time
+    const synced = { ...portable(meta), rewrite: meta.rewrite, model: { ...meta.model, accountId: localAccountId(meta.model.accountId) } } as Partial<ChatMeta>
     // meta the other computer changed since the last sync (a rename, done), its log changed or not: theirs wins
-    let was: Partial<ChatMeta> | null = null
+    let was: Partial<Meta> | null = null
     try {
       was = JSON.parse(base.get(rel)!)
     } catch {}
+    let how = same ? 'keep' : decide(here, there)
+    if (rewritten && here !== null) {
+      // the side that cut it wins if the other didn't go on since the last sync; both did: a fork, as always
+      const baseSize = base.get(rel.slice(0, -5) + '.jsonl')
+      const theirsMoved = meta.rewrite !== was?.rewrite || String(size) !== baseSize
+      const mineMoved = mine!.rewrite !== was?.rewrite || String(Buffer.byteLength(here ?? '')) !== baseSize
+      how = !theirsMoved ? 'keep' : !mineMoved ? 'take' : 'fork'
+    }
     const changed = was ? Object.fromEntries(META.filter((k) => JSON.stringify(meta[k]) !== JSON.stringify(was![k])).map((k) => [k, meta[k]])) : {}
     if (how === 'import') {
       const m = { ...synced, projectId: project?.id ?? '', ctx: 0, sessions: {}, ...(project ? {} : { cwd: join(home(), 'meetings', meta.meetingId ?? '') }) } as ChatMeta
       chats.putSynced(m, there)
       arrive(m, there)
-    } else if (how === 'take') chats.putSynced({ ...mine!, ...synced }, there)
+    } else if (how === 'take') chats.putSynced({ ...mine!, ...synced, ...(rewritten && { sessions: {}, ctx: 0 }) }, there) // cut: this computer's sessions saw turns it no longer has
     else if (how === 'keep' && Object.keys(changed).length) chats.update(mine!.id, changed)
     else if (how === 'fork') {
       const copy = { ...mine!, id: randomUUID(), title: `${mine!.title} (${hostname()})` }
@@ -177,13 +190,13 @@ function exportChats() {
     const key = m.meetingId && !m.projectId ? MEETINGS : byId.get(m.projectId)?.remote
     if (!key || m.pr || m.ask || chats.isBusy(m.id) || !existsSync(chats.chatLogFile(m.id))) continue // a PR's test and Ask chats work in this computer's checkout
     const dir = join(home(), 'chats', ...key.split('/'))
-    const log = join(dir, `${m.id}.jsonl`)
-    // logs only grow (a fork rewrites them whole, at another size), so an unchanged size is an unchanged log
-    if (!existsSync(log) || statSync(log).size !== statSync(chats.chatLogFile(m.id)).size) {
+    const log = join(dir, `${m.id}.jsonl`), metaFile = join(dir, `${m.id}.json`), metaText = JSON.stringify(portable(m), null, 2) + '\n'
+    // logs only grow, so an unchanged size is an unchanged log; one cut by an edit comes with a new rewrite token in its meta
+    if (!existsSync(log) || statSync(log).size !== statSync(chats.chatLogFile(m.id)).size || readOr(metaFile) !== metaText) {
       mkdirSync(dir, { recursive: true })
       copyFileSync(chats.chatLogFile(m.id), log)
     }
-    writeIfChanged(join(dir, `${m.id}.json`), JSON.stringify(portable(m), null, 2) + '\n')
+    writeIfChanged(metaFile, metaText)
   }
 }
 
@@ -212,7 +225,7 @@ export function missingHere(): { provider: Provider; on: string }[] {
 /* ---------- settings: the folder's settings.json ↔ prefs ---------- */
 
 // What follows you; the rest (sync itself, onboarding, offers answered, mcp, awake) is this computer's.
-const SETTINGS = ['name', 'photo', 'theme', 'darkTheme', 'lightTheme', 'monoFont', 'notify', 'soundDecision', 'sound', 'railIcons', 'lang'] as const
+const SETTINGS = ['name', 'photo', 'theme', 'darkTheme', 'lightTheme', 'monoFont', 'notify', 'doneTab', 'notifyDone', 'soundDecision', 'sound', 'lang'] as const
 const settingsFile = () => join(home(), 'settings.json')
 // Set by index.ts: what a pref change does in main, and telling the window.
 let settingsChanged: (p: Partial<Prefs>) => void = () => {}

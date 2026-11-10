@@ -1,4 +1,4 @@
-import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { useApp, get, set, acct, acctLogo, modelLabel, defaultModel, effortLabel, toast, ago, SideCtx, useVisible, type Side as WinSide } from '../state/store'
@@ -777,7 +777,9 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
       if ((!card || (jump.line && !row)) && tries++ < 120) return void (frame = requestAnimationFrame(find)) // a collapsed card opens first, a line outside the diff loads
       body.current?.querySelectorAll('tr.at').forEach((r) => r.classList.remove('at'))
       row?.classList.add('at')
-      ;(row ?? card)?.scrollIntoView({ block: row ? 'center' : 'start' }) // instant: a smooth scroll stops when the colours re-render the rows
+      const to = () => (row ?? card)?.scrollIntoView({ block: row ? 'center' : 'start' }) // instant: a smooth scroll stops when the colours re-render the rows
+      to()
+      frame = requestAnimationFrame(() => (frame = requestAnimationFrame(to))) // again once the cards around it laid out at their real size, not content-visibility's guess
     }
     find()
     return () => cancelAnimationFrame(frame)
@@ -1295,11 +1297,20 @@ function Board({ children, wheelPans }: { children: ReactNode; wheelPans: boolea
   )
 }
 
-/** The editor's colours for a file's hunks, once it's open; null until then (plain text shows). */
-function useColors(f: DiffFile, on: boolean): (string[] | null)[] | null {
+/** The editor's colours for a file's hunks, once it's open and near the view; null until then (plain text shows). */
+function useColors(f: DiffFile, on: boolean, el: RefObject<HTMLElement | null>): (string[] | null)[] | null {
   const [made, setMade] = useState<{ f: DiffFile; html: (string[] | null)[] } | null>(null) // with the diff they were made from
+  const [near, setNear] = useState(false) // within a few screens of the scrolled view, once
   useEffect(() => {
-    if (!on || f.binary || made?.f === f) return
+    if (!on || near || !el.current) return
+    let root = el.current.parentElement // the scroller: past its edge a viewport margin doesn't reach
+    while (root && !/auto|scroll/.test(getComputedStyle(root).overflowY)) root = root.parentElement
+    const io = new IntersectionObserver((es) => void (es.some((e) => e.isIntersecting) && setNear(true)), { root, rootMargin: '1500px 0px' })
+    io.observe(el.current)
+    return () => io.disconnect()
+  }, [on, near])
+  useEffect(() => {
+    if (!on || !near || f.binary || made?.f === f) return
     let live = true
     import('../code/vscode').then(async (v) => {
       await v.initVscode()
@@ -1313,12 +1324,12 @@ function useColors(f: DiffFile, on: boolean): (string[] | null)[] | null {
       if (live) setMade({ f, html: out })
     }).catch(() => {})
     return () => void (live = false)
-  }, [f, on])
+  }, [f, on, near])
   return made?.f === f ? made.html : null // a reloaded diff shows plain until its own colours are ready
 }
 
 const STATUS = () => ({ added: t('added'), deleted: t('deleted'), renamed: t('renamed'), modified: '' })
-/** A file's hunks, unified, with both sides' line numbers; long ones start folded. ponytail: no virtualization */
+/** A file's hunks, unified, with both sides' line numbers; long ones start folded. ponytail: no virtualization, offscreen cards skip layout (content-visibility) and colours */
 /**
  * `only`: the spot-checks to show (a guide step's), else all the guide's in this file. No `onTick`: a file the PR doesn't
  * change, so no Reviewed tick and no comments (GitHub takes them only on the PR's files). `excerpt`: only the checks'
@@ -1356,7 +1367,8 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut, co
   const commentable = new Set(raw.hunks.flatMap((h) => h.lines.flatMap((l) => (l.k === '-' ? [] : [l.new!]))))
   const offDiff = sugs.filter((x) => !commentable.has(x.line))
   useEffect(() => void (sugs.some((x) => x.key === cm?.sg.focus) && setOpen(true)), [cm?.sg.focus])
-  const html = useColors(f, open)
+  const card = useRef<HTMLDivElement>(null)
+  const html = useColors(f, open, card)
   const [name, dir] = split(f.path)
   /** The new side's lines a..b as the diff shows them, for a question about them. */
   const codeOf = (a: number, b: number) => f.hunks.flatMap((h) => h.lines).filter((l) => l.k !== '-' && l.new! >= a && l.new! <= b).map((l) => l.k + l.text).join('\n')
@@ -1419,7 +1431,7 @@ function FileDiff({ f: raw, done, onTick, onClose, focus, only, excerpt: cut, co
     )
   }
   return (
-    <div className={`dcard${open ? ' open' : ''}`} data-path={f.path}>
+    <div ref={card} className={`dcard${open ? ' open' : ''}`} data-path={f.path}>
       <div className="dhead">
         <button className="pa" aria-expanded={open} aria-label={open ? t('Fold') : t('Unfold')} onClick={() => setOpen(!open)}><Ic d={open ? 'M6 9l6 6 6-6' : 'M9 6l6 6-6 6'} /></button>
         <FileIcon name={name} /><b>{name}</b><span className="dir" title={f.path}>{dir}</span><span className="grow" />

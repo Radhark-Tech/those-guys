@@ -14,12 +14,14 @@ use std::{
         atomic::{AtomicU64, Ordering},
         mpsc, Arc, Mutex,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager};
 
 const MAX_BUFFER: usize = 200_000;
 const SIDECAR_BATCH: usize = 8 * 1024;
+/// At most one `pty:data` per frame for each shell: heavy output otherwise floods the webview with tiny events.
+const FRAME: Duration = Duration::from_millis(12);
 
 struct Shell {
     master: Mutex<Box<dyn MasterPty + Send>>,
@@ -192,6 +194,29 @@ fn drain_utf8(pending: &mut Vec<u8>) -> String {
     }
 }
 
+/// Sends what `queued` gives to `emit`, joined into at most one piece per `frame`: a piece after a quiet frame goes at once
+/// (a keystroke's echo waits for nothing), one soon after the last waits out the rest of that frame. Returns once the
+/// sender is gone, the remainder sent first.
+fn coalesce(queued: mpsc::Receiver<String>, frame: Duration, mut emit: impl FnMut(String)) {
+    let mut last = Instant::now().checked_sub(frame).unwrap_or_else(Instant::now);
+    while let Ok(mut text) = queued.recv() {
+        let due = last + frame;
+        loop {
+            let wait = due.saturating_duration_since(Instant::now());
+            if wait.is_zero() {
+                text.extend(queued.try_iter());
+                break;
+            }
+            match queued.recv_timeout(wait) {
+                Ok(more) => text.push_str(&more),
+                Err(_) => break, // the frame is over, or the shell ended
+            }
+        }
+        emit(text);
+        last = Instant::now();
+    }
+}
+
 impl Ptys {
     pub fn create(&self, app: &AppHandle, params: &Value) -> Result<String, String> {
         let window = params
@@ -272,6 +297,35 @@ impl Ptys {
         let app = app.clone();
         let label = crate::windows::label(window);
         let shell_id = id.clone();
+        let (frames, queued) = mpsc::channel::<String>();
+        let window_out = {
+            let (app, label, shell_id, shell) = (app.clone(), label.clone(), shell_id.clone(), Arc::clone(&shell));
+            std::thread::spawn(move || {
+                coalesce(queued, FRAME, |text| {
+                    // kept and sent under one lock: a pane's pty:buffer reply holds either all of it or none
+                    let mut buffer = shell.buffer.lock().unwrap();
+                    buffer.push_str(&text);
+                    if buffer.len() > MAX_BUFFER {
+                        let mut cut = buffer.len() - MAX_BUFFER;
+                        while !buffer.is_char_boundary(cut) {
+                            cut += 1;
+                        }
+                        buffer.drain(..cut);
+                    }
+                    let _ = app.emit_to(&label, "tg:event", json!(["pty:data", { "id": shell_id, "data": text }]));
+                })
+            })
+        };
+        // one forwarder per shell, so the sidecar gets its pieces in order and pty.exit after the last; ends with the reader
+        let (to_sidecar, mut notices) = tokio::sync::mpsc::unbounded_channel::<(&'static str, Value)>();
+        if let Some(state) = app.try_state::<crate::Shared>() {
+            let sidecar = Arc::clone(&state.sidecar);
+            tauri::async_runtime::spawn(async move {
+                while let Some((method, params)) = notices.recv().await {
+                    sidecar.notify(method, params).await;
+                }
+            });
+        }
         std::thread::spawn(move || {
             let mut pending: Vec<u8> = Vec::new();
             let mut sidecar_batch = String::new();
@@ -285,39 +339,21 @@ impl Ptys {
                         if text.is_empty() {
                             continue;
                         }
-                        {
-                            let mut buffer = shell.buffer.lock().unwrap();
-                            buffer.push_str(&text);
-                            if buffer.len() > MAX_BUFFER {
-                                let mut cut = buffer.len() - MAX_BUFFER;
-                                while !buffer.is_char_boundary(cut) {
-                                    cut += 1;
-                                }
-                                buffer.drain(..cut);
-                            }
-                        }
-                        let _ = app.emit_to(&label, "tg:event", json!(["pty:data", { "id": shell_id, "data": text.clone() }]));
+                        let _ = frames.send(text.clone());
                         sidecar_batch.push_str(&text);
                         // a prompt's folder (shellhook.ts) has no newline after it: sent at once, for the pane's branch chip
                         if sidecar_batch.len() < SIDECAR_BATCH && !sidecar_batch.contains('\n') && !sidecar_batch.contains("\x1b]633;P;") {
                             continue;
                         }
-                        if let Some(state) = app.try_state::<crate::Shared>() {
-                            let sidecar = Arc::clone(&state.sidecar);
-                            let id = shell_id.clone();
-                            let data = std::mem::take(&mut sidecar_batch);
-                            tauri::async_runtime::spawn(async move { sidecar.notify("pty.data", json!({ "id": id, "data": data })).await });
-                        }
+                        let data = std::mem::take(&mut sidecar_batch);
+                        let _ = to_sidecar.send(("pty.data", json!({ "id": shell_id, "data": data })));
                     }
                 }
             }
+            drop(frames);
+            let _ = window_out.join(); // the window has all of the output before pty:exit
             if !sidecar_batch.is_empty() {
-                if let Some(state) = app.try_state::<crate::Shared>() {
-                    let sidecar = Arc::clone(&state.sidecar);
-                    let id = shell_id.clone();
-                    let data = std::mem::take(&mut sidecar_batch);
-                    tauri::async_runtime::spawn(async move { sidecar.notify("pty.data", json!({ "id": id, "data": data })).await });
-                }
+                let _ = to_sidecar.send(("pty.data", json!({ "id": shell_id, "data": sidecar_batch })));
             }
             let code = shell
                 .child
@@ -333,11 +369,7 @@ impl Ptys {
                     "tg:event",
                     json!(["pty:exit", { "id": shell_id, "exitCode": code }]),
                 );
-                let sidecar = Arc::clone(&state.sidecar);
-                let id = shell_id.clone();
-                tauri::async_runtime::spawn(async move {
-                    sidecar.notify("pty.exit", json!({ "id": id })).await
-                });
+                let _ = to_sidecar.send(("pty.exit", json!({ "id": shell_id })));
             }
         });
         Ok(id)
@@ -655,6 +687,29 @@ pub fn sh_quote(word: &str) -> String {
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn joins_a_burst_into_one_piece_and_sends_a_lone_one_at_once() {
+        let (tx, rx) = mpsc::channel();
+        let (sent, got) = mpsc::channel();
+        let flusher = std::thread::spawn(move || coalesce(rx, Duration::from_millis(200), |text| sent.send((text, Instant::now())).unwrap()));
+        let start = Instant::now();
+        tx.send("a".to_string()).unwrap(); // after quiet: at once
+        let (text, at) = got.recv().unwrap();
+        assert_eq!(text, "a");
+        assert!(at - start < Duration::from_millis(100));
+        for piece in ["b", "c", "d"] {
+            tx.send(piece.to_string()).unwrap(); // within the frame: held and joined
+        }
+        let (text, at) = got.recv().unwrap();
+        assert_eq!(text, "bcd");
+        assert!(at - start >= Duration::from_millis(200));
+        tx.send("e".to_string()).unwrap();
+        drop(tx); // ended mid-frame: the remainder still goes
+        flusher.join().unwrap();
+        assert_eq!(got.recv().unwrap().0, "e");
+        assert!(got.try_recv().is_err());
+    }
 
     #[test]
     fn hooks_zsh_and_bash_only_when_the_files_are_there() {

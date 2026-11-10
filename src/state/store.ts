@@ -145,6 +145,8 @@ export interface AppState {
   quick: string[]
   quickSel: string | null
   chats: Record<string, ChatState>
+  /** Projects with a reply that finished while no side showed them: their tab has a dot until opened. */
+  doneTabs: string[]
   limits: Record<string, RateLimit>
   git: Record<string, GitStatus | null>
   toast: string | null
@@ -160,6 +162,7 @@ export const useApp = create<AppState>(() => ({
   view: 'sessions',
   sides: [{ id: 0, pid: null, view: 'sessions' }],
   focus: 0,
+  doneTabs: [],
   files: (() => {
     try {
       return !!JSON.parse(localStorage.getItem('tg.code.files') ?? '{}').tabs?.length
@@ -362,7 +365,11 @@ export function updWs(pid: string, f: (w: Workspace) => Workspace) {
 export const curSession = (w: Workspace | undefined): Session | undefined => w?.sessions.find((s) => s.id === w.cur)
 /** A session nobody has typed in yet: kept out of the sidebar and dropped when left, like an unsent draft. */
 export const isDraft = (w: Workspace, s: Session) =>
-  s.panes.every((sid) => w.panes[sid]?.kind === 'chat' && !get().chats[w.panes[sid].chatId ?? '']?.entries.some((e) => e.t === 'user'))
+  s.panes.every((sid) => {
+    const p = w.panes[sid], c = get().chats[p?.chatId ?? '']
+    // a chat not loaded (yet, or its log unreadable) isn't blank: leaving it would drop the session
+    return p?.kind === 'chat' && (p.chatId ? !!c && !c.entries.some((e) => e.t === 'user') : true)
+  })
 export function updSession(pid: string, f: (s: Session) => Session) {
   updWs(pid, (w) => ({ ...w, sessions: w.sessions.map((s) => (s.id === w.cur ? f(s) : s)) }))
 }

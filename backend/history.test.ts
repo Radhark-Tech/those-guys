@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
 vi.mock('../sidecar/host', () => ({ app: {}, Window: {}, notify: () => {}, desktop: {} }))
-import { parseClaude, parseCodex, parseOpencode } from './history'
+vi.mock('./accounts', () => ({ listAccounts: () => [] }))
+import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { parseClaude, parseCodex, parseOpencode, scan } from './history'
 
 const j = (o: object) => JSON.stringify(o)
 
@@ -49,5 +53,25 @@ describe('history parsers', () => {
 
   it('skips a session with no real prompt', () => {
     expect(parseCodex([j({ type: 'session_meta', payload: { id: 'c2', cwd: '/p' } })], 'x')).toBeNull()
+  })
+})
+
+describe('scan', () => {
+  it("doesn't read again a Codex session file of another project while it's unchanged", async () => {
+    const home = mkdtempSync(join(tmpdir(), 'tg-hist-'))
+    mkdirSync(join(home, 'sessions'))
+    const file = join(home, 'sessions', 'rollout-1.jsonl')
+    const at = new Date(Date.now() - 3600e3)
+    const write = (cwd: string) => {
+      writeFileSync(file, [j({ type: 'session_meta', payload: { id: 'c1', cwd } }), j({ type: 'event_msg', payload: { type: 'user_message', message: 'hi' } })].join('\n'))
+      utimesSync(file, at, at)
+    }
+    const a = { id: 'codex-t', provider: 'codex', configDir: home } as any
+    const [mine, other] = [join(process.cwd(), 'src'), join(process.cwd(), 'backend')]
+    write(other)
+    expect(await scan(new Set(), new Set(), home, mine, [a])).toEqual([])
+    write(mine) // same mtime: still taken for the other project's
+    expect(await scan(new Set(), new Set(), home, mine, [a])).toEqual([])
+    expect((await scan(new Set(), new Set(), home, undefined, [a])).map((p) => p.path)).toEqual([mine])
   })
 })

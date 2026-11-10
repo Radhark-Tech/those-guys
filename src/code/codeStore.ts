@@ -1,5 +1,6 @@
+import { useRef } from 'react'
 import { create } from 'zustand'
-import { toast, get as appGet } from '../state/store'
+import { toast, get as appGet, useVisible } from '../state/store'
 import { confirmDlg, setUnsavedCheck } from '../ui'
 import { initVscode, createModelReference, monaco, fsProvider, lastEditor } from './vscode'
 import { editorPrefs } from './editorPrefs'
@@ -49,7 +50,7 @@ interface CodeState {
   byProject: Record<string, ProjectCode>
   dirty: Record<string, boolean> // by absolute path
   stale: Record<string, boolean> // changed on disk while you had edits
-  treeRev: number // bumps when files change on disk; open folders re-list
+  treeRev: Record<string, number> // by project: bumps when its files change on disk; its open folders re-list (not every kept Code's)
   modelsRev: number // bumps when a file's model finishes loading; the editor shows it then
   reveal: { path: string; line: number; col: number } | null
   quickOpen: boolean
@@ -59,7 +60,7 @@ interface CodeState {
   quiet: boolean // the tab just opened leaves the keyboard where it is (an Explorer single-click)
 }
 
-export const useCode = create<CodeState>(() => ({ byProject: {}, dirty: {}, stale: {}, treeRev: 0, modelsRev: 0, reveal: null, quickOpen: false, quickText: '', cursor: {}, clip: null, quiet: false }))
+export const useCode = create<CodeState>(() => ({ byProject: {}, dirty: {}, stale: {}, treeRev: {}, modelsRev: 0, reveal: null, quickOpen: false, quickText: '', cursor: {}, clip: null, quiet: false }))
 const get = useCode.getState
 const set = useCode.setState
 
@@ -478,7 +479,7 @@ export async function renameFile(pid: string, from: string, to: string) {
       })
     // the editor keeps showing the old model until the new one loads
     await Promise.all([...models].map(async ([old, m]) => (await ensureModel(m.pid, m.path), dropModel(old))))
-    bumpTree()
+    bumpTree(pid)
   }
   if (!unsaved.length) return go()
   confirmDlg({
@@ -534,14 +535,14 @@ export async function pasteFiles(pid: string, dir: string): Promise<string[]> {
     }
   }
   if (clip.cut) set({ clip: null }) // moved once, like VS Code
-  bumpTree()
+  bumpTree(pid)
   return out
 }
 
 /* ---------- disk changes: agents and shells edit files too ---------- */
 
-export async function onDiskChange(paths: string[]) {
-  set({ treeRev: get().treeRev + 1 })
+export async function onDiskChange(pid: string, paths: string[]) {
+  bumpTree(pid)
   fsProvider.fireChanges(paths)
   for (const path of paths) {
     const ref = refs.get(path)
@@ -558,7 +559,7 @@ export async function reloadFromDisk(path: string) {
 export const keepMine = (path: string) => set({ stale: { ...get().stale, [path]: false } })
 
 window.tg.on((ch, p) => {
-  if (ch === 'fs:changed') onDiskChange(p.paths)
+  if (ch === 'fs:changed') onDiskChange(p.projectId, p.paths)
 })
 
 // Main asks about these on quit; a reload with unsaved files asks first (main shows the dialog).
@@ -582,4 +583,11 @@ export function parsePalette(q: string): { mode: 'file' | 'cmd' | 'sym'; term: s
   return { mode: 'file', term, line: lineStr ? parseInt(lineStr, 10) || undefined : undefined }
 }
 export const clearReveal = () => set({ reveal: null })
-export const bumpTree = () => set({ treeRev: get().treeRev + 1 })
+/** The project's treeRev, held while its Code is kept behind another view: what reads it re-lists once it's shown again. */
+export function useTreeRev(pid: string) {
+  const rev = useCode((s) => s.treeRev[pid] ?? 0)
+  const held = useRef(rev)
+  if (useVisible()) held.current = rev
+  return held.current
+}
+export const bumpTree = (pid: string) => set({ treeRev: { ...get().treeRev, [pid]: (get().treeRev[pid] ?? 0) + 1 } })

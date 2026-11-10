@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 
 // actions.ts styles the document and reads window.tg at import; boot() wires the store's subscribers
+const seen = vi.hoisted(() => ({ ws: false, onBeforeWs: false }))
 vi.hoisted(() => {
   const el = { dataset: {} as Record<string, string>, append: () => {} }
   Object.assign(globalThis, {
     document: { head: el, documentElement: el, createElement: () => ({}), hasFocus: () => false },
-    window: { tg: { call: async () => ({}), on: () => () => {} }, addEventListener: () => {} },
+    window: { tg: { call: async () => ({}), on: () => ((seen.onBeforeWs = !seen.ws), () => {}) }, addEventListener: () => {} },
     matchMedia: () => ({ matches: false }),
   })
 })
@@ -15,6 +16,7 @@ const call = vi.hoisted(() =>
     if (name === 'pty:create') { await pty.hold; return 'pty' }
     if (name === 'projects:list') return [{ id: 'a', name: 'a', path: '/a' }, { id: 'b', name: 'b', path: '/b' }]
     if (['limits:get', 'prefs:get'].includes(name)) return {}
+    if (name === 'ws:get') seen.ws = true
     if (['ws:get', 'meetings:current', 'cal:get', 'git:status'].includes(name)) return null
     return []
   }),
@@ -25,7 +27,7 @@ vi.mock('../look', () => ({ loadLook: async () => {} }))
 vi.mock('./mcp', () => ({ answerMcp: () => {} }))
 vi.mock('../panes/AgentMark', () => ({ AgentLogo: () => null, AgentMark: () => null }))
 import { addPane, boot, focusSide, loadWs, moveTab } from './actions'
-import { get, set, useApp, sideSid, type AppState, type Workspace } from './store'
+import { get, set, useApp, sideSid, isDraft, type AppState, type Workspace } from './store'
 
 const sess = (id: string) => ({ id, name: id, panes: [], tree: null, focus: null })
 const wsOf = (cur: string, ...ids: string[]) => ({ sessions: ids.map(sess), cur, nextSid: 1, panes: {} }) as Workspace
@@ -95,5 +97,24 @@ describe('bug: splitting past the room pushes panes off-screen', () => {
     expect(await addPane('a', 'shell')).toBeNull()
     expect(call.mock.calls.some(([name]) => name === 'pty:create')).toBe(false)
     expect(get().toast).toBe('No room for another pane here')
+  })
+})
+
+describe('bug: a session whose chat is not loaded counts as a draft', () => {
+  it('only a loaded chat with no message of yours is blank; one not loaded (done sessions load late) is kept', () => {
+    const w = { sessions: [], cur: '', nextSid: 3, panes: { 1: { sid: 1, kind: 'chat', name: '', chatId: 'loaded' }, 2: { sid: 2, kind: 'chat', name: '', chatId: 'later' } } } as unknown as Workspace
+    useApp.setState({ chats: { loaded: { meta: {} as any, entries: [], busy: false } } } as Partial<AppState>)
+    expect(isDraft(w, { ...sess('a'), panes: [1] } as any)).toBe(true)
+    expect(isDraft(w, { ...sess('b'), panes: [2] } as any)).toBe(false)
+  })
+})
+
+describe('bug: events sent while boot loads the workspace are dropped', () => {
+  it('listens before the open project loads, and two loads of one project at once read it once', async () => {
+    expect(seen.onBeforeWs).toBe(true)
+    call.mockClear()
+    await Promise.all([loadWs('twice'), loadWs('twice')])
+    expect(call.mock.calls.filter((c) => c[0] === 'ws:get')).toHaveLength(1)
+    expect(get().ws.twice.sessions).toHaveLength(1)
   })
 })

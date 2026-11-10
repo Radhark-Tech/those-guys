@@ -9,7 +9,9 @@ import { existsSync } from 'node:fs'
 import { cloneName } from '../shared/os'
 import { t } from '../shared/i18n'
 
-const run = execIn // a project inside WSL uses that Linux's git
+// a project inside WSL uses that Linux's git. No optional locks: the status poll must not take index.lock from an agent's git
+const run = (cmd: string, args: string[], opts: Parameters<typeof execIn>[2] = {}) =>
+  execIn(cmd, args, { env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }, ...opts })
 
 /**
  * A remote URL as a key that's the same on every computer and safe as a folder path: git@github.com:Org/Repo.git,

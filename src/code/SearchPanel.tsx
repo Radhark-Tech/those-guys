@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { call, errText, mod, kbd } from '../api'
 import { toast } from '../state/store'
 import { openFile, abs, dragFiles } from './codeStore'
@@ -33,7 +33,7 @@ function Line({ h, repl }: { h: Hit; repl: string | null }) {
 }
 
 /** Find (and replace) in files, ripgrep underneath. Results grouped by file; click a line to jump to it. */
-export function SearchPanel({ pid }: { pid: string }) {
+function SearchPanelView({ pid }: { pid: string }) {
   const [s, setS] = useState<Query>(last.get(pid) ?? blank)
   const [hits, setHits] = useState<Hit[] | null>(null)
   const [err, setErr] = useState('')
@@ -161,3 +161,5 @@ export function SearchPanel({ pid }: { pid: string }) {
     </div>
   )
 }
+// memo: the editor reports its cursor on every keystroke, re-rendering the Code view around it
+export const SearchPanel = memo(SearchPanelView)

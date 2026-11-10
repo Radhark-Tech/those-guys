@@ -80,7 +80,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
    with curved feet and the wordmark's colors along its top. Shrink like browser tabs. */
 .ptabs { display:flex; align-items:flex-end; gap:2px; padding:0 12px; min-width:0; overflow-x:auto; scrollbar-width:none }
 .ptab { flex:0 1 auto; min-width:96px; max-width:240px; height:34px; display:flex; align-items:center; gap:8px; padding:0 12px 0 8px; border-radius:7px 7px 0 0; color:var(--muted); white-space:nowrap; position:relative; font-family:ui-rounded, var(--sans) }
-.ptab i { width:20px; height:20px; border-radius:4px; background:var(--c); color:var(--pane); font-style:normal; font-size:11.5px; font-weight:700; display:grid; place-items:center; flex:none }
+.ptab i { position:relative; width:20px; height:20px; border-radius:4px; background:var(--c); color:var(--pane); font-style:normal; font-size:11.5px; font-weight:700; display:grid; place-items:center; flex:none }
 .ptab b { font-weight:600; font-size:13.5px; min-width:0; overflow:hidden; text-overflow:ellipsis }
 .ptab input { font-weight:600; font-size:13.5px; width:16ch; min-width:0; padding:1px 5px; border:1px solid var(--line2); border-radius:4px; background:var(--pane); outline:none }
 .ptab .x { flex:none }
@@ -97,6 +97,11 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .ptab .x { opacity:0; color:var(--faint); padding:0 2px }
 .ptab:hover .x { opacity:1 }
 .ptab.drag { opacity:.35 }
+.ptab.working i::after, .ptab.done i::after { content:""; position:absolute; right:-4px; top:-4px; width:9px; height:9px; border-radius:50%; box-shadow:0 0 0 2px color-mix(in srgb, var(--chrome) var(--top-mix, 88%), #000) }
+.ptab[aria-selected="true"].working i::after { box-shadow:0 0 0 2px var(--chrome) }
+.ptab.working i::after { background:var(--faint); animation:tab-pulse 1.2s ease-in-out infinite }
+.ptab.done i::after { background:var(--ok) }
+@keyframes tab-pulse { 50% { opacity:.3 } }
 .padd { flex:none; align-self:center; width:26px; height:26px; margin-left:2px; display:grid; place-items:center; border-radius:6px; color:var(--faint) }
 .padd:hover { background:var(--raised); color:var(--text) }
 .padd svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round }
@@ -120,72 +125,50 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 @keyframes rec-pulse { 50% { opacity:.3 } }
 .nv:has(.led.rec:not(.busy)) small { color:var(--rec) }
 .sw { display:inline-block; width:14px; height:14px; border-radius:4px; vertical-align:middle; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent) }
-/* Rail icons (RailIcons.tsx) */
-@keyframes nv-blink { 50% { opacity:0 } }
-@keyframes nv-type { 0% { opacity:0 } }
-/* Alive: strokes with a soft fill, one springy move each on hover; the active view keeps its loop going */
-.g.alive { width:20px; height:20px; fill:none; stroke:var(--c); stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; overflow:visible }
-.alive .f { fill:var(--c); fill-opacity:.2 }
-.alive * { transition:transform .3s cubic-bezier(.3, 1.6, .5, 1); transform-box:fill-box; transform-origin:center }
-:is(.nv:hover, .nv[aria-current="true"]) .alive .cur { animation:nv-blink 1s steps(1) infinite }
-.nv:hover .alive .l { transform:translateX(-2px) }
-.nv:hover .alive .r { transform:translateX(2px) }
-.nv:hover .alive .star { transform:rotate(90deg) scale(1.1) }
-:is(.nv:hover, .nv[aria-current="true"]) .alive .tw { animation:nv-blink .6s steps(1) infinite }
-.alive .draw { stroke-dasharray:6 }
-.nv:hover .alive .draw { animation:nv-draw .6s ease-out }
-@keyframes nv-draw { from { stroke-dashoffset:6 } }
-.alive .wire { stroke-dasharray:2 3 }
-:is(.nv:hover, .nv[aria-current="true"], .themeopt:hover) .alive .wire { animation:nv-flow .6s linear infinite }
-@keyframes nv-flow { to { stroke-dashoffset:-5 } }
-.nv:hover .alive .mic { transform:translateY(-1.5px) }
-.alive .arc { opacity:.45 }
-:is(.nv:hover, .nv:has(.led.rec)) .alive .arc { opacity:1; animation:nv-blink .7s steps(1) infinite }
-/* Solid: theme text colours only, so it reads on any palette; .k details are drawn in the button's background (--kb) */
-.g.solid { width:20px; height:20px; color:var(--muted); fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; overflow:visible }
-:is(.nv:hover, .nv[aria-current="true"], .menu button:hover) .g.solid { color:var(--text) }
-.solid .f { fill:currentColor }
-.solid .k { stroke:var(--kb, var(--chrome)); stroke-width:1.8 }
-.menu button { --kb:var(--pane) } .menu button:hover { --kb:var(--raised) }
-.solid .bars { stroke-width:2.6 }
-.solid * { transition:transform .3s cubic-bezier(.3, 1.6, .5, 1); transform-box:fill-box; transform-origin:center }
-:is(.nv:hover, .nv[aria-current="true"]) .solid .cur { animation:nv-blink 1s steps(1) infinite }
-.nv:hover .solid .l { transform:translateX(-1.5px) }
-.nv:hover .solid .r { transform:translateX(1.5px) }
-.nv:hover .solid .ln { animation:nv-type .8s steps(1) both }
-.nv:hover .solid .ln + .ln { animation-delay:.15s }
-.nv:hover .solid .lift { transform:translateY(-2px) }
-.solid .wire { stroke-dasharray:2 3 }
-:is(.nv:hover, .nv[aria-current="true"]) .solid .wire { animation:nv-flow .6s linear infinite }
-:is(.nv:hover, .nv:has(.led.rec)) .solid .bars path { animation:nv-eq .7s ease-in-out infinite alternate }
-.solid .bars path:nth-child(2) { animation-delay:-.2s } .solid .bars path:nth-child(3) { animation-delay:-.45s } .solid .bars path:nth-child(4) { animation-delay:-.1s } .solid .bars path:nth-child(5) { animation-delay:-.3s }
-.nv:hover .solid .spin { transform:rotate(180deg) }
-@keyframes nv-eq { to { transform:scaleY(.45) } }
-/* Critters: the theme's one icon colour (--icon, per palette); eyes blink and glance on their own, the faceless ones move on hover */
-.g.critters { width:20px; height:20px; fill:none; stroke:var(--icon); stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; overflow:visible }
-.nv:has(> .g.critters) { --c:var(--icon) } /* the open view's tint too */
-.critters * { transform-box:fill-box; transform-origin:center }
-.critters .f { fill:var(--icon); fill-opacity:.22 }
-.critters .eyes { fill:var(--icon); stroke:none; animation:cr-blink 4s infinite }
-.alive .eyes { display:none } /* Settings' icons draw eyes for every set */
-.solid .eyes { fill:var(--kb, var(--chrome)); stroke:none }
-.nv:nth-child(2n) .critters .eyes { animation-delay:-1.3s }
-.nv:nth-child(3n) .critters .eyes { animation-delay:-2.6s }
-.nv:hover .g.critters { animation:cr-hop .45s cubic-bezier(.3, 1.6, .5, 1) }
-.nv:hover .critters .eyes { animation:cr-look 1.2s ease-in-out infinite }
-.nv[aria-current="true"] .critters .eyes { animation:cr-look 2.4s ease-in-out infinite }
-:is(.nv:hover, .nv[aria-current="true"]) .critters .cur { animation:nv-blink 1s steps(1) infinite }
-.critters .lid { transition:transform .3s cubic-bezier(.3, 1.6, .5, 1) }
-.nv:hover .critters .lid { transform:translateY(-2.5px) rotate(-8deg) }
-.critters .pkt { fill:var(--icon); stroke:none; offset-path:path('M7 12v3a2 2 0 0 0 2 2h4.5'); opacity:0 }
-:is(.nv:hover, .nv[aria-current="true"]) .critters .pkt { opacity:1; animation:cr-travel 1.1s ease-in-out infinite }
-.critters .wave { opacity:.35 }
-:is(.nv:hover, .nv:has(.led.rec)) .critters .wave { opacity:1; animation:nv-blink .7s steps(1) infinite }
-@keyframes cr-blink { 0%, 94%, 100% { transform:scaleY(1) } 96% { transform:scaleY(.1) } }
-@keyframes cr-look { 0%, 100% { transform:translateX(0) } 30% { transform:translateX(-1px) } 70% { transform:translateX(1px) } }
-@keyframes cr-hop { 40% { transform:translateY(-3px) } }
-@keyframes cr-travel { to { offset-distance:100% } }
-@media (prefers-reduced-motion: reduce) { .g.critters, .g.critters *, .g.alive *, .g.solid * { animation:none !important; transition:none !important } }
+/* Rail icons (RailIcons.tsx): hairlines at rest; the open view fills .f in its own colour (--c) and knocks .k out in the
+   button's background (--kb). Each has one move, on hover and once when it opens */
+.g.line { width:21px; height:21px; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; overflow:visible }
+.g.line * { transform-box:fill-box; transform-origin:center }
+.g.line .f { fill:currentColor; fill-opacity:0; transition:fill-opacity .25s }
+.g.line .k { transition:stroke .25s }
+.nv[aria-current="true"] .g.line { color:var(--c) }
+:is(.nv[aria-current="true"], .setnav .on, .setbody h3) .g.line .f { fill-opacity:1 }
+:is(.nv[aria-current="true"], .setnav .on, .setbody h3) .g.line .k { stroke:var(--kb, var(--raised)) }
+.setbody h3 { --kb:var(--bg) }
+@keyframes ln-pop { 35% { transform:scale(.86) } 70% { transform:scale(1.08) } }
+@keyframes ln-hop { 40% { transform:translateY(-2.5px) } }
+@keyframes ln-draw { from { stroke-dashoffset:var(--len) } }
+@keyframes ln-pushl { 50% { transform:translateX(-2px) } } @keyframes ln-pushr { 50% { transform:translateX(2px) } }
+@keyframes ln-nudge { 50% { transform:translateX(-2px) } }
+@keyframes ln-twirl { 50% { transform:rotate(45deg) scale(1.15) } to { transform:rotate(90deg) } }
+@keyframes ln-twinkle { 40% { opacity:0; transform:scale(.3) } 70% { opacity:1; transform:scale(1.3) } }
+@keyframes ln-lift { 50% { transform:translateY(var(--up)) } }
+@keyframes ln-arcs { 0% { opacity:0; transform:scale(.6) } 40% { opacity:1 } 100% { opacity:0; transform:scale(1.25) } }
+@keyframes ln-run { from { offset-distance:0% } to { offset-distance:100% } }
+@keyframes ln-blink { 50% { opacity:0 } }
+:is(.nv:hover, .nv[aria-current="true"]) .sessions .bub { animation:ln-pop .45s cubic-bezier(.3, 1.6, .5, 1) }
+:is(.nv:hover, .nv[aria-current="true"]) .sessions .d { animation:ln-hop .5s ease-in-out } .sessions .d:nth-child(2) { animation-delay:.08s } .sessions .d:nth-child(3) { animation-delay:.16s }
+:is(.nv:hover, .nv[aria-current="true"]) .line .l { animation:ln-pushl .4s cubic-bezier(.3, 1.6, .5, 1) }
+:is(.nv:hover, .nv[aria-current="true"]) .line .r { animation:ln-pushr .4s cubic-bezier(.3, 1.6, .5, 1) }
+.review .wire { --len:16; stroke-dasharray:16 }
+:is(.nv:hover, .nv[aria-current="true"]) .review .wire { animation:ln-draw .45s ease-out } :is(.nv:hover, .nv[aria-current="true"]) .review .arr { animation:ln-nudge .45s cubic-bezier(.3, 1.6, .5, 1) .3s }
+:is(.nv:hover, .nv[aria-current="true"]) .skills .main { animation:ln-twirl .55s cubic-bezier(.3, 1.6, .5, 1) }
+:is(.nv:hover, .nv[aria-current="true"]) .skills .tw { animation:ln-twinkle .6s ease-in-out .1s }
+.artifacts .t { --up:-3px } .artifacts .m { --up:-1.5px }
+:is(.nv:hover, .nv[aria-current="true"]) .artifacts :is(.t, .m) { animation:ln-lift .45s cubic-bezier(.3, 1.6, .5, 1) }
+:is(.nv:hover, .nv[aria-current="true"]) .meetings .mic { animation:ln-hop .45s ease-in-out }
+.meetings .arc { opacity:0 }
+:is(.nv:hover, .nv[aria-current="true"]) .meetings .arc { animation:ln-arcs .7s ease-out .1s }
+.nv:has(.led.rec:not(.busy)) .meetings .arc { opacity:1; animation:ln-blink .7s steps(1) infinite }
+.tasks .chk { --len:12; stroke-dasharray:12 }
+:is(.nv:hover, .nv[aria-current="true"]) .tasks .chk { animation:ln-draw .4s ease-out .1s } :is(.nv:hover, .nv[aria-current="true"]) .tasks .box { animation:ln-pop .4s cubic-bezier(.3, 1.6, .5, 1) }
+:is(.nv:hover, .nv[aria-current="true"]) .line .cur { animation:ln-blink 1s steps(1) infinite }
+/* Loops never fills: the line thickens and a dot goes round, once on hover and slowly for as long as it's open */
+.workflows .dot { fill:currentColor; stroke:none; offset-rotate:0deg; opacity:0; transition:opacity .2s }
+.nv:hover .workflows .dot { opacity:1; animation:ln-run 1.1s ease-in-out }
+.nv[aria-current="true"] .workflows .ring { stroke-width:2.1 }
+.nv[aria-current="true"] .workflows .dot { opacity:1; r:2.1px; animation:ln-run 4s linear infinite }
+@media (prefers-reduced-motion: reduce) { .g.line * { animation:none !important; transition:none !important } }
 .nv small { font-size:9.5px }
 .nv:hover:not(:disabled) { background:var(--raised); color:var(--text); --kb:var(--raised) }
 .nv[aria-current="true"] { --kb:color-mix(in srgb, var(--c) 16%, var(--raised)); background:var(--kb); color:var(--text) }
@@ -1357,7 +1340,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .portsbtn:hover { color:var(--text); border-color:var(--muted) }
 .portsbtn svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
 .portsbtn .n { position:absolute; top:-5px; right:-6px; font:600 9.5px/1 var(--mono); padding:2px 4px; border-radius:7px; background:var(--warn); color:#000; border:2px solid var(--chrome) }
-.portsbtn + .avatar { margin-left:0 }
+.portsbtn.cog { margin-right:12px }
 .portsbtn .trace { display:none }
 .portsbtn.live .base { opacity:.3 }
 .portsbtn.live .trace { display:inline; stroke:var(--ok); stroke-dasharray:32 68; animation:ports-beat 1.8s linear infinite }
@@ -1556,7 +1539,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .setnav button:hover { background:var(--raised); color:var(--text) }
 .setnav button.on { background:var(--raised); color:var(--text); font-weight:550 }
 .setnav .g { width:20px; height:20px; flex:none; color:var(--c) }
-.setv .g.solid { color:var(--text) }
 .setv .avatar { margin:0; width:20px; height:20px; font-size:10.5px; flex:none }
 .setnav .mono { margin-top:auto; padding:12px 8px 0; color:var(--faint); font-size:11.5px }
 .setbody { overflow:auto; padding:22px 28px 28px }
@@ -2450,6 +2432,7 @@ table.dt tr.gn .gnote { position:sticky; left:0; margin:8px 14px 10px; width:min
 .rfiles { display:flex; flex-direction:column; gap:1px }
 /* a file's diff */
 .dcard { border:1px solid var(--line); border-radius:10px; background:var(--pane); margin-bottom:14px; min-width:0 }
+.dcard.open { content-visibility:auto; contain-intrinsic-block-size:auto 600px } /* offscreen files skip layout and paint; ⌘F still finds them (it walks the DOM) */
 .dhead { display:flex; align-items:center; gap:8px; padding:6px 12px 6px 6px; font-size:12.5px; min-width:0; border-radius:10px }
 .dcard.open .dhead { border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--pane); z-index:1; border-radius:10px 10px 0 0 }
 .dhead b { font-weight:600; white-space:nowrap }
@@ -3182,38 +3165,79 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .lp-tabs button[aria-pressed="true"] { color:var(--text); border-color:var(--text); font-weight:550 }
 .lp-tabs sup { font-size:10px; color:var(--shell); margin-left:3px; font-weight:700 }
 
-/* build */
-.lp-build { flex:1; overflow:auto; position:relative }
-.lp-viewsw { position:absolute; right:24px; top:14px; display:inline-flex; padding:3px; background:var(--raised); border-radius:9px; font-size:12.5px; z-index:1 }
-.lp-viewsw button { padding:4px 11px; border-radius:7px; color:var(--muted) }
-.lp-viewsw button[aria-pressed="true"] { background:var(--pane); color:var(--text); box-shadow:0 1px 2px rgba(0,0,0,.08) }
+/* build: the canvas, the open box's editor or the chat beside it */
+.lp-canvas { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) 380px }
+.lp-cvwrap { position:relative; min-width:0; min-height:0; display:flex }
+.lp-cv { flex:1; overflow:auto; background-color:var(--sunk); background-image:radial-gradient(var(--line2) 1px, transparent 1.2px); background-size:20px 20px; touch-action:none }
+.lp-inner { position:relative; transform-origin:0 0 }
+.lp-arrows { position:absolute; inset:0; overflow:visible; pointer-events:none }
+.lp-arrows .e { fill:none; stroke:var(--faint); stroke-width:1.8 }
+.lp-arrows .e.ok { stroke:var(--ok) } .lp-arrows .e.fail { stroke:var(--err); stroke-dasharray:6 5 } .lp-arrows .e.loop { stroke:var(--shell) }
+.lp-arrows .hit { fill:none; stroke:transparent; stroke-width:14; pointer-events:stroke; cursor:pointer }
+.lp-arrows text { font:600 11.5px var(--sans); fill:var(--muted); paint-order:stroke; stroke:var(--sunk); stroke-width:5px }
+.lp-arrows text.ok { fill:var(--ok) } .lp-arrows text.fail { fill:var(--err) } .lp-arrows text.loop { fill:var(--shell) }
+.lp-box { position:absolute; width:210px; height:88px; padding:11px 13px; font-family:var(--sans); background:color-mix(in srgb, var(--raised) 70%, var(--pane)); border:1px solid var(--line2); border-radius:13px; box-shadow:0 1px 2px rgb(0 0 0 / .06), 0 8px 22px -12px rgb(0 0 0 / .3); cursor:grab; user-select:none; overflow:visible }
+.lp-box:active { cursor:grabbing }
+.lp-box.on { border-color:var(--shell); box-shadow:0 0 0 3px color-mix(in srgb, var(--shell) 25%, transparent) }
+.lp-box .lb { display:flex; align-items:center; gap:7px; font-size:12px; color:var(--muted); font-weight:500 }
+.lp-box .ic { width:22px; height:22px; border-radius:7px; display:grid; place-items:center; background:color-mix(in srgb, var(--c) 16%, transparent); color:var(--c) }
+.lp-box .ic .g { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.lp-box .t { margin-top:6px; font-size:13px; font-weight:600; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.lp-box .s { font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px }
+.lp-box .port { position:absolute; right:-7px; top:50%; width:13px; height:13px; margin-top:-6.5px; border-radius:50%; background:var(--pane); border:2px solid var(--faint); cursor:crosshair }
+.lp-box .port:hover { border-color:var(--shell); background:var(--shell) }
+.lp-box .in { position:absolute; left:-5px; top:50%; width:9px; height:9px; margin-top:-4.5px; border-radius:50%; background:var(--faint) }
+.lp-add { position:absolute; left:14px; bottom:14px; display:flex; align-items:center; gap:2px; padding:5px; border-radius:12px; background:var(--pane); border:1px solid var(--line2); box-shadow:0 8px 24px -12px rgb(0 0 0 / .35); font-size:13px }
+.lp-add > span { color:var(--muted); font-size:12px; padding:0 6px 0 8px }
+.lp-add > i { width:1px; align-self:stretch; margin:4px 4px; background:var(--line2) }
+.lp-add button { display:flex; align-items:center; gap:7px; padding:6px 10px; border-radius:8px; color:var(--text); white-space:nowrap }
+.lp-add button:hover, .lp-add button[aria-pressed="true"] { background:var(--raised) }
+.lp-add .g { width:14px; height:14px; fill:none; stroke:var(--muted); stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.lp-side { min-height:0; border-left:1px solid var(--line2); background:var(--pane); display:flex; flex-direction:column }
+.lp-sidein { display:flex; flex-direction:column; min-height:0; flex:1 }
+.lp-sidehd { display:flex; align-items:center; gap:14px; padding:14px 18px; border-bottom:1px solid var(--line); font-size:13px }
+.lp-sidehd b { font-size:15px; font-weight:650 }
+.lp-sidebody { flex:1; overflow:auto; padding:18px 18px 40px }
+.lp-sidebody .lead { color:var(--muted); font-size:13px; margin:0 0 16px; line-height:1.5 }
+.lp-sidebody .lp-fld .lp-fl { color:var(--text); font-weight:600 }
+.lp-sidebody .lp-stats { margin-top:22px; padding:14px 16px; border-radius:12px; background:var(--raised) }
+.lp-sidebody .lp-stats .r { color:var(--text) }
+.lp-sidebody .lp-prompt { min-height:160px }
+.lp-sec2 + .lp-sec2 { margin-top:22px; padding-top:18px; border-top:1px solid var(--line) }
+.lp-sec2 h4 { margin:0 0 8px; font-size:14px; font-weight:650 }
+.lp-chatc { display:flex; flex-direction:column; min-height:0; flex:1 }
+.lp-msgs { flex:1; overflow:auto; padding:16px 14px; display:flex; flex-direction:column; gap:12px }
+.lp-ai { margin:0; font-size:13.5px; line-height:1.55; color:var(--text) }
+.lp-ai.q { color:var(--muted) }
+.lp-msgs .u { align-self:flex-end; max-width:86% }
+.lp-msgs .ub { color:var(--text); background:var(--raised); border-radius:12px 12px 4px 12px; padding:9px 13px; font-size:13.5px; line-height:1.5; white-space:pre-wrap }
+.lp-chg { display:flex; align-items:center; gap:8px; margin-top:8px; padding:7px 10px; border-radius:9px; background:var(--raised); font-size:12.5px; color:var(--muted) }
+.lp-chg .g { width:13px; height:13px; fill:none; stroke:var(--ok); stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round }
+.lp-chatc .comp { margin:10px }
+/* templates on the home */
+.lp-tpls { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:12px; margin:10px 0 6px }
+.lp-tpl { display:flex; flex-direction:column; gap:6px; padding:14px 16px; border-radius:13px; border:1px solid var(--line2); background:var(--pane); text-align:left; color:var(--text); transition:border-color .12s, transform .12s }
+.lp-tpl:hover { border-color:var(--shell); transform:translateY(-1px) }
+.lp-tpl .apps { display:flex; gap:5px } .lp-tpl .apps .yo-mark { width:24px; height:24px; border-radius:7px } .lp-tpl .apps .yo-mark svg { width:14px; height:14px }
+.lp-tpl b { font-size:14px; font-weight:600 }
+.lp-tpl .tx { font-size:13px; color:var(--muted); line-height:1.5 }
+.lp-tpl small { margin-top:auto; padding-top:4px; font-size:12px; color:var(--muted) }
+.lp-tpl.off { opacity:.7 } .lp-tpl.off small { color:var(--shell) }
+.lp-tpl.blank { border-style:dashed; background:transparent }
+.lp-empty .lp-sec { margin-top:28px }
 .lp-band { padding:30px 56px 14px; border-bottom:1px solid var(--line) }
 .lp-sent { margin:0; font-size:21px; line-height:2.9; color:var(--muted); max-width:1080px; letter-spacing:-.01em }
-.lp-tok { position:relative; display:inline-block; line-height:1.3; color:var(--text); padding:2px 5px; margin:0 -1px; border-radius:7px; font-size:inherit; letter-spacing:inherit; background-image:linear-gradient(var(--line2), var(--line2)); background-size:calc(100% - 10px) 1.5px; background-position:5px 100%; background-repeat:no-repeat }
+.lp-tok { position:relative; display:inline-block; line-height:1.3; color:var(--text); padding:2px 5px; margin:0 -1px; border-radius:7px; font-size:inherit; letter-spacing:inherit; background-image:linear-gradient(var(--faint), var(--faint)); background-size:calc(100% - 10px) 1.5px; background-position:5px 100%; background-repeat:no-repeat }
 .lp-tok:hover { background-color:var(--raised) }
-.lp-tok .lp-lab { position:absolute; left:5px; top:-17px; font-size:11px; letter-spacing:0; color:var(--faint); white-space:nowrap; font-weight:500; pointer-events:none }
-.lp-tok.on { background-color:color-mix(in srgb, var(--shell) 12%, transparent); background-image:linear-gradient(var(--shell), var(--shell)) }
+.lp-tok .lp-lab { position:absolute; left:5px; top:-17px; font-size:11px; letter-spacing:0; color:var(--muted); white-space:nowrap; font-weight:500; pointer-events:none }
+.lp-tok.on { background-color:color-mix(in srgb, var(--shell) 20%, transparent); background-image:linear-gradient(var(--shell), var(--shell)) }
 .lp-tok.on .lp-lab { color:var(--shell) }
-.lp-tok .lp-tokloop { width:15px; height:15px; margin-left:5px; vertical-align:-2px; color:var(--shell) }
-.lp-more .lp-tok { font-size:14px; color:var(--faint) }
 .lp-say { display:flex; align-items:center; gap:10px; max-width:1080px; color:var(--faint) }
 .lp-say input { flex:1; border:0; outline:0; background:transparent; font:inherit; font-size:14px; padding:8px 0; color:var(--text) }
 .lp-say kbd { font:11px var(--sans) }
-.lp-strip { display:flex; align-items:flex-start; padding:56px 24px 16px; border-bottom:1px solid var(--line) }
-.lp-stwrap { display:flex; align-items:flex-start; flex:1; min-width:0 }
-.lp-st { flex:1; min-width:0; padding:11px 13px 13px; border-radius:11px; text-align:left }
-.lp-st:hover { background:var(--raised) }
-.lp-st.on { background:var(--raised) }
-.lp-st .n { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--faint); font-weight:500 }
-.lp-st.on .n { color:var(--shell) }
-.lp-st .n .g { width:13px; height:13px }
-.lp-st .s { display:block; margin-top:4px; font-size:13.5px; color:var(--text); line-height:1.4 }
-.lp-sep { width:13px !important; height:13px !important; color:var(--line2); margin-top:24px }
-.lp-ed { display:grid; grid-template-columns:minmax(0,600px) minmax(0,400px); justify-content:center; gap:72px; padding:34px 40px 10px }
-.lp-ed h3 { margin:0; font-size:20px; font-weight:650; letter-spacing:-.01em }
 .lp-fld { margin-bottom:22px }
 .lp-fld .lp-fl { font-size:13px; color:var(--muted); margin-bottom:8px; font-weight:500 }
-.lp-fld input:not([type=checkbox]):not([type=number]), .lp-fld textarea, .lp-fld select, .lp-ed .r input { width:100%; padding:8px 11px; border-radius:9px; background:var(--raised); border:1px solid transparent; color:var(--text); font:inherit; font-size:13.5px; outline:0 }
+.lp-fld input:not([type=checkbox]):not([type=number]), .lp-fld textarea, .lp-fld select { width:100%; padding:8px 11px; border-radius:9px; background:var(--raised); border:1px solid transparent; color:var(--text); font:inherit; font-size:13.5px; outline:0 }
 .lp-fld input:focus, .lp-fld textarea:focus, .lp-fld select:focus { border-color:var(--line2); background:var(--pane) }
 .lp-fld textarea { resize:vertical; line-height:1.5 }
 .lp-prompt { width:100%; min-height:190px; padding:12px 14px; border-radius:10px; background:var(--raised); border:1px solid transparent; color:var(--text); font-size:12.5px; line-height:1.6; outline:0; resize:vertical }
@@ -3243,21 +3267,7 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .lp-stats h4 { margin:4px 0 10px; font-size:13px; font-weight:600 }
 .lp-stats .r { display:flex; gap:10px; padding:6px 0; font-size:13px; color:var(--muted) }
 .lp-stats .r i { width:7px; height:7px; border-radius:50%; background:var(--c); flex:none; margin-top:7px }
-.lp-stepnav { display:flex; justify-content:space-between; max-width:1072px; margin:0 auto; padding:4px 40px 30px; font-size:13px }
-.lp-stepnav button { display:flex; align-items:center; gap:5px; color:var(--muted) }
-.lp-stepnav button:hover { color:var(--text) }
 
-/* new loop */
-.lp-new { display:flex; flex-direction:column; align-items:center; padding:80px 40px 40px; overflow:auto; flex:1 }
-.lp-new h3 { font-size:26px; font-weight:650; margin:0; letter-spacing:-.01em; text-align:center }
-.lp-new .lead { text-align:center; margin:8px 0 26px }
-.lp-new .ask { width:min(680px, 100%); border:1px solid var(--line2); border-radius:14px; padding:14px 16px 10px; background:var(--pane) }
-.lp-new .ask textarea { width:100%; border:0; outline:0; background:transparent; resize:none; font:inherit; font-size:16px; color:var(--text) }
-.lp-new .ask .bot { display:flex; align-items:center; gap:10px; margin-top:6px }
-.lp-new .ask .sel { display:inline-flex; align-items:center; gap:7px; padding:5px 10px; border-radius:8px; background:var(--raised); font-size:12.5px; color:var(--muted) }
-.lp-new .ask .sel .ag svg, .lp-new .ask .sel .ag img { width:15px; height:15px }
-.lp-new .ex { width:min(680px, 100%); margin-top:30px }
-.lp-new .ex h4 { margin:0 0 4px; font-size:13px; color:var(--faint); font-weight:500 }
 
 /* runs */
 .lp-runs { flex:1; display:grid; grid-template-columns:minmax(0,1fr) 440px; min-height:0 }

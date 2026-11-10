@@ -5,7 +5,7 @@
 // The run's state lives on its chat (ChatMeta.loop); the loop's own (tickets seen, plan share, errors) in loops.json.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { InboxItem, LoopRun, LoopSource, LoopState, Task, Workflow } from '../shared/types'
+import type { InboxItem, LoopRun, LoopSource, LoopState, Task, ThenAction, Workflow } from '../shared/types'
 import { notify as systemNotify } from '../sidecar/host'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
@@ -16,7 +16,7 @@ import { getPrefs } from './look'
 import { log } from './log'
 import { execIn } from './platform'
 import { openDraftPr } from './ship'
-import { channelName, person, replyInThread, slackLink, slackMe, slackMessage, type SlackEvent } from './slack'
+import { channelName, person, postSlack, replyInThread, slackLink, slackMe, slackMessage, type SlackEvent } from './slack'
 import { load, save } from './store'
 import { trackerIssue, trackerIssues } from './tasks'
 import { home, listWorkflows, projectIdFor, slug, UNATTENDED, workspaceOf } from './workflows'
@@ -193,10 +193,14 @@ function firstPrompt(w: Workflow, run: LoopRun, issueText: string, extra: string
     extra,
     checks.length ? `\n\nYou're done when all of these hold (someone else checks after every turn, from your changes and the command's output):\n${checks.map((c) => `- ${c}`).join('\n')}` : '',
     `\n\nThis loop's memory is ${memoryFile(w.id)}: read it first. When you learn something later runs should know (a setup step, a gotcha in this project), add one short line to it. Keep it under 30 lines.`,
-    run.branch ? `\n\nYou're on the branch ${run.branch}, in a worktree of your own. Commit as you go if you like; don't push or open a PR${w.draftPr ? ': the app opens a draft PR when the checks pass' : ''}.` : '',
+    run.branch ? `\n\nYou're on the branch ${run.branch}, in a worktree of your own. Commit as you go if you like; don't push or open a PR${opensPr(thenOf(w)) ? ': the app opens a draft PR when it\'s done' : ''}.` : '',
     UNATTENDED(w.name),
   ].join('')
 }
+
+/** What it does when it's met: its Then, or (an older recipe) a draft PR. */
+export const thenOf = (w: Workflow): ThenAction[] => w.then ?? (w.draftPr ? [{ id: 'pr', kind: 'pr' }] : [])
+const opensPr = (xs: ThenAction[]): boolean => xs.some((a) => a.kind === 'pr' || opensPr(a.ok ?? []) || opensPr(a.fail ?? []))
 
 const nextPrompt = (v: Verdict, turn: number) => [
   `Not done yet (checked after turn ${turn}): ${v.reason}`,
@@ -318,33 +322,61 @@ function answer(run: LoopRun, text: string) {
   if (th && text.trim()) void replyInThread(th.channel, th.ts, text.trim().slice(0, 3500)).catch((e) => log('loops', `slack reply: ${e?.message ?? e}`))
 }
 
+const ACT: Record<ThenAction['kind'], () => string> = { pr: () => t('The draft PR'), slack: () => t('The Slack message'), agent: () => t('The agent step'), command: () => t('The command') }
+
 async function finish(w: Workflow, chatId: string, cwd: string, v: Verdict | null, reply = '') {
   const run = runOf(chatId)!
   let pr: string | undefined
-  let prErr = ''
-  if (w.draftPr && run.branch) {
-    const title = run.item ? `${run.item.ref}: ${run.item.title}` : w.name
-    const body = [
-      run.item ? `Ticket: ${run.item.url}` : '',
-      `Opened by the loop "${w.name}" in those guys after ${run.turn} turn${run.turn === 1 ? '' : 's'}.`,
-      v?.checks.length ? `\nChecks:\n${v.checks.map((c) => `- [x] ${c.text}`).join('\n')}` : '',
-      w.check ? `- [x] \`${w.check}\` exits 0` : '',
-      v?.flags.length ? `\nFlagged: ${v.flags.join('; ')}` : '',
-    ].filter(Boolean).join('\n')
+  const errs: string[] = []
+  const fill2 = (s: string) => s.replace(/\{pr\}/g, pr ?? '').replace(/\{summary\}/g, reply.trim() || v?.reason || '').replace(/\{issue\.(key|title)\}/g, (m, k: string) => (!run.item ? m : k === 'key' ? run.item.ref : run.item.title))
+  const act = async (a: ThenAction): Promise<void> => {
+    let ok = true
     try {
-      pr = await openDraftPr(cwd, run.branch, title, body)
-      noteIn(chatId, t('Opened a draft PR: {url}', { url: pr }))
+      if (a.kind === 'pr') {
+        if (!run.branch) throw new Error(t('There’s no branch to open it from: it needs a project with git (see Where).'))
+        const title = run.item ? `${run.item.ref}: ${run.item.title}` : w.name
+        const body = [
+          run.item ? `Ticket: ${run.item.url}` : '',
+          `Opened by the loop "${w.name}" in those guys after ${run.turn} turn${run.turn === 1 ? '' : 's'}.`,
+          v?.checks.length ? `\nChecks:\n${v.checks.map((c) => `- [x] ${c.text}`).join('\n')}` : '',
+          w.check ? `- [x] \`${w.check}\` exits 0` : '',
+          v?.flags.length ? `\nFlagged: ${v.flags.join('; ')}` : '',
+        ].filter(Boolean).join('\n')
+        pr = await openDraftPr(cwd, run.branch, title, body)
+        noteIn(chatId, t('Opened a draft PR: {url}', { url: pr }))
+      } else if (a.kind === 'slack') {
+        await postSlack(a.to?.trim() || 'me', fill2(a.text?.trim() || '{summary}').slice(0, 3500))
+        noteIn(chatId, t('Posted to Slack ({to}).', { to: a.to?.trim() || 'me' }))
+      } else if (a.kind === 'command') {
+        const r = await runCheck(cwd, a.text?.trim() || 'true')
+        if (!r.ok) throw new Error(r.tail.split('\n').filter(Boolean).slice(-2).join(' '))
+      } else {
+        const from = getChat(chatId).entries.length
+        await sendMessage(chatId, fill2(a.text?.trim() || 'Wrap up.'))
+        const end = getChat(chatId).entries.slice(from).findLast((e) => e.t === 'turn_end' || e.t === 'error')
+        if (end?.t !== 'turn_end') throw new Error(end?.t === 'error' ? end.text : t('The turn didn’t finish.'))
+      }
     } catch (e: any) {
-      prErr = String(e?.message ?? e).split('\n')[0]
-      noteIn(chatId, t('Couldn’t open the draft PR: {error}', { error: prErr }))
+      ok = false
+      const why = String(e?.message ?? e).split('\n')[0].slice(0, 200)
+      errs.push(t('{action} failed: {error}', { action: ACT[a.kind](), error: why }))
+      noteIn(chatId, t('{action} failed: {error}', { action: ACT[a.kind](), error: why }))
     }
+    await all((ok ? a.ok : a.fail) ?? [])
   }
+  // siblings start together, a PR first (so a message can link it); agent steps one after another, in the one chat
+  const all = async (xs: ThenAction[]) => {
+    await Promise.all(xs.filter((a) => a.kind === 'pr').map(act))
+    const agents = xs.filter((a) => a.kind === 'agent')
+    await Promise.all([...xs.filter((a) => a.kind !== 'pr' && a.kind !== 'agent').map(act), (async () => { for (const a of agents) await act(a) })()])
+  }
+  await all(thenOf(w))
   setRun(chatId, { status: 'met', why: v?.reason || undefined, ...(pr ? { pr } : {}) })
   answer(run, [pr ? t('Draft PR: {url}', { url: pr }) : '', reply.trim() || v?.reason || ''].filter(Boolean).join('\n\n'))
   const flagged = v?.flags.length ? t('Flagged: {flags}', { flags: v.flags.join('; ') }) : ''
   tell(w, chatId, pr
-    ? { tone: flagged ? 'warn' : 'ok', title: t('Draft PR ready: {loop}', { loop: who(run, w) }), body: flagged || v?.reason, url: pr, act: 'review' }
-    : { tone: prErr ? 'warn' : 'ok', title: t('{loop} is done', { loop: who(run, w) }), body: prErr ? t('Couldn’t open the draft PR: {error}', { error: prErr }) : flagged || v?.reason, act: 'open' })
+    ? { tone: flagged || errs.length ? 'warn' : 'ok', title: t('Draft PR ready: {loop}', { loop: who(run, w) }), body: errs.join(' ') || flagged || v?.reason, url: pr, act: 'review' }
+    : { tone: errs.length ? 'warn' : 'ok', title: t('{loop} is done', { loop: who(run, w) }), body: errs.join(' ') || flagged || v?.reason, act: 'open' })
 }
 
 /** The run's agent asked for a permission or a question mid-turn: it waits on you (answered in its chat). */

@@ -8,7 +8,7 @@ import type { Detected } from '../look'
 import { AGENT_NAME, SOUNDS, type Sound, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../shared/types'
 import { LANGS, dateLocale, notesIn, t, type Lang, type LangPref } from '../../shared/i18n'
 import { AgentMark } from '../panes/AgentMark'
-import { SettingIcon, type RailIconSet } from './RailIcons'
+import { SettingIcon } from './RailIcons'
 import { popAt, reloadApp } from '../ui'
 import { ModelPicker } from '../panes/ModelPicker'
 import { savedMeetModel } from '../meetings/Meetings'
@@ -50,11 +50,6 @@ export async function loadProfile() {
     if (p.lightTheme) applyLight(p.lightTheme)
   })
 }
-/** Alive unless Critters or Solid was picked (a pref from before Pixel was removed reads as Alive). */
-export const useRailIcons = (): RailIconSet => {
-  const v = useProfile((s) => s.prefs?.railIcons)
-  return v === 'critters' || v === 'solid' ? v : 'alive'
-}
 /** The next calendar meeting at the rail's bottom; on unless turned off. */
 /** The Console in the rail and on ⌘8; off until turned on in Settings. */
 export const useConsole = () => useProfile((s) => s.prefs?.console) === true
@@ -65,6 +60,7 @@ export const consoleOn = () => useProfile.getState().prefs?.console === true
 const SHOWN: RailSection[] = []
 /** The sidebar sections turned off in Settings. */
 export const useHidden = () => useProfile((s) => s.prefs?.hidden) ?? SHOWN
+export const useDoneTab = () => useProfile((s) => s.prefs?.doneTab) !== false
 export const useTaskBadge = () => useProfile((s) => s.prefs?.taskBadge) !== false
 /** The count of unsent reviews on Review; on unless turned off. */
 export const useReviewBadge = () => useProfile((s) => s.prefs?.reviewBadge) !== false
@@ -106,6 +102,8 @@ function NotifySettings() {
   return (
     <div className="tgls">
       <Toggle on={p.notify !== false} set={(v) => setPref({ notify: v })} label={t('Notify me when an agent needs me')} hint={t('Only while the app is in the background.')} />
+      <Toggle on={p.doneTab !== false} set={(v) => setPref({ doneTab: v })} label={t("Mark a project's tab when a reply is ready")} hint={t('Until you open the project.')} />
+      <Toggle on={!!p.notifyDone} set={(v) => setPref({ notifyDone: v })} label={t('Notify me when a reply is ready')} hint={t('Only while the app is in the background.')} />
       <Toggle on={!!p.soundDecision} set={(v) => setPref({ soundDecision: v })} label={t('Sound when an agent needs a decision')} />
       {p.soundDecision && (
         <label className="tgl">
@@ -895,9 +893,11 @@ function CliCommands() {
 }
 
 /** The avatar in the top bar that opens Settings. */
-export function Avatar() {
-  const name = useProfile((s) => s.prefs?.name)
-  return <button className="avatar" title={kbd(name ? t('{name} · settings ⌘,', { name }) : t('Settings ⌘,'))} aria-label={t('Settings')} onClick={() => set({ view: 'settings' })}><Face name={name} /></button>
+const COG = 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0'
+
+/** The top right's way into Settings. */
+export function SettingsButton() {
+  return <button className="portsbtn cog" title={kbd(t('Settings ⌘,'))} aria-label={t('Settings')} onClick={() => set({ view: 'settings' })}><svg viewBox="0 0 24 24" aria-hidden><path d={COG} /></svg></button>
 }
 
 /** A number field that saves on blur or Enter, clamped: typing 1 on the way to 14 mustn't wipe the field. */
@@ -981,7 +981,6 @@ export function Settings() {
   const photo = useProfile((s) => s.prefs?.photo)
   const [draft, setDraft] = useState(name)
   const agy = useApp((s) => s.accounts.some((a) => a.account.provider === 'antigravity'))
-  const icons = useRailIcons()
   useEffect(() => setDraft(name), [name])
   type Tab = [SettingsTab, string, string, () => ReactNode]
   const tabs = ([
@@ -1018,7 +1017,7 @@ export function Settings() {
     </>],
   ] as (Tab | false)[]).filter((x): x is Tab => !!x)
   const cur = tabs.find((x) => x[0] === tab) ?? tabs[0]
-  const icon = (id: SettingsTab) => (id === 'profile' ? <span className="avatar"><Face name={draft || name} /></span> : <SettingIcon name={id === 'cli' ? 'console' : id} set={icons} />)
+  const icon = (id: SettingsTab) => (id === 'profile' ? <span className="avatar"><Face name={draft || name} /></span> : <SettingIcon name={id === 'cli' ? 'console' : id} />)
   return (
     <div className="view setv">
       <nav className="setnav" role="tablist" aria-label={t('Settings')}>
