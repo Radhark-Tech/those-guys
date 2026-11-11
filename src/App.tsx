@@ -1,10 +1,10 @@
 import { Component, Fragment, lazy, Suspense, useEffect, useRef, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { mod, call } from './api'
-import { useApp, set, get, curSession, modelLabel, shown, tabsOf, SideCtx, VisibleCtx, type Side } from './state/store'
-import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide, refreshMeetings, refreshTasks, prFilter } from './state/actions'
-import { ProjectTabs, Rail, SessionList, QuickList, Toolbar, StatusBar, toggleDark } from './chrome/Chrome'
+import { useApp, set, get, curSession, tabsOf, SideCtx, VisibleCtx, type Side } from './state/store'
+import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide, refreshMeetings, refreshTasks, prFilter, openQuick } from './state/actions'
+import { ProjectTabs, Rail, SessionList, Toolbar, StatusBar, toggleDark } from './chrome/Chrome'
 import { PaneTree } from './panes/PaneTree'
-import { ChatPane } from './panes/ChatPane'
+import { DeskView } from './desk/Desk'
 import { Overlays } from './ui'
 import { LookPrompt } from './chrome/LookPrompt'
 import { Loader } from './panes/AgentMark'
@@ -13,7 +13,7 @@ import { ArtifactsView } from './chrome/Artifacts'
 import { PortAsk, loadPorts } from './chrome/Ports'
 import { McpAsk } from './chrome/Mcp'
 import { Onboarding, Settings, loadProfile, WslPrompt, InstallPrompt, consoleOn, useConsole, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
-import { CONSOLE, FILES, QUICK, prPid } from '../shared/types'
+import { CONSOLE, FILES, prPid } from '../shared/types'
 import { t } from '../shared/i18n'
 
 const loadCode = () => import('./code/CodeView')
@@ -78,7 +78,8 @@ function useShortcuts() {
       if (!mod(e)) return
       if (e.altKey && e.code === 'KeyT') { e.preventDefault(); toggleDark(); return } // e.code: ⌥ turns e.key into †
       const k = e.key.toLowerCase()
-      const views = { '1': 'sessions', '2': 'code', '3': 'review', '4': 'skills', '5': 'artifacts', '6': 'workflows', '7': 'meetings', '8': 'console', '9': 'tasks' } as const
+      const views = { '1': 'sessions', '2': 'code', '3': 'review', '5': 'artifacts', '6': 'workflows', '7': 'meetings', '8': 'console', '9': 'tasks' } as const
+      if (k === '0') { e.preventDefault(); void openQuick(); return } // Desk
       if (k in views && (k !== '8' || consoleOn())) { e.preventDefault(); set({ view: views[k as keyof typeof views] }); return }
       if (k === ',') { e.preventDefault(); set({ view: 'settings' }); return }
       const inConsole = get().view === 'console' // the Console's panes answer the same keys, in its own workspace
@@ -128,21 +129,6 @@ function useShortcuts() {
   }, [])
 }
 
-/** A quick bar chat, open in the Quick tab. */
-function QuickChat({ chatId }: { chatId: string }) {
-  const chat = useApp((s) => s.chats[chatId])
-  if (!chat) return null
-  return (
-    <section className="pane focus wrun qchat">
-      <header className="ph">
-        <b>{shown(chat.meta.title)}</b>
-        <span className="pmeta">{t('Quick chat')} · {modelLabel(chat.meta.model)}</span>
-      </header>
-      <ChatPane pid={QUICK} chatId={chatId} focused />
-    </section>
-  )
-}
-
 const Code = ({ pid, dir }: { pid: string; dir?: string }) => (
   <ViewBoundary>
     <Suspense fallback={<Loader label={t('those guys are setting up your editor')} />}>
@@ -154,7 +140,6 @@ const Code = ({ pid, dir }: { pid: string; dir?: string }) => (
 /** What a side shows: its project in its view, or an app-wide view. */
 function View({ side: { pid, view, pr } }: { side: Side }) {
   const hasWs = useApp((s) => !!(pid && s.ws[pid]))
-  const quickSel = useApp((s) => s.quickSel)
   const lazyView = (node: ReactNode) => <ViewBoundary key={view}><Suspense fallback={<Loader label={t('Loading')} />}>{node}</Suspense></ViewBoundary>
   return view === 'workflows' ? (
     lazyView(<WorkflowsView />)
@@ -173,10 +158,7 @@ function View({ side: { pid, view, pr } }: { side: Side }) {
   ) : view === 'files' ? (
     <Code pid={FILES} />
   ) : view === 'quick' ? (
-    <div className="view sessions">
-      <QuickList />
-      {quickSel && <QuickChat chatId={quickSel} />}
-    </div>
+    <DeskView />
   ) : pid && hasWs ? (
     view === 'sessions' ? (
       <div className="view sessions">

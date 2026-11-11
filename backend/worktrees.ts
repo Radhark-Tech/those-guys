@@ -4,9 +4,9 @@
 // `git worktree add ../repo-branch`, or a folder of the user's.
 import { existsSync, realpathSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import type { ChatMeta, Project } from '../shared/types'
-import type { WorktreeBranches, WorktreeStat } from '../shared/contracts'
-import { allChats, forkChat, isBusy, logOf, update } from './chats'
+import { QUICK, type ChatMeta, type Project } from '../shared/types'
+import type { WorktreeBranches, WorktreeInfo, WorktreeStat } from '../shared/contracts'
+import { allChats, forkChat, isBusy, logOf, markDone, noteIn, update } from './chats'
 import { gitBase, gitStatus } from './git'
 import { getPrefs } from './look'
 import { execIn, isWin, pathFor, samePath, wslOf } from './platform'
@@ -124,6 +124,25 @@ export const forkToTree = (id: string, branch: string, create: boolean) => seria
   return chatOf(copy.id)
 })
 
+/**
+ * A chat moves to Desk (QUICK) or into project `projectId`, in `branch`'s worktree when given (made from the base when
+ * `create`): a copy carries on there from its log (its agents start afresh: their sessions belong to the old folder), and
+ * the original ends with a note saying where it went.
+ */
+export const moveChat = (id: string, projectId: string, branch?: string, create = false) => serial(async () => {
+  const m = chatOf(id)
+  if (isBusy(id)) throw new Error(t('It’s still working. Wait for it to finish, or stop it first.'))
+  const p = projectId === QUICK ? null : projectOf(projectId)
+  if (projectId !== QUICK && !p) throw new Error(t('That project isn’t open.'))
+  const name = (pid: string) => (pid === QUICK ? 'Desk' : projectOf(pid)?.name ?? pid)
+  const dir = p && branch?.trim() ? await treeFor(p, branch.trim(), create) : undefined
+  const copy = forkChat(id, t('Moved here from {where}.', { where: name(m.projectId) }))
+  update(copy.id, { projectId, cwd: dir, worktree: dir ? { branch: branch!.trim() } : undefined, sessions: {}, title: m.title, ...(m.titlePinned ? { titlePinned: true } : {}) })
+  noteIn(id, t('Moved to {where}.', { where: name(projectId) }))
+  markDone(id)
+  return chatOf(copy.id)
+})
+
 /** A loop run's own worktree: a new branch `branch` from the base, in project `projectId`. Returns the folder. */
 export const loopTree = (projectId: string, branch: string) => serial(async () => {
   const p = projectOf(projectId)
@@ -221,17 +240,7 @@ export async function stat(id: string): Promise<WorktreeStat | null> {
   const m = chatOf(id)
   if (!m.worktree || !m.cwd || !existsSync(m.cwd)) return null
   const base = (await gitBase(m.cwd)) ?? 'HEAD'
-  const from = (await git(m.cwd, 'merge-base', 'HEAD', base).catch(() => base)).trim()
-  const [num, untracked] = await Promise.all([git(m.cwd, 'diff', '--numstat', from), git(m.cwd, 'ls-files', '--others', '--exclude-standard')])
-  let add = 0, del = 0, files = 0
-  for (const l of num.split('\n')) {
-    const [a, d] = l.split('\t')
-    if (a === undefined || d === undefined) continue
-    files++
-    add += Number(a) || 0 // a binary file counts as - -
-    del += Number(d) || 0
-  }
-  files += untracked.split('\n').filter(Boolean).length
+  const { files, add, del } = await changes(m.cwd, base)
   return { branch: m.worktree.branch, base: base.replace(/^origin\//, ''), files, add, del }
 }
 
@@ -256,4 +265,52 @@ export const merge = (id: string) => serial(async () => {
     throw new Error(t('{branch} conflicts with {base}, so nothing was merged: {why}', { branch: m.worktree.branch, base: into, why: gitErr(e).message }))
   }
   return into
+})
+
+/** What `dir`'s HEAD changed since it left `base`, uncommitted and new files included. */
+async function changes(dir: string, base: string) {
+  const from = (await git(dir, 'merge-base', 'HEAD', base).catch(() => base)).trim()
+  const [num, untracked] = await Promise.all([git(dir, 'diff', '--numstat', from).catch(() => ''), git(dir, 'ls-files', '--others', '--exclude-standard').catch(() => '')])
+  let add = 0, del = 0, files = 0
+  for (const l of num.split('\n')) {
+    const [a, d] = l.split('\t')
+    if (a === undefined || d === undefined) continue
+    files++
+    add += Number(a) || 0
+    del += Number(d) || 0
+  }
+  return { files: files + untracked.split('\n').filter(Boolean).length, add, del }
+}
+
+const kindOf = (m: ChatMeta): WorktreeInfo['chats'][number]['kind'] => (m.loop ? 'loop' : m.lead ? 'worker' : m.workflowId ? 'workflow' : 'chat')
+
+/** The project's worktrees but its own folder: each one's changes, distance from the base and the chats in it. */
+export async function list(projectId: string): Promise<WorktreeInfo[]> {
+  const p = projectOf(projectId)
+  if (!p) throw new Error(t('That project isn’t open.'))
+  const [, ...rest] = await trees(p).catch(() => [])
+  const base = (await gitBase(p.path)) ?? 'HEAD'
+  const metas = allChats()
+  return Promise.all(rest.filter((x) => existsSync(x.dir)).map(async (x) => {
+    const [ch, lr, dirty] = await Promise.all([
+      changes(x.dir, base),
+      git(x.dir, 'rev-list', '--left-right', '--count', `HEAD...${base}`).catch(() => '0\t0'),
+      git(x.dir, 'status', '--porcelain').catch(() => ''),
+    ])
+    const [ahead, behind] = lr.trim().split(/\s+/).map((n) => Number(n) || 0)
+    const chats = metas.filter((m) => m.cwd && samePath(m.cwd, x.dir)).map((m) => ({ id: m.id, title: m.title, busy: isBusy(m.id), kind: kindOf(m), done: !!m.done }))
+    return { dir: x.dir, branch: x.branch, ...ch, ahead, behind, merged: !!x.branch && !ahead && !dirty.trim(), chats }
+  }))
+}
+
+/** Remove the worktree at `dir`: not while an open chat works there or, unless `force`, with work not committed. The branch stays. */
+export const remove = (projectId: string, dir: string, force = false) => serial(async () => {
+  const p = projectOf(projectId)
+  if (!p) throw new Error(t('That project isn’t open.'))
+  const there = (await trees(p)).slice(1).find((x) => samePath(x.dir, dir))
+  if (!there) throw new Error(t('That worktree is gone already.'))
+  if (allChats().some((m) => m.cwd && samePath(m.cwd, dir) && (!m.done || isBusy(m.id)))) throw new Error(t('A chat still works in {dir}. Finish it first.', { dir }))
+  await git(p.path, 'worktree', 'remove', ...(force ? ['--force'] : []), pathFor(p.path, dir)).catch((e) => {
+    throw /modified or untracked/.test(String(e?.stderr ?? e)) ? new Error(t('{branch} has work not committed.', { branch: there.branch ?? dir })) : gitErr(e)
+  })
 })

@@ -221,7 +221,7 @@ export function Ask({ repo, n, d, st, files, model, tab, open, setOpen, quote, s
       <header>
         {logo}
         <b>{chat ? shown(chat.meta.title) : t('Ask about #{n}', { n })}</b>
-        {chat && <button className="qlink" onClick={toSessions}><Ic d={OUT} />{chat.meta.projectId === QUICK ? t('Open in Quick chat') : t('Open in Sessions')}</button>}
+        {chat && <button className="qlink" onClick={toSessions}><Ic d={OUT} />{chat.meta.projectId === QUICK ? t('Open in Desk') : t('Open in Sessions')}</button>}
         <button className="pa" title={kbd(t('Hide (⌘J). It keeps working.'))} aria-label={t('Hide')} onClick={() => setOpen(false)}><Ic d="M5 12h14" /></button>
         <button className="pa" title={chat && !chat.meta.done ? t('Done: stops it and keeps it with the done sessions') : t('Close')} aria-label={t('Close')} onClick={done}><Ic d={X} /></button>
       </header>

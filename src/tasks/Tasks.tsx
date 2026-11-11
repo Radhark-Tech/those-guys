@@ -1,12 +1,12 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp, set, get, acct, shown, toast, defaultModel } from '../state/store'
-import { chatWithDraft, openMeeting, openProject, refreshMeetings, refreshTasks, revealChat } from '../state/actions'
+import { chatWithDraft, newDeskChat, openMeeting, openProject, refreshMeetings, refreshTasks, revealChat } from '../state/actions'
 import { menuAt, openMenu, popAt, closePop, confirmDlg, NewButton, useUi, type MenuItem } from '../ui'
 import { call, errText, kbd } from '../api'
 import { Icon, CHECK, dueGroup, dueText, stored, keep, focusSoon } from '../meetings/Meetings'
 import { tint, hm } from '../meetings/Calendar'
 import { bubbles, lineAt, type Bubble } from '../meetings/bubbles'
-import { useLinearSource } from '../chrome/Onboarding'
+import { deskModel, useLinearSource } from '../chrome/Onboarding'
 import { isFresh } from './fresh'
 import { branchFor, fold, type Meeting, type ModelChoice, type Provider, type Task, type TaskMark } from '../../shared/types'
 import { t, dateLocale } from '../../shared/i18n'
@@ -32,6 +32,7 @@ const X = 'M18 6L6 18M6 6l12 12'
 const CODE = 'M8 9l-3 3 3 3M16 9l3 3-3 3'
 const MOON = 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z'
 const CHEV = 'M6 9l6 6 6-6'
+const DESK = 'M2.5 10.5h19v3h-19zM5 13.5V20M19 13.5V20'
 const BOT = 'M5 8h14v11H5zM12 4v4M9 13h.01M15 13h.01'
 const SRC: Record<Task['source'], string> = { meeting: MIC, local: DOT, jira: JIRA, linear: LINEAR }
 const TRACKER = { jira: 'Jira', linear: 'Linear' }
@@ -408,12 +409,15 @@ export function TasksView() {
       }
     })])
   }
+  /** On Desk: a chat with no project, the task in its composer, to think it through before (or instead of) code. */
+  const toDesk = (x: Task) => void newDeskChat(brief(x, mOf(x), lines), deskModel() ?? undefined)
   const openAt = (x: Task) => x.id && openMeeting(x.id, undefined, x.at ? { at: x.at } : undefined)
   const openSession = (x: Task) => x.pid && x.chatId && void revealChat(x.pid, x.chatId)
   const commands = (x: Task): MenuItem[] => [
     { label: t('Hand to Claude'), kbd: 'a', onClick: () => start(x, 'claude') },
     { label: t('Hand to Codex'), kbd: '⇧A', onClick: () => start(x, 'codex') },
     { label: t('Start without an agent'), kbd: 's', onClick: () => start(x) },
+    { label: t('Work on it in Desk'), onClick: () => toDesk(x) },
     ...(x.chatId ? [{ label: t('Open its session'), kbd: '↵', onClick: () => openSession(x) }] : []),
     { sep: true },
     ...(x.id ? [{ label: x.at ? t('Open the meeting at {time}', { time: x.at.replace(/^00:/, '') }) : t('Open the meeting'), kbd: 'o', onClick: () => openAt(x) }] : []),
@@ -679,6 +683,7 @@ export function TasksView() {
                   <>
                     <button className="go" onClick={(e) => start(cur, 'claude', e.currentTarget)}><span>{t('Hand to Claude')}</span><Kbd k="a" /></button>
                     <button onClick={(e) => start(cur, 'codex', e.currentTarget)}><span><Icon d={CODE} />{t('Hand to Codex')}</span><Kbd k="⇧A" /></button>
+                    <button onClick={() => toDesk(cur)}><span><Icon d={DESK} />{t('Work on it in Desk')}</span></button>
                   </>
                 )}
                 <button onClick={() => tick(cur)}><span><Icon d={CHECK} />{cur.done ? t('Mark as not done') : t('Mark as done')}</span><Kbd k="x" /></button>

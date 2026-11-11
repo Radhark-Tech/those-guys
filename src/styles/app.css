@@ -86,6 +86,47 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .ptab .x { flex:none }
 .plist { flex:none; align-self:center; display:flex; align-items:center; gap:2px; margin-left:4px; padding:3px 6px; border-radius:4px; color:var(--muted); font-size:11px }
 .plist:hover { background:var(--raised); color:var(--text) }
+.ptabs.deskstrip { flex:1; align-items:center; gap:12px; height:34px }
+.deskstrip > b { font-family:ui-rounded, var(--sans); font-size:13.5px; font-weight:600; color:var(--muted) }
+.deskproj { margin-left:auto; display:flex; align-items:center; gap:6px; padding:3px 9px; border-radius:7px; border:1px solid var(--line2); color:var(--muted); font-size:12px }
+.deskproj:hover { color:var(--text); background:var(--raised) }
+.deskproj i { width:15px; height:15px; border-radius:4px; background:var(--c); color:var(--pane); font-style:normal; font-size:9px; font-weight:700; display:grid; place-items:center }
+.deskproj i + i { margin-left:-9px; box-shadow:0 0 0 1.5px var(--chrome) }
+.deskproj svg { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2 }
+.deskhome { grid-row:1 / -1; display:flex; flex-direction:column; align-items:center; justify-content:safe center; padding:32px 32px 6vh; overflow:auto }
+.deskhome h2 { margin:0 0 6px; font-size:24px; font-weight:600; letter-spacing:-.01em }
+.deskhome > p { margin:0 0 24px; color:var(--muted); max-width:560px; text-align:center }
+.deskask { width:100%; max-width:660px; display:flex; flex-direction:column; gap:8px; border:1px solid var(--line2); border-radius:16px; padding:14px 14px 10px 16px; background:var(--pane) }
+.deskask:focus-within { border-color:var(--muted) }
+.deskask textarea { border:0; outline:0; resize:none; background:none; color:var(--text); font:inherit; font-size:15px; min-height:52px }
+.deskask .row { display:flex; align-items:center; gap:6px }
+.deskask .agent { height:28px; background:var(--raised) }
+.deskplus, .desksend { width:28px; height:28px; border-radius:9px; display:grid; place-items:center; flex:none }
+.deskplus { background:var(--raised); color:var(--muted) } .deskplus:hover { color:var(--text) }
+.desksend { background:var(--text); color:var(--pane) } .desksend:disabled { opacity:.3 }
+.deskatts { display:flex; flex-wrap:wrap; gap:6px }
+.deskatt { display:inline-flex; align-items:center; gap:6px; max-width:280px; height:26px; padding:0 4px 0 9px; border-radius:8px; background:var(--raised); color:var(--muted); font-size:12px }
+.deskatt b { font-weight:500; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.deskatt button { width:18px; height:18px; border-radius:5px; color:var(--faint) } .deskatt button:hover { color:var(--text); background:var(--line) }
+.deskask .grow { flex:1 }
+.desk .shead > b { flex:1 }
+.desk .shead .ib[aria-pressed="true"] { color:var(--text); background:var(--raised) }
+.brpop > .btn.go { align-self:flex-end; margin-top:8px }
+.deskask .g, .deskkinds .g { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.deskwhy { max-width:660px; margin:10px 0 0; color:var(--faint); font-size:12px; text-align:center }
+.deskauto { font-style:normal; font-size:11px; font-weight:600; color:var(--muted); background:var(--line); padding:0 5px; border-radius:4px; margin-right:2px }
+.deskkinds { width:100%; max-width:660px; display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; margin-top:22px }
+.deskkinds button { text-align:left; padding:12px 14px; border-radius:12px; border:1px solid var(--line); display:flex; flex-direction:column; gap:2px }
+.deskkinds button:hover { border-color:var(--line2); background:color-mix(in srgb, var(--raised) 40%, transparent) }
+.deskkinds .g { color:var(--muted); margin-bottom:6px }
+.deskkinds b { font-weight:550; font-size:13px }
+.deskkinds small { color:var(--faint); font-size:12px; line-height:1.35 }
+.nv[aria-current="true"] .g.line.desk { stroke-width:2.1 }
+.qchat .deskacts { margin-left:auto; display:flex; gap:6px }
+.deskbtn { display:inline-flex; align-items:center; gap:6px; padding:3px 9px; border-radius:7px; border:1px solid var(--line2); color:var(--muted); font-size:12px }
+.deskbtn:hover:not(:disabled) { color:var(--text); background:var(--raised) }
+.deskbtn:disabled { opacity:.45 }
+.deskbtn .g { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
 .plist svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
 .pdot { display:inline-block; width:9px; height:9px; border-radius:2px; background:var(--c) }
 .ptab:hover { color:var(--text); background:color-mix(in srgb, var(--chrome) 50%, transparent) }
@@ -1327,6 +1368,32 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .brpick .brhead { flex-direction:column; align-items:flex-start; gap:2px; padding:2px 6px 6px }
 .brpick .brhead small { color:var(--muted); font-size:12px }
 .brnew:hover:not(:disabled) { background:var(--raised); color:var(--text) }
+.brpop .wtseg { display:flex; align-self:stretch; margin:0 2px } .wtseg button { flex:1; display:flex; align-items:center; justify-content:center; gap:6px }
+.wtseg em { font-style:normal; font-size:10.5px; padding:0 5px; border-radius:8px; line-height:15px; background:color-mix(in srgb, currentColor 14%, transparent) }
+.wtpop .hint { color:var(--faint); font-size:11px; padding:0 8px }
+.wtpop .brpick.inner { width:auto; padding:0 }
+.wtl .brsec { margin-top:4px }
+.wtr { position:relative; border-radius:6px }
+.wtr:hover, .wtr.on { background:var(--raised) }
+.wtr.on { box-shadow:inset 2px 0 0 var(--new) }
+.wtr > button { width:100%; display:flex; flex-direction:column; gap:2px; padding:6px 10px; text-align:left; min-width:0 }
+.wtr > button:disabled { opacity:.6 }
+.wtr .l1, .wtr .l2 { display:flex; align-items:center; gap:7px; min-width:0; width:100% }
+.wtr .l1 b { flex:1; min-width:0; font:500 12px var(--mono); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.wtr.top .l1 b { font-family:inherit; font-size:12.5px }
+.wtr .l1 > .g { width:14px; height:14px; flex:none; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; color:var(--muted) }
+.wtr .m { display:flex; align-items:center; gap:5px; font:11px var(--mono); color:var(--muted) }
+.wtr .ck { width:13px; height:13px; fill:none; stroke:var(--ok); stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round }
+.wtr .chg { flex:none; font:10.5px var(--mono); color:var(--muted) }
+.wtr .chg i { font-style:normal } .wtr .chg .add { color:var(--ok) } .wtr .chg .del { color:var(--err) }
+.wtr .l2 { padding-left:14px; font-size:11px; color:var(--faint) }
+.wtr .what { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.wtr .ab { flex:none; font-family:var(--mono); font-size:10.5px }
+.wtr .acts { position:absolute; right:6px; top:5px; display:none; gap:4px }
+.wtr:hover .acts { display:flex }
+.wtr:hover .chg { visibility:hidden }
+.wtr .acts button { font-size:11px; padding:1px 7px; border-radius:5px; border:1px solid var(--line2); background:var(--pane); color:var(--muted) }
+.wtr .acts button:hover:not(:disabled) { color:var(--text); border-color:var(--muted) }
 
 /* ---------- onboarding + profile ---------- */
 .avatar { align-self:center; margin:-8px 12px 0 auto; width:26px; height:26px; border-radius:50%; display:grid; place-items:center; background:var(--brand); color:#fff; font-weight:700; font-size:12px; -webkit-app-region:no-drag }
@@ -2260,6 +2327,8 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .rbar > * { flex:none }
 .rbar > .grow { flex:1 }
 .rsep { width:1px; height:18px; background:var(--line2) }
+.rail .rsep.h { width:36px; height:1px; margin:6px 0 }
+.twins .rail .rsep.h { width:24px }
 .rmain .ib small.cnt { min-width:18px; padding:0 5px; border-radius:9px; background:color-mix(in srgb, currentColor 18%, transparent); font-size:11px; font-weight:700; text-align:center }
 .sscroll > .loader { background:none; padding:40px 0 }
 .sscroll > .loader .guys { gap:10px } .sscroll > .loader .pet { width:34px } .sscroll > .loader p { font-size:12px }
@@ -3416,6 +3485,12 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .yo-page { flex:1; overflow:auto; min-width:0 }
 .yo-hdr { display:flex; align-items:center; gap:14px; padding:18px 40px 0 }
 .yo-hdr .ttl { font-size:18px; font-weight:650; letter-spacing:-.01em }
+.yo-tabs { display:flex; gap:22px }
+.yo-tabs button { font-size:18px; font-weight:650; letter-spacing:-.01em; color:var(--faint) }
+.yo-tabs button[aria-selected="true"] { color:var(--text) }
+.view.yo.yo-sk { flex-direction:column }
+.yo-sk > .yo-hdr { padding-bottom:14px; border-bottom:1px solid var(--line) }
+.yo-sk > .view.skills { flex:1; min-height:0 }
 .yo-hdr .back { display:flex; align-items:center; gap:2px; color:var(--faint); font-size:13px }
 .yo-hdr .back:hover { color:var(--text) }
 .yo-fl { font-size:13px; color:var(--muted); font-weight:500; margin-bottom:8px }

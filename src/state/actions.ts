@@ -78,7 +78,7 @@ export async function boot() {
       } catch {}
   })
   useApp.subscribe(freshBeside)
-  void refreshQuick()
+  void refreshQuick().then(() => void (prefs.startIn === 'desk' && openQuick())) // not a developer: the app opens on Desk
   void refreshCal()
   void call('agents:outdated').then((outdated) => set({ outdated })) // asks npm: not in the way of the window
   void takeFiles()
@@ -312,7 +312,7 @@ export async function refreshTeams() {
 
 /** The Teams tab of the Workflows view, on a team ('new': an empty one). */
 export function openTeam(id: string | 'new' | null) {
-  set({ view: 'skills', skillsTab: 'teams', teamSel: id })
+  set({ view: 'you', youPage: 'skills', skillsTab: 'teams', teamSel: id })
 }
 
 /** Open a workflow in its view, with one of its runs beside it. */
@@ -993,7 +993,39 @@ export async function openQuick(chatId?: string) {
   if (chatId && !get().quick.includes(chatId)) await refreshQuick()
   const { quick, chats, quickSel } = get()
   const id = chatId ?? (quickSel && chats[quickSel] ? quickSel : quick.find((x) => !chats[x]?.meta.done) ?? quick[0] ?? null)
-  set({ view: 'quick', quickSel: id })
+  set({ view: 'quick', quickSel: id, deskArts: false })
+}
+
+/* ---------- Desk: chats outside any project (the quick bar's land here too) ---------- */
+
+/** A new Desk chat, open, with `text` in its composer when given; its id. */
+export async function newDeskChat(text = '', model = defaultModel(), dirs?: string[]) {
+  if (!model) return void toast(t('Add an agent account first: open the model picker in any chat.'))
+  const meta = await call('chats:create', QUICK, model, undefined, dirs)
+  if (text) drafts.set(meta.id, { text, imgs: [] })
+  set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } }, quick: [meta.id, ...get().quick], quickSel: meta.id, view: 'quick', deskArts: false })
+  return meta.id
+}
+
+/**
+ * A chat moves to Desk (QUICK) or into project `pid` (in a new worktree on `branch` when given): it carries on there, the
+ * original ends with a note; opened where it went.
+ */
+export async function moveChat(chatId: string, pid: string, branch?: string) {
+  try {
+    const meta = await call('chats:move', chatId, pid, branch, !!branch)
+    await loadChat(meta.id)
+    if (pid === QUICK) return void (await refreshQuick(), await openQuick(meta.id))
+    await openProject(pid)
+    await keepInSessions(meta)
+    const w = get().ws[pid]
+    const pane = w && Object.values(w.panes).find((p) => p.chatId === meta.id)
+    const s = pane && w.sessions.find((x) => x.panes.includes(pane.sid))
+    set({ view: 'sessions' })
+    if (s) switchSession(pid, s.id)
+  } catch (err) {
+    toast(errText(err))
+  }
 }
 
 /** From the quick bar: into a running session, or a fresh session in the project on the bar's model. */

@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, Brain, YouApps, SlackState } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t, type Lang } from './i18n'
-import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release, Recap, WorktreeBranches, WorktreeStat } from './contracts'
+import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release, Recap, WorktreeBranches, WorktreeStat, WorktreeInfo } from './contracts'
 
 /** The editor's file provider gets errors as values, so VS Code can map them to its own codes. */
 export type Provided<T> = { ok: true; value: T } | { ok: false; code: string; message: string }
@@ -165,7 +165,8 @@ export interface Calls {
   /** A .tg's skill into this account as `name`; `replace` trashes a skill already there. */
   'skills:import': (accountId: string, text: string, name: string, replace?: boolean) => void
 
-  'chats:create': (projectId: string, model: ModelChoice, mode?: PermissionMode) => ChatMeta
+  /** `dirs`: folders outside its own the chat may read too (a meeting's, another project's). */
+  'chats:create': (projectId: string, model: ModelChoice, mode?: PermissionMode, dirs?: string[]) => ChatMeta
   'chats:fork': (id: string) => ChatMeta
   /** Cut the log just before user message `index` to resend it edited: the agents that took part from there start over from the kept log. */
   'chats:edit': (id: string, index: number) => void
@@ -177,6 +178,7 @@ export interface Calls {
   /** Back to the project folder, before the first message. */
   /** A started chat forked onto `branch` in a worktree; the original stays. Returns the copy. */
   'worktree:fork': (chatId: string, branch: string, create: boolean) => ChatMeta
+  'chats:move': (chatId: string, projectId: string, branch?: string, create?: boolean) => ChatMeta
   'worktree:local': (chatId: string) => void
   /** A shell pane into `branch`'s worktree, or back to the project folder without one: the folder. */
   'worktree:shell': (projectId: string, ptyId: string, branch?: string, create?: boolean) => string
@@ -185,6 +187,10 @@ export interface Calls {
   'worktree:stat': (chatId: string) => WorktreeStat | null
   /** Merges the chat's branch into the base in the project folder; returns the base. */
   'worktree:merge': (chatId: string) => string
+  /** The project's worktrees (its own folder left out), for the Worktrees tab of the branch popovers. */
+  'worktree:list': (projectId: string) => WorktreeInfo[]
+  /** Remove the worktree at `dir` when no open chat works there and it has nothing uncommitted (`force`: even so); its branch stays. */
+  'worktree:remove': (projectId: string, dir: string, force?: boolean) => void
   'chats:get': (id: string) => { meta: ChatMeta; entries: LogEntry[]; busy: boolean }
   /** Flush queued chat log writes before the app quits. */
   'chats:flush': () => void
@@ -208,6 +214,8 @@ export interface Calls {
   'chats:openOut': (projectId: string, name: string) => void
   /** Shows the project's .those-guys/out folder in Finder, creating it if needed. */
   'chats:openOutDir': (projectId: string) => void
+  /** Desk's folder: its chats' pastes and Artifacts are under it. */
+  'desk:dir': () => string
   /** Act on an Artifacts file: a paste name (<projectId>/<file>) or an out file name. copy puts an image or a text file's contents on the clipboard, else its path. */
   'chats:artifact': (projectId: string, name: string, op: 'copy' | 'reveal' | 'trash') => void
   'chats:model': (id: string, model: ModelChoice) => void
@@ -419,6 +427,8 @@ export interface Calls {
   'slack:channels': () => SlackChannel[]
   /** People to DM the meeting to. */
   'slack:people': () => SlackChannel[]
+  /** Post markdown to a channel id, a person's id (their DM) or 'me' (a DM to you). */
+  'slack:post': (to: string, text: string) => void
   /** The Slack app manifest to create the app from. */
   'slack:manifest': () => string
   /** Set or clear ('') who the meeting is for. */
@@ -644,18 +654,21 @@ export const ARGS: { [K in CallName]: string } = {
   'skills:trash': 's s',
   'skills:export': 's s',
   'skills:import': 's s s b?',
-  'chats:create': `s o ${MODES.join('|')}?`,
+  'chats:create': `s o ${MODES.join('|')}? s[]?`,
   'chats:fork': 's',
   'chats:edit': 's n',
   'chats:recap': 's',
   'worktree:branches': 's',
   'worktree:open': 's s b',
   'worktree:fork': 's s b',
+  'chats:move': 's s s? b?',
   'worktree:local': 's',
   'worktree:shell': 's s s? b?',
   'worktree:release': 's[]',
   'worktree:stat': 's',
   'worktree:merge': 's',
+  'worktree:list': 's',
+  'worktree:remove': 's s b?',
   'chats:get': 's',
   'chats:flush': '',
   'chats:send': 's s s[]?',
@@ -667,6 +680,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:out': 's',
   'chats:openOut': 's s',
   'chats:openOutDir': 's',
+  'desk:dir': '',
   'chats:artifact': 's s s',
   'chats:model': 's o',
   'chats:mode': `s ${MODES.join('|')}`,
@@ -798,6 +812,7 @@ export const ARGS: { [K in CallName]: string } = {
   'slack:disconnect': '',
   'slack:channels': '',
   'slack:people': '',
+  'slack:post': 's s',
   'slack:manifest': '',
   'meetings:mics': '',
   'meetings:stop': '',
@@ -929,6 +944,8 @@ export const PrefsPatchSchema = z.object({
   summarySkip: z.array(z.string().max(80)).max(100),
   console: z.boolean(),
   hidden: z.array(z.enum(['code', 'review', 'skills', 'artifacts', 'workflows', 'meetings', 'tasks'])),
+  startIn: z.enum(['desk', 'sessions']),
+  deskAuto: z.boolean(),
   taskBadge: z.boolean(),
   reviewBadge: z.boolean(),
   linear: z.boolean(),

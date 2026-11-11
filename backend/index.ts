@@ -208,9 +208,9 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
   }
 })
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
-const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:last', 'prs:state', 'prs:file', 'prs:context', 'prs:sourcesMissing', 'prs:copyScorecard', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'loops:state', 'loops:issues', 'loops:test', 'loops:memory', 'inbox:list', 'brain:get', 'brain:apps', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:jiraFields', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename', 'history:sync', 'history:prompts', 'install:missing', 'chats:commands', 'chats:complete', 'worktree:stat', 'worktree:branches', 'agents:outdated', 'links:take', 'antigravity:noAuto'])
+const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:last', 'prs:state', 'prs:file', 'prs:context', 'prs:sourcesMissing', 'prs:copyScorecard', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'loops:state', 'loops:issues', 'loops:test', 'loops:memory', 'inbox:list', 'brain:get', 'brain:apps', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:jiraFields', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename', 'history:sync', 'history:prompts', 'install:missing', 'chats:commands', 'chats:complete', 'worktree:stat', 'worktree:branches', 'worktree:list', 'agents:outdated', 'links:take', 'antigravity:noAuto'])
 // What the user typed stays out of the log.
-const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'slack:listen', 'brain:tell', 'brain:edit', 'tasks:connect', 'chats:send', 'chats:edit', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build', 'loops:setMemory'])
+const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'slack:listen', 'slack:post', 'brain:tell', 'brain:edit', 'tasks:connect', 'chats:send', 'chats:edit', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build', 'loops:setMemory'])
 
 // Imports run one at a time, so two at once can't bring in the same session twice.
 let queue: Promise<unknown> = Promise.resolve()
@@ -368,6 +368,7 @@ function registerIpc() {
     const path = chats.outPath(projectId, name)
     if (path) void desktop.openPath(path)
   })
+  handle('desk:dir', () => projectPath(QUICK))
   fallback('chats:openOutDir', (_e, projectId) => void desktop.openPath(chats.outDirMade(projectId)))
   fallback('chats:artifact', async (_e, projectId, name, op) => {
     const path = chats.artifactPath(projectId, name)
@@ -399,8 +400,8 @@ function registerIpc() {
     return versions.updateCmd(provider, projectPath(projectId), home)
   })
   // chats
-  handle('chats:create', (_e, projectId, model, mode) => {
-    const meta = chats.createChat(projectId, ModelChoiceSchema.parse(model), mode)
+  handle('chats:create', (_e, projectId, model, mode, dirs) => {
+    const meta = chats.createChat(projectId, ModelChoiceSchema.parse(model), mode, { title: 'New chat', ...(dirs?.length ? { dirs: dirs.map((d) => d.replace(/^~(?=\/|$)/, homedir())).filter((d) => existsSync(d)) } : {}) })
     if (projectId === QUICK) chats.send('quick:changed', null)
     return meta
   })
@@ -410,12 +411,15 @@ function registerIpc() {
   handle('worktree:branches', (_e, projectId) => worktrees.branches(projectId))
   handle('worktree:open', (_e, id, branch, create) => worktrees.openTree(id, branch, create))
   handle('worktree:fork', (_e, id, branch, create) => worktrees.forkToTree(id, branch, create))
+  handle('chats:move', (_e, id, projectId, branch, create) => worktrees.moveChat(id, projectId, branch, create))
   handle('worktree:local', (_e, id) => worktrees.toLocal(id))
   pty.onCwd((id, owner, cwd) => void worktrees.whereIs(owner, cwd).then((where) => chats.send('pty:where', { id, where }), () => {}))
   handle('worktree:shell', (_e, projectId, ptyId, branch, create) => worktrees.shellTree(projectId, ptyId, branch, create))
   handle('worktree:release', (_e, ids) => worktrees.release(ids))
   handle('worktree:stat', (_e, id) => worktrees.stat(id))
   handle('worktree:merge', (_e, id) => worktrees.merge(id))
+  handle('worktree:list', (_e, projectId) => worktrees.list(projectId))
+  handle('worktree:remove', (_e, projectId, dir, force) => worktrees.remove(projectId, dir, force))
   handle('chats:quick', () => chats.allChats().filter((m) => m.projectId === QUICK))
   handle('chats:get', (_e, id) => chats.getChat(id))
   handle('chats:flush', () => chats.flushLogs())
@@ -599,6 +603,7 @@ function registerIpc() {
   handle('slack:disconnect', () => slack.disconnectSlack())
   handle('slack:channels', () => slack.slackChannels())
   handle('slack:people', () => slack.slackPeople())
+  handle('slack:post', async (_e, to, text) => void (await slack.postSlack(to, text)))
   handle('slack:manifest', () => JSON.stringify(slack.MANIFEST, null, 2))
   handle('meetings:mics', () => meetings.listMics())
   handle('meetings:stop', () => meetings.stopMeeting())

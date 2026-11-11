@@ -4,6 +4,8 @@
 const INF = 'M12 12c-2-2.7-3.6-4-5.5-4a4 4 0 0 0 0 8c1.9 0 3.5-1.3 5.5-4c2 2.7 3.6 4 5.5 4a4 4 0 0 0 0-8c-1.9 0-3.5 1.3-5.5 4z'
 
 const RAIL = {
+  // Desk: three lines of a note, the last one short
+  desk: <><path className="l1" d="M4 6h16" /><path className="l2" d="M4 12h16" /><path className="l3" d="M4 18h10" /></>,
   sessions: <><path className="f bub" d="M5 4.5h14a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5h-7l-4.5 3.5v-3.5H5A2.5 2.5 0 0 1 2.5 15V7A2.5 2.5 0 0 1 5 4.5z" /><g className="k" strokeWidth="2.4"><path className="d" d="M8 11h.01" /><path className="d" d="M12 11h.01" /><path className="d" d="M16 11h.01" /></g></>,
   code: <><rect className="f" x="2.5" y="4" width="19" height="16" rx="3" /><path className="k l" d="M9.5 9.5L7 12l2.5 2.5" /><path className="k r" d="M14.5 9.5L17 12l-2.5 2.5" /></>,
   review: <><circle className="f" cx="6" cy="6" r="2.5" /><circle className="f" cx="18" cy="18" r="2.5" /><path d="M6 8.5V21" /><path className="wire" d="M11 6h5a2 2 0 0 1 2 2v7.5" /><path className="arr" d="M13.5 3.5L11 6l2.5 2.5" /></>,

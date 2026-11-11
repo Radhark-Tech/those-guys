@@ -116,7 +116,7 @@ export interface AppState {
   /** You: what those guys knows about you (null until loaded). */
   brain: Brain | null
   /** You: the Slack page open instead of the overview. */
-  youPage: 'home' | 'slack'
+  youPage: 'home' | 'slack' | 'skills'
   /** The steps that connect Slack, or let it start loops, open over whatever is shown. */
   slackSheet: boolean
   teams: Team[]
@@ -144,6 +144,8 @@ export interface AppState {
   /** The quick bar's chats (no project), newest first, and the one open in the Quick tab. */
   quick: string[]
   quickSel: string | null
+  /** Desk shows its Artifacts instead of a chat. */
+  deskArts: boolean
   chats: Record<string, ChatState>
   /** Projects with a reply that finished while no side showed them: their tab has a dot until opened. */
   doneTabs: string[]
@@ -198,6 +200,7 @@ export const useApp = create<AppState>(() => ({
   ws: {},
   quick: [],
   quickSel: null,
+  deskArts: false,
   chats: {},
   limits: {},
   git: {},
@@ -400,6 +403,33 @@ export function defaultModel(): ModelChoice | null {
   if (!first) return null
   const model = first.models[0]
   return { accountId: first.account.id, model: model.id, effort: model.efforts.includes('high') ? 'high' : model.efforts[0] ?? 'medium' }
+}
+/** Most capable first: Auto tries Claude's accounts, then Codex's, Antigravity's, OpenCode's. */
+const RANK: Record<string, number> = { claude: 0, codex: 1, antigravity: 2, opencode: 3 }
+/**
+ * Desk's Auto: the most capable agent with room left today, on its account that used the least (its 5-hour window, or its
+ * week when that's fuller), its own default model at medium effort; and why, in a line. Accounts at 90% or more wait
+ * unless every one is. ponytail: a fixed ranking of agents; per-model capability if they start overlapping.
+ */
+export function autoModel(): { model: ModelChoice; why: string } | null {
+  const { accounts, limits } = get()
+  const used = (id: string) => {
+    const r = ['five_hour', 'seven_day'].map((k) => limits[`${id}:${k}`]).filter((x) => x?.utilization != null && (!x.resetsAt || x.resetsAt * 1000 > Date.now()))
+    return r.length ? Math.max(...r.map((x) => x!.utilization!)) : 0 // no reading yet: nothing used
+  }
+  const all = accounts.filter((e) => e.models.length && RANK[e.account.provider] != null)
+  if (!all.length) return null
+  const roomy = all.filter((e) => used(e.account.id) < 0.9)
+  const pick = [...(roomy.length ? roomy : all)].sort((a, b) => RANK[a.account.provider] - RANK[b.account.provider] || used(a.account.id) - used(b.account.id))[0]
+  const id = pick.default && pick.models.some((m) => m.id === pick.default) ? pick.default : pick.models[0].id
+  const efforts = pick.models.find((m) => m.id === id)?.efforts ?? []
+  const effort = efforts.includes('medium') ? 'medium' : efforts[Math.floor(efforts.length / 2)] ?? 'medium'
+  const same = all.filter((e) => e.account.provider === pick.account.provider).length
+  const pct = Math.round(used(pick.account.id) * 100)
+  const why = same > 1
+    ? t('{used}% used today, the least of your {n} {agent} accounts', { used: pct, n: same, agent: AGENT_NAME[pick.account.provider] })
+    : t('{used}% used today', { used: pct })
+  return { model: { accountId: pick.account.id, model: id, effort }, why }
 }
 export const rememberModel = ({ ultracode, ...m }: ModelChoice) => {
   try {

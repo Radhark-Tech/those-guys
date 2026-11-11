@@ -176,12 +176,13 @@ fn valid_pref(key: &str, value: &Value) -> bool {
     match key {
         "mcp" | "awake" | "notify" | "doneTab" | "notifyDone" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
         | "snapshots" | "console" | "portSuggest" | "autocomplete" | "taskBadge" | "reviewBadge" | "autoSummary"
-        | "steps" | "linear" | "recap" | "autoHandoff" | "handoffTip" => value.is_boolean(),
+        | "steps" | "linear" | "recap" | "autoHandoff" | "handoffTip" | "deskAuto" => value.is_boolean(),
         "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "monoFont" | "sound"
         | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
         "handoffAt" => value.as_u64().is_some_and(|pct| (50..=95).contains(&pct)),
         "loopRoom5h" | "loopRoomWeek" => value.as_u64().is_some_and(|pct| (10..=100).contains(&pct)),
         "recapStyle" => matches!(value.as_str(), Some("card" | "line")),
+        "startIn" => matches!(value.as_str(), Some("desk" | "sessions")),
         "worktreeAt" => matches!(value.as_str(), Some("app" | "beside" | "custom")),
         "worktreeDir" => value.as_str().is_some_and(|dir| dir.len() <= 1000),
         "editor" => value.is_object(),

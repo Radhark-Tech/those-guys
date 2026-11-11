@@ -1,14 +1,14 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { useApp, curSession, acctColor, shown, sideSession, sideSid, SideCtx, type ChatState } from '../state/store'
-import { addPane, closePane, focusPane, focusSide, forkChat, movePane, recolorPane, renamePane, setTree, swapPanes, toggleZoom } from '../state/actions'
+import { addPane, closePane, focusPane, focusSide, forkChat, moveChat, movePane, recolorPane, renamePane, setTree, swapPanes, toggleZoom } from '../state/actions'
 import { isLeaf, leaves, setSizes, type Node, type Side, type Split } from './tree'
 import { menuAt, openMenu, type MenuItem } from '../ui'
 import { call, kbd } from '../api'
 import { ShellPane } from './ShellPane'
-import { ChatPane, AUTO_ICON, CHAT_ICON, FORK_ICON, HANDOFF_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from './ChatPane'
+import { ChatPane, AUTO_ICON, CHAT_ICON, DESK_ICON, FORK_ICON, HANDOFF_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from './ChatPane'
 import { setPref, useHandoffPrefs } from '../chrome/Onboarding'
 import { BranchChip } from './Worktree'
-import { CONSOLE } from '../../shared/types'
+import { CONSOLE, QUICK } from '../../shared/types'
 import { t } from '../../shared/i18n'
 
 const Ico = ({ d }: { d: string }) => <svg className="g" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
@@ -104,6 +104,8 @@ export function paneMenu(pid: string, sid: number | null): MenuItem[] {
     ...(focus != null && focus !== sid && !zoomed ? [{ icon: '⇄', label: t('Swap with focused pane'), onClick: () => swapPanes(pid, sid, focus) }] : []),
     // a worker is its orchestrator's to run
     ...(pane.kind === 'chat' && !useApp.getState().chats[pane.chatId ?? '']?.meta.lead ? [{ icon: FORK_ICON, label: t('Fork chat'), onClick: () => forkChat(pid, sid) }] : []),
+    // a chat that turned out not to be about this project's code: on to Desk, history and all
+    ...(pane.kind === 'chat' && pane.chatId && pid !== CONSOLE && pid !== QUICK && !useApp.getState().chats[pane.chatId]?.meta.lead && !useApp.getState().chats[pane.chatId]?.meta.team ? [{ icon: DESK_ICON, label: t('Move to Desk'), onClick: () => void moveChat(pane.chatId!, QUICK) }] : []),
     { icon: SPLIT_RIGHT, label: t('Split right'), kbd: '⌘D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },
     { icon: SPLIT_DOWN, label: t('Split down'), kbd: '⌘⇧D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' }) },
     ...(s?.panes.length === 1 ? [] : [{ icon: zoomed ? UNFULL : FULL, label: zoomed ? t('Exit full size') : t('Full size'), kbd: '⌘⇧↩', onClick: () => toggleZoom(pid, sid) }]),

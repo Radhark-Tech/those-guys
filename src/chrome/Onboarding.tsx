@@ -14,8 +14,8 @@ import { ModelPicker } from '../panes/ModelPicker'
 import { savedMeetModel } from '../meetings/Meetings'
 import { editorPrefs, onEditorPrefs, setEditorPref, LINTERS } from '../code/editorPrefs'
 import { CalendarSettings } from '../meetings/Calendar'
-import { addPane, applyDark, applyLight, applyTheme, importHistory, refreshAccounts, refreshMeetings, updateAgent } from '../state/actions'
-import { acctLogo, acctName, effortLabel, modelLabel, set, toast, useApp } from '../state/store'
+import { addPane, applyDark, applyLight, applyTheme, importHistory, openQuick, refreshAccounts, refreshMeetings, updateAgent } from '../state/actions'
+import { acctLogo, acctName, autoModel, defaultModel, effortLabel, modelLabel, set, toast, useApp } from '../state/store'
 import { importEditorLook } from './LookPrompt'
 import { KnowStep } from '../you/You'
 
@@ -28,7 +28,7 @@ const STEPS: Step[] = ['name', 'role', 'sync', 'notify', 'look', 'know', 'import
 const ROLES: [Role, string, RailSection[]][] = [
   ['engineer', t('Software engineer'), []],
   ['designer', t('Designer'), ['code', 'review']],
-  ['pm', t('Product manager'), ['code', 'review', 'skills', 'artifacts', 'workflows']],
+  ['pm', t('Product manager'), ['code', 'review', 'artifacts', 'workflows']],
   ['sales', t('Sales'), ['code', 'review', 'workflows']],
 ]
 
@@ -57,6 +57,10 @@ export const usePrefsLoaded = () => useProfile((s) => s.prefs !== null)
 /** Loops stop at these % of an account's 5h window and week, keeping the rest for you. */
 export const useLoopRoom = (): [number, number] => [useProfile((s) => s.prefs?.loopRoom5h ?? 80), useProfile((s) => s.prefs?.loopRoomWeek ?? 90)]
 export const consoleOn = () => useProfile.getState().prefs?.console === true
+/** Desk picks its model by itself; on unless turned off. */
+export const useDeskAuto = () => useProfile((s) => s.prefs?.deskAuto) !== false
+/** A new Desk chat's model: Auto's pick, or the last one used when Auto is off. */
+export const deskModel = () => (useProfile.getState().prefs?.deskAuto !== false && autoModel()?.model) || defaultModel()
 const SHOWN: RailSection[] = []
 /** The sidebar sections turned off in Settings. */
 export const useHidden = () => useProfile((s) => s.prefs?.hidden) ?? SHOWN
@@ -310,7 +314,7 @@ function RoleStep({ back, next }: { back: () => void; next: (r: Role) => void })
       )}
       <div className="acts">
         <button className="btn ghost" onClick={back} style={{ marginRight: 'auto' }}>{t('Back')}</button>
-        <button className="btn go" disabled={!role} onClick={() => { setPref({ hidden: off }); next(role!) }}>{t('Continue')}</button>
+        <button className="btn go" disabled={!role} onClick={() => { setPref({ hidden: off, startIn: role === 'engineer' ? 'sessions' : 'desk' }); if (role !== 'engineer') void openQuick(); next(role!) }}>{t('Continue')}</button>
       </div>
     </>
   )
@@ -456,7 +460,7 @@ export function Onboarding() {
   )
 }
 
-const SECTIONS: [RailSection, string][] = [['code', t('Code')], ['review', t('Review')], ['skills', 'Skills'], ['artifacts', t('Artifacts')], ['workflows', t('Loops')], ['meetings', t('Meetings')], ['tasks', t('Tasks')]]
+const SECTIONS: [RailSection, string][] = [['code', t('Code')], ['review', t('Review')], ['artifacts', t('Artifacts')], ['workflows', t('Loops')], ['meetings', t('Meetings')], ['tasks', t('Tasks')]]
 
 /** Which sections the sidebar shows: all but Sessions can go, and the Console is off until turned on. */
 /** What the status bar at the bottom of the window shows. */
@@ -478,6 +482,8 @@ function BarSettings() {
 
 function SidebarSettings() {
   const on = useConsole()
+  const startDesk = useProfile((s) => s.prefs?.startIn === 'desk')
+  const deskAuto = useDeskAuto()
   const hidden = useHidden()
   const badge = useTaskBadge()
   const reviewBadge = useReviewBadge()
@@ -490,6 +496,8 @@ function SidebarSettings() {
       {!hidden.includes('review') && <Toggle on={reviewBadge} set={(v) => setPref({ reviewBadge: v })} label={t('Count unsent reviews on Review')} hint={t('The number on Review in the sidebar: PRs with comments not sent to GitHub yet. Right-click Review to mark them read.')} />}
       {!hidden.includes('tasks') && <Toggle on={badge} set={(v) => setPref({ taskBadge: v })} label={t('Count new tasks on Tasks')} hint={t('The number on Tasks in the sidebar: action items just in from meetings, not sorted yet.')} />}
       {!hidden.includes('tasks') && <Toggle on={linear} set={(v) => setPref({ linear: v })} label={t('Linear in Tasks')} hint={t('Linear among the sources in Tasks, to connect it. Once connected it stays.')} />}
+      <Toggle on={deskAuto} set={(v) => setPref({ deskAuto: v })} label={t('Desk picks the model')} hint={t('Each new Desk chat starts on your most capable agent, on the account with the most room left today, at medium effort. Off: the model you used last.')} />
+      <Toggle on={startDesk} set={(v) => setPref({ startIn: v ? 'desk' : 'sessions' })} label={t('Open on Desk')} hint={t('The app starts on Desk, your chats outside any project, instead of the last project.')} />
       <Toggle on={on} set={(v) => setPref({ console: v })} label={t('Console')} hint={kbd(t('A sidebar item (⌘8) with terminals and split panes that need no project, opened in your home folder.'))} />
     </div>
   )

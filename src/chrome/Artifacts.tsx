@@ -3,7 +3,7 @@ import { call, OS } from '../api'
 import { openInCode, openProject, revealChat } from '../state/actions'
 import { get, set, toast } from '../state/store'
 import { confirmDlg, openMenu, viewImages } from '../ui'
-import type { Paste } from '../../shared/types'
+import { QUICK, type Paste } from '../../shared/types'
 import { t, dateLocale } from '../../shared/i18n'
 
 /** One row: a pasted image (file = <projectId>/<name>), a dropped file (<projectId>/<8 hex>/<name>) or a file agents saved in .those-guys/out (file = its name). */
@@ -43,13 +43,14 @@ const Svg = ({ d }: { d: keyof typeof ICON }) => <svg className="g" viewBox="0 0
 let want: string | null = null
 /** A chat's link to Artifacts: the project's Artifacts view, with `name` selected when it's one of them. */
 export async function showArtifact(pid: string, name: string) {
-  if (!get().projects.some((p) => p.id === pid)) return // a quick or meeting chat has no Artifacts
+  if (pid === QUICK) return (want = name || null, set({ view: 'quick', deskArts: true }), dispatchEvent(new Event('tg-artifact')))
+  if (!get().projects.some((p) => p.id === pid)) return // a meeting chat has no Artifacts
   want = name || null
   if (get().active !== pid) await openProject(pid)
   set({ view: 'artifacts' })
   dispatchEvent(new Event('tg-artifact')) // already open: reload, the file may be new
 }
-const wanted = (items: Item[], w: string) => items.find((i) => i.file === w) ?? items.find((i) => i.name === w || i.name.startsWith(`${w}.`))
+const wanted = (items: Item[], w: string) => items.find((i) => i.file === w) ?? items.find((i) => i.name === w || i.name.startsWith(`${w}.`) || i.name.endsWith(`/${w}`)) // a Desk chat's are in its own folder
 
 /** Images pasted into this project's chats (.those-guys/pastes) and files agents saved (.those-guys/out), as a file list with a preview. */
 export function ArtifactsView({ pid }: { pid: string }) {
@@ -61,6 +62,8 @@ export function ArtifactsView({ pid }: { pid: string }) {
   const setLayout = (l: Layout) => { localStorage.setItem(LAYOUT_KEY, l); setLayoutState(l) }
   const [sel, setSel] = useState<string | null>(null)
   const list = useRef<HTMLDivElement>(null)
+  const [deskDir, setDeskDir] = useState('')
+  useEffect(() => void (pid === QUICK && call('desk:dir').then(setDeskDir)), [pid])
   const load = () => Promise.all([call('chats:pastes', pid), call('chats:out', pid)]).then(([ps, os]) => {
     const all = [
       ...ps.map((p) => ({ file: p.name, name: p.name.split('/').pop()!, ts: p.ts, size: p.size, out: false, sent: p.sent })),
@@ -86,7 +89,7 @@ export function ArtifactsView({ pid }: { pid: string }) {
   }, [pid])
 
   if (!items) return <div className="view welcome" />
-  const root = `${get().projects.find((p) => p.id === pid)?.path}/.those-guys`
+  const root = `${pid === QUICK ? deskDir : get().projects.find((p) => p.id === pid)?.path}/.those-guys`
   const dir = `${root}/out`
   const path = (i: Item) => i.out ? `${root}/out/${i.name}` : `${root}/pastes/${i.file.slice(pid.length + 1)}`
   const outs = items.filter((i) => i.out).length

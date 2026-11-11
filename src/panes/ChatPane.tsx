@@ -1056,6 +1056,8 @@ export const SHELL_ICON = <G><path d="M5 7l5 5-5 5M12 17h7" /></G>
 export const TEAM_ICON = <G><rect x="9" y="3" width="6" height="5" rx="1.2" /><rect x="3" y="16" width="6" height="5" rx="1.2" /><rect x="15" y="16" width="6" height="5" rx="1.2" /><path d="M12 8v4M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2" /></G>
 export const HANDOFF_ICON = <G><path d="M5 5v14M9 12h11M15 7l5 5-5 5" /></G>
 export const AUTO_ICON = <G><path d="M4 12a8 8 0 0 1 13.7-5.6L20 9M20 4v5h-5M20 12a8 8 0 0 1-13.7 5.6L4 15M4 20v-5h5" /></G>
+/** A chat leaving for Desk: an arrow onto a desk top. */
+export const DESK_ICON = <G><path d="M3 15h18M6 15v5M18 15v5M12 3v8M8.5 7.5 12 11l3.5-3.5" /></G>
 export const FORK_ICON = <G><circle cx="6" cy="5" r="2" /><circle cx="18" cy="5" r="2" /><circle cx="12" cy="19" r="2" /><path d="M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7M12 12v5" /></G>
 const PLUS_ICON = <G><path d="M12 5v14M5 12h14" /></G>
 const EDIT_ICON = <G><path d="M4 20h4L19 9l-4-4L4 16z" /></G>

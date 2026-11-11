@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { pickedModels, setPickedModels, shownModels } from './store'
+import { autoModel, pickedModels, set, setPickedModels, shownModels } from './store'
 import type { Account, ModelInfo } from '../../shared/types'
 
 beforeEach(() => {
@@ -42,4 +42,17 @@ test('legacy free selections are retained until explicitly replaced, including b
 
 test('other providers keep their full model lists', () => {
   expect(shownModels({ ...entry, account: { ...entry.account, provider: 'claude' } })).toEqual(entry.models)
+})
+
+test("Desk's Auto takes the most capable agent's least used account, skipping ones near their limit, at medium effort", () => {
+  const m = (id: string) => ({ id, label: id, efforts: ['low', 'medium', 'high'] }) as ModelInfo
+  const acct = (id: string, provider: string) => ({ account: { id, provider, label: id } as Account, models: [m('best'), m('small')], default: 'best' })
+  const until = Date.now() / 1000 + 3600
+  const lim = (id: string, five: number, week = 0) => ({ [`${id}:five_hour`]: { accountId: id, kind: 'five_hour', utilization: five, resetsAt: until, status: '' }, [`${id}:seven_day`]: { accountId: id, kind: 'seven_day', utilization: week, resetsAt: until, status: '' } })
+  set({ accounts: [acct('codex', 'codex'), acct('c1', 'claude'), acct('c2', 'claude'), acct('c3', 'claude')], limits: { ...lim('c1', 0.4), ...lim('c2', 0.1, 0.95), ...lim('c3', 0.2), ...lim('codex', 0) } })
+  const a = autoModel()!
+  expect(a.model).toEqual({ accountId: 'c3', model: 'best', effort: 'medium' }) // c2 has the emptier window but its week is full
+  expect(a.why).toContain('20%')
+  set({ limits: { ...lim('c1', 0.95), ...lim('c2', 0.92), ...lim('c3', 0.99) } })
+  expect(autoModel()!.model.accountId).toBe('codex') // every Claude account is near its limit
 })

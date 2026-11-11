@@ -3,12 +3,12 @@
 // at once. Once the chat starts, a worktree chat stays where it is, and a strip over the composer shows what its branch
 // changed, with Merge and Open PR. A shell pane's header has the same chip (`sid`): Worktree moves the shell there.
 import { useEffect, useState } from 'react'
-import { useApp, get, toast } from '../state/store'
-import { forkToWorktree, moveShell, refreshGit } from '../state/actions'
+import { useApp, get, set, toast, curSession } from '../state/store'
+import { forkToWorktree, moveShell, newSession, refreshGit, revealChat } from '../state/actions'
 import { call, errText, OS } from '../api'
 import { closePop, confirmDlg, menuAt, popAt } from '../ui'
 import { BranchPop } from '../chrome/Chrome'
-import type { WorktreeBranches, WorktreeStat } from '../../shared/contracts'
+import type { WorktreeBranches, WorktreeInfo, WorktreeStat } from '../../shared/contracts'
 import { t } from '../../shared/i18n'
 
 const G = ({ d, className }: { d: string; className?: string }) => <svg className={className ?? 'g'} viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>
@@ -43,13 +43,13 @@ export function BranchChip({ pid, chatId = '', sid, started }: { pid: string; ch
   if (tree)
     return (
       <button className={`brc wt${started ? ' locked' : ''}`} title={t('Works on {branch} in a worktree of its own', { branch: tree.branch })}
-        onClick={(e) => (started ? lockedMenu(e.currentTarget) : popAt(e.currentTarget, <BranchPicker pid={pid} chatId={chatId} sid={sid} />))}>
+        onClick={(e) => (started ? lockedMenu(e.currentTarget) : popAt(e.currentTarget, sid != null ? <ShellWhere pid={pid} sid={sid} /> : <BranchPicker pid={pid} chatId={chatId} />))}>
         <G d={BRANCH} /><b>{tree.branch}</b><span className="wtb">{t('worktree')}</span><G d={started ? LOCK : CHEV} className={started ? 'g lock' : 'g chev'} />
       </button>
     )
   return (
     <button className="brc" title={[git?.branch, git?.dirty ? t('{n} uncommitted files in the project folder', { n: git.dirty }) : sid != null ? t('Where this shell is') : t('Where this chat works')].filter(Boolean).join(' · ')}
-      onClick={(e) => { const el = e.currentTarget; popAt(el, started ? <BranchPop pid={pid} onTree={() => popAt(el, <BranchPicker pid={pid} chatId={chatId} fork />)} /> : <BranchPicker pid={pid} chatId={chatId} sid={sid} />) }}>
+      onClick={(e) => { const el = e.currentTarget; popAt(el, started ? <BranchPop pid={pid} onTree={() => popAt(el, <BranchPicker pid={pid} chatId={chatId} fork />)} /> : sid != null ? <ShellWhere pid={pid} sid={sid} /> : <BranchPicker pid={pid} chatId={chatId} />) }}>
       <G d={BRANCH} /><b>{git?.branch || t('detached')}</b>{!!git?.dirty && <span className="dirty" />}<G d={CHEV} className="g chev" />
     </button>
   )
@@ -60,9 +60,9 @@ export function BranchChip({ pid, chatId = '', sid, started }: { pid: string; ch
  * its own. `fork`: the chat started already, so only Worktree, and a copy of it goes there. `sid`: a shell pane's, which
  * moves to the folder picked.
  */
-function BranchPicker({ pid, chatId, sid, fork }: { pid: string; chatId: string; sid?: number; fork?: true }) {
+function BranchPicker({ pid, chatId, sid, fork, only }: { pid: string; chatId: string; sid?: number; fork?: true; only?: 'local' | 'tree' }) {
   const tree = useApp((s) => (sid != null ? s.ws[pid]?.panes[sid]?.tree : s.chats[chatId]?.meta.worktree))
-  const [where, setWhere] = useState<'local' | 'tree'>(tree || fork ? 'tree' : 'local')
+  const [where, setWhere] = useState<'local' | 'tree'>(only ?? (tree || fork ? 'tree' : 'local'))
   const [b, setB] = useState<WorktreeBranches | null>(null)
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
@@ -140,8 +140,8 @@ function BranchPicker({ pid, chatId, sid, fork }: { pid: string; chatId: string;
   }
   const pick = rows[Math.min(sel, rows.length - 1)]
   return (
-    <div className="brpick">
-      {fork ? <div className="brhead"><b>{t('Continue in a worktree')}</b><small>{t('A fork of this chat works there; this one stays in the project folder.')}</small></div> : <div className="where" role="radiogroup" aria-label={t('Where this chat works')}>
+    <div className={`brpick${only ? ' inner' : ''}`}>
+      {only ? null : fork ? <div className="brhead"><b>{t('Continue in a worktree')}</b><small>{t('A fork of this chat works there; this one stays in the project folder.')}</small></div> : <div className="where" role="radiogroup" aria-label={t('Where this chat works')}>
         <button role="radio" aria-checked={where === 'local'} className="local" onClick={() => setWhere('local')}>
           <span><G d={FOLDER} />{t('Local')}</span><small>{t('In the project folder, alongside your own changes')}</small>
         </button>
@@ -210,6 +210,157 @@ export function WorktreeStrip({ chatId, busy }: { chatId: string; busy: boolean 
       <span className="grow" />
       <button className="btn" disabled={busy || working} onClick={merge}>{t('Merge into {base}', { base: st.base })}</button>
       <button className="btn go" disabled={busy || working} onClick={() => call('ship:start', chatId).catch((e) => toast(errText(e)))}>{t('Open PR')}</button>
+    </div>
+  )
+}
+
+const kindText = (k: WorktreeInfo['chats'][number]['kind']) => ({ chat: t('Chat'), loop: t('Loop run'), worker: t('Team worker'), workflow: t('Workflow run') })[k]
+
+/** A new chat working in `branch`'s worktree (`create`: a new branch from the base, in a new worktree). */
+export async function chatInTree(pid: string, branch: string, create = false) {
+  await newSession(pid, 'chat', true)
+  const w = get().ws[pid]
+  const s = curSession(w)
+  const chatId = s && s.panes.map((sid) => w.panes[sid]?.chatId).find(Boolean)
+  if (!chatId) return
+  set({ view: 'sessions' })
+  await call('worktree:open', chatId, branch, create)
+}
+
+/** The project's worktrees and how many, loaded when a branch popover opens. */
+export function useTrees(pid: string) {
+  const [trees, setTrees] = useState<WorktreeInfo[] | null>(null)
+  const load = () => call('worktree:list', pid).then(setTrees, () => setTrees([]))
+  useEffect(() => void load(), [pid])
+  return { trees, load }
+}
+
+/**
+ * The Worktrees tab of the branch popovers: the project folder, then each worktree with what's in it and what its
+ * branch changed. A chat's (no `sid`): a row opens its chat, or a new one there. A shell's: a row moves the shell there.
+ */
+export function WorktreeList({ pid, sid, q, trees, load }: { pid: string; sid?: number; q: string; trees: WorktreeInfo[] | null; load: () => Promise<unknown> }) {
+  const branch = useApp((s) => s.git[pid]?.branch)
+  const here = useApp((s) => (sid != null ? s.ws[pid]?.panes[sid]?.tree?.branch ?? '' : null))
+  const [busy, setBusy] = useState('')
+  const needle = q.trim().toLowerCase()
+  const list = (trees ?? []).filter((w) => !needle || (w.branch ?? w.dir).toLowerCase().includes(needle) || w.chats.some((c) => c.title.toLowerCase().includes(needle)))
+  const open = (w: WorktreeInfo) => w.chats.filter((c) => !c.done)
+  const run = async (label: string, f: () => Promise<unknown>, ok?: string) => {
+    setBusy(label)
+    try {
+      await f()
+      if (ok) toast(ok)
+      return true
+    } catch (e) {
+      toast(errText(e).split('\n')[0])
+      return false
+    } finally {
+      setBusy('')
+    }
+  }
+  const pick = async (w: WorktreeInfo | null) => {
+    if (sid != null) {
+      if ((w?.branch ?? '') === here) return closePop()
+      if (await run(t('Moving…'), () => moveShell(pid, sid, w?.branch))) (toast(w?.branch ? t('This shell is on {branch} in its worktree.', { branch: w.branch }) : t('This shell is in the project folder.')), closePop())
+      return
+    }
+    if (!w) return closePop()
+    const c = open(w)[0] ?? w.chats[0]
+    closePop()
+    if (c) return void revealChat(pid, c.id)
+    if (w.branch) void run('', () => chatInTree(pid, w.branch!))
+  }
+  const remove = (w: WorktreeInfo) => {
+    const go = (force: boolean) => run(t('Removing…'), () => call('worktree:remove', pid, w.dir, force), t('Removed the worktree of {branch}. The branch stays.', { branch: w.branch ?? w.dir })).then(load)
+    if (!w.files) return void go(false)
+    closePop()
+    confirmDlg({
+      title: t('Remove the worktree of {branch}?', { branch: w.branch ?? w.dir }),
+      body: t('It has {n} changed files not committed; they go with it. The branch and its commits stay.', { n: w.files }),
+      yes: t('Remove'),
+      onYes: () => void go(true),
+    })
+  }
+  const merged = (trees ?? []).filter((w) => w.merged && !open(w).length)
+  const clean = () => void run(t('Removing…'), async () => {
+    for (const w of merged) await call('worktree:remove', pid, w.dir, false)
+  }, merged.length === 1 ? t('Removed 1 merged worktree.') : t('Removed {n} merged worktrees.', { n: merged.length })).then(load)
+  return (
+    <div className="brlist wtl">
+      <div className={`wtr top${here === '' ? ' on' : ''}`}>
+        <button disabled={!!busy} onClick={() => void pick(null)}>
+          <span className="l1"><G d={FOLDER} /><b>{t('Project folder')}</b><span className="m">{branch}{(sid == null || here === '') && <G d={CHECK} className="g ck" />}</span></span>
+        </button>
+      </div>
+      <div className="brsec">
+        <span>{trees ? (trees.length ? t('Own folders') : t('No worktree yet')) : t('Loading…')}</span>
+        {merged.length > 0 && <button className="brnew" disabled={!!busy} onClick={clean} title={t('Remove the worktrees whose branch is in the base already, with nothing left over and no chat open. Their branches stay.')}>{t('Clean up merged')}</button>}
+      </div>
+      {list.map((w) => {
+        const live = open(w)
+        const c = live[0] ?? w.chats[0]
+        const state = live.some((x) => x.busy) ? 'busy' : w.merged ? 'merged' : w.files || w.ahead ? 'changed' : 'idle'
+        return (
+          <div key={w.dir} className={`wtr${sid != null && w.branch === here ? ' on' : ''}`} title={w.dir}>
+            <button disabled={!!busy} onClick={() => void pick(w)}>
+              <span className="l1">
+                <span className={`led ${state === 'busy' ? 'busy' : state === 'merged' ? 'off' : ''}`} style={{ ['--sc' as any]: state === 'busy' ? 'var(--tunnel)' : state === 'changed' ? 'var(--warn)' : 'var(--faint)' }} title={state === 'busy' ? t('Working') : state === 'merged' ? t('Merged, nothing left over') : state === 'changed' ? t('Has changes') : t('Nothing changed')} />
+                <b>{w.branch ?? t('detached')}</b>
+                {!!w.files && <span className="chg">{t('{n}f', { n: w.files })} <i className="add">+{w.add}</i> <i className="del">-{w.del}</i></span>}
+              </span>
+              <span className="l2">
+                <span className="what">{c ? `${kindText(c.kind)}: ${c.title || t('Untitled')}${live.length > 1 ? ` +${live.length - 1}` : ''}` : w.merged ? t('Merged, nothing open') : t('Nothing open')}</span>
+                {(!!w.ahead || !!w.behind) && <span className="ab">{[w.ahead && `↑${w.ahead}`, w.behind && `↓${w.behind}`].filter(Boolean).join(' ')}</span>}
+              </span>
+            </button>
+            <span className="acts">
+              {sid != null && c && <button onClick={() => (closePop(), void revealChat(pid, c.id))}>{t('Open chat')}</button>}
+              {sid == null && <button onClick={() => void call('fs:reveal', pid, w.dir).catch((e) => toast(errText(e)))}>{t('Reveal')}</button>}
+              {!live.length && <button disabled={!!busy} onClick={() => remove(w)}>{t('Remove')}</button>}
+            </span>
+          </div>
+        )
+      })}
+      {trees && !!trees.length && !list.length && <p className="sempty">{t('No worktree matches.')}</p>}
+      {busy && <p className="sempty">{busy}</p>}
+    </div>
+  )
+}
+
+/** A shell pane's branch chip: Worktrees (move the shell to one) or Branches (the project folder's branch). */
+function ShellWhere({ pid, sid }: { pid: string; sid: number }) {
+  const tree = useApp((s) => s.ws[pid]?.panes[sid]?.tree)
+  const path = useApp((s) => s.projects.find((p) => p.id === pid)?.path ?? '')
+  const [tab, setTab] = useState<'tree' | 'branch'>('tree')
+  const [q, setQ] = useState('')
+  const [making, setMaking] = useState(false)
+  const { trees, load } = useTrees(pid)
+  const dir = tree ? trees?.find((w) => w.branch === tree.branch)?.dir : path
+  return (
+    <div className="brpop wtpop">
+      <div className="brhead"><b>{t('Where this shell is')}</b><button onClick={closePop} aria-label={t('Close')}>×</button></div>
+      <TreeTabs tab={tab} setTab={(x) => (setTab(x), setMaking(false))} trees={trees?.length} />
+      {tab === 'branch' || making ? <BranchPicker key={tab + making} pid={pid} chatId="" sid={sid} only={making && tab === 'tree' ? 'tree' : 'local'} /> : <>
+        <input className="sfind" autoFocus value={q} placeholder={t('Find a worktree…')} aria-label={t('Find a worktree')} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && closePop()} />
+        <WorktreeList pid={pid} sid={sid} q={q} trees={trees} load={load} />
+        <small className="hint">{t('The shell moves to the one you pick. The chats there keep running.')}</small>
+        <hr />
+        <div className="brfoot">
+          <button className="brnew" onClick={() => setMaking(true)}>{t('+ New worktree…')}</button>
+          {dir && <button className="brnew" onClick={() => void navigator.clipboard.writeText(dir).then(() => toast(t('Copied')))}>{t('Copy path')}</button>}
+        </div>
+      </>}
+    </div>
+  )
+}
+
+/** Branches | Worktrees, with how many worktrees. */
+export function TreeTabs({ tab, setTab, trees }: { tab: 'tree' | 'branch'; setTab: (x: 'tree' | 'branch') => void; trees?: number }) {
+  return (
+    <div className="seg wtseg" role="radiogroup" aria-label={t('Branches or worktrees')}>
+      <button role="radio" aria-checked={tab === 'branch'} onClick={() => setTab('branch')}>{t('Branches')}</button>
+      <button role="radio" aria-checked={tab === 'tree'} onClick={() => setTab('tree')}>{t('Worktrees')}{trees != null && <em>{trees}</em>}</button>
     </div>
   )
 }

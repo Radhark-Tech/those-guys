@@ -69,6 +69,10 @@ export interface Prefs {
   console?: boolean
   /** Sidebar sections turned off in Settings; the view still opens by its shortcut. */
   hidden?: RailSection[]
+  /** Where the app opens: Desk for whoever said at first run they don't write code; unset, the last project's view. */
+  startIn?: 'desk' | 'sessions'
+  /** Desk picks its model by itself (autoModel); on unless turned off. */
+  deskAuto?: boolean
   /** The count of new tasks on Tasks in the sidebar; on unless turned off. */
   taskBadge?: boolean
   /** The count of unsent reviews on Review in the sidebar; on unless turned off. */
@@ -187,5 +191,17 @@ export interface Release {
 export interface WorktreeBranches { cur: string; dirty: number; base: string; list: { name: string; tree?: string }[] }
 /** What a chat's worktree branch changed since it left the base, uncommitted work included. */
 export interface WorktreeStat { branch: string; base: string; files: number; add: number; del: number }
+/** One of a project's worktrees (not its own folder) for the branch popovers: what its branch changed since the base, uncommitted work included, how far it is from the base, and the chats working there (`busy`: answering now). `merged`: in the base already with nothing left over, so Clean up can take it. */
+export interface WorktreeInfo {
+  dir: string
+  branch?: string
+  files: number
+  add: number
+  del: number
+  ahead: number
+  behind: number
+  merged: boolean
+  chats: { id: string; title: string; busy: boolean; kind: 'chat' | 'loop' | 'worker' | 'workflow'; done: boolean }[]
+}
 /** A chat picked back up after a while: what it's about, what got done, and what's waiting (on the user, CI, a review); `next`, the step to suggest. */
 export interface Recap { goal: string; done: string; waiting?: string; next?: string }

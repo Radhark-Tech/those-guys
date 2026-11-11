@@ -5,6 +5,7 @@ import { popAt, closePop, confirmDlg } from '../ui'
 import { call, errText } from '../api'
 import { openSettings } from '../chrome/Onboarding'
 import { keepFor } from '../workflows/kept'
+import { SkillsView } from '../chrome/Skills'
 import { t, dateLocale } from '../../shared/i18n'
 import type { Fact, SlackChannel, SlackState, Workflow, YouApps } from '../../shared/types'
 
@@ -50,7 +51,24 @@ export function YouView() {
   const reload = () => void call('brain:apps').then(setApps, (e) => toast(errText(e)))
   const sheet = useApp((s) => s.slackSheet)
   useEffect(reload, [sheet])
+  if (page === 'skills') return (
+    <div className="view yo yo-sk">
+      <div className="yo-hdr"><YouTabs /></div>
+      <SkillsView />
+    </div>
+  )
   return <div className="view yo">{page === 'slack' ? <SlackPage apps={apps} /> : <Home apps={apps} reload={reload} />}</div>
+}
+
+/** You's two pages: what it knows about you, and what your agents can do (skills, and the teams they make). */
+function YouTabs() {
+  const page = useApp((s) => s.youPage)
+  return (
+    <div className="yo-tabs" role="tablist">
+      <button role="tab" aria-selected={page !== 'skills'} onClick={() => set({ youPage: 'home' })}>{t('About you')}</button>
+      <button role="tab" aria-selected={page === 'skills'} onClick={() => set({ youPage: 'skills' })}>{t('Skills and teams')}</button>
+    </div>
+  )
 }
 
 /* ---------- the overview ---------- */
@@ -85,10 +103,10 @@ function Home({ apps, reload }: { apps: YouApps | null; reload: () => void }) {
   return (
     <div className="yo-page">
       <div className="yo-hdr">
-        <span className="ttl">{t('You')}</span>
+        <YouTabs />
         <span className="grow" />
-        <label className="lp-tgl" title={t('New chats start knowing this too. Loops always do.')}>
-          <input type="checkbox" checked={!!brain?.chats} onChange={(e) => void call('brain:chats', e.target.checked)} /><i />{t('Chats can read this too')}
+        <label className="lp-tgl" title={t('Project chats start knowing this too. Loops and Desk always do.')}>
+          <input type="checkbox" checked={!!brain?.chats} onChange={(e) => void call('brain:chats', e.target.checked)} /><i />{t('Project chats can read this too')}
         </label>
       </div>
       <div className="lp-band yo-band">

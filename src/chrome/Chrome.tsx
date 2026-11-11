@@ -18,6 +18,7 @@ import type { BarItem, RailSection } from '../../shared/contracts'
 import { CONSOLE, DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../shared/types'
 import { CHAT_ICON, CLOCK, FORK_ICON, SHELL_ICON, TEAM_ICON, teamMenu, whenText } from '../panes/ChatPane'
 import { leaves } from '../panes/tree'
+import { TreeTabs, WorktreeList, chatInTree, useTrees } from '../panes/Worktree'
 import { dateLocale, t } from '../../shared/i18n'
 import { cloneName } from '../../shared/os'
 import { SHIP_ON } from '../workflows/Teams'
@@ -35,7 +36,6 @@ export function ProjectTabs({ i }: { i: number }) {
   const files = useApp((s) => s.files)
   const inFiles = useApp((s) => s.sides[i]?.view === 'files')
   const inQuick = useApp((s) => s.sides[i]?.view === 'quick')
-  const hasQuick = useApp((s) => s.quick.some((id) => quickOpen(s.chats[id])))
   const n = useApp((s) => s.sides.length)
   const split = n > 1
   // a project's tab: a pulsing dot while a chat in it works, a green one once a reply finished unseen (cleared on opening it)
@@ -44,10 +44,6 @@ export function ProjectTabs({ i }: { i: number }) {
   const doneTabs = useApp((s) => s.doneTabs)
   useEffect(() => { if (active && doneTabs.includes(active)) set({ doneTabs: doneTabs.filter((x) => x !== active) }) }, [active, doneTabs])
   const mine = ids.map((id) => projects.find((p) => p.id === id)!)
-  // the last quick chat done: the tab goes, and so does its view
-  useEffect(() => {
-    if (inQuick && !hasQuick) (focusSide(i), set({ view: 'sessions' }))
-  }, [inQuick, hasQuick])
   const strip = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
@@ -70,7 +66,8 @@ export function ProjectTabs({ i }: { i: number }) {
     set({ projects: await call('projects:rename', id, name) })
   }
   useEffect(() => {
-    const el = strip.current!
+    const el = strip.current
+    if (!el) return // Desk has no tabs
     const check = () => setOverflow(el.scrollWidth > el.clientWidth + 1)
     const ro = new ResizeObserver(check)
     ro.observe(el)
@@ -83,7 +80,7 @@ export function ProjectTabs({ i }: { i: number }) {
     }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => { ro.disconnect(); el.removeEventListener('wheel', wheel) }
-  }, [])
+  }, [inQuick])
   useEffect(() => {
     strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
     const el = strip.current
@@ -142,28 +139,50 @@ export function ProjectTabs({ i }: { i: number }) {
       <span className="x" role="button" aria-label={t('Close {name}', { name: p.name })} onClick={(e) => { e.stopPropagation(); close(p) }}>×</span>
     </button>
   )
+  /** New project, clone, open a folder, and the recent ones: the + menu, and the bottom of Desk's Projects menu. */
+  const addItems = async (): Promise<MenuItem[]> => {
+    const recent = await call('projects:recent').catch(() => [])
+    return [
+        { icon: <Stroke d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5zM12 10.5v5M9.5 13h5" />, label: t('New project…'), onClick: here(() => setCreating('new')) },
+        { icon: <Stroke d="M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9" />, label: t('Clone a repo…'), onClick: here(() => setCreating('clone')) },
+        { icon: <Stroke d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" />, label: t('Open a folder…'), onClick: here(addProject) },
+        ...(recent.length ? [{ icon: <Stroke d={CLOCK_D} />, label: t('Open recent'), onClick: (): MenuItem[] => [
+          { heading: t('Recent') },
+          ...recent.map((p) => ({ icon: <i className="pdot" style={{ ['--c' as any]: `var(${p.color})` }} />, label: p.name, onClick: here(() => call('projects:reopen', p.path).then(showProject).catch((x) => toast(errText(x)))) })),
+        ] }] : []),
+    ]
+  }
   const dragName = projects.find((p) => p.id === drag.pid)?.name ?? ''
   // where a dragged tab can drop: with one side, either half (a new side there); split, the other side, strip included
   const zones: ('left' | 'right')[] = !drag.pid ? [] : !split ? ['left', 'right'] : drag.from !== i ? [i === 0 ? 'left' : 'right'] : []
   return (
     <div className="top" data-tauri-drag-region>
       {i === 0 && <div className="lights" data-tauri-drag-region />}
-      <div className="ptabs" role="tablist" aria-label={t('Projects')} ref={strip}>
-        {hasQuick && (
-          <button className="ptab" role="tab" aria-selected={inQuick} style={{ ['--c' as any]: 'var(--brand)' }} onClick={here(openQuick)} title={isWin ? t('From the quick bar') : t('From the quick bar (double-tap left ⌘)')}>
-            <i>{t('Quick chat')[0]}</i>
-            <b>{t('Quick chat')}</b>
+      {/* Desk is about no project: its strip just says so, the projects folded into one menu */}
+      {inQuick ? (
+        <div className="ptabs deskstrip" data-tauri-drag-region>
+          <b data-tauri-drag-region>Desk</b>
+          <button className="deskproj" onClick={async (e) => { const el = e.currentTarget; menuAt(el, [
+            ...(projects.length ? [{ heading: t('{n} projects', { n: projects.length }) }, ...projects.map((p) => ({ icon: <i className="pdot" style={{ ['--c' as any]: `var(${p.color})` }} />, label: p.name, onClick: here(() => (openProject(p.id), set({ view: 'sessions' }))) })), { sep: true }] : []),
+            ...(await addItems()),
+          ]) }}>
+            {mine.slice(0, 3).map((p) => <i key={p.id} style={{ ['--c' as any]: `var(${p.color})` }}>{p.name[0]}</i>)}
+            {t('Projects')}
+            <svg viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
           </button>
-        )}
+        </div>
+      ) : (
+      <div className="ptabs" role="tablist" aria-label={t('Projects')} ref={strip}>
         {files && (
           <button className="ptab" role="tab" aria-selected={inFiles} style={{ ['--c' as any]: 'var(--dev)' }} onClick={here(() => set({ view: 'files' }))} title={t('Files opened from {files}', { files: OS.files })}>
             <i>{t('Files')[0]}</i>
             <b>{t('Files')}</b>
           </button>
         )}
-        {mine.map((p) => tab(p, p.id === active && !inFiles && !inQuick, here(() => openProject(p.id))))}
+        {mine.map((p) => tab(p, p.id === active && !inFiles, here(() => openProject(p.id))))}
       </div>
-      {overflow && (
+      )}
+      {overflow && !inQuick && (
         <button className="plist" title={t('All projects')} aria-label={t('All projects')} onClick={(e) => menuAt(e.currentTarget, [
           { heading: t('{n} projects', { n: projects.length }) },
           ...projects.map((p) => ({
@@ -176,17 +195,9 @@ export function ProjectTabs({ i }: { i: number }) {
           <small>{projects.length}</small>
         </button>
       )}
-      <button className="padd" title={t('New project or open a folder')} aria-label={t('New project or open a folder')} onClick={async (e) => { const el = e.currentTarget, recent = await call('projects:recent').catch(() => []); menuAt(el, [
-        { icon: <Stroke d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5zM12 10.5v5M9.5 13h5" />, label: t('New project…'), onClick: here(() => setCreating('new')) },
-        { icon: <Stroke d="M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9" />, label: t('Clone a repo…'), onClick: here(() => setCreating('clone')) },
-        { icon: <Stroke d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" />, label: t('Open a folder…'), onClick: here(addProject) },
-        ...(recent.length ? [{ icon: <Stroke d={CLOCK_D} />, label: t('Open recent'), onClick: (): MenuItem[] => [
-          { heading: t('Recent') },
-          ...recent.map((p) => ({ icon: <i className="pdot" style={{ ['--c' as any]: `var(${p.color})` }} />, label: p.name, onClick: here(() => call('projects:reopen', p.path).then(showProject).catch((x) => toast(errText(x)))) })),
-        ] }] : []),
-      ]) }}>
+      {!inQuick && <button className="padd" title={t('New project or open a folder')} aria-label={t('New project or open a folder')} onClick={async (e) => { const el = e.currentTarget; menuAt(el, await addItems()) }}>
         <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
-      </button>
+      </button>}
       {i === n - 1 && <><McpButton /><PortsButton /><BellButton /><SettingsButton /></>}
       {isWin && i === n - 1 && <WinControls />}
       {creating && <NewProject clone={creating === 'clone'} onClose={() => setCreating(null)} />}
@@ -301,7 +312,7 @@ export function Rail({ i }: { i: number }) {
   ]) }
   useEffect(() => { if (prefsLoaded && view === 'console' && !consoleOn) (focusSide(i), set({ view: 'sessions' })) }, [view, consoleOn, prefsLoaded]) // turned off while open
   const tint = (c: string) => ({ ['--c' as any]: `var(${c})` })
-  const nv = (v: Exclude<RailIconName, 'theme' | 'meetings'>, label: string, c: string, keys: string, n = 0, why = '', menu?: (e: React.MouseEvent<HTMLElement>) => void) => !hidden.includes(v as RailSection) && (
+  const nv = (v: Exclude<RailIconName, 'theme' | 'meetings' | 'desk'>, label: string, c: string, keys: string, n = 0, why = '', menu?: (e: React.MouseEvent<HTMLElement>) => void) => !hidden.includes(v as RailSection) && (
     <button className="nv" aria-current={view === v} style={tint(c)} onClick={() => (focusSide(i), set({ view: v }))} onContextMenu={menu} title={kbd(`${label} ${keys}`) + (n ? `\n${why}` : '')}>
       <RailIcon name={v} />
       {n > 0 && <span className="nbadge">{n}</span>}
@@ -310,10 +321,15 @@ export function Rail({ i }: { i: number }) {
   )
   return (
     <nav className="rail" aria-label={t('Views')}>
+      {/* Desk: chats with no project; a line under it sets it apart from the project views */}
+      <button className="nv" aria-current={view === 'quick'} style={tint('--brand')} onClick={() => (focusSide(i), void openQuick())} title={kbd(`Desk ⌘0`) + '\n' + t('Chat with your agents outside any project')}>
+        <RailIcon name="desk" />
+        <small>Desk</small>
+      </button>
+      <hr className="rsep h" />
       {nv('sessions', t('Sessions'), '--claude', '⌘1')}
       {nv('code', t('Code'), '--codex', '⌘2')}
       {nv('review', t('Review'), '--ok', '⌘3', unsent, t('Reviews not sent to GitHub yet: {n}', { n: unsent }), reviewBadge ? reviewMenu : undefined)}
-      {nv('skills', 'Skills', '--gemini', '⌘4')}
       {nv('artifacts', t('Artifacts'), '--brand', '⌘5')}
       {nv('workflows', t('Loops'), '--shell', '⌘6', loopsWaiting, t('Loops waiting on you: {n}', { n: loopsWaiting }))}
       {consoleOn && nv('console', t('Console'), '--dev', '⌘8')}
@@ -564,22 +580,23 @@ export function SessionList({ pid }: { pid: string }) {
   )
 }
 
-/** A quick chat that keeps the Quick tab up: talked in and not done. */
-const quickOpen = (c?: ChatState) => !!c && !c.meta.done && c.entries.some((e) => e.t === 'user')
-
-/** The Quick tab's list: the quick bar's chats, open ones first, then done. */
+/** Desk's list: chats outside any project (the quick bar's too), open ones first, then done. */
 export function QuickList() {
   const ids = useApp((s) => s.quick)
   const chats = useApp((s) => s.chats)
   const sel = useApp((s) => s.quickSel)
+  const arts = useApp((s) => s.deskArts)
+  const [q, setQ] = useState('')
+  const needle = q.trim().toLowerCase()
+  const hit = (c: ChatState) => !needle || [c.meta.title, ...c.entries.map((e) => ('text' in e && typeof e.text === 'string' ? e.text : ''))].some((s) => s.toLowerCase().includes(needle))
   const rows = ids.flatMap((id) => {
     const c = chats[id]
-    if (!c?.entries.some((e) => e.t === 'user')) return []
+    if (!c || (!c.entries.some((e) => e.t === 'user') && id !== sel) || !hit(c)) return [] // a new one shows while it's open
     const last = c.entries.findLast((e) => e.t === 'user' || e.t === 'text')
     return [{ c, needs: sum(c).needs, working: c.busy, preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '' }]
   })
   const row = ({ c, needs, working, preview }: (typeof rows)[number]) => (
-    <button key={c.meta.id} className={`sess${c.meta.done ? ' done' : ''}`} aria-current={sel === c.meta.id} onClick={() => openQuick(c.meta.id)}>
+    <button key={c.meta.id} className={`sess${c.meta.done ? ' done' : ''}`} aria-current={!arts && sel === c.meta.id} onClick={() => openQuick(c.meta.id)}>
       {c.meta.done ? <span className="ck">✓</span> : <span className={`led on${working && !needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${needs ? '--warn' : working ? acctColor(c.meta.model.accountId) : '--ok'})` }} />}
       <span className="nm">{shown(c.meta.title)}{preview && <em>{needs ? t('Waiting for your permission') : preview}</em>}</span>
       {needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : working && <span className="chip" style={{ ['--cc' as any]: `var(${acctColor(c.meta.model.accountId)})` }}>{t('Working')}</span>}
@@ -588,10 +605,15 @@ export function QuickList() {
   )
   const done = rows.filter((r) => r.c.meta.done)
   return (
-    <nav className="slist" aria-label={t('Quick chat')}>
-      <div className="shead"><b>{t('Quick chat')}</b></div>
+    <nav className="slist" aria-label="Desk">
+      <div className="shead"><b>Desk</b>
+        <button className="ib" title={t('Files Desk chats saved, and what you dropped in')} aria-pressed={arts} onClick={() => set({ deskArts: !arts })}>{t('Artifacts')}</button>
+        <button className="ib" title={t('New chat')} onClick={() => set({ quickSel: null, deskArts: false })}><Stroke d="M12 5v14M5 12h14" />{t('New')}</button>
+      </div>
+      {ids.length > 0 && <input className="sfind" type="search" placeholder={t('Search Desk chats…')} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />}
       <div className="sscroll">
         {rows.filter((r) => !r.c.meta.done).map(row)}
+        {!rows.length && <p className="sempty">{needle ? t('No chat matches.') : t('Chats outside any project show here, the quick bar’s too.')}</p>}
         {done.length > 0 && <div className="sh">{t('Done::header')}</div>}
         {done.map(row)}
       </div>
@@ -713,6 +735,9 @@ export function BranchPop({ pid, onTree }: { pid: string; onTree?: () => void })
   const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [fetching, setFetching] = useState(true)
+  // opens on Worktrees when a chat of the project works in one
+  const [tab, setTab] = useState<'branch' | 'tree'>(() => (Object.values(get().chats).some((c) => c.meta.projectId === pid && c.meta.worktree && !c.meta.done) ? 'tree' : 'branch'))
+  const { trees, load: loadTrees } = useTrees(pid)
   const load = () => call('git:branchGroups', pid)
   useEffect(() => {
     let live = true
@@ -756,10 +781,31 @@ export function BranchPop({ pid, onTree }: { pid: string; onTree?: () => void })
       </button>
     </div>
   )
+  const newTree = () => {
+    const name = q.trim()
+    if (!name || busy) return
+    setBusy(true)
+    closePop()
+    chatInTree(pid, name, true).then(() => toast(t('A new chat works on {branch} in a worktree of its own.', { branch: name })), (e) => toast(errText(e).split('\n')[0])).finally(() => setBusy(false))
+  }
   const create = () => q.trim() && run(call('git:switch', pid, q.trim(), true), t('Created and switched to {branch}.', { branch: q.trim() }))
   return (
     <div className="brpop">
       <div className="brhead"><b>{t('Switch branch')}</b><button onClick={closePop} aria-label={t('Close')}>×</button></div>
+      <TreeTabs tab={tab} setTab={(x) => (setTab(x), setQ(''), setCreating(false))} trees={trees?.length} />
+      {tab === 'tree' ? <>
+        <input className="sfind" autoFocus value={q} placeholder={creating ? t('New branch name…') : t('Find a worktree…')} aria-label={creating ? t('New branch name') : t('Find a worktree')}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && creating && newTree()} />
+        {!creating && <WorktreeList pid={pid} q={q} trees={trees} load={loadTrees} />}
+        <hr />
+        {creating
+          ? <button className="brnew" disabled={busy || !q.trim()} onClick={newTree}>{q.trim() ? t('+ A new chat on “{name}” in a worktree', { name: q.trim() }) : t('+ Name the new branch')}</button>
+          : <div className="brfoot">
+              <button className="brnew" onClick={() => setCreating(true)} title={t('A new chat on a new branch from the base, in a folder of its own')}>{t('+ New worktree…')}</button>
+              {onTree && <button className="brnew" onClick={onTree} title={t('A fork of this chat works on a branch in its own folder; this one stays here.')}>{t('Continue in a worktree…')}</button>}
+            </div>}
+      </> : <>
       <small>{t('Applies to every conversation in this project.')}{fetching && ` ${t('Fetching…')}`}</small>
       <input className="sfind" autoFocus value={q} placeholder={creating ? t('New branch name…') : t('Find a branch…')} aria-label={creating ? t('New branch name') : t('Find a branch')}
         onChange={(e) => setQ(e.target.value)}
@@ -790,6 +836,7 @@ export function BranchPop({ pid, onTree }: { pid: string; onTree?: () => void })
             <button className="brnew" onClick={() => setCreating(true)}>{t('+ New branch…')}</button>
             {onTree && <button className="brnew" onClick={onTree} title={t('A fork of this chat works on a branch in its own folder; this one stays here.')}>{t('Continue in a worktree…')}</button>}
           </div>}
+      </>}
     </div>
   )
 }

@@ -135,6 +135,8 @@ function append(id: string, entry: LogEntry) {
 const pastesDir = (projectId: string) => join(projectPathOf(projectId), '.those-guys', 'pastes')
 /** Where agents save files meant for the user; listed in the Artifacts view. */
 const outDir = (projectId: string) => join(projectPathOf(projectId), '.those-guys', 'out')
+/** A Desk chat's own folder in Desk's out, so each chat's files stay together in Artifacts. */
+export const deskOut = (chatId: string) => join(outDir(QUICK), chatId.slice(0, 8))
 export const outDirMade = (projectId: string) => (mkdirSync(outDir(projectId), { recursive: true }), outDir(projectId))
 export function imagePath(name: string): string | null {
   // an agent's screenshot in Artifacts, attached where it is: `<projectId>/out/<name>`
@@ -319,7 +321,7 @@ export function importChat(projectId: string, title: string, model: ModelChoice,
  * A copy of the chat to take another way from here: its log up to the last finished turn and a session of its own.
  * Claude and Codex branch their session off on the copy's first turn; the other agents start afresh, handed the log as a pack.
  */
-export function forkChat(id: string): ChatMeta {
+export function forkChat(id: string, note?: string): ChatMeta {
   const src = all()[id]
   if (!src) throw new Error(t('That chat no longer exists.'))
   const log = logOf(id)
@@ -338,7 +340,7 @@ export function forkChat(id: string): ChatMeta {
   const copied = log.slice(0, end)
   copied.forEach((e) => appendLine(`chats/${meta.id}.jsonl`, e))
   logs.set(meta.id, copied)
-  append(meta.id, { t: 'notice', text: t('Forked from “{title}”.', { title: src.title }), ts: Date.now() })
+  append(meta.id, { t: 'notice', text: note ?? t('Forked from “{title}”.', { title: src.title }), ts: Date.now() })
   return meta
 }
 
@@ -868,10 +870,10 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     instructions: [
       // a chat outside any project (global workflow runs, meeting chats) has no Artifacts folder
       'Text the user will paste into a document, email or message (a section, a draft, a write-up) goes in a ```markdown code block: the app shows it formatted and copies it so it pastes formatted.',
-      meta.projectId && meta.projectId !== QUICK ? `Save files you download or produce for the user (images, docs, exports) in ${pathFor(cwd, outDir(meta.projectId))} — they show in the app's Artifacts view. When you hand the user such files, tell them they're in Artifacts.` : '',
+      meta.projectId ? `Save files you download or produce for the user (images, docs, exports) in ${pathFor(cwd, meta.projectId === QUICK ? deskOut(meta.id) : outDir(meta.projectId))} — they show in the app's Artifacts view. When you hand the user such files, tell them they're in Artifacts.` : '',
       // an agent inside WSL has its own ~: the meetings are on the Windows side
       wslOf(cwd) ? MEETINGS_NOTE.replace('~/those-guys/meetings', pathFor(cwd, join(homedir(), 'those-guys', 'meetings'))) : MEETINGS_NOTE,
-      meta.projectId === QUICK ? 'The user asked this from a small floating bar, outside any project: answer briefly and to the point.' : '',
+      meta.projectId === QUICK ? 'This chat is on Desk, outside any project: no repo is open here unless the user points at one. Answer the way the question needs; short questions get short answers.' : '',
       meta.meetingId ? `This chat is about the meeting recorded in ${cwd}. Its transcript.md is appended live while the meeting is recorded: re-read it before every answer. notes.md has the notes the user typed in it, if any. summary.md is its summary once written. snapshots/ has pictures of screens shared in it, each named by when it was shown (hh-mm-ss, the transcript's clock).` : '',
       meta.team ? teamNote(meta) : '',
       meta.lead ? workerNote(meta) : '',
@@ -879,7 +881,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       meta.ask ? askNote(meta, cwd) : '',
       meta.meetingsAsk ? meetingsNote(meta.meetingsAsk) : '',
       meta.pastTeam ? `Earlier in this chat you led the team "${meta.pastTeam.name}"; that is over. You now work alone: make the changes yourself.` : '',
-      meta.loop || getBrain().chats ? brief() : '', // what You knows: always for loops, for chats when the user lets them
+      meta.loop || meta.projectId === QUICK || getBrain().chats ? brief() : '', // what You knows: always for loops and Desk, for other chats when the user lets them
     ].filter(Boolean).join('\n'),
     // an orchestrator gets its team's tools and never edits; a worker can't ask the user anything
     ...(meta.team ? { mcp: crew.serve(id), disallow: ['Edit', 'Write', 'NotebookEdit'] } : meta.lead ? { disallow: ['AskUserQuestion'] } : {}),
