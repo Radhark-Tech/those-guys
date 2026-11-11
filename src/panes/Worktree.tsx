@@ -64,12 +64,15 @@ function BranchPicker({ pid, chatId, sid, fork, only }: { pid: string; chatId: s
   const tree = useApp((s) => (sid != null ? s.ws[pid]?.panes[sid]?.tree : s.chats[chatId]?.meta.worktree))
   const [where, setWhere] = useState<'local' | 'tree'>(only ?? (tree || fork ? 'tree' : 'local'))
   const [b, setB] = useState<WorktreeBranches | null>(null)
+  const [error, setError] = useState('')
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
   const [busy, setBusy] = useState('')
   useEffect(() => {
     let live = true
-    call('worktree:branches', pid).then((x) => live && setB(x), (e) => live && toast(errText(e)))
+    setB(null)
+    setError('')
+    call('worktree:branches', pid).then((x) => live && setB(x), (e) => live && setError(errText(e)))
     return () => void (live = false)
   }, [pid])
   const needle = q.trim().toLowerCase()
@@ -87,7 +90,7 @@ function BranchPicker({ pid, chatId, sid, fork, only }: { pid: string; chatId: s
   const rows: { name: string; tree?: string; create?: true; fresh?: true }[] = [
     ...(inTree && b && !q.trim() ? [{ name: fresh(), create: true as const, fresh: true as const }] : []),
     ...list.slice(0, 60),
-    ...(q.trim() && !exact ? [{ name: q.trim(), create: true as const }] : []),
+    ...(b && q.trim() && !exact ? [{ name: q.trim(), create: true as const }] : []),
   ]
   const cur = where === 'tree' ? tree?.branch : !tree ? b?.cur : undefined
   const go = async (name: string, create: boolean) => {
@@ -156,8 +159,9 @@ function BranchPicker({ pid, chatId, sid, fork, only }: { pid: string; chatId: s
           if (e.key === 'Enter' && pick) { e.preventDefault(); void go(pick.name, !!pick.create) }
           if (e.key === 'Escape') closePop()
         }} />
-      <div className="brlist">
-        {!b && <p className="sempty">{t('Loading…')}</p>}
+      <div className="brlist" aria-busy={!b && !error}>
+        {!b && !error && <p className="sempty brloading" role="status"><span className="sgspin" aria-hidden="true" />{t('Loading…')}</p>}
+        {!b && error && <p className="sempty" role="alert">{error}</p>}
         {rows.map((r, i) => (
           <button key={(r.create ? '+' : '') + r.name} disabled={!!busy} className={`brrow${i === Math.min(sel, rows.length - 1) ? ' sel' : ''}${r.create ? ' new' : ''}`} onMouseEnter={() => setSel(i)} onClick={() => void go(r.name, !!r.create)}>
             <span className="mk">{r.create ? <G d={PLUS} /> : r.name === cur && <G d={CHECK} />}</span>
@@ -294,7 +298,7 @@ export function WorktreeList({ pid, sid, q, trees, load }: { pid: string; sid?: 
         </button>
       </div>
       <div className="brsec">
-        <span>{trees ? (trees.length ? t('Own folders') : t('No worktree yet')) : t('Loading…')}</span>
+        <span className="brloading" role={trees ? undefined : 'status'}>{!trees && <span className="sgspin" aria-hidden="true" />}{trees ? (trees.length ? t('Own folders') : t('No worktree yet')) : t('Loading…')}</span>
         {merged.length > 0 && <button className="brnew" disabled={!!busy} onClick={clean} title={t('Remove the worktrees whose branch is in the base already, with nothing left over and no chat open. Their branches stay.')}>{t('Clean up merged')}</button>}
       </div>
       {list.map((w) => {

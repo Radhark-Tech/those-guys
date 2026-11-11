@@ -2,7 +2,7 @@
 // new ones. Codex and OpenCode chats run the user's own CLI; Claude chats run the Claude Code bundled with the app (it updates
 // with the app), except in WSL, where they run that Linux's claude. Antigravity's agy updates itself at every start.
 import { execFile } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { promisify } from 'node:util'
 import type { Outdated, Provider } from '../../shared/types'
 import { inHost, isWin, viaShell, which, wslOf } from '../platform'
@@ -75,16 +75,18 @@ export function updateCmd(p: Provider, cwd: string, home = cwd): string {
   const w = wslOf(home)
   if (w) return wslOf(cwd)?.distro === w.distro ? unix : `wsl.exe -d ${w.distro} --exec bash -lc ${shq(unix, true)}`
   if (p === 'claude') return unix
-  if (isWin) return npm
-  return fromBrew() ? 'brew upgrade codex' : unix
+  return codexUpdate() ?? (isWin ? npm : unix)
 }
 
-const fromBrew = () => {
+/** Update the installation on PATH: npm can successfully update a different copy behind a pnpm shim. */
+const codexUpdate = (): string | null => {
   try {
-    return /\/(Cellar|Caskroom)\//.test(realpathSync(which('codex') ?? ''))
-  } catch {
-    return false
-  }
+    const path = realpathSync(which('codex') ?? '')
+    if (/\/(Cellar|Caskroom)\//.test(path)) return 'brew upgrade codex'
+    // pnpm's executable is a regular shell/.cmd shim, so realpath alone cannot identify its package manager.
+    if (/[\\/]\.pnpm[\\/]|[\\/]pnpm[\\/](?:store|global)[\\/]/.test(readFileSync(path, 'utf8'))) return 'pnpm add -g @openai/codex@latest --prefer-online'
+  } catch {}
+  return null
 }
 
 /** After an update starts in a pane: once the CLI reports another version (checked for 15 minutes), `then` runs. */

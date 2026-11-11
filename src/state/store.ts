@@ -1,7 +1,7 @@
 import { createContext, createElement, useContext } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
-import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Task, Team, Workflow, WorkflowView, InboxItem, LoopState, Brain } from '../../shared/types'
+import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Task, Team, Workflow, WorkflowView, InboxItem, LoopState, Brain, DeskCollection } from '../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
 import { AGENT_NAME, CONSOLE } from '../../shared/types'
 import { t } from '../../shared/i18n'
@@ -144,8 +144,12 @@ export interface AppState {
   /** The quick bar's chats (no project), newest first, and the one open in the Quick tab. */
   quick: string[]
   quickSel: string | null
-  /** Desk shows its Artifacts instead of a chat. */
+  /** Desk shows its Artifacts instead of a chat (none open); with a chat open, its side panel's tab, or null when closed. */
   deskArts: boolean
+  deskPanel: 'files' | 'context' | null
+  /** Desk's collections, and the list shown: all, unfiled, archived or a collection's id. */
+  deskCols: DeskCollection[]
+  deskFolder: string
   chats: Record<string, ChatState>
   /** Projects with a reply that finished while no side showed them: their tab has a dot until opened. */
   doneTabs: string[]
@@ -201,6 +205,9 @@ export const useApp = create<AppState>(() => ({
   quick: [],
   quickSel: null,
   deskArts: false,
+  deskPanel: null,
+  deskCols: [],
+  deskFolder: 'all',
   chats: {},
   limits: {},
   git: {},

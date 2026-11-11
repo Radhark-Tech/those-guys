@@ -42,3 +42,11 @@ it('shows a markdown block, text for a document, formatted', () => {
   expect(html).toContain('<button aria-pressed="true">Formatted</button>')
   expect(html).toContain('<div class="mdbody mdcdoc"><h3>4.9.4 Cronograma</h3>\n<ul>\n<li><strong>fontes</strong> de dados</li>')
 })
+
+it('labels image and ZIP links by their action and keeps source links in Code', () => {
+  const html = (s: string) => renderToStaticMarkup(<>{prose(s)}</>)
+  expect(html('[Image](/desk/result.png)')).toContain('data-file="/desk/result.png" title="/desk/result.png\nOpen image"')
+  expect(html('[Download](/desk/export.zip)')).toContain('data-file="/desk/export.zip" title="/desk/export.zip\nDownload"')
+  expect(html('See export.zip')).toContain('data-file="export.zip" title="Download"')
+  expect(html('See main.ts:12')).toContain('data-file="main.ts:12" title="Open in Code"')
+})

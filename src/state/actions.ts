@@ -1,7 +1,7 @@
 import { call, errText } from '../api'
 import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, shown, toast, defaultModel, acctColor, parseWs, tabsOf, type AppState, type Pane, type Session, type Side as WinSide } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, mapLeaves, type Node, type Side } from '../panes/tree'
-import { AGENT_NAME, CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type MeetingLang, type MeetingState, type ChatMeta, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
+import { AGENT_NAME, CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type MeetingLang, type MeetingState, type ChatMeta, type DeskCollection, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
 import { disposeTerm, getTerm } from '../panes/terms'
 import { closeProjectCode } from '../code/lifecycle'
 import { loadLook } from '../look'
@@ -981,6 +981,7 @@ export async function revealChat(pid: string, chatId: string) {
 
 /** The Quick group in Sessions: the quick bar's chats with their logs, newest first. */
 export async function refreshQuick() {
+  void call('desk:collections').then((deskCols) => set({ deskCols }), () => {})
   const metas = await call('chats:quick')
   await Promise.all(metas.map((m) => loadChat(m.id)))
   const at = (id: string) => get().chats[id]?.entries.at(-1)?.ts ?? 0
@@ -992,11 +993,24 @@ export async function openQuick(chatId?: string) {
   if (chatId) await loadChat(chatId)
   if (chatId && !get().quick.includes(chatId)) await refreshQuick()
   const { quick, chats, quickSel } = get()
-  const id = chatId ?? (quickSel && chats[quickSel] ? quickSel : quick.find((x) => !chats[x]?.meta.done) ?? quick[0] ?? null)
-  set({ view: 'quick', quickSel: id, deskArts: false })
+  const id = chatId ?? (quickSel && chats[quickSel] ? quickSel : quick.find((x) => chats[x] && !deskArchived(chats[x].meta)) ?? quick[0] ?? null)
+  const meta = id ? chats[id]?.meta : undefined
+  // a chat opened from a notification shows in its list: Archived if it's there, else All when the list shown leaves it out
+  const folder = !meta ? get().deskFolder : deskArchived(meta) ? 'archived' : inFolder(meta, get().deskFolder) ? get().deskFolder : 'all'
+  set({ view: 'quick', quickSel: id, deskArts: false, deskFolder: folder })
 }
 
 /* ---------- Desk: chats outside any project (the quick bar's land here too) ---------- */
+
+/** Archived, or Done from before archiving existed. */
+export const deskArchived = (m: ChatMeta) => m.desk?.archived ?? !!m.done
+/** Whether the Desk list `folder` (all, unfiled, archived or a collection's id) shows this chat. */
+export const inFolder = (m: ChatMeta, folder: string) =>
+  folder === 'archived' ? deskArchived(m) : !deskArchived(m) && (folder === 'all' || (folder === 'unfiled' ? !m.desk?.collection : m.desk?.collection === folder))
+export const organizeDesk = (id: string, patch: { pinned?: boolean; archived?: boolean; collection?: string }) =>
+  call('desk:organize', id, patch).catch((x) => toast(errText(x)))
+export const saveCollections = (list: DeskCollection[]) =>
+  call('desk:setCollections', list).then((deskCols) => set({ deskCols, ...(deskCols.some((c) => c.id === get().deskFolder) || ['all', 'unfiled', 'archived'].includes(get().deskFolder) ? {} : { deskFolder: 'unfiled' }) }), (x) => toast(errText(x)))
 
 /** A new Desk chat, open, with `text` in its composer when given; its id. */
 export async function newDeskChat(text = '', model = defaultModel(), dirs?: string[]) {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { call, OS } from '../api'
+import { ARCHIVE, DOCUMENT, IMAGE, downloadFile } from '../panes/fileLinks'
+import { call, errText, OS } from '../api'
 import { openInCode, openProject, revealChat } from '../state/actions'
 import { get, set, toast } from '../state/store'
 import { confirmDlg, openMenu, viewImages } from '../ui'
@@ -12,7 +13,7 @@ type Folder = 'all' | 'pasted' | 'out'
 type Layout = 'list' | 'small' | 'medium'
 const LAYOUT_KEY = 'tg.artifacts.layout'
 const ext = (name: string) => (/\.([^./]+)$/.exec(name)?.[1] ?? '').toLowerCase()
-const IMG = /\.(png|jpe?g|gif|webp|svg)$/i
+const IMG = IMAGE
 const TEXT = /\.(txt|md|markdown|mdx|json|jsonl|csv|tsv|ya?ml|toml|xml|[cm]?[jt]sx?|py|rb|go|rs|sh|sql|log|ini|env|diff|patch|css)$/i
 
 const bytes = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
@@ -40,17 +41,35 @@ const LAYOUTS: [Layout, string][] = [['list', t('List')], ['small', t('Small ico
 const Svg = ({ d }: { d: keyof typeof ICON }) => <svg className="g" viewBox="0 0 24 24">{ICON[d]}</svg>
 
 /** The file a chat's link asked for (its path in out, or just its name), selected once the list is (re)loaded. */
-let want: string | null = null
+let want: { pid: string; name: string; chatId?: string } | null = null
 /** A chat's link to Artifacts: the project's Artifacts view, with `name` selected when it's one of them. */
-export async function showArtifact(pid: string, name: string) {
-  if (pid === QUICK) return (want = name || null, set({ view: 'quick', deskArts: true }), dispatchEvent(new Event('tg-artifact')))
+export async function showArtifact(pid: string, name: string, chatId?: string) {
+  if (pid === QUICK) {
+    want = name ? { pid, name, chatId } : null
+    const { quickSel, chats } = get()
+    // from an open Desk chat: the Files panel beside it; else Desk's Artifacts
+    set(quickSel && chats[quickSel] && (!chatId || chatId === quickSel) ? { view: 'quick', deskArts: false, deskPanel: 'files' } : { view: 'quick', deskArts: true })
+    return dispatchEvent(new Event('tg-artifact'))
+  }
   if (!get().projects.some((p) => p.id === pid)) return // a meeting chat has no Artifacts
-  want = name || null
+  want = name ? { pid, name } : null
   if (get().active !== pid) await openProject(pid)
   set({ view: 'artifacts' })
   dispatchEvent(new Event('tg-artifact')) // already open: reload, the file may be new
 }
-const wanted = (items: Item[], w: string) => items.find((i) => i.file === w) ?? items.find((i) => i.name === w || i.name.startsWith(`${w}.`) || i.name.endsWith(`/${w}`)) // a Desk chat's are in its own folder
+/** The Desk file a link asked for, taken by the Files panel of chat `chatId` once it's listed. */
+export function claimArtifact<T extends { file: string; name: string }>(items: T[], chatId: string): T | undefined {
+  if (want?.pid !== QUICK || (want.chatId && want.chatId !== chatId)) return
+  const w = wanted(items, want.name, want.chatId)
+  if (w) want = null
+  return w
+}
+export function wanted<T extends { file: string; name: string }>(items: T[], name: string, chatId?: string): T | undefined {
+  const exact = items.find((i) => i.file === name)
+  if (exact && (!chatId || name.includes('/'))) return exact
+  const scoped = chatId ? items.filter((i) => i.file.startsWith(`${chatId.slice(0, 8)}/`)) : items
+  return scoped.find((i) => i.name === name || i.name.endsWith(`/${name}`) || i.name.split('/').pop()!.startsWith(`${name}.`)) ?? exact
+}
 
 /** Images pasted into this project's chats (.those-guys/pastes) and files agents saved (.those-guys/out), as a file list with a preview. */
 export function ArtifactsView({ pid }: { pid: string }) {
@@ -64,28 +83,46 @@ export function ArtifactsView({ pid }: { pid: string }) {
   const list = useRef<HTMLDivElement>(null)
   const [deskDir, setDeskDir] = useState('')
   useEffect(() => void (pid === QUICK && call('desk:dir').then(setDeskDir)), [pid])
-  const load = () => Promise.all([call('chats:pastes', pid), call('chats:out', pid)]).then(([ps, os]) => {
-    const all = [
-      ...ps.map((p) => ({ file: p.name, name: p.name.split('/').pop()!, ts: p.ts, size: p.size, out: false, sent: p.sent })),
-      ...os.map((o) => ({ file: o.name, name: o.name, ts: o.ts, size: o.size, out: true })),
-    ].sort((a, b) => b.ts - a.ts)
-    setItems(all)
-    const w = want && wanted(all, want)
-    want = null
-    if (!w) return
-    setFolder('all')
-    setKind('')
-    setQ('')
-    setSel(w.file)
-    requestAnimationFrame(() => list.current?.querySelector(`[data-f="${CSS.escape(w.file)}"]`)?.scrollIntoView({ block: 'nearest' }))
-  })
+  const revision = useRef(0)
+  const load = () => {
+    const rev = ++revision.current
+    return Promise.all([call('chats:pastes', pid), call('chats:out', pid)]).then(([ps, os]) => {
+      if (rev !== revision.current) return
+      const all = [
+        ...ps.map((p) => ({ file: p.name, name: p.name.split('/').pop()!, ts: p.ts, size: p.size, out: false, sent: p.sent })),
+        ...os.map((o) => ({ file: o.name, name: o.name, ts: o.ts, size: o.size, out: true })),
+      ].sort((a, b) => b.ts - a.ts)
+      setItems(all)
+      const w = want?.pid === pid && wanted(all, want.name, want.chatId)
+      if (w) want = null
+      if (!w) return
+      setFolder('all')
+      setKind('')
+      setQ('')
+      setSel(w.file)
+      requestAnimationFrame(() => list.current?.querySelector(`[data-f="${CSS.escape(w.file)}"]`)?.scrollIntoView({ block: 'nearest' }))
+    })
+  }
   useEffect(() => {
     setItems(null)
     setSel(null)
-    void load()
-    const again = () => void load()
+    let loading = false
+    const again = async () => {
+      if (loading) return
+      loading = true
+      try { await load() } catch (x) { toast(errText(x)) }
+      finally { loading = false }
+    }
+    again()
     addEventListener('tg-artifact', again)
-    return () => removeEventListener('tg-artifact', again)
+    const timer = pid === QUICK ? setInterval(again, 2000) : undefined
+    addEventListener('focus', again)
+    return () => {
+      ++revision.current
+      clearInterval(timer)
+      removeEventListener('tg-artifact', again)
+      removeEventListener('focus', again)
+    }
   }, [pid])
 
   if (!items) return <div className="view welcome" />
@@ -102,7 +139,8 @@ export function ArtifactsView({ pid }: { pid: string }) {
   const src = (i: Item) => i.out ? `tg-asset://out/${pid}/${encodeURIComponent(i.file)}` : `tg-asset://img/${i.file}`
   // images open in the app's viewer, stepping through the images shown
   const view = (i: Item) => { const imgs = shown.filter((x) => IMG.test(x.name)); viewImages(imgs.map((x) => ({ src: src(x), alt: x.name })), imgs.indexOf(i)) }
-  const open = (i: Item) => IMG.test(i.name) ? view(i) : TEXT.test(i.name) ? openInCode(pid, path(i)) : !i.out ? call('chats:openImage', i.file) : call('chats:openOut', pid, i.file)
+  const download = (i: Item) => downloadFile(path(i)).catch((x) => toast(errText(x)))
+  const open = (i: Item) => IMG.test(i.name) ? view(i) : ARCHIVE.test(i.name) ? download(i) : TEXT.test(i.name) ? openInCode(pid, path(i)) : !i.out ? call('chats:openImage', i.file) : call('chats:openOut', pid, i.file)
   const copy = (i: Item) => call('chats:artifact', pid, i.file, 'copy').then(() => toast(IMG.test(i.name) && !/\.svg$/i.test(i.name) ? t('Copied image') : TEXT.test(i.name) || /\.(html?|svg)$/i.test(i.name) ? t('Copied contents') : t('Copied path')))
   const reveal = (i: Item) => call('chats:artifact', pid, i.file, 'reveal')
   const trash = (i: Item) => {
@@ -115,8 +153,9 @@ export function ArtifactsView({ pid }: { pid: string }) {
     setSel(i.file)
     openMenu(e.clientX, e.clientY, [
       { label: t('Open'), onClick: () => open(i) },
-      ...(i.out || TEXT.test(i.name) ? [{ label: t('Open in Code'), onClick: () => openInCode(pid, path(i)) }] : []),
+      ...(!IMG.test(i.name) && !ARCHIVE.test(i.name) && !(pid === QUICK && DOCUMENT.test(i.name)) && (i.out || TEXT.test(i.name)) ? [{ label: t('Open in Code'), onClick: () => openInCode(pid, path(i)) }] : []),
       ...(i.sent ? [{ label: t('Open the chat'), onClick: () => revealChat(pid, i.sent!.chatId) }] : []),
+      { label: t('Download'), onClick: () => download(i) },
       { label: t('Copy'), onClick: () => copy(i) },
       { label: t('Copy path'), onClick: () => navigator.clipboard.writeText(path(i)).then(() => toast(t('Copied path'))) },
       { label: t('Reveal in {app}', { app: OS.files }), onClick: () => reveal(i) },
@@ -201,6 +240,7 @@ export function ArtifactsView({ pid }: { pid: string }) {
               </dl>
               <div className="abtns">
                 <button className="btn" onClick={() => open(cur)}>{t('Open')}</button>
+                <button className="btn" onClick={() => download(cur)}>{t('Download')}</button>
                 <button className="btn" onClick={() => copy(cur)}>{t('Copy')}</button>
                 <button className="btn" onClick={() => reveal(cur)}>{t('Reveal')}</button>
                 <button className="btn adel" onClick={() => trash(cur)}>{t('Delete')}</button>

@@ -14,7 +14,7 @@ const codexOnce = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ''))
 vi.mock('./agents/codex', () => ({ runCodex, expandCodexSkill, codexOnce }))
 const modelsFor = vi.hoisted(() => vi.fn((): { id: string; efforts: string[] }[] => []))
 vi.mock('./agents/models', async (orig) => ({ ...(await orig<object>()), modelsFor }))
-import { answerPermission, artifactPath, attach, complete, createChat, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
+import { answerPermission, artifactPath, attach, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
 
 test('Codex skill commands reach the agent and keep the original command in chat history', async () => {
   store.save.mockReset()
@@ -382,5 +382,78 @@ describe("a loop's runs", () => {
     expect(runs.map((r) => r.chatId).sort()).toEqual([a.id, b.id].sort())
     expect(runs.find((r) => r.chatId === b.id)?.steps?.map((x) => x.chatId)).toEqual([step.id])
     expect(runs.find((r) => r.chatId === a.id)?.steps).toBeUndefined()
+  })
+})
+
+
+test('Codex remembers exact MCP consent across turns in the same chat', async () => {
+  const wc = { isDestroyed: () => false, send: vi.fn() }
+  attach(wc as any)
+  setProjectResolver(() => '/repo')
+  const chat = createChat('p', { accountId: 'codex', model: 'm', effort: 'low' })
+  const ask = (tool = 'mcp__cua_repl', summary = 'Allow Chrome?') => {
+    runCodex.mockImplementationOnce(async (o: any) => {
+      await o.askPermission(tool, summary)
+      o.emit({ t: 'turn_end' })
+    })
+    return sendMessage(chat.id, 'continue')
+  }
+  const answer = async (decision: 'allow' | 'always', count: number) => {
+    await vi.waitFor(() => expect(getChat(chat.id).entries.filter((e) => e.t === 'permission')).toHaveLength(count))
+    const entry = getChat(chat.id).entries.findLast((e) => e.t === 'permission')!
+    if (entry.t === 'permission') answerPermission(entry.reqId, decision)
+  }
+  let done = ask()
+  await answer('allow', 1)
+  await done
+  done = ask()
+  await answer('always', 2)
+  await done
+  await ask()
+  expect(getChat(chat.id).entries.filter((e) => e.t === 'permission')).toHaveLength(2)
+  done = ask('mcp__cua_repl', 'Allow Safari?')
+  await answer('allow', 3)
+  await done
+  done = ask('mcp__other')
+  await answer('allow', 4)
+  await done
+})
+
+describe('Desk organization and sources', () => {
+  it('offers sources on every turn, lets their folders be read, and brings an archived chat back when written in', async () => {
+    attach({ isDestroyed: () => false, send: vi.fn() } as any)
+    setProjectResolver(() => '/nonexistent-desk')
+    const chat = createChat('quick', { accountId: 'a1', model: 'm', effort: 'low' })
+    organize(chat.id, { archived: true, pinned: true })
+    setSources(chat.id, [
+      { key: 'm:2026-11-10-1000-sync', label: 'Sync', dir: '/', text: 'The meeting "Sync", recorded in /' },
+      { key: 'x:bad', label: 'Bad', text: 'dropped' },
+    ])
+    expect(getChat(chat.id).meta.desk?.sources).toEqual([{ key: 'm:2026-11-10-1000-sync', label: 'Sync', dir: '/', text: 'The meeting "Sync", recorded in /' }])
+    await sendMessage(chat.id, 'what did we decide?')
+    const o = runClaude.mock.lastCall![0]
+    expect(o.instructions).toContain('- The meeting "Sync", recorded in /')
+    expect(o.dirs).toEqual(['/'])
+    expect(getChat(chat.id).meta.desk).toMatchObject({ archived: false, pinned: true })
+    setSources(chat.id, [])
+    await sendMessage(chat.id, 'and now?')
+    expect(runClaude.mock.lastCall![0].instructions).not.toContain('The meeting "Sync"')
+  })
+  it('refuses non-Desk chats, and deleting a collection unfiles its chats without touching them otherwise', () => {
+    const other = createChat('p', { accountId: 'a1', model: 'm', effort: 'low' })
+    expect(() => organize(other.id, { pinned: true })).toThrow('Not a Desk chat')
+    const chat = createChat('quick', { accountId: 'a1', model: 'm', effort: 'low' })
+    organize(chat.id, { collection: 'c1', pinned: true })
+    setCollections([{ id: 'c2', name: ' Personal ' }, { id: '', name: 'x' }])
+    expect(store.save).toHaveBeenCalledWith('desk-collections.json', [{ id: 'c2', name: 'Personal' }])
+    expect(getChat(chat.id).meta.desk).toEqual({ pinned: true, collection: undefined })
+    expect(collections()).toEqual([]) // load is mocked to its fallback
+  })
+  it('counts a Done chat from before archiving as archived until restored', () => {
+    const chat = createChat('quick', { accountId: 'a1', model: 'm', effort: 'low' })
+    endChats([chat.id])
+    expect(getChat(chat.id).meta.done).toBe(true)
+    organize(chat.id, { archived: false })
+    expect(getChat(chat.id).meta).toMatchObject({ done: false, desk: { archived: false } })
   })
 })

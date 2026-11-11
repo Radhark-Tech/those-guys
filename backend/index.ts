@@ -18,6 +18,7 @@ import * as lsp from './lsp'
 import { getPrefs, setPrefs, lookAssetPath, type Prefs } from './look'
 import * as accounts from './accounts'
 import * as chats from './chats'
+import * as deskVersions from './deskVersions'
 import * as mcp from './mcp'
 import { cliStatus, installCli } from './cliInstall'
 import * as mcpServers from './mcpServers'
@@ -369,6 +370,16 @@ function registerIpc() {
     if (path) void desktop.openPath(path)
   })
   handle('desk:dir', () => projectPath(QUICK))
+  handle('desk:collections', () => chats.collections())
+  handle('desk:setCollections', (_e, list) => chats.setCollections(list))
+  handle('desk:organize', (_e, id, patch) => chats.organize(id, patch))
+  handle('desk:sources', (_e, id, sources) => chats.setSources(id, sources))
+  handle('desk:versions', (_e, id, name) => deskVersions.versions(id, chats.deskOut(id), name))
+  handle('desk:version', (_e, id, name, hash) => deskVersions.versionBytes(id, name, hash))
+  handle('desk:restore', (_e, id, name, hash, current) => {
+    if (chats.isBusy(id)) throw new Error(t('Wait until it’s done working to restore a version.'))
+    deskVersions.restore(id, chats.deskOut(id), name, hash, current)
+  })
   fallback('chats:openOutDir', (_e, projectId) => void desktop.openPath(chats.outDirMade(projectId)))
   fallback('chats:artifact', async (_e, projectId, name, op) => {
     const path = chats.artifactPath(projectId, name)

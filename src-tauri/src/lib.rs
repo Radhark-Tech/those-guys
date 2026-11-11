@@ -370,6 +370,7 @@ async fn tg_call(
 
 async fn direct_os_call(window: &WebviewWindow, name: &str, args: &[Value]) -> Option<Result<Value, String>> {
     match name {
+        "files:saveCopy" => Some(dialogs::save_copy(window.app_handle().clone(), args).await),
         "log:renderer" => {
             let level = args.first().and_then(Value::as_str).unwrap_or("log");
             let message = args.get(1).and_then(Value::as_str).unwrap_or("");

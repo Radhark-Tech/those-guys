@@ -1,6 +1,6 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, Brain, YouApps, SlackState } from './types'
+import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, Brain, YouApps, SlackState, DeskCollection, DeskSource, DeskVersion } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t, type Lang } from './i18n'
 import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release, Recap, WorktreeBranches, WorktreeStat, WorktreeInfo } from './contracts'
@@ -216,6 +216,17 @@ export interface Calls {
   'chats:openOutDir': (projectId: string) => void
   /** Desk's folder: its chats' pastes and Artifacts are under it. */
   'desk:dir': () => string
+  /** Desk collections: listed, and saved whole (a missing one's chats go back to Unfiled). */
+  'desk:collections': () => DeskCollection[]
+  'desk:setCollections': (list: DeskCollection[]) => DeskCollection[]
+  /** Pin, archive or file a Desk chat; `collection: ''` unfiles it. */
+  'desk:organize': (id: string, patch: { pinned?: boolean; archived?: boolean; collection?: string }) => void
+  /** The sources a Desk chat's next turns get; refused while it works. */
+  'desk:sources': (id: string, sources: DeskSource[]) => void
+  /** A Desk output's recorded versions (oldest first), one version's bytes, and putting one back as the newest (`current`: the hash the user saw). */
+  'desk:versions': (id: string, name: string) => DeskVersion[]
+  'desk:version': (id: string, name: string, hash: string) => Uint8Array
+  'desk:restore': (id: string, name: string, hash: string, current: string) => void
   /** Act on an Artifacts file: a paste name (<projectId>/<file>) or an out file name. copy puts an image or a text file's contents on the clipboard, else its path. */
   'chats:artifact': (projectId: string, name: string, op: 'copy' | 'reveal' | 'trash') => void
   'chats:model': (id: string, model: ModelChoice) => void
@@ -526,6 +537,8 @@ export interface Calls {
   /** What isn't connected that a review could read: Jira or Linear, recorded meetings. */
   'prs:sourcesMissing': () => { tracker: boolean; meetings: boolean }
 
+  /** Save bytes to a user-chosen file; false when the save dialog is canceled. */
+  'files:saveCopy': (name: string, data: Uint8Array) => boolean
   /** Files opened from Finder since the last ask, now readable by the editor. */
   'files:take': () => string[]
   /** What a widget link asked the page to open before it had loaded: [channel, payload] each. */
@@ -681,6 +694,13 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:openOut': 's s',
   'chats:openOutDir': 's',
   'desk:dir': '',
+  'desk:collections': '',
+  'desk:setCollections': 'o[]',
+  'desk:organize': 's o',
+  'desk:sources': 's o[]',
+  'desk:versions': 's s',
+  'desk:version': 's s s',
+  'desk:restore': 's s s s',
   'chats:artifact': 's s s',
   'chats:model': 's o',
   'chats:mode': `s ${MODES.join('|')}`,
@@ -860,6 +880,7 @@ export const ARGS: { [K in CallName]: string } = {
   'prs:copyScorecard': 's n u8',
   'prs:showScorecard': 's n',
   'prs:sourcesMissing': '',
+  'files:saveCopy': 's u8',
   'files:take': '',
   'links:take': '',
   'code:dirty': 's[]',

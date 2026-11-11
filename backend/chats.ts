@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { desktop, dialog, notify, Window, type Page } from '../sidecar/host'
 import { AGENT_NAME, QUICK, SOUNDS, isStage, type Sound } from '../shared/types'
 import type { Recap } from '../shared/contracts'
-import type { Account, AgentEvent, ChatMeta, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
+import type { Account, AgentEvent, ChatMeta, DeskCollection, DeskSource, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
 import { load, save, appendLine, appendLineAsync, appending, flushAppends, readLines, dataDir, replaceFile } from './store'
 import { log } from './log'
 import { getAccount, listAccounts } from './accounts'
@@ -21,6 +21,7 @@ import { commandsFor, expandCodexPrompt } from './agents/commands'
 import { execIn, freshPath, pathFor, which, wslOf } from './platform'
 import { dateLocale, t } from '../shared/i18n'
 import { brief, getBrain } from './brain'
+import { snapshot } from './deskVersions'
 
 let metas: Record<string, ChatMeta> | null = null
 
@@ -816,6 +817,9 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const direct = slash && account.provider !== 'codex'
 
   if (meta.done) update(id, { done: false }) // picking a finished chat back up
+  if (meta.desk?.archived) update(id, { desk: { ...all()[id].desk, archived: false } }) // writing in an archived Desk chat brings it back
+  const desk = meta.projectId === QUICK
+  if (desk) try { snapshot(id, deskOut(id)) } catch (err: any) { log('desk', `versions ${id}: ${err?.message ?? err}`) } // the version this turn may change
   if (meta.team?.paused) update(id, { team: { ...meta.team, paused: false } }) // talking to a paused orchestrator picks it back up
   const before = logOf(id).slice()
   const images = (opts.images ?? []).filter((n) => imagePath(n))
@@ -881,6 +885,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       meta.ask ? askNote(meta, cwd) : '',
       meta.meetingsAsk ? meetingsNote(meta.meetingsAsk) : '',
       meta.pastTeam ? `Earlier in this chat you led the team "${meta.pastTeam.name}"; that is over. You now work alone: make the changes yourself.` : '',
+      desk && meta.desk?.sources?.length ? sourcesNote(meta.desk.sources) : '',
       meta.loop || meta.projectId === QUICK || getBrain().chats ? brief() : '', // what You knows: always for loops and Desk, for other chats when the user lets them
     ].filter(Boolean).join('\n'),
     // an orchestrator gets its team's tools and never edits; a worker can't ask the user anything
@@ -888,7 +893,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     images: images.map((n) => imagePath(n)!),
     resume: sess?.id,
     fork: sess?.fork,
-    dirs: meta.dirs,
+    dirs: desk ? [...new Set([...(meta.dirs ?? []), ...(meta.desk?.sources ?? []).flatMap((x) => x.dir && existsSync(x.dir) ? [x.dir] : [])])] : meta.dirs,
     signal: ctrl.signal,
     emit,
     onSession: (sid) => update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0 } } }),
@@ -919,8 +924,18 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     },
     askPermission: (tool, summary) =>
       new Promise<PermissionDecision>((resolve) => {
-        const reqId = randomUUID()
         const where = whereAsked()
+        // MCP elicitations have no upstream session grant; keep the exact consent in the chat log.
+        if (account.provider === 'codex' && tool.startsWith('mcp__')) {
+          const entries = logOf(where)
+          const role = where !== id ? meta.lead!.role : undefined
+          const requests = new Set(entries.flatMap((e) => e.t === 'permission' && e.tool === tool && e.summary === summary && e.role === role ? [e.reqId] : []))
+          if (entries.some((e) => e.t === 'permission_done' && e.decision === 'always' && requests.has(e.reqId))) {
+            resolve('always')
+            return
+          }
+        }
+        const reqId = randomUUID()
         const done = (d: PermissionDecision) => {
           pendingPerms.delete(reqId)
           resolve(d)
@@ -966,6 +981,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     const how = ctrl.signal.aborted ? 'interrupted' : failed ? `failed: ${why}` : ended ? 'done' : 'no end'
     log('turn', `${id} ${account.provider} ${o.model ?? ''} ${o.effort ?? ''} ${o.mode} ${((Date.now() - t0) / 1000).toFixed(1)}s ${cost != null ? `$${cost.toFixed(3)} ` : ''}${how}`)
     running.delete(id)
+    if (desk) try { snapshot(id, deskOut(id)) } catch (err: any) { log('desk', `versions ${id}: ${err?.message ?? err}`) }
     liveMode.delete(id)
     steers.delete(id)
     stoppers.delete(id)
@@ -1216,6 +1232,43 @@ function askNote(m: ChatMeta, cwd: string) {
     (resolve(cwd) === resolve(dir) ? "There's no checkout of it here: answer from the diff. " : `You're in its checkout (${pathFor(cwd, cwd)}): read the code around the change here. `) +
     'A question is about the whole PR unless the user quotes lines. Read what you need first, then answer briefly, citing code as path:line from the repo root.' +
     (m.mode === 'review' ? " Don't change any files, commit or push." : '')
+}
+
+/** A Desk chat's sources, offered on every turn: the agent reads them when the question needs them. */
+function sourcesNote(sources: DeskSource[]) {
+  return `The user attached these to this chat. They are available to you, not read yet: read one when the question needs it (files and folders may have changed since the last turn).\n${sources.map((x) => `- ${x.text}${x.path && !x.text.includes(x.path) ? ` (${x.path})` : ''}`).join('\n')}`
+}
+const DESK_KEY = /^[mtpfi]:/
+/** Pin, archive or file a Desk chat. */
+export function organize(id: string, patch: { pinned?: boolean; archived?: boolean; collection?: string }) {
+  const m = all()[id]
+  if (m?.projectId !== QUICK) throw new Error('Not a Desk chat')
+  const desk = { ...m.desk }
+  if (typeof patch.pinned === 'boolean') desk.pinned = patch.pinned
+  if (typeof patch.archived === 'boolean') desk.archived = patch.archived
+  if (typeof patch.collection === 'string') desk.collection = patch.collection || undefined
+  update(id, { desk, ...(patch.archived === false && m.done ? { done: false } : {}) }) // a Done chat from before archiving counts as archived
+}
+/** The sources a Desk chat's next turns get; images are named by chats:image and found here. */
+export function setSources(id: string, sources: DeskSource[]) {
+  const m = all()[id]
+  if (m?.projectId !== QUICK) throw new Error('Not a Desk chat')
+  if (isBusy(id)) throw new Error(t('Wait until it’s done working to change its sources.'))
+  const clean = sources.filter((x) => x && typeof x.key === 'string' && DESK_KEY.test(x.key) && typeof x.label === 'string' && typeof x.text === 'string').slice(0, 50).map((x): DeskSource => {
+    const path = x.key.startsWith('i:') ? imagePath(x.key.slice(2)) ?? undefined : typeof x.path === 'string' ? x.path : undefined
+    const dir = typeof x.dir === 'string' ? x.dir.replace(/^~(?=\/|$)/, homedir()) : undefined
+    return { key: x.key, label: x.label.slice(0, 300), text: x.text.slice(0, 4000), ...(dir ? { dir } : {}), ...(path ? { path } : {}) }
+  })
+  update(id, { desk: { ...m.desk, sources: clean } })
+}
+/** Desk collections: names only; saving the list unfiles the chats of one taken out. */
+export const collections = () => load<DeskCollection[]>('desk-collections.json', [])
+export function setCollections(list: DeskCollection[]) {
+  const clean = list.filter((c) => c && typeof c.id === 'string' && c.id && typeof c.name === 'string' && c.name.trim()).map((c) => ({ id: c.id.slice(0, 64), name: c.name.trim().slice(0, 80) }))
+  save('desk-collections.json', clean)
+  const ids = new Set(clean.map((c) => c.id))
+  for (const m of allChats()) if (m.desk?.collection && !ids.has(m.desk.collection)) update(m.id, { desk: { ...m.desk, collection: undefined } })
+  return clean
 }
 
 function meetingsNote({ ids, scope, all }: NonNullable<ChatMeta['meetingsAsk']>) {

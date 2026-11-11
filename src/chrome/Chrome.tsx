@@ -2,7 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEven
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { useApp, set, get, curSession, isDraft, acctColor, acctLogo, acctName, shown, toast, tabsOf, sideSid, sideSession, SideCtx, type ChatState } from '../state/store'
-import { addProject, showProject, closeProject, openProject, splitProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, duplicateSession, renameSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick, send } from '../state/actions'
+import { addProject, showProject, closeProject, openProject, splitProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, duplicateSession, renameSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick, send, deskArchived, inFolder, organizeDesk, saveCollections } from '../state/actions'
 import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem } from '../ui'
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../shared/types'
 import { call, errText, isWin, kbd, OS } from '../api'
@@ -26,7 +26,9 @@ import { SHIP_ON } from '../workflows/Teams'
 // The project tab being dragged and the side it's from, for every side's strip: tabs reorder live as it passes their
 // midpoint, and the other side becomes where it drops.
 const useDrag = create<{ pid: string | null; from: number }>(() => ({ pid: null, from: 0 }))
-const endDrag = () => useDrag.setState({ pid: null })
+/** The tab being dragged, set as the drag starts: WebKit can hold animation frames (and so the state above) until a native drag ends. */
+let dragSrc: { pid: string; from: number } | null = null
+const endDrag = () => { dragSrc = null; useDrag.setState({ pid: null }) }
 
 /** Side `i`'s strip: its projects (all of them with one side), the Quick and Files tabs, + and, on the last side, ports, the bell and Settings. */
 export function ProjectTabs({ i }: { i: number }) {
@@ -115,10 +117,10 @@ export function ProjectTabs({ i }: { i: number }) {
         { label: t('Rename'), onClick: () => setEditing(p.id) },
         { label: t('Reset name'), onClick: () => rename(p.id, '') },
       ]) }}
-      draggable={editing !== p.id} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); requestAnimationFrame(() => useDrag.setState({ pid: p.id, from: i })) }}
+      draggable={editing !== p.id} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); dragSrc = { pid: p.id, from: i }; setTimeout(() => dragSrc && useDrag.setState(dragSrc)) }} // the look changes after the drag image is taken
       onDragOver={(e) => {
-        const d = useDrag.getState()
-        if (!d.pid || d.pid === p.id || d.from !== i) return
+        const d = dragSrc
+        if (!d || d.pid === p.id || d.from !== i) return
         e.preventDefault()
         const from = ids.indexOf(d.pid), to = ids.indexOf(p.id)
         const r = e.currentTarget.getBoundingClientRect(), mid = r.left + r.width / 2
@@ -128,7 +130,7 @@ export function ProjectTabs({ i }: { i: number }) {
         reorder(from, to)
       }}
       onDrop={(e) => e.preventDefault()}
-      onDragEnd={() => { if (useDrag.getState().pid && !split) call('projects:order', get().projects.map((x) => x.id)); endDrag() }}>
+      onDragEnd={() => { if (dragSrc && !split) call('projects:order', get().projects.map((x) => x.id)); endDrag() }}>
       <i>{(p.name.match(/[a-z0-9]/i)?.[0] ?? '?').toUpperCase()}</i>
       {editing === p.id ? (
         <input autoFocus defaultValue={p.name} aria-label={t('Project name')} onFocus={(e) => e.currentTarget.select()} onClick={(e) => e.stopPropagation()}
@@ -209,7 +211,7 @@ export function ProjectTabs({ i }: { i: number }) {
               onDrop={(e) => {
                 e.preventDefault()
                 // the dragged tab leaves its strip and can miss its dragend: done with the drag first
-                const { pid, from } = useDrag.getState()
+                const { pid, from } = dragSrc ?? useDrag.getState()
                 if (pid && !split) call('projects:order', get().projects.map((x) => x.id)) // a reorder on the way here sticks
                 endDrag()
                 setDrop(null)
@@ -580,44 +582,106 @@ export function SessionList({ pid }: { pid: string }) {
   )
 }
 
-/** Desk's list: chats outside any project (the quick bar's too), open ones first, then done. */
+/** Desk's list: chats outside any project (the quick bar's too), in a collection or archived; pinned first, then the latest. */
 export function QuickList() {
   const ids = useApp((s) => s.quick)
   const chats = useApp((s) => s.chats)
   const sel = useApp((s) => s.quickSel)
   const arts = useApp((s) => s.deskArts)
+  const cols = useApp((s) => s.deskCols)
+  const folder = useApp((s) => s.deskFolder)
   const [q, setQ] = useState('')
+  const [renaming, setRenaming] = useState<string | null>(null)
   const needle = q.trim().toLowerCase()
   const hit = (c: ChatState) => !needle || [c.meta.title, ...c.entries.map((e) => ('text' in e && typeof e.text === 'string' ? e.text : ''))].some((s) => s.toLowerCase().includes(needle))
   const rows = ids.flatMap((id) => {
     const c = chats[id]
-    if (!c || (!c.entries.some((e) => e.t === 'user') && id !== sel) || !hit(c)) return [] // a new one shows while it's open
+    if (!c || (!c.entries.some((e) => e.t === 'user') && id !== sel) || !inFolder(c.meta, folder) || !hit(c)) return [] // a new one shows while it's open
     const last = c.entries.findLast((e) => e.t === 'user' || e.t === 'text')
-    return [{ c, needs: sum(c).needs, working: c.busy, preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '' }]
+    return [{ c, needs: sum(c).needs, working: c.busy, at: c.entries.at(-1)?.ts ?? 0, preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '' }]
+  }).sort((a, b) => Number(!!b.c.meta.desk?.pinned) - Number(!!a.c.meta.desk?.pinned) || b.at - a.at)
+  const folderName = (f: string) => f === 'all' ? t('All chats') : f === 'unfiled' ? t('Unfiled') : f === 'archived' ? t('Archived') : cols.find((c) => c.id === f)?.name ?? t('All chats')
+  const named = (el: Element, title: string, value: string, done: (name: string) => void) => popAt(el, <NamePop title={title} value={value} onDone={done} />)
+  const newCol = (el: Element) => named(el, t('New collection'), '', (name) => {
+    const id = crypto.randomUUID()
+    void saveCollections([...cols, { id, name }]).then(() => set({ deskFolder: id }))
   })
-  const row = ({ c, needs, working, preview }: (typeof rows)[number]) => (
-    <button key={c.meta.id} className={`sess${c.meta.done ? ' done' : ''}`} aria-current={!arts && sel === c.meta.id} onClick={() => openQuick(c.meta.id)}>
-      {c.meta.done ? <span className="ck">✓</span> : <span className={`led on${working && !needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${needs ? '--warn' : working ? acctColor(c.meta.model.accountId) : '--ok'})` }} />}
+  const folders = (el: Element) => menuAt(el, [
+    ...(['all', 'unfiled'] as const).map((f) => ({ label: folderName(f), on: folder === f, icon: <Stroke d={folder === f ? CHECK : ''} />, onClick: () => set({ deskFolder: f }) })),
+    ...(cols.length ? [{ heading: t('Collections') }] : []),
+    ...cols.map((c) => ({ label: c.name, on: folder === c.id, icon: <Stroke d={folder === c.id ? CHECK : ''} />, onClick: () => set({ deskFolder: c.id }) })),
+    { sep: true },
+    { label: folderName('archived'), on: folder === 'archived', icon: <Stroke d={folder === 'archived' ? CHECK : ''} />, onClick: () => set({ deskFolder: 'archived' }) },
+    { sep: true },
+    { label: t('New collection…'), onClick: () => newCol(el) },
+    ...(cols.some((c) => c.id === folder) ? [
+      { label: t('Rename collection…'), onClick: () => named(el, t('Rename collection'), folderName(folder), (name) => void saveCollections(cols.map((c) => c.id === folder ? { ...c, name } : c))) },
+      { label: t('Delete collection'), danger: true, onClick: () => confirmDlg({ title: t('Delete “{name}”?', { name: folderName(folder) }), body: t('Its chats move to Unfiled. No chat or file is deleted.'), yes: t('Delete'), onYes: () => void saveCollections(cols.filter((c) => c.id !== folder)) }) },
+    ] : []),
+  ])
+  const actions = (c: ChatState): MenuItem[] => {
+    const id = c.meta.id
+    const archived = deskArchived(c.meta)
+    return [
+      { label: c.meta.desk?.pinned ? t('Unpin') : t('Pin'), onClick: () => void organizeDesk(id, { pinned: !c.meta.desk?.pinned }) },
+      { label: t('Rename'), onClick: () => setRenaming(id) },
+      { label: t('Move to collection'), onClick: (): MenuItem[] => [
+        { label: t('Unfiled'), on: !c.meta.desk?.collection, icon: <Stroke d={!c.meta.desk?.collection ? CHECK : ''} />, onClick: () => void organizeDesk(id, { collection: '' }) },
+        ...cols.map((x) => ({ label: x.name, on: c.meta.desk?.collection === x.id, icon: <Stroke d={c.meta.desk?.collection === x.id ? CHECK : ''} />, onClick: () => void organizeDesk(id, { collection: x.id }) })),
+      ] },
+      { sep: true },
+      { label: archived ? t('Restore') : t('Archive'), onClick: () => void organizeDesk(id, { archived: !archived }) },
+    ]
+  }
+  const rename = (id: string, v: string) => {
+    setRenaming(null)
+    const title = v.trim()
+    if (title && title !== chats[id]?.meta.title) void call('chats:title', id, title).catch((x) => toast(errText(x)))
+  }
+  const row = ({ c, needs, working, preview }: (typeof rows)[number]) => renaming === c.meta.id ? (
+    <input key={c.meta.id} className="sfind srename" autoFocus defaultValue={shown(c.meta.title)} aria-label={t('Rename')}
+      onBlur={(e) => document.hasFocus() && rename(c.meta.id, e.currentTarget.value)} // switching apps keeps it open onFocus={(e) => e.currentTarget.select()}
+      onKeyDown={(e) => { if (e.key === 'Enter') rename(c.meta.id, e.currentTarget.value); if (e.key === 'Escape') setRenaming(null) }} />
+  ) : (
+    <div key={c.meta.id} role="button" tabIndex={0} className={`sess${deskArchived(c.meta) ? ' done' : ''}`} aria-current={!arts && sel === c.meta.id}
+      onClick={() => openQuick(c.meta.id)} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && openQuick(c.meta.id)}
+      onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, actions(c)) }}>
+      {c.meta.desk?.pinned ? <span className="spin-ic" title={t('Pinned')}><Stroke d={PIN} /></span> : <span className={`led on${working && !needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${needs ? '--warn' : working ? acctColor(c.meta.model.accountId) : deskArchived(c.meta) ? '--faint' : '--ok'})` }} />}
       <span className="nm">{shown(c.meta.title)}{preview && <em>{needs ? t('Waiting for your permission') : preview}</em>}</span>
       {needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : working && <span className="chip" style={{ ['--cc' as any]: `var(${acctColor(c.meta.model.accountId)})` }}>{t('Working')}</span>}
-      {!c.meta.done && <span className="x fin" role="button" aria-label={t('Done::button')} title={t('Done::button')} onClick={(e) => { e.stopPropagation(); call('session:end', [], [c.meta.id]) }}><Stroke d={CHECK} /></span>}
-    </button>
+      <button className="x more" aria-label={t('More actions')} title={t('More actions')} onClick={(e) => { e.stopPropagation(); menuAt(e.currentTarget, actions(c)) }}><Stroke d={MORE} /></button>
+    </div>
   )
-  const done = rows.filter((r) => r.c.meta.done)
+  const panelOpen = !!(sel && chats[sel])
+  const deskPanel = useApp((s) => s.deskPanel)
   return (
     <nav className="slist" aria-label="Desk">
       <div className="shead"><b>Desk</b>
-        <button className="ib" title={t('Files Desk chats saved, and what you dropped in')} aria-pressed={arts} onClick={() => set({ deskArts: !arts })}>{t('Artifacts')}</button>
+        <button className="ib" title={t('Files Desk chats saved, and what you dropped in')} aria-pressed={arts || (panelOpen && deskPanel === 'files')} onClick={() => panelOpen && !arts ? set({ deskPanel: deskPanel === 'files' ? null : 'files' }) : set({ deskArts: !arts })}>{t('Artifacts')}</button>
         <button className="ib" title={t('New chat')} onClick={() => set({ quickSel: null, deskArts: false })}><Stroke d="M12 5v14M5 12h14" />{t('New')}</button>
       </div>
-      {ids.length > 0 && <input className="sfind" type="search" placeholder={t('Search Desk chats…')} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />}
+      <button className="sfolder" aria-haspopup="menu" title={t('Collections and archive')} onClick={(e) => folders(e.currentTarget)}>{folderName(folder)}<Stroke d="M6 9l6 6 6-6" /></button>
+      {ids.length > 0 && <input className="sfind" type="search" placeholder={t('Search {list}…', { list: folderName(folder) })} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />}
       <div className="sscroll">
-        {rows.filter((r) => !r.c.meta.done).map(row)}
-        {!rows.length && <p className="sempty">{needle ? t('No chat matches.') : t('Chats outside any project show here, the quick bar’s too.')}</p>}
-        {done.length > 0 && <div className="sh">{t('Done::header')}</div>}
-        {done.map(row)}
+        {rows.map(row)}
+        {!rows.length && <p className="sempty">{needle ? t('No chat matches.') : folder === 'archived' ? t('Archived chats show here.') : folder === 'all' ? t('Chats outside any project show here, the quick bar’s too.') : t('No chats here yet.')}</p>}
       </div>
     </nav>
+  )
+}
+const PIN = 'M9 4h6l-1 6 3 3v2H7v-2l3-3zM12 15v5'
+const MORE = 'M5 12h.01M12 12h.01M19 12h.01'
+
+/** A name to type (a collection's): Enter saves, Escape leaves it. */
+function NamePop({ title, value, onDone }: { title: string; value: string; onDone: (name: string) => void }) {
+  const [v, setV] = useState(value)
+  const go = () => v.trim() && (closePop(), onDone(v.trim()))
+  return (
+    <div className="brpop">
+      <div className="brhead"><b>{title}</b><button onClick={closePop} aria-label={t('Close')}>×</button></div>
+      <input className="sfind" autoFocus value={v} aria-label={title} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go()} />
+      <button className="btn go" disabled={!v.trim()} onClick={go}>{t('Save')}</button>
+    </div>
   )
 }
 
@@ -735,17 +799,25 @@ export function BranchPop({ pid, onTree }: { pid: string; onTree?: () => void })
   const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [fetching, setFetching] = useState(true)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
   // opens on Worktrees when a chat of the project works in one
   const [tab, setTab] = useState<'branch' | 'tree'>(() => (Object.values(get().chats).some((c) => c.meta.projectId === pid && c.meta.worktree && !c.meta.done) ? 'tree' : 'branch'))
   const { trees, load: loadTrees } = useTrees(pid)
   const load = () => call('git:branchGroups', pid)
   useEffect(() => {
     let live = true
-    load().then((g) => live && setGroups(g))
+    setGroups(null)
+    setLoading(true)
+    setFetching(true)
+    setError('')
+    load().then((g) => live && setGroups(g), (e) => live && setError(errText(e)))
+      .finally(() => live && setLoading(false))
     // as of the last fetch at once; again after a fresh one
     call('git:fetch', pid)
       .then(load)
-      .then((g) => live && setGroups(g))
+      .then((g) => live && (setGroups(g), setError('')))
+      .catch((e) => live && toast(errText(e)))
       .finally(() => live && setFetching(false))
     return () => void (live = false)
   }, [pid])
@@ -760,7 +832,7 @@ export function BranchPop({ pid, onTree }: { pid: string; onTree?: () => void })
   }
   const needle = q.trim().toLowerCase()
   const find = (l?: string[]) => (l ?? []).filter((b) => b.toLowerCase().includes(needle))
-  const local = groups ? find(groups.local) : cur ? find([cur]) : []
+  const local = find(groups?.local)
   const remote = find(groups?.remote)
   const done = find(groups?.done)
   const first = local[0] ?? remote[0] ?? done[0]
@@ -806,7 +878,7 @@ export function BranchPop({ pid, onTree }: { pid: string; onTree?: () => void })
               {onTree && <button className="brnew" onClick={onTree} title={t('A fork of this chat works on a branch in its own folder; this one stays here.')}>{t('Continue in a worktree…')}</button>}
             </div>}
       </> : <>
-      <small>{t('Applies to every conversation in this project.')}{fetching && ` ${t('Fetching…')}`}</small>
+      <small>{t('Applies to every conversation in this project.')}{fetching && <span className="brloading" role="status"><span className="sgspin" aria-hidden="true" />{t('Fetching…')}</span>}</small>
       <input className="sfind" autoFocus value={q} placeholder={creating ? t('New branch name…') : t('Find a branch…')} aria-label={creating ? t('New branch name') : t('Find a branch')}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
@@ -815,7 +887,9 @@ export function BranchPop({ pid, onTree }: { pid: string; onTree?: () => void })
           else if (first && first !== cur) run(call('git:switch', pid, first, false), t('Switched to {branch}.', { branch: first }))
         }} />
       {!creating && (
-        <div className="brlist">
+        <div className="brlist" aria-busy={loading}>
+          {loading && !groups && <p className="sempty brloading" role="status"><span className="sgspin" aria-hidden="true" />{t('Loading…')}</p>}
+          {!groups && !loading && error && <p className="sempty" role="alert">{error}</p>}
           {local.map(row)}
           {remote.length > 0 && <div className="brsec"><span>{t('Only on the remote')}</span></div>}
           {remote.map(row)}
@@ -826,7 +900,7 @@ export function BranchPop({ pid, onTree }: { pid: string; onTree?: () => void })
             </div>
           )}
           {done.map(row)}
-          {!local.length && !remote.length && !done.length && <p className="sempty">{t('No branch matches.')}</p>}
+          {groups && !fetching && !local.length && !remote.length && !done.length && <p className="sempty">{t('No branch matches.')}</p>}
         </div>
       )}
       <hr />

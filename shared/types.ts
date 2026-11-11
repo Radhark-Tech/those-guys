@@ -285,7 +285,16 @@ export interface ChatMeta {
   loop?: LoopRun
   /** A session that follows up on runs of a loop (started from its Runs): the loop and the runs' chats. */
   followUp?: { loopId: string; runs: string[] }
+  /** Desk only: pinned at the top of the list, archived out of it, in a collection (organization only), and the sources each turn gets. */
+  desk?: { pinned?: boolean; archived?: boolean; collection?: string; sources?: DeskSource[] }
 }
+
+/** Something attached to a Desk chat, offered on every turn. `key` says what it is: m: meeting, t: task, p: project, f: file, i: image. `dir`: a folder it may read; `path`: the file. */
+export type DeskSource = { key: string; label: string; text: string; dir?: string; path?: string }
+/** A Desk collection: chats grouped by name, nothing more. */
+export type DeskCollection = { id: string; name: string }
+/** A Desk output's saved version: its content hash (the revision), when it was recorded and its size. */
+export type DeskVersion = { hash: string; ts: number; size: number }
 
 /** A recorded meeting: ~/those-guys/meetings/<id>/ holds meeting.json, transcript.md and (once summarized) summary.md. */
 export interface Meeting {

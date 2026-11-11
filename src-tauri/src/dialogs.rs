@@ -60,3 +60,20 @@ pub async fn message(app: AppHandle, params: Value) -> Result<Value, String> {
     .await
     .map_err(|error| error.to_string())
 }
+
+/// The page reads the source through its scoped file provider; only the user chooses the destination.
+pub async fn save_copy(app: AppHandle, args: &[Value]) -> Result<Value, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let name = args.first().and_then(Value::as_str).ok_or("missing filename")?;
+    let name = name.rsplit(['/', '\\']).next().filter(|s| !s.is_empty()).unwrap_or("file").to_string();
+    let encoded = args.get(1).and_then(|v| v.get("$bytes")).and_then(Value::as_str).ok_or("invalid data")?;
+    let bytes = STANDARD.decode(encoded).map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app.dialog().file().set_file_name(&name).blocking_save_file() else {
+            return Ok(Value::Bool(false));
+        };
+        let path = picked.into_path().map_err(|e| e.to_string())?;
+        std::fs::write(path, bytes).map_err(|e| e.to_string())?;
+        Ok(Value::Bool(true))
+    }).await.map_err(|e| e.to_string())?
+}

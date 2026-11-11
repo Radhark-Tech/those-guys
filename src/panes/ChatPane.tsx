@@ -9,10 +9,12 @@ import { ModelPicker } from './ModelPicker'
 import { WorkflowBars, WorkflowCard } from './WorkflowCard'
 import { AgentPet } from './AgentMark'
 import { EDITS, toolDigest, turnStats } from './digest'
+import { QUICK } from '../../shared/types'
 import type { BlockedAction, LogEntry, ModelChoice, PlanReply, Question, SlashCommand, Team, WorkflowView } from '../../shared/types'
 import type { PastPrompt, Recap } from '../../shared/contracts'
 import { envCmd, shq } from '../../shared/os'
 import { dateLocale, t } from '../../shared/i18n'
+import { ARCHIVE, DOCUMENT, IMAGE, deskOutName, openChatFile, resolveDeskFile } from './fileLinks'
 import { showArtifact } from '../chrome/Artifacts'
 import { useAutocomplete, useRecapPref, useStepsPref } from '../chrome/Onboarding'
 import { StepsBar, type StepsSize } from './Steps'
@@ -102,10 +104,16 @@ function fileLink(a: HTMLAnchorElement) {
   const name = path.replace(/^\.\//, '')
   const full = linux ? wsl + path : relative ? `${root}/${name}` : path
   // a name an agent saved to .those-guys/out ("it's in Artifacts") is there, not at the root
-  return { pid, path: full, out: relative ? `${root}/.those-guys/out/${name}` : undefined, line: Number(f[2] ?? f[3]) || undefined }
+  return {
+    pid, path: full,
+    ...(pid === QUICK ? { desk: { name: path, root, chatId: (a.closest('[data-chat-id]') as HTMLElement | null)?.dataset.chatId } } : {}),
+    out: relative ? `${root}/.those-guys/out/${name}` : undefined,
+    line: Number(f[2] ?? f[3]) || undefined,
+  }
 }
 /** The link's file, or its copy in .those-guys/out when only that one exists. */
-async function located<F extends { path: string; out?: string }>(f: F): Promise<F> {
+async function located<F extends { path: string; out?: string; desk?: { name: string; root?: string; chatId?: string } }>(f: F): Promise<F> {
+  if (f.desk) return { ...f, path: await resolveDeskFile(f.desk.name, f.desk.chatId, f.desk.root) }
   if (!f.out) return f
   const found = async (p: string) => (await call('fsp:probe', p).catch(() => null))?.ok
   return !(await found(f.path)) && (await found(f.out)) ? { ...f, path: f.out } : f
@@ -120,13 +128,18 @@ addEventListener('click', (e) => {
   const [mid, at] = a.dataset.meeting?.split('#') ?? []
   if (mid) return openMeeting(mid, get().view === 'meetings' ? get().meetSel.chatId : undefined, { at })
   const pid = (a.closest('[data-pid]') as HTMLElement | null)?.dataset.pid
-  if (a.dataset.artifact !== undefined) return pid && void showArtifact(pid, a.dataset.artifact)
-  // file paths open on a plain click (in-app, nothing to misfire): HTML in the browser, the rest in Code
+  if (a.dataset.artifact !== undefined) return pid && void showArtifact(pid, a.dataset.artifact, (a.closest('[data-chat-id]') as HTMLElement | null)?.dataset.chatId)
+  // File paths open on a plain click, using the viewer or save dialog for attachments.
   const f = fileLink(a)
   // a PR's Ask card takes a link into the PR's diff for itself (it cancels the event): it shows the line in Review
   const card = a.closest('.rask')
   if (f && card && !card.dispatchEvent(new CustomEvent('tg-file', { detail: f, cancelable: true }))) return
-  if (f) void (HTML.test(f.path) ? browse(f.pid, f.path) : located(f).then((f) => openInCode(f.pid, f.path, f.line)))
+  if (f) void located(f).then(async (f) => {
+    // a file a Desk chat saved opens in the Files panel beside it: previewed, with its versions
+    const saved = f.desk && await deskOutName(f.path)
+    if (saved) return showArtifact(QUICK, saved, f.desk!.chatId)
+    return HTML.test(f.path) ? browse(f.pid, f.path) : openChatFile(f.pid, f.path, f.line)
+  }).catch((x) => toast(errText(x)))
   else if ((isWin ? e.ctrlKey : e.metaKey) && !a.dataset.file) window.open(a.href)
 }, true)
 // capture, so it wins over the pane's own menu
@@ -137,7 +150,7 @@ addEventListener('contextmenu', (e) => {
   e.preventDefault()
   e.stopPropagation()
   openMenu(e.clientX, e.clientY, [
-    { label: t('Open in Browser'), onClick: () => browse(f.pid, f.path) },
+    { label: t('Open in Browser'), onClick: () => void located(f).then((f) => browse(f.pid, f.path)).catch((x) => toast(errText(x))) },
     { label: t('Open in Code'), onClick: () => void located(f).then((f) => openInCode(f.pid, f.path, f.line)) },
   ])
 }, true)
@@ -147,11 +160,13 @@ const URL_RE = /(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]])/g
 const links = (text: string, key = ''): ReactNode[] =>
   text.split(URL_RE).map((p, i) => (i % 2 ? <a key={key + i} href={p} title={kbd(t('⌘-click to open'))}>{p}</a> : p))
 
-/** Paths with a known source/text extension (optionally :line[:col]) become links to the file in Code. */
-const FILE_RE = /(?<![\w/.@-])((?:\.{0,2}\/)?(?:[\w@.-]+\/)*[\w@-][\w@.-]*\.(?:tsx?|jsx?|mjs|cjs|json|jsonl|mdx?|css|scss|html?|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|ya?ml|toml|sql|txt|csv|env|xml|svg|lock)(?::\d+(?::\d+)?)?)(?![\w/])/g
-const fileTitle = (p: string) => (HTML.test(p) ? t('Open in browser\nRight-click to open in Code') : t('Open in Code'))
+/** Known file paths (optionally :line[:col]) become links, opened by type. */
+const FILE_RE = /(?<![\w/.@-])((?:\.{0,2}\/)?(?:[\w@.-]+\/)*[\w@-][\w@.-]*\.(?:tsx?|jsx?|mjs|cjs|json|jsonl|mdx?|css|scss|html?|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|ya?ml|toml|sql|txt|csv|env|xml|svg|lock|png|jpe?g|gif|webp|bmp|ico|avif|zip|tar|gz|tgz|bz2|xz|7z|rar|pdf|docx?|xlsx?|pptx?|odt|ods|odp|mp4|webm|mov|m4v|mp3|wav|ogg|flac|m4a)(?::\d+(?::\d+)?)?)(?![\w/])/g
+const fileTitle = (p: string) => IMAGE.test(p) ? t('Open image') : ARCHIVE.test(p) ? t('Download') : DOCUMENT.test(p) ? t('Open') : (HTML.test(p) ? t('Open in browser\nRight-click to open in Code') : t('Open in Code'))
 const files = (text: string, key = ''): ReactNode[] =>
-  text.split(FILE_RE).map((p, i) => (i % 2 ? <a key={key + i} data-file={p} title={fileTitle(p)}>{p}</a> : p))
+  text.split(/(\bArtifacts\b(?: \(`?[^)`\n]+`?\))?)/g).flatMap((part, j) => j % 2 ? [part] :
+    part.split(FILE_RE).map((p, i) => (i % 2 && !(p.includes('.those-guys/out/') && (IMAGE.test(p) || ARCHIVE.test(p) || DOCUMENT.test(p))) ? <a key={`${key}${j}-${i}`} data-file={p} title={fileTitle(p)}>{p}</a> : p)))
+
 /** A file agents saved (any type: the code ones are already file links) and the word Artifacts, with the file named in parentheses after it if any: they open Artifacts there. */
 const ART_RE = /(?:[^\s`'"()<>]*\/)?\.those-guys\/out\/([^\s`'"()<>]*[^\s`'"()<>.,;:!?])|\bArtifacts\b(?: \(`?([^)`\n]+?)`?\))?/g
 const artifacts = (text: string, key = ''): ReactNode[] => {
@@ -507,7 +522,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
   const tail = run as { at: number; live: { on: boolean } } | null // set in the loop above, which TS can't follow
   if (tail && busy && tail.at === out.length) tail.live.on = true
   return (
-    <div className="tui" data-pid={pid} data-root={cwd} ref={ref} onScroll={(ev) => { const t = ev.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40 }}>
+    <div className="tui" data-pid={pid} data-chat-id={chatId} data-root={cwd} ref={ref} onScroll={(ev) => { const t = ev.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40 }}>
       {first < 0 && (
         <div className="empty">
           <span className="pet" style={{ color: `var(${acctColor(model.accountId)})` }}><AgentPet provider={acct(model.accountId)?.account.provider} /></span>
@@ -1310,6 +1325,17 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
     setText(d?.text ?? '')
     setImgs(d?.imgs ?? [])
     return () => { drafts.set(chatId, draft.current) }
+  }, [chatId])
+  // Desk's Files panel hands a passage to edit: added to the draft, never over it
+  useEffect(() => {
+    const take = (e: Event) => {
+      const d = (e as CustomEvent<{ chatId: string; text: string }>).detail
+      if (d.chatId !== chatId) return
+      setText((x) => (x.trim() ? `${x.trimEnd()}\n\n${d.text}` : d.text))
+      requestAnimationFrame(() => ta.current?.focus())
+    }
+    addEventListener('tg-compose', take)
+    return () => removeEventListener('tg-compose', take)
   }, [chatId])
   const ta = useRef<HTMLTextAreaElement>(null)
   const ro = useRef<HTMLDivElement>(null)
