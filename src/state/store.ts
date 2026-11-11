@@ -3,7 +3,7 @@ import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
 import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Task, Team, Workflow, WorkflowView, InboxItem, LoopState, Brain, DeskCollection } from '../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
-import { AGENT_NAME, CONSOLE } from '../../shared/types'
+import { AGENT_NAME, CONSOLE, prPid, treePid } from '../../shared/types'
 import { t } from '../../shared/i18n'
 
 export interface Pane {
@@ -70,13 +70,14 @@ export interface ChatState {
 
 /**
  * A side of the window, the whole app for itself: a project (remembered under app-level views too) and its view;
- * `pr`: Code on a PR's checkout. In a split, `tabs` are the projects in its own strip and `sid` the session it shows.
+ * `pr`: Code on a PR's checkout; `tree`: Code on one of the project's worktrees (its folder). In a split, `tabs` are the projects in its own strip and `sid` the session it shows.
  */
 export interface Side {
   id: number // keeps the side's view mounted through project switches, swaps and closes
   pid: string | null
   view: AppState['view']
   pr?: { repo: string; number: number; dir: string }
+  tree?: string
   tabs?: string[]
   sid?: string
 }
@@ -220,8 +221,11 @@ export const drafts = new Map<string, { text: string; imgs: string[] }>()
 
 // What a side shows, for keeping two sides from showing the same: an app-wide view (Review, Meetings…) is in one side at a time,
 // a project's Code and Artifacts too. Sessions never clash: two sides on one project's sessions each show their own.
-export const sideKey = (s: Pick<Side, 'pid' | 'view' | 'pr'>) =>
-  s.view === 'code' ? `${s.pid}:code${s.pr ? `#${s.pr.repo}#${s.pr.number}` : ''}` : s.view === 'artifacts' || s.view === 'sessions' ? `${s.pid}:${s.view}` : s.view
+export const sideKey = (s: Pick<Side, 'pid' | 'view' | 'pr' | 'tree'>) =>
+  s.view === 'code' ? `${s.pid}:code${s.pr ? `#${s.pr.repo}#${s.pr.number}` : s.tree ? `#${s.tree}` : ''}` : s.view === 'artifacts' || s.view === 'sessions' ? `${s.pid}:${s.view}` : s.view
+
+/** The id a side's Code runs under: its PR's checkout, one of its project's worktrees, or the project. */
+export const codePid = (s: Pick<Side, 'pid' | 'pr' | 'tree'>) => (s.pr ? prPid(s.pr.repo, s.pr.number) : s.pid && s.tree ? treePid(s.pid, s.tree) : s.pid)
 
 /** The projects in a side's strip: all of them with one side; in a split its own, the first side also taking any no side has. */
 export const tabsOf = (s: Pick<AppState, 'projects' | 'sides'>, i: number): string[] => {
@@ -266,11 +270,11 @@ export function reconcile(prev: AppState, patch: Partial<AppState>): Partial<App
   const focus = Math.min(patch.focus ?? prev.focus, sides.length - 1)
   if (!moved && ('active' in patch || 'view' in patch)) {
     const f = sides[focus], pid = 'active' in patch ? patch.active! : f.pid, view = patch.view ?? f.view
-    if (pid !== f.pid || view !== f.view) sides = sides.map((s, i) => (i === focus ? { ...s, pid, view, pr: view === 'code' && pid === s.pid ? s.pr : undefined } : s))
+    if (pid !== f.pid || view !== f.view) sides = sides.map((s, i) => (i === focus ? { ...s, pid, view, ...(view === 'code' && pid === s.pid ? {} : { pr: undefined, tree: undefined }) } : s))
   }
   const f = sides[focus]
   if (sides.length > 1) {
-    sides = remap(sides, (s, i) => (i !== focus && f.view !== 'sessions' && sideKey(s) === sideKey(f) ? { ...s, view: 'sessions', pr: undefined } : s))
+    sides = remap(sides, (s, i) => (i !== focus && f.view !== 'sessions' && sideKey(s) === sideKey(f) ? { ...s, view: 'sessions', pr: undefined, tree: undefined } : s))
     sides = remap(sides, (s) => (s.pid && !s.tabs?.includes(s.pid) ? { ...s, tabs: [...(s.tabs ?? []), s.pid] } : s))
     // the focused side back on its own session, when the project's current one is the other side's
     const o = sides.findIndex((_, i) => beside(sides, focus, i))

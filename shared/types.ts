@@ -12,6 +12,10 @@ export const CONSOLE = 'console'
 /** A PR's checkout opened in Code like a project: pr:owner/repo#12. */
 export const prPid = (repo: string, n: number) => `pr:${repo}#${n}`
 export const isPrPid = (id: string) => id.startsWith('pr:')
+/** One of a project's worktrees opened in Code like a project: the project's id and the worktree's folder. */
+export const treePid = (pid: string, dir: string) => `wt:${pid}:${dir}`
+/** A treePid's [project id, folder]. */
+export const treeOf = (id: string) => /^wt:([^:]+):(.+)$/.exec(id)?.slice(1) as [string, string] | undefined
 
 /** Alert sounds offered in settings: label → macOS system sound name. */
 export const SOUNDS = { Ping: 'Ping', Beep: 'Morse', Ding: 'Glass', 'Low bass': 'Basso' } as const

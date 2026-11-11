@@ -1,6 +1,6 @@
 import { Component, Fragment, lazy, Suspense, useEffect, useRef, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { mod, call } from './api'
-import { useApp, set, get, curSession, tabsOf, SideCtx, VisibleCtx, type Side } from './state/store'
+import { useApp, set, get, curSession, tabsOf, codePid, SideCtx, VisibleCtx, type Side } from './state/store'
 import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide, refreshMeetings, refreshTasks, prFilter, openQuick } from './state/actions'
 import { ProjectTabs, Rail, SessionList, Toolbar, StatusBar, toggleDark } from './chrome/Chrome'
 import { PaneTree } from './panes/PaneTree'
@@ -13,13 +13,13 @@ import { ArtifactsView } from './chrome/Artifacts'
 import { PortAsk, loadPorts } from './chrome/Ports'
 import { McpAsk } from './chrome/Mcp'
 import { Onboarding, Settings, loadProfile, WslPrompt, InstallPrompt, consoleOn, useConsole, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
-import { CONSOLE, FILES, prPid } from '../shared/types'
+import { CONSOLE, FILES, prPid, treePid } from '../shared/types'
 import { t } from '../shared/i18n'
 
 const loadCode = () => import('./code/CodeView')
 const CodeView = lazy(() => Promise.all([loadCode(), import('./code/codeStore')]).then(([m, { setPrDir }]) => ({
   default: ({ pid, dir }: { pid: string; dir?: string }) => {
-    if (dir) setPrDir(pid, dir) // a PR checkout: its folder known before the view asks
+    if (dir) setPrDir(pid, dir) // a PR checkout or a worktree: its folder known before the view asks
     return <m.CodeView pid={pid} />
   },
 })))
@@ -138,7 +138,7 @@ const Code = ({ pid, dir }: { pid: string; dir?: string }) => (
 )
 
 /** What a side shows: its project in its view, or an app-wide view. */
-function View({ side: { pid, view, pr } }: { side: Side }) {
+function View({ side: { pid, view, pr, tree } }: { side: Side }) {
   const hasWs = useApp((s) => !!(pid && s.ws[pid]))
   const lazyView = (node: ReactNode) => <ViewBoundary key={view}><Suspense fallback={<Loader label={t('Loading')} />}>{node}</Suspense></ViewBoundary>
   return view === 'workflows' ? (
@@ -172,6 +172,8 @@ function View({ side: { pid, view, pr } }: { side: Side }) {
       <ArtifactsView pid={pid} />
     ) : pr ? (
       <Code pid={prPid(pr.repo, pr.number)} dir={pr.dir} />
+    ) : tree ? (
+      <Code pid={treePid(pid, tree)} dir={tree} />
     ) : (
       <Code pid={pid} />
     )
@@ -183,8 +185,8 @@ function View({ side: { pid, view, pr } }: { side: Side }) {
 /** Opened once, these stay mounted behind the view shown, so coming back shows them as they were instead of loading again. */
 const KEPT = new Set(['workflows', 'meetings', 'tasks', 'review'])
 const CODE_KEPT = 3 // Code of the projects (and PRs) shown last: an editor each, while its models are kept anyway
-const keptKey = ({ pid, view, pr }: Side, open: boolean) =>
-  KEPT.has(view) ? view : pid && open && !['sessions', 'skills', 'artifacts', 'files', 'quick', 'settings', 'console', 'you'].includes(view) ? `code ${pr ? prPid(pr.repo, pr.number) : pid}` : null
+const keptKey = ({ pid, view, pr, tree }: Side, open: boolean) =>
+  KEPT.has(view) ? view : pid && open && !['sessions', 'skills', 'artifacts', 'files', 'quick', 'settings', 'console', 'you'].includes(view) ? `code ${codePid({ pid, pr, tree })}` : null
 
 /** The side's view, with the kept ones hidden beside it; a closed project's Code goes with it. */
 function Body({ side }: { side: Side }) {

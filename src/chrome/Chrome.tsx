@@ -790,8 +790,8 @@ function UsagePop() {
   )
 }
 
-/** Switch or create branches; runs git directly in the project folder. `onTree`: a chat's, which can go on in a worktree instead. */
-export function BranchPop({ pid, onTree }: { pid: string; onTree?: () => void }) {
+/** Switch or create branches; runs git directly in the project folder. `onTree`: a chat's, which can go on in a worktree instead. `code`: Code's, on that worktree ('' the project folder): a worktree picked opens there. */
+export function BranchPop({ pid, onTree, code }: { pid: string; onTree?: () => void; code?: string }) {
   const cur = useApp((s) => s.git[pid]?.branch)
   // local branches in play, ones only on the remote still in play, and local ones whose work is done (Clean up deletes them)
   const [groups, setGroups] = useState<{ local: string[]; remote: string[]; done: string[] } | null>(null)
@@ -802,7 +802,7 @@ export function BranchPop({ pid, onTree }: { pid: string; onTree?: () => void })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   // opens on Worktrees when a chat of the project works in one
-  const [tab, setTab] = useState<'branch' | 'tree'>(() => (Object.values(get().chats).some((c) => c.meta.projectId === pid && c.meta.worktree && !c.meta.done) ? 'tree' : 'branch'))
+  const [tab, setTab] = useState<'branch' | 'tree'>(() => (code || Object.values(get().chats).some((c) => c.meta.projectId === pid && c.meta.worktree && !c.meta.done) ? 'tree' : 'branch'))
   const { trees, load: loadTrees } = useTrees(pid)
   const load = () => call('git:branchGroups', pid)
   useEffect(() => {
@@ -869,7 +869,7 @@ export function BranchPop({ pid, onTree }: { pid: string; onTree?: () => void })
         <input className="sfind" autoFocus value={q} placeholder={creating ? t('New branch name…') : t('Find a worktree…')} aria-label={creating ? t('New branch name') : t('Find a worktree')}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && creating && newTree()} />
-        {!creating && <WorktreeList pid={pid} q={q} trees={trees} load={loadTrees} />}
+        {!creating && <WorktreeList pid={pid} code={code} q={q} trees={trees} load={loadTrees} />}
         <hr />
         {creating
           ? <button className="brnew" disabled={busy || !q.trim()} onClick={newTree}>{q.trim() ? t('+ A new chat on “{name}” in a worktree', { name: q.trim() }) : t('+ Name the new branch')}</button>

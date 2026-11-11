@@ -6,7 +6,7 @@ import { initVscode, createModelReference, monaco, fsProvider, lastEditor } from
 import { editorPrefs } from './editorPrefs'
 import { ensureLanguageClient } from './lsp'
 import { lintFile, clearLint } from './lint'
-import { FILES, type Project } from '../../shared/types'
+import { FILES, treeOf, type Project } from '../../shared/types'
 import { errText } from '../api'
 import { t } from '../../shared/i18n'
 import { onProjectClose } from './lifecycle'
@@ -153,15 +153,18 @@ export function upd(pid: string, f: (p: ProjectCode) => ProjectCode) {
   } catch {}
 }
 
-/** PR checkouts Code can open like projects, by pr: id (prPid); Review fills it from the PR's checkout. Kept as Projects so selectors get the same object. */
+/** PR checkouts and worktrees Code can open like projects, by pr: id (prPid) or wt: id (treePid); Review fills it from the PR's checkout, App from the side's worktree. Kept as Projects so selectors get the same object. */
 export const prDirs = new Map<string, Project>()
 const projectDisposers = new Set<(pid: string) => void>()
 /** Lets Code release resources it owns without making the state store import the Code view. */
 export const onProjectDispose = (f: (pid: string) => void) => (projectDisposers.add(f), () => projectDisposers.delete(f))
 
 export function setPrDir(pid: string, dir: string) {
-  const [, repo, n] = pid.match(/^pr:(.+)#(\d+)$/)!
-  if (prDirs.get(pid)?.path !== dir) prDirs.set(pid, { id: pid, path: dir, name: t('{repo} · PR #{n} checkout', { repo: repo.split('/')[1], n }), color: '' })
+  if (prDirs.get(pid)?.path === dir) return
+  const tree = treeOf(pid) // one of a project's worktrees, named after its folder
+  const [, repo, n] = pid.match(/^pr:(.+)#(\d+)$/) ?? []
+  const name = tree ? `${appGet().projects.find((p) => p.id === tree[0])?.name ?? ''} · ${dir.split(/[\\/]/).pop()}` : t('{repo} · PR #{n} checkout', { repo: repo.split('/')[1], n })
+  prDirs.set(pid, { id: pid, path: dir, name, color: '' })
 }
 /** A project, or a PR checkout opened as one. */
 export const projectOf = (pid: string) => prDirs.get(pid) ?? appGet().projects.find((p) => p.id === pid)

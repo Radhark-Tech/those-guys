@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { CONSOLE, FILES, QUICK, isPrPid, type Project } from '../shared/types'
+import { CONSOLE, FILES, QUICK, isPrPid, treeOf, type Project } from '../shared/types'
 import { ARGS, badArgs, GuideInstructionsSchema, LoopPartsSchema, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, QuickSendSchema, ReviewMarkSchema, ReviewMemorySchema, ShipFlowSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
 import { load, save, withLock } from './store'
 import { host, onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
@@ -76,6 +76,7 @@ onNotice('accounts.changed', () => {
   accounts.reload()
   chats.send('accounts:changed', null)
 })
+const treeDirs = new Map<string, string>() // worktrees Code opened, by treePid: checked once
 const projectPath = (id: string) => {
   if (id === FILES || id === CONSOLE) return homedir() // the Files space's and the Console's terminals start at home
   if (id === QUICK) return (mkdirSync(join(workflows.home(), 'quick'), { recursive: true }), join(workflows.home(), 'quick'))
@@ -84,6 +85,13 @@ const projectPath = (id: string) => {
     const dir = prs.prDirs.get(id) ?? prs.base(pr[1], Number(pr[2]))
     if (!existsSync(join(dir, '.git'))) throw new Error(t('Unknown project'))
     return (prs.prDirs.set(id, dir), dir)
+  }
+  const tree = treeOf(id)
+  if (tree) { // one of a project's worktrees, open in Code
+    if (treeDirs.has(id)) return tree[1]
+    const of = projects.find((x) => x.id === tree[0])
+    if (!of || !worktrees.isTree(of, tree[1])) throw new Error(t('Unknown project'))
+    return (treeDirs.set(id, tree[1]), tree[1])
   }
   const p = projects.find((x) => x.id === id)
   if (!p) throw new Error(t('Unknown project'))
@@ -339,6 +347,7 @@ function registerIpc() {
     ...load<string[]>('loose-files.json', []),
     ...checkouts(),
     ...prs.prDirs.values(),
+    ...treeDirs.values(),
     join(workflows.home(), 'quick'),
   ]
   fallback('fsp:stat', (_e, path: string) => viaProvider(() => pStat(roots(), path)))

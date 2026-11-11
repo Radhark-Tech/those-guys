@@ -4,7 +4,7 @@
 // changed, with Merge and Open PR. A shell pane's header has the same chip (`sid`): Worktree moves the shell there.
 import { useEffect, useState } from 'react'
 import { useApp, get, set, toast, curSession } from '../state/store'
-import { forkToWorktree, moveShell, newSession, refreshGit, revealChat } from '../state/actions'
+import { codeTree, forkToWorktree, moveShell, newSession, refreshGit, revealChat } from '../state/actions'
 import { call, errText, OS } from '../api'
 import { closePop, confirmDlg, menuAt, popAt } from '../ui'
 import { BranchPop } from '../chrome/Chrome'
@@ -242,8 +242,9 @@ export function useTrees(pid: string) {
 /**
  * The Worktrees tab of the branch popovers: the project folder, then each worktree with what's in it and what its
  * branch changed. A chat's (no `sid`): a row opens its chat, or a new one there. A shell's: a row moves the shell there.
+ * Code's (`code`: the worktree it is on, '' the project folder): a row opens that folder in Code.
  */
-export function WorktreeList({ pid, sid, q, trees, load }: { pid: string; sid?: number; q: string; trees: WorktreeInfo[] | null; load: () => Promise<unknown> }) {
+export function WorktreeList({ pid, sid, code, q, trees, load }: { pid: string; sid?: number; code?: string; q: string; trees: WorktreeInfo[] | null; load: () => Promise<unknown> }) {
   const branch = useApp((s) => s.git[pid]?.branch)
   const here = useApp((s) => (sid != null ? s.ws[pid]?.panes[sid]?.tree?.branch ?? '' : null))
   const [busy, setBusy] = useState('')
@@ -264,6 +265,7 @@ export function WorktreeList({ pid, sid, q, trees, load }: { pid: string; sid?: 
     }
   }
   const pick = async (w: WorktreeInfo | null) => {
+    if (code != null) return (closePop(), codeTree(pid, w?.dir))
     if (sid != null) {
       if ((w?.branch ?? '') === here) return closePop()
       if (await run(t('Moving…'), () => moveShell(pid, sid, w?.branch))) (toast(w?.branch ? t('This shell is on {branch} in its worktree.', { branch: w.branch }) : t('This shell is in the project folder.')), closePop())
@@ -276,7 +278,7 @@ export function WorktreeList({ pid, sid, q, trees, load }: { pid: string; sid?: 
     if (w.branch) void run('', () => chatInTree(pid, w.branch!))
   }
   const remove = (w: WorktreeInfo) => {
-    const go = (force: boolean) => run(t('Removing…'), () => call('worktree:remove', pid, w.dir, force), t('Removed the worktree of {branch}. The branch stays.', { branch: w.branch ?? w.dir })).then(load)
+    const go = (force: boolean) => run(t('Removing…'), () => call('worktree:remove', pid, w.dir, force), t('Removed the worktree of {branch}. The branch stays.', { branch: w.branch ?? w.dir })).then((ok) => (ok && code === w.dir && codeTree(pid), load()))
     if (!w.files) return void go(false)
     closePop()
     confirmDlg({
@@ -292,9 +294,9 @@ export function WorktreeList({ pid, sid, q, trees, load }: { pid: string; sid?: 
   }, merged.length === 1 ? t('Removed 1 merged worktree.') : t('Removed {n} merged worktrees.', { n: merged.length })).then(load)
   return (
     <div className="brlist wtl">
-      <div className={`wtr top${here === '' ? ' on' : ''}`}>
+      <div className={`wtr top${here === '' || code === '' ? ' on' : ''}`}>
         <button disabled={!!busy} onClick={() => void pick(null)}>
-          <span className="l1"><G d={FOLDER} /><b>{t('Project folder')}</b><span className="m">{branch}{(sid == null || here === '') && <G d={CHECK} className="g ck" />}</span></span>
+          <span className="l1"><G d={FOLDER} /><b>{t('Project folder')}</b><span className="m">{branch}{(code != null ? code === '' : sid == null || here === '') && <G d={CHECK} className="g ck" />}</span></span>
         </button>
       </div>
       <div className="brsec">
@@ -306,7 +308,7 @@ export function WorktreeList({ pid, sid, q, trees, load }: { pid: string; sid?: 
         const c = live[0] ?? w.chats[0]
         const state = live.some((x) => x.busy) ? 'busy' : w.merged ? 'merged' : w.files || w.ahead ? 'changed' : 'idle'
         return (
-          <div key={w.dir} className={`wtr${sid != null && w.branch === here ? ' on' : ''}`} title={w.dir}>
+          <div key={w.dir} className={`wtr${(sid != null && w.branch === here) || code === w.dir ? ' on' : ''}`} title={w.dir}>
             <button disabled={!!busy} onClick={() => void pick(w)}>
               <span className="l1">
                 <span className={`led ${state === 'busy' ? 'busy' : state === 'merged' ? 'off' : ''}`} style={{ ['--sc' as any]: state === 'busy' ? 'var(--tunnel)' : state === 'changed' ? 'var(--warn)' : 'var(--faint)' }} title={state === 'busy' ? t('Working') : state === 'merged' ? t('Merged, nothing left over') : state === 'changed' ? t('Has changes') : t('Nothing changed')} />
@@ -319,7 +321,7 @@ export function WorktreeList({ pid, sid, q, trees, load }: { pid: string; sid?: 
               </span>
             </button>
             <span className="acts">
-              {sid != null && c && <button onClick={() => (closePop(), void revealChat(pid, c.id))}>{t('Open chat')}</button>}
+              {(sid != null || code != null) && c && <button onClick={() => (closePop(), void revealChat(pid, c.id))}>{t('Open chat')}</button>}
               {sid == null && <button onClick={() => void call('fs:reveal', pid, w.dir).catch((e) => toast(errText(e)))}>{t('Reveal')}</button>}
               {!live.length && <button disabled={!!busy} onClick={() => remove(w)}>{t('Remove')}</button>}
             </span>

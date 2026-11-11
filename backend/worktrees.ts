@@ -2,7 +2,7 @@
 // message, so several chats work on different branches at once without touching the project folder. Where worktrees go
 // is a setting (Settings → App): ~/those-guys/worktrees/<repo>/<branch> by default, next to the project like
 // `git worktree add ../repo-branch`, or a folder of the user's.
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { QUICK, type ChatMeta, type Project } from '../shared/types'
 import type { WorktreeBranches, WorktreeInfo, WorktreeStat } from '../shared/contracts'
@@ -64,6 +64,19 @@ async function trees(p: Project): Promise<{ dir: string; branch?: string }[]> {
     if (!dir) return []
     return [{ dir: w && dir.startsWith('/') ? unc(w.distro, dir) : dir, branch: /^branch refs\/heads\/(.+)$/m.exec(block)?.[1] }]
   })
+}
+
+/**
+ * `dir` is one of the project's worktrees: its .git file points into the project's .git/worktrees.
+ * ponytail: a project inside WSL (git writes Linux paths) or one that is a worktree itself reads as not one; ask `git worktree list` then
+ */
+export const isTree = (p: Project, dir: string) => {
+  try {
+    const m = /^gitdir: (.+?)[\\/]worktrees[\\/][^\\/]+\s*$/.exec(readFileSync(join(dir, '.git'), 'utf8'))
+    return !!m && samePath(realpathSync(m[1]), realpathSync(join(p.path, '.git')))
+  } catch {
+    return false
+  }
 }
 
 /** What the composer's branch picker shows for the project. */

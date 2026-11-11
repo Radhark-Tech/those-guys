@@ -1,5 +1,5 @@
 import { call, errText } from '../api'
-import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, shown, toast, defaultModel, acctColor, parseWs, tabsOf, type AppState, type Pane, type Session, type Side as WinSide } from './store'
+import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, shown, toast, defaultModel, acctColor, parseWs, tabsOf, codePid, type AppState, type Pane, type Session, type Side as WinSide } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, mapLeaves, type Node, type Side } from '../panes/tree'
 import { AGENT_NAME, CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type MeetingLang, type MeetingState, type ChatMeta, type DeskCollection, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
 import { disposeTerm, getTerm } from '../panes/terms'
@@ -137,7 +137,7 @@ export async function splitProject(pid: string, i = get().focus, view?: 'session
   const { sides } = get()
   if (sides.length < 2) return splitSide({ pid, view: v, sid })
   const j = 1 - i
-  set({ sides: sides.map((s, k) => (k === j ? { ...s, pid, view: v, pr: undefined, ...(sid ? { sid } : {}) } : s)), focus: j })
+  set({ sides: sides.map((s, k) => (k === j ? { ...s, pid, view: v, pr: undefined, tree: undefined, ...(sid ? { sid } : {}) } : s)), focus: j })
   refreshGit()
 }
 
@@ -166,7 +166,7 @@ export function dropTab(pid: string, i: number) {
   const st = get()
   const tabs = tabsOf(st, i).filter((x) => x !== pid)
   if (!tabs.length) return closeSide(i)
-  set({ sides: st.sides.map((s, j) => (j !== i ? s : { ...s, tabs, ...(s.pid === pid ? { pid: tabs[0], pr: undefined } : {}) })) })
+  set({ sides: st.sides.map((s, j) => (j !== i ? s : { ...s, tabs, ...(s.pid === pid ? { pid: tabs[0], pr: undefined, tree: undefined } : {}) })) })
   if (get().sides[i].pid !== pid) void loadWs(get().sides[i].pid!)
 }
 
@@ -274,7 +274,7 @@ export async function closeProject(pid: string) {
   delete ws[pid]
   // a side showing it moves to the next project in its strip; a side with none left closes, the last one takes the first project
   const st = get()
-  let sides = st.sides.map((s, i) => (s.pid !== pid ? s : { ...s, pid: tabsOf(st, i).find((x) => x !== pid) ?? null, pr: undefined, sid: undefined }))
+  let sides = st.sides.map((s, i) => (s.pid !== pid ? s : { ...s, pid: tabsOf(st, i).find((x) => x !== pid) ?? null, pr: undefined, tree: undefined, sid: undefined }))
   const f = sides[st.focus]
   if (sides.length > 1) sides = sides.filter((s) => s.pid)
   if (!sides.length) sides = [{ ...f, pid: projects[0]?.id ?? null }]
@@ -921,14 +921,21 @@ export function setChatModel(pid: string, chatId: string, m: ModelChoice) {
 /* ---------- git ---------- */
 
 export async function refreshGit() {
-  // every side has its own status bar: each distinct project shown
-  const pids = [...new Set(get().sides.map((s) => s.pid).filter((p): p is string => !!p))]
+  // every side has its own status bar: each distinct project shown, and the worktree its Code is on
+  const pids = [...new Set(get().sides.flatMap((s) => [s.pid, s.tree ? codePid(s) : null]).filter((p): p is string => !!p))]
   const sts = await Promise.all(pids.map((pid) => call('git:status', pid)))
   const git = { ...get().git }
   pids.forEach((pid, i) => {
     if (JSON.stringify(git[pid]) !== JSON.stringify(sts[i])) git[pid] = sts[i]
   })
   if (pids.some((pid) => git[pid] !== get().git[pid])) set({ git })
+}
+
+/** The focused side's Code on one of the project's worktrees (`dir`), or back on the project folder. */
+export function codeTree(pid: string, dir?: string) {
+  const { sides, focus } = get()
+  set({ sides: sides.map((s, i) => (i === focus ? { ...s, pid, view: 'code', pr: undefined, tree: dir } : s)) })
+  void refreshGit()
 }
 
 let polling = false
