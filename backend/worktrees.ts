@@ -67,13 +67,16 @@ async function trees(p: Project): Promise<{ dir: string; branch?: string }[]> {
 }
 
 /**
- * `dir` is one of the project's worktrees: its .git file points into the project's .git/worktrees.
- * ponytail: a project inside WSL (git writes Linux paths) or one that is a worktree itself reads as not one; ask `git worktree list` then
+ * `dir` is one of the project's worktrees: its .git file points into the project's .git/worktrees. Inside WSL git writes
+ * that as a Linux path, read here through the distro's share.
+ * ponytail: a project that is a worktree itself reads as having none; ask `git worktree list` then
  */
 export const isTree = (p: Project, dir: string) => {
   try {
     const m = /^gitdir: (.+?)[\\/]worktrees[\\/][^\\/]+\s*$/.exec(readFileSync(join(dir, '.git'), 'utf8'))
-    return !!m && samePath(realpathSync(m[1]), realpathSync(join(p.path, '.git')))
+    if (!m) return false
+    const w = wslOf(p.path)
+    return samePath(realpathSync(w && m[1].startsWith('/') ? unc(w.distro, m[1]) : m[1]), realpathSync(join(p.path, '.git')))
   } catch {
     return false
   }
