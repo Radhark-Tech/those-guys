@@ -6,7 +6,7 @@ import type { Account, SlashCommand } from '../../shared/types'
 import { codexHome } from './models'
 import { claudeBin } from './claude'
 import { codexSkills } from './codex'
-import { opencodeCommands } from './opencode'
+import { acpCommands } from './acp'
 import { descriptionOf } from '../skills'
 import { t } from '../../shared/i18n'
 
@@ -22,7 +22,7 @@ const app = (): SlashCommand[] => [
   { name: 'memory', description: t("Open the project's CLAUDE.md / AGENTS.md (user: your own, for every project)"), argumentHint: '[user]' },
   { name: 'export', description: t('Save this chat as Markdown in Artifacts'), argumentHint: '' },
 ]
-const addDir = (): SlashCommand => ({ name: 'add-dir', description: t('Let Claude read and edit a folder outside this project'), argumentHint: t('<folder>') })
+const addDir = (): SlashCommand => ({ name: 'add-dir', description: t('Let the agent read and edit a folder outside this project'), argumentHint: t('<folder>') })
 // Codex exec has no /status; the app reads Codex's usage log instead (chats.ts).
 const codexStatus = (): SlashCommand => ({ name: 'status', description: t('Your 5h and weekly Codex usage'), argumentHint: '' })
 const codexMcp = (): SlashCommand => ({ name: 'mcp', description: t('MCP servers: reconnect, sign in, turn on or off'), argumentHint: '' })
@@ -96,11 +96,13 @@ export function commandsFor(a: Account, cwd: string): Promise<SlashCommand[]> {
   if (a.provider === 'opencode') {
     // what OpenCode announced on its last turn: nothing before the first
     const base = [...app(), addDir()]
-    return Promise.resolve([...base, ...opencodeCommands(a).filter((c) => !HIDDEN.has(c.name) && !base.some((b) => b.name === c.name))])
+    return Promise.resolve([...base, ...acpCommands(a).filter((c) => !HIDDEN.has(c.name) && !base.some((b) => b.name === c.name))])
   }
   if (a.provider === 'antigravity') {
+    // what agy announced on its last turn (its commands and skills); its skill folders before the first
     const base = [...app(), addDir()]
-    return Promise.resolve([...base, ...agySkills().filter((c) => !HIDDEN.has(c.name) && !base.some((b) => b.name === c.name))])
+    const said = acpCommands(a)
+    return Promise.resolve([...base, ...(said.length ? said : agySkills()).filter((c) => !HIDDEN.has(c.name) && !base.some((b) => b.name === c.name))])
   }
   const key = `${a.id}:${cwd}`
   const hit = cache.get(key)

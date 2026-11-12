@@ -122,7 +122,7 @@ function Editor({ pid }: { pid: string }) {
                   </div>
                   <div className="ansr">
                     {t('Drafted by')}
-                    <button className="omodel" onClick={(e) => popAt(e.currentTarget, <ModelPicker readOnly value={f.model ?? null} onPick={(m) => upd({ model: m })} />)}>
+                    <button className="omodel" onClick={(e) => popAt(e.currentTarget, <ModelPicker value={f.model ?? null} onPick={(m) => upd({ model: m })} />)}>
                       {f.model ? <><span className="ag">{acctIcon(f.model.accountId)}</span><span className="ml">{modelLabel(f.model)} · {effortLabel(f.model.effort).toLowerCase()}</span></> : <span className="ml">{t('The session’s model, at its lowest effort')}</span>}
                     </button>
                     {f.model && <button className="tlink" onClick={() => upd({ model: undefined })}>{t('Use the session’s')}</button>}

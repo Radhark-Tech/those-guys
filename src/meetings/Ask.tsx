@@ -67,7 +67,7 @@ function AskBox({ scope, setScope, search, inputRef }: { scope: Scope; setScope:
           <b>{scope.name}</b>{ids.length > 0 && <small>{t('{n} meetings', { n: ids.length })}</small>}<Icon d="M6 9l6 6 6-6" />
         </button>
         <span className="grow" />
-        <button className="agent" title={t('The agent that answers')} onClick={(e) => popAt(e.currentTarget, <ModelPicker latest readOnly value={model} onPick={(x) => { setModel(x); keep(MODEL_KEY, x) }} />)}>
+        <button className="agent" title={t('The agent that answers')} onClick={(e) => popAt(e.currentTarget, <ModelPicker latest value={model} onPick={(x) => { setModel(x); keep(MODEL_KEY, x) }} />)}>
           <span className="ag">{model && acctLogo(model.accountId)}</span>
           <span className="agt"><small>{model ? `${modelLabel(model)} · ${effortLabel(model.effort).toLowerCase()}` : t('Pick an agent')}</small></span>
           <Icon d="M6 9l6 6 6-6" />

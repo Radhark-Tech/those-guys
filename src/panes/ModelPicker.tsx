@@ -36,12 +36,6 @@ const PLUS = 'M12 5v14M5 12h14'
 const BACK = 'M15 6l-6 6 6 6'
 const ARROW = 'M5 12h14M13 6l6 6-6 6'
 const KEY = 'M12.5 11.5L20 4M17 7l3 3M15 9l2 2M8 20a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'
-/** What a permission mode does on Antigravity, which can't ask mid-turn: a tag on its row, and its hover. */
-const AGY_WORK: Partial<Record<PermissionMode, [string, string]>> = {
-  default: [t('after turn'), t('Build stops before each edit or command. On Antigravity that happens after the turn: the skipped actions are listed for you to approve and rerun.')],
-  acceptEdits: [t('may block'), t("agy's accept-edits mode sometimes still blocks a write. Anything it skips shows up in the end-of-turn list.")],
-}
-
 type Entry = ReturnType<typeof get>['accounts'][number]
 /** With `latest`, each agent's list starts with Default: whatever model the agent itself picks, so it never expires. */
 const modelsOf = (a: Entry | undefined, latest?: boolean): ModelInfo[] => {
@@ -51,7 +45,7 @@ const modelsOf = (a: Entry | undefined, latest?: boolean): ModelInfo[] => {
 }
 
 /** One column per choice (agent, model, effort, permissions); each click applies at once. Build/Plan/Review stays in the composer. */
-export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnly }: { value: ModelChoice | null; onPick: (m: ModelChoice) => void; work?: PermissionMode; onWork?: (m: PermissionMode) => void; latest?: boolean; lead?: boolean; readOnly?: boolean }) {
+export function ModelPicker({ value, onPick, work, onWork, latest }: { value: ModelChoice | null; onPick: (m: ModelChoice) => void; work?: PermissionMode; onWork?: (m: PermissionMode) => void; latest?: boolean }) {
   const accounts = useApp((s) => s.accounts)
   const limits = useApp((s) => s.limits)
   const outdated = useApp((s) => s.outdated)
@@ -175,12 +169,10 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnl
             const models = listOf(entry)
             const on = sel?.accountId === a.id
             const agy = a.provider === 'antigravity'
-            const off = (lead || readOnly) && agy // agy takes no per-run MCP server, so no crew tools, and has no way to stop edits
             return (
               <div key={a.id}>
-                <button className={`arow${a.id === hi ? ' hi' : ''}${on ? ' on' : ''}`} style={{ ['--c' as any]: `var(${acctColor(a.id)})` }} aria-disabled={off || undefined}
-                  title={off ? readOnly ? t("Antigravity can't do read-only work: it has no way to stop edits.") : t('An orchestrator runs the crew tools through a per-run MCP server. agy can only add MCP servers globally, so it can join a team but not lead one.') : undefined}
-                  onMouseEnter={() => !off && setHi(a.id)} onClick={() => { if (renaming === a.id || off) return; if (sheet === 'models' && sheetFor !== a.id) setSheet(null); setHi(a.id); if (!on && models[0]) pick(a.id, models[0].id) }}
+                <button className={`arow${a.id === hi ? ' hi' : ''}${on ? ' on' : ''}`} style={{ ['--c' as any]: `var(${acctColor(a.id)})` }}
+                  onMouseEnter={() => setHi(a.id)} onClick={() => { if (renaming === a.id) return; if (sheet === 'models' && sheetFor !== a.id) setSheet(null); setHi(a.id); if (!on && models[0]) pick(a.id, models[0].id) }}
                   onContextMenu={(e) => {
                     e.preventDefault()
                     openMenu(e.clientX, e.clientY, [
@@ -197,7 +189,6 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnl
                       onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRenaming(null) }}
                       onKeyUp={(e) => e.key === ' ' && e.preventDefault()} /> // inside the row's button: Space's keyup would click it
                   ) : <b className="agt">{acctName(a.id)}</b>}
-                  {off && <span className="why">{readOnly ? t('no read-only') : t("can't lead a team")}</span>}
                   {!on && usedOf(a.id) != null && <span className={`uring${usedOf(a.id)! > 70 ? ' hot' : ''}`} style={{ ['--v' as any]: usedOf(a.id) }} title={t('{n}% used', { n: usedOf(a.id)! })} />}
                 </button>
                 {on && (agy ? <span className="nobar">{t("No usage numbers: agy doesn't report limits or cost")}</span> : bars(a.id))}
@@ -311,14 +302,13 @@ export function ModelPicker({ value, onPick, work, onWork, latest, lead, readOnl
             <span className="lab">{t('Permissions')}</span>
             {WORK.filter(([m]) => !(selAgy && noAuto && m === 'auto')).map(([m, label, hint, tip, icon]) => {
               const on = m === (selAgy && noAuto && wk === 'auto' ? 'default' : wk) // the chat keeps Auto for other agents; agy runs its default
-              const tag = selAgy ? AGY_WORK[m] : undefined
               return (
                 <button key={m} className={`mrow perm${on ? ' on' : ''}${m === 'bypassPermissions' ? ' danger' : ''}`}
-                  title={tag?.[1] ?? tip} onClick={() => {
+                  title={tip} onClick={() => {
                   const go = () => { setWk(m); onWork(m) }
                   if (m !== 'bypassPermissions' || on) return go()
                   confirmDlg({ title: t('Bypass permissions?'), body: t('The agent runs every command and edit without asking, including outside this project. Use it only in folders you trust.'), yes: t('Bypass permissions'), onYes: go })
-                }}><Ic d={icon} /><span className="pt"><span>{label}{tag && <span className="tag">{tag[0]}</span>}</span><small>{m === 'auto' && selProvider ? AUTO[selProvider] : hint}</small></span></button>
+                }}><Ic d={icon} /><span className="pt"><span>{label}</span><small>{m === 'auto' && selProvider ? AUTO[selProvider] : hint}</small></span></button>
               )
             })}
           </>)}

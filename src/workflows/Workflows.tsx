@@ -842,11 +842,11 @@ function SuggestChecks({ f, upd }: { f: Workflow; upd: (p: Partial<Workflow>) =>
 }
 
 /** Which agent does a step: a picked one, or `none` (the default) with a way back to it. */
-function AgentPick({ value, none, set, readOnly, noReset }: { value?: ModelChoice; none: string; set: (m?: ModelChoice) => void; readOnly?: boolean; noReset?: boolean }) {
+function AgentPick({ value, none, set, noReset }: { value?: ModelChoice; none: string; set: (m?: ModelChoice) => void; noReset?: boolean }) {
   return (
     <div className="lp-inline">
       {/* the composer's model chip: logo, model, effort; the account on hover */}
-      <button className="agent lp-agent" title={value ? acctName(value.accountId) : undefined} onClick={(e) => popAt(e.currentTarget, <ModelPicker latest readOnly={readOnly} value={value ?? null} onPick={(m) => set(m)} />)}>
+      <button className="agent lp-agent" title={value ? acctName(value.accountId) : undefined} onClick={(e) => popAt(e.currentTarget, <ModelPicker latest value={value ?? null} onPick={(m) => set(m)} />)}>
         {value && <span className="ag">{acctLogo(value.accountId)}</span>}
         <span className="agt">{value ? <><b>{modelLabel(value)}</b><small>· {effortLabel(value.effort).toLowerCase()}</small></> : <b>{none}</b>}</span>
         <svg className="g cv" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
@@ -931,7 +931,7 @@ function BuildChat({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: P
         <textarea rows={1} value={text} disabled={busy} aria-label={t('Change the loop in your own words')} placeholder={t('Change the loop in your own words')} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(text) } }} />
         <div className="crow">
-          <button className="agent" title={t('The agent that changes the loop')} onClick={(e) => popAt(e.currentTarget, <ModelPicker readOnly value={model} onPick={setModel} />)}>
+          <button className="agent" title={t('The agent that changes the loop')} onClick={(e) => popAt(e.currentTarget, <ModelPicker value={model} onPick={setModel} />)}>
             <span className="ag">{model && acctLogo(model.accountId)}</span>
             <span className="agt">{model ? <><b>{modelLabel(model)}</b><small>· {effortLabel(model.effort).toLowerCase()}</small></> : <b>{t('Pick an agent')}</b>}</span>
             <svg className="g cv" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
@@ -1088,7 +1088,7 @@ function StepEditor({ k, f, upd, saved }: { k: Step; f: Workflow; upd: (p: Parti
     return (
       <>
         <p className="lead">{t('Checked after every turn from the changes and the command’s output, never from what the agent says. Not met: it goes again with the reason. Empty: it runs once.')}</p>
-        <Fld label={t('Checked by')} hint={f.checker ? t('Reads the run’s folder itself, read-only, so it can verify. If it can’t answer, the cheapest model checks.') : t('The cheapest model, from the diff only. Pick an agent (Codex, say) for a second opinion that reads the code.')}><AgentPick readOnly value={f.checker} none={t('Cheapest model')} set={(checker) => upd({ checker })} /></Fld>
+        <Fld label={t('Checked by')} hint={f.checker ? t('Reads the run’s folder itself, read-only, so it can verify. If it can’t answer, the cheapest model checks.') : t('The cheapest model, from the diff only. Pick an agent (Codex, say) for a second opinion that reads the code.')}><AgentPick value={f.checker} none={t('Cheapest model')} set={(checker) => upd({ checker })} /></Fld>
         <Fld label={t('Done when')}><Lines items={f.until ?? []} set={(until) => upd({ until })} placeholder={t('A new test reproduces the bug and passes')} add={t('Add a check')} /><SuggestChecks f={f} upd={upd} /></Fld>
         <Fld label={t('And this command exits 0')} hint={t('Run in the run’s folder after every turn, e.g. bun test. Empty: none.')}>
           <input className="mono" value={f.check ?? ''} placeholder="bun test" onChange={(e) => upd({ check: e.target.value })} />

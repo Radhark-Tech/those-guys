@@ -4,35 +4,46 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { save } from '../store'
-import { firstPrompt, parseModels, runAntigravity } from './antigravity'
+import { agySweep, parseModels, runAntigravity, writeRules } from './antigravity'
 import type { Live, RunOptions } from './claude'
-import type { AgentEvent, BlockedAction } from '../../shared/types'
+import type { AgentEvent } from '../../shared/types'
 
+let stored: Record<string, unknown> = {}
 vi.mock('./agyCommand', () => ({ agyBin: () => 'agy' }))
 vi.mock('../../sidecar/host', () => ({}))
-vi.mock('../store', () => ({ load: (_: string, fallback: unknown) => fallback, save: vi.fn(), replaceFile: vi.fn() }))
+vi.mock('../store', () => ({ load: (name: string, fallback: unknown) => stored[name] ?? fallback, save: vi.fn(), replaceFile: vi.fn() }))
 vi.mock('node:child_process', async (original) => ({ ...await original<typeof import('node:child_process')>(), spawn: vi.fn() }))
 vi.mock('node:fs', async (original) => ({ ...await original<typeof import('node:fs')>(), readFileSync: vi.fn(), writeFileSync: vi.fn() }))
 
-/** A fake `agy` per spawn: `got` collects the user lines it read, `out` writes an event. */
-function agy() {
+const MODES = { availableModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'auto' }, { id: 'plan' }] }
+
+/** A fake `agy acp`: answers each request with `reply(request)`, unless that returns undefined (answered later by the test). */
+function server(reply: (request: any) => unknown = (m) => (m.method === 'session/new' ? { sessionId: 'ses', modes: MODES } : m.method === 'session/prompt' ? undefined : {})) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null as number | null, kill: vi.fn() })
-  const got: string[] = []
+  const got: any[] = []
   child.kill.mockImplementation(() => {
-    if (child.exitCode != null) return true
     child.exitCode = 0
     child.stdout.end()
-    setTimeout(() => child.emit('close', 0), 5)
+    child.emit('close', 0)
     return true
   })
   child.stdin.on('finish', () => child.kill())
-  child.stdin.on('data', (d) => d.toString().split('\n').filter(Boolean).forEach((l: string) => got.push(JSON.parse(l).message.content)))
-  vi.mocked(spawn).mockReturnValueOnce(child as any)
-  const out = (event: string, body: object) => child.stdout.write(JSON.stringify({ event, [event]: body, ...(event === 'init' && body) }) + '\n')
-  const step = (s: object) => out('step_update', s)
-  return { child, got, out, step }
+  const out = (msg: object) => child.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n')
+  child.stdin.on('data', (data) => {
+    for (const line of data.toString().split('\n').filter(Boolean)) {
+      const msg = JSON.parse(line)
+      got.push(msg)
+      const r = msg.method ? reply(msg) : undefined
+      if (msg.id != null && r !== undefined) queueMicrotask(() => out(r instanceof Error ? { id: msg.id, error: { message: r.message } } : { id: msg.id, result: r }))
+    }
+  })
+  vi.mocked(spawn).mockReturnValue(child as any)
+  const update = (u: object) => out({ method: 'session/update', params: { sessionId: 'ses', update: u } })
+  const prompt = (n = 0) => got.filter((m) => m.method === 'session/prompt')[n]
+  return { child, got, out, update, prompt }
 }
-const argsOf = (n: number) => vi.mocked(spawn).mock.calls[n][1] as string[]
+const argsOf = () => vi.mocked(spawn).mock.calls.at(-1)![1] as string[]
+const permission = (id: number, toolCall: object) => ({ id, method: 'session/request_permission', params: { sessionId: 'ses', toolCall, options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }] } })
 
 const options = (o: Partial<RunOptions>): RunOptions => ({
   account: { id: 'antigravity-default', provider: 'antigravity', label: 'default' }, model: 'gemini-3.8-flash', effort: 'high', mode: 'default', cwd: '/repo', prompt: 'run it',
@@ -40,202 +51,175 @@ const options = (o: Partial<RunOptions>): RunOptions => ({
   askPermission: async () => 'allow', askQuestions: async () => null, askPlan: async () => ({ feedback: '' }), ...o,
 })
 
-test('an Antigravity turn: text, a tool and its result, context used, and the conversation kept', async () => {
-  vi.mocked(spawn).mockReset()
+test('an Antigravity turn over ACP: instructions as its system prompt, settings, a tool asked live, text, context and tokens', async () => {
+  stored = {}
   const events: AgentEvent[] = []
+  const asked: string[][] = []
   let session = ''
-  const a = agy()
-  const done = runAntigravity(options({ instructions: 'Be brief.', images: ['/data/images/a b.png'], dirs: ['/other'], emit: (e) => events.push(e), onSession: (id) => (session = id) }))
-  await vi.waitFor(() => expect(a.got).toHaveLength(1))
-  expect(a.got[0]).toBe(`${firstPrompt({ prompt: 'run it', instructions: 'Be brief.' })} @/data/images/a b.png`)
-  expect(a.got[0]).toMatch(/^<app_context>\n.*\n\nBe brief.\n<\/app_context>\n\nrun it /)
-  expect(argsOf(0)).toEqual(['--model', 'gemini-3.8-flash', '--effort', 'high', '--add-dir', '/other', '--add-dir', '/data/images', '--output-format', 'stream-json', '--input-format', 'stream-json'])
+  const s = server()
+  const done = runAntigravity(options({ instructions: 'Be brief.', dirs: ['/other'], images: [], emit: (e) => events.push(e), onSession: (id) => (session = id), askPermission: async (tool, summary) => (asked.push([tool, summary]), 'allow') }))
+  await vi.waitFor(() => expect(s.prompt()).toBeTruthy())
+  expect(argsOf()).toEqual(['acp', '--add-dir', '/other'])
+  expect(s.got.find((m) => m.method === 'session/new').params).toEqual({ cwd: '/repo', mcpServers: [], _meta: { antigravity: { systemPrompt: { append: 'Be brief.' } } } })
+  expect(s.got.filter((m) => m.method === 'session/set_config_option').map((m) => [m.params.configId, m.params.value])).toEqual([['model', 'gemini-3.8-flash'], ['thought_level', 'high'], ['mode', 'default']])
+  expect(s.prompt().params.prompt).toEqual([{ type: 'text', text: 'run it' }])
+  expect(session).toBe('ses')
 
-  a.out('init', { conversation_id: 'c1' })
-  a.step({ step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'Let me ' })
-  a.step({ step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: 'look.', usage: { input_tokens: 10_000 } })
-  a.step({ step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'ls' } } })
-  a.step({ step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'ls' }, output: 'a.txt\r\nb.txt' } })
-  a.step({ step_index: 3, state: 'DONE', step_type: 'agent_response', text_delta: 'Done.', usage: { input_tokens: 250_000 } })
-  a.out('result', { status: 'SUCCESS', response: 'Let me look.Done.' })
+  s.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Writing it.' } })
+  s.update({ sessionUpdate: 'tool_call', toolCallId: 't1', name: 'write_file', kind: 'edit', status: 'in_progress', rawInput: { Path: '/repo/a.txt', Content: 'hi\nthere' } })
+  s.out(permission(0, { toolCallId: 't1', name: 'write_file', kind: 'edit', rawInput: { Path: '/repo/a.txt', Content: 'hi\nthere' } }))
+  await vi.waitFor(() => expect(s.got).toContainEqual({ jsonrpc: '2.0', id: 0, result: { outcome: { outcome: 'selected', optionId: 'allow' } } }))
+  expect(asked).toEqual([['Edit', '/repo/a.txt']])
+  s.update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', kind: 'edit', status: 'completed', rawInput: { Path: '/repo/a.txt' }, rawOutput: {} })
+  s.update({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', name: 'run_command', kind: 'execute', status: 'completed', rawInput: { CommandLine: 'ls' }, rawOutput: { output: 'Created At: 2026-11-12T10:39:36-03:00\nCompleted At: 2026-11-12T10:39:36-03:00\nCommand exited with code 0.\n\nCommand output:\na.txt\r\n' } })
+  s.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } })
+  s.out({ id: s.prompt().id, result: { stopReason: 'end_turn', usage: { inputTokens: 250_000, outputTokens: 40 } } })
   await done
 
-  expect(session).toBe('c1')
   expect(events).toEqual([
-    { t: 'text', text: 'Let me look.' },
-    { t: 'tool_start', id: '2', name: 'Bash', summary: 'ls' },
-    { t: 'tool_result', id: '2', ok: true, summary: 'a.txt' },
+    { t: 'text', text: 'Writing it.' },
+    { t: 'tool_start', id: 't1', name: 'Edit', summary: '/repo/a.txt', input: { file_path: '/repo/a.txt', content: 'hi\nthere' } },
+    { t: 'tool_result', id: 't1', ok: true, summary: 'completed' },
+    { t: 'tool_start', id: 'c1', name: 'Bash', summary: 'ls' },
+    { t: 'tool_result', id: 'c1', ok: true, summary: 'a.txt' }, // not agy's timings
     { t: 'text', text: 'Done.' },
-    { t: 'turn_end', ctx: 25 },
+    { t: 'turn_end', ctx: 25, tokens: 40 },
   ])
 })
 
-test('a slash command keeps its place in front of the instructions', async () => {
-  vi.mocked(spawn).mockReset()
-  const a = agy()
-  runAntigravity(options({ instructions: 'Be brief.', prompt: '/grill-me now' }))
-  await vi.waitFor(() => expect(a.got[0]).toMatch(/^\/grill-me now\n\n<app_context>[\s\S]*Be brief.\n<\/app_context>$/))
-  a.child.kill()
+test('"don\'t ask again" is kept for the chat\'s session, since agy offers allow-once only; a denial is sent as reject', async () => {
+  stored = {}
+  const asked: string[] = []
+  let answer: 'always' | 'deny' = 'always'
+  const s = server()
+  const done = runAntigravity(options({ askPermission: async (tool, summary) => (asked.push(summary), answer) }))
+  await vi.waitFor(() => expect(s.prompt()).toBeTruthy())
+  s.out(permission(0, { toolCallId: 'c1', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'ls' } }))
+  await vi.waitFor(() => expect(s.got).toContainEqual({ jsonrpc: '2.0', id: 0, result: { outcome: { outcome: 'selected', optionId: 'allow' } } }))
+  s.out(permission(1, { toolCallId: 'c2', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'pwd' } }))
+  await vi.waitFor(() => expect(s.got).toContainEqual({ jsonrpc: '2.0', id: 1, result: { outcome: { outcome: 'selected', optionId: 'allow' } } }))
+  expect(asked).toEqual(['ls']) // pwd went through without asking
+  answer = 'deny'
+  s.out(permission(2, { toolCallId: 'e1', name: 'write_file', kind: 'edit', rawInput: { Path: '/repo/x' } }))
+  await vi.waitFor(() => expect(s.got).toContainEqual({ jsonrpc: '2.0', id: 2, result: { outcome: { outcome: 'selected', optionId: 'deny' } } }))
+  s.out({ id: s.prompt().id, result: { stopReason: 'end_turn' } })
+  await done
 })
 
-test('a message sent mid-turn is queued, and the turn ends after its own result', async () => {
-  vi.mocked(spawn).mockReset()
+test('review: edits are refused without asking, commands go to askPermission, and it is told it is read-only', async () => {
+  stored = {}
+  vi.mocked(readFileSync).mockImplementation(() => { throw Object.assign(new Error('none'), { code: 'ENOENT' }) })
+  const asked: string[] = []
+  const s = server((m) => (m.method === 'session/new' ? { sessionId: 'rev', modes: MODES } : m.method === 'session/prompt' ? undefined : {})) // not the session allowed Bash above
+  const done = runAntigravity(options({ mode: 'review', askPermission: async (_t, summary) => (asked.push(summary), 'deny') }))
+  await vi.waitFor(() => expect(s.prompt()).toBeTruthy())
+  expect(s.got.find((m) => m.method === 'session/new').params._meta.antigravity.systemPrompt.append).toMatch(/^This run is read-only/)
+  expect(s.got.find((m) => m.params?.configId === 'mode').params.value).toBe('default')
+  s.out(permission(0, { toolCallId: 'e1', name: 'write_file', kind: 'edit', rawInput: { Path: '/repo/x' } }))
+  await vi.waitFor(() => expect(s.got).toContainEqual({ jsonrpc: '2.0', id: 0, result: { outcome: { outcome: 'selected', optionId: 'deny' } } }))
+  s.out(permission(1, { toolCallId: 'c1', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'git diff' } }))
+  await vi.waitFor(() => expect(s.got).toContainEqual({ jsonrpc: '2.0', id: 1, result: { outcome: { outcome: 'selected', optionId: 'deny' } } }))
+  expect(asked).toEqual(['git diff'])
+  s.out({ id: s.prompt().id, result: { stopReason: 'end_turn' } })
+  await done
+})
+
+test("review is refused when agy's settings let it write without asking", async () => {
+  vi.mocked(readFileSync).mockReturnValue(JSON.stringify({ permissions: { allow: ['command(ls -la)', 'read_file(/etc/*)', 'write_file(/repo/notes.md)', 'write_file(/repo/src/*)', 'command(npm run *)'] } }))
+  expect(writeRules()).toEqual(['write_file(/repo/src/*)', 'command(npm run *)'])
   const events: AgentEvent[] = []
-  let live!: Live
-  const a = agy()
-  const done = runAntigravity(options({ resume: 'c1', instructions: 'Be brief.', emit: (e) => events.push(e), onLive: (l) => (live = l) }))
-  await vi.waitFor(() => expect(a.got).toEqual(['run it'])) // no instructions on resume
-  expect(argsOf(0)).toContain('--conversation')
-  a.out('init', { conversation_id: 'c1' })
-  expect(await live.steer('also this', [])).toBe(true)
-  await vi.waitFor(() => expect(a.got).toEqual(['run it', 'also this']))
-  a.out('result', { status: 'SUCCESS' })
-  await new Promise((r) => setTimeout(r, 10))
-  expect(events).toEqual([]) // still waiting on the steer
-  a.step({ step_index: 4, state: 'DONE', step_type: 'agent_response', text_delta: 'Both done.' })
-  a.out('result', { status: 'SUCCESS' })
-  await done
-  expect(events).toEqual([{ t: 'text', text: 'Both done.' }, { t: 'turn_end', ctx: undefined }])
-  expect(await live.steer('too late', [])).toBe(false)
+  vi.mocked(spawn).mockClear()
+  await runAntigravity(options({ mode: 'review', emit: (e) => events.push(e) }))
+  expect(spawn).not.toHaveBeenCalled()
+  expect(events[0]).toMatchObject({ t: 'error', text: expect.stringContaining('write_file(/repo/src/*), command(npm run *)') })
 })
 
-test('a denied command is put to the user after the turn; approved once, it reruns with that exact rule, dropped afterwards', async () => {
-  vi.mocked(spawn).mockReset()
-  vi.mocked(readFileSync).mockReturnValue(JSON.stringify({ trustedWorkspaces: ['/repo'] }))
-  vi.mocked(writeFileSync).mockClear()
-  const asked: BlockedAction[][] = []
+test('an orchestrator gets its crew tools as an MCP server; bypass skips permissions; a level in the model id is its effort', async () => {
+  stored = {}
+  const s = server((m) => (m.method === 'session/new' ? { sessionId: 'ses', modes: MODES } : m.method === 'session/prompt' ? undefined : m.params?.value === 'gpt-oss-120b' ? new Error('unknown model') : {}))
+  const done = runAntigravity(options({ mode: 'bypassPermissions', model: 'gpt-oss-120b', effort: 'medium', mcp: { command: 'node', args: ['crew.js'], env: { K: 'v' } } }))
+  await vi.waitFor(() => expect(s.prompt()).toBeTruthy())
+  expect(argsOf()).toEqual(['acp', '--dangerously-skip-permissions'])
+  expect(s.got.find((m) => m.method === 'session/new').params.mcpServers).toEqual([{ name: 'crew', command: 'node', args: ['crew.js'], env: [{ name: 'K', value: 'v' }] }])
+  expect(s.got.filter((m) => m.params?.configId === 'model').map((m) => m.params.value)).toEqual(['gpt-oss-120b', 'gpt-oss-120b-medium'])
+  s.out({ id: s.prompt().id, result: { stopReason: 'end_turn' } })
+  await done
+})
+
+test('auto on an account without it runs in the default mode, says so once, and remembers it', async () => {
+  stored = {}
+  vi.mocked(save).mockClear()
   const events: AgentEvent[] = []
-  const a = agy()
-  const done = runAntigravity(options({ emit: (e) => events.push(e), askBlocked: async (items) => (asked.push(items), { allow: [items[0].rule], always: false }) }))
-  await vi.waitFor(() => expect(a.got).toHaveLength(1))
-  a.out('init', { conversation_id: 'c1' })
-  a.step({ step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'ls -la' } } })
-  const b = agy()
-  a.out('result', { status: 'SUCCESS', response: '', denied_actions: [{ action: 'command', display_name: 'RunCommand' }] })
-  await vi.waitFor(() => expect(b.got).toHaveLength(1))
-  expect(asked).toEqual([[{ tool: 'Bash', target: 'ls -la', action: 'command', rule: 'command(ls -la)' }]])
-  expect(events).toContainEqual({ t: 'tool_result', id: '2', ok: false, summary: 'needs your OK, listed below', blocked: true })
-  expect(JSON.parse(vi.mocked(writeFileSync).mock.calls[0][1] as string)).toEqual({ trustedWorkspaces: ['/repo'], permissions: { allow: ['command(ls -la)'] } })
-  expect(argsOf(1)).toContain('c1')
-  expect(argsOf(1)).not.toContain('--dangerously-skip-permissions')
-  expect(b.got[0]).toBe('The user approved ls -la. Do it now.')
-
-  vi.mocked(readFileSync).mockReturnValue(JSON.stringify({ permissions: { allow: ['command(ls -la)'] } }))
-  b.out('init', { conversation_id: 'c1' })
-  b.out('result', { status: 'SUCCESS' })
+  const s = server((m) => (m.method === 'session/new' ? { sessionId: 'ses', modes: { availableModes: [{ id: 'default' }, { id: 'plan' }] } } : m.method === 'session/prompt' ? undefined : {}))
+  const done = runAntigravity(options({ mode: 'auto', emit: (e) => events.push(e) }))
+  await vi.waitFor(() => expect(s.prompt()).toBeTruthy())
+  expect(s.got.find((m) => m.params?.configId === 'mode').params.value).toBe('default')
+  expect(save).toHaveBeenCalledWith('agy-noauto.json', true)
+  expect(events).toContainEqual({ t: 'notice', text: 'This Antigravity account has no auto mode, so it runs in the default mode.' })
+  s.out({ id: s.prompt().id, result: { stopReason: 'end_turn' } })
   await done
-  await vi.waitFor(() => expect(JSON.parse(vi.mocked(writeFileSync).mock.lastCall![1] as string)).toEqual({})) // no empty permissions left in the user's settings
 })
 
-test('two denied commands in a turn are listed one each', async () => {
-  vi.mocked(spawn).mockReset()
-  vi.mocked(readFileSync).mockReturnValue('{}')
-  const asked: BlockedAction[][] = []
-  const a = agy()
-  const done = runAntigravity(options({ askBlocked: async (items) => (asked.push(items), null) }))
-  await vi.waitFor(() => expect(a.got).toHaveLength(1))
-  a.step({ step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'ls' }, output: 'a.txt' } })
-  a.step({ step_index: 3, state: 'DONE', step_type: 'tool', tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'npm i' } } })
-  a.step({ step_index: 4, state: 'ERROR', step_type: 'tool', tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'npm test' }, error: { message: 'permission check failed' } } })
-  a.out('result', { status: 'SUCCESS', denied_actions: [{ action: 'command' }, { action: 'command' }] })
-  await done
-  expect(asked[0].map((d) => d.target)).toEqual(['npm test', 'npm i'])
-})
-
-test("agy's own rule from a denied step's error, kept when always; a denial with no rule approves everything, and the rerun keeps the mode", async () => {
-  vi.mocked(spawn).mockReset()
-  vi.mocked(readFileSync).mockReturnValue('{}')
-  vi.mocked(writeFileSync).mockClear()
-  const asked: BlockedAction[][] = []
+test('a message sent mid-turn is another prompt, and the turn ends after both', async () => {
+  stored = {}
+  let live: Live | undefined
   const events: AgentEvent[] = []
-  const a = agy()
-  const done = runAntigravity(options({ mode: 'plan', emit: (e) => events.push(e), askBlocked: async (items) => (asked.push(items), { allow: items.map((d) => d.rule || d.action), always: true }) }))
-  await vi.waitFor(() => expect(a.got).toHaveLength(1))
-  a.step({ step_index: 2, state: 'ERROR', step_type: 'tool', tool_name: 'view_file', tool_info: { parameters: { AbsolutePath: '/tmp/x' }, error: { message: 'permission check failed for read_file "/private/tmp/x": user denied permission for read_file(/private/tmp/x)\nDo not attempt…' } } })
-  a.step({ step_index: 3, state: 'DONE', step_type: 'tool', tool_name: 'notebook_edit', tool_info: { parameters: {} } })
-  const b = agy()
-  a.out('result', { status: 'SUCCESS', denied_actions: [{ action: 'read_file', display_name: 'ViewFile' }, { action: 'edit_notebook', display_name: 'EditNotebook' }] })
-  await vi.waitFor(() => expect(b.got).toHaveLength(1))
-  expect(asked).toEqual([[{ tool: 'Read', target: '/tmp/x', action: 'read_file', rule: 'read_file(/private/tmp/x)' }, { tool: 'EditNotebook', target: '', action: 'edit_notebook', rule: '' }]])
-  expect(JSON.parse(vi.mocked(writeFileSync).mock.calls[0][1] as string)).toEqual({ permissions: { allow: ['read_file(/private/tmp/x)'] } })
-  expect(argsOf(1)).toEqual(expect.arrayContaining(['--dangerously-skip-permissions', '--mode', 'plan']))
-  expect(events).toContainEqual({ t: 'tool_result', id: '2', ok: false, summary: 'needs your OK, listed below', blocked: true })
-
-  b.out('result', { status: 'SUCCESS' })
+  const s = server()
+  const done = runAntigravity(options({ onLive: (l) => (live = l), emit: (e) => events.push(e) }))
+  await vi.waitFor(() => expect(s.prompt()).toBeTruthy())
+  expect(await live!.steer('also this', [])).toBe(true)
+  await vi.waitFor(() => expect(s.prompt(1)?.params.prompt).toEqual([{ type: 'text', text: 'also this' }]))
+  s.out({ id: s.prompt().id, result: { stopReason: 'end_turn' } })
+  await new Promise((r) => setTimeout(r, 5))
+  expect(events.some((e) => e.t === 'turn_end')).toBe(false)
+  s.out({ id: s.prompt(1).id, result: { stopReason: 'end_turn' } })
   await done
-  await new Promise((r) => setTimeout(r, 20))
-  expect(writeFileSync).toHaveBeenCalledTimes(1) // 'always' keeps it
+  expect(events.at(-1)).toMatchObject({ t: 'turn_end' })
 })
 
-test('a denial the user dismisses ends the turn with no rerun; "instead" sends that as the next prompt', async () => {
-  vi.mocked(spawn).mockReset()
-  const events: AgentEvent[] = []
-  const a = agy()
-  const done = runAntigravity(options({ emit: (e) => events.push(e), askBlocked: async () => null }))
-  await vi.waitFor(() => expect(a.got).toHaveLength(1))
-  a.out('result', { status: 'SUCCESS', denied_actions: [{ action: 'command' }] })
-  await done
-  expect(spawn).toHaveBeenCalledTimes(1)
-  expect(events.at(-1)).toEqual({ t: 'turn_end', ctx: undefined })
-
-  vi.mocked(spawn).mockReset()
-  const c = agy()
-  const again = runAntigravity(options({ askBlocked: async () => ({ instead: 'use the cache' }) }))
-  await vi.waitFor(() => expect(c.got).toHaveLength(1))
-  const d = agy()
-  c.out('result', { status: 'SUCCESS', denied_actions: [{ action: 'command' }] })
-  await vi.waitFor(() => expect(d.got).toEqual(['use the cache']))
-  expect(argsOf(1)).not.toContain('--dangerously-skip-permissions')
-  d.out('result', { status: 'SUCCESS' })
-  await again
-})
-
-test('plan mode: the plan file agy wrote goes to askPlan, and feedback is the next line', async () => {
-  vi.mocked(spawn).mockReset()
-  vi.mocked(readFileSync).mockReturnValue('# The plan')
+test('plan mode: the plan file agy wrote in its brain goes to askPlan, and feedback is the next prompt', async () => {
+  stored = {}
+  const plan = `${process.env.HOME}/.gemini/antigravity-cli/brain/ses/plan.md`
+  vi.mocked(readFileSync).mockImplementation((f) => (String(f) === plan ? '# The plan' : ''))
   const plans: string[] = []
-  const a = agy()
-  const done = runAntigravity(options({ mode: 'plan', askPlan: async (p) => (plans.push(p), plans.length === 1 ? { feedback: 'smaller' } : { mode: 'default' }) }))
-  await vi.waitFor(() => expect(a.got).toHaveLength(1))
-  expect(argsOf(0)).toContain('plan')
-  const file = `${require('node:os').homedir()}/.gemini/antigravity-cli/brain/c1/plan.md`
-  a.step({ step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'write_to_file', tool_info: { parameters: { TargetFile: file } } })
-  a.out('result', { status: 'SUCCESS', response: 'Please review the plan.' })
-  await vi.waitFor(() => expect(a.got).toEqual(['run it', 'smaller']))
-  a.out('result', { status: 'SUCCESS' })
+  const s = server()
+  const done = runAntigravity(options({ mode: 'plan', askPlan: async (p) => (plans.push(p), plans.length === 1 ? { feedback: 'smaller' } : { mode: 'auto' }) }))
+  await vi.waitFor(() => expect(s.prompt()).toBeTruthy())
+  expect(s.got.find((m) => m.params?.configId === 'mode').params.value).toBe('plan')
+  s.update({ sessionUpdate: 'tool_call', toolCallId: 'p1', name: 'write_file', kind: 'edit', status: 'in_progress', rawInput: { Path: plan, Content: '# The plan' } })
+  s.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'See the plan.' } })
+  s.out({ id: s.prompt().id, result: { stopReason: 'end_turn' } })
+  await vi.waitFor(() => expect(s.prompt(1)?.params.prompt).toEqual([{ type: 'text', text: 'smaller' }]))
+  s.out({ id: s.prompt(1).id, result: { stopReason: 'end_turn' } })
   await done
   expect(plans).toEqual(['# The plan', '# The plan'])
 })
 
-test('a lost conversation, an error result, an early exit, and an orchestrator', async () => {
-  vi.mocked(spawn).mockReset()
+test('a conversation agy lost starts a new one and says so; stopping cancels the session', async () => {
+  stored = {}
   const events: AgentEvent[] = []
-  const emit = (e: AgentEvent) => events.push(e)
-  let a = agy()
-  let done = runAntigravity(options({ resume: 'gone', emit, onSession: (id) => events.push({ t: 'text', text: `session ${id}` }) }))
-  await vi.waitFor(() => expect(a.got).toHaveLength(1))
-  a.out('init', { conversation_id: 'new' })
-  a.out('result', { status: 'ERROR', error: 'invalid model selection' })
+  const ctrl = new AbortController()
+  const ids: string[] = []
+  const s = server((m) => (m.method === 'session/resume' ? new Error('not found') : m.method === 'session/new' ? { sessionId: 'new', modes: MODES } : m.method === 'session/prompt' ? undefined : {}))
+  const done = runAntigravity(options({ resume: 'old', signal: ctrl.signal, emit: (e) => events.push(e), onSession: (id) => ids.push(id) }))
+  await vi.waitFor(() => expect(s.prompt()).toBeTruthy())
+  expect(ids).toEqual(['new'])
+  expect(events).toContainEqual({ t: 'notice', text: 'Antigravity lost the earlier conversation and started a new one.' })
+  ctrl.abort()
+  await vi.waitFor(() => expect(s.got).toContainEqual({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 'new' } }))
+  s.out({ id: s.prompt().id, result: { stopReason: 'cancelled' } })
   await done
-  expect(events).toEqual([
-    { t: 'notice', text: 'Antigravity lost the earlier conversation and started a new one.' },
-    { t: 'text', text: 'session new' },
-    { t: 'error', text: 'Antigravity: invalid model selection' },
-  ])
+  expect(events.some((e) => e.t === 'error' || e.t === 'turn_end')).toBe(false)
+})
 
-  events.length = 0
-  a = agy()
-  done = runAntigravity(options({ emit }))
-  await vi.waitFor(() => expect(a.got).toHaveLength(1))
-  a.child.stderr.write('boom\n')
-  a.child.exitCode = 1
-  a.child.emit('close', 1)
-  await done
-  expect(events).toEqual([{ t: 'error', text: 'agy exited before the turn finished. boom' }])
-
-  events.length = 0
-  await runAntigravity(options({ emit, mcp: { command: 'crew', args: [] } }))
-  expect(events).toEqual([{ t: 'error', text: "Antigravity can't run a team's crew tools. Pick another agent for the orchestrator." }])
+test('at start, one-time allow rules the old runner left in agy\'s settings.json are dropped, and nothing else', () => {
+  stored = { 'agy-rules.json': ['command(ls)'] }
+  vi.mocked(save).mockClear()
+  vi.mocked(writeFileSync).mockClear()
+  vi.mocked(readFileSync).mockReturnValue(JSON.stringify({ permissions: { allow: ['command(ls)', 'command(git status)'] }, trustedWorkspaces: ['/repo'] }))
+  agySweep()
+  expect(JSON.parse(String(vi.mocked(writeFileSync).mock.calls[0][1]))).toEqual({ permissions: { allow: ['command(git status)'] }, trustedWorkspaces: ['/repo'] })
+  expect(save).toHaveBeenCalledWith('agy-rules.json', [])
 })
 
 test('`agy models` groups each model\'s levels into its efforts', () => {
@@ -245,96 +229,4 @@ test('`agy models` groups each model\'s levels into its efforts', () => {
     { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', description: 'Claude Opus 5.5, 1M context.', efforts: ['low'], contextWindow: 1_000_000 },
     { id: 'gpt-oss-120b', label: 'GPT-OSS 120B', description: 'GPT-OSS 120B, 200k context.', efforts: ['medium'], contextWindow: 200_000 },
   ])
-})
-
-test('repro #4: a review run is refused, since agy has no way to stop edits', async () => {
-  vi.mocked(spawn).mockReset()
-  const events: AgentEvent[] = []
-  await runAntigravity(options({ mode: 'review', emit: (e) => events.push(e) }))
-  expect(spawn).not.toHaveBeenCalled()
-  expect(events).toEqual([{ t: 'error', text: "Antigravity can't do read-only work: it has no way to stop edits. Pick another agent." }])
-})
-
-test('repro #5: chat B approving a rule "always" outlives chat A dropping its one-time copy of it', async () => {
-  vi.mocked(spawn).mockReset()
-  let settings = '{}'
-  vi.mocked(readFileSync).mockImplementation(() => settings)
-  vi.mocked(writeFileSync).mockImplementation((_f, data) => void (settings = String(data)))
-  const deny = (x: ReturnType<typeof agy>) => {
-    x.step({ step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'npm test' } } })
-    x.out('result', { status: 'SUCCESS', denied_actions: [{ action: 'command' }] })
-  }
-  const a1 = agy()
-  const doneA = runAntigravity(options({ askBlocked: async (items) => ({ allow: [items[0].rule], always: false }) }))
-  await vi.waitFor(() => expect(a1.got).toHaveLength(1))
-  const b1 = agy()
-  const doneB = runAntigravity(options({ askBlocked: async (items) => ({ allow: [items[0].rule], always: true }) }))
-  await vi.waitFor(() => expect(b1.got).toHaveLength(1))
-  const a2 = agy()
-  deny(a1) // A: approved once
-  await vi.waitFor(() => expect(a2.got).toHaveLength(1))
-  const b2 = agy()
-  deny(b1) // B: approved always, while A's one-time rule is in
-  await vi.waitFor(() => expect(b2.got).toHaveLength(1))
-  a2.out('result', { status: 'SUCCESS' })
-  await doneA
-  b2.out('result', { status: 'SUCCESS' })
-  await doneB
-  await new Promise((r) => setTimeout(r, 30))
-  vi.mocked(readFileSync).mockReset()
-  vi.mocked(writeFileSync).mockReset()
-  expect(JSON.parse(settings).permissions?.allow).toEqual(['command(npm test)'])
-})
-
-test('a one-time approval of a rule already in settings.json is not noted as one-time', async () => {
-  vi.mocked(spawn).mockReset()
-  vi.mocked(save).mockClear()
-  vi.mocked(readFileSync).mockImplementation(() => JSON.stringify({ permissions: { allow: ['command(make)'] } }))
-  vi.mocked(writeFileSync).mockReset()
-  const a1 = agy()
-  const done = runAntigravity(options({ askBlocked: async (items) => ({ allow: [items[0].rule], always: false }) }))
-  await vi.waitFor(() => expect(a1.got).toHaveLength(1))
-  const a2 = agy()
-  a1.step({ step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'make' } } })
-  a1.out('result', { status: 'SUCCESS', denied_actions: [{ action: 'command' }] })
-  await vi.waitFor(() => expect(a2.got).toHaveLength(1))
-  a2.out('result', { status: 'SUCCESS' })
-  await done
-  await new Promise((r) => setTimeout(r, 30))
-  vi.mocked(readFileSync).mockReset()
-  expect(vi.mocked(save).mock.calls.filter(([, v]) => Array.isArray(v) && v.includes('command(make)'))).toEqual([])
-  expect(vi.mocked(writeFileSync)).not.toHaveBeenCalled() // and the cleanup leaves the user's own rule
-})
-
-test('repro #8: an error result while a sent message is queued does not drop that message silently', async () => {
-  vi.mocked(spawn).mockReset()
-  const events: AgentEvent[] = []
-  let live!: Live
-  const a = agy()
-  const done = runAntigravity(options({ emit: (e) => events.push(e), onLive: (l) => (live = l) }))
-  await vi.waitFor(() => expect(a.got).toHaveLength(1))
-  a.out('init', { conversation_id: 'c1' })
-  expect(await live.steer('also this', [])).toBe(true) // the composer shows it as sent
-  a.out('result', { status: 'ERROR', error: 'quota exceeded' }) // the first line's turn failed; agy would answer 'also this' next
-  await done
-  // either agy is left to answer it, or the user is told it went unanswered
-  const told = events.some((e) => e.t === 'notice')
-  expect({ stdinClosed: a.child.stdin.writableEnded, told }).not.toEqual({ stdinClosed: true, told: false })
-})
-
-test('repro #9: "instead" starts the next agy only after the last one has exited, like an approval does', async () => {
-  vi.mocked(spawn).mockReset()
-  const a = agy()
-  a.child.stdin.removeAllListeners('finish') // this agy takes its time to exit after stdin closes
-  const done = runAntigravity(options({ askBlocked: async () => ({ instead: 'use the cache' }) }))
-  await vi.waitFor(() => expect(a.got).toHaveLength(1))
-  const b = agy()
-  a.out('result', { status: 'SUCCESS', denied_actions: [{ action: 'command' }] })
-  await new Promise((r) => setTimeout(r, 30))
-  expect(a.child.exitCode).toBeNull() // still running
-  expect(spawn).toHaveBeenCalledTimes(1)
-  a.child.kill()
-  await vi.waitFor(() => expect(b.got).toEqual(['use the cache']))
-  b.out('result', { status: 'SUCCESS' })
-  await done
 })

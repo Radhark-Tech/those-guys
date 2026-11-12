@@ -736,12 +736,6 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tui .plan .pb { white-space:pre-wrap; color:var(--text) }
 .tui .plan .pb .h { font-weight:700; color:var(--text) } .tui .plan .pb .h1, .tui .plan .pb .h2 { color:var(--plan) }
 .tui .ask .hint { color:var(--faint); font-size:11px; padding-top:6px }
-/* Antigravity's blocked actions, ticked to approve; hover a row for the allow rule */
-.tui .ask .blk { display:flex; flex-direction:column; gap:2px; margin:0 0 8px; padding:6px 0; border-top:1px dashed var(--line2); border-bottom:1px dashed var(--line2) }
-.tui .ask .blk label { display:flex; align-items:center; gap:8px; cursor:pointer; color:var(--text) }
-.tui .ask .blk input { accent-color:var(--warn); margin:0 }
-.tui .ask .blk .t { color:var(--ac); min-width:5ch }
-.tui .ask .blk .r { margin-left:auto; color:var(--faint); font:11px var(--sans) }
 .tui .empty { color:var(--faint); display:flex; flex-direction:column; align-items:center; gap:8px; margin:auto; width:min(100%, 520px); text-align:center; white-space:normal; font-family:var(--sans); font-size:13px }
 /* short panes drop the pet, then the whole blank transcript, instead of clipping them */
 @container pane (max-height: 540px) { .tui .empty .pet { display:none } }

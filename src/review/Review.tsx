@@ -543,7 +543,7 @@ function FilterMenu({ q, authors, set }: { q: string; authors: string[]; set: (q
 function ModelButton({ model, setModel }: { model: ModelChoice | null; setModel: (m: ModelChoice) => void }) {
   return (
     <button className="agent" title={t('The agent that writes the guide and tests the PR')}
-      onClick={(e) => popAt(e.currentTarget, <ModelPicker latest readOnly value={model} onPick={(x) => (setModel(x), keep(MODEL_KEY, x))} />)}>
+      onClick={(e) => popAt(e.currentTarget, <ModelPicker latest value={model} onPick={(x) => (setModel(x), keep(MODEL_KEY, x))} />)}>
       <span className="ag">{model && acctLogo(model.accountId)}</span>
       <span className="agt"><small>{model ? `${modelLabel(model)} · ${effortLabel(model.effort).toLowerCase()}` : t('Pick an agent')}</small></span>
       <Ic d="M6 9l6 6 6-6" />

@@ -9,6 +9,7 @@ import { getAccount, listAccounts } from './accounts'
 import { packFor, toTurns } from './agents/handoff'
 import { claudeOnce, claudeUsage, type Live, type RunOptions } from './agents/claude'
 import { codexOnce, codexUsage, expandCodexSkill } from './agents/codex'
+import { agyOnce } from './agents/antigravity'
 import { runAgent } from './agents/turn'
 import { codexHome, modelsFor } from './agents/models'
 import { outdated, outdatedNow } from './agents/versions'
@@ -545,12 +546,12 @@ async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: str
     return say(meta.projectId ? t('Exported to {path} (in Artifacts).', { path }) : t('Exported to {path}.', { path }))
   }
   // add-dir
-  if (account.provider === 'codex') return say(t('Codex works in the project folder only; /add-dir is for Claude chats.'))
-  if (!arg) return say(meta.dirs?.length ? `${t('Extra folders:')}\n${meta.dirs.join('\n')}` : t('Usage: /add-dir <folder>. Lets Claude read and edit a folder outside this project.'))
+  if (account.provider === 'codex') return say(t('Codex works in the project folder only; /add-dir is for the other agents.'))
+  if (!arg) return say(meta.dirs?.length ? `${t('Extra folders:')}\n${meta.dirs.join('\n')}` : t('Usage: /add-dir <folder>. Lets the agent read and edit a folder outside this project.'))
   const dir = resolve(cwd, arg.replace(/^~(?=\/|$)/, homedir()))
   if (!existsSync(dir) || !statSync(dir).isDirectory()) return say(t('No folder at {dir}.', { dir }))
   if (!meta.dirs?.includes(dir)) update(id, { dirs: [...(meta.dirs ?? []), dir] })
-  say(t('Added {dir}. Claude can use it from the next message.', { dir }))
+  say(t('Added {dir}. The agent can use it from the next message.', { dir }))
 }
 
 /** /mcp: the CLIs only run it in their terminal UI, so the chat shows a card of the servers to reconnect, sign in or switch. Never stops a running turn. */
@@ -592,13 +593,13 @@ async function retitle(id: string) {
   const meta = all()[id]
   if (!meta || meta.titlePinned || meta.workflowId || meta.meetingId || meta.lead || meta.pr || naming.has(id)) return
   const own = getAccount(meta.model.accountId)
-  // ponytail: naming always uses a Claude account; Codex-only users keep the first-message title
+  // a Claude account names it, else the cheapest model there is
   const account = own?.provider === 'claude' ? own : listAccounts().find((a) => a.provider === 'claude')
-  if (!account) return
   const asks = logOf(id).flatMap((e) => (e.t === 'user' && !isCmd(e.text) ? [`- ${e.text.trim().slice(0, 600)}`] : [])).slice(-6)
   naming.add(id)
   try {
-    const t = (await claudeOnce(account, TITLE, `Current title: ${meta.title}\n\nThe user's messages:\n${asks.join('\n')}`)).split('\n')[0].replace(/^["'#*\s]+|["'.*\s]+$/g, '').slice(0, 80)
+    const ask = `Current title: ${meta.title}\n\nThe user's messages:\n${asks.join('\n')}`
+    const t = (await (account ? claudeOnce(account, TITLE, ask) : cheapOnce(TITLE, ask))).split('\n')[0].replace(/^["'#*\s]+|["'.*\s]+$/g, '').slice(0, 80)
     const now = all()[id]
     if (t && now && !now.titlePinned && t !== now.title) update(id, { title: t })
   } catch (err: any) {
@@ -790,8 +791,6 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   } catch (err: any) {
     return send('chat:error', { chatId: id, text: err?.message ?? String(err) })
   }
-  // agy takes no per-run MCP servers, so it can't have the team's tools
-  if (meta.team && account.provider === 'antigravity') return send('chat:error', { chatId: id, text: t("Antigravity can't run a team's crew tools. Pick another agent for the orchestrator.") })
 
   // The app owns its commands; Claude runs its own; Codex prompts and skills are expanded here.
   const slash = !opts.raw && text.trimStart().startsWith('/')
@@ -947,12 +946,6 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       }),
     askQuestions: (questions) =>
       ask((reqId) => ({ t: 'question', reqId, questions }), (reqId, answers) => ({ t: 'question_done', reqId, answers }), null),
-    askBlocked: (blocked) =>
-      askIn<Record<string, string> | null>(whereAsked(), ctrl.signal, (reqId) => ({
-        t: 'question', reqId, blocked,
-        questions: [{ question: t("Antigravity can't ask while it works, so it skipped {n} that need your OK", { n: blocked.length === 1 ? t('1 action') : t('{n} actions', { n: blocked.length }) }), header: t('Blocked'), options: [], multiSelect: true }],
-      }), (reqId, answers) => ({ t: 'question_done', reqId, answers }), null).then((a) =>
-        !a ? null : a.instead != null ? { instead: a.instead } : { allow: Object.keys(a), always: Object.values(a).includes('always') }),
     askPlan: (plan) =>
       ask<PlanReply>((reqId) => ({ t: 'plan', reqId, plan }), (reqId, reply) => ({ t: 'plan_done', reqId, reply }), { feedback: '' }).then((r) => {
         // a handoff to an account that's gone falls back to this agent implementing
@@ -1075,7 +1068,8 @@ export function handoffChat(id: string, auto = false): Promise<void> {
       const { model, effort } = meta.model
       const brief = account.provider === 'claude' ? await claudeOnce(account, BRIEF, chat, undefined, { model, effort })
         : account.provider === 'codex' ? await codexOnce(account, model, effort, `${BRIEF}\n\n${chat}`, AbortSignal.timeout(180_000))
-        : await cheapOnce(BRIEF, chat) // ponytail: OpenCode and agy have no one-shot call here; the cheapest model writes their brief
+        : account.provider === 'antigravity' ? await agyOnce(`${BRIEF}\n\n${chat}`, AbortSignal.timeout(180_000), model === 'default' ? undefined : model, effort || undefined)
+        : await cheapOnce(BRIEF, chat) // ponytail: OpenCode has no one-shot call here; the cheapest model writes its brief
       // its labels, or the model carried on the chat instead of briefing it
       if (!brief.includes('**')) throw new Error(t('Couldn’t write the hand-off. The chat goes on as it was.'))
       append(id, { t: 'handoff', brief: brief.trim(), ctx: meta.ctx, ...(auto && { auto: true as const }), ts: Date.now() })
@@ -1094,9 +1088,10 @@ export async function compact(id: string) {
   const account = getAccount(meta.model.accountId)
   if (!account) return
   append(id, { t: 'user', text: '/compact', ts: Date.now() })
-  if (account.provider === 'claude' && meta.sessions[account.id]) {
+  // Claude and agy compact their own session; the others start over from a condensed pack
+  if ((account.provider === 'claude' || account.provider === 'antigravity') && meta.sessions[account.id]) {
     await sendMessage(id, '/compact', { raw: true })
-    append(id, { t: 'notice', text: t('Compacted. Claude kept a summary of the conversation.'), ts: Date.now() })
+    append(id, { t: 'notice', text: t('Compacted. {agent} kept a summary of the conversation.', { agent: account.provider === 'claude' ? 'Claude' : 'Antigravity' }), ts: Date.now() })
   } else {
     const sessions = { ...meta.sessions }
     delete sessions[account.id]
@@ -1162,7 +1157,11 @@ export async function cheapOnce(system: string, prompt: string): Promise<string>
   const codex = claude ? undefined : listAccounts().find((a) => a.provider === 'codex')
   const luna = codex && modelsFor(codex).find((m) => /luna/i.test(m.id))
   if (claude) return claudeOnce(claude, system, prompt)
-  return luna ? codexOnce(codex!, luna.id, luna.efforts[0] ?? 'low', `${system}\n\n${prompt}`, AbortSignal.timeout(30_000)) : ''
+  if (luna) return codexOnce(codex!, luna.id, luna.efforts[0] ?? 'low', `${system}\n\n${prompt}`, AbortSignal.timeout(30_000))
+  // agy's fastest model: its Flash
+  const agy = listAccounts().find((a) => a.provider === 'antigravity')
+  const flash = agy && modelsFor(agy).find((m) => /flash/i.test(m.id))
+  return flash ? agyOnce(`${system}\n\n${prompt}`, AbortSignal.timeout(60_000), flash.id, flash.efforts[0]) : ''
 }
 
 const FIND = "You find a developer's past sessions with coding agents. Given what they're looking for and a numbered list of sessions (title, what they asked, files changed), " +

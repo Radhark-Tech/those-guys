@@ -1,7 +1,7 @@
 import { query, type McpServerStatus, type SDKMessage, type SDKUserMessage, type PermissionResult, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import type { Account, AgentEvent, BlockedAction, McpServer, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit, WorkflowView } from '../../shared/types'
+import type { Account, AgentEvent, McpServer, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit, WorkflowView } from '../../shared/types'
 import { planStep, type PlanStep } from '../../shared/types'
 import { readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -40,8 +40,6 @@ export interface RunOptions {
   /** Reports activity independently of background shells. Return true to keep their connection alive while idle. */
   onBusy?: (busy: boolean) => boolean
   askPermission: (tool: string, summary: string) => Promise<PermissionDecision>
-  /** Antigravity's end-of-turn card: the rules to allow (always: kept for later runs too), what to do instead, or null (left as is). */
-  askBlocked?: (items: BlockedAction[]) => Promise<{ allow: string[]; always: boolean } | { instead: string } | null>
   askQuestions: (questions: Question[]) => Promise<Record<string, string> | null>
   /** on approval, the mode the chat builds in afterwards */
   askPlan: (plan: string) => Promise<{ mode: PermissionMode; model?: ModelChoice; team?: string } | { feedback: string }>

@@ -179,10 +179,10 @@ export type AgentEvent =
   | { t: 'turn_start'; accountId: string; model: string; effort?: string; ultracode?: boolean }
   | { t: 'text'; text: string }
   | { t: 'tool_start'; id: string; name: string; summary: string; input?: unknown }
-  | { t: 'tool_result'; id: string; ok: boolean; summary: string; blocked?: true } // blocked: skipped for want of an OK (Antigravity), listed in the turn's blocked card
+  | { t: 'tool_result'; id: string; ok: boolean; summary: string; blocked?: true } // blocked: old Antigravity runs, skipped for want of an OK
   | { t: 'permission'; reqId: string; tool: string; summary: string; role?: string } // role: a team worker's, asked in its orchestrator's chat
   | { t: 'permission_done'; reqId: string; decision: PermissionDecision }
-  | { t: 'question'; reqId: string; questions: Question[]; ship?: boolean; blocked?: BlockedAction[] } // blocked: Antigravity's end-of-turn card, answered { [rule or action]: 'once' | 'always' } or { instead: text }
+  | { t: 'question'; reqId: string; questions: Question[]; ship?: boolean; blocked?: unknown } // blocked: an old Antigravity end-of-turn card, not shown
   | { t: 'question_done'; reqId: string; answers: Record<string, string> | null } // null = dismissed
   | { t: 'plan'; reqId: string; plan: string }
   | { t: 'steps'; items: PlanStep[] } // the agent's own plan, whole, each time it changes: Claude's todos, Codex's and OpenCode's plan
@@ -212,14 +212,6 @@ export interface McpServer {
   fixed?: boolean
 }
 export type McpAction = 'reconnect' | 'login' | 'logout' | 'enable' | 'disable'
-
-/** What Antigravity skipped for want of an OK: the allow rule it needs (empty when agy named none: approving it allows everything for that rerun). */
-export interface BlockedAction {
-  tool: string
-  target: string
-  action: string
-  rule: string
-}
 
 /** The answer to Claude's ExitPlanMode: implement in one of the Work modes (optionally on another model/account), or keep planning with feedback. */
 export type PlanReply = { implement: true; model?: ModelChoice; team?: string } | { feedback: string }

@@ -267,7 +267,7 @@ export function Ask({ repo, n, d, st, files, model, tab, open, setOpen, quote, s
           }} />
         <div className="raskt">
           <span className="grow" />
-          <button className="qchip" title={t('The agent that answers')} onClick={(e) => popAt(e.currentTarget, <ModelPicker latest readOnly value={m} onPick={pickModel} />)}>
+          <button className="qchip" title={t('The agent that answers')} onClick={(e) => popAt(e.currentTarget, <ModelPicker latest value={m} onPick={pickModel} />)}>
             {logo}<b>{m ? modelLabel(m) : t('Pick an agent')}</b>{m && <span>· {effortLabel(m.effort).toLowerCase()}</span>}<Ic d="M6 9l6 6 6-6" />
           </button>
           {busy && !text.trim()
