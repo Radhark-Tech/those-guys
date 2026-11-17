@@ -172,9 +172,23 @@ pub fn take_files(data_dir: &Path, files: &[String]) -> Result<Value, String> {
     Ok(json!(files))
 }
 
+/// Phone access's relay: HTTPS, or plain HTTP on this computer; '' for the default (backend/phone.ts validRelay).
+fn valid_relay(url: &str) -> bool {
+    if url.is_empty() {
+        return true;
+    }
+    let url = url.strip_suffix('/').unwrap_or(url);
+    if let Some(host) = url.strip_prefix("https://") {
+        return url.len() <= 300 && !host.is_empty() && !host.contains(|c: char| c.is_whitespace() || "/#?@".contains(c));
+    }
+    let Some(local) = url.strip_prefix("http://") else { return false };
+    let (host, port) = local.split_once(':').unwrap_or((local, ""));
+    matches!(host, "localhost" | "127.0.0.1") && (port.is_empty() || (port.len() <= 5 && port.chars().all(|c| c.is_ascii_digit())))
+}
+
 fn valid_pref(key: &str, value: &Value) -> bool {
     match key {
-        "mcp" | "awake" | "notify" | "doneTab" | "notifyDone" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
+        "mcp" | "awake" | "phone" | "notify" | "doneTab" | "notifyDone" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
         | "snapshots" | "console" | "portSuggest" | "autocomplete" | "taskBadge" | "reviewBadge" | "autoSummary"
         | "steps" | "linear" | "recap" | "autoHandoff" | "handoffTip" | "deskAuto" => value.is_boolean(),
         "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "monoFont" | "sound"
@@ -185,6 +199,7 @@ fn valid_pref(key: &str, value: &Value) -> bool {
         "startIn" => matches!(value.as_str(), Some("desk" | "sessions")),
         "worktreeAt" => matches!(value.as_str(), Some("app" | "beside" | "custom")),
         "worktreeDir" => value.as_str().is_some_and(|dir| dir.len() <= 1000),
+        "phoneRelay" => value.as_str().is_some_and(valid_relay),
         "editor" => value.is_object(),
         "termFont" => value.as_u64().is_some_and(|size| size <= 40),
         "summaryModel" => value.as_object().is_some_and(|model| {

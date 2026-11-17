@@ -1,9 +1,9 @@
-import { app, Window, backend, dialog, desktop, clipboard, image, menu, tray, power, permissions, assets, type MenuItem, type Page } from '../sidecar/host'
+import { app, Window, backend, dialog, desktop, clipboard, image, menu, tray, power, permissions, assets, secrets, type MenuItem, type Page } from '../sidecar/host'
 import { pathToFileURL } from 'node:url'
 import { join, basename, dirname, normalize, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { CONSOLE, FILES, QUICK, isPrPid, treeOf, type Project } from '../shared/types'
@@ -25,6 +25,8 @@ import * as mcpServers from './mcpServers'
 import * as history from './history'
 import * as workflows from './workflows'
 import * as loops from './loops'
+import * as sessionLoops from './sessionLoops'
+import { createPhone, type PhoneFile, type RemoteChat } from './phone'
 import * as inbox from './inbox'
 import * as brain from './brain'
 import * as teams from './teams'
@@ -171,8 +173,18 @@ function createWindow() {
 
 /** Every renderer call is `tg.call(name, …)`, typed by `Calls` and checked against `ARGS` before the backend handler runs. `e` is the page that called. */
 type Result<K extends CallName> = ReturnType<Calls[K]> | Promise<ReturnType<Calls[K]>>
+const local = new Map<CallName, (e: Page, ...args: any[]) => unknown>()
+/** A call made here on the window's behalf (Phone access): the same checks and handler, no window to check. */
+async function localCall(name: CallName, args: unknown[]): Promise<unknown> {
+  const fn = local.get(name)
+  if (!fn || !mainWin) throw new Error(`${name}: not available`)
+  const bad = badArgs(ARGS[name], args)
+  if (bad) throw new Error(`${name}: ${bad}`)
+  if (!QUIET.has(name)) log('call', `phone ${name}(${PRIVATE.has(name) ? '…' : args.map(brief).join(', ')})`)
+  return fn(mainWin.page, ...args)
+}
 const handle = <K extends CallName>(name: K, fn: (e: Page, ...args: Parameters<Calls[K]>) => Result<K>) =>
-  backend.handle(name, async (e: Page, ...args: unknown[]) => {
+  (local.set(name, fn as (e: Page, ...args: any[]) => unknown), backend.handle(name, async (e: Page, ...args: unknown[]) => {
     if (!QUIET.has(name)) log('call', `${name}(${PRIVATE.has(name) ? '…' : args.map(brief).join(', ')})`)
     const t0 = Date.now()
     try {
@@ -187,7 +199,7 @@ const handle = <K extends CallName>(name: K, fn: (e: Page, ...args: Parameters<C
     } finally {
       if (Date.now() - t0 > 2000) log('slow', `${name} took ${Date.now() - t0}ms`) // the "app hangs" report
     }
-  })
+  }))
 
 type FallbackHandler = (e: Page, ...args: any[]) => unknown
 const fallbackHandlers = new Map<string, FallbackHandler>()
@@ -517,6 +529,8 @@ function registerIpc() {
   handle('workflows:run', (_e, id, cwd) => workflows.runWorkflow(id, cwd))
   handle('workflows:build', (_e, text, model, projectPath, draft) =>
     workflows.buildWorkflow(text, ModelChoiceSchema.parse(model), projectPath, draft && WorkflowDraftSchema.parse(draft)))
+  handle('loops:sessions', () => sessionLoops.sessionLoops())
+  handle('loops:cancel', (_e, chatId, jobId) => sessionLoops.cancel(chatId, jobId))
   handle('workflows:reveal', (_e, id) => void workflows.revealWorkflow(id))
   handle('workflows:next', (_e, schedule) => {
     try {
@@ -695,7 +709,76 @@ function registerIpc() {
   // the renderer's answer to an MCP tool that needed the pane layout
   handle('mcp:reply', (_e, reqId, r) => mcp.reply(reqId, r))
   handle('code:dirty', (_e, paths) => void (dirtyPaths = paths))
+
+  handle('phone:state', () => phone.state())
+  handle('phone:pair', () => phone.pair())
+  handle('phone:confirm', (_e, reqId, ok) => phone.confirm(reqId, ok))
+  handle('phone:forget', (_e, id) => phone.forget(id))
 }
+
+/** The files behind tg-asset:// URLs (read-only, those folders only); a phone gets img, out and meet. */
+function assetFile(u: URL): string | null {
+  const rel = decodeURIComponent(u.pathname.slice(1))
+  const [pid, ...name] = rel.split('/')
+  return u.host === 'look' ? lookAssetPath(rel) : u.host === 'img' ? chats.pastePath(rel) : u.host === 'out' ? chats.outPath(pid, name.join('/')) : u.host === 'meet' ? meetings.snapshotPath(pid, name.join('/')) : null
+}
+
+/** Chats a phone lists: the user's own sessions (no workflow runs, PR tests, team workers or loop runs), busy ones first. */
+function remoteChats(): RemoteChat[] {
+  const open = new Set([QUICK, ...projects.filter((p) => !p.closed).map((p) => p.id)])
+  const at = (id: string) => { try { return statSync(chats.chatLogFile(id)).mtimeMs } catch { return 0 } }
+  return chats.allChats()
+    .filter((m) => open.has(m.projectId) && !m.workflowId && !m.pr && !m.lead && !m.loop && !m.followUp)
+    .map((m) => {
+      const busy = chats.isBusy(m.id)
+      return { id: m.id, projectId: m.projectId, title: m.title, busy, needs: busy && chats.needsYou(m.id), done: !!m.done, ...(m.doing ? { doing: m.doing } : {}), at: at(m.id) }
+    })
+    .sort((a, b) => Number(b.busy) - Number(a.busy) || b.at - a.at)
+    .slice(0, 200)
+}
+
+/** A chat started from a phone: the project's latest chat's model, else the first account's default. In the sidebar here, the window not raised. */
+async function phoneChat(projectId: string, text: string, images: string[]) {
+  const at = (id: string) => statSync(chats.chatLogFile(id), { throwIfNoEntry: false })?.mtimeMs ?? 0
+  const last = chats.allChats().filter((m) => m.projectId === projectId && !m.workflowId && !m.pr && !m.lead && accounts.getAccount(m.model.accountId)).sort((a, b) => at(b.id) - at(a.id))[0]
+  let model = last?.model
+  if (!model) {
+    const account = accounts.listAccounts()[0]
+    const m = account && modelsFor(account)[0]
+    if (!m) throw new Error(t('No agent account to start a chat with.'))
+    model = { accountId: account.id, model: m.id, effort: m.efforts.includes('high') ? 'high' : m.efforts[0] ?? 'medium' }
+  }
+  const meta = chats.createChat(projectId, model, last?.work ?? last?.mode ?? 'auto', { title: 'New chat' })
+  if (projectId === QUICK) chats.send('quick:changed', null)
+  chats.send('phone:opened', meta)
+  chats.sendSafe(meta.id, text, images)
+  return meta
+}
+
+const phone = createPhone({
+  read: () => load<PhoneFile>('phone.json', { devices: [] }),
+  write: (f) => save('phone.json', f),
+  seal: (text) => secrets.seal(text),
+  unseal: (text) => secrets.unseal(text),
+  call: localCall,
+  projects: () => [{ id: QUICK, name: 'Desk', color: '--claude' }, ...projects.filter((p) => !p.closed).map(({ id, name, color }) => ({ id, name, color }))],
+  chats: remoteChats,
+  files: () => [QUICK, ...projects.filter((p) => !p.closed).map((p) => p.id)]
+    .flatMap((pid) => { try { return chats.outFiles(pid).slice(0, 100).map((f) => ({ pid, ...f })) } catch { return [] } })
+    .sort((a, b) => b.ts - a.ts)
+    .slice(0, 200),
+  newChat: phoneChat,
+  saveImage: (pid, data, ext) => chats.saveImage(pid, data, ext),
+  asset: async (url) => {
+    const file = assetFile(new URL(url))
+    return file ? new Uint8Array(await readFile(file).catch(() => Buffer.alloc(0))) : null
+  },
+  changed: (s) => chats.sendTo('app', 'phone:state', s),
+  log: (what) => log('phone', what),
+})
+const phonePrefs = () => ({ on: !!getPrefs().phone, relay: getPrefs().phoneRelay || PHONE_RELAY })
+/** No relay is built in: Settings asks for its address. TG_PHONE_RELAY stands in for it in development. */
+const PHONE_RELAY = process.env.TG_PHONE_RELAY ?? ''
 
 const mcpDeps = { projects: () => projects, openPath, window: () => chats.appWindow()?.page }
 function setAgentControl(on: boolean) {
@@ -776,7 +859,9 @@ if (app.packaged && process.platform === 'darwin' && !getPrefs().tccReset) {
 
 /** What a saved pref change does here; the renderer's side is its own (a language change reloads it). */
 function prefsChanged(p: Partial<Prefs>) {
-  if (p.awake !== undefined) setAwake(p.awake)
+  // a phone reaches this computer only while it's awake
+  if (p.awake !== undefined || p.phone !== undefined) setAwake(!!(getPrefs().awake || getPrefs().phone))
+  if (p.phone !== undefined || p.phoneRelay !== undefined) phone.configure(phonePrefs())
   if (p.mcp !== undefined) setAgentControl(p.mcp)
   if (p.lang !== undefined) applyLang()
 }
@@ -794,9 +879,7 @@ app.ready().then(() => {
   applyLang()
   // tg-asset://look/<file> serves the imported theme and icon files, tg-asset://img/<name> pasted images, tg-asset://out/<pid>/<name> agent output, tg-asset://meet/<id>/<file> meeting snapshots (read-only, those folders only).
   assets.serve((u) => {
-    const rel = decodeURIComponent(u.pathname.slice(1))
-    const [pid, ...name] = rel.split('/')
-    const file = u.host === 'look' ? lookAssetPath(rel) : u.host === 'img' ? chats.pastePath(rel) : u.host === 'out' ? chats.outPath(pid, name.join('/')) : u.host === 'meet' ? meetings.snapshotPath(pid, name.join('/')) : null
+    const file = assetFile(u)
     const notFound = () => new Response('not found', { status: 404 })
     // a missing file (a deleted paste, a moved worktree) is a 404
     return file ? fetch(pathToFileURL(file).toString()).catch(notFound) : notFound()
@@ -820,7 +903,9 @@ app.ready().then(() => {
   mcp.startCli(mcpDeps)
   pty.writeShellHooks() // before the window: its shells start with the hook
   ports.startPorts(mcpDeps)
-  if (getPrefs().awake) setAwake(true)
+  if (getPrefs().awake || getPrefs().phone) setAwake(true)
+  chats.onSend(phone.event)
+  phone.configure(phonePrefs())
   createWindow().on('focus', () => (sync.syncSoon(), gcal.refreshSoon()))
   // remotes first: a repo's synced chats are matched by them
   void Promise.all(projects.map(readRemote)).then(workflows.upgradeRecipes).finally(() => sync.syncNow())
@@ -829,7 +914,7 @@ app.ready().then(() => {
   workflows.watchRecipes()
   teams.watchTeams()
   workflows.setLoopRunner((w, cwd, extra) => loops.startRun(w, { cwd, extra }))
-  workflows.onMinute(loops.tick)
+  workflows.onMinute((now) => { try { loops.tick(now) } finally { sessionLoops.tick(now) } })
   chats.onLoopNeeds(loops.needs)
   slack.onSlackEvent((e) => void loops.fromSlack(e))
   void slack.startListening()

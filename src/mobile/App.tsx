@@ -1,0 +1,552 @@
+// The phone page: four tabs (Chats, Files, Meetings, Tasks), one chat at a time, files, meetings. Dense on purpose:
+// a phone shows a lot at once (design/phone.html).
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { ChatMeta, LogEntry, Meeting, PermissionDecision, Question, StoredItem, Task } from '../../shared/types'
+import { QUICK } from '../../shared/types'
+import type { LinkState } from './link'
+import { ago, canDictate, extOf, fetchBlob, imgUrl, isImage, link, md, meetUrl, mimeOf, outUrl, size, upload, useBlobUrl, useDictation, useLive } from './data'
+import { dateLocale, t } from '../../shared/i18n'
+
+type Project = { id: string; name: string; color: string }
+type RemoteChat = { id: string; projectId: string; title: string; busy: boolean; needs: boolean; done: boolean; doing?: string; at: number }
+type RemoteFile = { pid: string; name: string; ts: number; size: number }
+type Tab = 'chats' | 'files' | 'meetings' | 'tasks'
+type Screen = { chat: string } | { file: RemoteFile } | { meeting: string } | null
+
+// ---- icons -------------------------------------------------------------------------------------------------------
+
+const P: Record<string, ReactNode> = {
+  chat: <path d="M4 5h16v11H9l-5 4z" />,
+  file: <><path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" /></>,
+  meet: <><rect x="3" y="6" width="13" height="12" rx="2" /><path d="M16 10l5-3v10l-5-3" /></>,
+  task: <><rect x="4" y="4" width="16" height="16" rx="3" /><path d="M8.5 12l2.5 2.5 4.5-5" /></>,
+  plus: <path d="M12 5v14M5 12h14" />,
+  back: <path d="M15 5l-7 7 7 7" />,
+  x: <path d="M6 6l12 12M18 6L6 18" />,
+  up: <path d="M12 19V5M6 11l6-6 6 6" />,
+  stop: <rect x="7" y="7" width="10" height="10" rx="1.5" />,
+  img: <><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="M21 16l-5-5-9 8" /></>,
+  mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>,
+  term: <path d="M5 8l4 4-4 4M11 16h8" />,
+  share: <path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7" />,
+  check: <path d="M6 12l4 4 8-8" />,
+  off: <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4M3 3l18 18" /></>,
+  lock: <><rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
+  ask: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5M12 17h.01" /></>,
+  plan: <path d="M6 5h12M6 10h12M6 15h8M6 20h5" />,
+}
+const I = ({ n, s }: { n: string; s?: boolean }) => <svg className={s ? 'i s' : 'i'} viewBox="0 0 24 24" aria-hidden>{P[n]}</svg>
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined
+function toast(text: string) {
+  const el = document.getElementById('toast')
+  if (!el) return
+  el.textContent = text
+  el.hidden = false
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => (el.hidden = true), 3500)
+}
+const err = (e: unknown) => toast(String((e as Error)?.message ?? e))
+
+// ---- the shell ---------------------------------------------------------------------------------------------------
+
+export function App() {
+  const [st, setSt] = useState<LinkState>(link.state())
+  useEffect(() => link.watch(setSt), [])
+  const [tab, setTab] = useState<Tab>('chats')
+  const [screen, setScreen] = useState<Screen>(null)
+  const [newChat, setNewChat] = useState(false)
+  const [chats] = useLive(() => link.call<{ projects: Project[]; chats: RemoteChat[] }>('remote:chats'), ['chat:busy', 'chat:meta', 'quick:changed', 'chat:entry'], [st.s === 'online'])
+
+  // the hardware back button / swipe closes what's open
+  useEffect(() => {
+    const pop = () => setScreen(null)
+    window.addEventListener('popstate', pop)
+    return () => window.removeEventListener('popstate', pop)
+  }, [])
+  const open = (s: Screen) => (history.pushState({ s: 1 }, ''), setScreen(s))
+  const close = () => (history.state?.s ? history.back() : setScreen(null))
+
+  if (st.s !== 'online') return <Gate st={st} />
+  const projects = chats?.projects ?? []
+  const needs = chats?.chats.filter((c) => c.needs).length ?? 0
+  const body = screen && 'chat' in screen ? <ChatView id={screen.chat} projects={projects} close={close} openFile={(f) => open({ file: f })} />
+    : screen && 'file' in screen ? <Viewer f={screen.file} projects={projects} close={close} />
+      : screen && 'meeting' in screen ? <MeetingView id={screen.meeting} close={close} />
+        : tab === 'chats' ? <Chats data={chats} open={(id) => open({ chat: id })} start={() => setNewChat(true)} />
+          : tab === 'files' ? <Files projects={projects} open={(f) => open({ file: f })} />
+            : tab === 'meetings' ? <Meetings open={(id) => open({ meeting: id })} />
+              : <Tasks />
+  return (
+    <div className="ph">
+      {body}
+      {!screen && (
+        <nav className="tabs">
+          {([['chats', 'chat', t('Chats')], ['files', 'file', t('Files')], ['meetings', 'meet', t('Meetings')], ['tasks', 'task', t('Tasks')]] as const).map(([id, icon, label]) => (
+            <button key={id} className={tab === id ? 'tab cur' : 'tab'} onClick={() => setTab(id)} aria-current={tab === id}>
+              <I n={icon} />{label}{id === 'chats' && needs > 0 && <span className="n">{needs}</span>}
+            </button>
+          ))}
+        </nav>
+      )}
+      {newChat && <NewChat projects={projects} close={() => setNewChat(false)} opened={(id) => (setNewChat(false), open({ chat: id }))} />}
+    </div>
+  )
+}
+
+function Gate({ st }: { st: LinkState }) {
+  const [icon, title, text, retry] =
+    st.s === 'unpaired' ? ['lock', t('Pair with your computer'), t('On your computer, open those guys › Settings › Phone access, turn it on and scan the QR code with this phone.'), false]
+      : st.s === 'pairing' ? ['lock', t('Pair with your computer'), t('Check that your computer shows the same code, then accept there.'), false]
+        : st.s === 'offline' ? ['off', t('Your computer is offline'), t('Open those guys on it and turn on Phone access in Settings. Trying again…'), true]
+          : st.s === 'denied' ? ['lock', t('Not paired'), t('This computer did not accept this phone. Scan a new QR code from Settings › Phone access.'), false]
+            : ['lock', t('Connecting…'), t('Encrypted end to end. The relay cannot read your chats.'), false]
+  return (
+    <div className="ph"><div className="center"><div>
+      <div className="badge"><I n={icon} /></div>
+      <h1>{title}</h1>
+      <p>{text}</p>
+      {st.s === 'pairing' && <div className="code">{st.code.replace(/(\d{3})(\d{3})/, '$1 $2')}</div>}
+      {retry && <button className="btn" onClick={link.retry}>{t('Try now')}</button>}
+    </div></div></div>
+  )
+}
+
+function Top({ title, sub, back, children }: { title: ReactNode; sub?: ReactNode; back?: () => void; children?: ReactNode }) {
+  return (
+    <header className="top">
+      {back && <button className="ib back" onClick={back} aria-label={t('Back')}><I n="back" /></button>}
+      <h2>{title}{sub && <small>{sub}</small>}</h2>
+      {children}
+    </header>
+  )
+}
+
+function Chips({ projects, cur, set }: { projects: Project[]; cur: string | null; set: (id: string | null) => void }) {
+  if (projects.length < 2) return null
+  return (
+    <div className="filter">
+      <button className={cur ? 'chip' : 'chip cur'} onClick={() => set(null)}>{t('All')}</button>
+      {projects.map((p) => <button key={p.id} className={cur === p.id ? 'chip cur' : 'chip'} onClick={() => set(p.id)}>{p.name}</button>)}
+    </div>
+  )
+}
+const projName = (projects: Project[], id: string) => (id === QUICK ? 'Desk' : projects.find((p) => p.id === id)?.name ?? '')
+
+// ---- chats -------------------------------------------------------------------------------------------------------
+
+function Chats({ data, open, start }: { data: { projects: Project[]; chats: RemoteChat[] } | null; open: (id: string) => void; start: () => void }) {
+  const [pid, setPid] = useState<string | null>(null)
+  const list = (data?.chats ?? []).filter((c) => !pid || c.projectId === pid)
+  const live = list.filter((c) => c.busy).sort((a, b) => Number(b.needs) - Number(a.needs))
+  const rest = list.filter((c) => !c.busy)
+  const row = (c: RemoteChat) => (
+    <button key={c.id} className={c.needs ? 'r need' : 'r'} onClick={() => open(c.id)}>
+      {c.busy && !c.needs ? <span className="spin" /> : <span className={c.needs ? 'dot warn' : 'dot'} />}
+      <span className="t">
+        <b>{c.title}</b>
+        <span className="m">{c.needs && <span className="tag">{t('Needs you')} · </span>}{c.busy && c.doing && <em>{c.doing} · </em>}{projName(data!.projects, c.projectId)}</span>
+      </span>
+      <time>{ago(c.at)}</time>
+    </button>
+  )
+  return (
+    <>
+      <Top title={t('Chats')}><button className="ib pri" onClick={start} aria-label={t('New chat')}><I n="plus" /></button></Top>
+      <Chips projects={data?.projects ?? []} cur={pid} set={setPid} />
+      <main className="body">
+        {!data && <p className="empty">{t('Loading…')}</p>}
+        {live.map(row)}
+        {!!live.length && !!rest.length && <div className="sec">{t('Recent')}</div>}
+        {rest.map(row)}
+        {data && !list.length && <p className="empty">{t('No chats yet.')}</p>}
+      </main>
+    </>
+  )
+}
+
+/** What a log entry answers: the prompts still open are the ones without their _done. */
+function openPrompt(entries: LogEntry[]) {
+  const done = new Set(entries.flatMap((e) => (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done' ? [e.reqId] : [])))
+  return entries.findLast((e) => (e.t === 'permission' || (e.t === 'question' && !e.blocked) || e.t === 'plan') && !done.has(e.reqId)) as Extract<LogEntry, { t: 'permission' | 'question' | 'plan' }> | undefined
+}
+
+function ChatView({ id, projects, close, openFile }: { id: string; projects: Project[]; close: () => void; openFile: (f: RemoteFile) => void }) {
+  const [c, setC] = useState<{ meta: ChatMeta; entries: LogEntry[]; busy: boolean } | null>(null)
+  const load = () => link.call<{ meta: ChatMeta; entries: LogEntry[]; busy: boolean }>('chats:get', id).then(setC, err)
+  useEffect(() => {
+    void link.call('remote:watch', id).catch(() => {})
+    void load()
+    const off = link.on((ch, p) => {
+      if (ch === 'link:online') return void (link.call('remote:watch', id).catch(() => {}), load())
+      if (p?.chatId !== id && p?.id !== id) return
+      if (ch === 'chat:entry') setC((x) => (x ? { ...x, entries: [...x.entries, p.entry] } : x))
+      else if (ch === 'chat:busy') setC((x) => (x ? { ...x, busy: p.busy } : x))
+      else if (ch === 'chat:meta') setC((x) => (x ? { ...x, meta: p } : x))
+      else if (ch === 'chat:reload') void load()
+      else if (ch === 'chat:error') toast(p.text)
+    })
+    return () => (off(), void link.call('remote:watch').catch(() => {}))
+  }, [id])
+  const ref = useRef<HTMLElement>(null)
+  const stick = useRef(true)
+  useEffect(() => { if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight }, [c?.entries.length, c?.busy])
+  if (!c?.meta) return <><Top title="" back={close} /><main className="body"><p className="empty">{t('Loading…')}</p></main></>
+  const prompt = c.busy ? openPrompt(c.entries) : undefined
+  return (
+    <>
+      <Top title={c.meta.title} sub={`${projName(projects, c.meta.projectId)} · ${c.meta.model.model.replace(/^claude-/, '')}`} back={close} />
+      <main className="body tr" ref={ref} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }}>
+        <Entries entries={c.entries} pid={c.meta.projectId} openFile={openFile} />
+      </main>
+      {c.busy && !prompt && <div className="doing"><span className="spin" />{c.meta.doing ?? t('Working…')}</div>}
+      {prompt && <Dock e={prompt} />}
+      <Composer pid={c.meta.projectId} busy={c.busy} id={id} />
+    </>
+  )
+}
+
+type Group = { k: 'tools'; items: Extract<LogEntry, { t: 'tool_start' }>[]; failed: number } | { k: 'one'; e: LogEntry; i: number }
+function Entries({ entries, pid, openFile }: { entries: LogEntry[]; pid: string; openFile: (f: RemoteFile) => void }) {
+  const results = useMemo(() => new Map(entries.flatMap((e) => (e.t === 'tool_result' ? [[e.id, e] as const] : []))), [entries])
+  const groups: Group[] = []
+  entries.forEach((e, i) => {
+    if (e.t === 'tool_start') {
+      const last = groups[groups.length - 1]
+      const bad = results.get(e.id)?.ok === false ? 1 : 0
+      if (last?.k === 'tools') (last.items.push(e), (last.failed += bad))
+      else groups.push({ k: 'tools', items: [e], failed: bad })
+    } else if (['user', 'text', 'notice', 'error', 'plan', 'permission', 'question', 'handoff'].includes(e.t)) groups.push({ k: 'one', e, i })
+  })
+  const files = (text: string) => [...text.matchAll(/(?:^|[\s(`])((?:[\w.-]+\/)*[\w.-]+\.(?:html|pdf|png|jpe?g|gif|webp|svg|md|csv|docx|xlsx|pptx|zip|txt|json|mp4|mov|mp3))(?=[\s).,`]|$)/gi)].map((m) => m[1])
+  return (
+    <>
+      {groups.map((g, gi) => g.k === 'tools' ? <Tools key={gi} items={g.items} failed={g.failed} results={results} /> : (() => {
+        const e = g.e
+        switch (e.t) {
+          case 'user': return <div key={gi} className="you">{e.text}{e.images?.map((n) => <Img key={n} name={n} />)}</div>
+          case 'text': {
+            const named = [...new Set(files(e.text))].filter((f) => /artifacts|\.those-guys\/out/i.test(e.text))
+            return <div key={gi} className="ag"><div className="md" dangerouslySetInnerHTML={{ __html: md(e.text) }} />
+              {named.map((f) => <button key={f} className="file" onClick={() => openFile({ pid, name: f.replace(/^.*\.those-guys\/out\//, ''), ts: 0, size: 0 })}><Ext name={f} /><span>{f.split('/').pop()}<small>{t('Artifacts')}</small></span></button>)}
+            </div>
+          }
+          case 'notice': return <div key={gi} className="note">{e.text}</div>
+          case 'error': return <div key={gi} className="note bad">{e.text}</div>
+          case 'handoff': return <div key={gi} className="note">{t('Continued in a fresh session.')}</div>
+          case 'plan': return <details key={gi} className="plan"><summary><I n="plan" s />{t('Plan')}</summary><div className="md" dangerouslySetInnerHTML={{ __html: md(e.plan) }} /></details>
+          case 'permission': return <div key={gi} className="tl"><I n="term" s />{e.summary}</div>
+          case 'question': return e.blocked ? null : <div key={gi} className="tl"><I n="ask" s />{e.questions[0]?.question}</div>
+        }
+        return null
+      })())}
+    </>
+  )
+}
+
+function Tools({ items, failed, results }: { items: Extract<LogEntry, { t: 'tool_start' }>[]; failed: number; results: Map<string, Extract<LogEntry, { t: 'tool_result' }>> }) {
+  const [open, setOpen] = useState(false)
+  if (items.length === 1) {
+    const r = results.get(items[0].id)
+    return <div className="tl"><span className={r ? (r.ok ? 'ok' : 'no') : ''}>{r ? (r.ok ? '✓' : '✗') : '·'}</span>{items[0].summary || items[0].name}</div>
+  }
+  return (
+    <div className="tools">
+      <button className="tl grp" onClick={() => setOpen(!open)}><I n="term" s />{t('{n} steps', { n: items.length })}{failed > 0 && <span className="no"> · {t('{n} failed', { n: failed })}</span>}</button>
+      {open && items.map((x) => { const r = results.get(x.id); return <div key={x.id} className="tl in"><span className={r ? (r.ok ? 'ok' : 'no') : ''}>{r ? (r.ok ? '✓' : '✗') : '·'}</span>{x.summary || x.name}</div> })}
+    </div>
+  )
+}
+
+function Img({ name }: { name: string }) {
+  const u = useBlobUrl(imgUrl(name), name)
+  return u ? <img className="att" src={u} alt="" /> : <span className="att ph-img" />
+}
+const Ext = ({ name }: { name: string }) => <span className={`ext e-${extOf(name)}`}>{extOf(name).slice(0, 4) || '?'}</span>
+
+/** The prompt waiting on you, docked over the composer. */
+function Dock({ e }: { e: Extract<LogEntry, { t: 'permission' | 'question' | 'plan' }> }) {
+  const [busy, setBusy] = useState(false)
+  const act = (f: () => Promise<unknown>) => (setBusy(true), f().catch(err).finally(() => setBusy(false)))
+  if (e.t === 'permission') {
+    const go = (d: PermissionDecision) => act(() => link.call('chats:permission', e.reqId, d))
+    return (
+      <div className="dock">
+        <div className="q"><I n="term" s />{e.role ? t('{role} asks to run', { role: e.role }) : t('Allow this?')} <small>{e.tool}</small></div>
+        <code>{e.summary}</code>
+        <div className="btns">
+          <button className="btn pri" disabled={busy} onClick={() => go('allow')}>{t('Allow')}</button>
+          <button className="btn" disabled={busy} onClick={() => go('always')}>{t('Always')}</button>
+          <button className="btn dng" disabled={busy} onClick={() => go('deny')}>{t('Deny')}</button>
+        </div>
+      </div>
+    )
+  }
+  if (e.t === 'plan') {
+    return (
+      <div className="dock">
+        <div className="q"><I n="plan" s />{t('The plan is ready')}</div>
+        <details><summary className="hint">{t('Read the plan')}</summary><div className="md small" dangerouslySetInnerHTML={{ __html: md(e.plan) }} /></details>
+        <div className="btns">
+          <button className="btn pri" disabled={busy} onClick={() => act(() => link.call('chats:plan', e.reqId, { implement: true }))}>{t('Implement')}</button>
+          <button className="btn" disabled={busy} onClick={() => { const f = prompt(t('What should change in the plan?')); if (f?.trim()) act(() => link.call('chats:plan', e.reqId, { feedback: f.trim() })) }}>{t('Keep planning')}</button>
+        </div>
+      </div>
+    )
+  }
+  return <Ask e={e} />
+}
+
+function Ask({ e }: { e: Extract<LogEntry, { t: 'question' }> }) {
+  const [picked, setPicked] = useState<Record<string, string[]>>({})
+  const one = e.questions.length === 1 && !e.questions[0].multiSelect
+  const send = (answers: Record<string, string> | null) => link.call('chats:answer', e.reqId, answers ?? undefined).catch(err)
+  const toggle = (q: Question, label: string) => setPicked((p) => ({ ...p, [q.question]: q.multiSelect ? (p[q.question]?.includes(label) ? p[q.question].filter((x) => x !== label) : [...(p[q.question] ?? []), label]) : [label] }))
+  return (
+    <div className="dock">
+      {e.questions.map((q) => (
+        <div key={q.question} className="ask">
+          <div className="q"><I n="ask" s />{q.question}</div>
+          <div className="opts">
+            {q.options.map((o) => (
+              <button key={o.label} className={picked[q.question]?.includes(o.label) ? 'opt on' : 'opt'} title={o.description}
+                onClick={() => (one ? void send({ [q.question]: o.label }) : toggle(q, o.label))}>{o.label}</button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="btns">
+        {!one && <button className="btn pri" disabled={e.questions.some((q) => !picked[q.question]?.length)} onClick={() => send(Object.fromEntries(Object.entries(picked).map(([k, v]) => [k, v.join(', ')])))}>{t('Answer')}</button>}
+        <button className="btn" onClick={() => send(null)}>{t('Skip')}</button>
+      </div>
+    </div>
+  )
+}
+
+/** Text, images and the mic; while the agent works, what you send steers it, and the stop button interrupts. */
+function Composer({ pid, busy, id, onSend }: { pid: string; busy?: boolean; id?: string; onSend?: (text: string, images: string[]) => Promise<unknown> }) {
+  const [text, setText] = useState('')
+  const [imgs, setImgs] = useState<string[]>([])
+  const [sending, setSending] = useState(false)
+  const dict = useDictation(setText)
+  const file = useRef<HTMLInputElement>(null)
+  const area = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => { const el = area.current; if (el) ((el.style.height = 'auto'), (el.style.height = `${Math.min(el.scrollHeight, 140)}px`)) }, [text])
+  const go = async () => {
+    const body = text.trim()
+    if ((!body && !imgs.length) || sending) return
+    dict.stop()
+    setSending(true)
+    try {
+      if (onSend) await onSend(body, imgs)
+      else if (busy && (await link.call<boolean>('chats:steer', id, body, imgs))) {}
+      else await link.call('chats:send', id, body, imgs)
+      setText('')
+      setImgs([])
+    } catch (e) {
+      err(e)
+    } finally {
+      setSending(false)
+    }
+  }
+  const pick = async (files: FileList | null) => {
+    for (const f of [...(files ?? [])]) {
+      try {
+        const name = await upload(pid, f)
+        setImgs((x) => [...x, name])
+      } catch (e) {
+        err(e)
+      }
+    }
+  }
+  return (
+    <div className="composer-wrap">
+      {!!imgs.length && <div className="imgs">{imgs.map((n) => <button key={n} onClick={() => setImgs((x) => x.filter((y) => y !== n))} aria-label={t('Remove image')}><Img name={n} /></button>)}</div>}
+      {dict.on && <div className="doing listen"><span className="wave"><i /><i /><i /><i /><i /></span>{t('Listening…')}</div>}
+      <div className="composer">
+        <button className="round" onClick={() => file.current?.click()} aria-label={t('Add image')}><I n="img" /></button>
+        <input ref={file} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={(e) => (void pick(e.target.files), (e.target.value = ''))} />
+        <textarea ref={area} className="field" rows={1} value={text} placeholder={busy ? t('Steer this turn…') : t('Message…')} onChange={(e) => setText(e.target.value)} />
+        {canDictate && <button className={dict.on ? 'round rec' : 'round'} onClick={() => (dict.on ? dict.stop() : dict.start(text))} aria-label={t('Speak')}><I n="mic" /></button>}
+        {busy && !text.trim() && id
+          ? <button className="round stop" onClick={() => link.call('chats:interrupt', id).catch(err)} aria-label={t('Stop')}><I n="stop" /></button>
+          : <button className="round send" disabled={sending || (!text.trim() && !imgs.length)} onClick={go} aria-label={t('Send')}><I n="up" /></button>}
+      </div>
+    </div>
+  )
+}
+
+function NewChat({ projects, close, opened }: { projects: Project[]; close: () => void; opened: (id: string) => void }) {
+  const [pid, setPid] = useState(projects[0]?.id ?? QUICK)
+  return (
+    <div className="sheet-wrap" onClick={(e) => e.target === e.currentTarget && close()}>
+      <div className="sheet" role="dialog" aria-label={t('New chat')}>
+        <div className="grab" />
+        <div className="sheet-top"><h3>{t('New chat')}</h3><button className="ib" onClick={close} aria-label={t('Close')}><I n="x" /></button></div>
+        <div className="pick">{projects.map((p) => <button key={p.id} className={pid === p.id ? 'chip cur' : 'chip'} onClick={() => setPid(p.id)}><span className="dot" style={{ background: `var(${p.color})` }} />{p.name}</button>)}</div>
+        <p className="hint">{t("Runs on the model and mode of your last chat there.")}</p>
+        <Composer key={pid} pid={pid} onSend={async (text, images) => opened((await link.call<ChatMeta>('remote:newChat', pid, text, images)).id)} />
+      </div>
+    </div>
+  )
+}
+
+// ---- files -------------------------------------------------------------------------------------------------------
+
+function Files({ projects, open }: { projects: Project[]; open: (f: RemoteFile) => void }) {
+  const [pid, setPid] = useState<string | null>(null)
+  const [files, , error] = useLive(() => link.call<RemoteFile[]>('remote:files'), [])
+  const list = (files ?? []).filter((f) => !pid || f.pid === pid)
+  const has = new Set((files ?? []).map((f) => f.pid))
+  return (
+    <>
+      <Top title={t('Files')} />
+      <Chips projects={projects.filter((p) => has.has(p.id))} cur={pid} set={setPid} />
+      <main className="body">
+        {!files && !error && <p className="empty">{t('Loading…')}</p>}
+        {error && <p className="empty">{error}</p>}
+        {files && !list.length && <p className="empty">{t('Nothing here yet. Files agents save for you show up here.')}</p>}
+        {list.map((f) => (
+          <button key={f.pid + f.name} className="r" onClick={() => open(f)}>
+            {isImage(f.name) ? <Thumb f={f} /> : <Ext name={f.name} />}
+            <span className="t"><b>{f.name.split('/').pop()}</b><span className="m">{projName(projects, f.pid)} · {size(f.size)}</span></span>
+            <time>{ago(f.ts)}</time>
+          </button>
+        ))}
+      </main>
+    </>
+  )
+}
+function Thumb({ f }: { f: RemoteFile }) {
+  const u = useBlobUrl(f.size < 3_000_000 ? outUrl(f.pid, f.name) : null, f.name)
+  return u ? <img className="thumb" src={u} alt="" /> : <Ext name={f.name} />
+}
+
+function Viewer({ f, projects, close }: { f: RemoteFile; projects: Project[]; close: () => void }) {
+  const [blob, setBlob] = useState<Blob | null>(null)
+  const [text, setText] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const url = useMemo(() => (blob ? URL.createObjectURL(blob) : null), [blob])
+  useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url])
+  const ext = extOf(f.name)
+  const textual = ['md', 'txt', 'csv', 'json', 'log', 'ts', 'js', 'py', 'yml', 'yaml', 'toml'].includes(ext)
+  useEffect(() => {
+    void fetchBlob(outUrl(f.pid, f.name), f.name).then(async (b) => (setBlob(b), textual && setText(await b.text())), (e) => setError(String(e?.message ?? e)))
+  }, [f.pid, f.name])
+  const name = f.name.split('/').pop()!
+  const share = async () => {
+    if (!blob) return
+    const file = new File([blob], name, { type: mimeOf(name) })
+    if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] }).catch(() => {})
+    const a = document.createElement('a')
+    a.href = url!
+    a.download = name
+    a.click()
+  }
+  let view: ReactNode = <p className="empty">{t('Loading…')}</p>
+  if (error) view = <p className="empty">{error}</p>
+  else if (url && isImage(name) && ext !== 'svg') view = <div className="pinch"><img src={url} alt={name} /></div>
+  else if (url && (ext === 'html' || ext === 'htm' || ext === 'svg')) view = <iframe className="frame" sandbox="allow-scripts" src={url} title={name} />
+  else if (url && ext === 'pdf') view = <iframe className="frame" src={url} title={name} />
+  else if (url && /^(video)\//.test(mimeOf(name))) view = <video className="media" src={url} controls playsInline />
+  else if (url && /^(audio)\//.test(mimeOf(name))) view = <audio className="media" src={url} controls />
+  else if (text != null && ext === 'md') view = <div className="doc md" dangerouslySetInnerHTML={{ __html: md(text) }} />
+  else if (text != null) view = <pre className="doc pre">{text.slice(0, 500_000)}</pre>
+  else if (url) view = <div className="center"><div><Ext name={name} /><p>{t("This file can't be shown here.")}</p><button className="btn pri" onClick={share}>{t('Open or save')}</button></div></div>
+  return (
+    <>
+      <Top title={name} sub={projName(projects, f.pid)} back={close}><button className="ib" onClick={share} disabled={!blob} aria-label={t('Share')}><I n="share" /></button></Top>
+      <main className="body view">{view}</main>
+    </>
+  )
+}
+
+// ---- meetings ----------------------------------------------------------------------------------------------------
+
+const when = (ms: number) => new Date(ms).toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric' })
+const mins = (m: Meeting) => (m.endedAt ? `${Math.max(1, Math.round((m.endedAt - m.startedAt) / 60000))} min` : '')
+
+function Meetings({ open }: { open: (id: string) => void }) {
+  const [list] = useLive(() => link.call<Meeting[]>('meetings:list'), ['meetings:changed'])
+  const past = (list ?? []).filter((m) => !m.prep).sort((a, b) => b.startedAt - a.startedAt)
+  return (
+    <>
+      <Top title={t('Meetings')} />
+      <main className="body">
+        {!list && <p className="empty">{t('Loading…')}</p>}
+        {list && !past.length && <p className="empty">{t('No meetings recorded yet.')}</p>}
+        {past.map((m) => (
+          <button key={m.id} className="r" onClick={() => open(m.id)}>
+            <span className="dot" />
+            <span className="t"><b>{m.title || t('Untitled meeting')}</b><span className="m">{[m.label, mins(m), m.chatIds.summary ? t('summarized') : ''].filter(Boolean).join(' · ')}</span></span>
+            <time>{ago(m.startedAt)}</time>
+          </button>
+        ))}
+      </main>
+    </>
+  )
+}
+
+function MeetingView({ id, close }: { id: string; close: () => void }) {
+  type M = { meta: Meeting; transcript: string; notes: string; summary: string; snapshots: string[]; actions: StoredItem[] | null }
+  const [m] = useLive(() => link.call<M>('meetings:get', id), ['meetings:changed'], [id])
+  const [seg, setSeg] = useState<'summary' | 'transcript' | 'notes'>('summary')
+  const [shot, setShot] = useState<string | null>(null)
+  if (!m) return <><Top title="" back={close} /><main className="body"><p className="empty">{t('Loading…')}</p></main></>
+  const body = seg === 'summary' ? m.summary : seg === 'transcript' ? m.transcript : m.notes
+  return (
+    <>
+      <Top title={m.meta.title || t('Untitled meeting')} sub={[m.meta.label, when(m.meta.startedAt), mins(m.meta)].filter(Boolean).join(' · ')} back={close} />
+      <div className="seg">
+        {(['summary', 'transcript', 'notes'] as const).map((s) => <button key={s} className={seg === s ? 'cur' : ''} onClick={() => setSeg(s)}>{s === 'summary' ? t('Summary') : s === 'transcript' ? t('Transcript') : t('Notes')}</button>)}
+      </div>
+      <main className="body doc">
+        {body.trim() ? <div className="md" dangerouslySetInnerHTML={{ __html: md(body) }} /> : <p className="empty">{seg === 'summary' ? t('Not summarized yet.') : t('Nothing here.')}</p>}
+        {seg === 'summary' && !!m.snapshots.length && (
+          <div className="shots">{m.snapshots.map((s) => <Shot key={s} id={id} file={s} open={() => setShot(s)} />)}</div>
+        )}
+      </main>
+      {shot && <div className="lightbox" onClick={() => setShot(null)}><Shot id={id} file={shot} /></div>}
+    </>
+  )
+}
+function Shot({ id, file, open }: { id: string; file: string; open?: () => void }) {
+  const u = useBlobUrl(meetUrl(id, file), file)
+  return <button className="shot" onClick={open}>{u && <img src={u} alt={file} />}</button>
+}
+
+// ---- tasks -------------------------------------------------------------------------------------------------------
+
+function Tasks() {
+  const [mine, reload] = useLive(() => link.call<Task[]>('tasks:list'), ['meetings:changed'])
+  const [issues] = useLive(() => link.call<{ tasks: Task[] }>('tasks:issues').then((r) => r.tasks).catch(() => [] as Task[]), [])
+  const all = [...(mine ?? []), ...(issues ?? [])]
+  const open = all.filter((x) => !x.done)
+  const done = all.filter((x) => x.done).sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)).slice(0, 15)
+  const tick = (x: Task) => {
+    const v = !x.done
+    const run = x.source === 'meeting' ? link.call('meetings:done', x.id, x.i, v) : link.call('tasks:edit', x.key, { done: v })
+    void run.then(reload, err)
+  }
+  const row = (x: Task) => {
+    const ro = x.source === 'jira' || x.source === 'linear'
+    return (
+      <div key={x.key} className={x.done ? 'r done' : 'r'}>
+        {ro ? <span className="chk ro" /> : <button className={x.done ? 'chk on' : 'chk'} onClick={() => tick(x)} aria-label={x.done ? t('Mark as not done') : t('Mark as done')}>{x.done && <I n="check" s />}</button>}
+        <span className="t"><b>{x.text}</b><span className="m">{[x.ref && <span key="r" className="src">{x.ref}</span>, x.status, x.due && t('due {date}', { date: x.due }), x.label].filter(Boolean).map((p, i) => <span key={i}>{i > 0 && ' · '}{p}</span>)}</span></span>
+      </div>
+    )
+  }
+  return (
+    <>
+      <Top title={t('Tasks')} sub={mine ? t('{n} open', { n: open.length }) : undefined} />
+      <main className="body">
+        {!mine && <p className="empty">{t('Loading…')}</p>}
+        {open.map(row)}
+        {!!done.length && <div className="sec">{t('Done')}</div>}
+        {done.map(row)}
+        {mine && !all.length && <p className="empty">{t('No tasks.')}</p>}
+      </main>
+    </>
+  )
+}

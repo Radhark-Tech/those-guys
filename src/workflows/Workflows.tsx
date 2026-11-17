@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp, set, get, acctLogo, acctName, modelLabel, defaultModel, effortLabel, toast } from '../state/store'
-import { openWorkflow, runWorkflow, loadChat, refreshWorkflows, keepInSessions, switchSession, openProject } from '../state/actions'
+import { openWorkflow, runWorkflow, loadChat, refreshWorkflows, keepInSessions, switchSession, openProject, revealChat } from '../state/actions'
 import { popAt, closePop, confirmDlg } from '../ui'
 import { call, errText, mod, kbd } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
@@ -10,7 +10,7 @@ import { ShipView } from './Ship'
 import { keepFor, peek, take, useKept } from './kept'
 import { useLoopRoom } from '../chrome/Onboarding'
 import { t, dateLocale } from '../../shared/i18n'
-import type { LoopRun, LoopSource, MeetingEvent, ModelChoice, PermissionMode, SlackState, ThenAction, Workflow, WorkflowDraft, WorkflowRun } from '../../shared/types'
+import type { LoopRun, LoopSource, MeetingEvent, ModelChoice, PermissionMode, SessionLoop, SlackState, ThenAction, Workflow, WorkflowDraft, WorkflowRun } from '../../shared/types'
 import { MARK } from '../you/You'
 
 /* Loops (⌘6): a loop is a workflow that can go on, turn after turn, until its checks pass. Build shows it as boxes and
@@ -151,6 +151,7 @@ function Home() {
       <LoopList />
       <div className="lp-home">
         <div className="hh"><h3>{t('Overview')}</h3><span className="grow" /><button className="lp-btn pri" onClick={() => startNew()}><G d={I.plus} />{t('New loop')}</button></div>
+        <SessionLoops />
         {!list.length ? (
           <div className="lp-empty">
             <p>{t('A loop takes care of something on its own: a trigger starts it, an agent works on it, and it goes again until its checks pass. Then it tells you, often with a draft PR.')}</p>
@@ -188,6 +189,40 @@ function Home() {
         )}
       </div>
     </div>
+  )
+}
+
+/** /loops running in chats: the app's own (it sends them) and Claude Code sessions in a terminal (read from their transcripts). */
+function SessionLoops() {
+  const [xs, setXs] = useState<SessionLoop[]>([])
+  useEffect(() => {
+    const load = () => void call('loops:sessions').then(setXs, () => {})
+    load()
+    const id = setInterval(load, 15_000)
+    return () => clearInterval(id)
+  }, [])
+  if (!xs.length) return null
+  const every = (x: SessionLoop) => !x.cron ? t('Self-paced') : x.recurring ? PRESETS.find(([, c]) => c === x.cron)?.[0] ?? (/^\*\/(\d+) \* \* \* \*$/.exec(x.cron)?.[1] ? t('Every {n} min', { n: x.cron.split(/[/ ]/)[1] }) : x.cron) : t('Once')
+  const where = (x: SessionLoop) => x.chatId ? x.title : t('Claude Code in a terminal · {folder}', { folder: x.cwd.split(/[\\/]/).pop() || x.cwd })
+  const adopt = (x: SessionLoop) => startNew({ ...blank(), name: x.prompt.slice(0, 40), prompt: x.prompt, schedule: x.cron!, projects: x.cwd ? [x.cwd] : [], enabled: true })
+  return (
+    <>
+      <div className="lp-sec"><h4>{t('/loop in chats')}</h4><small>{xs.length}</small></div>
+      {xs.map((x) => (
+        <div key={x.id} className="lp-row">
+          <i className="d" style={{ ['--c' as any]: x.chatId ? 'var(--ok)' : 'var(--faint)' }} />
+          <div className="t">{x.prompt}<small>{[every(x), x.next ? t('next {time}', { time: when(x.next) }) : '', where(x)].filter(Boolean).join(' · ')}</small></div>
+          <div className="a">
+            {x.chatId ? <>
+              <button className="link" onClick={() => void revealChat(x.projectId ?? '', x.chatId!)}>{t('Open chat')}</button>
+              <button className="link q" onClick={() => void call('loops:cancel', x.chatId!, x.id.slice(x.chatId!.length + 1)).then(() => setXs((v) => v.filter((y) => y.id !== x.id)))}>{t('Stop')}</button>
+            </> : x.cron && x.recurring
+              ? <button className="link" title={t('A /loop in a terminal stops when that session closes and after 7 days. As a loop here it keeps running.')} onClick={() => adopt(x)}>{t('Make it a loop')}</button>
+              : null}
+          </div>
+        </div>
+      ))}
+    </>
   )
 }
 

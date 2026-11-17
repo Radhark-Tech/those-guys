@@ -1,0 +1,13 @@
+.git
+node_modules
+src-tauri/target
+src-tauri/binaries
+src-tauri/gen
+resources/meetingd-win/target
+dist-web
+dist-mobile
+out
+release
+.those-guys
+.env
+.env.*

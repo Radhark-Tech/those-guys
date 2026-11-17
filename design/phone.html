@@ -1,0 +1,419 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>those guys · Phone access mockup (compact)</title>
+<style>
+/* App tokens (src/styles/app.css) */
+:root{
+  color-scheme:dark;
+  --chrome:#181A2C; --bg:#151626; --pane:#1C1E31; --raised:#272A44; --sunk:#11121F; --line:#2C2F48; --line2:#3E4263;
+  --text:#F1EFFA; --muted:#AEADC8; --faint:#72739A; --icon:#9AA6FF;
+  --claude:#FF7A45; --codex:#4F86FF; --gemini:#2EE6C8; --dev:#FFC53D; --tunnel:#3DB8FF; --db:#E879F9;
+  --brand:#FF3D8B; --ok:#4ADE80; --warn:#FFC53D; --err:#FF5C7A; --rec:#FF5A5F;
+  --mono:'Fira Code', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sans:system-ui, -apple-system, ui-sans-serif, sans-serif;
+}
+:root.light{
+  color-scheme:light;
+  --chrome:#EDEDED; --bg:#F5F5F5; --pane:#FFFFFF; --raised:#F0F0F0; --sunk:#FAFAFA; --line:#E5E5E5; --line2:#D1D1D1;
+  --text:#171717; --muted:#5E5E5E; --faint:#969696; --icon:#C2410C;
+  --claude:#E4572E; --codex:#3A4FE0; --gemini:#00A08A; --dev:#C28A00; --tunnel:#0A84D6; --db:#C026D3;
+  --brand:#E0217A; --ok:#16A34A; --warn:#C27A00; --err:#E11D48; --rec:#E5484D;
+}
+*{box-sizing:border-box}
+body{margin:0; background:var(--chrome); color:var(--text); font:14px/1.5 var(--sans); -webkit-font-smoothing:antialiased; padding:28px 24px 64px}
+header{max-width:1640px; margin:0 auto 22px; display:flex; justify-content:space-between; align-items:end; gap:16px}
+header h1{font:700 18px/1.2 var(--mono); margin:0}
+header p{margin:6px 0 0; color:var(--muted); max-width:90ch; font-size:13px}
+header button{background:var(--pane); border:1px solid var(--line); color:var(--text); border-radius:8px; padding:6px 12px; font:inherit; cursor:pointer}
+.board{max-width:1640px; margin:0 auto; display:flex; flex-wrap:wrap; gap:26px 22px}
+figure{margin:0; display:grid; gap:8px; align-content:start}
+figcaption{font:600 11.5px/1.3 var(--mono); color:var(--muted)}
+figcaption small{display:block; font:400 11.5px/1.4 var(--sans); color:var(--faint); max-width:300px; margin-top:2px}
+.i{width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex:none}
+.i.s{width:13px; height:13px}
+
+/* phone at real size: 375 × 760 points */
+.ph{width:375px; height:760px; background:var(--bg); border:1px solid var(--line2); border-radius:30px; overflow:hidden; display:flex; flex-direction:column; position:relative; font-size:13px; line-height:1.4}
+.sb{height:30px; flex:none; display:flex; justify-content:space-between; align-items:center; padding:0 24px; font:600 11.5px var(--sans)}
+.top{flex:none; height:40px; display:flex; align-items:center; gap:6px; padding:0 10px 0 14px; border-bottom:1px solid var(--line)}
+.top h2{margin:0; font-size:15px; font-weight:650; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.top h2 small{font-size:11px; font-weight:400; color:var(--faint); margin-left:6px}
+.top .back{margin-left:-6px}
+.ib{width:30px; height:30px; border-radius:8px; display:grid; place-items:center; color:var(--muted)}
+.ib.pri{color:var(--brand)}
+.state{display:inline-flex; gap:5px; align-items:center; font-size:11px; color:var(--faint)}
+.state::before{content:""; width:6px; height:6px; border-radius:50%; background:var(--ok)}
+.filter{flex:none; display:flex; gap:6px; padding:7px 12px; border-bottom:1px solid var(--line); overflow:hidden}
+.chip{font-size:11.5px; padding:2px 9px; border-radius:99px; border:1px solid var(--line2); color:var(--muted); white-space:nowrap}
+.chip.cur{background:var(--text); color:var(--bg); border-color:var(--text)}
+.body{flex:1; overflow:hidden; position:relative}
+.tabs{flex:none; height:58px; display:grid; grid-template-columns:repeat(4,1fr); border-top:1px solid var(--line); background:var(--chrome); padding:6px 4px 14px}
+.tab{display:grid; justify-items:center; align-content:center; gap:1px; font-size:10px; color:var(--faint); position:relative}
+.tab.cur{color:var(--text)}
+.tab .n{position:absolute; top:-3px; left:calc(50% + 5px); min-width:15px; height:15px; padding:0 4px; border-radius:99px; background:var(--warn); color:#111; font:700 9.5px/15px var(--sans); text-align:center}
+
+/* dense rows: one line title, one line meta */
+.sec{font:600 10px var(--mono); color:var(--faint); text-transform:uppercase; letter-spacing:.05em; padding:8px 14px 3px}
+.r{display:flex; gap:9px; align-items:center; padding:6px 14px; min-height:44px; border-bottom:1px solid color-mix(in srgb, var(--line) 60%, transparent)}
+.r .t{flex:1; min-width:0}
+.r b{display:block; font-weight:550; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.r .m{font-size:11.5px; color:var(--faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.r .m em{font-style:normal; color:var(--muted)}
+.r time{font-size:11px; color:var(--faint); white-space:nowrap; align-self:flex-start; margin-top:2px}
+.r.need{background:color-mix(in srgb, var(--warn) 7%, transparent)}
+.dot{width:7px; height:7px; border-radius:50%; flex:none; background:var(--c, var(--line2))}
+.spin{width:10px; height:10px; border-radius:50%; border:1.6px solid var(--line2); border-top-color:var(--c); flex:none}
+.tag{font-size:10.5px; font-weight:650; color:var(--warn)}
+.ext{font:600 9.5px/1 var(--mono); width:30px; height:30px; border-radius:7px; display:grid; place-items:center; background:var(--raised); color:var(--c, var(--muted)); flex:none; text-transform:uppercase}
+.thumb{width:30px; height:30px; border-radius:7px; flex:none; background:linear-gradient(135deg, var(--c), var(--raised))}
+
+/* chat */
+.tr{padding:8px 12px; display:grid; gap:6px; align-content:start}
+.you{justify-self:end; max-width:84%; background:var(--raised); border-radius:12px 12px 3px 12px; padding:6px 10px}
+.ag p{margin:0}
+.tl{display:flex; gap:6px; align-items:center; font:11.5px var(--mono); color:var(--faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.tl .ok{color:var(--ok)}
+.tl.grp{color:var(--muted)}
+.file{display:flex; gap:8px; align-items:center; border:1px solid var(--line); border-radius:9px; padding:5px 8px; background:var(--pane); font-size:12px}
+.file .m{color:var(--faint); font-size:11px}
+/* the waiting prompt docks above the composer: never scrolled away */
+.dock{flex:none; border-top:1px solid color-mix(in srgb, var(--warn) 50%, var(--line)); background:color-mix(in srgb, var(--warn) 6%, var(--pane)); padding:8px 12px}
+.dock .q{display:flex; gap:6px; align-items:center; font-size:12px; font-weight:600}
+.dock code{display:block; font:11.5px/1.4 var(--mono); color:var(--muted); margin:3px 0 7px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.btns{display:flex; gap:6px}
+.btn{flex:1; height:30px; border-radius:8px; border:1px solid var(--line2); background:var(--pane); font:600 12px var(--sans); display:grid; place-items:center}
+.btn.pri{background:var(--text); color:var(--bg); border-color:var(--text)}
+.btn.dng{color:var(--err)}
+.composer{flex:none; display:flex; gap:6px; align-items:flex-end; padding:6px 8px 16px; border-top:1px solid var(--line); background:var(--bg)}
+.field{flex:1; min-height:34px; border:1px solid var(--line2); background:var(--pane); border-radius:17px; padding:7px 12px; color:var(--faint); font-size:13px}
+.field.typed{color:var(--text)}
+.round{width:34px; height:34px; border-radius:50%; display:grid; place-items:center; color:var(--muted); flex:none}
+.round.send{background:var(--brand); color:#fff}
+.round.stop{background:var(--raised); color:var(--text)}
+.round.rec{background:var(--rec); color:#fff; box-shadow:0 0 0 5px color-mix(in srgb, var(--rec) 25%, transparent)}
+.wave{display:flex; gap:2px; align-items:center; height:18px}
+.wave i{width:2.5px; border-radius:2px; background:var(--rec)}
+.doing{flex:none; font-size:11.5px; color:var(--muted); display:flex; gap:6px; align-items:center; padding:4px 12px}
+
+/* sheet */
+.dim{position:absolute; inset:0; background:rgba(0,0,0,.45)}
+.sheet{position:absolute; left:0; right:0; bottom:0; background:var(--pane); border-radius:16px 16px 0 0; padding:8px 12px 18px; display:grid; gap:8px}
+.grab{width:36px; height:4px; border-radius:2px; background:var(--line2); justify-self:center}
+.sheet h3{margin:0; font-size:14px}
+.pick{display:flex; gap:6px; flex-wrap:wrap}
+.pick .chip{display:inline-flex; gap:5px; align-items:center}
+.pick .chip .dot{width:6px; height:6px}
+.area{min-height:84px; border:1px solid var(--line2); border-radius:12px; padding:8px 10px; background:var(--bg); font-size:13px}
+.hint{font-size:11px; color:var(--faint)}
+
+/* viewer */
+.view{position:absolute; inset:0; background:#fff}
+.view .mini{transform:scale(.33); transform-origin:0 0; width:300%; color:#111; font:14px/1.5 system-ui; padding:24px}
+.view .mini h1{font:700 22px var(--mono); margin:0 0 8px}
+.view .mini .g{display:flex; gap:18px; flex-wrap:wrap}
+.view .mini .p{width:340px; height:560px; border-radius:28px; background:#151626; border:1px solid #3E4263}
+.seg{display:flex; gap:2px; background:var(--raised); border-radius:8px; padding:2px; margin:8px 12px}
+.seg span{flex:1; text-align:center; padding:3px 0; border-radius:6px; font-size:11.5px; color:var(--muted)}
+.seg span.cur{background:var(--pane); color:var(--text); font-weight:600}
+.sum{padding:0 14px; font-size:12.5px}
+.sum h5{margin:8px 0 2px; font-size:12px}
+.sum ul{margin:0; padding-left:16px; color:var(--muted)}
+.shots{display:grid; grid-template-columns:repeat(3,1fr); gap:5px; margin-top:6px}
+.shot{aspect-ratio:16/10; border-radius:6px; background:linear-gradient(135deg, var(--raised), var(--sunk)); border:1px solid var(--line)}
+.chk{width:17px; height:17px; border-radius:5px; border:1.5px solid var(--line2); flex:none; display:grid; place-items:center}
+.chk.done{background:var(--ok); border-color:var(--ok); color:#fff}
+.src{font:10.5px var(--mono); color:var(--faint)}
+
+/* desktop settings */
+.desk{width:560px; background:var(--pane); border:1px solid var(--line); border-radius:12px; padding:18px 22px; font-size:13px}
+.desk h3{margin:0 0 2px; font-size:14px}
+.desk .lead{color:var(--muted); margin:0 0 10px; font-size:12.5px}
+.line{display:flex; justify-content:space-between; align-items:center; gap:14px; padding:9px 0; border-top:1px solid var(--line)}
+.line .t{flex:1}
+.line .t small{display:block; color:var(--faint); font-size:11.5px}
+.tog{width:30px; height:18px; border-radius:99px; background:var(--ok); position:relative; flex:none}
+.tog::after{content:""; position:absolute; right:2px; top:2px; width:14px; height:14px; border-radius:50%; background:#fff}
+.input{border:1px solid var(--line2); border-radius:6px; padding:3px 8px; font:11.5px var(--mono); color:var(--muted); width:230px; background:var(--sunk)}
+.qrrow{display:flex; gap:14px; align-items:center}
+.qr{width:96px; height:96px; background:#fff; border-radius:6px; padding:6px; display:grid; grid-template-columns:repeat(21,1fr)}
+.qr i{background:#111}
+.ask{border:1px solid color-mix(in srgb, var(--warn) 55%, var(--line)); background:color-mix(in srgb, var(--warn) 7%, var(--pane)); border-radius:8px; padding:8px 10px; display:flex; gap:10px; align-items:center; margin-top:8px; font-size:12.5px}
+.code{font:700 17px var(--mono); letter-spacing:.12em}
+.dbtn{border:1px solid var(--line2); border-radius:6px; padding:3px 10px; background:var(--pane); font:600 11.5px var(--sans)}
+.dbtn.pri{background:var(--text); color:var(--bg); border-color:var(--text)}
+.dev{display:flex; gap:8px; align-items:center; padding:5px 0; font-size:12.5px}
+.dev small{color:var(--faint)}
+.note{color:var(--faint); font-size:11.5px; margin-top:10px; line-height:1.5}
+.ok-s{display:inline-flex; gap:5px; align-items:center; font-size:11.5px; color:var(--muted)}
+.ok-s::before{content:""; width:6px; height:6px; border-radius:50%; background:var(--ok)}
+</style>
+
+<header>
+  <div>
+    <h1>Phone access · compact mockup</h1>
+    <p>Real phone size (375 pt wide). One-line rows, 13 px text, the waiting prompt docked above the composer, a 40 pt top bar. Four tabs: Chats, Files, Meetings, Tasks. The pairing and offline screens are as before.</p>
+  </div>
+  <button onclick="document.documentElement.classList.toggle('light')">Light / dark</button>
+</header>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></symbol>
+  <symbol id="meet" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/></symbol>
+  <symbol id="task" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12l2.5 2.5 4.5-5"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="sq" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/></symbol>
+  <symbol id="img" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-9 8"/></symbol>
+  <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+  <symbol id="term" viewBox="0 0 24 24"><path d="M5 8l4 4-4 4M11 16h8"/></symbol>
+  <symbol id="share" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></symbol>
+  <symbol id="phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+</svg>
+
+<div class="board">
+
+<!-- 1 chats -->
+<figure>
+  <figcaption>1 · Chats<small>12 chats on one screen. Waiting-on-you rows tinted and on top, then running, then recent. Chips filter by project.</small></figcaption>
+  <div class="ph">
+    <div class="sb"><span>9:41</span><span>87%</span></div>
+    <div class="top"><h2>Chats <small><span class="state">MacBook Pro</span></small></h2><span class="ib"><svg class="i"><use href="#search"/></svg></span><span class="ib pri"><svg class="i"><use href="#plus"/></svg></span></div>
+    <div class="filter"><span class="chip cur">All</span><span class="chip">Desk</span><span class="chip">dashboard</span><span class="chip">web-shop</span><span class="chip">api</span></div>
+    <div class="body">
+      <div class="r need" style="--c:var(--warn)"><span class="dot"></span><div class="t"><b>Fix flaky checkout test</b><div class="m"><span class="tag">Needs you</span> · run bun test · web-shop</div></div><time>now</time></div>
+      <div class="r" style="--c:var(--claude)"><span class="spin"></span><div class="t"><b>Add CSV export to reports</b><div class="m"><em>Writing the exporter…</em> · dashboard</div></div><time>2m</time></div>
+      <div class="r" style="--c:var(--codex)"><span class="spin"></span><div class="t"><b>Upgrade to React 19</b><div class="m"><em>Running the type check…</em> · dashboard</div></div><time>6m</time></div>
+      <div class="sec">Recent</div>
+      <div class="r"><span class="dot"></span><div class="t"><b>Why is the build slow?</b><div class="m">The vite optimizer runs twice because… · Desk</div></div><time>1h</time></div>
+      <div class="r"><span class="dot"></span><div class="t"><b>Rename billing tables</b><div class="m">Done: 3 migrations, tests pass · api</div></div><time>3h</time></div>
+      <div class="r"><span class="dot"></span><div class="t"><b>Phone access mockup</b><div class="m">Saved phone.html in Artifacts · those-guys</div></div><time>3h</time></div>
+      <div class="r"><span class="dot"></span><div class="t"><b>Draft release notes</b><div class="m">Here's a draft for 2.4… · Desk</div></div><time>Yday</time></div>
+      <div class="r"><span class="dot"></span><div class="t"><b>Stripe webhook retries</b><div class="m">Retries now back off exponentially · api</div></div><time>Yday</time></div>
+      <div class="r"><span class="dot"></span><div class="t"><b>Onboarding copy pass</b><div class="m">Shortened 14 strings · web-shop</div></div><time>Mon</time></div>
+      <div class="r"><span class="dot"></span><div class="t"><b>Q3 numbers chart</b><div class="m">Chart saved as q3.png · Desk</div></div><time>Mon</time></div>
+      <div class="r"><span class="dot"></span><div class="t"><b>Cache headers for assets</b><div class="m">Added immutable for hashed files · web-shop</div></div><time>Sun</time></div>
+      <div class="r"><span class="dot"></span><div class="t"><b>Interview questions</b><div class="m">12 questions for the backend role · Desk</div></div><time>Nov 12</time></div>
+    </div>
+    <div class="tabs">
+      <div class="tab cur"><svg class="i"><use href="#chat"/></svg>Chats<span class="n">1</span></div>
+      <div class="tab"><svg class="i"><use href="#file"/></svg>Files</div>
+      <div class="tab"><svg class="i"><use href="#meet"/></svg>Meetings</div>
+      <div class="tab"><svg class="i"><use href="#task"/></svg>Tasks</div>
+    </div>
+  </div>
+</figure>
+
+<!-- 2 chat -->
+<figure>
+  <figcaption>2 · A chat waiting on you<small>Tool calls fold to one line each. The prompt docks above the composer, so it never scrolls away. Files the agent saved show inline; tap opens them.</small></figcaption>
+  <div class="ph">
+    <div class="sb"><span>9:41</span><span>87%</span></div>
+    <div class="top"><span class="ib back"><svg class="i"><use href="#back"/></svg></span><h2>Fix flaky checkout test <small>Opus 5.5</small></h2></div>
+    <div class="body"><div class="tr">
+      <div class="you">The checkout test fails about 1 in 5 runs on CI. Find out why and fix it.</div>
+      <div class="tl grp"><svg class="i s"><use href="#term"/></svg>Read 3 files, searched 2 patterns</div>
+      <div class="ag"><p>The test reads the cart total before the debounced recalculation fires. It now waits on the <code>cart:updated</code> event instead of a fixed delay.</p></div>
+      <div class="tl"><span class="ok">✓</span> Edit tests/checkout.test.ts +6 −3</div>
+      <div class="tl"><span class="ok">✓</span> Edit src/cart/total.ts +2 −1</div>
+      <div class="file"><span class="ext" style="--c:var(--tunnel)">md</span><div style="flex:1">flaky-checkout-report.md<div class="m">Artifacts · 3 KB</div></div></div>
+      <div class="ag"><p>I'd like to run it 20 times to confirm.</p></div>
+    </div></div>
+    <div class="dock">
+      <div class="q"><svg class="i s" style="color:var(--warn)"><use href="#term"/></svg>Run a command?</div>
+      <code>bun test tests/checkout.test.ts --rerun-each 20</code>
+      <div class="btns"><span class="btn pri">Allow</span><span class="btn">Always</span><span class="btn dng">Deny</span></div>
+    </div>
+    <div class="composer">
+      <span class="round"><svg class="i"><use href="#img"/></svg></span>
+      <div class="field">Steer this turn…</div>
+      <span class="round"><svg class="i"><use href="#mic"/></svg></span>
+      <span class="round stop"><svg class="i"><use href="#sq"/></svg></span>
+    </div>
+  </div>
+</figure>
+
+<!-- 3 dictation -->
+<figure>
+  <figcaption>3 · Speaking a prompt<small>Hold or tap the mic: words land in the field as you talk, then you edit and send. The phone's own speech recognition; hidden where the browser has none.</small></figcaption>
+  <div class="ph">
+    <div class="sb"><span>9:41</span><span>87%</span></div>
+    <div class="top"><span class="ib back"><svg class="i"><use href="#back"/></svg></span><h2>Add CSV export to reports <small>Opus 5.5</small></h2></div>
+    <div class="body"><div class="tr">
+      <div class="you">Add a CSV export button to the reports page.</div>
+      <div class="tl grp"><svg class="i s"><use href="#term"/></svg>Read 6 files, ran 2 commands</div>
+      <div class="ag"><p>Done. The button sits next to the date filter and exports what's on screen, with the current filters.</p></div>
+      <div class="tl"><span class="ok">✓</span> Edit src/reports/Toolbar.tsx +18</div>
+      <div class="tl"><span class="ok">✓</span> Write src/reports/csv.ts +42</div>
+      <div class="ag"><p>Want it to include hidden columns too?</p></div>
+    </div></div>
+    <div class="doing"><div class="wave"><i style="height:6px"></i><i style="height:12px"></i><i style="height:17px"></i><i style="height:9px"></i><i style="height:14px"></i><i style="height:7px"></i><i style="height:11px"></i></div>Listening · Português</div>
+    <div class="composer">
+      <span class="round"><svg class="i"><use href="#img"/></svg></span>
+      <div class="field typed">Yes, include hidden columns, and name the file after the report and today's date</div>
+      <span class="round rec"><svg class="i"><use href="#mic"/></svg></span>
+      <span class="round send"><svg class="i"><use href="#up"/></svg></span>
+    </div>
+  </div>
+</figure>
+
+<!-- 4 new chat sheet -->
+<figure>
+  <figcaption>4 · New chat<small>A sheet over the list, not a page: pick where, type or speak, start. Runs on that project's latest model and mode; shows in the computer's sidebar.</small></figcaption>
+  <div class="ph">
+    <div class="sb"><span>9:41</span><span>87%</span></div>
+    <div class="top"><h2>Chats</h2></div>
+    <div class="body">
+      <div class="r"><span class="dot"></span><div class="t"><b>Fix flaky checkout test</b><div class="m">web-shop</div></div></div>
+      <div class="r"><span class="dot"></span><div class="t"><b>Add CSV export to reports</b><div class="m">dashboard</div></div></div>
+      <div class="r"><span class="dot"></span><div class="t"><b>Why is the build slow?</b><div class="m">Desk</div></div></div>
+      <div class="dim"></div>
+      <div class="sheet">
+        <div class="grab"></div>
+        <h3>New chat</h3>
+        <div class="pick"><span class="chip cur"><span class="dot" style="--c:var(--brand)"></span>Desk</span><span class="chip"><span class="dot" style="--c:var(--dev)"></span>dashboard</span><span class="chip"><span class="dot" style="--c:var(--tunnel)"></span>web-shop</span><span class="chip"><span class="dot" style="--c:var(--db)"></span>api</span></div>
+        <div class="area">Summarize what changed in the api repo this week for the standup</div>
+        <div style="display:flex; gap:6px; align-items:center">
+          <span class="hint" style="flex:1">Claude Opus 5.5 · like your last Desk chat</span>
+          <span class="round"><svg class="i"><use href="#img"/></svg></span>
+          <span class="round"><svg class="i"><use href="#mic"/></svg></span>
+          <span class="round send"><svg class="i"><use href="#up"/></svg></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</figure>
+
+<!-- 5 files -->
+<figure>
+  <figcaption>5 · Files<small>What agents saved for you (the Artifacts folders of Desk and open projects), newest first. Images show a thumbnail.</small></figcaption>
+  <div class="ph">
+    <div class="sb"><span>9:41</span><span>87%</span></div>
+    <div class="top"><h2>Files</h2><span class="ib"><svg class="i"><use href="#search"/></svg></span></div>
+    <div class="filter"><span class="chip cur">All</span><span class="chip">Desk</span><span class="chip">those-guys</span><span class="chip">dashboard</span></div>
+    <div class="body">
+      <div class="sec">Today</div>
+      <div class="r"><span class="ext" style="--c:var(--claude)">html</span><div class="t"><b>phone.html</b><div class="m">those-guys · 24 KB</div></div><time>10:42</time></div>
+      <div class="r"><span class="thumb" style="--c:var(--tunnel)"></span><div class="t"><b>phone-mockup.png</b><div class="m">those-guys · 480 KB</div></div><time>10:42</time></div>
+      <div class="r"><span class="ext" style="--c:var(--tunnel)">md</span><div class="t"><b>flaky-checkout-report.md</b><div class="m">web-shop · 3 KB</div></div><time>9:30</time></div>
+      <div class="sec">This week</div>
+      <div class="r"><span class="ext" style="--c:var(--err)">pdf</span><div class="t"><b>release-notes-2.4.pdf</b><div class="m">Desk · 120 KB</div></div><time>Yday</time></div>
+      <div class="r"><span class="thumb" style="--c:var(--gemini)"></span><div class="t"><b>q3.png</b><div class="m">Desk · 88 KB</div></div><time>Mon</time></div>
+      <div class="r"><span class="ext" style="--c:var(--ok)">csv</span><div class="t"><b>q3-revenue.csv</b><div class="m">Desk · 14 KB</div></div><time>Mon</time></div>
+      <div class="r"><span class="ext" style="--c:var(--codex)">docx</span><div class="t"><b>interview-questions.docx</b><div class="m">Desk · 22 KB</div></div><time>Nov 12</time></div>
+      <div class="r"><span class="ext" style="--c:var(--claude)">html</span><div class="t"><b>pricing-page-draft.html</b><div class="m">web-shop · 31 KB</div></div><time>Nov 11</time></div>
+      <div class="r"><span class="ext" style="--c:var(--muted)">zip</span><div class="t"><b>icons-export.zip</b><div class="m">dashboard · 2.1 MB</div></div><time>Nov 10</time></div>
+    </div>
+    <div class="tabs">
+      <div class="tab"><svg class="i"><use href="#chat"/></svg>Chats<span class="n">1</span></div>
+      <div class="tab cur"><svg class="i"><use href="#file"/></svg>Files</div>
+      <div class="tab"><svg class="i"><use href="#meet"/></svg>Meetings</div>
+      <div class="tab"><svg class="i"><use href="#task"/></svg>Tasks</div>
+    </div>
+  </div>
+</figure>
+
+<!-- 6 viewer -->
+<figure>
+  <figcaption>6 · Opening a file<small>HTML in a locked-down frame (pinch to zoom), images, PDFs, Markdown and text shown in place. Anything else, or Share, hands it to the phone (Save to Files, AirDrop…).</small></figcaption>
+  <div class="ph">
+    <div class="sb"><span>9:41</span><span>87%</span></div>
+    <div class="top"><span class="ib back"><svg class="i"><use href="#x"/></svg></span><h2>phone.html <small>those-guys</small></h2><span class="ib"><svg class="i"><use href="#share"/></svg></span></div>
+    <div class="body">
+      <div class="view"><div class="mini">
+        <h1>Phone access · compact mockup</h1>
+        <p>Real phone size (375 pt wide). One-line rows, 13 px text, the waiting prompt docked above the composer…</p>
+        <div class="g"><div class="p"></div><div class="p"></div><div class="p"></div><div class="p"></div><div class="p"></div><div class="p"></div></div>
+      </div></div>
+    </div>
+  </div>
+</figure>
+
+<!-- 7 meetings -->
+<figure>
+  <figcaption>7 · Meetings<small>Dense list; a meeting opens to Summary / Transcript / Notes with snapshots in a grid.</small></figcaption>
+  <div class="ph">
+    <div class="sb"><span>9:41</span><span>87%</span></div>
+    <div class="top"><span class="ib back"><svg class="i"><use href="#back"/></svg></span><h2>Roadmap sync <small>Acme · today · 42 min</small></h2></div>
+    <div class="seg"><span class="cur">Summary</span><span>Transcript</span><span>Notes</span></div>
+    <div class="body"><div class="sum">
+      <h5>Decisions</h5>
+      <ul><li>Ship the export API before the dashboard redesign.</li><li>Freeze the v2 schema on Friday.</li><li>Keep CSV and XLSX; drop the JSON export.</li></ul>
+      <h5>Action items</h5>
+      <ul><li>Me: draft the export endpoint spec</li><li>Ana: confirm the CSV columns with finance</li><li>Rui: estimate the schema freeze impact</li></ul>
+      <h5>Open questions</h5>
+      <ul><li>Do enterprise accounts need scheduled exports?</li></ul>
+      <h5>Snapshots</h5>
+      <div class="shots"><div class="shot"></div><div class="shot"></div><div class="shot"></div><div class="shot"></div></div>
+    </div>
+    <div class="sec" style="margin-top:8px">Other meetings</div>
+    <div class="r" style="--c:var(--db)"><span class="dot"></span><div class="t"><b>Design review: onboarding</b><div class="m">Personal · 28 min</div></div><time>Mon</time></div>
+    <div class="r" style="--c:var(--tunnel)"><span class="dot"></span><div class="t"><b>Weekly with Ana</b><div class="m">Acme · 31 min</div></div><time>Mon</time></div>
+    </div>
+    <div class="tabs">
+      <div class="tab"><svg class="i"><use href="#chat"/></svg>Chats<span class="n">1</span></div>
+      <div class="tab"><svg class="i"><use href="#file"/></svg>Files</div>
+      <div class="tab cur"><svg class="i"><use href="#meet"/></svg>Meetings</div>
+      <div class="tab"><svg class="i"><use href="#task"/></svg>Tasks</div>
+    </div>
+  </div>
+</figure>
+
+<!-- 8 tasks -->
+<figure>
+  <figcaption>8 · Tasks<small>Your tasks and tracker issues, one line each; tick to mark done.</small></figcaption>
+  <div class="ph">
+    <div class="sb"><span>9:41</span><span>87%</span></div>
+    <div class="top"><h2>Tasks <small>5 open</small></h2></div>
+    <div class="body">
+      <div class="r"><span class="chk"></span><div class="t"><b>Draft the export endpoint spec</b><div class="m">From Roadmap sync · due Fri</div></div></div>
+      <div class="r"><span class="chk"></span><div class="t"><b>Checkout test flaky on CI</b><div class="m"><span class="src">WEB-412</span> · In progress</div></div></div>
+      <div class="r"><span class="chk"></span><div class="t"><b>Dark mode on settings page</b><div class="m"><span class="src">#88</span> · dashboard</div></div></div>
+      <div class="r"><span class="chk"></span><div class="t"><b>Reply to finance about CSV</b><div class="m">Due Fri</div></div></div>
+      <div class="r"><span class="chk"></span><div class="t"><b>Schedule exports for enterprise?</b><div class="m"><span class="src">API-81</span> · Backlog</div></div></div>
+      <div class="sec">Done</div>
+      <div class="r" style="opacity:.55"><span class="chk done"><svg class="i s"><path d="M6 12l4 4 8-8"/></svg></span><div class="t"><b>Rename billing tables</b><div class="m"><span class="src">API-77</span></div></div></div>
+      <div class="r" style="opacity:.55"><span class="chk done"><svg class="i s"><path d="M6 12l4 4 8-8"/></svg></span><div class="t"><b>Webhook retries back off</b><div class="m"><span class="src">API-75</span></div></div></div>
+    </div>
+    <div class="tabs">
+      <div class="tab"><svg class="i"><use href="#chat"/></svg>Chats<span class="n">1</span></div>
+      <div class="tab"><svg class="i"><use href="#file"/></svg>Files</div>
+      <div class="tab"><svg class="i"><use href="#meet"/></svg>Meetings</div>
+      <div class="tab cur"><svg class="i"><use href="#task"/></svg>Tasks</div>
+    </div>
+  </div>
+</figure>
+
+<!-- 9 settings -->
+<figure>
+  <figcaption>9 · Settings › Phone access, on the computer<small>Same parts, tighter.</small></figcaption>
+  <div class="desk">
+    <h3>Phone access</h3>
+    <p class="lead">Follow and answer chats, start new ones, open files, meetings and tasks from your phone. Everything keeps running here.</p>
+    <div class="line"><div class="t">Phone access<small>Keeps this computer awake while on.</small></div><span class="ok-s">Online</span><span class="tog"></span></div>
+    <div class="line"><div class="t">Relay<small>Forwards encrypted traffic it can't read. You can run your own.</small></div><span class="input">https://relay.example.com</span></div>
+    <div class="line" style="display:block">
+      <div class="qrrow"><div class="qr" id="qr"></div><div style="flex:1"><b>Pair a phone</b><div style="color:var(--faint); font-size:11.5px; margin:2px 0 8px">Scan with the phone's camera. Works once · 1:42 left</div><span class="dbtn">Cancel</span></div></div>
+      <div class="ask"><svg class="i" style="color:var(--warn)"><use href="#phone"/></svg><div style="flex:1"><b>iPhone wants to pair</b><div style="color:var(--muted); font-size:11.5px">Accept only if it shows this code.</div></div><span class="code">482 913</span><span class="dbtn">Refuse</span><span class="dbtn pri">Accept</span></div>
+    </div>
+    <div class="line" style="display:block">
+      <div style="font-size:12px; color:var(--muted); margin-bottom:2px">Paired phones</div>
+      <div class="dev"><svg class="i"><use href="#phone"/></svg><div style="flex:1">iPhone <small>· connected now</small></div><span class="dbtn">Forget</span></div>
+      <div class="dev"><svg class="i"><use href="#phone"/></svg><div style="flex:1">Pixel 9 <small>· 3 days ago</small></div><span class="dbtn">Forget</span></div>
+    </div>
+    <div class="note">A paired phone can prompt agents and approve what they run: that's running code on this computer as you. Forget a phone you lose. The relay serves the phone page; if you don't trust who runs it, run your own.</div>
+  </div>
+</figure>
+
+</div>
+<script>
+const q = document.getElementById('qr'); let s = 7
+for (let i = 0; i < 441; i++) { s = (s * 9301 + 49297) % 233280; const x = i % 21, y = (i / 21) | 0
+  const finder = (a, b) => a < 7 && b < 7 && (a === 0 || a === 6 || b === 0 || b === 6 || (a > 1 && a < 5 && b > 1 && b < 5))
+  const on = finder(x, y) || finder(20 - x, y) || finder(x, 20 - y) || (!(x < 8 && y < 8) && !(x > 12 && y < 8) && !(x < 8 && y > 12) && s / 233280 > .52)
+  const c = document.createElement('i'); if (!on) c.style.background = 'transparent'; q.appendChild(c) }
+</script>

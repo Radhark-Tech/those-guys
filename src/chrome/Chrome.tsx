@@ -7,7 +7,7 @@ import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../shared/types'
 import { call, errText, isWin, kbd, OS } from '../api'
 import { WinControls } from './WinControls'
-import { SettingsButton, Face, useMyName, setPref, pickPalette, useCalRail, useConsole, useHidden, useTaskBadge, useReviewBadge, usePrefsLoaded, useBarHidden, useDoneTab } from './Onboarding'
+import { openSettings, SettingsButton, Face, useMyName, setPref, pickPalette, useCalRail, useConsole, useHidden, useTaskBadge, useReviewBadge, usePrefsLoaded, useBarHidden, useDoneTab } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
 import { isFresh } from '../tasks/fresh'
 import { PortsButton } from './Ports'
@@ -981,6 +981,23 @@ export function ChatStarters({ pid, chatId }: { pid: string; chatId: string }) {
   )
 }
 
+const PHONE = 'M8.5 2.5h7A1.5 1.5 0 0 1 17 4v16a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 20V4a1.5 1.5 0 0 1 1.5-1.5zM10.5 18.5h3'
+/** Phone access at a glance: dim while off, a dot once a phone is paired (green while one is connected, amber when one asks to pair). Opens its Settings. */
+function PhoneChip() {
+  const st = useApp((s) => s.phone)
+  useEffect(() => void (st ?? call('phone:state').then((phone) => set({ phone })).catch(() => {})), [st])
+  const paired = st?.devices.length ?? 0
+  const live = !!st?.devices.some((d) => d.live)
+  const what = !st?.on ? t('off') : st.pending ? t('a phone wants to pair') : live ? t('a phone is connected') : paired ? t('{n} paired, none connected', { n: paired }) : t('no phone paired')
+  const label = `${t('Phone access')} · ${what}`
+  return (
+    <button className={`bphone${st?.on ? ' on' : ''}`} title={label} aria-label={label} onClick={() => openSettings('phone')}>
+      <svg viewBox="0 0 24 24" aria-hidden><path d={PHONE} /></svg>
+      {st?.on && (st.pending || paired > 0) && <i className={st.pending ? 'ask' : live ? 'live' : ''} />}
+    </button>
+  )
+}
+
 /** Side `i`'s status bar: the project's repo page, .env and workflows, then usage and the clock (each can be hidden in Settings → Status bar). */
 export function StatusBar({ i }: { i: number }) {
   const pid = useApp((s) => s.sides[i]?.pid ?? null)
@@ -996,6 +1013,7 @@ export function StatusBar({ i }: { i: number }) {
       {pid && info?.env && !off.includes('env') && <button className="bchip" title={t('Open the project’s .env in Code')} onClick={(e) => openEnv(pid, e.currentTarget)}><BarIcon d={KEY} />{t('Edit .env')}</button>}
       {pid && !off.includes('workflows') && <WorkflowChip pid={pid} />}
       <div className="right">
+        {last && <PhoneChip />}
         {last && <button className="btheme" title={kbd(t('Theme · ⌥⌘T flips light/dark'))} aria-label={t('Theme')} onClick={(e) => menuAt(e.currentTarget, themeMenu(), true)}><RailIcon name="theme" /></button>}
         {!off.includes('usage') && <button onClick={(e) => popAt(e.currentTarget, <UsagePop />)} title={t('Usage limits')}>
           {used.length ? used.map((id) => {

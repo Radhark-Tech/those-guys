@@ -33,6 +33,10 @@ export interface Look {
 export interface Prefs {
   mcp?: boolean
   awake?: boolean
+  /** Phone access (backend/phone.ts): this computer reachable from paired phones through the relay. */
+  phone?: boolean
+  /** The relay Phone access uses, '' for the default one. */
+  phoneRelay?: string
   name?: string
   /** the avatar's picture, from a connected Google account (backend/gcal.ts): a data URL, '' for none */
   photo?: string

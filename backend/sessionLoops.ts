@@ -1,0 +1,202 @@
+import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
+import { z } from 'zod'
+import { randomBytes } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { ChatCron, SessionLoop } from '../shared/types'
+import { dateLocale } from '../shared/i18n'
+import * as chats from './chats'
+import { listAccounts } from './accounts'
+import { nextRun, parseCron } from './workflows'
+
+/*
+ * /loop in the app's chats, and the /loops of Claude Code sessions outside it.
+ *
+ * Claude's own CronCreate keeps its jobs in the CLI process, and a chat's CLI exits when its turn ends, so a chat gets the
+ * app's copies of CronCreate, CronDelete, CronList and ScheduleWakeup instead (an SDK MCP server, `mcp__loop__*`): the jobs
+ * live on the chat (ChatMeta.crons) and the app sends each prompt as a message when it's due and the chat is idle, as the CLI does.
+ *
+ * A terminal session's jobs are only in its memory; its transcript has the calls that made and cancelled them, so a live
+ * session's are read back from there.
+ */
+
+export const WEEK = 7 * 24 * 3600_000
+const MAX = 50
+const clock = (at: number) => new Date(at).toLocaleString(dateLocale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+const text = (s: string, isError = false) => ({ content: [{ type: 'text' as const, text: s }], ...(isError && { isError }) })
+const minute = (d: Date) => `${d.toDateString()} ${d.getHours()}:${d.getMinutes()}`
+/** The dynamic /loop's sentinels name no prompt: its next wakeup runs /loop again. */
+const promptOf = (p: string) => (/^<<autonomous-loop(-dynamic)?>>$/.test(p.trim()) ? '/loop' : p)
+
+function next(c: Pick<ChatCron, 'cron' | 'at'>, from = new Date()): number | undefined {
+  if (c.at) return c.at
+  try { return nextRun(c.cron!, from)?.getTime() } catch { return undefined }
+}
+
+const cronsOf = (chatId: string) => chats.getChat(chatId).meta?.crons ?? []
+const put = (chatId: string, crons: ChatCron[]) => chats.update(chatId, { crons: crons.length ? crons : undefined })
+
+/** The chat's cron tools, for one turn of its Claude. */
+export function serverFor(chatId: string) {
+  return createSdkMcpServer({
+    name: 'loop',
+    version: '1.0.0',
+    tools: [
+      tool('CronCreate', 'Schedule a prompt to be sent to this chat at a future time, recurring or once. Standard 5-field cron in the user\'s local timezone: minute hour day-of-month month day-of-week ("*/5 * * * *" every 5 minutes, "7 9 * * 1-5" weekdays at 9:07). recurring: true (default) fires on every match until deleted or after 7 days; false fires once at the next match, then is deleted (pin minute, hour, day and month). The app keeps the job and sends the prompt as a message whenever it is due and the chat is idle, even after this turn ends, while the app is open. Returns a job id for CronDelete.', {
+        cron: z.string().describe('5-field cron in local time: "M H DoM Mon DoW"'),
+        prompt: z.string().describe('The prompt to send at each fire time.'),
+        recurring: z.boolean().optional(),
+      }, async ({ cron, prompt, recurring = true }) => {
+        try { parseCron(cron) } catch (e: any) { return text(`Invalid cron expression '${cron}': ${e?.message ?? e}`, true) }
+        const at = next({ cron })
+        if (!at) return text(`Cron expression '${cron}' does not match any calendar date in the next year.`, true)
+        const list = cronsOf(chatId)
+        if (list.length >= MAX) return text(`Too many scheduled jobs (max ${MAX}). Cancel one first.`, true)
+        const id = randomBytes(4).toString('hex')
+        put(chatId, [...list, { id, prompt, cron, recurring, createdAt: Date.now() }])
+        return text(recurring
+          ? `Scheduled recurring job ${id} (${cron}). Next run: ${clock(at)}. Kept by the app: it runs in this chat while the app is open. Auto-expires after 7 days. Use CronDelete to cancel sooner.`
+          : `Scheduled one-shot task ${id} (${cron}). Next run: ${clock(at)}. Kept by the app. It will fire once then auto-delete.`)
+      }),
+      tool('CronDelete', 'Cancel a job scheduled with CronCreate (or the pending ScheduleWakeup) in this chat.', { id: z.string().describe('Job ID returned by CronCreate.') }, async ({ id }) => {
+        const list = cronsOf(chatId)
+        if (!list.some((c) => c.id === id)) return text(`No scheduled job with id '${id}'`, true)
+        put(chatId, list.filter((c) => c.id !== id))
+        return text(`Cancelled job ${id}.`)
+      }),
+      tool('CronList', 'List the jobs scheduled in this chat.', {}, async () => {
+        const list = cronsOf(chatId)
+        if (!list.length) return text('No scheduled jobs.')
+        return text(list.map((c) => {
+          const n = next(c)
+          return `${c.id} ${c.cron ?? 'wakeup'} ${c.recurring ? '(recurring)' : '(one-shot)'}${n ? `, next run ${clock(n)}` : ''}: ${c.prompt}`
+        }).join('\n'))
+      }),
+      tool('ScheduleWakeup', 'Dynamic /loop (no interval given): schedule when this chat resumes the loop, by sending `prompt` again after delaySeconds (clamped to 60-3600). One pending wakeup per chat: a new call replaces it. stop: true ends the loop.', {
+        delaySeconds: z.number().optional(),
+        prompt: z.string().optional().describe('The /loop input to send at wake-up, verbatim.'),
+        reason: z.string().optional(),
+        noop: z.boolean().optional(),
+        stop: z.boolean().optional(),
+      }, async ({ delaySeconds = 1200, prompt = '', stop }) => {
+        const rest = cronsOf(chatId).filter((c) => !c.at)
+        if (stop) return put(chatId, rest), text('Loop ended. No further wakeups.')
+        if (!prompt.trim()) return text('A wakeup needs the prompt to send.', true)
+        const at = Date.now() + Math.min(3600, Math.max(60, delaySeconds)) * 1000
+        put(chatId, [...rest, { id: randomBytes(4).toString('hex'), prompt, at, recurring: false, createdAt: Date.now() }])
+        return text(`Wakeup scheduled for ${clock(at)}.`)
+      }),
+    ],
+  })
+}
+
+/** Every minute: marks what came due and sends the first due prompt of each idle chat, as the CLI does between turns. */
+export function tick(now: Date) {
+  const key = minute(now)
+  for (const m of chats.allChats()) {
+    if (!m.crons?.length) continue
+    let list = m.crons.map((c): ChatCron => {
+      if (c.at ? c.at <= now.getTime() : c.last !== key && matches(c.cron!, now)) return { ...c, due: true, last: key }
+      return c
+    })
+    const fire = chats.isBusy(m.id) ? undefined : list.find((c) => c.due)
+    if (fire) list = list.flatMap((c) => c !== fire ? [c] : c.recurring && now.getTime() - c.createdAt < WEEK ? [{ ...c, due: undefined }] : [])
+    if (JSON.stringify(list) !== JSON.stringify(m.crons)) put(m.id, list)
+    if (fire) chats.sendSafe(m.id, promptOf(fire.prompt))
+  }
+}
+const matches = (cron: string, d: Date) => { try { return parseCron(cron)(d) } catch { return false } }
+
+export function cancel(chatId: string, jobId: string) {
+  put(chatId, cronsOf(chatId).filter((c) => c.id !== jobId))
+}
+
+/* ---------- outside the app ---------- */
+
+type Job = { id: string; prompt: string; cron?: string; at?: number; recurring: boolean; createdAt: number }
+
+/**
+ * The jobs still on in a Claude Code session, from its transcript's lines: CronCreate calls that worked, minus CronDelete,
+ * one-shots already fired and recurring ones past 7 days; and its pending ScheduleWakeup. `since`: the process's start
+ * (a resumed session's transcript carries calls whose jobs died with the earlier process).
+ */
+export function jobsFrom(lines: string[], since: number, now = Date.now()): Job[] {
+  const calls = new Map<string, { name: string; input: any; ts: number }>()
+  const jobs = new Map<string, Job>()
+  let wake: Job | undefined
+  for (const line of lines) {
+    if (!/Cron|ScheduleWakeup|tool_result/.test(line)) continue // most lines are neither: skip parsing them
+    let d: any
+    try { d = JSON.parse(line) } catch { continue }
+    const ts = Date.parse(d.timestamp ?? '') || 0
+    if (ts < since) continue
+    for (const b of Array.isArray(d.message?.content) ? d.message.content : []) {
+      if (b.type === 'tool_use' && /^(CronCreate|CronDelete|ScheduleWakeup)$/.test(b.name)) calls.set(b.id, { name: b.name, input: b.input ?? {}, ts })
+      if (b.type !== 'tool_result' || b.is_error) continue
+      const c = calls.get(b.tool_use_id)
+      if (!c) continue
+      const out = Array.isArray(b.content) ? b.content.map((x: any) => x.text ?? '').join('') : String(b.content ?? '')
+      if (c.name === 'CronCreate') {
+        const id = d.toolUseResult?.id ?? /(?:job|task) ([\w-]+)/.exec(out)?.[1]
+        if (id) jobs.set(id, { id, prompt: String(c.input.prompt ?? ''), cron: String(c.input.cron ?? ''), recurring: c.input.recurring !== false, createdAt: c.ts })
+      } else if (c.name === 'CronDelete') jobs.delete(String(c.input.id))
+      else if (c.input.stop) wake = undefined
+      else {
+        const sec = Number(d.toolUseResult?.clampedDelaySec ?? c.input.delaySeconds) || 1200
+        wake = { id: 'wakeup', prompt: String(c.input.prompt ?? ''), at: c.ts + Math.min(3600, Math.max(60, sec)) * 1000, recurring: false, createdAt: c.ts }
+      }
+    }
+  }
+  const on = [...jobs.values()].filter((j) => {
+    if (j.recurring) return now - j.createdAt < WEEK
+    const n = next(j, new Date(j.createdAt))
+    return !!n && n > now
+  })
+  // a wakeup long past with no new one after it: the loop is over
+  return wake && wake.at! > now - 10 * 60_000 ? [...on, wake] : on
+}
+
+const alive = (pid: number) => {
+  try { return process.kill(pid, 0), true } catch (e: any) { return e?.code === 'EPERM' }
+}
+
+/** /loops in the Claude Code sessions running on this computer outside the app (its own chats' sessions skipped). */
+export function cliLoops(): SessionLoop[] {
+  const own = chats.knownSessions()
+  const dirs = [...new Set([join(homedir(), '.claude'), ...listAccounts().flatMap((a) => (a.provider === 'claude' && a.configDir ? [a.configDir] : []))])]
+  const out: SessionLoop[] = []
+  for (const dir of dirs) {
+    let names: string[] = []
+    try { names = readdirSync(join(dir, 'sessions')).filter((n) => /^\d+\.json$/.test(n)) } catch { continue }
+    for (const n of names) {
+      let s: any
+      try { s = JSON.parse(readFileSync(join(dir, 'sessions', n), 'utf8')) } catch { continue }
+      if (!s?.pid || !s.sessionId || own.has(s.sessionId) || !alive(s.pid)) continue
+      const file = transcript(dir, s.cwd ?? '', s.sessionId)
+      if (!file) continue
+      let lines: string[]
+      try { lines = readFileSync(file, 'utf8').split('\n') } catch { continue }
+      for (const j of jobsFrom(lines, s.startedAt ?? 0))
+        out.push({ id: `${s.pid}:${j.id}`, prompt: j.prompt, cron: j.cron, next: next(j), recurring: j.recurring, title: s.name || s.cwd, cwd: s.cwd ?? '', pid: s.pid })
+    }
+  }
+  return out
+}
+
+function transcript(dir: string, cwd: string, id: string): string | null {
+  const guess = join(dir, 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'), `${id}.jsonl`)
+  if (existsSync(guess)) return guess
+  try {
+    for (const p of readdirSync(join(dir, 'projects'))) if (existsSync(join(dir, 'projects', p, `${id}.jsonl`))) return join(dir, 'projects', p, `${id}.jsonl`)
+  } catch {}
+  return null
+}
+
+/** Every /loop running: the app's chats', then the terminal sessions'. */
+export function sessionLoops(): SessionLoop[] {
+  const mine = chats.allChats().flatMap((m) => (m.crons ?? []).map((c): SessionLoop => ({
+    id: `${m.id}:${c.id}`, prompt: c.prompt, cron: c.cron, next: next(c), recurring: c.recurring, title: m.title, cwd: m.cwd ?? '', chatId: m.id, projectId: m.projectId,
+  })))
+  return [...mine, ...cliLoops()]
+}

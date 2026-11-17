@@ -157,6 +157,11 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .nv.you[aria-current="true"] .avatar { box-shadow:0 0 0 2px var(--chrome), 0 0 0 3.5px var(--shell) }
 .bar .btheme { color:var(--muted); --c:currentColor; --icon:currentColor } .bar .btheme:hover { background:var(--raised); color:var(--text) }
 .bar .btheme svg { width:14px; height:14px }
+.bar .bphone { position:relative; color:var(--faint) } .bar .bphone:hover { background:var(--raised); color:var(--text) }
+.bar .bphone.on { color:var(--muted) }
+.bar .bphone svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+.bar .bphone i { position:absolute; right:3px; top:3px; width:6px; height:6px; border-radius:50%; box-sizing:border-box; border:1.5px solid var(--muted) }
+.bar .bphone i.live { border:0; background:var(--ok) } .bar .bphone i.ask { border:0; background:var(--warn) }
 .rsep { width:40px; border:0; border-top:1px solid var(--line); margin:4px 0 }
 .nv .led.rec { position:absolute; top:6px; right:16px }
 .nv .led.rec:not(.busy) { animation:rec-pulse 1.4s ease-in-out infinite }
@@ -3629,3 +3634,23 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .sess:hover .x.more, .sess:focus-within .x.more { opacity:1 } .sess .x.more:hover { color:var(--text); background:var(--line) }
 .sess .x.more .g { width:14px; height:14px; stroke-width:2.6 }
 .deskbtn[aria-pressed=true] { color:var(--text); background:var(--raised) }
+
+/* Settings › Phone access (chrome/PhoneSettings.tsx) */
+.phst { font-size:11.5px; color:var(--muted); display:inline-flex; align-items:center; gap:5px; margin-left:auto; white-space:nowrap }
+.phst::before { content:""; width:6px; height:6px; border-radius:50%; background:var(--faint) }
+.phst.online::before { background:var(--ok) } .phst.connecting::before, .phst.offline::before { background:var(--warn) } .phst.error::before { background:var(--err) }
+.phrelay { flex:0 1 260px; font-size:12px; padding:5px 9px }
+.phrelay[aria-invalid="true"] { border-color:var(--err) }
+.phpair { padding:8px 0; display:grid; gap:8px }
+.phrow { display:flex; gap:14px; align-items:center }
+.phrow small { display:block; color:var(--faint); font-size:11.5px; margin-top:2px }
+.phqr { width:220px; height:220px; background:#fff; border-radius:10px; padding:6px; flex:none }
+.phqr svg { width:100%; height:100%; display:block }
+.phask { display:flex; gap:10px; align-items:center; padding:8px 10px; border-radius:8px; border:1px solid color-mix(in srgb, var(--warn) 55%, var(--line)); background:color-mix(in srgb, var(--warn) 7%, var(--pane)) }
+.phask > div { flex:1 } .phask small { display:block; color:var(--muted); font-size:11.5px }
+.phcode { font-size:17px; font-weight:700; letter-spacing:.12em }
+.phdevs { display:grid; gap:2px; padding:6px 0 }
+.phdevs > small { color:var(--muted); font-size:12px }
+.phdev { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:4px 0 }
+.phdev small { color:var(--faint); margin-left:6px }
+.phnote { color:var(--faint); font-size:11.5px; line-height:1.5 }

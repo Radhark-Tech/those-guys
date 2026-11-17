@@ -18,7 +18,6 @@ mod notify_mac;
 mod pty;
 mod rpc;
 mod watch;
-mod web;
 mod windows;
 
 use serde_json::{json, Value};
@@ -882,10 +881,6 @@ pub fn run() {
                 ));
             }
             rpc::spawn(&handle, &state.sidecar, env, host::handle)?;
-            // started by HostApp for a phone: serve the page there too
-            if let Some((port, secret)) = web::requested() {
-                web::start(&handle, port, secret);
-            }
             trace("sidecar spawn requested");
             // the sidecar loads, then is told the app is up (it creates the window, the menu and the tray from there)
             let sidecar = Arc::clone(&state.sidecar);

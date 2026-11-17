@@ -275,6 +275,8 @@ export interface ChatMeta {
   meetingsAsk?: { scope: string; ids: string[]; all?: true }
   /** A prompt set to send later (the composer's Send later): at `at` (ms), sent as a normal message. */
   scheduled?: { text: string; images?: string[]; at: number }
+  /** Prompts Claude scheduled in this chat with /loop (CronCreate, or ScheduleWakeup's `at`): the app sends each as a message when due and the chat is idle. */
+  crons?: ChatCron[]
   /** What the agent is doing on the last prompt, in a few words ("Adding drag-and-drop…"), written by the cheapest model; the pane's header shows it. */
   doing?: string
   /** A loop's run (with workflowId): its turns, last check and state. */
@@ -284,6 +286,11 @@ export interface ChatMeta {
   /** Desk only: pinned at the top of the list, archived out of it, in a collection (organization only), and the sources each turn gets. */
   desk?: { pinned?: boolean; archived?: boolean; collection?: string; sources?: DeskSource[] }
 }
+
+/** One /loop job of a chat. `last`: the minute it last matched; `due`: matched while the chat was busy, sent once it's free. */
+export type ChatCron = { id: string; prompt: string; cron?: string; at?: number; recurring: boolean; createdAt: number; last?: string; due?: true }
+/** A /loop running somewhere: in an app chat (`chatId`), or in a Claude Code session outside the app (`pid`, read from its transcript). */
+export type SessionLoop = { id: string; prompt: string; cron?: string; next?: number; recurring: boolean; title: string; cwd: string; chatId?: string; projectId?: string; pid?: number }
 
 /** Something attached to a Desk chat, offered on every turn. `key` says what it is: m: meeting, t: task, p: project, f: file, i: image. `dir`: a folder it may read; `path`: the file. */
 export type DeskSource = { key: string; label: string; text: string; dir?: string; path?: string }

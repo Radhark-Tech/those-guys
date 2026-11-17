@@ -1,8 +1,9 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, Brain, YouApps, SlackState, DeskCollection, DeskSource, DeskVersion } from './types'
+import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, SessionLoop, Brain, YouApps, SlackState, DeskCollection, DeskSource, DeskVersion } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t, type Lang } from './i18n'
+import type { PhoneState } from '../backend/phone'
 import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release, Recap, WorktreeBranches, WorktreeStat, WorktreeInfo } from './contracts'
 
 /** The editor's file provider gets errors as values, so VS Code can map them to its own codes. */
@@ -192,6 +193,11 @@ export interface Calls {
   /** Remove the worktree at `dir` when no open chat works there and it has nothing uncommitted (`force`: even so); its branch stays. */
   'worktree:remove': (projectId: string, dir: string, force?: boolean) => void
   'chats:get': (id: string) => { meta: ChatMeta; entries: LogEntry[]; busy: boolean }
+  /** Phone access, from this computer's Settings: its state, a fresh pairing link, an answer to a phone asking to pair, forgetting a phone. */
+  'phone:state': () => PhoneState
+  'phone:pair': () => PhoneState
+  'phone:confirm': (reqId: string, ok: boolean) => void
+  'phone:forget': (id: string) => void
   /** Flush queued chat log writes before the app quits. */
   'chats:flush': () => void
   /** The quick bar's chats, outside any project (the Quick group in Sessions). */
@@ -339,6 +345,10 @@ export interface Calls {
   'loops:resume': (id: string) => void
   /** Each loop's own state: plan share, errors, skipped tickets. */
   'loops:state': () => Record<string, LoopState>
+  /** /loops running in app chats and in Claude Code sessions outside the app. */
+  'loops:sessions': () => SessionLoop[]
+  /** Cancels a chat's /loop job. */
+  'loops:cancel': (chatId: string, jobId: string) => void
   'loops:memory': (id: string) => string
   'loops:setMemory': (id: string, text: string) => void
   /** The bell: what's waiting on you; read one, or all (''). */
@@ -683,6 +693,10 @@ export const ARGS: { [K in CallName]: string } = {
   'worktree:list': 's',
   'worktree:remove': 's s b?',
   'chats:get': 's',
+  'phone:state': '',
+  'phone:pair': '',
+  'phone:confirm': 's b',
+  'phone:forget': 's',
   'chats:flush': '',
   'chats:send': 's s s[]?',
   'chats:schedule': 's n s? s[]?',
@@ -769,6 +783,8 @@ export const ARGS: { [K in CallName]: string } = {
   'loops:stop': 's',
   'loops:resume': 's',
   'loops:state': '',
+  'loops:sessions': '',
+  'loops:cancel': 's s',
   'loops:memory': 's',
   'loops:setMemory': 's s',
   'inbox:list': '',
@@ -935,6 +951,8 @@ export const PlanReplySchema = z.union([
 export const PrefsPatchSchema = z.object({
   mcp: z.boolean(),
   awake: z.boolean(),
+  phone: z.boolean(),
+  phoneRelay: z.string().max(300).regex(/^$|^(https:\/\/[^\s/#?@]+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)\/?$/),
   name: z.string(),
   photo: z.string().max(300_000).regex(/^(data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+)?$/), // only a picture, synced from settings.json
   onboard: z.enum(['name', 'role', 'notify', 'look', 'sync', 'know', 'import', 'done']),

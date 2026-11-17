@@ -23,6 +23,7 @@ import { execIn, freshPath, pathFor, which, wslOf } from './platform'
 import { dateLocale, t } from '../shared/i18n'
 import { brief, getBrain } from './brain'
 import { snapshot } from './deskVersions'
+import * as sessionLoops from './sessionLoops'
 
 let metas: Record<string, ChatMeta> | null = null
 
@@ -69,8 +70,12 @@ export const attach = (w: Page) => {
 }
 export const attachQuick = (w: Page | null) => (quickWc = w)
 const live = (w: Page | null) => (w && !w.destroyed ? w : null)
+let tap: ((ch: string, payload: unknown) => void) | null = null
+/** Hears every event the windows get (Phone access forwards some to paired phones). */
+export const onSend = (f: typeof tap) => (tap = f)
 export const send = (ch: string, payload: unknown) => {
   if (ch === 'chat:error') log('chat:error', JSON.stringify(payload))
+  try { tap?.(ch, payload) } catch (err) { log('error', `send tap: ${String(err)}`) }
   live(quickWc)?.send(ch, payload)
   return live(wc)?.send(ch, payload)
 }
@@ -442,6 +447,8 @@ function runLog(log: LogEntry[]): RunLog {
   const end = log.findLast((e) => e.t === 'turn_end' || e.t === 'error' || (e.t === 'notice' && e.text === 'Interrupted.'))
   return { at: log[0]?.ts ?? 0, needs, end: end?.t }
 }
+/** A running chat waits on the user: a permission, a question or a plan not answered yet. */
+export const needsYou = (id: string) => isBusy(id) && runLog(logOf(id)).needs
 /** What runsOf read from a log file, by chat, with the file's size and time it read: the scheduler asks every minute and most runs are long over. */
 const runLogs = new Map<string, RunLog & { key: string }>()
 /** A workflow's runs, newest first: how each one ended, read from its log. */
@@ -889,6 +896,8 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     ].filter(Boolean).join('\n'),
     // an orchestrator gets its team's tools and never edits; a worker can't ask the user anything
     ...(meta.team ? { mcp: crew.serve(id), disallow: ['Edit', 'Write', 'NotebookEdit'] } : meta.lead ? { disallow: ['AskUserQuestion'] } : {}),
+    // /loop: its jobs live on the chat and the app sends them (a loop's own run or a worker has no one to loop for)
+    ...(account.provider === 'claude' && !meta.loop && !meta.lead && { loop: sessionLoops.serverFor(id) }),
     images: images.map((n) => imagePath(n)!),
     resume: sess?.id,
     fork: sess?.fork,

@@ -235,7 +235,7 @@ describe('tg-asset route', () => {
 
   beforeAll(async () => {
     const capture = { serve: (fn: typeof serve) => void (serve = fn) }
-    new Function('assets', 'lookAssetPath', 'chats', 'meetings', 'pathToFileURL', js(slice('assets.serve(', '\n  projects = diskProjects')))(capture, look.lookAssetPath, chats, meetings, pathToFileURL)
+    new Function('assets', 'lookAssetPath', 'chats', 'meetings', 'pathToFileURL', `${js(slice('function assetFile(', '\n/** Chats a phone lists'))}\n${js(slice('assets.serve(', '\n  projects = diskProjects'))}`)(capture, look.lookAssetPath, chats, meetings, pathToFileURL)
     assets.serve((u) => serve(u))
     // a paste, an out file, a look file, a meeting snapshot, and a secret none of them may reach
     const name = chats.saveImage('pid', PNG, 'png')

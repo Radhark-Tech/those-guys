@@ -1,4 +1,4 @@
-import { query, type McpServerStatus, type SDKMessage, type SDKUserMessage, type PermissionResult, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import { query, type McpSdkServerConfigWithInstance, type McpServerStatus, type SDKMessage, type SDKUserMessage, type PermissionResult, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import type { Account, AgentEvent, McpServer, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit, WorkflowView } from '../../shared/types'
@@ -45,6 +45,8 @@ export interface RunOptions {
   askPlan: (plan: string) => Promise<{ mode: PermissionMode; model?: ModelChoice; team?: string } | { feedback: string }>
   /** an MCP server over stdio for this chat only (an orchestrator's crew tools), allowed without asking */
   mcp?: { command: string; args: string[]; env?: Record<string, string> }
+  /** the app's own cron tools for this chat (sessionLoops.ts): /loop's jobs outlive the turn's CLI */
+  loop?: McpSdkServerConfigWithInstance
   /** tools this chat may not use */
   disallow?: string[]
   /** Claude runs each task as a workflow of agents */
@@ -83,6 +85,8 @@ export function workflowOf(progress: any[]): Pick<WorkflowView, 'phases' | 'agen
 }
 
 const PLAN_WRITES = ['Edit', 'Write']
+/** Claude's own cron tools keep their jobs in the CLI, which exits with the turn: a chat uses the app's (`loop`) instead. */
+const LOOP_TOOLS = ['CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup']
 /** Denies a file edit unless it's in Claude's plans folder. */
 export const planOnly = (plans: string) => async (input: any) => {
   const p = String(input.tool_input?.file_path ?? '').replaceAll('\\', '/')
@@ -261,10 +265,13 @@ export async function runClaude(o: RunOptions): Promise<void> {
       ...(o.ultracode ? { settings: { ultracode: true } } : {}),
       ...(o.instructions ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: o.instructions } } : {}),
       // The user's own settings may register this app's MCP server; an agent inside the app must not drive the app.
-      disallowedTools: ['mcp__those-guys', ...(o.mode === 'review' ? ['Edit', 'Write', 'NotebookEdit'] : []), ...(o.disallow ?? []).filter((x) => !PLAN_WRITES.includes(x))],
+      disallowedTools: ['mcp__those-guys', ...(o.mode === 'review' ? ['Edit', 'Write', 'NotebookEdit'] : []), ...(o.loop ? LOOP_TOOLS : []), ...(o.disallow ?? []).filter((x) => !PLAN_WRITES.includes(x))],
       // Plan mode saves its plan with Write/Edit, so an agent kept from editing keeps them for its plan file only (a hook holds in every mode).
       ...(o.disallow?.some((x) => PLAN_WRITES.includes(x)) ? { hooks: { PreToolUse: [{ matcher: PLAN_WRITES.join('|'), hooks: [planOnly(pathFor(o.cwd, join(o.account.configDir ?? join(homedir(), '.claude'), 'plans')))] }] } } : {}),
-      ...(o.mcp ? { mcpServers: { crew: { type: 'stdio' as const, ...o.mcp } }, allowedTools: ['mcp__crew'] } : {}),
+      ...(o.mcp || o.loop ? {
+        mcpServers: { ...(o.mcp && { crew: { type: 'stdio' as const, ...o.mcp } }), ...(o.loop && { loop: o.loop }) },
+        allowedTools: [...(o.mcp ? ['mcp__crew'] : []), ...(o.loop ? ['mcp__loop'] : [])],
+      } : {}),
       // Session state events distinguish active turns from idle connections with background shells.
       // Headless Claude has no task tools unless asked; they're its plan, shown as the chat's steps.
       env: { ...envOf(o.account), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' },
@@ -420,7 +427,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
       if (m.subtype !== 'success') o.emit({ t: 'error', text: t('Claude stopped: {reason}', { reason: m.subtype.replace(/_/g, ' ') }) })
       if (pending.size) continue
       // The CLI's own "needs auth" hint only shows in its terminal UI, and a skill whose server isn't signed in just fails.
-      const mcp = (await Promise.resolve().then(() => q.mcpServerStatus()).catch(() => [])).filter((s) => !(o.mcp && s.name === 'crew'))
+      const mcp = (await Promise.resolve().then(() => q.mcpServerStatus()).catch(() => [])).filter((s) => !(o.mcp && s.name === 'crew') && !(o.loop && s.name === 'loop'))
       if (mcp.length) o.onMcp?.(mcp.map(claudeServer))
       const auth = mcp.filter((s) => s.status === 'needs-auth' && !toldAuth.has(`${o.account.id}:${s.name}`))
       auth.forEach((s) => toldAuth.add(`${o.account.id}:${s.name}`))

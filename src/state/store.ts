@@ -5,6 +5,7 @@ import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meetin
 import { isNode, leaves, without, type Node } from '../panes/tree'
 import { AGENT_NAME, CONSOLE, prPid, treePid } from '../../shared/types'
 import { t } from '../../shared/i18n'
+import type { PhoneState } from '../../backend/phone'
 
 export interface Pane {
   sid: number
@@ -101,6 +102,8 @@ export interface AppState {
   accounts: { account: Account; models: ModelInfo[]; default: string }[]
   /** Agent CLIs behind what's out: the model picker and the update offer show them. */
   outdated: Outdated[]
+  /** Phone access as Settings shows it (backend/phone.ts). */
+  phone: PhoneState | null
   /** Claude workflows still running, per chat by their Workflow call: a bar over the composer follows them (the log keeps only the end) */
   liveFlows: Record<string, Record<string, WorkflowView>>
   workflows: Workflow[]
@@ -179,6 +182,7 @@ export const useApp = create<AppState>(() => ({
   })(),
   accounts: [],
   outdated: [],
+  phone: null,
   liveFlows: {},
   workflows: [],
   wfSel: { id: null },

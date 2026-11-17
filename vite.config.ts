@@ -10,8 +10,24 @@ const vscodePackages = Object.keys(pkg.dependencies).filter(
   (d) => d.startsWith('@codingame/') || ['monaco-editor', 'vscode', 'monaco-languageclient'].includes(d)
 )
 
+// The phone page (`--mode mobile`): its own entry and output, served by the relay (relay/main.ts). In dev, the relay's
+// sockets are proxied to a local relay (`bun relay/main.ts`, port 8787).
+const mobile = defineConfig({
+  base: '/',
+  plugins: [react()],
+  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+  server: { port: 5174, strictPort: true, host: true, proxy: { '/p/': { target: 'ws://127.0.0.1:8787', ws: true } } },
+  clearScreen: false,
+  build: {
+    outDir: fileURLToPath(new URL('./dist-mobile', import.meta.url)),
+    emptyOutDir: true,
+    rollupOptions: { input: fileURLToPath(new URL('./mobile.html', import.meta.url)) },
+  },
+})
+
 // Vite owns the web app in src/; the Tauri shell and Bun backend are separate runtimes.
-export default defineConfig({
+export default ({ mode }: { mode: string }) => (mode === 'mobile' ? mobile : desktop)
+const desktop = defineConfig({
   base: './',
   plugins: [react()],
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },

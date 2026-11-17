@@ -1170,6 +1170,8 @@ export function onEvent(channel: string, payload: any) {
   else if (channel === 'cal:nudge') set({ calNudge: payload })
   else if (channel === 'cal:home') set({ view: 'meetings', meetSel: { id: null } })
   else if (channel === 'quick:changed') void refreshQuick()
+  else if (channel === 'phone:opened') void keepInSessions(payload) // a chat started from Phone access: in the sidebar, the window stays where it is
+  else if (channel === 'phone:state') set({ phone: payload })
   else if (channel === 'quick:send') void quickSend(payload)
   else if (channel === 'prs:changed') refreshPrs()
   else if (channel === 'meetings:open') openMeeting(payload.id)
