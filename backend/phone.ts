@@ -36,6 +36,8 @@ export interface PhoneDeps {
   call: (name: CallName, args: unknown[]) => Promise<unknown>
   projects: () => Pick<Project, 'id' | 'name' | 'color'>[]
   chats: () => RemoteChat[]
+  /** The person's name, for the phone's greeting. */
+  me?: () => string
   /** What agents saved for the user (Artifacts), newest first. */
   files: () => RemoteFile[]
   newChat: (projectId: string, text: string, images: string[]) => Promise<ChatMeta>
@@ -252,7 +254,7 @@ export function createPhone(deps: PhoneDeps) {
         return deps.saveImage(pid, data, ext)
       }
       case 'remote:chats':
-        return { projects: deps.projects(), chats: deps.chats() }
+        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '' }
       case 'remote:files':
         return deps.files()
       case 'remote:newChat': {

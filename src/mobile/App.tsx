@@ -1,16 +1,18 @@
-// The phone page: four tabs (Chats, Files, Meetings, Tasks), one chat at a time, files, meetings. Dense on purpose:
-// a phone shows a lot at once (design/phone.html).
+// The phone page: Home (what needs you, what's working, today's meetings, open tasks), then Chats, Files, Meetings and
+// Tasks; one chat at a time. Dense on purpose: a phone shows a lot at once (design/phone.html).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ChatMeta, LogEntry, Meeting, PermissionDecision, Question, StoredItem, Task } from '../../shared/types'
 import { QUICK } from '../../shared/types'
 import type { LinkState } from './link'
 import { ago, canDictate, extOf, fetchBlob, imgUrl, isImage, link, md, meetUrl, mimeOf, outUrl, size, upload, useBlobUrl, useDictation, useLive } from './data'
 import { dateLocale, t } from '../../shared/i18n'
+import logo from './logo.png'
 
 type Project = { id: string; name: string; color: string }
 type RemoteChat = { id: string; projectId: string; title: string; busy: boolean; needs: boolean; done: boolean; doing?: string; at: number }
 type RemoteFile = { pid: string; name: string; ts: number; size: number }
-type Tab = 'chats' | 'files' | 'meetings' | 'tasks'
+type Tab = 'home' | 'chats' | 'files' | 'meetings' | 'tasks'
+type ChatList = { projects: Project[]; chats: RemoteChat[]; me?: string }
 type Screen = { chat: string } | { file: RemoteFile } | { meeting: string } | null
 
 // ---- icons -------------------------------------------------------------------------------------------------------
@@ -34,6 +36,8 @@ const P: Record<string, ReactNode> = {
   lock: <><rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
   ask: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5M12 17h.01" /></>,
   plan: <path d="M6 5h12M6 10h12M6 15h8M6 20h5" />,
+  home: <><path d="M4 11l8-7 8 7" /><path d="M6 9.5V20h12V9.5" /></>,
+  next: <path d="M9 5l7 7-7 7" />,
 }
 const I = ({ n, s }: { n: string; s?: boolean }) => <svg className={s ? 'i s' : 'i'} viewBox="0 0 24 24" aria-hidden>{P[n]}</svg>
 
@@ -53,10 +57,10 @@ const err = (e: unknown) => toast(String((e as Error)?.message ?? e))
 export function App() {
   const [st, setSt] = useState<LinkState>(link.state())
   useEffect(() => link.watch(setSt), [])
-  const [tab, setTab] = useState<Tab>('chats')
+  const [tab, setTab] = useState<Tab>('home')
   const [screen, setScreen] = useState<Screen>(null)
   const [newChat, setNewChat] = useState(false)
-  const [chats] = useLive(() => link.call<{ projects: Project[]; chats: RemoteChat[] }>('remote:chats'), ['chat:busy', 'chat:meta', 'quick:changed', 'chat:entry'], [st.s === 'online'])
+  const [chats] = useLive(() => link.call<ChatList>('remote:chats'), ['chat:busy', 'chat:meta', 'quick:changed', 'chat:entry'], [st.s === 'online'])
 
   // the hardware back button / swipe closes what's open
   useEffect(() => {
@@ -73,6 +77,7 @@ export function App() {
   const body = screen && 'chat' in screen ? <ChatView id={screen.chat} projects={projects} close={close} openFile={(f) => open({ file: f })} />
     : screen && 'file' in screen ? <Viewer f={screen.file} projects={projects} close={close} />
       : screen && 'meeting' in screen ? <MeetingView id={screen.meeting} close={close} />
+        : tab === 'home' ? <Home data={chats} open={(id) => open({ chat: id })} openMeeting={(id) => open({ meeting: id })} start={() => setNewChat(true)} go={setTab} />
         : tab === 'chats' ? <Chats data={chats} open={(id) => open({ chat: id })} start={() => setNewChat(true)} />
           : tab === 'files' ? <Files projects={projects} open={(f) => open({ file: f })} />
             : tab === 'meetings' ? <Meetings open={(id) => open({ meeting: id })} />
@@ -82,7 +87,7 @@ export function App() {
       {body}
       {!screen && (
         <nav className="tabs">
-          {([['chats', 'chat', t('Chats')], ['files', 'file', t('Files')], ['meetings', 'meet', t('Meetings')], ['tasks', 'task', t('Tasks')]] as const).map(([id, icon, label]) => (
+          {([['home', 'home', t('Home')], ['chats', 'chat', t('Chats')], ['files', 'file', t('Files')], ['meetings', 'meet', t('Meetings')], ['tasks', 'task', t('Tasks')]] as const).map(([id, icon, label]) => (
             <button key={id} className={tab === id ? 'tab cur' : 'tab'} onClick={() => setTab(id)} aria-current={tab === id}>
               <I n={icon} />{label}{id === 'chats' && needs > 0 && <span className="n">{needs}</span>}
             </button>
@@ -112,10 +117,14 @@ function Gate({ st }: { st: LinkState }) {
   )
 }
 
-function Top({ title, sub, back, children }: { title: ReactNode; sub?: ReactNode; back?: () => void; children?: ReactNode }) {
+/** The app's mark: its icon, as on the computer. */
+const Logo = () => <img className="logo" src={logo} alt="those guys" />
+
+function Top({ title, sub, back, brand, children }: { title: ReactNode; sub?: ReactNode; back?: () => void; brand?: boolean; children?: ReactNode }) {
   return (
-    <header className="top">
+    <header className={brand ? 'top brand' : 'top'}>
       {back && <button className="ib back" onClick={back} aria-label={t('Back')}><I n="back" /></button>}
+      {brand && <Logo />}
       <h2>{title}{sub && <small>{sub}</small>}</h2>
       {children}
     </header>
@@ -135,7 +144,92 @@ const projName = (projects: Project[], id: string) => (id === QUICK ? 'Desk' : p
 
 // ---- chats -------------------------------------------------------------------------------------------------------
 
-function Chats({ data, open, start }: { data: { projects: Project[]; chats: RemoteChat[] } | null; open: (id: string) => void; start: () => void }) {
+// ---- home --------------------------------------------------------------------------------------------------------
+
+const greeting = (name?: string) => {
+  const h = new Date().getHours()
+  const hi = h < 5 ? t('Good evening') : h < 12 ? t('Good morning') : h < 18 ? t('Good afternoon') : t('Good evening')
+  const first = name?.trim().split(/\s+/)[0]
+  return first ? `${hi}, ${first}` : hi
+}
+
+/** One glance: what needs you, what's working, today's meetings and the next tasks, with a box to start something. */
+function Home({ data, open, openMeeting, start, go }: { data: ChatList | null; open: (id: string) => void; openMeeting: (id: string) => void; start: () => void; go: (t: Tab) => void }) {
+  const [meetings] = useLive(() => link.call<Meeting[]>('meetings:list'), ['meetings:changed'])
+  const [tasks, reload] = useLive(() => link.call<Task[]>('tasks:list'), ['meetings:changed'])
+  const chats = data?.chats ?? []
+  const needs = chats.filter((c) => c.needs)
+  const working = chats.filter((c) => c.busy && !c.needs)
+  const today = new Date().toDateString()
+  const past = (meetings ?? []).filter((m) => !m.prep).sort((a, b) => b.startedAt - a.startedAt)
+  const todays = past.filter((m) => new Date(m.startedAt).toDateString() === today)
+  const shownMeetings = (todays.length ? todays : past).slice(0, 3)
+  const open_ = (tasks ?? []).filter((x) => !x.done)
+  const line = [needs.length && t('{n} need you', { n: needs.length }), working.length && t('{n} working', { n: working.length })].filter(Boolean).join(' · ')
+  const chat = (c: RemoteChat) => (
+    <button key={c.id} className="r" onClick={() => open(c.id)}>
+      {c.needs ? <span className="dot warn" /> : <span className="spin" />}
+      <span className="t"><b>{c.title}</b><span className="m">{c.needs ? <span className="tag">{t('Waiting for your answer')}</span> : c.doing ?? t('Working…')}{' · '}{projName(data!.projects, c.projectId)}</span></span>
+      <I n="next" s />
+    </button>
+  )
+  return (
+    <>
+      <Top brand title="those guys"><button className="ib pri" onClick={start} aria-label={t('New chat')}><I n="plus" /></button></Top>
+      <main className="body home">
+        <section className="hello">
+          <h1>{greeting(data?.me)}</h1>
+          <p>{data ? line || t('Nothing needs you right now.') : t('Loading…')}</p>
+        </section>
+        <button className="askbox" onClick={start}>
+          <span>{t('What should your agents do?')}</span>
+          <span className="go"><I n={canDictate ? 'mic' : 'plus'} /></span>
+        </button>
+        {!!needs.length && <Card title={t('Needs you')} tone="warn" more={() => go('chats')}>{needs.slice(0, 4).map(chat)}</Card>}
+        {!!working.length && <Card title={t('Working')} more={() => go('chats')}>{working.slice(0, 4).map(chat)}</Card>}
+        {!!shownMeetings.length && (
+          <Card title={todays.length ? t('Today') : t('Latest meetings')} more={() => go('meetings')}>
+            {shownMeetings.map((m) => (
+              <button key={m.id} className="r" onClick={() => openMeeting(m.id)}>
+                <span className="ico"><I n="meet" s /></span>
+                <span className="t"><b>{m.title || t('Untitled meeting')}</b><span className="m">{[todays.length ? new Date(m.startedAt).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' }) : when(m.startedAt), mins(m), m.chatIds.summary ? t('summarized') : ''].filter(Boolean).join(' · ')}</span></span>
+                <I n="next" s />
+              </button>
+            ))}
+          </Card>
+        )}
+        {!!open_.length && (
+          <Card title={t('Open tasks')} count={open_.length} more={() => go('tasks')}>
+            {open_.slice(0, 4).map((x) => (
+              <div key={x.key} className="r">
+                <button className="chk" onClick={() => tick(x, reload)} aria-label={t('Mark as done')} />
+                <span className="t"><b>{x.text}</b>{(x.due || x.label) && <span className="m">{[x.due && t('due {date}', { date: x.due }), x.label].filter(Boolean).join(' · ')}</span>}</span>
+              </div>
+            ))}
+          </Card>
+        )}
+      </main>
+    </>
+  )
+}
+
+function Card({ title, tone, count, more, children }: { title: string; tone?: 'warn'; count?: number; more?: () => void; children: ReactNode }) {
+  return (
+    <section className={tone ? `card ${tone}` : 'card'}>
+      <header><h3>{title}{count != null && <small>{count}</small>}</h3>{more && <button onClick={more}>{t('See all')}</button>}</header>
+      {children}
+    </section>
+  )
+}
+
+/** Ticks a task here or in its meeting (Jira and Linear issues can't be ticked from the phone). */
+const tick = (x: Task, reload: () => void) => {
+  const v = !x.done
+  const run = x.source === 'meeting' ? link.call('meetings:done', x.id, x.i, v) : link.call('tasks:edit', x.key, { done: v })
+  void run.then(reload, err)
+}
+
+function Chats({ data, open, start }: { data: ChatList | null; open: (id: string) => void; start: () => void }) {
   const [pid, setPid] = useState<string | null>(null)
   const list = (data?.chats ?? []).filter((c) => !pid || c.projectId === pid)
   const live = list.filter((c) => c.busy).sort((a, b) => Number(b.needs) - Number(a.needs))
@@ -152,7 +246,7 @@ function Chats({ data, open, start }: { data: { projects: Project[]; chats: Remo
   )
   return (
     <>
-      <Top title={t('Chats')}><button className="ib pri" onClick={start} aria-label={t('New chat')}><I n="plus" /></button></Top>
+      <Top brand title={t('Chats')}><button className="ib pri" onClick={start} aria-label={t('New chat')}><I n="plus" /></button></Top>
       <Chips projects={data?.projects ?? []} cur={pid} set={setPid} />
       <main className="body">
         {!data && <p className="empty">{t('Loading…')}</p>}
@@ -523,16 +617,11 @@ function Tasks() {
   const all = [...(mine ?? []), ...(issues ?? [])]
   const open = all.filter((x) => !x.done)
   const done = all.filter((x) => x.done).sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)).slice(0, 15)
-  const tick = (x: Task) => {
-    const v = !x.done
-    const run = x.source === 'meeting' ? link.call('meetings:done', x.id, x.i, v) : link.call('tasks:edit', x.key, { done: v })
-    void run.then(reload, err)
-  }
   const row = (x: Task) => {
     const ro = x.source === 'jira' || x.source === 'linear'
     return (
       <div key={x.key} className={x.done ? 'r done' : 'r'}>
-        {ro ? <span className="chk ro" /> : <button className={x.done ? 'chk on' : 'chk'} onClick={() => tick(x)} aria-label={x.done ? t('Mark as not done') : t('Mark as done')}>{x.done && <I n="check" s />}</button>}
+        {ro ? <span className="chk ro" /> : <button className={x.done ? 'chk on' : 'chk'} onClick={() => tick(x, reload)} aria-label={x.done ? t('Mark as not done') : t('Mark as done')}>{x.done && <I n="check" s />}</button>}
         <span className="t"><b>{x.text}</b><span className="m">{[x.ref && <span key="r" className="src">{x.ref}</span>, x.status, x.due && t('due {date}', { date: x.due }), x.label].filter(Boolean).map((p, i) => <span key={i}>{i > 0 && ' · '}{p}</span>)}</span></span>
       </div>
     )

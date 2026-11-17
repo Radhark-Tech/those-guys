@@ -763,6 +763,7 @@ const phone = createPhone({
   call: localCall,
   projects: () => [{ id: QUICK, name: 'Desk', color: '--claude' }, ...projects.filter((p) => !p.closed).map(({ id, name, color }) => ({ id, name, color }))],
   chats: remoteChats,
+  me: () => getPrefs().name ?? '',
   files: () => [QUICK, ...projects.filter((p) => !p.closed).map((p) => p.id)]
     .flatMap((pid) => { try { return chats.outFiles(pid).slice(0, 100).map((f) => ({ pid, ...f })) } catch { return [] } })
     .sort((a, b) => b.ts - a.ts)

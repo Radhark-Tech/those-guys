@@ -3197,4 +3197,13 @@ export const PT: Record<string, string> = {
   "a phone is connected": "um celular está conectado",
   "{n} paired, none connected": "{n} pareado(s), nenhum conectado",
   "no phone paired": "nenhum celular pareado",
+  "Home": "Início",
+  "{n} need you": "{n} precisam de você",
+  "{n} working": "{n} trabalhando",
+  "Waiting for your answer": "Esperando sua resposta",
+  "Nothing needs you right now.": "Nada precisa de você agora.",
+  "What should your agents do?": "O que seus agentes devem fazer?",
+  "Latest meetings": "Últimas reuniões",
+  "Open tasks": "Tarefas abertas",
+  "See all": "Ver tudo",
 }

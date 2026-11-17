@@ -32,6 +32,8 @@ code, pre, .mono { font-family:var(--mono) }
 .top h2 { margin:0; font-size:15px; font-weight:650; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .top h2 small { font-size:11px; font-weight:400; color:var(--faint); margin-left:6px }
 .top .back { margin-left:-8px }
+.top.brand { gap:9px; padding-left:12px }
+.logo { width:26px; height:26px; border-radius:7px; flex:none; display:block }
 .ib { width:34px; height:34px; border-radius:8px; display:grid; place-items:center; color:var(--muted); flex:none }
 .ib.pri { color:var(--brand) }
 .filter { flex:none; display:flex; gap:6px; padding:7px 12px; border-bottom:1px solid var(--line); overflow-x:auto; scrollbar-width:none }
@@ -39,11 +41,11 @@ code, pre, .mono { font-family:var(--mono) }
 .chip { font-size:12px; padding:3px 10px; border-radius:99px; border:1px solid var(--line2); color:var(--muted); white-space:nowrap; display:inline-flex; align-items:center; gap:5px; flex:none }
 .chip.cur { background:var(--text); color:var(--bg); border-color:var(--text) }
 .chip .dot { width:6px; height:6px }
-.body { flex:1; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain }
+.body { flex:1; min-width:0; overflow-x:hidden; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain }
 .empty { color:var(--faint); text-align:center; padding:32px 20px; margin:0 }
 .sec { font:600 10px var(--mono); color:var(--faint); text-transform:uppercase; letter-spacing:.05em; padding:10px 14px 3px }
 
-.tabs { flex:none; display:grid; grid-template-columns:repeat(4,1fr); border-top:1px solid var(--line); background:var(--chrome); padding:5px 4px calc(4px + var(--safe-b)) }
+.tabs { flex:none; display:grid; grid-template-columns:repeat(5,1fr); border-top:1px solid var(--line); background:var(--chrome); padding:5px 4px calc(4px + var(--safe-b)) }
 .tab { display:grid; justify-items:center; gap:1px; font-size:10px; color:var(--faint); position:relative; padding:3px 0; text-align:center }
 .tab.cur { color:var(--text) }
 .tab .n { position:absolute; top:-2px; left:calc(50% + 5px); min-width:15px; height:15px; padding:0 4px; border-radius:99px; background:var(--warn); color:#111; font:700 9.5px/15px var(--sans); text-align:center }
@@ -73,20 +75,21 @@ code, pre, .mono { font-family:var(--mono) }
 
 /* a chat */
 .tr { padding:8px 12px 12px; display:flex; flex-direction:column; gap:6px }
+.tr > * { min-width:0; max-width:100% } /* a long code line or table must not widen the chat: it wraps, or scrolls inside its own box */
 .you { align-self:flex-end; max-width:86%; background:var(--raised); border-radius:12px 12px 3px 12px; padding:6px 10px; white-space:pre-wrap; overflow-wrap:anywhere }
 .att { display:block; max-width:100%; max-height:200px; border-radius:8px; margin-top:6px }
 .ph-img { display:block; width:80px; height:60px; background:var(--sunk) }
-.ag { display:grid; gap:4px }
+.ag { display:grid; grid-template-columns:minmax(0, 1fr); gap:4px }
 .md { overflow-wrap:anywhere }
 .md > :first-child { margin-top:0 } .md > :last-child { margin-bottom:0 }
 .md p, .md ul, .md ol { margin:0 0 6px }
 .md ul, .md ol { padding-left:18px }
 .md h1, .md h2, .md h3, .md h4 { font-size:13.5px; margin:10px 0 4px }
 .md code { font-size:11.5px; background:var(--sunk); padding:0 3px; border-radius:3px }
-.md pre { background:var(--sunk); padding:8px; border-radius:6px; overflow-x:auto; font-size:11.5px }
+.md pre { background:var(--sunk); padding:8px; border-radius:6px; font-size:11.5px; white-space:pre-wrap; overflow-wrap:anywhere }
 .md pre code { background:none; padding:0 }
-.md table { border-collapse:collapse; font-size:12px; display:block; overflow-x:auto }
-.md td, .md th { border:1px solid var(--line); padding:3px 6px }
+.md table { border-collapse:collapse; font-size:12px; display:block; max-width:100%; overflow-x:auto }
+.md td, .md th { border:1px solid var(--line); padding:3px 6px; overflow-wrap:break-word } /* not 'anywhere': a narrow table scrolls in its box rather than splitting words */
 .md a { color:var(--tunnel) }
 .md img { max-width:100% }
 .md.small { font-size:12px; max-height:40vh; overflow:auto; margin:4px 0 6px }
@@ -170,3 +173,24 @@ code, pre, .mono { font-family:var(--mono) }
 .code { font:700 32px/1 var(--mono); letter-spacing:.16em; margin:6px 0 12px }
 
 #toast { position:fixed; left:12px; right:12px; bottom:calc(70px + var(--safe-b)); background:var(--text); color:var(--bg); border-radius:10px; padding:9px 12px; font-size:12.5px; z-index:9; box-shadow:0 10px 30px -10px rgba(0,0,0,.5) }
+
+/* home: one glance, calm. Cards on the darker canvas; colour only for status. */
+.home { background:var(--bg); padding:4px 14px calc(18px + var(--safe-b)); display:flex; flex-direction:column; gap:14px }
+.hello { padding:14px 4px 0 }
+.hello h1 { margin:0; font-size:24px; line-height:1.15; font-weight:680; letter-spacing:-.015em }
+.hello p { margin:6px 0 0; color:var(--muted); font-size:13.5px }
+.askbox { display:flex; align-items:center; gap:10px; min-height:52px; padding:0 8px 0 16px; border-radius:16px; background:var(--pane); border:1px solid var(--line); color:var(--muted); font-size:14px; box-shadow:0 1px 0 color-mix(in srgb, var(--text) 4%, transparent) }
+.askbox > span:first-child { flex:1 }
+.askbox .go { width:36px; height:36px; border-radius:50%; display:grid; place-items:center; background:var(--brand); color:#fff }
+.askbox:active { background:var(--raised) }
+.card { background:var(--pane); border-radius:16px; overflow:hidden }
+.card > header { display:flex; align-items:baseline; justify-content:space-between; padding:12px 14px 4px }
+.card h3 { margin:0; font-size:13px; font-weight:620; color:var(--muted) }
+.card h3 small { margin-left:6px; color:var(--faint); font-weight:500 }
+.card > header button { font-size:12.5px; color:var(--muted) }
+.card.warn h3 { color:var(--warn) }
+.card .r { padding:9px 14px; min-height:52px; border-bottom:0; border-top:1px solid color-mix(in srgb, var(--line) 70%, transparent) }
+.card > header + .r { border-top:0 }
+.card .r b { font-size:13.5px }
+.card .r > .i { color:var(--faint) }
+.card .ico { width:28px; height:28px; border-radius:8px; display:grid; place-items:center; background:var(--raised); color:var(--muted); flex:none }
