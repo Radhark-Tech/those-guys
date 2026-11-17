@@ -95,7 +95,9 @@ export function createLink() {
     sock.binaryType = 'arraybuffer'
     const inbox = new Inbox()
     let q: Promise<unknown> = Promise.resolve()
+    let gone = false // the relay's word that the computer isn't connected (a proxy may drop the close code)
     sock.onmessage = (e) => {
+      if (typeof e.data === 'string') return void (gone ||= e.data === 'offline')
       const b = new Uint8Array(e.data as ArrayBuffer)
       const c = ch
       if (!c) return inbox.push(b)
@@ -125,7 +127,7 @@ export function createLink() {
       ch = null
       fail('Disconnected')
       if (refused) return
-      setState({ s: e.code === 4004 ? 'offline' : 'connecting' })
+      setState({ s: e.code === 4004 || gone ? 'offline' : 'connecting' })
       timer = setTimeout(connect, Math.min(15_000, 500 * 2 ** tries++))
     }
     sock.onopen = async () => {

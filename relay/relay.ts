@@ -43,8 +43,10 @@ export function createRelay(opts: { static?: (path: string) => Response | Promis
     if (now - r.at > 2000) ((r.at = now), (r.n = 0))
     return ++r.n > RATE * 2
   }
+  // Cloud Run's front end drops close codes (the phone sees 1006), so the reason also goes as a text frame first.
+  const offline = (ws: Sock) => (ws.send('offline'), ws.close(4004, 'computer offline'))
   const dropPhones = (id: string) => {
-    for (const p of phones.get(id)?.values() ?? []) p.close(4004, 'computer offline')
+    for (const p of phones.get(id)?.values() ?? []) offline(p)
     phones.delete(id)
   }
 
@@ -74,7 +76,7 @@ export function createRelay(opts: { static?: (path: string) => Response | Promis
       const desk = desktops.get(d.deviceId)
       const mine = phones.get(d.deviceId) ?? new Map<string, Sock>()
       // Not at once: a proxy in front (Cloud Run's) answers 502 when the socket closes before its 101 went out, and the phone never sees the code.
-      if (!desk) return void setTimeout(() => ws.close(4004, 'computer offline'), 250)
+      if (!desk) return void setTimeout(() => offline(ws), 250)
       if (mine.size >= MAX_PHONES) return void setTimeout(() => ws.close(4029, 'too many phones'), 250)
       mine.set(d.sid, ws)
       phones.set(d.deviceId, mine)
@@ -86,7 +88,7 @@ export function createRelay(opts: { static?: (path: string) => Response | Promis
       if (d.kind === 'phone') {
         if (typeof msg === 'string') return ws.close(4000, 'binary only')
         const desk = desktops.get(d.deviceId)
-        if (!desk) return ws.close(4004, 'computer offline')
+        if (!desk) return offline(ws)
         const out = new Uint8Array(SID + msg.byteLength)
         out.set(enc.encode(d.sid))
         out.set(new Uint8Array(msg), SID)

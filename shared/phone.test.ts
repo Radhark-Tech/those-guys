@@ -134,7 +134,9 @@ describe.skipIf(!Bun)('relay', () => {
   it('tells a phone the computer is offline', async () => {
     const { server, url } = start()
     const ws = new WebSocket(`${url}/p/${'a'.repeat(22)}`)
+    const said = new Promise((ok) => ws.addEventListener('message', (e) => ok(e.data), { once: true }))
     expect(await closed(ws)).toBe(4004)
+    expect(await said).toBe('offline') // also as text: a proxy may drop the close code
     server.stop(true)
   })
 
