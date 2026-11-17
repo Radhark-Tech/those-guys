@@ -140,6 +140,15 @@ describe.skipIf(!Bun)('relay', () => {
     server.stop(true)
   })
 
+  it('answers a ping from either end', async () => {
+    const { server, url } = start()
+    const desk = await desktop(url, await newIdentity(true))
+    const pong = nextText(desk.ws)
+    desk.ws.send(JSON.stringify({ t: 'ping' }))
+    expect(await pong).toEqual({ t: 'pong' })
+    server.stop(true)
+  })
+
   it('refuses a desktop that cannot prove its id', async () => {
     const { server, url } = start()
     const [D, other] = await Promise.all([newIdentity(true), newIdentity(true)])

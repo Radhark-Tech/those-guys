@@ -96,7 +96,9 @@ export function createLink() {
     const inbox = new Inbox()
     let q: Promise<unknown> = Promise.resolve()
     let gone = false // the relay's word that the computer isn't connected (a proxy may drop the close code)
+    heard = Date.now()
     sock.onmessage = (e) => {
+      heard = Date.now()
       if (typeof e.data === 'string') return void (gone ||= e.data === 'offline')
       const b = new Uint8Array(e.data as ArrayBuffer)
       const c = ch
@@ -151,9 +153,31 @@ export function createLink() {
     }
   }
 
-  // back from the background: the socket may be long dead
+  // A socket can die silently (the phone locked, a network change, the relay restarted): ping the relay, and start over
+  // when nothing has come back for a while.
+  let heard = 0
+  const restart = () => {
+    const old = ws
+    ws = null
+    ch = null
+    fail('Disconnected')
+    try { old?.close() } catch { /* already gone */ }
+    tries = 0
+    connect()
+  }
+  setInterval(() => {
+    if (!ws || document.visibilityState !== 'visible') return
+    if (Date.now() - heard > 45_000) return restart()
+    if (ws.readyState === 1) ws.send('ping')
+  }, 15_000)
+  // back from the background (the lock screen): check at once rather than trust a socket that may be long dead
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && !ws && me?.deviceId && state.s !== 'denied') ((tries = 0), connect())
+    if (document.visibilityState !== 'visible' || !me?.deviceId || state.s === 'denied') return
+    if (!ws) return void ((tries = 0), connect())
+    if (ws.readyState !== 1) return restart()
+    const asked = Date.now()
+    ws.send('ping')
+    setTimeout(() => heard < asked && restart(), 4000)
   })
 
   return {

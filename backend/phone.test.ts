@@ -166,4 +166,21 @@ describe('relay address', () => {
     expect(validRelay('https://a@b.com')).toBe(false)
     expect(validRelay('')).toBe(false)
   })
+
+  it('starts over when the relay goes silent without closing (a deleted revision, a sleeping Mac)', async () => {
+    let opened = 0
+    const pings: string[] = []
+    // a relay that accepts the socket and then never answers
+    const server = Bun.serve({ port: 0, fetch: (req: Request, srv: any) => (srv.upgrade(req) ? undefined : new Response('no')), websocket: { open: () => void opened++, message: (_ws: unknown, m: string) => void pings.push(String(m)) } })
+    const phone = createPhone({
+      read: () => ({ devices: [] }), write: () => {}, seal: async (s) => s, unseal: async (s) => s, call: async () => null,
+      projects: () => [], chats: () => [], files: () => [], newChat: async () => ({}) as any, saveImage: () => '', asset: async () => null,
+      changed: () => {}, log: () => {}, heartbeat: 60,
+    })
+    phone.configure({ on: true, relay: `http://127.0.0.1:${server.port}` })
+    await until(() => opened >= 2, 4000)
+    expect(pings.some((p) => p.includes('ping'))).toBe(true)
+    phone.stop()
+    server.stop(true)
+  })
 })

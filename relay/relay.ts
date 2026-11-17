@@ -86,7 +86,7 @@ export function createRelay(opts: { static?: (path: string) => Response | Promis
       const d = ws.data
       if (tooFast(d.rate)) return ws.close(4029, 'too fast')
       if (d.kind === 'phone') {
-        if (typeof msg === 'string') return ws.close(4000, 'binary only')
+        if (typeof msg === 'string') return msg === 'ping' ? void ws.send('pong') : ws.close(4000, 'binary only')
         const desk = desktops.get(d.deviceId)
         if (!desk) return offline(ws)
         const out = new Uint8Array(SID + msg.byteLength)
@@ -114,6 +114,7 @@ export function createRelay(opts: { static?: (path: string) => Response | Promis
         let c: { t?: string; sid?: string }
         try { c = JSON.parse(msg) } catch { return ws.close(4000, 'bad control') }
         if (c.t === 'close' && c.sid) phones.get(d.deviceId)?.get(c.sid)?.close(4003, 'closed by computer')
+        else if (c.t === 'ping') ws.send(JSON.stringify({ t: 'pong' }))
         return
       }
       const bytes = new Uint8Array(msg)

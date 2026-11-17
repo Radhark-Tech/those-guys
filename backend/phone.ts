@@ -27,6 +27,9 @@ export interface PhoneState {
 export interface RemoteFile { pid: string; name: string; ts: number; size: number }
 export interface RemoteChat { id: string; projectId: string; title: string; busy: boolean; needs: boolean; done: boolean; doing?: string; at: number }
 
+/** How often the computer pings the relay; silence for 2.5 of these means the socket is dead. */
+export const HEARTBEAT = 20_000
+
 export interface PhoneDeps {
   read: () => PhoneFile
   write: (f: PhoneFile) => void
@@ -47,6 +50,8 @@ export interface PhoneDeps {
   changed: (s: PhoneState) => void
   log: (what: string) => void
   socket?: (url: string) => WebSocket
+  /** Tests: a shorter heartbeat. */
+  heartbeat?: number
 }
 
 /** Passed straight to the window's own handlers. */
@@ -73,6 +78,7 @@ export function createPhone(deps: PhoneDeps) {
   let ws: WebSocket | null = null
   let tries = 0
   let timer: ReturnType<typeof setTimeout> | undefined
+  let beat: ReturnType<typeof setInterval> | undefined
   let pairing: { secret: string; until: number } | null = null
   let pending: { reqId: string; name: string; code: string; answer: (ok: boolean) => void } | null = null
   const sessions = new Map<string, Session>()
@@ -124,21 +130,39 @@ export function createPhone(deps: PhoneDeps) {
     setStatus('connecting')
     const sock = (ws = deps.socket ? deps.socket(wsUrl(relay)) : new WebSocket(wsUrl(relay)))
     sock.binaryType = 'arraybuffer'
+    // A relay that went away without closing (its revision deleted, this Mac asleep, a new network) leaves the socket
+    // open and silent: ping it, and start over when nothing has come back for a while.
+    let heard = Date.now()
+    clearInterval(beat)
+    beat = setInterval(() => {
+      if (sock !== ws) return clearInterval(beat)
+      if (Date.now() - heard > (deps.heartbeat ?? HEARTBEAT) * 2.5) return dead()
+      if (sock.readyState === 1) sock.send(JSON.stringify({ t: 'ping' }))
+    }, deps.heartbeat ?? HEARTBEAT)
+    const gone = () => {
+      ws = null
+      clearInterval(beat)
+      for (const s of sessions.values()) s.inbox.close()
+      sessions.clear()
+      if (!on) return
+      setStatus('offline')
+      timer = setTimeout(connect, Math.min(30_000, 1000 * 2 ** tries++))
+    }
+    const dead = () => {
+      if (sock !== ws) return
+      gone()
+      try { sock.close() } catch { /* already gone */ }
+    }
     sock.onmessage = (e) => {
       if (sock !== ws) return
+      heard = Date.now()
       if (typeof e.data === 'string') return void control(sock, id, e.data)
       const bytes = new Uint8Array(e.data as ArrayBuffer)
       const s = sessions.get(dec.decode(bytes.subarray(0, 8)))
       if (s) incoming(s, bytes.subarray(8))
     }
     sock.onclose = () => {
-      if (sock !== ws) return
-      ws = null
-      for (const s of sessions.values()) s.inbox.close()
-      sessions.clear()
-      if (!on) return
-      setStatus('offline')
-      timer = setTimeout(connect, Math.min(30_000, 1000 * 2 ** tries++))
+      if (sock === ws) gone()
     }
     sock.onerror = () => {}
   }
@@ -301,6 +325,7 @@ export function createPhone(deps: PhoneDeps) {
       relay = next.relay
       if (!restart) return
       clearTimeout(timer)
+      clearInterval(beat)
       const old = ws
       ws = null
       old?.close()
