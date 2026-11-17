@@ -72,7 +72,17 @@ export function useBlobUrl(url: string | null, name?: string): string | null {
 }
 
 marked.setOptions({ gfm: true, breaks: false })
+/** Parsed once per text: a busy chat re-renders often, and re-parsing every message each time made typing lag. */
+const mdCache = new Map<string, string>()
 export function md(text: string): string {
+  let html = mdCache.get(text)
+  if (html == null) {
+    if (mdCache.size > 2000) mdCache.clear() // ponytail: crude bound, LRU if long sessions thrash it
+    mdCache.set(text, (html = render(text)))
+  }
+  return html
+}
+function render(text: string): string {
   const html = DOMPurify.sanitize(marked.parse(text, { async: false }) as string, { FORBID_TAGS: ['style', 'iframe', 'form', 'input'], FORBID_ATTR: ['style'] })
   return html.replace(/<a /g, '<a target="_blank" rel="noopener noreferrer" ')
 }

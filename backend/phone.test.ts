@@ -116,6 +116,12 @@ describe.skipIf(!Bun)('phone endpoint', () => {
     await new Promise((r) => setTimeout(r, 50))
     expect(p.events.map((e) => `${e.ev}:${e.p.chatId}`)).toEqual(['chat:entry:c1', 'chat:entry:c2', 'chat:busy:c2'])
     expect(p.events[1].p.entry.t).toBe('permission')
+    // prefs: only that the theme changed crosses, never the prefs themselves
+    phone.event('prefs:changed', { relay: 'secret' })
+    phone.event('prefs:changed', { darkTheme: 'nord', relay: 'secret' })
+    await until(() => p.events.length >= 4)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(p.events.slice(3)).toEqual([{ ev: 'look:changed', p: null }])
 
     // revoked: dropped, and refused next time
     const gone = new Promise((ok) => p.ws.addEventListener('close', ok))

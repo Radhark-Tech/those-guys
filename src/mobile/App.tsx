@@ -1,8 +1,9 @@
 // The phone page: Home (what needs you, what's working, today's meetings, open tasks), then Chats, Files, Meetings and
 // Tasks; one chat at a time. Dense on purpose: a phone shows a lot at once (design/phone.html).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { ChatMeta, LogEntry, Meeting, PermissionDecision, Question, StoredItem, Task } from '../../shared/types'
-import { QUICK } from '../../shared/types'
+import type { ChatMeta, LogEntry, Meeting, ModelChoice, RateLimit, PermissionDecision, Provider, Question, StoredItem, Task } from '../../shared/types'
+import { AGENT_NAME, DARK_THEMES, LIGHT_THEMES, QUICK, type Surfaces } from '../../shared/types'
+import { computerLook, getSkin, setComputerLook, setSkin, type Look } from './skin'
 import type { LinkState } from './link'
 import { ago, canDictate, extOf, fetchBlob, imgUrl, isImage, link, md, meetUrl, mimeOf, outUrl, size, upload, useBlobUrl, useDictation, useLive } from './data'
 import { dateLocale, t } from '../../shared/i18n'
@@ -12,8 +13,9 @@ type Project = { id: string; name: string; color: string }
 type RemoteChat = { id: string; projectId: string; title: string; busy: boolean; needs: boolean; done: boolean; doing?: string; at: number }
 type RemoteFile = { pid: string; name: string; ts: number; size: number }
 type Tab = 'home' | 'chats' | 'files' | 'meetings' | 'tasks'
-type ChatList = { projects: Project[]; chats: RemoteChat[]; me?: string }
-type Screen = { chat: string } | { file: RemoteFile } | { meeting: string } | null
+type ChatList = { projects: Project[]; chats: RemoteChat[]; me?: string; look?: Partial<Look> }
+type RemoteAccount = { id: string; label: string; provider: Provider; models: { id: string; label: string; efforts: string[] }[] }
+type Screen = { chat: string } | { file: RemoteFile } | { meeting: string } | { settings: true } | null
 
 // ---- icons -------------------------------------------------------------------------------------------------------
 
@@ -38,6 +40,8 @@ const P: Record<string, ReactNode> = {
   plan: <path d="M6 5h12M6 10h12M6 15h8M6 20h5" />,
   home: <><path d="M4 11l8-7 8 7" /><path d="M6 9.5V20h12V9.5" /></>,
   next: <path d="M9 5l7 7-7 7" />,
+  gear: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></>,
+  spark: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z" />,
 }
 const I = ({ n, s }: { n: string; s?: boolean }) => <svg className={s ? 'i s' : 'i'} viewBox="0 0 24 24" aria-hidden>{P[n]}</svg>
 
@@ -60,7 +64,9 @@ export function App() {
   const [tab, setTab] = useState<Tab>('home')
   const [screen, setScreen] = useState<Screen>(null)
   const [newChat, setNewChat] = useState(false)
-  const [chats] = useLive(() => link.call<ChatList>('remote:chats'), ['chat:busy', 'chat:meta', 'quick:changed', 'chat:entry'], [st.s === 'online'])
+  const [pid, setPid] = useState<string | null>(null) // the Chats tab's project filter; Home's project tiles set it
+  const [chats] = useLive(() => link.call<ChatList>('remote:chats'), ['chat:busy', 'chat:meta', 'quick:changed', 'chat:entry', 'look:changed'], [st.s === 'online'])
+  useEffect(() => setComputerLook(chats?.look), [chats?.look])
 
   // the hardware back button / swipe closes what's open
   useEffect(() => {
@@ -77,8 +83,9 @@ export function App() {
   const body = screen && 'chat' in screen ? <ChatView id={screen.chat} projects={projects} close={close} openFile={(f) => open({ file: f })} />
     : screen && 'file' in screen ? <Viewer f={screen.file} projects={projects} close={close} />
       : screen && 'meeting' in screen ? <MeetingView id={screen.meeting} close={close} />
-        : tab === 'home' ? <Home data={chats} open={(id) => open({ chat: id })} openMeeting={(id) => open({ meeting: id })} start={() => setNewChat(true)} go={setTab} />
-        : tab === 'chats' ? <Chats data={chats} open={(id) => open({ chat: id })} start={() => setNewChat(true)} />
+      : screen && 'settings' in screen ? <Settings close={close} />
+        : tab === 'home' ? <Home data={chats} open={(id) => open({ chat: id })} openMeeting={(id) => open({ meeting: id })} start={() => setNewChat(true)} go={setTab} openProject={(id) => (setPid(id), setTab('chats'))} settings={() => open({ settings: true })} />
+        : tab === 'chats' ? <Chats data={chats} pid={pid} setPid={setPid} open={(id) => open({ chat: id })} start={() => setNewChat(true)} />
           : tab === 'files' ? <Files projects={projects} open={(f) => open({ file: f })} />
             : tab === 'meetings' ? <Meetings open={(id) => open({ meeting: id })} />
               : <Tasks />
@@ -87,8 +94,9 @@ export function App() {
       {body}
       {!screen && (
         <nav className="tabs">
-          {([['home', 'home', t('Home')], ['chats', 'chat', t('Chats')], ['files', 'file', t('Files')], ['meetings', 'meet', t('Meetings')], ['tasks', 'task', t('Tasks')]] as const).map(([id, icon, label]) => (
-            <button key={id} className={tab === id ? 'tab cur' : 'tab'} onClick={() => setTab(id)} aria-current={tab === id}>
+          {/* Chats, the most used, sits in the middle in a circle */}
+          {([['home', 'home', t('Home')], ['files', 'file', t('Files')], ['chats', 'chat', t('Chats')], ['meetings', 'meet', t('Meetings')], ['tasks', 'task', t('Tasks')]] as const).map(([id, icon, label]) => (
+            <button key={id} className={`tab${id === 'chats' ? ' hub' : ''}${tab === id ? ' cur' : ''}`} onClick={() => setTab(id)} aria-current={tab === id}>
               <I n={icon} />{label}{id === 'chats' && needs > 0 && <span className="n">{needs}</span>}
             </button>
           ))}
@@ -154,9 +162,10 @@ const greeting = (name?: string) => {
 }
 
 /** One glance: what needs you, what's working, today's meetings and the next tasks, with a box to start something. */
-function Home({ data, open, openMeeting, start, go }: { data: ChatList | null; open: (id: string) => void; openMeeting: (id: string) => void; start: () => void; go: (t: Tab) => void }) {
+function Home({ data, open, openMeeting, start, go, openProject, settings }: { data: ChatList | null; open: (id: string) => void; openMeeting: (id: string) => void; start: () => void; go: (t: Tab) => void; openProject: (id: string) => void; settings: () => void }) {
   const [meetings] = useLive(() => link.call<Meeting[]>('meetings:list'), ['meetings:changed'])
   const [tasks, reload] = useLive(() => link.call<Task[]>('tasks:list'), ['meetings:changed'])
+  const [photo] = useLive(() => link.call<string>('remote:photo'), [])
   const chats = data?.chats ?? []
   const needs = chats.filter((c) => c.needs)
   const working = chats.filter((c) => c.busy && !c.needs)
@@ -165,6 +174,10 @@ function Home({ data, open, openMeeting, start, go }: { data: ChatList | null; o
   const todays = past.filter((m) => new Date(m.startedAt).toDateString() === today)
   const shownMeetings = (todays.length ? todays : past).slice(0, 3)
   const open_ = (tasks ?? []).filter((x) => !x.done)
+  // the projects worked in last: each one's newest chat, newest first
+  const last = new Map<string, RemoteChat[]>()
+  for (const c of [...chats].sort((a, b) => b.at - a.at)) last.set(c.projectId, [...(last.get(c.projectId) ?? []), c])
+  const recent = [...last].slice(0, 6)
   const line = [needs.length && t('{n} need you', { n: needs.length }), working.length && t('{n} working', { n: working.length })].filter(Boolean).join(' · ')
   const chat = (c: RemoteChat) => (
     <button key={c.id} className="r" onClick={() => open(c.id)}>
@@ -175,11 +188,14 @@ function Home({ data, open, openMeeting, start, go }: { data: ChatList | null; o
   )
   return (
     <>
-      <Top brand title="those guys"><button className="ib pri" onClick={start} aria-label={t('New chat')}><I n="plus" /></button></Top>
+      <Top brand title="those guys"><button className="ib" onClick={settings} aria-label={t('Settings')}><I n="gear" /></button><button className="ib pri" onClick={start} aria-label={t('New chat')}><I n="plus" /></button></Top>
       <main className="body home">
         <section className="hello">
-          <h1>{greeting(data?.me)}</h1>
-          <p>{data ? line || t('Nothing needs you right now.') : t('Loading…')}</p>
+          <div>
+            <h1>{greeting(data?.me)}</h1>
+            <p>{data ? line || t('Nothing needs you right now.') : t('Loading…')}</p>
+          </div>
+          {photo?.startsWith('data:image/') && <img className="me" src={photo} alt="" />}
         </section>
         <button className="askbox" onClick={start}>
           <span>{t('What should your agents do?')}</span>
@@ -187,6 +203,21 @@ function Home({ data, open, openMeeting, start, go }: { data: ChatList | null; o
         </button>
         {!!needs.length && <Card title={t('Needs you')} tone="warn" more={() => go('chats')}>{needs.slice(0, 4).map(chat)}</Card>}
         {!!working.length && <Card title={t('Working')} more={() => go('chats')}>{working.slice(0, 4).map(chat)}</Card>}
+        {!!recent.length && (
+          <section className="tiles">
+            {recent.map(([id, cs]) => {
+              const p = data!.projects.find((x) => x.id === id)
+              const live = cs.filter((c) => c.busy).length
+              return (
+                <button key={id} className="tile" onClick={() => openProject(id)}>
+                  <span className="dot" style={{ background: `var(${p?.color ?? '--faint'})` }} />
+                  <b>{projName(data!.projects, id)}</b>
+                  <span className="m">{live ? t('{n} working', { n: live }) : ago(cs[0].at)}</span>
+                </button>
+              )
+            })}
+          </section>
+        )}
         {!!shownMeetings.length && (
           <Card title={todays.length ? t('Today') : t('Latest meetings')} more={() => go('meetings')}>
             {shownMeetings.map((m) => (
@@ -229,8 +260,7 @@ const tick = (x: Task, reload: () => void) => {
   void run.then(reload, err)
 }
 
-function Chats({ data, open, start }: { data: ChatList | null; open: (id: string) => void; start: () => void }) {
-  const [pid, setPid] = useState<string | null>(null)
+function Chats({ data, pid, setPid, open, start }: { data: ChatList | null; pid: string | null; setPid: (id: string | null) => void; open: (id: string) => void; start: () => void }) {
   const list = (data?.chats ?? []).filter((c) => !pid || c.projectId === pid)
   const live = list.filter((c) => c.busy).sort((a, b) => Number(b.needs) - Number(a.needs))
   const rest = list.filter((c) => !c.busy)
@@ -246,7 +276,7 @@ function Chats({ data, open, start }: { data: ChatList | null; open: (id: string
   )
   return (
     <>
-      <Top brand title={t('Chats')}><button className="ib pri" onClick={start} aria-label={t('New chat')}><I n="plus" /></button></Top>
+      <Top brand title={t('Chats')} />
       <Chips projects={data?.projects ?? []} cur={pid} set={setPid} />
       <main className="body">
         {!data && <p className="empty">{t('Loading…')}</p>}
@@ -255,6 +285,7 @@ function Chats({ data, open, start }: { data: ChatList | null; open: (id: string
         {rest.map(row)}
         {data && !list.length && <p className="empty">{t('No chats yet.')}</p>}
       </main>
+      <button className="fab" onClick={start} aria-label={t('New chat')}><I n="plus" /></button>
     </>
   )
 }
@@ -295,7 +326,7 @@ function ChatView({ id, projects, close, openFile }: { id: string; projects: Pro
       </main>
       {c.busy && !prompt && <div className="doing"><span className="spin" />{c.meta.doing ?? t('Working…')}</div>}
       {prompt && <Dock e={prompt} />}
-      <Composer pid={c.meta.projectId} busy={c.busy} id={id} />
+      <Composer key={id} pid={c.meta.projectId} busy={c.busy} id={id} model={c.meta.model} />
     </>
   )
 }
@@ -418,9 +449,14 @@ function Ask({ e }: { e: Extract<LogEntry, { t: 'question' }> }) {
 }
 
 /** Text, images and the mic; while the agent works, what you send steers it, and the stop button interrupts. */
-function Composer({ pid, busy, id, onSend }: { pid: string; busy?: boolean; id?: string; onSend?: (text: string, images: string[]) => Promise<unknown> }) {
-  const [text, setText] = useState('')
-  const [imgs, setImgs] = useState<string[]>([])
+function Composer({ pid, busy, id, model, onSend }: { pid: string; busy?: boolean; id?: string; model?: ModelChoice; onSend?: (text: string, images: string[]) => Promise<unknown> }) {
+  // a draft per chat (and per project for a new one), kept on this phone until it's sent
+  const key = `tg-draft:${id ?? `new:${pid}`}`
+  const draft = useMemo(() => { try { return JSON.parse(localStorage.getItem(key) ?? '') as { text: string; imgs: string[] } } catch { return null } }, [key])
+  const [text, setText] = useState(draft?.text ?? '')
+  const [picking, setPicking] = useState(false)
+  const [imgs, setImgs] = useState<string[]>(draft?.imgs ?? [])
+  useEffect(() => { if (text || imgs.length) localStorage.setItem(key, JSON.stringify({ text, imgs })); else localStorage.removeItem(key) }, [key, text, imgs])
   const [sending, setSending] = useState(false)
   const dict = useDictation(setText)
   const file = useRef<HTMLInputElement>(null)
@@ -458,6 +494,7 @@ function Composer({ pid, busy, id, onSend }: { pid: string; busy?: boolean; id?:
       {!!imgs.length && <div className="imgs">{imgs.map((n) => <button key={n} onClick={() => setImgs((x) => x.filter((y) => y !== n))} aria-label={t('Remove image')}><Img name={n} /></button>)}</div>}
       {dict.on && <div className="doing listen"><span className="wave"><i /><i /><i /><i /><i /></span>{t('Listening…')}</div>}
       <div className="composer">
+        {model && id && <button className="round" onClick={() => setPicking(true)} aria-label={t('Change model')}><I n="spark" /></button>}
         <button className="round" onClick={() => file.current?.click()} aria-label={t('Add image')}><I n="img" /></button>
         <input ref={file} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={(e) => (void pick(e.target.files), (e.target.value = ''))} />
         <textarea ref={area} className="field" rows={1} value={text} placeholder={busy ? t('Steer this turn…') : t('Message…')} onChange={(e) => setText(e.target.value)} />
@@ -466,6 +503,43 @@ function Composer({ pid, busy, id, onSend }: { pid: string; busy?: boolean; id?:
           ? <button className="round stop" onClick={() => link.call('chats:interrupt', id).catch(err)} aria-label={t('Stop')}><I n="stop" /></button>
           : <button className="round send" disabled={sending || (!text.trim() && !imgs.length)} onClick={go} aria-label={t('Send')}><I n="up" /></button>}
       </div>
+      {picking && model && id && <Models id={id} cur={model} close={() => setPicking(false)} />}
+    </div>
+  )
+}
+
+/** Fullscreen: every agent account's models; tap one to switch this chat, the current one shows its efforts. */
+function Models({ id, cur, close }: { id: string; cur: ModelChoice; close: () => void }) {
+  const [list, , error] = useLive(() => link.call<RemoteAccount[]>('remote:models'), [])
+  const set = (m: ModelChoice) => link.call('chats:model', id, m).catch(err)
+  const pick = (a: RemoteAccount, m: RemoteAccount['models'][number]) => {
+    const effort = m.efforts.includes(cur.effort) ? cur.effort : m.efforts.includes('high') ? 'high' : m.efforts[0] ?? 'medium'
+    void set({ accountId: a.id, model: m.id, effort }).then(close)
+  }
+  return (
+    <div className="full" role="dialog" aria-label={t('Change model')}>
+      <Top title={t('Model')} back={close} />
+      <main className="body">
+        {!list && !error && <p className="empty">{t('Loading…')}</p>}
+        {error && <p className="empty">{error}</p>}
+        {list?.map((a) => (
+          <section key={a.id}>
+            <div className="sec">{list.filter((x) => x.provider === a.provider).length > 1 ? `${AGENT_NAME[a.provider]} · ${a.label}` : AGENT_NAME[a.provider]}</div>
+            {a.models.map((m) => {
+              const on = cur.accountId === a.id && cur.model === m.id
+              return (
+                <div key={m.id} className={on ? 'r mdl on' : 'r mdl'}>
+                  <button className="t" onClick={() => (on ? close() : pick(a, m))}><b>{m.label}</b></button>
+                  {on && <I n="check" s />}
+                  {on && m.efforts.length > 1 && (
+                    <div className="opts">{m.efforts.map((e) => <button key={e} className={cur.effort === e ? 'opt on' : 'opt'} onClick={() => void set({ ...cur, effort: e }).then(close)}>{e}</button>)}</div>
+                  )}
+                </div>
+              )
+            })}
+          </section>
+        ))}
+      </main>
     </div>
   )
 }
@@ -482,6 +556,79 @@ function NewChat({ projects, close, opened }: { projects: Project[]; close: () =
         <Composer key={pid} pid={pid} onSend={async (text, images) => opened((await link.call<ChatMeta>('remote:newChat', pid, text, images)).id)} />
       </div>
     </div>
+  )
+}
+
+// ---- settings ----------------------------------------------------------------------------------------------------
+
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
+const Swatch = ({ p }: { p: Surfaces }) => <span className="sw" style={{ background: p.bg, borderColor: p.line2 }}><i style={{ background: p.pane }} /><i style={{ background: p.text }} /><i style={{ background: p.icon }} /></span>
+
+/** This phone's look: the computer's, or its own mode and palettes. */
+function Settings({ close }: { close: () => void }) {
+  const [own, setOwn] = useState(getSkin().own)
+  const save = (o: Look | undefined) => (setSkin({ own: o }), setOwn(o))
+  const l = own ?? computerLook()
+  const pal = <K extends 'light' | 'dark'>(k: K, list: Record<string, Surfaces>) => (
+    <>
+      <div className="sec">{k === 'light' ? t('Light theme') : t('Dark theme')}</div>
+      <div className="skins">
+        {Object.entries(list).map(([n, p]) => (
+          <button key={n} className={l[k] === n ? 'skin on' : 'skin'} disabled={!own} onClick={() => save({ ...l, [k]: n })}><Swatch p={p} />{cap(n)}</button>
+        ))}
+      </div>
+    </>
+  )
+  return (
+    <>
+      <Top title={t('Settings')} back={close} />
+      <main className="body set">
+        <div className="sec">{t('Appearance')}</div>
+        <button className="r" onClick={() => save(own ? undefined : computerLook())}>
+          <span className="t"><b>{t('Same as your computer')}</b><span className="m">{t('Follows the theme set in those guys on your computer.')}</span></span>
+          <span className={own ? 'sw-tog' : 'sw-tog on'} />
+        </button>
+        <div className={own ? 'seg' : 'seg off'}>
+          {(['auto', 'light', 'dark'] as const).map((m) => <button key={m} className={l.mode === m ? 'cur' : ''} disabled={!own} onClick={() => save({ ...l, mode: m })}>{m === 'auto' ? t('Auto') : m === 'light' ? t('Light') : t('Dark')}</button>)}
+        </div>
+        {pal('light', LIGHT_THEMES)}
+        {pal('dark', DARK_THEMES)}
+        <Usage />
+      </main>
+    </>
+  )
+}
+
+/** Plan usage per agent account, as the computer's Usage popup shows it; asks the agents again on open. */
+function Usage() {
+  const [accounts] = useLive(() => link.call<RemoteAccount[]>('remote:models'), [])
+  const [limits] = useLive(() => link.call<Record<string, RateLimit>>('limits:get'), ['limits'])
+  const [updating, setUpdating] = useState(true)
+  useEffect(() => void link.call('limits:refresh').catch(() => {}).finally(() => setUpdating(false)), [])
+  return (
+    <>
+      <div className="sec">{t('Usage')}{updating && <small> · {t('updating…')}</small>}</div>
+      {accounts?.map((a) => {
+        const rows = Object.values(limits ?? {}).filter((l) => l.accountId === a.id)
+        return (
+          <div key={a.id} className="r use">
+            <span className="t"><b>{AGENT_NAME[a.provider]}{accounts.filter((x) => x.provider === a.provider).length > 1 ? ` · ${a.label}` : ''}</b>
+              {rows.length ? rows.map((l) => {
+                const v = l.utilization != null ? Math.round(l.utilization * 100) : null
+                return (
+                  <span key={l.kind} className="bar">
+                    <span className="k">{l.kind.replace('five_hour', '5h').replace('seven_day', t('week'))}</span>
+                    <span className="track"><i style={{ width: `${v ?? 0}%`, background: v != null && v >= 90 ? 'var(--err)' : v != null && v >= 70 ? 'var(--warn)' : 'var(--brand)' }} /></span>
+                    <b>{v != null ? `${v}%` : l.status}</b>
+                    {l.resetsAt && <span className="m">{t('resets {date}', { date: new Date(l.resetsAt * 1000).toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }) })}</span>}
+                  </span>
+                )
+              }) : <span className="m">{a.provider === 'opencode' || a.provider === 'antigravity' ? t('No plan limits reported.') : t('Shows up after the first reply.')}</span>}
+            </span>
+          </div>
+        )
+      })}
+    </>
   )
 }
 

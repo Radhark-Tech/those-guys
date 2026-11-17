@@ -30,6 +30,8 @@ export interface RemoteChat { id: string; projectId: string; title: string; busy
 /** How often the computer pings the relay; silence for 2.5 of these means the socket is dead. */
 export const HEARTBEAT = 20_000
 
+export interface RemoteAccount { id: string; label: string; provider: string; models: { id: string; label: string; efforts: string[] }[] }
+
 export interface PhoneDeps {
   read: () => PhoneFile
   write: (f: PhoneFile) => void
@@ -45,6 +47,12 @@ export interface PhoneDeps {
   files: () => RemoteFile[]
   newChat: (projectId: string, text: string, images: string[]) => Promise<ChatMeta>
   saveImage: (projectId: string, data: Uint8Array, ext: string) => string
+  /** The person's picture from a connected Google account: a data URL, '' for none. */
+  photo?: () => string
+  /** The computer's theme, which the phone follows unless it picked its own. */
+  look?: () => { mode: 'auto' | 'light' | 'dark'; light?: string; dark?: string }
+  /** The agent accounts and their models, for the phone's model picker. */
+  models?: () => RemoteAccount[]
   asset: (url: string) => Promise<Uint8Array | null>
   /** The Settings section follows this. */
   changed: (s: PhoneState) => void
@@ -55,9 +63,9 @@ export interface PhoneDeps {
 }
 
 /** Passed straight to the window's own handlers. */
-export const PASS = new Set<CallName>(['chats:get', 'chats:send', 'chats:steer', 'chats:interrupt', 'chats:permission', 'chats:answer', 'chats:plan', 'meetings:list', 'meetings:get', 'tasks:list', 'tasks:issues', 'tasks:mark', 'tasks:edit', 'meetings:done'])
+export const PASS = new Set<CallName>(['chats:get', 'chats:send', 'chats:steer', 'chats:interrupt', 'chats:permission', 'chats:answer', 'chats:plan', 'chats:model', 'limits:get', 'limits:refresh', 'meetings:list', 'meetings:get', 'tasks:list', 'tasks:issues', 'tasks:mark', 'tasks:edit', 'meetings:done'])
 /** Events a phone hears; `chat:entry` only for the chat it watches, or when a chat needs someone or ends a turn. */
-const EVENTS = new Set(['chat:busy', 'chat:meta', 'chat:error', 'chat:reload', 'quick:changed', 'meetings:changed'])
+const EVENTS = new Set(['look:changed', 'limits', 'chat:busy', 'chat:meta', 'chat:error', 'chat:reload', 'quick:changed', 'meetings:changed'])
 /** The largest file a phone opens: it crosses in 256 KiB records. */
 const MAX_ASSET = 40 * 1024 * 1024
 const LOUD: LogEntry['t'][] = ['permission', 'question', 'plan', 'permission_done', 'question_done', 'plan_done', 'turn_end', 'error']
@@ -278,9 +286,13 @@ export function createPhone(deps: PhoneDeps) {
         return deps.saveImage(pid, data, ext)
       }
       case 'remote:chats':
-        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '' }
+        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '', look: deps.look?.() }
       case 'remote:files':
         return deps.files()
+      case 'remote:photo':
+        return deps.photo?.() ?? ''
+      case 'remote:models':
+        return deps.models?.() ?? []
       case 'remote:newChat': {
         const [pid, text, images] = args
         if (!str(pid, 200) || !str(text) || !text.trim() || (images !== undefined && !strs(images))) throw new Error('remote:newChat: bad arguments')
@@ -307,6 +319,8 @@ export function createPhone(deps: PhoneDeps) {
   /** From chats.send: what phones hear. */
   function event(ch: string, payload: any) {
     if (!sessions.size) return
+    // only that the theme changed: the rest of prefs stays on the computer
+    if (ch === 'prefs:changed' && payload && ['theme', 'lightTheme', 'darkTheme'].some((k) => k in payload)) return event('look:changed', null)
     for (const s of sessions.values()) {
       if (!s.ch) continue
       if (EVENTS.has(ch) || (ch === 'chat:entry' && (payload?.chatId === s.watch || LOUD.includes(payload?.entry?.t)))) post(s, { ev: ch, p: payload })

@@ -764,11 +764,14 @@ const phone = createPhone({
   projects: () => [{ id: QUICK, name: 'Desk', color: '--claude' }, ...projects.filter((p) => !p.closed).map(({ id, name, color }) => ({ id, name, color }))],
   chats: remoteChats,
   me: () => getPrefs().name ?? '',
+  photo: () => getPrefs().photo ?? '',
+  look: () => { const p = getPrefs(); return { mode: !p.theme || p.theme === 'system' ? 'auto' : p.theme, light: p.lightTheme, dark: p.darkTheme } },
   files: () => [QUICK, ...projects.filter((p) => !p.closed).map((p) => p.id)]
     .flatMap((pid) => { try { return chats.outFiles(pid).slice(0, 100).map((f) => ({ pid, ...f })) } catch { return [] } })
     .sort((a, b) => b.ts - a.ts)
     .slice(0, 200),
   newChat: phoneChat,
+  models: () => accounts.listAccounts().map((a) => ({ id: a.id, label: a.label, provider: a.provider, models: modelsFor(a).map(({ id, label, efforts }) => ({ id, label, efforts })) })),
   saveImage: (pid, data, ext) => chats.saveImage(pid, data, ext),
   asset: async (url) => {
     const file = assetFile(new URL(url))

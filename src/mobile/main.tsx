@@ -4,6 +4,9 @@ import { setLang } from '../../shared/i18n'
 import { link } from './data'
 import { App } from './App'
 import './mobile.css'
+import { applySkin } from './skin'
+
+applySkin()
 
 setLang(/^pt/i.test(navigator.language) ? 'pt-BR' : 'en')
 document.documentElement.lang = /^pt/i.test(navigator.language) ? 'pt-BR' : 'en'
