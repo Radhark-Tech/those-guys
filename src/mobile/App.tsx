@@ -1,11 +1,11 @@
 // The phone page: Home (what needs you, what's working, today's meetings, open tasks), then Chats, Files, Meetings and
 // Tasks; one chat at a time. Dense on purpose: a phone shows a lot at once (design/phone.html).
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { ChatMeta, LogEntry, Meeting, ModelChoice, RateLimit, PermissionDecision, Provider, Question, StoredItem, Task } from '../../shared/types'
 import { AGENT_NAME, DARK_THEMES, LIGHT_THEMES, QUICK, type Surfaces } from '../../shared/types'
 import { computerLook, getSkin, setComputerLook, setSkin, type Look } from './skin'
 import type { LinkState } from './link'
-import { ago, canDictate, extOf, fetchBlob, imgUrl, isImage, link, md, meetUrl, mimeOf, outUrl, size, upload, useBlobUrl, useDictation, useLive } from './data'
+import { ago, cached, canDictate, extOf, fetchBlob, imgUrl, isImage, keep, link, md, meetUrl, mimeOf, outUrl, size, upload, useBlobUrl, useDictation, useLive } from './data'
 import { dateLocale, t } from '../../shared/i18n'
 import logo from './logo.png'
 
@@ -56,53 +56,126 @@ function toast(text: string) {
 }
 const err = (e: unknown) => toast(String((e as Error)?.message ?? e))
 
+// ---- motion: iOS-like pushes, sheets and the edge swipe back ----------------------------------------------------
+
+/** How long to wait for a CSS animation of `ms` (none when the phone asks for reduced motion). */
+const motion = (ms: number) => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms)
+
+/** A drag from the left edge slides the top screen away with the finger; let go past a third (or flick) and it pops. */
+function useEdgeSwipe(stage: RefObject<HTMLDivElement | null>, on: boolean, pop: () => void) {
+  const popRef = useRef(pop)
+  popRef.current = pop
+  useEffect(() => {
+    const el = stage.current
+    if (!el || !on) return
+    let s: { x: number; y: number; t: number; dir?: 'x' | 'y'; p: number } | null = null
+    const start = (e: TouchEvent) => { const p = e.touches[0]; s = p.clientX < 40 && !el.classList.contains('leaving') ? { x: p.clientX, y: p.clientY, t: e.timeStamp, p: 0 } : null }
+    const move = (e: TouchEvent) => {
+      if (!s) return
+      const p = e.touches[0], x = p.clientX - s.x, y = p.clientY - s.y
+      if (!s.dir && Math.hypot(x, y) > 8) (s.dir = x > Math.abs(y) ? 'x' : 'y'), s.dir === 'x' && el.classList.add('drag')
+      if (s.dir !== 'x') return
+      e.preventDefault()
+      s.p = Math.max(0, x) / el.clientWidth
+      el.style.setProperty('--p', String(s.p))
+    }
+    const end = (e: TouchEvent) => {
+      if (s?.dir === 'x') {
+        el.classList.remove('drag')
+        const fast = (s.p * el.clientWidth) / (e.timeStamp - s.t) > 0.5
+        if (s.p > 0.33 || (fast && s.p > 0.05)) popRef.current()
+        else el.style.setProperty('--p', '0')
+      }
+      s = null
+    }
+    el.addEventListener('touchstart', start, { passive: true })
+    el.addEventListener('touchmove', move, { passive: false })
+    el.addEventListener('touchend', end)
+    el.addEventListener('touchcancel', end)
+    return () => (el.removeEventListener('touchstart', start), el.removeEventListener('touchmove', move), el.removeEventListener('touchend', end), el.removeEventListener('touchcancel', end))
+  }, [on])
+}
+
+/** A sheet or modal that slides away before it unmounts: [closing, close]. */
+function useExit(done: () => void, ms = 280): [boolean, () => void] {
+  const [out, setOut] = useState(false)
+  return [out, () => { if (!out) (setOut(true), setTimeout(done, motion(ms))) }]
+}
+
 // ---- the shell ---------------------------------------------------------------------------------------------------
 
 export function App() {
   const [st, setSt] = useState<LinkState>(link.state())
   useEffect(() => link.watch(setSt), [])
-  const [tab, setTab] = useState<Tab>('home')
-  const [screen, setScreen] = useState<Screen>(null)
+  const [tab, setTab] = useState<Tab>(() => cached<Tab>('tab') ?? 'home')
+  // pushed screens, iOS style: each slides in over the one below, which stays mounted (and keeps its scroll)
+  const [stack, setStack] = useState<NonNullable<Screen>[]>(() => (history.state?.s ? (cached<NonNullable<Screen>[]>('stack') ?? []).slice(0, history.state.s) : []))
+  useEffect(() => keep('tab', tab), [tab])
+  useEffect(() => keep('stack', stack), [stack])
   const [newChat, setNewChat] = useState(false)
   const [pid, setPid] = useState<string | null>(null) // the Chats tab's project filter; Home's project tiles set it
-  const [chats] = useLive(() => link.call<ChatList>('remote:chats'), ['chat:busy', 'chat:meta', 'quick:changed', 'chat:entry', 'look:changed'], [st.s === 'online'])
+  const [chats] = useLive(() => link.call<ChatList>('remote:chats'), ['chat:busy', 'chat:meta', 'quick:changed', 'chat:entry', 'look:changed'], [st.s === 'online'], 'chats')
   useEffect(() => setComputerLook(chats?.look), [chats?.look])
 
-  // the hardware back button / swipe closes what's open
+  // history holds the depth: back (our button, the edge swipe, the browser's own gesture) pops one screen.
+  // --p on the stage is how far the top screen has slid away (0..1); CSS moves both it and the one below from it.
+  const stage = useRef<HTMLDivElement>(null)
+  const ours = useRef(false) // this pop already slid out; the browser's own swipe animates itself, so it snaps
   useEffect(() => {
-    const pop = () => setScreen(null)
+    const pop = () => {
+      const el = stage.current
+      if (!ours.current && el) (el.classList.add('snap'), requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('snap'))))
+      ours.current = false
+      setStack((s) => s.slice(0, history.state?.s ?? 0))
+    }
     window.addEventListener('popstate', pop)
     return () => window.removeEventListener('popstate', pop)
   }, [])
-  const open = (s: Screen) => (history.pushState({ s: 1 }, ''), setScreen(s))
-  const close = () => (history.state?.s ? history.back() : setScreen(null))
+  useLayoutEffect(() => stage.current?.style.setProperty('--p', '0'), [stack.length])
+  const open = (s: NonNullable<Screen>) => (history.pushState({ s: stack.length + 1 }, ''), setStack((x) => [...x, s]))
+  const finish = () => (history.state?.s ? ((ours.current = true), history.back()) : setStack((s) => s.slice(0, -1)))
+  const close = () => {
+    const el = stage.current
+    if (!el || el.classList.contains('leaving')) return
+    el.classList.add('leaving')
+    el.style.setProperty('--p', '1')
+    setTimeout(() => (el.classList.remove('leaving'), finish()), motion(340))
+  }
+  useEdgeSwipe(stage, stack.length > 0, close)
 
-  if (st.s !== 'online') return <Gate st={st} />
+  // reconnecting keeps what's on screen (a strip says so); the gate is for pairing, or nothing to show yet
+  if (st.s === 'unpaired' || st.s === 'pairing' || st.s === 'denied' || (st.s !== 'online' && !chats)) return <Gate st={st} />
   const projects = chats?.projects ?? []
   const needs = chats?.chats.filter((c) => c.needs).length ?? 0
-  const body = screen && 'chat' in screen ? <ChatView id={screen.chat} projects={projects} close={close} openFile={(f) => open({ file: f })} />
-    : screen && 'file' in screen ? <Viewer f={screen.file} projects={projects} close={close} />
-      : screen && 'meeting' in screen ? <MeetingView id={screen.meeting} close={close} />
-      : screen && 'settings' in screen ? <Settings close={close} />
-        : tab === 'home' ? <Home data={chats} open={(id) => open({ chat: id })} openMeeting={(id) => open({ meeting: id })} start={() => setNewChat(true)} go={setTab} openProject={(id) => (setPid(id), setTab('chats'))} settings={() => open({ settings: true })} />
+  const view = (s: NonNullable<Screen>) => 'chat' in s ? <ChatView id={s.chat} close={close} openFile={(f) => open({ file: f })} />
+    : 'file' in s ? <Viewer f={s.file} projects={projects} close={close} />
+      : 'meeting' in s ? <MeetingView id={s.meeting} close={close} />
+        : <Settings close={close} />
+  const body = tab === 'home' ? <Home data={chats} open={(id) => open({ chat: id })} openMeeting={(id) => open({ meeting: id })} start={() => setNewChat(true)} go={setTab} openProject={(id) => (setPid(id), setTab('chats'))} settings={() => open({ settings: true })} />
         : tab === 'chats' ? <Chats data={chats} pid={pid} setPid={setPid} open={(id) => open({ chat: id })} start={() => setNewChat(true)} />
           : tab === 'files' ? <Files projects={projects} open={(f) => open({ file: f })} />
             : tab === 'meetings' ? <Meetings open={(id) => open({ meeting: id })} />
               : <Tasks />
   return (
     <div className="ph">
-      {body}
-      {!screen && (
-        <nav className="tabs">
-          {/* Chats, the most used, sits in the middle in a circle */}
-          {([['home', 'home', t('Home')], ['files', 'file', t('Files')], ['chats', 'chat', t('Chats')], ['meetings', 'meet', t('Meetings')], ['tasks', 'task', t('Tasks')]] as const).map(([id, icon, label]) => (
-            <button key={id} className={`tab${id === 'chats' ? ' hub' : ''}${tab === id ? ' cur' : ''}`} onClick={() => setTab(id)} aria-current={tab === id}>
-              <I n={icon} />{label}{id === 'chats' && needs > 0 && <span className="n">{needs}</span>}
-            </button>
-          ))}
-        </nav>
-      )}
-      {newChat && <NewChat projects={projects} close={() => setNewChat(false)} opened={(id) => (setNewChat(false), open({ chat: id }))} />}
+      {st.s !== 'online' && <div className="relink">{st.s === 'offline' ? t('Your computer is offline') : t('Reconnecting…')}</div>}
+      <div className="stage" ref={stage}>
+        <div className={stack.length ? 'layer under' : 'layer'} inert={stack.length > 0}>
+          {body}
+          <nav className="tabs">
+            {/* Chats, the most used, sits in the middle in a circle */}
+            {([['home', 'home', t('Home')], ['files', 'file', t('Files')], ['chats', 'chat', t('Chats')], ['meetings', 'meet', t('Meetings')], ['tasks', 'task', t('Tasks')]] as const).map(([id, icon, label]) => (
+              <button key={id} className={`tab${id === 'chats' ? ' hub' : ''}${tab === id ? ' cur' : ''}`} onClick={() => setTab(id)} aria-current={tab === id}>
+                <I n={icon} />{label}{id === 'chats' && needs > 0 && <span key={needs} className="n">{needs}</span>}
+              </button>
+            ))}
+          </nav>
+        </div>
+        {stack.map((s, i) => (
+          <div key={i} className={i < stack.length - 1 ? 'layer pushed under' : 'layer pushed front'} inert={i < stack.length - 1}>{view(s)}</div>
+        ))}
+      </div>
+      {newChat && <NewChat projects={projects} initial={tab === 'chats' ? pid : null} close={() => setNewChat(false)} opened={(id) => (setNewChat(false), open({ chat: id }))} />}
     </div>
   )
 }
@@ -116,7 +189,9 @@ function Gate({ st }: { st: LinkState }) {
             : ['lock', t('Connecting…'), t('Encrypted end to end. The relay cannot read your chats.'), false]
   return (
     <div className="ph"><div className="center"><div>
-      <div className="badge"><I n={icon} /></div>
+      {st.s === 'connecting'
+        ? <div className="loader"><img src={logo} alt="those guys" /></div>
+        : <div className="badge"><I n={icon} /></div>}
       <h1>{title}</h1>
       <p>{text}</p>
       {st.s === 'pairing' && <div className="code">{st.code.replace(/(\d{3})(\d{3})/, '$1 $2')}</div>}
@@ -148,6 +223,17 @@ function Chips({ projects, cur, set }: { projects: Project[]; cur: string | null
     </div>
   )
 }
+/** A tab's page, iOS style: a large title that scrolls up into a small one on a frosted bar. */
+function Root({ title, sub, brand, children }: { title: string; sub?: ReactNode; brand?: boolean; children: ReactNode }) {
+  const [small, setSmall] = useState(false)
+  return (
+    <main className="body root" onScroll={(e) => setSmall(e.currentTarget.scrollTop > 30)}>
+      <header className={small ? 'top bar on' : 'top bar'}><h2>{title}</h2></header>
+      <div className="big">{brand && <Logo />}<h1>{title}</h1>{sub && <small>{sub}</small>}</div>
+      {children}
+    </main>
+  )
+}
 const projName = (projects: Project[], id: string) => (id === QUICK ? 'Desk' : projects.find((p) => p.id === id)?.name ?? '')
 
 // ---- chats -------------------------------------------------------------------------------------------------------
@@ -163,9 +249,9 @@ const greeting = (name?: string) => {
 
 /** One glance: what needs you, what's working, today's meetings and the next tasks, with a box to start something. */
 function Home({ data, open, openMeeting, start, go, openProject, settings }: { data: ChatList | null; open: (id: string) => void; openMeeting: (id: string) => void; start: () => void; go: (t: Tab) => void; openProject: (id: string) => void; settings: () => void }) {
-  const [meetings] = useLive(() => link.call<Meeting[]>('meetings:list'), ['meetings:changed'])
-  const [tasks, reload] = useLive(() => link.call<Task[]>('tasks:list'), ['meetings:changed'])
-  const [photo] = useLive(() => link.call<string>('remote:photo'), [])
+  const [meetings] = useLive(() => link.call<Meeting[]>('meetings:list'), ['meetings:changed'], [], 'meetings')
+  const [tasks, reload] = useLive(() => link.call<Task[]>('tasks:list'), ['meetings:changed'], [], 'tasks')
+  const [photo] = useLive(() => link.call<string>('remote:photo'), [], [], 'photo')
   const chats = data?.chats ?? []
   const needs = chats.filter((c) => c.needs)
   const working = chats.filter((c) => c.busy && !c.needs)
@@ -260,33 +346,79 @@ const tick = (x: Task, reload: () => void) => {
   void run.then(reload, err)
 }
 
+// when this phone last showed each chat ('' = first run, so older chats don't all light up): a chat that changed since has a reply you haven't read
+const SEEN = 'tg-seen'
+const seenAll = (): Record<string, number> => { try { return JSON.parse(localStorage.getItem(SEEN) ?? '') } catch { const m = { '': Date.now() }; localStorage.setItem(SEEN, JSON.stringify(m)); return m } }
+const markSeen = (id: string, at = Date.now()) => localStorage.setItem(SEEN, JSON.stringify({ ...seenAll(), [id]: at }))
+// ponytail: compares the computer's log time with the phone's clock, 3s slack for drift
+const unread = (c: RemoteChat, seen: Record<string, number>) => !c.busy && c.at > (seen[c.id] ?? seen['']) + 3000
+
 function Chats({ data, pid, setPid, open, start }: { data: ChatList | null; pid: string | null; setPid: (id: string | null) => void; open: (id: string) => void; start: () => void }) {
   const list = (data?.chats ?? []).filter((c) => !pid || c.projectId === pid)
   const live = list.filter((c) => c.busy).sort((a, b) => Number(b.needs) - Number(a.needs))
-  const rest = list.filter((c) => !c.busy)
+  const rest = list.filter((c) => !c.busy && !c.done)
+  const done = list.filter((c) => !c.busy && c.done)
+  const [, redraw] = useState(0)
+  const seen = seenAll()
   const row = (c: RemoteChat) => (
-    <button key={c.id} className={c.needs ? 'r need' : 'r'} onClick={() => open(c.id)}>
-      {c.busy && !c.needs ? <span className="spin" /> : <span className={c.needs ? 'dot warn' : 'dot'} />}
+    <Swipe key={c.id}
+      right={c.done ? t('Mark as not done') : t('Done')}
+      left={unread(c, seen) ? t('Mark as read') : t('Mark as unread')}
+      onRight={() => link.call('remote:done', c.id, !c.done).catch(err)}
+      onLeft={() => (markSeen(c.id, unread(c, seen) ? Date.now() : 0), redraw((n) => n + 1))}>
+    <button className={c.needs ? 'r need' : c.done ? 'r done' : 'r'} onClick={() => open(c.id)}>
+      {c.busy && !c.needs ? <span className="spin" /> : <span className={c.needs ? 'dot warn' : unread(c, seen) ? 'dot ok' : 'dot'} />}
       <span className="t">
         <b>{c.title}</b>
         <span className="m">{c.needs && <span className="tag">{t('Needs you')} · </span>}{c.busy && c.doing && <em>{c.doing} · </em>}{projName(data!.projects, c.projectId)}</span>
       </span>
       <time>{ago(c.at)}</time>
     </button>
+    </Swipe>
   )
   return (
     <>
-      <Top brand title={t('Chats')} />
-      <Chips projects={data?.projects ?? []} cur={pid} set={setPid} />
-      <main className="body">
+      <Root brand title={t('Chats')}>
+        <Chips projects={data?.projects ?? []} cur={pid} set={setPid} />
         {!data && <p className="empty">{t('Loading…')}</p>}
         {live.map(row)}
         {!!live.length && !!rest.length && <div className="sec">{t('Recent')}</div>}
         {rest.map(row)}
+        {!!done.length && <div className="sec">{t('Done')}</div>}
+        {done.map(row)}
         {data && !list.length && <p className="empty">{t('No chats yet.')}</p>}
-      </main>
+      </Root>
       <button className="fab" onClick={start} aria-label={t('New chat')}><I n="plus" /></button>
     </>
+  )
+}
+
+/** A list row you swipe like mail: right for one action, left for the other; a drag that starts up or down scrolls. */
+function Swipe({ right, left, onRight, onLeft, children }: { right: string; left: string; onRight: () => void; onLeft: () => void; children: ReactNode }) {
+  const [dx, setDx] = useState(0)
+  const at = useRef<{ x: number; y: number; dir?: 'x' | 'y' } | null>(null)
+  const swiped = useRef(false)
+  const far = Math.abs(dx) > 72
+  return (
+    <div className="sw" onClickCapture={(e) => { if (swiped.current) (e.stopPropagation(), e.preventDefault(), (swiped.current = false)) }}>
+      {dx !== 0 && <div className={dx > 0 ? `sw-bg r-ok${far ? ' go' : ''}` : `sw-bg l-rd${far ? ' go' : ''}`}>{dx > 0 ? <><I n="check" s />{right}</> : <>{left}<span className="dot ok" /></>}</div>}
+      <div className="sw-fg" style={{ transform: dx ? `translateX(${dx}px)` : undefined, transition: at.current?.dir === 'x' ? 'none' : undefined }}
+        onTouchStart={(e) => { const p = e.touches[0]; at.current = { x: p.clientX, y: p.clientY }; swiped.current = false }}
+        onTouchMove={(e) => {
+          const s = at.current, p = e.touches[0]
+          if (!s) return
+          const x = p.clientX - s.x, y = p.clientY - s.y
+          if (!s.dir && Math.hypot(x, y) > 10) s.dir = Math.abs(x) > Math.abs(y) ? 'x' : 'y'
+          if (s.dir === 'x') setDx(x)
+        }}
+        onTouchEnd={() => {
+          if (at.current?.dir === 'x') ((swiped.current = true), far && (dx > 0 ? onRight() : onLeft()))
+          at.current = null
+          setDx(0)
+        }}>
+        {children}
+      </div>
+    </div>
   )
 }
 
@@ -296,9 +428,20 @@ function openPrompt(entries: LogEntry[]) {
   return entries.findLast((e) => (e.t === 'permission' || (e.t === 'question' && !e.blocked) || e.t === 'plan') && !done.has(e.reqId)) as Extract<LogEntry, { t: 'permission' | 'question' | 'plan' }> | undefined
 }
 
-function ChatView({ id, projects, close, openFile }: { id: string; projects: Project[]; close: () => void; openFile: (f: RemoteFile) => void }) {
-  const [c, setC] = useState<{ meta: ChatMeta; entries: LogEntry[]; busy: boolean } | null>(null)
-  const load = () => link.call<{ meta: ChatMeta; entries: LogEntry[]; busy: boolean }>('chats:get', id).then(setC, err)
+function ChatView({ id, close, openFile }: { id: string; close: () => void; openFile: (f: RemoteFile) => void }) {
+  type C = { meta: ChatMeta; entries: LogEntry[]; busy: boolean }
+  const [c, setC] = useState<C | null>(() => { const k = cached<C>('chat'); return k?.meta.id === id ? k : null })
+  const load = () => link.call<C>('chats:get', id).then(setC, err)
+  // one chat kept (the last open), saved on leaving the page or the chat rather than on every entry
+  const cur = useRef(c)
+  cur.current = c
+  useEffect(() => {
+    const save = () => void (cur.current && keep('chat', cur.current))
+    const hide = () => document.visibilityState === 'hidden' && save()
+    document.addEventListener('visibilitychange', hide)
+    markSeen(id)
+    return () => (document.removeEventListener('visibilitychange', hide), save(), markSeen(id))
+  }, [id])
   useEffect(() => {
     void link.call('remote:watch', id).catch(() => {})
     void load()
@@ -315,12 +458,20 @@ function ChatView({ id, projects, close, openFile }: { id: string; projects: Pro
   }, [id])
   const ref = useRef<HTMLElement>(null)
   const stick = useRef(true)
-  useEffect(() => { if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight }, [c?.entries.length, c?.busy])
+  const shown = useRef(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el || !stick.current) return
+    el.scrollTo({ top: el.scrollHeight, behavior: shown.current ? 'smooth' : 'instant' })
+    shown.current = true
+  }, [c?.entries.length, c?.busy, !!c?.meta])
   if (!c?.meta) return <><Top title="" back={close} /><main className="body"><p className="empty">{t('Loading…')}</p></main></>
   const prompt = c.busy ? openPrompt(c.entries) : undefined
   return (
     <>
-      <Top title={c.meta.title} sub={`${projName(projects, c.meta.projectId)} · ${c.meta.model.model.replace(/^claude-/, '')}`} back={close} />
+      <Top title={c.meta.title} sub={c.meta.model.model.replace(/^claude-/, '')} back={close}>
+        <button className={c.meta.done ? 'ib ok' : 'ib'} onClick={() => link.call('remote:done', id, !c.meta.done).then(() => !c.meta.done && close(), err)} aria-label={c.meta.done ? t('Mark as not done') : t('Mark as done')} aria-pressed={!!c.meta.done}><I n="check" /></button>
+      </Top>
       <main className="body tr" ref={ref} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }}>
         <Entries entries={c.entries} pid={c.meta.projectId} openFile={openFile} />
       </main>
@@ -471,6 +622,8 @@ function Composer({ pid, busy, id, model, onSend }: { pid: string; busy?: boolea
       if (onSend) await onSend(body, imgs)
       else if (busy && (await link.call<boolean>('chats:steer', id, body, imgs))) {}
       else await link.call('chats:send', id, body, imgs)
+      // a new chat opens (and unmounts this) before the state clears, so drop the draft here
+      localStorage.removeItem(key)
       setText('')
       setImgs([])
     } catch (e) {
@@ -497,11 +650,11 @@ function Composer({ pid, busy, id, model, onSend }: { pid: string; busy?: boolea
         {model && id && <button className="round" onClick={() => setPicking(true)} aria-label={t('Change model')}><I n="spark" /></button>}
         <button className="round" onClick={() => file.current?.click()} aria-label={t('Add image')}><I n="img" /></button>
         <input ref={file} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={(e) => (void pick(e.target.files), (e.target.value = ''))} />
-        <textarea ref={area} className="field" rows={1} value={text} placeholder={busy ? t('Steer this turn…') : t('Message…')} onChange={(e) => setText(e.target.value)} />
+        <textarea ref={area} className="field" rows={1} value={text} placeholder={busy ? t('Steer this turn…') : t('Message…')} onChange={(e) => setText(e.target.value)} onPaste={(e) => { if (e.clipboardData.files.length) (e.preventDefault(), void pick(e.clipboardData.files)) }} />
         {canDictate && <button className={dict.on ? 'round rec' : 'round'} onClick={() => (dict.on ? dict.stop() : dict.start(text))} aria-label={t('Speak')}><I n="mic" /></button>}
         {busy && !text.trim() && id
-          ? <button className="round stop" onClick={() => link.call('chats:interrupt', id).catch(err)} aria-label={t('Stop')}><I n="stop" /></button>
-          : <button className="round send" disabled={sending || (!text.trim() && !imgs.length)} onClick={go} aria-label={t('Send')}><I n="up" /></button>}
+          ? <button key="stop" className="round stop" onClick={() => link.call('chats:interrupt', id).catch(err)} aria-label={t('Stop')}><I n="stop" /></button>
+          : <button key="send" className="round send" disabled={sending || (!text.trim() && !imgs.length)} onClick={go} aria-label={t('Send')}><I n="up" /></button>}
       </div>
       {picking && model && id && <Models id={id} cur={model} close={() => setPicking(false)} />}
     </div>
@@ -510,18 +663,19 @@ function Composer({ pid, busy, id, model, onSend }: { pid: string; busy?: boolea
 
 /** Fullscreen: every agent account's models; tap one to switch this chat, the current one shows its efforts. */
 function Models({ id, cur, close }: { id: string; cur: ModelChoice; close: () => void }) {
-  const [list, , error] = useLive(() => link.call<RemoteAccount[]>('remote:models'), [])
+  const [list, , error] = useLive(() => link.call<RemoteAccount[]>('remote:models'), [], [], 'models')
   const set = (m: ModelChoice) => link.call('chats:model', id, m).catch(err)
   const pick = (a: RemoteAccount, m: RemoteAccount['models'][number]) => {
     const effort = m.efforts.includes(cur.effort) ? cur.effort : m.efforts.includes('high') ? 'high' : m.efforts[0] ?? 'medium'
-    void set({ accountId: a.id, model: m.id, effort }).then(close)
+    void set({ accountId: a.id, model: m.id, effort }).then(exit)
   }
+  const [out, exit] = useExit(close, 340)
   return (
-    <div className="full" role="dialog" aria-label={t('Change model')}>
-      <Top title={t('Model')} back={close} />
+    <div className={out ? 'full out' : 'full'} role="dialog" aria-label={t('Change model')}>
+      <Top title={t('Model')} back={exit} />
       <main className="body">
         {!list && !error && <p className="empty">{t('Loading…')}</p>}
-        {error && <p className="empty">{error}</p>}
+        {error && <p className="empty">{/not available from a phone/.test(error) ? t('Update those guys on your computer to pick models here.') : error}</p>}
         {list?.map((a) => (
           <section key={a.id}>
             <div className="sec">{list.filter((x) => x.provider === a.provider).length > 1 ? `${AGENT_NAME[a.provider]} · ${a.label}` : AGENT_NAME[a.provider]}</div>
@@ -529,10 +683,10 @@ function Models({ id, cur, close }: { id: string; cur: ModelChoice; close: () =>
               const on = cur.accountId === a.id && cur.model === m.id
               return (
                 <div key={m.id} className={on ? 'r mdl on' : 'r mdl'}>
-                  <button className="t" onClick={() => (on ? close() : pick(a, m))}><b>{m.label}</b></button>
+                  <button className="t" onClick={() => (on ? exit() : pick(a, m))}><b>{m.label}</b></button>
                   {on && <I n="check" s />}
                   {on && m.efforts.length > 1 && (
-                    <div className="opts">{m.efforts.map((e) => <button key={e} className={cur.effort === e ? 'opt on' : 'opt'} onClick={() => void set({ ...cur, effort: e }).then(close)}>{e}</button>)}</div>
+                    <div className="opts">{m.efforts.map((e) => <button key={e} className={cur.effort === e ? 'opt on' : 'opt'} onClick={() => void set({ ...cur, effort: e }).then(exit)}>{e}</button>)}</div>
                   )}
                 </div>
               )
@@ -544,13 +698,14 @@ function Models({ id, cur, close }: { id: string; cur: ModelChoice; close: () =>
   )
 }
 
-function NewChat({ projects, close, opened }: { projects: Project[]; close: () => void; opened: (id: string) => void }) {
-  const [pid, setPid] = useState(projects[0]?.id ?? QUICK)
+function NewChat({ projects, initial, close, opened }: { projects: Project[]; initial: string | null; close: () => void; opened: (id: string) => void }) {
+  const [pid, setPid] = useState(initial ?? projects[0]?.id ?? QUICK) // the Chats tab's filter, when one is picked
+  const [out, exit] = useExit(close)
   return (
-    <div className="sheet-wrap" onClick={(e) => e.target === e.currentTarget && close()}>
+    <div className={out ? 'sheet-wrap out' : 'sheet-wrap'} onClick={(e) => e.target === e.currentTarget && exit()}>
       <div className="sheet" role="dialog" aria-label={t('New chat')}>
         <div className="grab" />
-        <div className="sheet-top"><h3>{t('New chat')}</h3><button className="ib" onClick={close} aria-label={t('Close')}><I n="x" /></button></div>
+        <div className="sheet-top"><h3>{t('New chat')}</h3><button className="ib" onClick={exit} aria-label={t('Close')}><I n="x" /></button></div>
         <div className="pick">{projects.map((p) => <button key={p.id} className={pid === p.id ? 'chip cur' : 'chip'} onClick={() => setPid(p.id)}><span className="dot" style={{ background: `var(${p.color})` }} />{p.name}</button>)}</div>
         <p className="hint">{t("Runs on the model and mode of your last chat there.")}</p>
         <Composer key={pid} pid={pid} onSend={async (text, images) => opened((await link.call<ChatMeta>('remote:newChat', pid, text, images)).id)} />
@@ -562,7 +717,7 @@ function NewChat({ projects, close, opened }: { projects: Project[]; close: () =
 // ---- settings ----------------------------------------------------------------------------------------------------
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
-const Swatch = ({ p }: { p: Surfaces }) => <span className="sw" style={{ background: p.bg, borderColor: p.line2 }}><i style={{ background: p.pane }} /><i style={{ background: p.text }} /><i style={{ background: p.icon }} /></span>
+const Swatch = ({ p }: { p: Surfaces }) => <span className="swatch" style={{ background: p.bg, borderColor: p.line2 }}><i style={{ background: p.pane }} /><i style={{ background: p.text }} /><i style={{ background: p.icon }} /></span>
 
 /** This phone's look: the computer's, or its own mode and palettes. */
 function Settings({ close }: { close: () => void }) {
@@ -601,8 +756,8 @@ function Settings({ close }: { close: () => void }) {
 
 /** Plan usage per agent account, as the computer's Usage popup shows it; asks the agents again on open. */
 function Usage() {
-  const [accounts] = useLive(() => link.call<RemoteAccount[]>('remote:models'), [])
-  const [limits] = useLive(() => link.call<Record<string, RateLimit>>('limits:get'), ['limits'])
+  const [accounts] = useLive(() => link.call<RemoteAccount[]>('remote:models'), [], [], 'models')
+  const [limits] = useLive(() => link.call<Record<string, RateLimit>>('limits:get'), ['limits'], [], 'limits')
   const [updating, setUpdating] = useState(true)
   useEffect(() => void link.call('limits:refresh').catch(() => {}).finally(() => setUpdating(false)), [])
   return (
@@ -636,14 +791,13 @@ function Usage() {
 
 function Files({ projects, open }: { projects: Project[]; open: (f: RemoteFile) => void }) {
   const [pid, setPid] = useState<string | null>(null)
-  const [files, , error] = useLive(() => link.call<RemoteFile[]>('remote:files'), [])
+  const [files, , error] = useLive(() => link.call<RemoteFile[]>('remote:files'), [], [], 'files')
   const list = (files ?? []).filter((f) => !pid || f.pid === pid)
   const has = new Set((files ?? []).map((f) => f.pid))
   return (
     <>
-      <Top title={t('Files')} />
-      <Chips projects={projects.filter((p) => has.has(p.id))} cur={pid} set={setPid} />
-      <main className="body">
+      <Root title={t('Files')}>
+        <Chips projects={projects.filter((p) => has.has(p.id))} cur={pid} set={setPid} />
         {!files && !error && <p className="empty">{t('Loading…')}</p>}
         {error && <p className="empty">{error}</p>}
         {files && !list.length && <p className="empty">{t('Nothing here yet. Files agents save for you show up here.')}</p>}
@@ -654,13 +808,24 @@ function Files({ projects, open }: { projects: Project[]; open: (f: RemoteFile) 
             <time>{ago(f.ts)}</time>
           </button>
         ))}
-      </main>
+      </Root>
     </>
   )
 }
 function Thumb({ f }: { f: RemoteFile }) {
   const u = useBlobUrl(f.size < 3_000_000 ? outUrl(f.pid, f.name) : null, f.name)
   return u ? <img className="thumb" src={u} alt="" /> : <Ext name={f.name} />
+}
+
+/** An HTML file, scripts and all, in the relay's sandboxed viewer page (relay/main.ts), which asks for it once loaded. */
+function Page({ html, title }: { html: string; title: string }) {
+  const ref = useRef<HTMLIFrameElement>(null)
+  useEffect(() => {
+    const ready = (e: MessageEvent) => e.source === ref.current?.contentWindow && e.data === 'tg-view-ready' && ref.current!.contentWindow!.postMessage(html, '*')
+    window.addEventListener('message', ready)
+    return () => window.removeEventListener('message', ready)
+  }, [html])
+  return <iframe ref={ref} className="frame" sandbox="allow-scripts allow-popups" src="/view" title={title} />
 }
 
 function Viewer({ f, projects, close }: { f: RemoteFile; projects: Project[]; close: () => void }) {
@@ -670,7 +835,8 @@ function Viewer({ f, projects, close }: { f: RemoteFile; projects: Project[]; cl
   const url = useMemo(() => (blob ? URL.createObjectURL(blob) : null), [blob])
   useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url])
   const ext = extOf(f.name)
-  const textual = ['md', 'txt', 'csv', 'json', 'log', 'ts', 'js', 'py', 'yml', 'yaml', 'toml'].includes(ext)
+  const page = ext === 'html' || ext === 'htm' || ext === 'svg'
+  const textual = page || ['md', 'txt', 'csv', 'json', 'log', 'ts', 'js', 'py', 'yml', 'yaml', 'toml'].includes(ext)
   useEffect(() => {
     void fetchBlob(outUrl(f.pid, f.name), f.name).then(async (b) => (setBlob(b), textual && setText(await b.text())), (e) => setError(String(e?.message ?? e)))
   }, [f.pid, f.name])
@@ -687,7 +853,7 @@ function Viewer({ f, projects, close }: { f: RemoteFile; projects: Project[]; cl
   let view: ReactNode = <p className="empty">{t('Loading…')}</p>
   if (error) view = <p className="empty">{error}</p>
   else if (url && isImage(name) && ext !== 'svg') view = <div className="pinch"><img src={url} alt={name} /></div>
-  else if (url && (ext === 'html' || ext === 'htm' || ext === 'svg')) view = <iframe className="frame" sandbox="allow-scripts" src={url} title={name} />
+  else if (page && text != null) view = <Page html={text} title={name} />
   else if (url && ext === 'pdf') view = <iframe className="frame" src={url} title={name} />
   else if (url && /^(video)\//.test(mimeOf(name))) view = <video className="media" src={url} controls playsInline />
   else if (url && /^(audio)\//.test(mimeOf(name))) view = <audio className="media" src={url} controls />
@@ -708,12 +874,11 @@ const when = (ms: number) => new Date(ms).toLocaleDateString(dateLocale(), { mon
 const mins = (m: Meeting) => (m.endedAt ? `${Math.max(1, Math.round((m.endedAt - m.startedAt) / 60000))} min` : '')
 
 function Meetings({ open }: { open: (id: string) => void }) {
-  const [list] = useLive(() => link.call<Meeting[]>('meetings:list'), ['meetings:changed'])
+  const [list] = useLive(() => link.call<Meeting[]>('meetings:list'), ['meetings:changed'], [], 'meetings')
   const past = (list ?? []).filter((m) => !m.prep).sort((a, b) => b.startedAt - a.startedAt)
   return (
     <>
-      <Top title={t('Meetings')} />
-      <main className="body">
+      <Root title={t('Meetings')}>
         {!list && <p className="empty">{t('Loading…')}</p>}
         {list && !past.length && <p className="empty">{t('No meetings recorded yet.')}</p>}
         {past.map((m) => (
@@ -723,14 +888,14 @@ function Meetings({ open }: { open: (id: string) => void }) {
             <time>{ago(m.startedAt)}</time>
           </button>
         ))}
-      </main>
+      </Root>
     </>
   )
 }
 
 function MeetingView({ id, close }: { id: string; close: () => void }) {
   type M = { meta: Meeting; transcript: string; notes: string; summary: string; snapshots: string[]; actions: StoredItem[] | null }
-  const [m] = useLive(() => link.call<M>('meetings:get', id), ['meetings:changed'], [id])
+  const [m] = useLive(() => link.call<M>('meetings:get', id), ['meetings:changed'], [id], `meeting:${id}`)
   const [seg, setSeg] = useState<'summary' | 'transcript' | 'notes'>('summary')
   const [shot, setShot] = useState<string | null>(null)
   if (!m) return <><Top title="" back={close} /><main className="body"><p className="empty">{t('Loading…')}</p></main></>
@@ -759,8 +924,8 @@ function Shot({ id, file, open }: { id: string; file: string; open?: () => void 
 // ---- tasks -------------------------------------------------------------------------------------------------------
 
 function Tasks() {
-  const [mine, reload] = useLive(() => link.call<Task[]>('tasks:list'), ['meetings:changed'])
-  const [issues] = useLive(() => link.call<{ tasks: Task[] }>('tasks:issues').then((r) => r.tasks).catch(() => [] as Task[]), [])
+  const [mine, reload] = useLive(() => link.call<Task[]>('tasks:list'), ['meetings:changed'], [], 'tasks')
+  const [issues] = useLive(() => link.call<{ tasks: Task[] }>('tasks:issues').then((r) => r.tasks).catch(() => [] as Task[]), [], [], 'issues')
   const all = [...(mine ?? []), ...(issues ?? [])]
   const open = all.filter((x) => !x.done)
   const done = all.filter((x) => x.done).sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)).slice(0, 15)
@@ -775,14 +940,13 @@ function Tasks() {
   }
   return (
     <>
-      <Top title={t('Tasks')} sub={mine ? t('{n} open', { n: open.length }) : undefined} />
-      <main className="body">
+      <Root title={t('Tasks')} sub={mine ? t('{n} open', { n: open.length }) : undefined}>
         {!mine && <p className="empty">{t('Loading…')}</p>}
         {open.map(row)}
         {!!done.length && <div className="sec">{t('Done')}</div>}
         {done.map(row)}
         {mine && !all.length && <p className="empty">{t('No tasks.')}</p>}
-      </main>
+      </Root>
     </>
   )
 }

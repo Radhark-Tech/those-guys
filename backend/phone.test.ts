@@ -103,6 +103,7 @@ describe.skipIf(!Bun)('phone endpoint', () => {
     expect(await p.call('remote:files')).toEqual([{ pid: 'p1', name: 'mock.html', ts: 1, size: 10 }])
     await expect(p.call('remote:newChat', 'elsewhere', 'hi')).rejects.toThrow('unknown project')
     expect((await p.call('remote:newChat', 'p1', 'hi')).id).toBe('new')
+    await expect(p.call('remote:done', 'nope', true)).rejects.toThrow('unknown chat')
     expect(calls).toHaveLength(1) // refused calls never reached a handler
 
     // events: filtered, chat:entry only for the watched chat or when someone is needed

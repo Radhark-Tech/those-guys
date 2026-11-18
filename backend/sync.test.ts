@@ -30,7 +30,7 @@ vi.mock('./chats', () => ({
     fake.m.metas.set(meta.id, meta)
   },
 }))
-import { decide, setProjects, syncNow } from './sync'
+import { decide, setProjects, syncNow, syncStatus } from './sync'
 import { remoteKey } from './git'
 
 const tmp = (p: string) => mkdtempSync(join(tmpdir(), p))
@@ -150,5 +150,22 @@ describe('two computers', () => {
     await on(b)
     expect(a.prefs).toMatchObject({ theme: 'light', sound: 'Ding' })
     expect(b.prefs).toMatchObject({ theme: 'light', sound: 'Ding' })
+  })
+  it('leaves chat worktrees out, also a dead one an older version committed', async () => {
+    const a = machine('wt', 'p1')
+    const wt = join(a.home, 'those-guys', 'worktrees', 'acme')
+    mkdirSync(join(wt, 'live'), { recursive: true })
+    execFileSync('git', ['init', '-q', join(wt, 'live')])
+    const env = { ...process.env, GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@x', GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: 'x@x' }
+    execFileSync('git', ['-C', join(wt, 'live'), 'commit', '-q', '--allow-empty', '-m', 'x'], { env })
+    const g = (...x: string[]) => String(execFileSync('git', ['--git-dir', join(a.data, 'sync.git'), '--work-tree', join(a.home, 'those-guys'), ...x], { env }))
+    g('init', '-q', '-b', 'main')
+    g('add', '-A')
+    g('commit', '-q', '-m', 'old version')
+    mkdirSync(join(wt, 'dead'))
+    writeFileSync(join(wt, 'dead', '.git'), 'gitdir: /nowhere\n')
+    await on(a)
+    expect(syncStatus().error).toBeUndefined()
+    expect(g('ls-files', 'worktrees')).toBe('')
   })
 })

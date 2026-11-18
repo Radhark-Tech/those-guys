@@ -47,6 +47,8 @@ export interface PhoneDeps {
   files: () => RemoteFile[]
   newChat: (projectId: string, text: string, images: string[]) => Promise<ChatMeta>
   saveImage: (projectId: string, data: Uint8Array, ext: string) => string
+  /** Done (stopped, a ✓ in the sidebar) or picked back up. */
+  done?: (id: string, done: boolean) => void
   /** The person's picture from a connected Google account: a data URL, '' for none. */
   photo?: () => string
   /** The computer's theme, which the phone follows unless it picked its own. */
@@ -305,6 +307,12 @@ export function createPhone(deps: PhoneDeps) {
         const bytes = await deps.asset(url)
         if (bytes && bytes.length > MAX_ASSET) throw new Error('remote:asset: too big for the phone')
         return bytes
+      }
+      case 'remote:done': {
+        const [id, done] = args
+        if (!str(id, 200) || typeof done !== 'boolean') throw new Error('remote:done: bad arguments')
+        if (!deps.chats().some((c) => c.id === id)) throw new Error('remote:done: unknown chat')
+        return void deps.done?.(id, done)
       }
       case 'remote:watch': {
         const [id] = args

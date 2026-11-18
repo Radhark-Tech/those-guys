@@ -7,13 +7,23 @@ import { dateLocale, getLang, t } from '../../shared/i18n'
 
 export const link = createLink()
 
-/** Re-runs `load` on mount, when the link comes back, and on the named events (debounced). */
-export function useLive<T>(load: () => Promise<T>, events: string[], deps: unknown[] = []): [T | null, () => void, string | null] {
-  const [v, setV] = useState<T | null>(null)
+/** The last answers, kept for this tab (sessionStorage outlives Chrome discarding a backgrounded page, and ends with
+ *  the tab): coming back shows them at once while the link reconnects, instead of a gate and spinners. */
+export function cached<T>(key: string): T | null {
+  try { return JSON.parse(sessionStorage.getItem(`tg:${key}`) ?? 'null') as T | null } catch { return null }
+}
+export function keep(key: string, v: unknown) {
+  try { sessionStorage.setItem(`tg:${key}`, JSON.stringify(v)) } catch { /* full: the screen just loads fresh next time */ }
+}
+
+/** Re-runs `load` on mount, when the link comes back, and on the named events (debounced); with a `key`, starts from
+ *  the last answer kept for this tab. */
+export function useLive<T>(load: () => Promise<T>, events: string[], deps: unknown[] = [], key?: string): [T | null, () => void, string | null] {
+  const [v, setV] = useState<T | null>(() => (key ? cached<T>(key) : null))
   const [err, setErr] = useState<string | null>(null)
   const ref = useRef(load)
   ref.current = load
-  const run = () => void ref.current().then((x) => (setV(x), setErr(null)), (e) => setErr(String(e?.message ?? e)))
+  const run = () => void ref.current().then((x) => (setV(x), setErr(null), key && keep(key, x)), (e) => setErr(String(e?.message ?? e)))
   useEffect(() => {
     run()
     let timer: ReturnType<typeof setTimeout> | undefined

@@ -7,6 +7,7 @@ import './mobile.css'
 import { applySkin } from './skin'
 
 applySkin()
+document.addEventListener('touchstart', () => {}, { passive: true }) // iOS only shows :active (the press highlights) with a touch listener
 
 setLang(/^pt/i.test(navigator.language) ? 'pt-BR' : 'en')
 document.documentElement.lang = /^pt/i.test(navigator.language) ? 'pt-BR' : 'en'

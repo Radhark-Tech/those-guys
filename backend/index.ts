@@ -771,6 +771,7 @@ const phone = createPhone({
     .sort((a, b) => b.ts - a.ts)
     .slice(0, 200),
   newChat: phoneChat,
+  done: (id, done) => (done ? chats.endChats([id]) : chats.update(id, { done: false })),
   models: () => accounts.listAccounts().map((a) => ({ id: a.id, label: a.label, provider: a.provider, models: modelsFor(a).map(({ id, label, efforts }) => ({ id, label, efforts })) })),
   saveImage: (pid, data, ext) => chats.saveImage(pid, data, ext),
   asset: async (url) => {

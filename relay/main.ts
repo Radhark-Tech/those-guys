@@ -6,13 +6,23 @@ import { createRelay } from './relay'
 declare const Bun: any
 
 const dir = process.env.MOBILE_DIR ?? join(import.meta.dirname, '..', 'dist-mobile')
+// The phone's viewer for HTML files: an empty page in a sandboxed frame (its own origin-less world, no access to the
+// phone's keys) that writes in the HTML the phone posts it. A served page rather than a blob: or srcdoc frame because
+// those inherit the phone page's strict policy (no scripts) and iOS shows blob: in a sandboxed frame blank.
+const VIEW = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script>addEventListener('message',function f(e){if(e.source!==parent||typeof e.data!=='string')return;removeEventListener('message',f);document.open();document.write(e.data);document.close()});parent.postMessage('tg-view-ready','*')</script>`
 const relay = createRelay({
   static: async (path) => {
+    if (path === '/view') return new Response(VIEW, { headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': "default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; frame-ancestors 'self'",
+      'referrer-policy': 'no-referrer',
+      'cache-control': 'no-cache',
+    } })
     const rel = normalize(path === '/' ? '/mobile.html' : decodeURIComponent(path)).replace(/^(\.\.[/\\])+/, '')
     const file = Bun.file(join(dir, rel))
     if (!(await file.exists())) return null
     const headers: Record<string, string> = {
-      'content-security-policy': "default-src 'self'; connect-src 'self'; img-src 'self' blob: data:; media-src blob:; frame-src blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
+      'content-security-policy': "default-src 'self'; connect-src 'self'; img-src 'self' blob: data:; media-src blob:; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
       'referrer-policy': 'no-referrer',
       'x-content-type-options': 'nosniff',
       'cache-control': rel.includes('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',

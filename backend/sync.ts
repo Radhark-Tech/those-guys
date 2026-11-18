@@ -259,12 +259,14 @@ async function ensureRepo(url: string) {
   if (cur !== url) await git('remote', cur ? 'set-url' : 'add', 'origin', url)
   // never convert line endings: a log must stay byte-identical for decide()
   writeIfChanged(join(home(), '.gitattributes'), '* -text\n')
+  // this computer's only: PR checkouts (Review) and chats' worktrees, each with a .git that breaks `git add`
   const ignore = join(home(), '.gitignore')
-  if (!existsSync(ignore)) writeFileSync(ignore, 'workspaces/\nreviews/\n*.tmp\n.DS_Store\nThumbs.db\n')
-  else {
-    const had = readOr(ignore) ?? ''
-    if (!/^reviews\/$/m.test(had)) appendFileSync(ignore, `${had && !had.endsWith('\n') ? '\n' : ''}reviews/\n`) // PR checkouts (Review): this computer's only
-  }
+  const had = readOr(ignore) ?? ''
+  const lines = had.split('\n')
+  const missing = ['workspaces/', 'reviews/', 'worktrees/', '*.tmp', '.DS_Store', 'Thumbs.db'].filter((l) => !lines.includes(l))
+  if (missing.length) appendFileSync(ignore, `${had && !had.endsWith('\n') ? '\n' : ''}${missing.join('\n')}\n`)
+  // committed before they were ignored (as gitlinks): out of the index, left on disk
+  if ((await git('ls-files', '--', 'worktrees', 'reviews', 'workspaces')).trim()) await git('rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', 'worktrees', 'reviews', 'workspaces')
 }
 
 async function commit(msg: string) {

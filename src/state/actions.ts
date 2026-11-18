@@ -1119,6 +1119,8 @@ export function onEvent(channel: string, payload: any) {
       const w = get().ws[pid]
       const pane = w && Object.values(w.panes).find((p) => p.chatId === payload.id)
       const was = (n: string, fresh: string) => n === fresh || n === c.meta.title
+      // Done (or picked back up) from a phone: the session's ✓ follows
+      if (pane && !!payload.done !== !!c.meta.done) updWs(pid, (w) => ({ ...w, sessions: w.sessions.map((s) => (s.panes.includes(pane.sid) ? { ...s, done: !!payload.done, seen: Date.now() } : s)) }))
       if (pane && payload.title !== c.meta.title && was(pane.name, 'New chat')) {
         updWs(pid, (w) => ({
           ...w,
