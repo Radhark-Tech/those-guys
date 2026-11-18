@@ -20,10 +20,10 @@ const LOCK = 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'
 const CHECK = 'M5 12.5l4.5 4.5L19 7.5'
 const PLUS = 'M12 5v14M5 12h14'
 
-/** A chat that works where its project's branch is (not a meeting's, a PR's, a workflow run's or a team's). */
+/** A project chat or orchestrator whose working folder can be picked independently. */
 const own = (pid: string, chatId: string) => {
   const m = get().chats[chatId]?.meta
-  return !!m && m.projectId === pid && !m.meetingId && !m.pr && !m.ask && !m.meetingsAsk && !m.workflowId && !m.team && !m.lead && (!m.cwd || !!m.worktree)
+  return !!m && m.projectId === pid && !m.meetingId && !m.pr && !m.ask && !m.meetingsAsk && !m.workflowId && !m.lead && (!m.cwd || !!m.worktree)
 }
 
 /** A chat's (`chatId`) or a shell pane's (`sid`): a shell is never locked, it moves with a cd. */
