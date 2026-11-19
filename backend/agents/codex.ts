@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { RunOptions } from './claude'
-import { codexHome, codexModels, contextWindowOf } from './models'
+import { codexHome, codexModels, contextWindowOf, defaultModelOf } from './models'
 import type { Account, ModelInfo, PermissionMode, RateLimit } from '../../shared/types'
 import { planStep } from '../../shared/types'
 import { inHost, isWin, killTree, pathFor, wslEnv } from '../platform'
@@ -13,7 +13,8 @@ import { updateCmd } from './versions'
 import { t } from '../../shared/i18n'
 
 // Warnings Codex prints on every run that say nothing about this chat.
-const NOISE = /unrecognized configuration setting|Under-development features|suppress_unstable_features_warning/
+// Auto-review's approvals too: one per command outside the sandbox; denials still show (denied()).
+const NOISE = /unrecognized configuration setting|Under-development features|suppress_unstable_features_warning|^Automatic approval review approved/
 
 const itemTool = (it: any): { name: string; summary: string } => {
   switch (it.type) {
@@ -227,6 +228,8 @@ const snake = (v: any, key = ''): any =>
     : typeof v === 'string' && ['type', 'source', 'protocol'].includes(key) ? v.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase()) : v
 
 export function runCodex(o: RunOptions): Promise<void> {
+  // "Default" follows codex's own pick: codex has no 'default' model id and refuses it
+  const model = !o.model || o.model === 'default' ? defaultModelOf(o.account) : o.model
   // An orchestrator's crew tools: a stdio MCP server for this run only, its tools allowed without asking, long waits allowed.
   // ponytail: not for WSL projects (the socket is on this side); Windows passes these through cmd.exe untested.
   const toml = (v: unknown) => JSON.stringify(v) // JSON strings and arrays are TOML too
@@ -290,7 +293,7 @@ export function runCodex(o: RunOptions): Promise<void> {
   })
 
   const turn = async (text: string, images?: string[], skill?: RunOptions['skill']) => {
-    const collaborationMode = { mode: o.mode === 'plan' ? 'plan' : 'default', settings: { model: o.model, reasoning_effort: o.effort || null, developer_instructions: null } }
+    const collaborationMode = { mode: o.mode === 'plan' ? 'plan' : 'default', settings: { model, reasoning_effort: o.effort || null, developer_instructions: null } }
     turnOver = false
     turnId = (await call('turn/start', { threadId: thread, input: input(text, images, skill), effort: o.effort, collaborationMode })).turn.id
   }
@@ -298,7 +301,7 @@ export function runCodex(o: RunOptions): Promise<void> {
     if (!o.signal.aborted && !over) o.emit({ t: 'error', text: withHint(`Codex: ${err.message}`, o.cwd) })
     finish()
   }
-  const end = () => o.emit({ t: 'turn_end', ctx: Math.round((lastInput / (window || contextWindowOf(o.account, o.model))) * 100) })
+  const end = () => o.emit({ t: 'turn_end', ctx: Math.round((lastInput / (window || contextWindowOf(o.account, model))) * 100) })
   /** Plan mode's proposed plan: approving ends the turn and the chat implements it next turn; feedback keeps planning. */
   const offer = async (text: string) => {
     const r = await o.askPlan(text)
@@ -393,7 +396,7 @@ export function runCodex(o: RunOptions): Promise<void> {
       window = p.tokenUsage?.modelContextWindow ?? window
     } else if (method === 'warning' && p?.message && !NOISE.test(p.message)) o.emit({ t: 'notice', text: p.message })
     else if (method === 'item/autoApprovalReview/completed' && (p?.review?.status === 'denied' || p?.review?.status === 'timedOut')) denied(p)
-    else if (method === 'guardianWarning' && p?.message) o.emit({ t: 'notice', text: p.message })
+    else if (method === 'guardianWarning' && p?.message && !NOISE.test(p.message)) o.emit({ t: 'notice', text: p.message })
     else if (method === 'turn/completed') {
       const proposed = plan
       plan = ''
@@ -424,7 +427,7 @@ export function runCodex(o: RunOptions): Promise<void> {
 
   // folders added to the chat are writable like its own (runtimeWorkspaceRoots adds to the sandbox; a config override would replace the user's roots)
   const roots = o.dirs?.length ? { runtimeWorkspaceRoots: [o.cwd, ...o.dirs].map((d) => pathFor(o.cwd, d)) } : {}
-  const settings = { model: o.model, cwd: pathFor(o.cwd, o.cwd), developerInstructions: o.instructions ?? null, ...POLICY[o.mode], ...roots, ...(noEdits && { sandbox: 'read-only' }) }
+  const settings = { model, cwd: pathFor(o.cwd, o.cwd), developerInstructions: o.instructions ?? null, ...POLICY[o.mode], ...roots, ...(noEdits && { sandbox: 'read-only' }) }
   const start = async () => {
     // plan mode (collaborationMode) is experimental API
     await call('initialize', { clientInfo: { name: 'those-guys', title: null, version: '1' }, capabilities: { experimentalApi: true, requestAttestation: false } })

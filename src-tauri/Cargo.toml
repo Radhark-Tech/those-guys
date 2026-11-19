@@ -1,6 +1,6 @@
 [package]
 name = "those-guys"
-version = "0.75.2"
+version = "0.75.3"
 description = "Those guys: a workspace for coding agents, shells and an editor, side by side"
 authors = ["Radhark"]
 edition = "2021"
