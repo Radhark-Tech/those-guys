@@ -772,6 +772,14 @@ const phone = createPhone({
     .slice(0, 200),
   newChat: phoneChat,
   done: (id, done) => (done ? chats.endChats([id]) : chats.update(id, { done: false })),
+  power: (what) => {
+    const [cmd, args] = process.platform === 'darwin'
+      ? what === 'sleep' ? ['pmset', ['sleepnow']] : ['osascript', ['-e', 'tell application "loginwindow" to «event aevtrsdn»']]
+      : isWin
+        ? what === 'sleep' ? ['rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0']] : ['shutdown', ['/s', '/t', '0']]
+        : ['systemctl', [what === 'sleep' ? 'suspend' : 'poweroff']]
+    execFile(cmd as string, args as string[], () => {})
+  },
   models: () => accounts.listAccounts().map((a) => ({ id: a.id, label: a.label, provider: a.provider, models: modelsFor(a).map(({ id, label, efforts }) => ({ id, label, efforts })) })),
   saveImage: (pid, data, ext) => chats.saveImage(pid, data, ext),
   asset: async (url) => {

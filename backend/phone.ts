@@ -55,6 +55,8 @@ export interface PhoneDeps {
   look?: () => { mode: 'auto' | 'light' | 'dark'; light?: string; dark?: string }
   /** The agent accounts and their models, for the phone's model picker. */
   models?: () => RemoteAccount[]
+  /** Puts the computer to sleep or shuts it down. */
+  power?: (what: 'sleep' | 'shutdown') => void
   asset: (url: string) => Promise<Uint8Array | null>
   /** The Settings section follows this. */
   changed: (s: PhoneState) => void
@@ -313,6 +315,13 @@ export function createPhone(deps: PhoneDeps) {
         if (!str(id, 200) || typeof done !== 'boolean') throw new Error('remote:done: bad arguments')
         if (!deps.chats().some((c) => c.id === id)) throw new Error('remote:done: unknown chat')
         return void deps.done?.(id, done)
+      }
+      case 'remote:power': {
+        const [what] = args
+        if (what !== 'sleep' && what !== 'shutdown') throw new Error('remote:power: bad arguments')
+        if (!deps.power) throw new Error('remote:power: not supported')
+        setTimeout(() => deps.power!(what), 500) // the answer reaches the phone before the link drops
+        return null
       }
       case 'remote:watch': {
         const [id] = args

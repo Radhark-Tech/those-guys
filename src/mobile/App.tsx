@@ -749,7 +749,23 @@ function Settings({ close }: { close: () => void }) {
         {pal('light', LIGHT_THEMES)}
         {pal('dark', DARK_THEMES)}
         <Usage />
+        <Power />
       </main>
+    </>
+  )
+}
+
+/** Sleep or shut down the computer; asks first, since nothing on the phone can wake it back up. */
+function Power() {
+  const go = (what: 'sleep' | 'shutdown') => {
+    if (confirm(what === 'sleep' ? t('Put your computer to sleep? Phone access stops until it wakes up.') : t('Shut down your computer? Phone access stops until it is turned back on.')))
+      void link.call('remote:power', what).catch((e) => alert(String(e?.message ?? e)))
+  }
+  return (
+    <>
+      <div className="sec">{t('Computer')}</div>
+      <button className="r" onClick={() => go('sleep')}><span className="t"><b>{t('Sleep')}</b></span></button>
+      <button className="r" onClick={() => go('shutdown')}><span className="t"><b style={{ color: 'var(--err)' }}>{t('Shut down')}</b></span></button>
     </>
   )
 }

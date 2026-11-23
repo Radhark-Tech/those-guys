@@ -104,6 +104,8 @@ describe.skipIf(!Bun)('phone endpoint', () => {
     await expect(p.call('remote:newChat', 'elsewhere', 'hi')).rejects.toThrow('unknown project')
     expect((await p.call('remote:newChat', 'p1', 'hi')).id).toBe('new')
     await expect(p.call('remote:done', 'nope', true)).rejects.toThrow('unknown chat')
+    await expect(p.call('remote:power', 'reboot')).rejects.toThrow('bad arguments')
+    await expect(p.call('remote:power', 'sleep')).rejects.toThrow('not supported') // setup() gives no power dep
     expect(calls).toHaveLength(1) // refused calls never reached a handler
 
     // events: filtered, chat:entry only for the watched chat or when someone is needed
