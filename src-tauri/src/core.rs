@@ -207,7 +207,7 @@ fn valid_pref(key: &str, value: &Value) -> bool {
         }),
         "summaryDelay" => value.as_u64().is_some_and(|secs| secs <= 600),
         "summaryMin" => value.as_u64().is_some_and(|mins| mins <= 60),
-        "summarySkip" => value.as_array().is_some_and(|labels| labels.iter().all(Value::is_string)),
+        "summarySkip" | "snapshotWindows" => value.as_array().is_some_and(|labels| labels.iter().all(Value::is_string)),
         "hidden" => value.as_array().is_some_and(|values| {
             values.iter().all(|value| {
                 matches!(value.as_str(), Some("code" | "review" | "skills" | "artifacts" | "workflows" | "meetings" | "tasks"))

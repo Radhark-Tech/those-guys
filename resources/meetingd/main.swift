@@ -17,7 +17,8 @@
 //   meetingd keys                     {"t":"snap","app":bundleId,"win":id} when both ⌘ keys go down together (win: the
 //                                     front app's front window, when it has one), {"t":"quick"} on a
 //                                     double tap of left ⌘ alone (needs Input Monitoring)
-//   meetingd screens <dir> <started-ms> [--debug]
+//   meetingd windows                  {"t":"windows","list":[{"title","app"}]}: the windows on screen, to pick ones to snapshot
+//   meetingd screens <dir> <started-ms> [--debug] [window-name…]
 //                                     until stdin EOF: every 3s, the call windows (Gather, Meet, Teams, Zoom); one showing
 //                                     a screen someone else shares that settled on something new goes into <dir> as
 //                                     <hh-mm-ss>.jpg, {"t":"shot","file"} (needs Screen Recording); --debug: {"t":"debug",…} per look;
@@ -749,6 +750,12 @@ func isCall(_ w: SCWindow) -> Bool {
   default: return title.hasPrefix("Meet - ") || title.hasPrefix("Meet – ") || title.contains("Microsoft Teams") || title.contains("Gather")
   }
 }
+/// A window the user named in Settings (part of its title or its app's name, folded): a class, a webinar, a stream.
+func isAlso(_ w: SCWindow, _ names: [String]) -> Bool {
+  guard !names.isEmpty, w.windowLayer == 0, w.frame.width > 400, let title = w.title, !title.isEmpty else { return false }
+  let hay = fold(title + "\n" + (w.owningApplication?.applicationName ?? ""))
+  return names.contains { hay.contains($0) }
+}
 // Someone shares: a block of text at least 4 tenths of the window wide and 3 tall (a page, a board, a slide's bullets).
 // Measured on a 10×10 grid: a Gather share of Jira 7×7, a slide 4×5; its chat panel 2×4, live captions 7×2, name tags less.
 // Gather labels a share with an icon only; Meet's and Zoom's labels also catch a share with little text.
@@ -880,7 +887,29 @@ func boxed(_ g: Gray, _ cols: Range<Int>, _ prev: Gray?) -> CGRect? {
   return same * 10 >= xs.count * ys.count * 9 ? CGRect(x: xs.lowerBound, y: ys.lowerBound, width: xs.count, height: ys.count) : nil
 }
 
-func screens(_ dir: String, _ startedAt: Double, _ debug: Bool) async -> Never {
+/// The windows on screen, for Settings to offer as ones to snapshot; empty without Screen Recording.
+func listWindows() async -> Never {
+  _ = CGMainDisplayID()
+  var mine = Set<pid_t>(), pid = getppid() // the app this runs under: its own windows aren't offered
+  while pid > 1 {
+    mine.insert(pid)
+    var info = proc_bsdinfo()
+    guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { break }
+    pid = pid_t(info.pbi_ppid)
+  }
+  let wins = (try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true).windows) ?? []
+  var seen = Set<String>()
+  let list: [[String: String]] = wins.compactMap { w in
+    guard w.windowLayer == 0, w.frame.width > 400, let title = w.title, !title.isEmpty, !isCall(w), let app = w.owningApplication,
+          !mine.contains(app.processID), seen.insert(title).inserted else { return nil }
+    return ["title": title, "app": app.applicationName]
+  }
+  emit(["t": "windows", "list": list])
+  exit(0)
+}
+
+/// `also`: names of other windows to snapshot, which have no call around what they show: the whole window, each time it settles on something new.
+func screens(_ dir: String, _ startedAt: Double, _ debug: Bool, _ also: [String]) async -> Never {
   Thread { while readLine() != nil {}; exit(0) }.start() // the recording ended, or the app went away
   _ = CGMainDisplayID() // connects to the window server, which ScreenCaptureKit needs and a command-line tool lacks
   var last: [CGWindowID: VNFeaturePrintObservation] = [:] // each call window's previous frame
@@ -890,7 +919,7 @@ func screens(_ dir: String, _ startedAt: Double, _ debug: Bool) async -> Never {
   var seen = false, missing = 0 // a call window was there; looks since there was none
   while true {
     let wins: [SCWindow]
-    do { wins = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false).windows.filter(isCall) }
+    do { wins = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false).windows.filter { isCall($0) || isAlso($0, also) } }
     catch { fail("Couldn't see the call's window: \(error.localizedDescription)") }
     if !wins.isEmpty {
       if missing >= 2 { emit(["t": "back"]) }
@@ -922,7 +951,8 @@ func screens(_ dir: String, _ startedAt: Double, _ debug: Bool) async -> Never {
       grays[w.windowID] = g
       let byText = label != nil || (block.width >= 4 && block.height >= 3)
       let boxedIn = mine || byText ? nil : g.flatMap { onStage($0, was) }
-      let shared = !mine && (byText || boxedIn != nil)
+      let call = isCall(w)
+      let shared = !call || (!mine && (byText || boxedIn != nil))
       let f = printReq.results?.first
       let prev = last[w.windowID], had = kept[w.windowID]
       last[w.windowID] = f
@@ -937,7 +967,7 @@ func screens(_ dir: String, _ startedAt: Double, _ debug: Bool) async -> Never {
               "vsKept": had == nil ? -1 : Double(distance(f, had)), "keep": keep, "lines": obs.count, "onStage": boxedIn != nil])
       }
       guard keep else { continue }
-      let crop = boxedIn?.applying(CGAffineTransform(scaleX: 2, y: 2)) ?? shareRect(img, obs, block)
+      let crop = !call ? nil : boxedIn?.applying(CGAffineTransform(scaleX: 2, y: 2)) ?? shareRect(img, obs, block)
       if debug { emit(["t": "debug", "crop": crop.map { [$0.minX, $0.minY, $0.width, $0.height] } ?? [], "of": [img.width, img.height]]) }
       guard let jpg = NSBitmapImageRep(cgImage: crop.flatMap { img.cropping(to: $0) } ?? img).representation(using: .jpeg, properties: [.compressionFactor: 0.55]) else { continue }
       let s = max(0, Int((Date().timeIntervalSince1970 * 1000 - startedAt) / 1000))
@@ -965,8 +995,11 @@ Task {
   case ("dictate", 5) where args[3] == "--file": await dictate(args[2], file: args[4])
   case ("file", 4): await transcribeFile(args[2], args[3])
   case ("watch", _): watch()
-  case ("screens", 4), ("screens", 5): await screens(args[2], Double(args[3]) ?? 0, args.count > 4 && args[4] == "--debug")
-  default: fail("usage: meetingd record <pt-BR|en-US> [mic-uid] | dictate <pt-BR|en-US> | mics | watch | keys | file <locale> <path> | screens <dir> <started-ms> [--debug]")
+  case ("screens", 4...):
+    let rest = args.dropFirst(4)
+    await screens(args[2], Double(args[3]) ?? 0, rest.first == "--debug", rest.filter { $0 != "--debug" }.map(fold))
+  case ("windows", _): await listWindows()
+  default: fail("usage: meetingd record <pt-BR|en-US> [mic-uid] | dictate <pt-BR|en-US> | mics | watch | keys | file <locale> <path> | screens <dir> <started-ms> [--debug] [window-name…] | windows")
   }
 }
 dispatchMain()

@@ -84,6 +84,8 @@ export interface Prefs {
   /** Linear among Tasks' sources before it's connected; off unless turned on. */
   linear?: boolean
   snapshots?: boolean
+  /** Other windows to snapshot while recording, by part of their title or their app's name. */
+  snapshotWindows?: string[]
   /** Summarize each meeting once its recording stops; off unless turned on. */
   autoSummary?: boolean
   /** The agent that writes meeting summaries, by hand or on their own. */

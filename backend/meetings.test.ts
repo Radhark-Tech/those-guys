@@ -175,6 +175,13 @@ describe('a recording', () => {
 })
 
 describe('snapshots', () => {
+  it('watch the other windows named in Settings too', () => {
+    fake.screen = 'granted'
+    fake.prefs = { snapshotWindows: ['ginecoacademy'] }
+    const m = startMeeting('Class', 'en-US')
+    expect(vi.mocked(spawn).mock.lastCall?.[1]).toEqual(['screens', join(fake.home, 'those-guys', 'meetings', m.id, 'snapshots'), String(m.startedAt), 'ginecoacademy'])
+    fake.procs[0].emit('close', 0)
+  })
   it('watch the call while recording: its shots and both ⌘ ones are passed on, listed and served by name only', async () => {
     fake.screen = 'granted'
     const m = startMeeting('Demo', 'en-US')

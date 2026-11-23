@@ -559,6 +559,45 @@ function MeetingSettings() {
         )}
       </div>
       {!isWin && <Toggle on={p.snapshots !== false} set={(v) => setPref({ snapshots: v })} label={t('Snapshot shared screens in meetings')} hint={t('While recording, a picture of each new screen someone shares in Gather, Meet, Teams or Zoom goes into the meeting and its summary. Both ⌘ adds one by hand.')} />}
+      {!isWin && p.snapshots !== false && <SnapshotWindows names={p.snapshotWindows ?? []} />}
+    </div>
+  )
+}
+
+/** Windows that aren't a call's (a class, a webinar) to snapshot too, by part of their name; the ones open now are offered, their title put in the field to trim. */
+function SnapshotWindows({ names }: { names: string[] }) {
+  const [text, setText] = useState('')
+  const [open, setOpen] = useState<{ title: string; app: string }[]>([])
+  const save = (to: string[]) => setPref({ snapshotWindows: to })
+  const add = () => {
+    const v = text.trim().toLowerCase().slice(0, 80)
+    if (v && !names.includes(v) && names.length < 20) save([...names, v])
+    setText('')
+  }
+  return (
+    <div className="tgl also">
+      <span>{t('Other windows to snapshot')}<small>{t('Part of the window’s or the app’s name: a class, a webinar, a stream. The whole window is saved each time what it shows changes.')}</small></span>
+      <label className="wins">
+        {names.map((n) => (
+          <span key={n} className="w">{n}
+            <button title={t('Remove')} aria-label={t('Remove')} onClick={(e) => (e.preventDefault(), save(names.filter((x) => x !== n)))}><svg viewBox="0 0 12 12" aria-hidden><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" /></svg></button>
+          </span>
+        ))}
+        <input value={text} maxLength={80} placeholder={t('Name, then Enter')} onChange={(e) => setText(e.target.value)}
+          onFocus={() => void call('meetings:windows').then(setOpen).catch(() => {})}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') add()
+            else if (e.key === 'Backspace' && !text && names.length) save(names.slice(0, -1))
+          }} />
+        {!text && open.length > 0 && (
+          <div className="open">
+            <p>{t('Open now')}</p>
+            {open.map((w) => (
+              <button key={w.title} onMouseDown={(e) => (e.preventDefault(), setText(w.title.slice(0, 80)))}><span>{w.title}</span><i>{w.app}</i></button>
+            ))}
+          </div>
+        )}
+      </label>
     </div>
   )
 }

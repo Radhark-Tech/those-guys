@@ -464,6 +464,8 @@ export interface Calls {
   'meetings:reveal': (id: string) => void
   /** The microphones a meeting can record from. */
   'meetings:mics': () => MicList
+  /** The windows on screen, to pick other ones to snapshot (Settings › Meetings). */
+  'meetings:windows': () => { title: string; app: string }[]
   'meetings:stop': () => void
   'meetings:keep': () => void
   /** Pause the meeting being recorded (nothing is transcribed) or resume it. */
@@ -851,6 +853,7 @@ export const ARGS: { [K in CallName]: string } = {
   'slack:post': 's s',
   'slack:manifest': '',
   'meetings:mics': '',
+  'meetings:windows': '',
   'meetings:stop': '',
   'meetings:keep': '',
   'meetings:pause': 'b',
@@ -976,6 +979,7 @@ export const PrefsPatchSchema = z.object({
   calNudge: z.boolean(),
   calRail: z.boolean(),
   snapshots: z.boolean(),
+  snapshotWindows: z.array(z.string().min(1).max(80)).max(20),
   autoSummary: z.boolean(),
   summaryModel: ModelChoiceSchema,
   summaryDelay: z.number().int().min(0).max(600),

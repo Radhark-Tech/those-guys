@@ -1551,6 +1551,19 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tglsub { margin:0 0 6px; padding-left:16px; border-left:2px solid var(--line); transition:opacity .2s }
 .tglsub.off { opacity:.4; pointer-events:none }
 .tglsub .wban { margin:6px 0 }
+.tgl.also { cursor:default; align-items:flex-start } .tgl.also > span:first-child { flex:1; min-width:0 }
+.wins { flex:none; width:300px; position:relative; display:flex; flex-wrap:wrap; gap:6px; padding:5px 6px; border-radius:6px; border:1px solid var(--line2); background:var(--sunk); cursor:text }
+.wins:focus-within { border-color:var(--brand) }
+.wins .w { display:inline-flex; align-items:center; gap:5px; font-size:11.5px; padding:2px 4px 2px 8px; border-radius:5px; background:var(--raised); color:var(--text) }
+.wins .w button { display:inline-flex; padding:2px; border:0; border-radius:4px; background:none; color:var(--faint); cursor:pointer } .wins .w button:hover { color:var(--text); background:var(--line2) }
+.wins .w svg { width:10px; height:10px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round }
+.wins input { flex:1; min-width:110px; font:inherit; font-size:12.5px; color:var(--text); background:none; border:0; outline:0; padding:2px }
+.wins input::placeholder { color:var(--faint) }
+.wins .open { display:none; position:absolute; top:calc(100% + 4px); left:-1px; right:-1px; z-index:2; max-height:220px; overflow:auto; background:var(--raised); border:1px solid var(--line2); border-radius:8px; padding:4px; box-shadow:0 8px 24px #0008 }
+.wins:focus-within .open { display:block }
+.wins .open p { margin:4px 8px 2px; color:var(--faint); font-size:11.5px }
+.wins .open button { display:flex; width:100%; gap:8px; text-align:left; padding:5px 8px; border:0; border-radius:5px; background:none; color:var(--text); font:inherit; font-size:12.5px; cursor:pointer } .wins .open button:hover { background:var(--line2) }
+.wins .open button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap } .wins .open button i { font-style:normal; color:var(--faint); margin-left:auto; flex:none }
 .chipz { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px; max-width:340px }
 .chipz button { font:inherit; font-size:11.5px; padding:3px 9px; border-radius:6px; border:1px solid var(--line2); background:none; color:var(--muted); cursor:pointer }
 .chipz button.on { border-color:var(--brand); color:var(--text); background:color-mix(in srgb, var(--brand) 14%, transparent) }

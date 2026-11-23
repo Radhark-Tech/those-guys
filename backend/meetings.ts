@@ -159,6 +159,20 @@ export function listMics(): Promise<MicList> {
   )
 }
 
+/** The windows on screen, for Settings to offer as other ones to snapshot; empty without Screen Recording. */
+export function listWindows(): Promise<{ title: string; app: string }[]> {
+  if (!hasHelper() || !screenOk()) return Promise.resolve([])
+  return new Promise((resolve) =>
+    execFile(helper(), ['windows'], { timeout: 5000 }, (_err, out) => {
+      try {
+        resolve(JSON.parse(out).list ?? [])
+      } catch {
+        resolve([])
+      }
+    }),
+  )
+}
+
 /** `mic` is a device uid from listMics; none records the system default (with echo cancellation). */
 const cleanLabel = (s = '') => s.replace(/\s+/g, ' ').trim().slice(0, 40) || undefined
 const cleanTitle = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 120)
@@ -317,7 +331,7 @@ const screenOk = () => process.platform === 'darwin' && permissions.status('scre
 
 /** meetingd's `screens`: a picture of each new screen someone else shares in the call, while it records. */
 function watchScreens(id: string, startedAt: number) {
-  const p = spawn(helper(), ['screens', join(dirOf(id), 'snapshots'), String(startedAt)], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  const p = spawn(helper(), ['screens', join(dirOf(id), 'snapshots'), String(startedAt), ...(getPrefs().snapshotWindows ?? [])], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   createInterface({ input: p.stdout! }).on('line', (l) => {
     try {
       const ev = JSON.parse(l)
