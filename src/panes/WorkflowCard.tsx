@@ -22,7 +22,7 @@ const phaseState = (agents: Agent[]) =>
   agents.length && agents.every((a) => a.state === 'done' || a.state === 'failed') ? 'done' : agents.some((a) => a.state !== 'queued') ? 'now' : 'next'
 
 /** The clock while something runs: re-renders every second until it ends. */
-function useNow(running: boolean) {
+export function useNow(running: boolean) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     if (!running) return

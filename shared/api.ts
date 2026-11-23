@@ -243,7 +243,7 @@ export interface Calls {
   /** Stop one background task of a chat's running turn (a workflow), leaving the turn going. */
   'chats:stopTask': (id: string, taskId: string) => void
   /** Add a message to the running turn without stopping it; false when no turn can take it. */
-  'chats:steer': (id: string, text: string, images?: string[]) => boolean
+  'chats:steer': (id: string, text: string, images?: string[]) => boolean | 'later' // later: its bubble shows once the agent takes it in
   'chats:compact': (id: string) => void
   'chats:pick': (projectId: string) => { images: string[]; paths: string[]; big: string[] }
   'chats:handoff': (id: string) => void

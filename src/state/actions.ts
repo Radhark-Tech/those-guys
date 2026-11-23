@@ -903,7 +903,20 @@ export function enqueue(chatId: string, text: string, imgs: string[]) {
 export async function steer(chatId: string, text: string, imgs: string[]) {
   if (!text.trim() && !imgs.length) return
   if (/^\/mcp\b/.test(text.trim())) return send(chatId, text, imgs) // its card acts on the running turn
-  if (text.trimStart().startsWith('/') || !(await call('chats:steer', chatId, text, imgs))) enqueue(chatId, text, imgs)
+  const took = !text.trimStart().startsWith('/') && (await call('chats:steer', chatId, text, imgs))
+  if (!took) return enqueue(chatId, text, imgs)
+  const c = get().chats[chatId]
+  // its bubble lands where the agent takes it in; till then it shows over the composer
+  if (took === 'later' && c?.busy)
+    set({ chats: { ...get().chats, [chatId]: { ...c, steering: [...(c.steering ?? []), text] } } })
+}
+
+/** A message the agent took in: it leaves the "not read yet" list over the composer. */
+function steered(chatId: string, text?: string) {
+  const c = get().chats[chatId]
+  if (!c?.steering?.length) return
+  const i = text == null ? -1 : c.steering.indexOf(text)
+  set({ chats: { ...get().chats, [chatId]: { ...c, steering: text == null ? undefined : c.steering.filter((_, j) => j !== i) } } })
 }
 
 export function unqueue(chatId: string, i: number) {
@@ -1094,7 +1107,12 @@ function dropFlow(chatId: string, id?: string) {
 
 export function onEvent(channel: string, payload: any) {
   if (channel === 'chat:entry') {
+    if (payload.entry.t === 'user') steered(payload.chatId, payload.entry.text)
     if (payload.entry.t === 'workflow') dropFlow(payload.chatId, payload.entry.wf.id) // ended: its card is in the chat now
+    if (payload.entry.t === 'bg') { // ended: the log has it now
+      const { [payload.entry.bg.id]: _, ...rest } = get().liveBgs[payload.chatId] ?? {}
+      set({ liveBgs: { ...get().liveBgs, [payload.chatId]: rest } })
+    }
     const urgent = ['permission', 'question', 'plan', 'error', 'turn_end'].includes(payload.entry.t)
     if (urgent) flushChatEntries()
     if (!urgent) {
@@ -1129,11 +1147,14 @@ export function onEvent(channel: string, payload: any) {
         }))
       }
     }
+  } else if (channel === 'chat:bg') {
+    const lb = get().liveBgs
+    set({ liveBgs: { ...lb, [payload.chatId]: { ...lb[payload.chatId], [payload.bg.id]: payload.bg } } })
   } else if (channel === 'chat:workflow') {
     const lf = get().liveFlows
     set({ liveFlows: { ...lf, [payload.chatId]: { ...lf[payload.chatId], [payload.wf.id]: payload.wf } } })
   } else if (channel === 'chat:busy') {
-    if (!payload.busy) dropFlow(payload.chatId)
+    if (!payload.busy) dropFlow(payload.chatId), steered(payload.chatId)
     const c = chats[payload.chatId]
     const pid = c?.meta.projectId
     if (!payload.busy && c?.busy && !c.meta.loop && pid && !get().sides.some((s) => s.pid === pid) && !get().doneTabs.includes(pid)) set({ doneTabs: [...get().doneTabs, pid] })

@@ -7,10 +7,11 @@ import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { ModelPicker } from './ModelPicker'
 import { WorkflowBars, WorkflowCard } from './WorkflowCard'
+import { BgCard } from './BgCard'
 import { AgentPet } from './AgentMark'
 import { EDITS, toolDigest, turnStats } from './digest'
 import { QUICK } from '../../shared/types'
-import type { LogEntry, ModelChoice, PlanReply, Question, SlashCommand, Team, WorkflowView } from '../../shared/types'
+import type { LogEntry, ModelChoice, PlanReply, Question, SlashCommand, Team, WorkflowView, BgTask } from '../../shared/types'
 import type { PastPrompt, Recap } from '../../shared/contracts'
 import { envCmd, shq } from '../../shared/os'
 import { dateLocale, t } from '../../shared/i18n'
@@ -312,6 +313,8 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
   }, [])
 
   const flows = new Map<string, WorkflowView>() // workflows that ended, from the log
+  const bgs = new Map<string, BgTask>() // background commands that ended, by the Bash call that started them
+  const liveBg = new Set(useApp((s) => Object.keys(s.liveBgs[chatId] ?? {}).join(' ')).split(' ')) // and those still running
   const results = new Map<string, Extract<LogEntry, { t: 'tool_result' }>>()
   const answered = new Map<string, string>()
   const replies = new Map<string, Record<string, string> | null>()
@@ -324,12 +327,14 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
     else if (e.t === 'tool_start') (said.forEach((j) => mid.add(j)), (said = []))
     else if (e.t === 'user' || e.t === 'turn_end') said = []
   })
-  // turns that ended: their working-out (narration between calls, the calls) folds into one line over the answer
+  // turns that ended: their working-out (narration between calls, the calls) folds into one line over the answer.
+  // A message you sent mid-turn splits it: what came before it is folded (and answered) on its own side.
   const ended = new Set<number>()
-  let opened = -1
+  let opened: number[] = []
   renderEntries.forEach((e, i) => {
-    if (e.t === 'turn_start') opened = i
-    else if (e.t === 'turn_end' && opened >= 0) ended.add(opened)
+    if (e.t === 'turn_start') opened = [i]
+    else if (e.t === 'user' && opened.length) opened.push(i)
+    else if (e.t === 'turn_end') (opened.forEach((j) => ended.add(j)), (opened = []))
   })
   const work = new Map<number, { at: number[]; names: string[] }>() // by turn: where its working-out is in `out`, and the calls
   let turnAt = -1
@@ -343,6 +348,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
   for (const e of renderEntries) {
     if (e.t === 'tool_result') results.set(e.id, e)
     if (e.t === 'workflow') flows.set(e.wf.id, e.wf)
+    if (e.t === 'bg') bgs.set(e.bg.id, e.bg)
     if (e.t === 'permission_done') answered.set(e.reqId, e.decision)
     if (e.t === 'question_done') replies.set(e.reqId, e.answers)
     if (e.t === 'plan_done') plans.set(e.reqId, e.reply)
@@ -371,11 +377,11 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
     if (!sig.length) sig.push(pid, chatId, busy, editable, cwd, model.accountId, ac)
     sig.push(e)
     if (e.t === 'user') sig.push(later.get(i)?.turns, later.get(i)?.edits)
-    else if (e.t === 'tool_start') sig.push(results.get(e.id), flows.get(e.id))
+    else if (e.t === 'tool_start') sig.push(results.get(e.id), flows.get(e.id), bgs.get(e.id), liveBg.has(e.id))
     else if (e.t === 'permission') sig.push(answered.get(e.reqId))
     else if (e.t === 'question') sig.push(replies.has(e.reqId), replies.get(e.reqId))
     else if (e.t === 'plan') sig.push(plans.get(e.reqId))
-    if (e.t === 'turn_start') turnAt = i
+    if (e.t === 'turn_start' || e.t === 'user') turnAt = i
     if (e.t === 'turn_start') (ac = `var(${acctColor(e.accountId)})`), (accountId = e.accountId)
     if (e.t === 'user') (asked = e.text), (turnFrom = i)
     const at = ac ? { ['--ac' as any]: ac } : undefined
@@ -405,6 +411,8 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         const tc = { name: e.name, summary: e.summary, r: results.get(e.id), ts: e.ts }
         const wf = e.name === 'Workflow' ? flows.get(e.id) : undefined // once it ended; while it runs, the bar over the composer follows it
         if (wf) out.push(<div key={k} style={at}><ToolLine {...tc} /><WorkflowCard chatId={chatId} wf={wf} /></div>)
+        // a command left running: its card, out of any fold so it stays in view
+        else if (bgs.has(e.id) || liveBg.has(e.id)) out.push(<div key={k} style={at}><BgCard pid={pid} chatId={chatId} id={e.id} ended={bgs.get(e.id)} /></div>)
         else if (EDITS.has(e.name) || tc.r?.blocked) (working(e.name), out.push(<div key={k} style={at}><ToolLine {...tc} /></div>)) // a blocked one shows where it happened
         // nothing rendered since this run's last call: it joins the run
         else if (run && run.at === out.length) (ended.has(turnAt) && work.get(turnAt)?.names.push(e.name), run.calls.push(tc))
@@ -1583,6 +1591,11 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
             ))}
           </div>
         )}
+        {chat.steering?.length ? (
+          <ol className="queue steering" aria-label={t('Sent, not read yet')}>
+            {chat.steering.map((m, i) => <li key={i}><span>{m}</span><small>{t('sent · read when the current step ends')}</small></li>)}
+          </ol>
+        ) : null}
         {chat.queue?.length ? (
           <ol className="queue" aria-label={t('Queued messages')}>
             {chat.queue.map((m, i) => <li key={i}><span>{m.text}</span>{m.imgs.length > 0 && <small>+{m.imgs.length} img</small>}<button title={t('Remove from queue')} onClick={() => unqueue(chatId, i)}>×</button></li>)}

@@ -1,9 +1,9 @@
 import { query, type McpSdkServerConfigWithInstance, type McpServerStatus, type SDKMessage, type SDKUserMessage, type PermissionResult, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import type { Account, AgentEvent, McpServer, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit, WorkflowView } from '../../shared/types'
+import type { Account, AgentEvent, McpServer, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit, WorkflowView, BgTask } from '../../shared/types'
 import { planStep, type PlanStep } from '../../shared/types'
-import { readFileSync } from 'node:fs'
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -59,8 +59,11 @@ export interface RunOptions {
 
 export interface Live {
   setMode?: (m: PermissionMode) => void
-  /** Adds a message to the running turn; false when the turn is already over (send it as the next turn instead). */
-  steer: (text: string, images: string[]) => Promise<boolean>
+  /**
+   * Adds a message to the running turn; false when the turn is already over (send it as the next turn instead).
+   * 'later': the agent calls `show` once it takes the message in, so it lands in the chat where the agent read it (Claude).
+   */
+  steer: (text: string, images: string[], show?: () => void) => Promise<boolean | 'later'>
   /** Stops one background task (a workflow) and leaves the turn going (Claude only). */
   stopTask?: (taskId: string) => void
   /** Reconnects, or turns on or off, one of the running turn's MCP servers (Claude only). */
@@ -108,6 +111,23 @@ const resultSummary = (content: unknown): string => {
   const lines = text.trim() ? text.trim().split('\n').length : 0
   const cut = first.length > 100 ? first.slice(0, 100) + '…' : first
   return lines > 1 ? `${cut} (${lines} lines)` : cut
+}
+
+/** A background command's last lines, as a terminal would leave them (colors and progress redraws gone). undefined: unreadable. */
+export function readTail(file: string, lines = 8): string | undefined {
+  let fd: number | undefined
+  try {
+    fd = openSync(file, 'r')
+    const size = fstatSync(fd).size
+    const buf = Buffer.alloc(Math.min(size, 8192))
+    readSync(fd, buf, 0, buf.length, size - buf.length)
+    const text = buf.toString('utf8').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    return text.split('\n').map((l) => l.split('\r').filter(Boolean).pop() ?? '').slice(-lines - 1).join('\n').trim()
+  } catch {
+    return undefined
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
 }
 
 const image = (p: string) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: `image/${p.split('.').pop()}` as 'image/png', data: readFileSync(p).toString('base64') } })
@@ -312,14 +332,19 @@ export async function runClaude(o: RunOptions): Promise<void> {
       const s = sdkMode(m)
       if (s) q.setPermissionMode(s).catch((e) => o.emit({ t: 'notice', text: t("Claude didn't switch modes: {reason}", { reason: e?.message ?? e }) }))
     },
-    steer: async (text, images) => {
+    steer: async (text, images, show) => {
       if (input.closed) return false
       const m = userMsg(text, images)
       pending.add(m.uuid!)
+      if (show) unshown.set(m.uuid!, show)
       input.push(m)
-      return true
+      return 'later'
     },
   })
+
+  // Steers not in the chat yet: Claude often finishes what it was writing first, so each shows when the CLI takes it in.
+  const unshown = new Map<string, () => void>()
+  const shown = (uuids: (string | undefined)[]) => uuids.forEach((u) => { if (u) unshown.get(u)?.(), unshown.delete(u) })
 
   let lastInput = 0
   let toldMode = false
@@ -335,108 +360,152 @@ export async function runClaude(o: RunOptions): Promise<void> {
   let shownWork: string[] = [] // those the chat has no other view of
   let waitingOn = ''
   const workflows = new Map<string, WorkflowView>() // by task id
-  for await (const m of q as AsyncIterable<SDKMessage>) {
-    if (o.signal.aborted) break // whatever the CLI says while it shuts down (abort errors, retries) is not part of the chat
-    if (m.type === 'system' && (m as any).subtype === 'init') {
-      o.onSession(m.session_id)
-      // The CLI quietly runs a mode it can't use (auto off for the plan, model, fast mode or settings) as default, saying so only in its terminal UI.
-      const want = sdkMode(o.mode)
-      const got = (m as any).permissionMode
-      if (want && got && want !== got && !toldMode) {
-        toldMode = true
-        o.emit({ t: 'notice', text: want === 'auto' ? t("Claude can't use auto mode here (your plan, this model, fast mode or disableAutoMode in your settings), so it's asking for each action. Pick Auto-approve edits or another model.") : t('Claude is running in {mode} mode, not {want}.', { mode: got, want }) })
-      }
+  // Commands Claude left running in the background: their card follows them, reading the output file once a second.
+  const commands = new Map<string, string>() // Bash call → its command
+  const outFiles = new Map<string, string>() // Bash call → where its output goes, from the call's result
+  const bgs = new Map<string, BgTask>() // by task id
+  let poll: ReturnType<typeof setInterval> | undefined
+  const tick = () => {
+    for (const b of bgs.values()) {
+      const tail = b.file ? readTail(b.file) : undefined
+      if (tail !== undefined && tail !== b.tail) (b.tail = tail), o.emit({ t: 'bg', bg: { ...b } })
     }
-    else if (m.type === 'system' && m.subtype === 'background_tasks_changed') {
-      bgTasks = m.tasks.length
-      bgWork = m.tasks.filter((t) => !t.ambient && t.task_type !== 'local_bash').map((t) => t.description)
-      shownWork = m.tasks.filter((t) => !t.ambient && t.task_type !== 'local_bash' && t.task_type !== 'local_workflow').map((t) => t.description)
-    }
-    // A workflow shows as a live card under its Workflow call, so its own waiting notice would only repeat it
-    else if (m.type === 'system' && m.subtype === 'task_started' && m.task_type === 'local_workflow' && m.tool_use_id) {
-      const wf: WorkflowView = { id: m.tool_use_id, taskId: m.task_id, name: m.workflow_name ?? '', description: m.description, status: 'running', startedAt: Date.now(), phases: [], agents: [] }
-      workflows.set(m.task_id, wf)
-      o.emit({ t: 'workflow', wf })
-    } else if (m.type === 'system' && m.subtype === 'task_progress' && workflows.has(m.task_id) && (m as any).workflow_progress) {
-      const wf = { ...workflows.get(m.task_id)!, ...workflowOf((m as any).workflow_progress) }
-      workflows.set(m.task_id, wf)
-      o.emit({ t: 'workflow', wf })
-    } else if (m.type === 'system' && m.subtype === 'task_notification' && workflows.has(m.task_id)) {
-      const wf: WorkflowView = { ...workflows.get(m.task_id)!, status: m.status, endedAt: Date.now() }
-      workflows.delete(m.task_id)
-      o.emit({ t: 'workflow', wf })
-    }
-    // Close only once nothing is left: permission prompts, questions and plans answer over this input, so the
-    // turn that follows a background task needs it open (and closing it makes the CLI kill running tasks).
-    else if (m.type === 'system' && m.subtype === 'session_state_changed') {
-      if (m.state === 'idle' && !pending.size && !bgWork.length) {
-        // A preview server may run indefinitely. Keep its input alive without keeping the chat busy.
-        const keepAlive = o.onBusy?.(false)
-        if (!bgTasks || !keepAlive) input.close()
-      } else {
-        o.onBusy?.(true)
-        // Claude idles until a background agent reports, which can take many minutes: say so, or the chat looks hung.
-        const w = m.state === 'idle' && !pending.size ? shownWork.join(', ') : ''
-        if (w && w !== waitingOn) o.emit({ t: 'notice', text: t('Waiting on background work: {work}. Send a message to steer, esc to stop.', { work: w }) })
-        waitingOn = w
-      }
-    } else if (m.type === 'assistant') {
-      if (m.parent_tool_use_id) continue // subagent chatter stays inside its Task line
-      const u = (m.message as any).usage
-      if (u) lastInput = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
-      for (const b of (m.message as any).content ?? []) {
-        if (b.type === 'text' && b.text.trim()) o.emit({ t: 'text', text: b.text })
-        if (b.type === 'tool_use') o.emit({ t: 'tool_start', id: b.id, name: b.name, summary: summarizeTool(b.name, b.input), input: b.input })
-        if (b.type === 'tool_use' && b.name === 'Bash') bash.set(b.id, String(b.input?.command ?? ''))
-        if (b.type !== 'tool_use') continue
-        if (b.name === 'TodoWrite' && Array.isArray(b.input?.todos)) o.emit({ t: 'steps', items: b.input.todos.map((x: any) => planStep(String(x.content ?? ''), x.status)) })
-        if (b.name === 'TaskCreate') creating.set(b.id, String(b.input?.subject ?? ''))
-        const task = b.name === 'TaskUpdate' ? tasks.get(String(b.input?.taskId)) : undefined
-        if (task) {
-          if (b.input.status === 'deleted') tasks.delete(String(b.input.taskId))
-          else {
-            if (b.input.subject) task.text = String(b.input.subject)
-            if (b.input.status) task.status = planStep('', b.input.status).status
-          }
-          plan()
+    if (!bgs.size && poll) (clearInterval(poll), (poll = undefined))
+  }
+  const endBg = (taskId: string, status: BgTask['status'], file?: string) => {
+    const b = bgs.get(taskId)
+    if (!b) return
+    bgs.delete(taskId)
+    b.file = file || b.file
+    o.emit({ t: 'bg', bg: { ...b, status, endedAt: Date.now(), tail: (b.file && readTail(b.file)) ?? b.tail } })
+  }
+  try {
+    for await (const m of q as AsyncIterable<SDKMessage>) {
+      if (o.signal.aborted) break // whatever the CLI says while it shuts down (abort errors, retries) is not part of the chat
+      // ponytail: command_lifecycle is untyped in the SDK; 'started' is when the CLI takes a message in (folded between tool rounds, or its own turn). Without it, the uuid stamps below.
+    if ((m as any).type === 'command_lifecycle') {
+      if ((m as any).state === 'started') shown([(m as any).command_uuid])
+    } else if (m.type === 'system' && (m as any).subtype === 'init') {
+        o.onSession(m.session_id)
+        // The CLI quietly runs a mode it can't use (auto off for the plan, model, fast mode or settings) as default, saying so only in its terminal UI.
+        const want = sdkMode(o.mode)
+        const got = (m as any).permissionMode
+        if (want && got && want !== got && !toldMode) {
+          toldMode = true
+          o.emit({ t: 'notice', text: want === 'auto' ? t("Claude can't use auto mode here (your plan, this model, fast mode or disableAutoMode in your settings), so it's asking for each action. Pick Auto-approve edits or another model.") : t('Claude is running in {mode} mode, not {want}.', { mode: got, want }) })
         }
       }
-    } else if (m.type === 'user' && !m.parent_tool_use_id) {
-      const content = (m.message as any).content
-      if (Array.isArray(content))
-        for (const b of content)
-          if (b.type === 'tool_result') {
-            const summary = resultSummary(b.content)
-            const exit = Number(/^Exit code (\d+)/.exec(summary)?.[1])
-            o.emit({ t: 'tool_result', id: b.tool_use_id, ok: !b.is_error || lookupMiss(bash.get(b.tool_use_id) ?? '', exit), summary })
-            bash.delete(b.tool_use_id)
-            const made = creating.has(b.tool_use_id) && /Task #(\S+) created/.exec(summary)?.[1]
-            if (made) tasks.set(made, planStep(creating.get(b.tool_use_id)!)), plan()
-            creating.delete(b.tool_use_id)
-          }
-    } else if (m.type === 'rate_limit_event') {
-      const r = m.rate_limit_info
-      // ponytail: unifiedWindows is untyped in the SDK; if it disappears, only the status shows.
-      const windows: Record<string, { utilization?: number; resetsAt?: number }> = (r as any).unifiedWindows ?? {}
-      if (!Object.keys(windows).length) o.onRateLimit({ accountId: o.account.id, kind: r.rateLimitType ?? 'five_hour', utilization: r.utilization, resetsAt: r.resetsAt, status: r.status })
-      for (const [kind, w] of Object.entries(windows)) o.onRateLimit({ accountId: o.account.id, kind, utilization: w.utilization, resetsAt: w.resetsAt, status: r.status })
-    } else if (m.type === 'result') {
-      // A steer that came too late to fold in runs as its own follow-up turn; the chat's turn ends with the last one.
-      // ponytail: a CLI without either UUID echo counts everything as answered, so a late steer is dropped.
-      for (const u of m.user_message_uuids ?? (m.user_message_uuid ? [m.user_message_uuid] : [...pending])) pending.delete(u)
-      if (m.subtype !== 'success') o.emit({ t: 'error', text: t('Claude stopped: {reason}', { reason: m.subtype.replace(/_/g, ' ') }) })
-      if (pending.size) continue
-      // The CLI's own "needs auth" hint only shows in its terminal UI, and a skill whose server isn't signed in just fails.
-      const mcp = (await Promise.resolve().then(() => q.mcpServerStatus()).catch(() => [])).filter((s) => !(o.mcp && s.name === 'crew') && !(o.loop && s.name === 'loop'))
-      if (mcp.length) o.onMcp?.(mcp.map(claudeServer))
-      const auth = mcp.filter((s) => s.status === 'needs-auth' && !toldAuth.has(`${o.account.id}:${s.name}`))
-      auth.forEach((s) => toldAuth.add(`${o.account.id}:${s.name}`))
-      if (auth.length) {
-        const servers = auth.map((s) => s.name).join(', ')
-        o.emit({ t: 'notice', text: auth.length > 1 ? t('{servers} need sign-in. Run /mcp or use the MCP button.', { servers }) : t('{servers} needs sign-in. Run /mcp or use the MCP button.', { servers }) })
+      else if (m.type === 'system' && m.subtype === 'background_tasks_changed') {
+        bgTasks = m.tasks.length
+        bgWork = m.tasks.filter((t) => !t.ambient && t.task_type !== 'local_bash').map((t) => t.description)
+        shownWork = m.tasks.filter((t) => !t.ambient && t.task_type !== 'local_bash' && t.task_type !== 'local_workflow').map((t) => t.description)
       }
-      const ctx = lastInput ? Math.round((lastInput / contextWindowOf(o.account, o.model)) * 100) : undefined
-      o.emit({ t: 'turn_end', ctx, costUsd: m.total_cost_usd, ...((m as any).usage?.output_tokens && { tokens: (m as any).usage.output_tokens }) })
+      else if (m.type === 'system' && m.subtype === 'task_started' && m.task_type === 'local_bash' && m.tool_use_id && commands.has(m.tool_use_id)) {
+        const b: BgTask = { id: m.tool_use_id, taskId: m.task_id, command: commands.get(m.tool_use_id)!, status: 'running', startedAt: Date.now(), file: outFiles.get(m.tool_use_id) }
+        b.tail = b.file ? readTail(b.file) : undefined
+        bgs.set(m.task_id, b)
+        o.emit({ t: 'bg', bg: { ...b } })
+        poll ??= setInterval(tick, 1000)
+      } else if (m.type === 'system' && m.subtype === 'task_notification' && bgs.has(m.task_id)) endBg(m.task_id, m.status, m.output_file)
+      // A workflow shows as a live card under its Workflow call, so its own waiting notice would only repeat it
+      else if (m.type === 'system' && m.subtype === 'task_started' && m.task_type === 'local_workflow' && m.tool_use_id) {
+        const wf: WorkflowView = { id: m.tool_use_id, taskId: m.task_id, name: m.workflow_name ?? '', description: m.description, status: 'running', startedAt: Date.now(), phases: [], agents: [] }
+        workflows.set(m.task_id, wf)
+        o.emit({ t: 'workflow', wf })
+      } else if (m.type === 'system' && m.subtype === 'task_progress' && workflows.has(m.task_id) && (m as any).workflow_progress) {
+        const wf = { ...workflows.get(m.task_id)!, ...workflowOf((m as any).workflow_progress) }
+        workflows.set(m.task_id, wf)
+        o.emit({ t: 'workflow', wf })
+      } else if (m.type === 'system' && m.subtype === 'task_notification' && workflows.has(m.task_id)) {
+        const wf: WorkflowView = { ...workflows.get(m.task_id)!, status: m.status, endedAt: Date.now() }
+        workflows.delete(m.task_id)
+        o.emit({ t: 'workflow', wf })
+      }
+      // Close only once nothing is left: permission prompts, questions and plans answer over this input, so the
+      // turn that follows a background task needs it open (and closing it makes the CLI kill running tasks).
+      else if (m.type === 'system' && m.subtype === 'session_state_changed') {
+        if (m.state === 'idle' && !pending.size && !bgWork.length) {
+          // A preview server may run indefinitely. Keep its input alive without keeping the chat busy.
+          const keepAlive = o.onBusy?.(false)
+          if (!bgTasks || !keepAlive) input.close()
+        } else {
+          o.onBusy?.(true)
+          // Claude idles until a background agent reports, which can take many minutes: say so, or the chat looks hung.
+          const w = m.state === 'idle' && !pending.size ? shownWork.join(', ') : ''
+          if (w && w !== waitingOn) o.emit({ t: 'notice', text: t('Waiting on background work: {work}. Send a message to steer, esc to stop.', { work: w }) })
+          waitingOn = w
+        }
+      } else if (m.type === 'assistant') {
+        if (m.parent_tool_use_id) continue // subagent chatter stays inside its Task line
+        shown([...(m.user_message_uuids ?? []), m.user_message_uuid])
+        const u = (m.message as any).usage
+        if (u) lastInput = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
+        for (const b of (m.message as any).content ?? []) {
+          if (b.type === 'text' && b.text.trim()) o.emit({ t: 'text', text: b.text })
+          if (b.type === 'tool_use') o.emit({ t: 'tool_start', id: b.id, name: b.name, summary: summarizeTool(b.name, b.input), input: b.input })
+          if (b.type === 'tool_use' && b.name === 'Bash') bash.set(b.id, String(b.input?.command ?? '')), commands.set(b.id, String(b.input?.command ?? ''))
+          if (b.type !== 'tool_use') continue
+          if (b.name === 'TodoWrite' && Array.isArray(b.input?.todos)) o.emit({ t: 'steps', items: b.input.todos.map((x: any) => planStep(String(x.content ?? ''), x.status)) })
+          if (b.name === 'TaskCreate') creating.set(b.id, String(b.input?.subject ?? ''))
+          const task = b.name === 'TaskUpdate' ? tasks.get(String(b.input?.taskId)) : undefined
+          if (task) {
+            if (b.input.status === 'deleted') tasks.delete(String(b.input.taskId))
+            else {
+              if (b.input.subject) task.text = String(b.input.subject)
+              if (b.input.status) task.status = planStep('', b.input.status).status
+            }
+            plan()
+          }
+        }
+      } else if (m.type === 'user' && !m.parent_tool_use_id) {
+        const content = (m.message as any).content
+        if (Array.isArray(content))
+          for (const b of content)
+            if (b.type === 'tool_result') {
+              const summary = resultSummary(b.content)
+              const exit = Number(/^Exit code (\d+)/.exec(summary)?.[1])
+              o.emit({ t: 'tool_result', id: b.tool_use_id, ok: !b.is_error || lookupMiss(bash.get(b.tool_use_id) ?? '', exit), summary })
+              bash.delete(b.tool_use_id)
+              const out = commands.has(b.tool_use_id) && /written to:\s*(\S+?)[.,;]?(?:\s|$)/.exec(Array.isArray(b.content) ? b.content.map((c: any) => c.text ?? '').join(' ') : String(b.content ?? ''))?.[1]
+              if (out) {
+                outFiles.set(b.tool_use_id, out)
+                const bg = [...bgs.values()].find((x) => x.id === b.tool_use_id)
+                if (bg) (bg.file = out), tick()
+              }
+              const made = creating.has(b.tool_use_id) && /Task #(\S+) created/.exec(summary)?.[1]
+              if (made) tasks.set(made, planStep(creating.get(b.tool_use_id)!)), plan()
+              creating.delete(b.tool_use_id)
+            }
+      } else if (m.type === 'rate_limit_event') {
+        const r = m.rate_limit_info
+        // ponytail: unifiedWindows is untyped in the SDK; if it disappears, only the status shows.
+        const windows: Record<string, { utilization?: number; resetsAt?: number }> = (r as any).unifiedWindows ?? {}
+        if (!Object.keys(windows).length) o.onRateLimit({ accountId: o.account.id, kind: r.rateLimitType ?? 'five_hour', utilization: r.utilization, resetsAt: r.resetsAt, status: r.status })
+        for (const [kind, w] of Object.entries(windows)) o.onRateLimit({ accountId: o.account.id, kind, utilization: w.utilization, resetsAt: w.resetsAt, status: r.status })
+      } else if (m.type === 'result') {
+        // A steer that came too late to fold in runs as its own follow-up turn; the chat's turn ends with the last one.
+        // ponytail: a CLI without either UUID echo counts everything as answered, so a late steer is dropped.
+        const took = m.user_message_uuids ?? (m.user_message_uuid ? [m.user_message_uuid] : [...pending])
+        shown(took)
+        for (const u of took) pending.delete(u)
+        if (m.subtype !== 'success') o.emit({ t: 'error', text: t('Claude stopped: {reason}', { reason: m.subtype.replace(/_/g, ' ') }) })
+        if (pending.size) continue
+        // The CLI's own "needs auth" hint only shows in its terminal UI, and a skill whose server isn't signed in just fails.
+        const mcp = (await Promise.resolve().then(() => q.mcpServerStatus()).catch(() => [])).filter((s) => !(o.mcp && s.name === 'crew') && !(o.loop && s.name === 'loop'))
+        if (mcp.length) o.onMcp?.(mcp.map(claudeServer))
+        const auth = mcp.filter((s) => s.status === 'needs-auth' && !toldAuth.has(`${o.account.id}:${s.name}`))
+        auth.forEach((s) => toldAuth.add(`${o.account.id}:${s.name}`))
+        if (auth.length) {
+          const servers = auth.map((s) => s.name).join(', ')
+          o.emit({ t: 'notice', text: auth.length > 1 ? t('{servers} need sign-in. Run /mcp or use the MCP button.', { servers }) : t('{servers} needs sign-in. Run /mcp or use the MCP button.', { servers }) })
+        }
+        const ctx = lastInput ? Math.round((lastInput / contextWindowOf(o.account, o.model)) * 100) : undefined
+        o.emit({ t: 'turn_end', ctx, costUsd: m.total_cost_usd, ...((m as any).usage?.output_tokens && { tokens: (m as any).usage.output_tokens }) })
+      }
     }
+  } finally {
+    for (const id of [...bgs.keys()]) endBg(id, 'stopped') // the CLI went away, and they with it
+    if (poll) clearInterval(poll)
+    shown([...unshown.keys()]) // never taken in (stopped, or the CLI went away): still the user's words, kept
   }
 }

@@ -3221,4 +3221,10 @@ export const PT: Record<string, string> = {
   "Latest meetings": "Últimas reuniões",
   "Open tasks": "Tarefas abertas",
   "See all": "Ver tudo",
+  "Open in shell": "Abrir no shell",
+  "running in the background": "rodando em segundo plano",
+  "finished": "terminou",
+  "in {d}": "em {d}",
+  "Sent, not read yet": "Enviadas, ainda não lidas",
+  "sent · read when the current step ends": "enviada · lida quando o passo atual terminar",
 }

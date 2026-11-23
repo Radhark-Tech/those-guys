@@ -134,7 +134,7 @@ it('an idle Claude connection is not busy, reuses the next prompt, and restarts 
     expect(wc.send).toHaveBeenCalledWith('workflows:changed', null)
     const calls = runClaude.mock.calls.length
     await sendMessage(chat.id, 'follow up')
-    expect(steer).toHaveBeenCalledWith('follow up', [])
+    expect(steer).toHaveBeenCalledWith('follow up', [], expect.any(Function))
     expect(runClaude.mock.calls).toHaveLength(calls)
     expect(getChat(chat.id).busy).toBe(true)
     expect(workingCount()).toBe(1)

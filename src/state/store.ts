@@ -1,7 +1,7 @@
 import { createContext, createElement, useContext } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
-import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Task, Team, Workflow, WorkflowView, InboxItem, LoopState, Brain, DeskCollection } from '../../shared/types'
+import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Task, Team, Workflow, WorkflowView, BgTask, InboxItem, LoopState, Brain, DeskCollection } from '../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
 import { AGENT_NAME, CONSOLE, prPid, treePid } from '../../shared/types'
 import { t } from '../../shared/i18n'
@@ -67,6 +67,7 @@ export interface ChatState {
   entries: LogEntry[]
   busy: boolean
   queue?: { text: string; imgs: string[] }[] // sent one by one as the chat goes idle
+  steering?: string[] // sent to the running turn, not taken in yet: shown over the composer until the agent reads them
 }
 
 /**
@@ -106,6 +107,7 @@ export interface AppState {
   phone: PhoneState | null
   /** Claude workflows still running, per chat by their Workflow call: a bar over the composer follows them (the log keeps only the end) */
   liveFlows: Record<string, Record<string, WorkflowView>>
+  liveBgs: Record<string, Record<string, BgTask>> // by chat, then Bash call: background commands still running
   workflows: Workflow[]
   /** The workflow open in its view ('new' = the empty form), and the run shown next to it. */
   wfSel: { id: string | 'new' | null; chatId?: string }
@@ -184,6 +186,7 @@ export const useApp = create<AppState>(() => ({
   outdated: [],
   phone: null,
   liveFlows: {},
+  liveBgs: {},
   workflows: [],
   wfSel: { id: null },
   wfTab: 'flows',

@@ -88,7 +88,9 @@ function stage(tag: string): Promise<string> {
  * for ($4), whether to relaunch ($5, 0 in tests) and how long to wait for what's left ($6, 30 s). It waits for the app to quit (the shell; the quit dialog can still cancel,
  * the swap then happens on the next quit), then for everything still running from the bundle: the sidecar is killed on quit,
  * not what it started, so an agent's claude (Resources/claude), meetingd or a language server can still be going. 30 s, then
- * they're stopped: moving the bundle away under them crashed them. It swaps only a staged copy that's whole and signed,
+ * they're stopped: moving the bundle away under them crashed them. Not the widget extension (PlugIns/): WidgetKit keeps it
+ * running, so waiting on it held every update 30 s, long enough to reopen the old app (then killed); it's stopped after the
+ * swap and WidgetKit starts the new one. It swaps only a staged copy that's whole and signed,
  * moves the old bundle aside first and puts it back if the new one can't take its place, and writes each step to the log.
  * Launch Services then forgets the staged copy and re-reads the installed one: a copy of another version known to it keeps
  * WidgetKit from redrawing the widgets.
@@ -98,13 +100,14 @@ log() { printf '%s %s\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"$LOG"; }
 while kill -0 "$4" 2>/dev/null; do sleep 0.2; done
 log "the app quit: updating $P"
 PAT="$(printf '%s' "$P" | sed 's/[][\\.*^$+?(){}|]/\\\\&/g')/Contents/"
+left() { pgrep -lf -- "$PAT" | grep -vF -- "$P/Contents/PlugIns/"; }
 end=$(($(date +%s) + \${6:-30}))
-while pgrep -qf -- "$PAT" && [ "$(date +%s)" -lt "$end" ]; do sleep 0.3; done
-if pgrep -qf -- "$PAT"; then log "still running after \${6:-30} s, stopped: $(pgrep -lf -- "$PAT" | tr '\\n' ' ')"; pkill -9 -f -- "$PAT"; sleep 1; fi
+while left >/dev/null && [ "$(date +%s)" -lt "$end" ]; do sleep 0.3; done
+if left >/dev/null; then log "still running after \${6:-30} s, stopped: $(left | tr '\\n' ' ')"; left | cut -d' ' -f1 | xargs kill -9; sleep 1; fi
 if ! codesign --verify --deep --strict "$N" >>"$LOG" 2>&1; then
   log "the new copy is damaged: kept the installed app"; rm -rf "$N"
 elif mv "$P" "$N.old"; then
-  if mv "$N" "$P"; then log "updated"; rm -rf "$N.old"; else log "couldn't put the new copy in place: the installed app is back"; mv "$N.old" "$P"; fi
+  if mv "$N" "$P"; then log "updated"; rm -rf "$N.old"; pkill -f -- "\${PAT}PlugIns/"; else log "couldn't put the new copy in place: the installed app is back"; mv "$N.old" "$P"; fi
 else log "couldn't move the installed app aside: kept it"; fi
 [ "$5" = 0 ] && exit 0
 LS=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister

@@ -751,13 +751,19 @@ export function interrupt(id: string) {
   running.get(id)?.ctrl.abort()
 }
 
-/** A message for the turn that's running: the agent takes it in without stopping. False: no turn to take it, send it next. */
-export async function steer(id: string, text: string, images: string[] = []): Promise<boolean> {
+/**
+ * A message for the turn that's running: the agent takes it in without stopping. False: no turn to take it, send it next.
+ * Shown where the agent took it in when it says (Claude finishes what it was writing first); `fresh`: it starts a turn, shown now.
+ */
+export async function steer(id: string, text: string, images: string[] = [], fresh = false): Promise<boolean | 'later'> {
   const s = steers.get(id)
   const names = images.filter((n) => imagePath(n))
-  if (!s || !(await s(text, names.map((n) => imagePath(n)!)))) return false
-  append(id, { t: 'user', text, ...(names.length ? { images: names } : {}), ts: Date.now() })
-  return true
+  let shown = false
+  const show = () => shown || ((shown = true), append(id, { t: 'user', text, ...(names.length ? { images: names } : {}), ts: Date.now() }))
+  const took = s && (await s(text, names.map((n) => imagePath(n)!), show))
+  if (!took) return false
+  if (took !== 'later' || fresh) show()
+  return shown || 'later'
 }
 
 const toldOutdated = new Set<string>() // chat:version, said once per launch
@@ -859,6 +865,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const emit = (e: AgentEvent) => {
     // a running workflow reports many times a second: only its final state is kept in the log
     if (e.t === 'workflow' && e.wf.status === 'running') return send('chat:workflow', { chatId: id, wf: e.wf })
+    if (e.t === 'bg' && e.bg.status === 'running') return send('chat:bg', { chatId: id, bg: e.bg })
     if (e.t === 'turn_end') (ended = true), (cost = e.costUsd)
     if (e.t === 'error') (failed = true), (why = e.text)
     append(id, { ...e, ts: Date.now() } as LogEntry)
@@ -925,7 +932,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
         }
         ended = failed = false
         busy(true) // reserve the turn before another queued message can arrive
-        if (!(await steer(id, text, images))) return false
+        if (!(await steer(id, text, images, true))) return false
         append(id, { t: 'turn_start', accountId: account.id, model: o.model, effort: o.effort, ...(o.ultracode && { ultracode: true }), ts: Date.now() })
         return true
       }

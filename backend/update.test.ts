@@ -66,6 +66,22 @@ describe.runIf(process.platform === 'darwin')('the macOS swap', async () => {
     expect(readFileSync(log, 'utf8')).toMatch(/still running after 1 s, stopped: \d+ .*Those guys\.app\/Contents\/MacOS\/app 60[\s\S]*updated/)
   }, 20000)
 
+  it("doesn't wait for the widget extension, which WidgetKit keeps running, and stops it after the swap", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'tg-swap-'))
+    const p = join(root, 'Those guys.app'), n = join(root, 'next.app'), log = join(root, 'update.log')
+    bundle(p, 'old')
+    bundle(n, 'new')
+    const ext = join(p, 'Contents/PlugIns/TGWidgets.appex/Contents/MacOS')
+    mkdirSync(ext, { recursive: true })
+    copyFileSync('/bin/sleep', join(ext, 'TGWidgets'))
+    const widget = spawn(join(ext, 'TGWidgets'), ['60'], { stdio: 'ignore' })
+    const gone = new Promise<NodeJS.Signals | null>((ok) => widget.once('exit', (_, sig) => ok(sig)))
+    swap(p, n, log)
+    expect(readFileSync(join(p, 'Contents/marker'), 'utf8')).toBe('new')
+    expect(await gone).not.toBeNull() // stopped (SIGTERM, or SIGKILL by macOS once its binary is deleted)
+    expect(readFileSync(log, 'utf8')).not.toMatch(/still running/)
+  }, 20000)
+
   it('keeps the installed app when the new copy is damaged', () => {
     const root = mkdtempSync(join(tmpdir(), 'tg-swap-'))
     const p = join(root, 'Those guys.app'), n = join(root, 'next.app'), log = join(root, 'update.log')

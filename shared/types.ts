@@ -108,6 +108,18 @@ export interface ModelChoice {
 }
 
 /** A Claude workflow as it runs (the SDK's workflow_progress): its phases and each agent's state, shown live under its Workflow call. */
+/** A command Claude left running in the background: a live card where it started, and one line once it ends. */
+export interface BgTask {
+  id: string // the Bash call that started it
+  taskId: string
+  command: string
+  status: 'running' | 'completed' | 'failed' | 'stopped'
+  startedAt: number
+  endedAt?: number
+  file?: string // where the CLI writes its output
+  tail?: string // its last lines
+}
+
 export interface WorkflowView {
   id: string // the Workflow tool call it belongs to
   taskId: string
@@ -190,6 +202,7 @@ export type AgentEvent =
   | { t: 'notice'; text: string; update?: Provider; team?: boolean } // update: offers to update that agent's CLI; team: the team was left here
   | { t: 'turn_end'; ctx?: number; costUsd?: number; tokens?: number } // tokens: what the agent wrote in the turn, where it says
   | { t: 'workflow'; wf: WorkflowView } // kept in the log once the workflow ends; while it runs, sent live only
+  | { t: 'bg'; bg: BgTask } // the same: kept once the command ends, sent live while it runs
   | { t: 'error'; text: string }
   | { t: 'mcp'; accountId: string } // /mcp: a card listing that account's MCP servers for the chat's folder
 
