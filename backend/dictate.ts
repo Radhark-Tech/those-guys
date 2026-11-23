@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline'
 import type { MeetingLang } from '../shared/types'
 import { t } from '../shared/i18n'
 import { send } from './chats'
-import { askMic, helper } from './meetings'
+import { askMic, helper, oldMac, oldMacError } from './meetings'
 import { log } from './log'
 
 /**
@@ -19,6 +19,7 @@ let endedAt = 0
 export const dictating = () => !!cur || Date.now() - endedAt < 5000
 
 export async function startDictation(lang: MeetingLang) {
+  if (oldMac()) throw oldMacError()
   if (process.platform !== 'darwin' || !existsSync(helper())) throw new Error(t("The recorder isn't built: run pnpm meetingd (needs macOS 26 and Xcode)."))
   await askMic()
   cur?.kill() // another composer's: it already let go

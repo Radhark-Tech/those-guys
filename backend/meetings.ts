@@ -1,7 +1,7 @@
 import { app, desktop, image, notify as systemNotify, permissions } from '../sidecar/host'
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { userInfo } from 'node:os'
+import { release, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { MEETING_LANGS, SNAPSHOT_LINE, actionItems, fold, meetingClock, personName, transcriptLine, withoutSnapshots, type ActionItem, type CalEvent, type ChatMeta, type Meeting, type MeetingBrief, type MeetingHit, type MeetingLang, type MeetingState, type MicList, type ModelChoice, type OpenItem, type StoredItem, type SummaryTemplate } from '../shared/types'
@@ -29,7 +29,13 @@ export const helper = () => (app.packaged ? join(app.resources, `meetingd${exe}`
 export async function askMic() {
   if (process.platform === 'darwin' && permissions.status('microphone') !== 'granted') await permissions.ask('microphone')
 }
-const canHelp = () => (process.platform === 'darwin' || process.platform === 'win32') && existsSync(helper())
+/** meetingd uses macOS 26's on-device speech (Darwin 25): on an older Mac it can't run, though the app does. */
+export const oldMac = () => process.platform === 'darwin' && Number(release().split('.')[0]) < 25
+/** What dictating or recording says on that Mac, instead of hanging on "Starting…". */
+export const oldMacError = () => new Error(t('Dictation and meeting recording need macOS 26 or later. Update macOS in System Settings › General › Software Update.'))
+/** meetingd is here and can run. */
+export const hasHelper = () => existsSync(helper()) && !oldMac()
+const canHelp = () => (process.platform === 'darwin' || process.platform === 'win32') && hasHelper()
 
 const readMeta = (id: string): Meeting => ({ ...JSON.parse(readFileSync(join(dirOf(id), 'meeting.json'), 'utf8')), id }) // the folder is the id: a copied folder's stale one must not write over the original
 function writeMeta(m: Meeting) {
@@ -174,6 +180,7 @@ function create(title: string, lang: MeetingLang, at: Date, label?: string, even
 const heading = (m: Meeting) => `# ${m.title}\n\n_${new Date(m.startedAt).toLocaleString()} · ${MEETING_LANGS[m.lang]}_\n\n`
 const canRecord = () => {
   if (cur) throw new Error(t('A meeting is already being recorded.'))
+  if (oldMac()) throw oldMacError()
   if (!canHelp()) throw new Error(process.platform === 'win32' ? t("The recorder isn't built: run bun run meetingd (needs Rust, CMake and Visual Studio's C++ tools).") : t("The recorder isn't built: run pnpm meetingd (needs macOS 26 and Xcode)."))
 }
 
@@ -722,7 +729,7 @@ let restarts = 0
 let lastPrompt = 0
 
 export function watchMic() {
-  if (process.platform !== 'darwin' || !existsSync(helper())) return
+  if (process.platform !== 'darwin' || !hasHelper()) return
   const p = (watcher = spawn(helper(), ['watch'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }))
   createInterface({ input: p.stdout! }).on('line', (l) => {
     try {

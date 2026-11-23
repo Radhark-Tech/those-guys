@@ -1,5 +1,6 @@
 /** Brazilian Portuguese for every UI text, keyed by its English (see i18n.ts; i18n.test.ts keeps both sides in step). */
 export const PT: Record<string, string> = {
+  'Dictation and meeting recording need macOS 26 or later. Update macOS in System Settings › General › Software Update.': 'Ditado e gravação de reuniões precisam do macOS 26 ou mais novo. Atualize o macOS em Ajustes do Sistema › Geral › Atualização de Software.',
   'Notify me when an agent needs me': 'Me avisar quando um agente precisar de mim',
   'Only while the app is in the background.': 'Só enquanto o app está em segundo plano.',
   "Mark a project's tab when a reply is ready": 'Marcar a aba do projeto quando uma resposta ficar pronta',

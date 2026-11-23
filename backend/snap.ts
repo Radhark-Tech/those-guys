@@ -1,11 +1,10 @@
 import { screens } from '../sidecar/host'
 import { execFile, spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
 import { readFile, rm, mkdtemp } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { current, helper, saveSnapshot } from './meetings'
+import { current, hasHelper, helper, saveSnapshot } from './meetings'
 import { send, sendTo, showApp } from './chats'
 import * as quick from './quick'
 import { log } from './log'
@@ -100,7 +99,7 @@ async function snap(appId: string, win?: number) {
 
 let busy = false
 export function watchSnapKeys() {
-  if (process.platform !== 'darwin' || !existsSync(helper())) return
+  if (process.platform !== 'darwin' || !hasHelper()) return
   const p = spawn(helper(), ['keys'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
   createInterface({ input: p.stdout! }).on('line', (l) => {
     try {
