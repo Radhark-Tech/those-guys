@@ -396,6 +396,7 @@ export const PT: Record<string, string> = {
   'Full size ⌘⇧↩': 'Tamanho total ⌘⇧↩',
   'Close pane ⌘W': 'Fechar painel ⌘W',
   'Drag to resize · double-click to even out': 'Arraste para redimensionar · clique duas vezes para igualar',
+  'Drag to resize · double-click to reset': 'Arraste para redimensionar · clique duas vezes para voltar ao automático',
   'Ask before edits': 'Perguntar antes de editar',
   'Build asks before each edit or command.': 'Construir pergunta antes de cada edição ou comando.',
   'Auto-approve edits': 'Aprovar edições automaticamente',

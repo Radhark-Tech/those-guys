@@ -783,7 +783,9 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .thumbs span { position:relative; display:block }
 .thumbs img { display:block; width:96px; height:64px; object-fit:cover; object-position:top left; border-radius:7px; border:1px solid var(--line2); cursor:pointer }
 .thumbs button { position:absolute; top:4px; right:4px; width:18px; height:18px; border-radius:50%; border:0; background:rgb(0 0 0 / .6); color:#fff; font-size:13px; line-height:1; cursor:pointer }
-.comp textarea { border:0; background:transparent; resize:none; padding:14px 16px; font-size:14px; line-height:1.45; outline:none; max-height:60cqh; field-sizing:content }
+.comp textarea { border:0; background:transparent; resize:none; padding:14px 16px; font-size:14px; line-height:1.45; outline:none; min-height:min(var(--tah, 0px), 60cqh); max-height:60cqh; field-sizing:content }
+/* Drag the composer's top edge to make it taller; double-click goes back to growing with the text */
+.comp .grow { position:absolute; top:-6px; left:16px; right:16px; height:12px; cursor:row-resize; touch-action:none; z-index:1 }
 .comp textarea::placeholder { color:var(--faint) }
 /* Ghost text: a see-through copy of the draft in the textarea's grid cell, the guess after it */
 .comp .tawrap { display:grid; grid-template-columns:minmax(0,1fr) }

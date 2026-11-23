@@ -55,6 +55,7 @@ const STAGES: [Stage, string, string][] = [
 ]
 const PROMPT: Record<Stage, string> = { build: t('Build amazing things'), plan: t('What should we plan?') }
 
+const COMP_H = 'tg.compH' // the composer's dragged height, shared by every chat
 /* Prompt history: what you sent here (kept locally) plus what you typed into the CLIs. */
 const SENT = 'tg.prompts'
 const sent = (): PastPrompt[] => {
@@ -1543,7 +1544,17 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
       <WorkflowBars chatId={chatId} />
       <WorktreeStrip chatId={chatId} busy={busy} />
       {busy && <WorkKeys since={entries.findLast((e) => e.t === 'turn_start')?.ts} />}
-      <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})` }}>
+      <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})`, ['--tah' as any]: localStorage.getItem(COMP_H) ?? undefined }}>
+        <div className="grow" role="separator" title={t('Drag to resize · double-click to reset')}
+          onDoubleClick={(e) => { localStorage.removeItem(COMP_H); e.currentTarget.parentElement!.style.removeProperty('--tah') }}
+          onPointerDown={(e) => {
+            e.preventDefault()
+            const comp = e.currentTarget.parentElement!
+            const from = e.clientY + ta.current!.offsetHeight
+            const move = (m: PointerEvent) => { const h = `${Math.max(0, from - m.clientY)}px`; comp.style.setProperty('--tah', h); localStorage.setItem(COMP_H, h) }
+            addEventListener('pointermove', move)
+            addEventListener('pointerup', () => removeEventListener('pointermove', move), { once: true })
+          }} />
         {search && (
           <div className="slash hist" role="listbox" aria-label={t('Past prompts')}>
             <input autoFocus value={search.q} placeholder={t('Search past prompts…')} aria-label={t('Search past prompts')}
