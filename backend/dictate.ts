@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline'
 import type { MeetingLang } from '../shared/types'
 import { t } from '../shared/i18n'
 import { send } from './chats'
-import { helper } from './meetings'
+import { askMic, helper } from './meetings'
 import { log } from './log'
 
 /**
@@ -18,8 +18,9 @@ let endedAt = 0
 /** Ours is the mic in use: dictating, or just stopped (the mic watcher looks every 2s). */
 export const dictating = () => !!cur || Date.now() - endedAt < 5000
 
-export function startDictation(lang: MeetingLang) {
+export async function startDictation(lang: MeetingLang) {
   if (process.platform !== 'darwin' || !existsSync(helper())) throw new Error(t("The recorder isn't built: run pnpm meetingd (needs macOS 26 and Xcode)."))
+  await askMic()
   cur?.kill() // another composer's: it already let go
   const proc = spawn(helper(), ['dictate', lang], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   cur = proc

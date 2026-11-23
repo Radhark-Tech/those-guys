@@ -601,14 +601,15 @@ function registerIpc() {
   handle('meetings:gone', (_e, id, i, gone) => meetings.setGone(id, i, gone))
   handle('meetings:actions', () => meetings.openActions())
   handle('meetings:current', () => meetings.current())
-  handle('meetings:start', (_e, title, lang, mic, label, key, template) => {
+  handle('meetings:start', async (_e, title, lang, mic, label, key, template) => {
+    await meetings.askMic()
     const event = key ? gcal.eventFor(key) : undefined
     const prep = key && meetings.prepped(key) // its prepped notes become the recording's
     const m = prep ? meetings.resumeMeeting(prep.id, mic) : meetings.startMeeting(title, lang, mic, label ?? event?.label, event, template)
     gcal.dismiss()
     return m
   })
-  handle('meetings:resume', (_e, id, mic) => meetings.resumeMeeting(id, mic))
+  handle('meetings:resume', async (_e, id, mic) => (await meetings.askMic(), meetings.resumeMeeting(id, mic)))
   handle('meetings:prep', (_e, key, lang, template) => {
     const event = gcal.eventFor(key)
     if (!event) throw new Error(t('That event isn’t on your calendars anymore.'))

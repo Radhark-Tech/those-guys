@@ -24,6 +24,11 @@ const dirOf = (id: string) => join(meetingsDir(), id)
 const exe = process.platform === 'win32' ? '.exe' : ''
 export const helper = () => (app.packaged ? join(app.resources, `meetingd${exe}`) : join(import.meta.dirname, `../out/meetingd/meetingd${exe}`))
 /** Recording works here: on the Mac, and on Windows with whisper.cpp (whose model it downloads into userData/whisper). Dictation, snapshots and the mic watch stay Mac only. */
+/** The app asks for the mic itself first: meetingd, a helper with no window, can't show the system's question, and on a Mac
+ *  that was never asked it waited on it forever ("Starting…"). Once the app has it, meetingd has it too (same app in TCC). */
+export async function askMic() {
+  if (process.platform === 'darwin' && permissions.status('microphone') !== 'granted') await permissions.ask('microphone')
+}
 const canHelp = () => (process.platform === 'darwin' || process.platform === 'win32') && existsSync(helper())
 
 const readMeta = (id: string): Meeting => ({ ...JSON.parse(readFileSync(join(dirOf(id), 'meeting.json'), 'utf8')), id }) // the folder is the id: a copied folder's stale one must not write over the original
