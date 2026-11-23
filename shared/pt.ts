@@ -629,6 +629,7 @@ export const PT: Record<string, string> = {
   'Them': 'Eles',
   'Personal': 'Pessoal',
   'Remove label': 'Remover etiqueta',
+  'Color for {label}': 'Cor de {label}',
   'Sent to {to}.': 'Enviado para {to}.',
   'Sent to {to}, without the card: Slack didn’t take the image in time.': 'Enviado para {to}, sem o card: o Slack não recebeu a imagem a tempo.',
   'Manifest copied: in Slack, Create New App → From a manifest, and paste it.': 'Manifesto copiado: no Slack, Create New App → From a manifest, e cole-o.',

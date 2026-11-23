@@ -10,7 +10,7 @@ import DOMPurify from 'dompurify'
 import { marked as mdHtml } from 'marked'
 import { bubbles, fromNotes, lineAt } from './bubbles'
 import { again, labelStats } from './launcher'
-import { tint, ComingUp, CalendarSettings, EventLine, EventNotes, useNow, record, hm, pick, CAL, VIDEO, MIC } from './Calendar'
+import { tint, TINTS, labelColor, setLabelColor, ComingUp, CalendarSettings, EventLine, EventNotes, useNow, record, hm, pick, CAL, VIDEO, MIC } from './Calendar'
 import { Home, AskIcon, allMeetings, type Scope } from './Ask'
 import { openSettings, setPref, summaryModelPref } from '../chrome/Onboarding'
 import { MEETING_LANGS, QUESTIONS, SNAPSHOT_LINE, actionItems, type ActionItem, type CalEvent, type MeetingBrief, actionLines, fold, personName, withoutSnapshots, type Meeting, type OpenItem, type StoredItem, type MeetingHit, type MeetingLang, type MicList, type ModelChoice, type SlackChannel, type SummaryTemplate } from '../../shared/types'
@@ -106,6 +106,17 @@ function LabelPicker({ value, onPick }: { value?: string; onPick: (v: string) =>
   )
 }
 
+/** The label's color: one of the palette, picked by hand (picking it again goes back to the one from its name). */
+function LabelColor({ label }: { label: string }) {
+  const [c, setC] = useState(() => labelColor(label))
+  const pick = (x: string) => { const v = x === c ? undefined : x; setLabelColor(label, v); setC(v) }
+  return (
+    <div className="mlcolors" role="radiogroup" aria-label={t('Color for {label}', { label: shown(label) })}>
+      {TINTS.map((x) => <button key={x} role="radio" aria-checked={x === c} style={{ ['--cc' as any]: `var(${x})` }} onClick={() => pick(x)} />)}
+    </div>
+  )
+}
+
 /** The header chip's popover: pick a label, type a new one, or clear it. */
 function LabelEdit({ m }: { m: Meeting }) {
   const labels = useLabels()
@@ -116,6 +127,7 @@ function LabelEdit({ m }: { m: Meeting }) {
   return (
     <div className="mlabedit">
       <LabelPicker value={m.label} onPick={save} />
+      {m.label && <LabelColor label={m.label} />}
       {m.label && <button className="btn" onClick={() => save('')}>{t('Remove label')}</button>}
     </div>
   )

@@ -22,9 +22,31 @@ const NEXT = <G><path d="M9 6l6 6-6 6" /></G>
 
 /* ---------- labels: who a meeting is for ---------- */
 
-const TINTS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db', '--new', '--shell']
-/** The same label always gets the same color. */
-export const tint = (label?: string) => ({ ['--cc' as any]: `var(${label ? TINTS[[...label].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % TINTS.length] : '--faint'})` })
+export const TINTS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db', '--new', '--shell']
+const hash = (label: string) => [...label].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
+/** The same label always gets the same color: the one picked for it (a CSS variable on the root, so every chip follows at once), else one from its name. */
+export const tint = (label?: string) => ({ ['--cc' as any]: label ? `var(--lc${hash(label)}, var(${TINTS[hash(label) % TINTS.length]}))` : 'var(--faint)' })
+const COLORS_KEY = 'tg.labelColors'
+const colors = (): Record<string, string> => {
+  try {
+    return JSON.parse(localStorage.getItem(COLORS_KEY) ?? '{}') ?? {}
+  } catch {
+    return {}
+  }
+}
+const paint = (label: string, c?: string) => (c ? document.documentElement.style.setProperty(`--lc${hash(label)}`, `var(${c})`) : document.documentElement.style.removeProperty(`--lc${hash(label)}`))
+for (const [l, c] of Object.entries(colors())) paint(l, c)
+/** The color a label was given by hand, if any. */
+export const labelColor = (label: string): string | undefined => colors()[label]
+/** Give a label one of the TINTS, or back to the one from its name (`undefined`). */
+export const setLabelColor = (label: string, c?: string) => {
+  const all = { ...colors(), [label]: c }
+  if (!c) delete all[label]
+  try {
+    localStorage.setItem(COLORS_KEY, JSON.stringify(all))
+  } catch {}
+  paint(label, c)
+}
 
 /* ---------- time ---------- */
 

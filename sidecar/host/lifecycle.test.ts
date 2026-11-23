@@ -480,7 +480,7 @@ describe('updates', () => {
     expect(args[6]).toBe(String(process.ppid))
     expect(args[6]).not.toBe(String(process.pid))
     // then for what the sidecar started from the bundle (an agent's claude, meetingd), stopped after a while: it isn't moved away under them
-    expect(args[1]).toMatch(/pgrep -qf -- "\$PAT"[\s\S]*pkill -9 -f -- "\$PAT"[\s\S]*mv "\$P"/)
+    expect(args[1]).toMatch(/pgrep -lf -- "\$PAT"[\s\S]*xargs kill -9[\s\S]*mv "\$P"/)
   })
 
   it('Install after Later swaps in the copy staged then: one download', async () => {

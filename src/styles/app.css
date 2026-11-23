@@ -1732,6 +1732,9 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mlabs { display:flex; flex-wrap:wrap; gap:5px }
 .mlabedit { display:flex; flex-direction:column; gap:8px; padding:10px; width:420px }
 .mlabedit input { border:1px solid var(--line); border-radius:7px; background:var(--pane); padding:7px 10px; font-size:13px; color:var(--text); outline:none }
+.mlcolors { display:flex; gap:6px; padding:0 4px }
+.mlcolors button { width:16px; height:16px; border-radius:50%; background:var(--cc); border:none; padding:0; cursor:pointer; outline:2px solid transparent; outline-offset:2px }
+.mlcolors button[aria-checked=true] { outline-color:var(--cc) }
 .mlabedit .btn { align-self:flex-start; padding:3px 10px; font-size:12px }
 .mtplpop { display:flex; flex-direction:column; gap:8px; padding:6px; width:300px }
 .mtplpop [role="radiogroup"] { display:flex; flex-direction:column; max-height:min(360px, 60vh); overflow-y:auto }
