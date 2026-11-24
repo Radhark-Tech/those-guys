@@ -891,6 +891,24 @@ async function freshChatIn(pid: string, sid: number, oldId: string) {
   })
 }
 
+/**
+ * After /ship's pull request merged: a new session whose composer holds the handoff (what merged, and what its review
+ * left open), and this chat's session Done.
+ */
+export async function startFresh(chatId: string, shipped: { pr: number; url: string }) {
+  const c = get().chats[chatId]
+  if (!c) return
+  type F = { file: string; line?: number; summary: string; short_summary?: string; outcome?: string }
+  const reports = c.entries.flatMap((e) => (e.t === 'tool_start' && e.name === 'ReportFindings' ? [((e.input as { findings?: F[] } | undefined)?.findings ?? []).filter((f) => f?.file && f.summary)] : []))
+  const left = (reports.findLast((r) => r.some((f) => f.outcome)) ?? reports.at(-1) ?? []).filter((f) => f.outcome !== 'fixed' && f.outcome !== 'no_change_needed')
+  const text = [
+    t('Handoff from “{title}”: pull request #{n} is merged ({url}).', { title: c.meta.title, n: shipped.pr, url: shipped.url }),
+    ...(left.length ? [t('Its review left open:'), ...left.map((f) => `- ${f.file}${f.line ? `:${f.line}` : ''} ${f.short_summary || f.summary}`)] : []),
+    '', '',
+  ].join('\n')
+  if (await chatWithDraft(c.meta.projectId, text, c.meta.model)) await finishChat(chatId)
+}
+
 /** Tab in the composer: send now if the chat is idle, else line it up for when the turn ends. */
 export function enqueue(chatId: string, text: string, imgs: string[]) {
   const c = get().chats[chatId]

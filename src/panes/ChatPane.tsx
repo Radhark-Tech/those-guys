@@ -8,7 +8,8 @@ import { marked } from 'marked'
 import { ModelPicker } from './ModelPicker'
 import { WorkflowBars, WorkflowCard } from './WorkflowCard'
 import { BgCard } from './BgCard'
-import { FindingsCard } from './FindingsCard'
+import { FindingsCard, ShippedCard } from './FindingsCard'
+import { ShipDock } from './ShipDock'
 import { AgentPet } from './AgentMark'
 import { EDITS, toolDigest, turnStats } from './digest'
 import { AGENT_NAME, QUICK, SHIP_TURN } from '../../shared/types'
@@ -358,6 +359,9 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
   const reacts = new Map<number, Reaction[]>()
   let lastUser = -1
   let lastFindings = -1
+  // one card per review: a later report where every finding has its outcome is the same review, so it changes the card it came from; and the files edited since
+  const cards = new Map<number, { after?: unknown; edited: string }>()
+  const merged = new Set<number>()
   let reactor = model.accountId
   // a turn that only reacted shows as the reaction alone: no header, no time under it
   const quiet = new Set<number>()
@@ -371,7 +375,12 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
     if (e.t === 'user') lastUser = i
     else if (e.t === 'turn_start') reactor = e.accountId
     else if (e.t === 'react' && lastUser >= 0) reacts.set(lastUser, [...(reacts.get(lastUser) ?? []), { emoji: e.emoji, say: e.say, ts: e.ts, agent: AGENT_NAME[acct(reactor)?.account.provider ?? 'claude'].replace(' Code', '') }])
-    else if (e.t === 'tool_start' && e.name === 'ReportFindings') lastFindings = i
+    else if (e.t === 'tool_start' && e.name === 'ReportFindings') {
+      const fs = (e.input as { findings?: { outcome?: string }[] } | undefined)?.findings
+      const card = cards.get(lastFindings)
+      if (card && Array.isArray(fs) && fs.length > 0 && fs.every((f) => f?.outcome)) (merged.add(i), (card.after = e.input))
+      else (lastFindings = i), cards.set(i, { edited: '' })
+    } else if (e.t === 'tool_start' && EDITS.has(e.name) && cards.has(lastFindings)) cards.get(lastFindings)!.edited += `\n${(e.input as { file_path?: string } | undefined)?.file_path ?? e.summary}`
   })
 
   const out: ReactNode[] = []
@@ -398,7 +407,8 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
     sig.push(e)
     if (e.t === 'user') sig.push(later.get(i)?.turns, later.get(i)?.edits)
     else if (e.t === 'turn_start' || e.t === 'turn_end') sig.push(quiet.has(i))
-    else if (e.t === 'tool_start') sig.push(results.get(e.id), flows.get(e.id), bgs.get(e.id), liveBg.has(e.id), e.name === 'ReportFindings' && i === lastFindings)
+    else if (e.t === 'tool_start') sig.push(results.get(e.id), flows.get(e.id), bgs.get(e.id), liveBg.has(e.id), e.name === 'ReportFindings' && i === lastFindings, cards.get(i)?.after, cards.get(i)?.edited, merged.has(i))
+    else if (e.t === 'notice') sig.push(!!e.shipped && lastUser < i)
     else if (e.t === 'permission') sig.push(answered.get(e.reqId))
     else if (e.t === 'question') sig.push(replies.has(e.reqId), replies.get(e.reqId))
     else if (e.t === 'plan') sig.push(plans.get(e.reqId))
@@ -434,7 +444,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
       }
       case 'tool_start': {
         if (e.name === 'AskUserQuestion' || e.name === 'ExitPlanMode' || e.name === 'mcp__loop__React') break // shown as the question / plan itself, or under your message
-        if (e.name === 'ReportFindings') { out.push(<div key={k} style={at}><FindingsCard pid={pid} chatId={chatId} root={cwd} input={e.input} busy={busy} stale={i !== lastFindings} /></div>); break }
+        if (e.name === 'ReportFindings') { if (!merged.has(i)) out.push(<div key={k} style={at}><FindingsCard pid={pid} chatId={chatId} root={cwd} input={e.input} after={cards.get(i)?.after} edited={cards.get(i)?.edited} busy={busy} stale={i !== lastFindings} /></div>); break }
         const tc = { name: e.name, summary: e.summary, r: results.get(e.id), ts: e.ts }
         const wf = e.name === 'Workflow' ? flows.get(e.id) : undefined // once it ended; while it runs, the bar over the composer follows it
         if (wf) out.push(<div key={k} style={at}><ToolLine {...tc} /><WorkflowCard chatId={chatId} wf={wf} /></div>)
@@ -489,6 +499,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
           <div key={k} className="res">
             {links(shown(e.text))}
             {e.team && <> · <button className="tlink" onClick={(ev) => pastTeamMenu(pid, chatId, ev.currentTarget)}>{t('See the team')}</button></>}
+            {e.shipped && lastUser < i && <ShippedCard chatId={chatId} shipped={e.shipped} />}
             {e.update && <div><button className="btn go fix" onClick={() => updateAgent(pid, e.update!, true)}>{t('Update now')}</button> <span className="res">{t('runs it in a shell pane')}</span></div>}
           </div>
         )
@@ -1596,6 +1607,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
       <Transcript pid={pid} chatId={chatId} entries={entries} busy={busy} model={meta.model} end={recapEnd} />
       <WorkflowBars chatId={chatId} />
       <WorktreeStrip chatId={chatId} busy={busy} />
+      <ShipDock chatId={chatId} busy={busy} />
       {busy && <WorkKeys since={entries.findLast((e) => e.t === 'turn_start')?.ts} />}
       <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})`, ['--tah' as any]: localStorage.getItem(COMP_H) ?? undefined }}>
         <div className="grow" role="separator" title={t('Drag to resize · double-click to reset')}

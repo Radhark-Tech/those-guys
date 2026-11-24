@@ -135,11 +135,15 @@ const WAKE = (w: PrWatch, why: string[]) =>
 
 /** How a pull request stands, from `gh pr view --json state,headRefOid,mergeable,statusCheckRollup,reviews,comments`. */
 export function snapOf(pr: any): PrSnap {
-  const checks: string[] = (pr.statusCheckRollup ?? []).map((c: any) => String(c.conclusion || c.state || c.status || '').toUpperCase())
+  const checks: NonNullable<PrSnap['checks']> = (pr.statusCheckRollup ?? []).map((c: any) => {
+    const s = String(c.conclusion || c.state || c.status || '').toUpperCase()
+    return { name: String(c.name || c.context || ''), st: /FAIL|ERROR|CANCEL|TIMED|ACTION_REQUIRED/.test(s) ? 'fail' : /PENDING|QUEUED|IN_PROGRESS|EXPECTED|WAITING/.test(s) ? 'run' : 'ok' }
+  })
   return {
     state: String(pr.state),
     head: String(pr.headRefOid ?? ''),
-    ci: !checks.length ? '' : checks.some((c) => /FAIL|ERROR|CANCEL|TIMED|ACTION_REQUIRED/.test(c)) ? 'fail' : checks.some((c) => /PENDING|QUEUED|IN_PROGRESS|EXPECTED|WAITING/.test(c)) ? 'pending' : 'ok',
+    ci: !checks.length ? '' : checks.some((c) => c.st === 'fail') ? 'fail' : checks.some((c) => c.st === 'run') ? 'pending' : 'ok',
+    checks,
     conflict: pr.mergeable === 'CONFLICTING',
     // ponytail: counts, not ids, so a comment deleted as another arrives is missed; an approval is no reason to wake
     notes: (pr.comments ?? []).length + (pr.reviews ?? []).filter((r: any) => r.state !== 'APPROVED').length,
@@ -194,11 +198,12 @@ export async function watchTick(now: Date, view = (w: PrWatch) => {
       try { snap = snapOf(await view(w)) } catch (err: any) { log('ship', `watch #${w.pr}: ${err?.message ?? err}`); continue }
       if (chats.isBusy(m.id) || watchOf(m.id)?.id !== job.id) continue // a message or a Stop came in meanwhile
       const step = watchStep(w.snap, snap, w.fresh)
-      if (step.end) end(step.end === 'merged' ? t('#{n} is merged. No longer watching it.', { n: w.pr }) : t('#{n} is closed. No longer watching it.', { n: w.pr }))
+      if (step.end === 'merged') (set(), chats.shippedIn(m.id, t('#{n} is merged. No longer watching it.', { n: w.pr }), { pr: w.pr, url: w.url }))
+      else if (step.end) end(t('#{n} is closed. No longer watching it.', { n: w.pr }))
       else if (step.wake && w.passes >= PASSES) end(t('#{n} still needs work after {max} turns on it, so the watch stopped. /ship watches it again.', { n: w.pr, max: PASSES }))
       else {
         const { fresh: _, ...rest } = w
-        set({ ...rest, snap, ...(step.wake && { passes: w.passes + 1, fresh: true as const }) })
+        set({ ...rest, snap, ...(step.wake && { passes: w.passes + 1, fresh: true as const, log: [...(w.log ?? []), step.wake.join('; ')] }) })
         if (step.wake) chats.sendSafe(m.id, WAKE(w, step.wake))
         else if (step.ready) chats.noteIn(m.id, t('#{n} is ready: checks pass and nothing conflicts. Merging is yours, where your repository’s branch rules allow it.', { n: w.pr }))
       }

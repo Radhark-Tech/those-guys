@@ -199,7 +199,7 @@ export type AgentEvent =
   | { t: 'plan'; reqId: string; plan: string }
   | { t: 'steps'; items: PlanStep[] } // the agent's own plan, whole, each time it changes: Claude's todos, Codex's and OpenCode's plan
   | { t: 'plan_done'; reqId: string; reply: PlanReply }
-  | { t: 'notice'; text: string; update?: Provider; team?: boolean } // update: offers to update that agent's CLI; team: the team was left here
+  | { t: 'notice'; text: string; update?: Provider; team?: boolean; shipped?: { pr: number; url: string } } // update: offers to update that agent's CLI; team: the team was left here; shipped: /ship's pull request merged, so the chat offers a fresh start
   | { t: 'turn_end'; ctx?: number; costUsd?: number; tokens?: number } // tokens: what the agent wrote in the turn, where it says
   | { t: 'workflow'; wf: WorkflowView } // kept in the log once the workflow ends; while it runs, sent live only
   | { t: 'bg'; bg: BgTask } // the same: kept once the command ends, sent live while it runs
@@ -312,10 +312,10 @@ export const SHIP_TURN = /^(?:Scheduled check-in|Review) · #\d+[^\n]*(?=\n)/
 
 /** One /loop job of a chat. `last`: the minute it last matched; `due`: matched while the chat was busy, sent once it's free. `watch`: /ship's, due when its pull request changes instead of at a time. */
 export type ChatCron = { id: string; prompt: string; cron?: string; at?: number; recurring: boolean; createdAt: number; last?: string; due?: true; watch?: PrWatch }
-/** A pull request /ship watches from a chat, in `cwd`: how it stood when last looked at (`snap`), the turns it has woken (`passes`), and `fresh` while what the last turn did to it (its push, its replies) isn't in `snap` yet. */
-export type PrWatch = { pr: number; url: string; cwd: string; snap?: PrSnap; passes: number; fresh?: true }
+/** A pull request /ship watches from a chat, in `cwd`: how it stood when last looked at (`snap`), the turns it has woken (`passes`), `fresh` while what the last turn did to it (its push, its replies) isn't in `snap` yet, and `log`: why each of those turns woke. */
+export type PrWatch = { pr: number; url: string; cwd: string; snap?: PrSnap; passes: number; fresh?: true; log?: string[] }
 /** What a watch compares: open or not, the head commit, its checks, a conflict with the base, and how many comments and reviews it has. */
-export type PrSnap = { state: string; head: string; ci: 'ok' | 'fail' | 'pending' | ''; conflict: boolean; notes: number }
+export type PrSnap = { state: string; head: string; ci: 'ok' | 'fail' | 'pending' | ''; conflict: boolean; notes: number; checks?: { name: string; st: 'ok' | 'fail' | 'run' }[] }
 /** A /loop running somewhere: in an app chat (`chatId`), or in a Claude Code session outside the app (`pid`, read from its transcript). */
 export type SessionLoop = { id: string; prompt: string; cron?: string; next?: number; recurring: boolean; title: string; cwd: string; chatId?: string; projectId?: string; pid?: number; watch?: true; detail?: string }
 

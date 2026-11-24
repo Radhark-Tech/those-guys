@@ -88,6 +88,8 @@ The pink sailboat beside Done. The chat's model drafts the PR name, commit messa
 
 `/ship` in a chat asks nothing: it commits what's uncommitted, pushes the branch and opens its pull request, then the chat reviews the change (a Code review card: each finding with its file and line, Apply fixes), fixes the real problems and pushes. From there the app watches the pull request and wakes the chat when its checks fail, it conflicts or someone comments, until it is merged or closed; the watch lists under Loops with Stop, and `/ship stop` ends it. It never merges, never force-pushes and never pushes the default branch.
 
+While it watches, a row over the composer shows the loop: a ring that fills until the app looks again (every two minutes), the pull request as a link, how it stands (checks running, failing, ready to merge) and Stop; a click opens its checks by name and why each pass woke. The review keeps one card: its findings turn to Fixing, then Fixed or Skipped, in place. Once the pull request is merged, the chat offers Mark done and start fresh: a new session with the handoff in its composer (what merged, what the review left open).
+
 ### Reactions
 
 An agent can answer a message that needs no reply (an ok, a thanks, good news) with one emoji from a fixed set of eight, shown as a chip under your message. Now and then it comes with a few words ("Claude loves you") that fade after a few seconds.

@@ -8,6 +8,7 @@ vi.mock('./chats', () => ({
   isBusy: () => fake.busy,
   sendSafe: (_id: string, text: string) => void fake.sent.push(text),
   noteIn: (_id: string, text: string) => void fake.notes.push(text),
+  shippedIn: (_id: string, text: string, shipped: { pr: number }) => void fake.notes.push(`${text} shipped:${shipped.pr}`),
   knownSessions: () => new Set(),
 }))
 vi.mock('./accounts', () => ({ listAccounts: () => [] }))
@@ -78,7 +79,8 @@ describe("/ship's watch", () => {
   const even = new Date(2026, 10, 23, 12, 2)
 
   it('reads checks, conflicts and comments from gh', () => {
-    expect(snapOf(pr())).toEqual({ state: 'OPEN', head: 'a1', ci: 'ok', conflict: false, notes: 0 })
+    expect(snapOf(pr())).toEqual({ state: 'OPEN', head: 'a1', ci: 'ok', conflict: false, notes: 0, checks: [{ name: '', st: 'ok' }] })
+    expect(snapOf(pr({ statusCheckRollup: [{ name: 'lint', conclusion: 'FAILURE' }, { context: 'ci/build', state: 'PENDING' }] })).checks).toEqual([{ name: 'lint', st: 'fail' }, { name: 'ci/build', st: 'run' }])
     expect(snapOf(pr({ statusCheckRollup: [{ conclusion: 'SUCCESS' }, { status: 'IN_PROGRESS' }] })).ci).toBe('pending')
     expect(snapOf(pr({ statusCheckRollup: [{ status: 'IN_PROGRESS' }, { conclusion: 'FAILURE' }] })).ci).toBe('fail')
     expect(snapOf(pr({ statusCheckRollup: [] })).ci).toBe('')
@@ -122,7 +124,7 @@ describe("/ship's watch", () => {
     await watchTick(even, view)
     expect(fake.sent).toHaveLength(1)
     expect(fake.sent[0]).toContain('#7')
-    expect(fake.chats[0].crons[0].watch).toMatchObject({ passes: 1, fresh: true })
+    expect(fake.chats[0].crons[0].watch).toMatchObject({ passes: 1, fresh: true, log: ['checks are failing'] })
     tick(even) // the timed jobs' tick leaves it alone
     expect(fake.sent).toHaveLength(1)
     now = pr({ headRefOid: 'b2' })
@@ -131,6 +133,7 @@ describe("/ship's watch", () => {
     now = pr({ state: 'MERGED' })
     await watchTick(even, view)
     expect(fake.notes.at(-1)).toContain('merged')
+    expect(fake.notes.at(-1)).toContain('shipped:7') // the chat offers a fresh start under it
     expect(fake.chats[0].crons).toBeUndefined()
     expect(unwatch('c')).toBeUndefined()
   })

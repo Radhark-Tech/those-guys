@@ -3697,6 +3697,33 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .fnt { margin-right:8px; padding:1px 7px; border-radius:5px; background:var(--raised); color:var(--muted); font-size:11px; font-weight:600 }
 .fnt.sure { color:var(--err); background:color-mix(in srgb, var(--err) 12%, transparent) }
 .fnt.done { color:var(--ok); background:color-mix(in srgb, var(--ok) 12%, transparent) }
+.fnr.done { opacity:.6 }
+.fnt.fixing { display:inline-flex; align-items:center; gap:5px; color:var(--text) }
+.fnt.fixing i { width:9px; height:9px; border-radius:50%; border:1.5px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color:currentColor; animation:spin .8s linear infinite }
+/* /ship's pull request merged: one suggestion, one button */
+.shpd { display:flex; align-items:center; gap:16px; margin-top:10px; color:var(--text) }
+.shpd b { font-weight:600 } .shpd p { margin:2px 0 0; color:var(--muted) } .shpd .btn { margin-left:auto; flex:none }
+/* /ship's watch over the composer: the ring fills until the next look, spins while a turn works, closes green when ready */
+.shipdk { margin:0 10px 2px; border:1px solid var(--line); border-radius:10px; font:12px var(--sans); flex:none; min-width:0 }
+.shipdk .dkl { display:flex; align-items:center; gap:10px; padding:8px 12px; cursor:pointer; min-width:0 }
+.shipdk b { font-weight:600; flex:none }
+.shipdk a { display:inline-flex; align-items:center; gap:4px; flex:none; color:var(--text); font-weight:600; text-decoration:none }
+.shipdk a svg { width:11px; height:11px; fill:none; stroke:var(--faint); stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round }
+.shipdk a:hover { text-decoration:underline } .shipdk a:hover svg { stroke:var(--text) }
+.shipdk .st { min-width:0; padding:0; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.shipdk .nx { margin-left:auto; flex:none; color:var(--faint); font-variant-numeric:tabular-nums; white-space:nowrap }
+.shipdk .stop { flex:none; padding:2px 8px; border-radius:6px; color:var(--faint) } .shipdk .stop:hover { background:var(--raised); color:var(--text) }
+.shipdk .ring { width:16px; height:16px; flex:none; fill:none; stroke-width:1.6; stroke-linecap:round; transform:rotate(-90deg) }
+.shipdk .ring .bg { stroke:var(--line2) } .shipdk .ring .fg { stroke:var(--muted); transition:stroke-dashoffset 1s linear }
+.shipdk[data-kind=work] .ring { animation:spin 1s linear infinite } .shipdk[data-kind=work] .ring .fg { stroke:var(--brand); transition:none }
+.shipdk[data-kind=fail] .ring .fg { stroke:var(--err) } .shipdk[data-kind=ok] .ring .fg { stroke:var(--ok) }
+.shipdk .dkx { display:grid; grid-template-columns:1fr 1fr; gap:6px 28px; padding:0 12px 10px 38px; color:var(--muted) }
+.shipdk .dkx h6 { margin:6px 0 2px; font:500 11px var(--sans); color:var(--faint) }
+.shipdk .dkx div { display:flex; align-items:center; gap:8px; min-width:0 }
+.shipdk .dot { width:6px; height:6px; border-radius:50%; flex:none; background:var(--faint) }
+.shipdk .dot.ok { background:var(--ok) } .shipdk .dot.fail { background:var(--err) } .shipdk .dot.run { background:var(--warn); animation:rec-pulse 1.2s infinite }
+@container pane (max-width:460px) { .shipdk .nx { display:none } }
+@media (prefers-reduced-motion: reduce) { .shipdk .ring, .shipdk .dot, .fnt.fixing i { animation:none !important } .shipdk .ring .fg { transition:none } }
 .fnf { margin-top:4px; padding:0; color:var(--faint); font:11.5px var(--mono) }
 .fnf:hover { color:var(--text); text-decoration:underline }
 .bgh { display:flex; align-items:center; gap:10px; min-width:0 }
