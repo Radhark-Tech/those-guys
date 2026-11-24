@@ -7,7 +7,8 @@ import type { ModelChoice, ShipFlow, ShipStep } from '../shared/types'
 import { getAccount } from './accounts'
 import { modelsFor, resolveModel } from './agents/models'
 import { oneTurn } from './agents/turn'
-import { chatTask } from './chats'
+import { chatTask, noteIn, sendSafe } from './chats'
+import * as sessionLoops from './sessionLoops'
 import { gitChanges, gitCommit, gitPush, gitSwitch } from './git'
 import { execIn, freshPath, which } from './platform'
 import { load, save } from './store'
@@ -232,3 +233,69 @@ export const ship = (chatId: string) => chatTask(chatId, async (k) => {
   url = url.split('\n').at(-1) ?? url
   k.say(t('Opened #{n} {title}\n{url}', { n: /\/pull\/(\d+)/.exec(url)?.[1] ?? '?', title, url }))
 })
+
+/* ---------- /ship: no questions. Push, open the pull request, review it in the chat, then watch it ---------- */
+
+const REVIEW = (pr: { number: number; url: string }, level: string) =>
+  `Review · #${pr.number} before watching it\n\n` +
+  `The app has just pushed this branch, and pull request #${pr.number} (${pr.url}) is open. From here on the app watches it and wakes you when something changes (a check goes red, a conflict, a comment), until it is merged or closed.\n` +
+  `1. Review the change: call the Skill tool with skill "code-review" and args "${level ? level + ' ' : ''}${pr.number}"${level ? '' : ' (no effort level: it reuses the last one)'}. Without that skill, review the pull request's diff yourself for real bugs.\n` +
+  "2. Fix the real problems in the working tree. Leave what is a matter of taste.\n" +
+  "3. Run the project's own tests, then commit and push the fixes. Never force-push, never merge the pull request, and never push to the default branch.\n" +
+  "4. End with one short line: what you fixed, what the pull request waits for, and that you look again when something changes. Start no wait or poll of your own: the app does the watching."
+
+/**
+ * /ship, as Claude Code's: commits what's uncommitted (a drafted message), pushes the branch and opens its pull request
+ * (a drafted title and description) without asking anything, then hands the chat its review and starts the watch
+ * (sessionLoops). Never the default branch, never a forced push, and nothing committed for you in a public repository.
+ */
+export async function shipAndWatch(chatId: string, level = '') {
+  let up: { number: number; url: string; cwd: string } | undefined
+  await chatTask(chatId, async (k) => {
+    const { cwd } = k
+    const st = await gitChanges(cwd)
+    if (!st) return k.say(t("This folder isn't in a git repository. Run /ship from your project's checkout."))
+    if (!st.branch || st.branch === '(detached)') return k.say(t("You're not on a branch, so there is no pull request to open or watch. Check out your branch, then run /ship again."))
+    const base = await baseOf(cwd)
+    const dirty = st.staged.length + st.unstaged.length > 0
+    const unpushed = !st.upstream || st.ahead > 0
+    if (st.branch === base) return k.say(t('{base} is the default branch, which /ship never pushes. Put your work on a branch of its own, then run /ship again.', { base }))
+    let pr: { number: number; title?: string; url: string } | null
+    try {
+      pr = await openPr(cwd, st.branch)
+    } catch (err: any) {
+      if (err?.code === 'ENOENT') return k.say(t("GitHub CLI (gh) isn't installed, and /ship needs it to open and watch a pull request: brew install gh, then gh auth login."))
+      throw err
+    }
+    const ref = (await quiet(git(cwd, 'rev-parse', '--verify', '-q', `origin/${base}`))) ? `origin/${base}` : base
+    const mb = await quiet(git(cwd, 'merge-base', 'HEAD', ref))
+    const ahead = mb ? Number(await quiet(git(cwd, 'rev-list', '--count', `${mb}..HEAD`))) || 0 : 0
+    if (!pr && !dirty && !ahead) return k.say(t('This branch has no open pull request, and there is nothing here to open one for: nothing uncommitted, and no commit that {base} lacks. Make a change, then run /ship again.', { base }))
+    if (dirty && (await quiet(gh(cwd, 'repo', 'view', '--json', 'visibility', '-q', '.visibility'))) === 'PUBLIC')
+      return k.say(t("Your change isn't committed, and for a public repository /ship doesn't commit anything for you. Commit your work, then run /ship again."))
+    if (dirty || !pr) {
+      const fields: Field[] = [...(pr ? [] : (['pr_name', 'pr_body'] as Field[])), ...(dirty ? (['commit_message'] as Field[]) : [])]
+      const d = parseDraft(await oneTurn(drafter(getFlow(cwd).flow, k.meta.model), join(home(), 'ship'), [
+        `You write the words for shipping a developer's changes on branch ${st.branch} (into ${base}). Reply with one JSON object in a \`\`\`json block with only these keys:`,
+        ...fields.map((f) => `- ${ABOUT[f]}`),
+        "Match the style and language of the base branch's recent commit subjects (e.g. conventional commits).",
+        await context(cwd, ref, mb, st.unstaged.filter((c) => c.code === 'U').map((c) => c.path)),
+      ].join('\n\n'), k.signal))
+      if (k.signal.aborted) return
+      if (dirty) await ok(gitCommit(cwd, d.commit_message ?? d.pr_name ?? st.branch, true))
+      if (dirty || unpushed) await ok(gitPush(cwd))
+      if (!pr) {
+        const title = d.pr_name ?? st.branch
+        const url = (await gh(cwd, 'pr', 'create', '--base', base, '--head', st.branch, '--title', title, '--body', d.pr_body ?? '')).split('\n').at(-1) ?? ''
+        const n = Number(/\/pull\/(\d+)/.exec(url)?.[1])
+        if (!n) return k.say(t('Pushed {branch}, but gh didn’t say which pull request it opened, so nothing is watched. Run /ship again.', { branch: st.branch }))
+        pr = { number: n, url }
+      }
+    } else if (unpushed) await ok(gitPush(cwd))
+    up = { number: pr.number, url: pr.url, cwd }
+  })
+  if (!up) return
+  sessionLoops.watch(chatId, up.cwd, up)
+  noteIn(chatId, t('The pull request is open: #{n}\n{url}', { n: up.number, url: up.url }))
+  sendSafe(chatId, REVIEW(up, level))
+}

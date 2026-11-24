@@ -8,9 +8,10 @@ import { marked } from 'marked'
 import { ModelPicker } from './ModelPicker'
 import { WorkflowBars, WorkflowCard } from './WorkflowCard'
 import { BgCard } from './BgCard'
+import { FindingsCard } from './FindingsCard'
 import { AgentPet } from './AgentMark'
 import { EDITS, toolDigest, turnStats } from './digest'
-import { QUICK } from '../../shared/types'
+import { AGENT_NAME, QUICK, SHIP_TURN } from '../../shared/types'
 import type { LogEntry, ModelChoice, PlanReply, Question, SlashCommand, Team, WorkflowView, BgTask } from '../../shared/types'
 import type { PastPrompt, Recap } from '../../shared/contracts'
 import { envCmd, shq } from '../../shared/os'
@@ -353,6 +354,25 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
     if (e.t === 'question_done') replies.set(e.reqId, e.answers)
     if (e.t === 'plan_done') plans.set(e.reqId, e.reply)
   }
+  // the agent's reactions, by the message of yours each one answers; and the last review card (an earlier one's fixes are in it)
+  const reacts = new Map<number, Reaction[]>()
+  let lastUser = -1
+  let lastFindings = -1
+  let reactor = model.accountId
+  // a turn that only reacted shows as the reaction alone: no header, no time under it
+  const quiet = new Set<number>()
+  let began = -1
+  let only = false
+  renderEntries.forEach((e, i) => {
+    if (e.t === 'turn_start') (began = i), (only = false)
+    else if (e.t === 'react') only = began >= 0
+    else if (e.t === 'turn_end') (only && (quiet.add(began), quiet.add(i))), (began = -1)
+    else if (e.t !== 'tool_result' && !(e.t === 'tool_start' && e.name === 'mcp__loop__React')) (began = -1), (only = false)
+    if (e.t === 'user') lastUser = i
+    else if (e.t === 'turn_start') reactor = e.accountId
+    else if (e.t === 'react' && lastUser >= 0) reacts.set(lastUser, [...(reacts.get(lastUser) ?? []), { emoji: e.emoji, say: e.say, ts: e.ts, agent: AGENT_NAME[acct(reactor)?.account.provider ?? 'claude'].replace(' Code', '') }])
+    else if (e.t === 'tool_start' && e.name === 'ReportFindings') lastFindings = i
+  })
 
   const out: ReactNode[] = []
   let ac = '' // lines take the color of the model whose turn they belong to
@@ -377,7 +397,8 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
     if (!sig.length) sig.push(pid, chatId, busy, editable, cwd, model.accountId, ac)
     sig.push(e)
     if (e.t === 'user') sig.push(later.get(i)?.turns, later.get(i)?.edits)
-    else if (e.t === 'tool_start') sig.push(results.get(e.id), flows.get(e.id), bgs.get(e.id), liveBg.has(e.id))
+    else if (e.t === 'turn_start' || e.t === 'turn_end') sig.push(quiet.has(i))
+    else if (e.t === 'tool_start') sig.push(results.get(e.id), flows.get(e.id), bgs.get(e.id), liveBg.has(e.id), e.name === 'ReportFindings' && i === lastFindings)
     else if (e.t === 'permission') sig.push(answered.get(e.reqId))
     else if (e.t === 'question') sig.push(replies.has(e.reqId), replies.get(e.reqId))
     else if (e.t === 'plan') sig.push(plans.get(e.reqId))
@@ -386,12 +407,17 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
     if (e.t === 'user') (asked = e.text), (turnFrom = i)
     const at = ac ? { ['--ac' as any]: ac } : undefined
     switch (e.t) {
-      case 'user':
+      case 'user': {
+        // a turn /ship started (its review, a check-in): one quiet row, its prompt a click away
+        const auto = SHIP_TURN.exec(e.text)?.[0]
+        if (auto) { out.push(<details key={k} className="chk"><summary>{auto}</summary>{e.text.slice(auto.length).trim()}</details>); break }
         out.push(
-          <UserMsg key={k} chatId={chatId} index={i} e={e} edit={!editable ? undefined : busy ? null : later.get(i)} />
+          <UserMsg key={k} chatId={chatId} index={i} e={e} reacts={reacts.get(i)} edit={!editable ? undefined : busy ? null : later.get(i)} />
         )
         break
+      }
       case 'turn_start':
+        if (quiet.has(i)) { out.push(<Fragment key={k} />); break }
         out.push(<div key={k} className="hd" style={{ ['--ac' as any]: `var(${acctColor(e.accountId)})` }}>● {modelLabel({ accountId: e.accountId, model: e.model, effort: '' })}{e.effort && ` ${effortShort(e.effort)}`} <span>{acctName(e.accountId)}</span>{e.ultracode && <span className="uctag">Ultracode</span>}</div>)
         break
       case 'text': {
@@ -407,7 +433,8 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         break
       }
       case 'tool_start': {
-        if (e.name === 'AskUserQuestion' || e.name === 'ExitPlanMode') break // shown as the question / plan itself
+        if (e.name === 'AskUserQuestion' || e.name === 'ExitPlanMode' || e.name === 'mcp__loop__React') break // shown as the question / plan itself, or under your message
+        if (e.name === 'ReportFindings') { out.push(<div key={k} style={at}><FindingsCard pid={pid} chatId={chatId} root={cwd} input={e.input} busy={busy} stale={i !== lastFindings} /></div>); break }
         const tc = { name: e.name, summary: e.summary, r: results.get(e.id), ts: e.ts }
         const wf = e.name === 'Workflow' ? flows.get(e.id) : undefined // once it ended; while it runs, the bar over the composer follows it
         if (wf) out.push(<div key={k} style={at}><ToolLine {...tc} /><WorkflowCard chatId={chatId} wf={wf} /></div>)
@@ -479,7 +506,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
       }
       case 'turn_end': {
         const s = turnStats(renderEntries.slice(turnFrom, i + 1))
-        out.push(s.ms >= 3000 || s.files.length ? <TurnLine key={k} pid={pid} root={cwd} s={s} /> : <Fragment key={k} />)
+        out.push(!quiet.has(i) && (s.ms >= 3000 || s.files.length) ? <TurnLine key={k} pid={pid} root={cwd} s={s} /> : <Fragment key={k} />)
         break
       }
       case 'handoff':
@@ -704,8 +731,21 @@ function TurnLine({ pid, root, s }: { pid: string; root?: string; s: ReturnType<
   )
 }
 
+type Reaction = { emoji: string; say?: true; ts: number; agent: string }
+/** What a reaction can say for a moment, by emoji. */
+const WORDS: Record<string, (agent: string) => string[]> = {
+  '👍': (agent) => [t('{agent} approves', { agent })],
+  '❤️': (agent) => [t('{agent} loves you', { agent })],
+  '🎉': (agent) => [t('{agent} is celebrating with you', { agent })],
+  '🚀': (agent) => [t("{agent} let's gooo", { agent })],
+  '👀': (agent) => [t('{agent} is on it', { agent })],
+  '✅': (agent) => [t('{agent} got it', { agent })],
+  '😂': (agent) => [t('{agent} thinks you are funny', { agent }), t('{agent} thinks this is funny', { agent })],
+  '🙏': (agent) => [t('{agent} is with you always', { agent })],
+}
+
 /** Your message as a card; on hover its time, Copy, and Edit: resend it changed, the turns after it dropped (null: not while the chat works). */
-function UserMsg({ chatId, index, e, sub, edit }: { chatId: string; index: number; e: Extract<LogEntry, { t: 'user' }>; sub?: ReactNode; edit?: { turns: number; edits: boolean } | null }) {
+function UserMsg({ chatId, index, e, sub, edit, reacts }: { chatId: string; index: number; e: Extract<LogEntry, { t: 'user' }>; sub?: ReactNode; edit?: { turns: number; edits: boolean } | null; reacts?: Reaction[] }) {
   const [draft, setDraft] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
@@ -746,6 +786,11 @@ function UserMsg({ chatId, index, e, sub, edit }: { chatId: string; index: numbe
   return (
     <div className="u" data-u={index}>
       <div className="ub">{links(e.text)}{e.images && <Thumbs names={e.images} />}{sub}</div>
+      {reacts && <div className="ur">{reacts.map((x, j) => {
+        // the words pass: only on a reaction that just came in, gone (by its animation) a few seconds on
+        const words = x.say && Date.now() - x.ts < 6000 ? WORDS[x.emoji]?.(x.agent) : undefined
+        return <Fragment key={j}>{words && <div className="urw">{words[x.ts % words.length]}</div>}<span title={t('{agent} reacted with {emoji}', { agent: x.agent, emoji: x.emoji })}>{x.emoji}</span></Fragment>
+      })}</div>}
       <div className="um">
         <span>{new Date(e.ts).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' })}</span>
         {edit !== undefined && <button disabled={!edit} title={edit ? t('Change it and send it again from here') : t('Stop the chat first (esc), then edit')} onClick={() => setDraft(e.text)}>{t('Edit')}</button>}

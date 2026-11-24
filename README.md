@@ -86,6 +86,12 @@ The pink sailboat beside Done. The chat's model drafts the PR name, commit messa
 
 ![Ship](docs/media/ship.gif)
 
+`/ship` in a chat asks nothing: it commits what's uncommitted, pushes the branch and opens its pull request, then the chat reviews the change (a Code review card: each finding with its file and line, Apply fixes), fixes the real problems and pushes. From there the app watches the pull request and wakes the chat when its checks fail, it conflicts or someone comments, until it is merged or closed; the watch lists under Loops with Stop, and `/ship stop` ends it. It never merges, never force-pushes and never pushes the default branch.
+
+### Reactions
+
+An agent can answer a message that needs no reply (an ok, a thanks, good news) with one emoji from a fixed set of eight, shown as a chip under your message. Now and then it comes with a few words ("Claude loves you") that fade after a few seconds.
+
 ### Meetings
 
 Granola-style notes for your calls, fully on device (macOS 26 speech, no tokens, audio never written). Type along the live transcript, hit **Enhance notes**, get summary and action items. Shared screens are captured automatically. Calendar nudges with a brief from past meetings, search and Ask across every meeting, Send to Slack.

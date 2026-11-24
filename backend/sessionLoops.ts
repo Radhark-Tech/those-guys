@@ -4,11 +4,14 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { ChatCron, SessionLoop } from '../shared/types'
-import { dateLocale } from '../shared/i18n'
+import type { ChatCron, PrSnap, PrWatch, SessionLoop } from '../shared/types'
+import { REACTIONS, reactionOf } from '../shared/types'
+import { dateLocale, t } from '../shared/i18n'
 import * as chats from './chats'
 import { listAccounts } from './accounts'
 import { nextRun, parseCron } from './workflows'
+import { execIn, freshPath, which } from './platform'
+import { log } from './log'
 
 /*
  * /loop in the app's chats, and the /loops of Claude Code sessions outside it.
@@ -19,6 +22,9 @@ import { nextRun, parseCron } from './workflows'
  *
  * A terminal session's jobs are only in its memory; its transcript has the calls that made and cancelled them, so a live
  * session's are read back from there.
+ *
+ * /ship's watch is one more job on the chat: due when its pull request changes (watchTick), not at a time.
+ * The same server carries React, the chat's way to put an emoji under your message.
  */
 
 export const WEEK = 7 * 24 * 3600_000
@@ -70,7 +76,7 @@ export function serverFor(chatId: string) {
         if (!list.length) return text('No scheduled jobs.')
         return text(list.map((c) => {
           const n = next(c)
-          return `${c.id} ${c.cron ?? 'wakeup'} ${c.recurring ? '(recurring)' : '(one-shot)'}${n ? `, next run ${clock(n)}` : ''}: ${c.prompt}`
+          return `${c.id} ${c.watch ? 'watch' : c.cron ?? 'wakeup'} ${c.recurring ? '(recurring)' : '(one-shot)'}${n ? `, next run ${clock(n)}` : ''}: ${c.prompt}`
         }).join('\n'))
       }),
       tool('ScheduleWakeup', 'Dynamic /loop (no interval given): schedule when this chat resumes the loop, by sending `prompt` again after delaySeconds (clamped to 60-3600). One pending wakeup per chat: a new call replaces it. stop: true ends the loop.', {
@@ -87,6 +93,12 @@ export function serverFor(chatId: string) {
         put(chatId, [...rest, { id: randomBytes(4).toString('hex'), prompt, at, recurring: false, createdAt: Date.now() }])
         return text(`Wakeup scheduled for ${clock(at)}.`)
       }),
+      tool('React', 'React to the user\'s latest message with one emoji, shown under that message. Use it sparingly, when a reaction is the natural answer (an "ok" or a thanks that needs no reply, good news, a joke): it can stand in for a reply or come with one. Never for a question or a request.', { emoji: z.string().describe(`One of ${REACTIONS.join(' ')}`) }, async ({ emoji }) => {
+        const e = reactionOf(emoji)
+        if (!e) return text(`React with one of ${REACTIONS.join(' ')}.`, true)
+        chats.react(chatId, e)
+        return text('Reacted.')
+      }, { alwaysLoad: true }), // the cron tools wait behind tool search for /loop to name them; this one is only used if it's seen
     ],
   })
 }
@@ -97,6 +109,7 @@ export function tick(now: Date) {
   for (const m of chats.allChats()) {
     if (!m.crons?.length) continue
     let list = m.crons.map((c): ChatCron => {
+      if (c.watch) return c
       if (c.at ? c.at <= now.getTime() : c.last !== key && matches(c.cron!, now)) return { ...c, due: true, last: key }
       return c
     })
@@ -110,6 +123,89 @@ const matches = (cron: string, d: Date) => { try { return parseCron(cron)(d) } c
 
 export function cancel(chatId: string, jobId: string) {
   put(chatId, cronsOf(chatId).filter((c) => c.id !== jobId))
+}
+
+/* ---------- /ship's watch ---------- */
+
+const PASSES = 20
+const WAKE = (w: PrWatch, why: string[]) =>
+  `Scheduled check-in · #${w.pr}: ${why.join('; ')}\n\n` +
+  `Pull request #${w.pr} (${w.url}) changed since you last looked: ${why.join('; ')}. Read it with gh (its checks and the failing run's log, its comments and review threads), fix what is real, answer the comments you dealt with, then run the tests, commit and push. ` +
+  "Never merge it, never force-push, and what isn't yours to decide (a larger ask, a disagreement) goes to the user instead. End with one short line: what this pass did, what the pull request waits for, and that you look again when something changes. Start no wait or poll of your own: the app does the watching."
+
+/** How a pull request stands, from `gh pr view --json state,headRefOid,mergeable,statusCheckRollup,reviews,comments`. */
+export function snapOf(pr: any): PrSnap {
+  const checks: string[] = (pr.statusCheckRollup ?? []).map((c: any) => String(c.conclusion || c.state || c.status || '').toUpperCase())
+  return {
+    state: String(pr.state),
+    head: String(pr.headRefOid ?? ''),
+    ci: !checks.length ? '' : checks.some((c) => /FAIL|ERROR|CANCEL|TIMED|ACTION_REQUIRED/.test(c)) ? 'fail' : checks.some((c) => /PENDING|QUEUED|IN_PROGRESS|EXPECTED|WAITING/.test(c)) ? 'pending' : 'ok',
+    conflict: pr.mergeable === 'CONFLICTING',
+    // ponytail: counts, not ids, so a comment deleted as another arrives is missed; an approval is no reason to wake
+    notes: (pr.comments ?? []).length + (pr.reviews ?? []).filter((r: any) => r.state !== 'APPROVED').length,
+  }
+}
+
+/**
+ * What a look at the pull request calls for: the watch ends, a turn (why), or a line that it's ready. `fresh`: the last
+ * turn's own push and replies aren't in `was` yet, so only a new head that already fails is news.
+ * ponytail: a comment that lands while a turn runs is only seen at the next change; compare comment ids if that bites.
+ */
+export function watchStep(was: PrSnap | undefined, now: PrSnap, fresh = !was): { end?: 'merged' | 'closed'; wake?: string[]; ready?: true } {
+  if (now.state !== 'OPEN') return { end: now.state === 'MERGED' ? 'merged' : 'closed' }
+  was ??= { ...now, head: '', ci: '' }
+  const why: string[] = []
+  if (now.ci === 'fail' && (was.head !== now.head || (!fresh && was.ci !== 'fail'))) why.push('checks are failing')
+  if (!fresh && now.conflict && !was.conflict) why.push('it conflicts with the base branch')
+  if (!fresh && now.notes > was.notes) why.push(`${now.notes - was.notes} new comment${now.notes - was.notes > 1 ? 's' : ''} or review${now.notes - was.notes > 1 ? 's' : ''}`)
+  if (why.length) return { wake: why }
+  return now.ci === 'ok' && !now.conflict && (was.ci !== 'ok' || was.conflict || was.head !== now.head) ? { ready: true } : {}
+}
+
+const watchOf = (chatId: string) => cronsOf(chatId).find((c) => c.watch)
+/** /ship: this chat looks after the pull request from here on (one per chat). */
+export function watch(chatId: string, cwd: string, pr: { number: number; url: string }) {
+  put(chatId, [...cronsOf(chatId).filter((c) => !c.watch), { id: randomBytes(4).toString('hex'), prompt: t('Watching pull request #{n}', { n: pr.number }), recurring: true, createdAt: Date.now(), watch: { pr: pr.number, url: pr.url, cwd, passes: 0, fresh: true } }])
+}
+/** /ship stop: the pull request it watched, if any. */
+export function unwatch(chatId: string): number | undefined {
+  const job = watchOf(chatId)
+  if (job) cancel(chatId, job.id)
+  return job?.watch?.pr
+}
+
+let looking = false
+/** Every two minutes, each idle chat's watched pull request: a turn when it needs one, a line when it's ready, the end once it's merged or closed. */
+export async function watchTick(now: Date, view = (w: PrWatch) => {
+  if (!which('gh')) freshPath()
+  return execIn('gh', ['pr', 'view', String(w.pr), '--json', 'state,headRefOid,mergeable,statusCheckRollup,reviews,comments'], { cwd: w.cwd, timeout: 30_000 }).then((r) => JSON.parse(r.stdout))
+}) {
+  if (looking || now.getMinutes() % 2) return
+  looking = true
+  try {
+    for (const m of chats.allChats()) {
+      const job = m.crons?.find((c) => c.watch)
+      const w = job?.watch
+      if (!job || !w || chats.isBusy(m.id)) continue
+      const set = (watch?: PrWatch) => put(m.id, cronsOf(m.id).flatMap((c) => (c.id !== job.id ? [c] : watch ? [{ ...c, watch }] : [])))
+      const end = (text: string) => (set(), chats.noteIn(m.id, text))
+      if (now.getTime() - job.createdAt > WEEK) { end(t('Stopped watching #{n} after 7 days. /ship watches it again.', { n: w.pr })); continue }
+      let snap: PrSnap
+      try { snap = snapOf(await view(w)) } catch (err: any) { log('ship', `watch #${w.pr}: ${err?.message ?? err}`); continue }
+      if (chats.isBusy(m.id) || watchOf(m.id)?.id !== job.id) continue // a message or a Stop came in meanwhile
+      const step = watchStep(w.snap, snap, w.fresh)
+      if (step.end) end(step.end === 'merged' ? t('#{n} is merged. No longer watching it.', { n: w.pr }) : t('#{n} is closed. No longer watching it.', { n: w.pr }))
+      else if (step.wake && w.passes >= PASSES) end(t('#{n} still needs work after {max} turns on it, so the watch stopped. /ship watches it again.', { n: w.pr, max: PASSES }))
+      else {
+        const { fresh: _, ...rest } = w
+        set({ ...rest, snap, ...(step.wake && { passes: w.passes + 1, fresh: true as const }) })
+        if (step.wake) chats.sendSafe(m.id, WAKE(w, step.wake))
+        else if (step.ready) chats.noteIn(m.id, t('#{n} is ready: checks pass and nothing conflicts. Merging is yours, where your repository’s branch rules allow it.', { n: w.pr }))
+      }
+    }
+  } finally {
+    looking = false
+  }
 }
 
 /* ---------- outside the app ---------- */
@@ -196,7 +292,7 @@ function transcript(dir: string, cwd: string, id: string): string | null {
 /** Every /loop running: the app's chats', then the terminal sessions'. */
 export function sessionLoops(): SessionLoop[] {
   const mine = chats.allChats().flatMap((m) => (m.crons ?? []).map((c): SessionLoop => ({
-    id: `${m.id}:${c.id}`, prompt: c.prompt, cron: c.cron, next: next(c), recurring: c.recurring, title: m.title, cwd: m.cwd ?? '', chatId: m.id, projectId: m.projectId,
+    id: `${m.id}:${c.id}`, prompt: c.prompt, cron: c.cron, next: next(c), recurring: c.recurring, title: m.title, cwd: m.cwd ?? '', chatId: m.id, projectId: m.projectId, ...(c.watch && { watch: true as const, detail: [{ fail: t('checks failing'), pending: t('checks running'), ok: t('checks pass'), '': '' }[c.watch.snap?.ci ?? ''], c.watch.snap?.conflict ? t('conflicts') : '', c.watch.passes === 1 ? t('1 turn') : c.watch.passes ? t('{n} turns', { n: c.watch.passes }) : ''].filter(Boolean).join(' · ') }),
   })))
   return [...mine, ...cliLoops()]
 }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { desktop, dialog, notify, Window, type Page } from '../sidecar/host'
-import { AGENT_NAME, QUICK, SOUNDS, isStage, type Sound } from '../shared/types'
+import { AGENT_NAME, QUICK, REACTIONS, SHIP_TURN, SOUNDS, isStage, reactionOf, type Sound } from '../shared/types'
 import type { Recap } from '../shared/contracts'
 import type { Account, AgentEvent, ChatMeta, DeskCollection, DeskSource, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
 import { load, save, appendLine, appendLineAsync, appending, flushAppends, readLines, dataDir, replaceFile } from './store'
@@ -24,6 +24,7 @@ import { dateLocale, t } from '../shared/i18n'
 import { brief, getBrain } from './brain'
 import { snapshot } from './deskVersions'
 import * as sessionLoops from './sessionLoops'
+import * as shipping from './ship'
 
 let metas: Record<string, ChatMeta> | null = null
 
@@ -114,6 +115,12 @@ export function logOf(id: string): LogEntry[] {
 
 /** A line from the app in the chat (a loop's verdicts). */
 export const noteIn = (id: string, text: string) => append(id, { t: 'notice', text, ts: Date.now() })
+/** The agent's emoji under your last message (its React tool). */
+export function react(id: string, emoji: string) {
+  const log = logOf(id)
+  if (log.slice(log.findLastIndex((e) => e.t === 'user') + 1).some((e) => e.t === 'react')) return // one per message: the tool and a typed emoji don't both count
+  append(id, { t: 'react', emoji, ...(Math.random() < 1 / 3 && { say: true as const }), ts: Date.now() }) // one in three says a few words too
+}
 
 function append(id: string, entry: LogEntry) {
   logOf(id).push(entry)
@@ -125,7 +132,7 @@ function append(id: string, entry: LogEntry) {
     }
   })
   send('chat:entry', { chatId: id, entry })
-  if (entry.t === 'user' && !isCmd(entry.text)) (retitleSoon(id), void describe(id, entry.text))
+  if (entry.t === 'user' && !isCmd(entry.text) && !SHIP_TURN.test(entry.text)) (retitleSoon(id), void describe(id, entry.text))
   if (entry.t === 'turn_end') {
     void flushAppends().catch(() => {})
     turnEnded()
@@ -812,6 +819,15 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     setMode(id, meta.mode === 'plan' ? meta.work ?? 'auto' : 'plan')
     return append(id, { t: 'notice', text: meta.mode === 'plan' ? t('Left plan mode.') : t('Plan mode: the agent plans and makes no edits. /plan again to leave.'), ts: Date.now() })
   }
+  // /ship: the app ships, then the chat reviews the pull request and looks after it; /ship stop ends that
+  const shipArg = slash ? /^\/ship(?:\s+(\S+))?\s*$/.exec(text.trim()) : null
+  const shipLevel = /^(low|medium|high|xhigh|max)$/.test(shipArg?.[1] ?? '')
+  if (shipArg) {
+    append(id, { t: 'user', text: text.trim(), ts: Date.now() })
+    if (!shipArg[1] || shipLevel) return void shipping.shipAndWatch(id, shipArg[1])
+    const n = shipArg[1] === 'stop' ? sessionLoops.unwatch(id) : undefined
+    return noteIn(id, shipArg[1] !== 'stop' ? t('Usage: /ship [low|medium|high|xhigh|max], or /ship stop to stop watching its pull request.') : n ? t('Stopped watching #{n}. /ship watches it again.', { n }) : t('No pull request is being watched here.'))
+  }
   const [, cmd, arg = ''] = text.trim().match(/^\/(help|memory|export|add-dir)(?:\s+([\s\S]*))?$/) ?? []
   if (slash && cmd) return appCommand(id, meta, account, cwd, cmd, arg.trim())
   let body = text
@@ -868,6 +884,9 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     if (e.t === 'bg' && e.bg.status === 'running') return send('chat:bg', { chatId: id, bg: e.bg })
     if (e.t === 'turn_end') (ended = true), (cost = e.costUsd)
     if (e.t === 'error') (failed = true), (why = e.text)
+    // a reply that is just a reaction is one: how the agents without the React tool react (and Claude, when it types it)
+    const emoji = e.t === 'text' ? reactionOf(e.text) : undefined
+    if (emoji) return react(id, emoji)
     append(id, { ...e, ts: Date.now() } as LogEntry)
     if (e.t === 'turn_end' && e.ctx != null) update(id, { ctx: e.ctx })
   }
@@ -899,6 +918,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       meta.meetingsAsk ? meetingsNote(meta.meetingsAsk) : '',
       meta.pastTeam ? `Earlier in this chat you led the team "${meta.pastTeam.name}"; that is over. You now work alone: make the changes yourself.` : '',
       desk && meta.desk?.sources?.length ? sourcesNote(meta.desk.sources) : '',
+      !meta.loop && !meta.lead ? `When a message of the user's needs no answer (an ok, a thanks, good news, a joke), react instead of answering: reply with exactly one of ${REACTIONS.join(' ')} and nothing else, and the app shows it under their message.${account.provider === 'claude' ? ' To react and also say something, call the mcp__loop__React tool, then write the reply.' : ''}` : '',
       meta.loop || meta.projectId === QUICK || getBrain().chats ? brief() : '', // what You knows: always for loops and Desk, for other chats when the user lets them
     ].filter(Boolean).join('\n'),
     // an orchestrator gets its team's tools and never edits; a worker can't ask the user anything

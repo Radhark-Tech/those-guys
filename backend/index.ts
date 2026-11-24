@@ -929,7 +929,7 @@ app.ready().then(() => {
   workflows.watchRecipes()
   teams.watchTeams()
   workflows.setLoopRunner((w, cwd, extra) => loops.startRun(w, { cwd, extra }))
-  workflows.onMinute((now) => { try { loops.tick(now) } finally { sessionLoops.tick(now) } })
+  workflows.onMinute((now) => { try { loops.tick(now) } finally { sessionLoops.tick(now); void sessionLoops.watchTick(now) } })
   chats.onLoopNeeds(loops.needs)
   slack.onSlackEvent((e) => void loops.fromSlack(e))
   void slack.startListening()

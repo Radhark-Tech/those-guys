@@ -205,6 +205,7 @@ export type AgentEvent =
   | { t: 'bg'; bg: BgTask } // the same: kept once the command ends, sent live while it runs
   | { t: 'error'; text: string }
   | { t: 'mcp'; accountId: string } // /mcp: a card listing that account's MCP servers for the chat's folder
+  | { t: 'react'; emoji: string; say?: true } // the agent's reaction to the user's message before it, shown under that message; `say`: with a few passing words
 
 export type PermissionDecision = 'allow' | 'always' | 'deny'
 
@@ -300,10 +301,23 @@ export interface ChatMeta {
   desk?: { pinned?: boolean; archived?: boolean; collection?: string; sources?: DeskSource[] }
 }
 
-/** One /loop job of a chat. `last`: the minute it last matched; `due`: matched while the chat was busy, sent once it's free. */
-export type ChatCron = { id: string; prompt: string; cron?: string; at?: number; recurring: boolean; createdAt: number; last?: string; due?: true }
+/** What an agent can react to a message with: its React tool (Claude), or a reply that is just one of these (any agent). */
+export const REACTIONS = ['👍', '❤️', '🎉', '🚀', '👀', '✅', '😂', '🙏'] as const
+const bare = (s: string) => s.replace(/\uFE0F/g, '').trim()
+/** The reaction `s` is, if it is exactly one (with or without its variation selector). */
+export const reactionOf = (s: string): string | undefined => REACTIONS.find((r) => bare(r) === bare(s))
+
+/** A turn /ship started by itself (its review, a check-in on the watched pull request): the prompt's first line, shown in the chat as one quiet row instead of a message of yours. */
+export const SHIP_TURN = /^(?:Scheduled check-in|Review) · #\d+[^\n]*(?=\n)/
+
+/** One /loop job of a chat. `last`: the minute it last matched; `due`: matched while the chat was busy, sent once it's free. `watch`: /ship's, due when its pull request changes instead of at a time. */
+export type ChatCron = { id: string; prompt: string; cron?: string; at?: number; recurring: boolean; createdAt: number; last?: string; due?: true; watch?: PrWatch }
+/** A pull request /ship watches from a chat, in `cwd`: how it stood when last looked at (`snap`), the turns it has woken (`passes`), and `fresh` while what the last turn did to it (its push, its replies) isn't in `snap` yet. */
+export type PrWatch = { pr: number; url: string; cwd: string; snap?: PrSnap; passes: number; fresh?: true }
+/** What a watch compares: open or not, the head commit, its checks, a conflict with the base, and how many comments and reviews it has. */
+export type PrSnap = { state: string; head: string; ci: 'ok' | 'fail' | 'pending' | ''; conflict: boolean; notes: number }
 /** A /loop running somewhere: in an app chat (`chatId`), or in a Claude Code session outside the app (`pid`, read from its transcript). */
-export type SessionLoop = { id: string; prompt: string; cron?: string; next?: number; recurring: boolean; title: string; cwd: string; chatId?: string; projectId?: string; pid?: number }
+export type SessionLoop = { id: string; prompt: string; cron?: string; next?: number; recurring: boolean; title: string; cwd: string; chatId?: string; projectId?: string; pid?: number; watch?: true; detail?: string }
 
 /** Something attached to a Desk chat, offered on every turn. `key` says what it is: m: meeting, t: task, p: project, f: file, i: image. `dir`: a folder it may read; `path`: the file. */
 export type DeskSource = { key: string; label: string; text: string; dir?: string; path?: string }

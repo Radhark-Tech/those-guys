@@ -560,6 +560,18 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .tui .u .ub { max-width:100%; color:var(--text); background:var(--raised); border-radius:12px 12px 4px 12px; padding:9px 13px; font:13.5px/1.5 var(--sans) }
 .tui .u .um { display:flex; gap:2px; margin-top:2px; font:11px var(--sans); color:var(--faint); opacity:0; transition:opacity .15s; white-space:nowrap }
 .tui .u:hover .um, .tui .u:focus-within .um { opacity:1 }
+/* a turn /ship started by itself: one faint row, its prompt under it on a click */
+.tui .chk { margin-top:12px; font:12px var(--sans); color:var(--faint); white-space:pre-wrap }
+.tui .chk summary { cursor:pointer; list-style:none; color:var(--muted) }
+.tui .chk summary::-webkit-details-marker { display:none }
+.tui .chk summary:hover { color:var(--text) }
+.tui .chk[open] summary { margin-bottom:6px }
+/* the agent's reaction to it: an emoji chip under the card */
+.tui .u .ur { display:flex; align-items:center; gap:4px; margin-top:4px }
+.tui .u .ur .urw { flex:none; white-space:nowrap; margin-right:4px; font:12px var(--sans); color:var(--muted); animation:urw 5s ease forwards }
+@keyframes urw { 0% { opacity:0; transform:translateX(6px) } 8% { opacity:1; transform:none } 80% { opacity:1 } 100% { opacity:0; visibility:hidden } }
+@media (prefers-reduced-motion: reduce) { .tui .u .ur .urw { animation:urw 5s steps(1, end) forwards } }
+.tui .u .ur span { padding:2px 8px; border-radius:10px; background:var(--raised); font-size:14px; line-height:1.4; cursor:default }
 .tui .u .um span { padding:1px 6px }
 .tui .u .um button { padding:1px 7px; border-radius:4px; color:var(--muted) }
 .tui .u .um button:hover:not(:disabled) { background:var(--raised); color:var(--text) }
@@ -3676,6 +3688,17 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 /* a command left running in the background: a live card where it started, one line once it ends */
 .bgc { margin:8px 0 4px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font-family:var(--sans); font-size:12px; white-space:normal; max-width:820px }
 .bgc.done { border-color:transparent; padding:2px 0 }
+/* a code review's findings: one row each, the file a click away */
+.fnd .bgh b { font-weight:600 }
+.fnd .bgh .btn { font-size:11.5px; padding:3px 10px }
+.fnr { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); line-height:1.5 }
+.fnr > div { font-weight:600 }
+.fnr p { margin:2px 0 0; color:var(--muted) }
+.fnt { margin-right:8px; padding:1px 7px; border-radius:5px; background:var(--raised); color:var(--muted); font-size:11px; font-weight:600 }
+.fnt.sure { color:var(--err); background:color-mix(in srgb, var(--err) 12%, transparent) }
+.fnt.done { color:var(--ok); background:color-mix(in srgb, var(--ok) 12%, transparent) }
+.fnf { margin-top:4px; padding:0; color:var(--faint); font:11.5px var(--mono) }
+.fnf:hover { color:var(--text); text-decoration:underline }
 .bgh { display:flex; align-items:center; gap:10px; min-width:0 }
 .bgh .sp { flex:none; width:10px; height:10px; border-radius:50%; border:2px solid color-mix(in srgb, var(--ac, var(--claude)) 30%, transparent); border-top-color:var(--ac, var(--claude)); animation:spin .8s linear infinite }
 .bgcmd { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background:none; padding:0; font-size:12px; color:var(--text) }

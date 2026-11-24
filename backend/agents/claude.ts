@@ -294,7 +294,8 @@ export async function runClaude(o: RunOptions): Promise<void> {
       } : {}),
       // Session state events distinguish active turns from idle connections with background shells.
       // Headless Claude has no task tools unless asked; they're its plan, shown as the chat's steps.
-      env: { ...envOf(o.account), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' },
+      // REPORT_FINDINGS: /code-review hands its findings to ReportFindings (the chat's review card) instead of printing them.
+      env: { ...envOf(o.account), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_CODE_REPORT_FINDINGS: '1' },
       canUseTool: async (tool, input, { suggestions }): Promise<PermissionResult> => {
         // Claude asking the user something: the answers ride back in the tool's input.
         if (tool === 'AskUserQuestion') {

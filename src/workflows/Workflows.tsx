@@ -202,7 +202,7 @@ function SessionLoops() {
     return () => clearInterval(id)
   }, [])
   if (!xs.length) return null
-  const every = (x: SessionLoop) => !x.cron ? t('Self-paced') : x.recurring ? PRESETS.find(([, c]) => c === x.cron)?.[0] ?? (/^\*\/(\d+) \* \* \* \*$/.exec(x.cron)?.[1] ? t('Every {n} min', { n: x.cron.split(/[/ ]/)[1] }) : x.cron) : t('Once')
+  const every = (x: SessionLoop) => x.watch ? t('Until it’s merged or closed') : !x.cron ? t('Self-paced') : x.recurring ? PRESETS.find(([, c]) => c === x.cron)?.[0] ?? (/^\*\/(\d+) \* \* \* \*$/.exec(x.cron)?.[1] ? t('Every {n} min', { n: x.cron.split(/[/ ]/)[1] }) : x.cron) : t('Once')
   const where = (x: SessionLoop) => x.chatId ? x.title : t('Claude Code in a terminal · {folder}', { folder: x.cwd.split(/[\\/]/).pop() || x.cwd })
   const adopt = (x: SessionLoop) => startNew({ ...blank(), name: x.prompt.slice(0, 40), prompt: x.prompt, schedule: x.cron!, projects: x.cwd ? [x.cwd] : [], enabled: true })
   return (
@@ -211,7 +211,7 @@ function SessionLoops() {
       {xs.map((x) => (
         <div key={x.id} className="lp-row">
           <i className="d" style={{ ['--c' as any]: x.chatId ? 'var(--ok)' : 'var(--faint)' }} />
-          <div className="t">{x.prompt}<small>{[every(x), x.next ? t('next {time}', { time: when(x.next) }) : '', where(x)].filter(Boolean).join(' · ')}</small></div>
+          <div className="t">{x.prompt}<small>{[every(x), x.detail, x.next ? t('next {time}', { time: when(x.next) }) : '', where(x)].filter(Boolean).join(' · ')}</small></div>
           <div className="a">
             {x.chatId ? <>
               <button className="link" onClick={() => void revealChat(x.projectId ?? '', x.chatId!)}>{t('Open chat')}</button>

@@ -21,13 +21,15 @@ const app = (): SlashCommand[] => [
   { name: 'help', description: t('List the commands this chat understands'), argumentHint: '' },
   { name: 'memory', description: t("Open the project's CLAUDE.md / AGENTS.md (user: your own, for every project)"), argumentHint: '[user]' },
   { name: 'export', description: t('Save this chat as Markdown in Artifacts'), argumentHint: '' },
+  { name: 'ship', description: t('Commit and push your work and open a pull request if the branch has none, review it in this chat, fix the real problems, then watch the pull request (failing checks, conflicts, comments) until it is merged or closed. Never merges it'), argumentHint: '[low|medium|high|xhigh|max] [stop]' },
 ]
 const addDir = (): SlashCommand => ({ name: 'add-dir', description: t('Let the agent read and edit a folder outside this project'), argumentHint: t('<folder>') })
 // Codex exec has no /status; the app reads Codex's usage log instead (chats.ts).
 const codexStatus = (): SlashCommand => ({ name: 'status', description: t('Your 5h and weekly Codex usage'), argumentHint: '' })
 const codexMcp = (): SlashCommand => ({ name: 'mcp', description: t('MCP servers: reconnect, sign in, turn on or off'), argumentHint: '' })
 // Claude built-ins whose state the app owns (model picker, chat list); running them in the session would desync the pane.
-const HIDDEN = new Set(['compact', 'plan', 'model', 'effort', 'clear', 'fork', 'voice'])
+// Its /ship only starts from a line typed in its terminal: the app has its own (ship.ts).
+const HIDDEN = new Set(['compact', 'plan', 'model', 'effort', 'clear', 'fork', 'voice', 'ship'])
 
 /** Claude reports its own list (built-ins it runs headless, project/user commands, skills) for this folder. */
 async function claudeCommands(a: Account, cwd: string): Promise<SlashCommand[]> {

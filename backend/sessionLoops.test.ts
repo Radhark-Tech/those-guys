@@ -1,16 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const fake = vi.hoisted(() => ({ chats: [] as any[], busy: false, sent: [] as string[] }))
+const fake = vi.hoisted(() => ({ chats: [] as any[], busy: false, sent: [] as string[], notes: [] as string[] }))
 vi.mock('./chats', () => ({
   allChats: () => fake.chats,
   getChat: (id: string) => ({ meta: fake.chats.find((m) => m.id === id) }),
   update: (id: string, p: any) => Object.assign(fake.chats.find((m) => m.id === id), p),
   isBusy: () => fake.busy,
   sendSafe: (_id: string, text: string) => void fake.sent.push(text),
+  noteIn: (_id: string, text: string) => void fake.notes.push(text),
   knownSessions: () => new Set(),
 }))
 vi.mock('./accounts', () => ({ listAccounts: () => [] }))
-import { jobsFrom, tick } from './sessionLoops'
+vi.mock('./log', () => ({ log: () => {} }))
+import { jobsFrom, snapOf, tick, unwatch, watch, watchStep, watchTick } from './sessionLoops'
+import { reactionOf } from '../shared/types'
 
 const at = (iso: string) => Date.parse(iso)
 const line = (ts: string, content: object[], extra: object = {}) => JSON.stringify({ timestamp: ts, message: { content }, ...extra })
@@ -67,5 +70,77 @@ describe('tick', () => {
     tick(new Date(now.getTime() + 60_000))
     tick(new Date(now.getTime() + 120_000))
     expect(fake.sent).toEqual(['check'])
+  })
+})
+
+describe("/ship's watch", () => {
+  const pr = (o: object = {}) => ({ state: 'OPEN', headRefOid: 'a1', mergeable: 'MERGEABLE', statusCheckRollup: [{ conclusion: 'SUCCESS' }], reviews: [], comments: [], ...o })
+  const even = new Date(2026, 10, 23, 12, 2)
+
+  it('reads checks, conflicts and comments from gh', () => {
+    expect(snapOf(pr())).toEqual({ state: 'OPEN', head: 'a1', ci: 'ok', conflict: false, notes: 0 })
+    expect(snapOf(pr({ statusCheckRollup: [{ conclusion: 'SUCCESS' }, { status: 'IN_PROGRESS' }] })).ci).toBe('pending')
+    expect(snapOf(pr({ statusCheckRollup: [{ status: 'IN_PROGRESS' }, { conclusion: 'FAILURE' }] })).ci).toBe('fail')
+    expect(snapOf(pr({ statusCheckRollup: [] })).ci).toBe('')
+    expect(snapOf(pr({ mergeable: 'CONFLICTING', comments: [{}], reviews: [{ state: 'APPROVED' }, { state: 'CHANGES_REQUESTED' }] }))).toMatchObject({ conflict: true, notes: 2 })
+  })
+
+  it('wakes for what changed, not for what its own turn did', () => {
+    const ok = snapOf(pr())
+    const red = { ...ok, ci: 'fail' as const }
+    expect(watchStep(ok, { ...ok, state: 'MERGED' })).toEqual({ end: 'merged' })
+    expect(watchStep(ok, { ...ok, state: 'CLOSED' })).toEqual({ end: 'closed' })
+    expect(watchStep(ok, ok)).toEqual({})
+    expect(watchStep(ok, red).wake).toEqual(['checks are failing'])
+    expect(watchStep(red, red)).toEqual({}) // it couldn't fix it: no second turn for the same head
+    expect(watchStep(ok, { ...ok, conflict: true, notes: 2 }).wake).toEqual(['it conflicts with the base branch', '2 new comments or reviews'])
+    expect(watchStep({ ...ok, ci: 'pending' }, ok)).toEqual({ ready: true })
+    // after a turn: its replies and push are where the watch goes on from, but a new head that already fails is news
+    expect(watchStep(red, { ...ok, head: 'b2', ci: 'pending', notes: 3 }, true)).toEqual({})
+    expect(watchStep(red, { ...red, head: 'b2' }, true).wake).toEqual(['checks are failing'])
+    // the first look: red checks get a turn, green ones a line
+    expect(watchStep(undefined, red).wake).toEqual(['checks are failing'])
+    expect(watchStep(undefined, { ...ok, notes: 4 })).toEqual({ ready: true })
+  })
+
+  it('looks every two minutes at idle chats, sends a turn, says ready, and ends at the merge', async () => {
+    fake.sent = []; fake.notes = []; fake.busy = false
+    fake.chats = [{ id: 'c', title: 'x' }]
+    watch('c', '/repo', { number: 7, url: 'u' })
+    let now: object = pr({ statusCheckRollup: [{ status: 'IN_PROGRESS' }] })
+    const view = async () => now
+    await watchTick(new Date(2026, 10, 23, 12, 1), view) // an odd minute
+    expect(fake.chats[0].crons[0].watch.snap).toBeUndefined()
+    await watchTick(even, view)
+    expect(fake.chats[0].crons[0].watch).toMatchObject({ pr: 7, passes: 0, snap: { ci: 'pending' } })
+    expect(fake.chats[0].crons[0].watch.fresh).toBeUndefined()
+    now = pr({ statusCheckRollup: [{ conclusion: 'FAILURE' }] })
+    fake.busy = true
+    await watchTick(even, view)
+    expect(fake.sent).toEqual([])
+    fake.busy = false
+    await watchTick(even, view)
+    expect(fake.sent).toHaveLength(1)
+    expect(fake.sent[0]).toContain('#7')
+    expect(fake.chats[0].crons[0].watch).toMatchObject({ passes: 1, fresh: true })
+    tick(even) // the timed jobs' tick leaves it alone
+    expect(fake.sent).toHaveLength(1)
+    now = pr({ headRefOid: 'b2' })
+    await watchTick(even, view)
+    expect(fake.notes.at(-1)).toContain('Merging is yours')
+    now = pr({ state: 'MERGED' })
+    await watchTick(even, view)
+    expect(fake.notes.at(-1)).toContain('merged')
+    expect(fake.chats[0].crons).toBeUndefined()
+    expect(unwatch('c')).toBeUndefined()
+  })
+})
+
+describe('reactions', () => {
+  it('takes only the fixed set, with or without the variation selector', () => {
+    expect(reactionOf(' 👍 ')).toBe('👍')
+    expect(reactionOf('\u2764')).toBe('❤️')
+    expect(reactionOf('🔥')).toBeUndefined()
+    expect(reactionOf('👍 done')).toBeUndefined()
   })
 })
