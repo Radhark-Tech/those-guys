@@ -10,7 +10,8 @@ import { dur, useNow } from './WorkflowCard'
 const clock = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
 
 /**
- * A command Claude left running in the background, where it started: its latest output as it comes, Stop, and the
+ * A command Claude left running in the background, where it started: what it does in the agent's words (the command
+ * itself on hover; the command when it gave none), its latest output as it comes, Stop, and the
  * whole output in a shell pane. Once it ends, one line saying how; its last lines a click away.
  */
 export function BgCard({ pid, chatId, id, ended }: { pid: string; chatId: string; id: string; ended?: BgTask }) {
@@ -26,7 +27,7 @@ export function BgCard({ pid, chatId, id, ended }: { pid: string; chatId: string
       <div className="bgc">
         <div className="bgh">
           <span className="sp" aria-hidden />
-          <code className="bgcmd" title={b.command}>{b.command}</code>
+          {b.about ? <span className="bgcmd" title={b.command}>{b.about}</span> : <code className="bgcmd" title={b.command}>{b.command}</code>}
           <span className="bgt">{clock(now - b.startedAt)}</span>
           <button className="bga" onClick={() => void call('chats:stopTask', chatId, b.taskId)}>{t('Stop')}</button>
           {b.file && <button className="bga" onClick={follow}>{t('Open in shell')}</button>}
@@ -40,7 +41,7 @@ export function BgCard({ pid, chatId, id, ended }: { pid: string; chatId: string
     <div className="bgc done">
       <div className="bgh">
         <span className={`bgdot ${b.status}`} aria-hidden />
-        <code className="bgcmd" title={b.command}>{b.command}</code>
+        {b.about ? <span className="bgcmd" title={b.command}>{b.about}</span> : <code className="bgcmd" title={b.command}>{b.command}</code>}
         <span className="bgt">· {how} {b.endedAt ? t('in {d}', { d: dur(b.endedAt - b.startedAt) }) : ''}</span>
         {b.tail && <button className="bga" aria-expanded={open} onClick={() => setOpen(!open)}>{t('Output')}</button>}
       </div>

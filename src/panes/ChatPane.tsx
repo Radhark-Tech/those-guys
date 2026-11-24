@@ -713,7 +713,7 @@ function HandoffLine({ e }: { e: Extract<LogEntry, { t: 'handoff' }> }) {
     <div className={`hoff${e.auto ? ' auto' : ''}`}>
       <button aria-expanded={open} onClick={() => setOpen(!open)}>
         {e.auto ? AUTO_ICON : HANDOFF_ICON}
-        {e.auto ? t('Handed off automatically at {n}% · fresh context', { n: e.ctx }) : t('Handed off at {n}% · fresh context', { n: e.ctx })}
+        {e.from ? t('Handed off from “{title}” · fresh context', { title: e.from }) : e.auto ? t('Handed off automatically at {n}% · fresh context', { n: e.ctx }) : t('Handed off at {n}% · fresh context', { n: e.ctx })}
         <span className="res">· {t('what was carried')}</span>
         <svg className="chev" viewBox="0 0 24 24" aria-hidden><path d="M9 6l6 6-6 6" /></svg>
       </button>
@@ -753,6 +753,7 @@ const WORDS: Record<string, (agent: string) => string[]> = {
   '✅': (agent) => [t('{agent} got it', { agent })],
   '😂': (agent) => [t('{agent} thinks you are funny', { agent }), t('{agent} thinks this is funny', { agent })],
   '🙏': (agent) => [t('{agent} is with you always', { agent })],
+  '🫡': () => [t('i got you boss o7')], // under /ship, now and then
 }
 
 /** Your message as a card; on hover its time, Copy, and Edit: resend it changed, the turns after it dropped (null: not while the chat works). */

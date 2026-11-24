@@ -113,6 +113,7 @@ export interface BgTask {
   id: string // the Bash call that started it
   taskId: string
   command: string
+  about?: string // what the agent said the command does, the card's title when given
   status: 'running' | 'completed' | 'failed' | 'stopped'
   startedAt: number
   endedAt?: number
@@ -249,8 +250,8 @@ export interface Paste {
 export type LogEntry =
   | { t: 'user'; text: string; images?: string[]; ts: number }
   | { t: 'switch'; accountId: string; model: string; ts: number }
-  /** The chat went on in a fresh session, briefed: from here the model knows only `brief` and what follows. `ctx`: how full it was; `auto`: at the threshold set in Settings. */
-  | { t: 'handoff'; brief: string; ctx: number; auto?: true; ts: number }
+  /** The chat went on in a fresh session, briefed: from here the model knows only `brief` and what follows. `ctx`: how full it was; `auto`: at the threshold set in Settings; `from`: the chat it was handed from, when this one started from another's brief. */
+  | { t: 'handoff'; brief: string; ctx: number; auto?: true; from?: string; ts: number }
   | ({ ts: number } & AgentEvent)
 
 export interface ChatMeta {

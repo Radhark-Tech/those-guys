@@ -47,8 +47,9 @@ export function FindingsCard({ pid, chatId, root, input, after, edited = '', bus
 export function ShippedCard({ chatId, shipped }: { chatId: string; shipped: { pr: number; url: string } }) {
   return (
     <div className="bgc shpd">
-      <div><b>{t('This work is shipped.')}</b><p>{t('Start the next thing in a fresh chat. It gets a handoff: what merged in #{n} and what its review left open.', { n: shipped.pr })}</p></div>
-      <button className="btn pri" onClick={() => void startFresh(chatId, shipped)}>{t('Mark done and start fresh')}</button>
+      <div><b>{t('This work is shipped.')}</b><p>{t('Start the next thing in a fresh chat. Handed off, it starts from a brief of this one: the goal, what’s done, what merged in #{n} and what its review left open.', { n: shipped.pr })}</p></div>
+      <button className="btn" onClick={() => void startFresh(chatId, shipped, false)}>{t('Start fresh')}</button>
+      <button className="btn pri" onClick={() => void startFresh(chatId, shipped, true)}>{t('Hand off & start fresh')}</button>
     </div>
   )
 }

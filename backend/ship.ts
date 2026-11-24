@@ -247,7 +247,9 @@ const REVIEW = (pr: { number: number; url: string }, level: string) =>
 /**
  * /ship, as Claude Code's: commits what's uncommitted (a drafted message), pushes the branch and opens its pull request
  * (a drafted title and description) without asking anything, then hands the chat its review and starts the watch
- * (sessionLoops). Never the default branch, never a forced push, and nothing committed for you in a public repository.
+ * (sessionLoops). Never a forced push, and nothing committed for you in a public repository. Run on the default
+ * branch, it goes by what the repository does: one that has merged pull requests gets a branch of its own (ship/<name>)
+ * and its pull request; one that never has is asked, that or a push straight to the default branch (nothing to watch then).
  */
 export async function shipAndWatch(chatId: string, level = '') {
   let up: { number: number; url: string; cwd: string } | undefined
@@ -259,36 +261,57 @@ export async function shipAndWatch(chatId: string, level = '') {
     const base = await baseOf(cwd)
     const dirty = st.staged.length + st.unstaged.length > 0
     const unpushed = !st.upstream || st.ahead > 0
-    if (st.branch === base) return k.say(t('{base} is the default branch, which /ship never pushes. Put your work on a branch of its own, then run /ship again.', { base }))
-    let pr: { number: number; title?: string; url: string } | null
+    const onBase = st.branch === base
+    let direct = false // straight to the default branch: no pull request
+    if (onBase && !(await quiet(gh(cwd, 'pr', 'list', '--state', 'merged', '--base', base, '--limit', '1', '--json', 'number', '-q', '.[0].number')))) {
+      const push = t('Push to {base}', { base })
+      const a = await k.ask({ question: t('You’re on {base}, and this repository has no merged pull request to go by. How should this ship?', { base }), header: t('Ship'), multiSelect: false, options: [
+        { label: t('Branch and pull request'), description: t('Your work moves to a new branch, its pull request is opened, reviewed and watched. {base} isn’t pushed.', { base }) },
+        { label: push, description: t('Commit and push straight to {base}. No pull request, so nothing is reviewed or watched.', { base }) },
+      ] })
+      if (a == null) return k.say(t('Not shipped.'))
+      direct = a === push
+    }
+    let branch = st.branch
+    let pr: { number: number; title?: string; url: string } | null = null
     try {
-      pr = await openPr(cwd, st.branch)
+      if (!direct) pr = await openPr(cwd, st.branch)
     } catch (err: any) {
       if (err?.code === 'ENOENT') return k.say(t("GitHub CLI (gh) isn't installed, and /ship needs it to open and watch a pull request: brew install gh, then gh auth login."))
       throw err
     }
+    if (onBase) pr = null
     const ref = (await quiet(git(cwd, 'rev-parse', '--verify', '-q', `origin/${base}`))) ? `origin/${base}` : base
     const mb = await quiet(git(cwd, 'merge-base', 'HEAD', ref))
     const ahead = mb ? Number(await quiet(git(cwd, 'rev-list', '--count', `${mb}..HEAD`))) || 0 : 0
-    if (!pr && !dirty && !ahead) return k.say(t('This branch has no open pull request, and there is nothing here to open one for: nothing uncommitted, and no commit that {base} lacks. Make a change, then run /ship again.', { base }))
+    if (direct && !dirty && !unpushed) return k.say(t('Nothing to ship: no changes, and nothing {base} hasn’t pushed.', { base }))
+    if (!direct && !pr && !dirty && !ahead) return k.say(t('This branch has no open pull request, and there is nothing here to open one for: nothing uncommitted, and no commit that {base} lacks. Make a change, then run /ship again.', { base }))
     if (dirty && (await quiet(gh(cwd, 'repo', 'view', '--json', 'visibility', '-q', '.visibility'))) === 'PUBLIC')
       return k.say(t("Your change isn't committed, and for a public repository /ship doesn't commit anything for you. Commit your work, then run /ship again."))
     if (dirty || !pr) {
-      const fields: Field[] = [...(pr ? [] : (['pr_name', 'pr_body'] as Field[])), ...(dirty ? (['commit_message'] as Field[]) : [])]
-      const d = parseDraft(await oneTurn(drafter(getFlow(cwd).flow, k.meta.model), join(home(), 'ship'), [
+      const fields: Field[] = [...(pr || direct ? [] : (['pr_name', 'pr_body'] as Field[])), ...(dirty ? (['commit_message'] as Field[]) : [])]
+      const d = !fields.length ? {} : parseDraft(await oneTurn(drafter(getFlow(cwd).flow, k.meta.model), join(home(), 'ship'), [
         `You write the words for shipping a developer's changes on branch ${st.branch} (into ${base}). Reply with one JSON object in a \`\`\`json block with only these keys:`,
         ...fields.map((f) => `- ${ABOUT[f]}`),
         "Match the style and language of the base branch's recent commit subjects (e.g. conventional commits).",
         await context(cwd, ref, mb, st.unstaged.filter((c) => c.code === 'U').map((c) => c.path)),
       ].join('\n\n'), k.signal))
       if (k.signal.aborted) return
-      if (dirty) await ok(gitCommit(cwd, d.commit_message ?? d.pr_name ?? st.branch, true))
-      if (dirty || unpushed) await ok(gitPush(cwd))
+      if (onBase && !direct) {
+        // as the Ship button: the work leaves the default branch for one named after its pull request
+        const name = `ship/${slug(d.pr_name ?? '', 'changes')}`
+        branch = name
+        for (let n = 2; await quiet(git(cwd, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`)); n++) branch = `${name}-${n}`
+        await ok(gitSwitch(cwd, branch, true))
+      }
+      if (dirty) await ok(gitCommit(cwd, d.commit_message ?? d.pr_name ?? branch, true))
+      if (dirty || unpushed || onBase) await ok(gitPush(cwd))
+      if (direct) return k.say(t('Pushed to {base}. No pull request, so nothing is watched.', { base }))
       if (!pr) {
-        const title = d.pr_name ?? st.branch
-        const url = (await gh(cwd, 'pr', 'create', '--base', base, '--head', st.branch, '--title', title, '--body', d.pr_body ?? '')).split('\n').at(-1) ?? ''
+        const title = d.pr_name ?? branch
+        const url = (await gh(cwd, 'pr', 'create', '--base', base, '--head', branch, '--title', title, '--body', d.pr_body ?? '')).split('\n').at(-1) ?? ''
         const n = Number(/\/pull\/(\d+)/.exec(url)?.[1])
-        if (!n) return k.say(t('Pushed {branch}, but gh didn’t say which pull request it opened, so nothing is watched. Run /ship again.', { branch: st.branch }))
+        if (!n) return k.say(t('Pushed {branch}, but gh didn’t say which pull request it opened, so nothing is watched. Run /ship again.', { branch }))
         pr = { number: n, url }
       }
     } else if (unpushed) await ok(gitPush(cwd))

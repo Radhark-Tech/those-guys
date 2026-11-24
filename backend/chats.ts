@@ -826,7 +826,10 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const shipLevel = /^(low|medium|high|xhigh|max)$/.test(shipArg?.[1] ?? '')
   if (shipArg) {
     append(id, { t: 'user', text: text.trim(), ts: Date.now() })
-    if (!shipArg[1] || shipLevel) return void shipping.shipAndWatch(id, shipArg[1])
+    if (!shipArg[1] || shipLevel) {
+      if (Math.random() < 1 / 3) append(id, { t: 'react', emoji: '🫡', say: true, ts: Date.now() }) // now and then, a salute under /ship
+      return void shipping.shipAndWatch(id, shipArg[1])
+    }
     const n = shipArg[1] === 'stop' ? sessionLoops.unwatch(id) : undefined
     return noteIn(id, shipArg[1] !== 'stop' ? t('Usage: /ship [low|medium|high|xhigh|max], or /ship stop to stop watching its pull request.') : n ? t('Stopped watching #{n}. /ship watches it again.', { n }) : t('No pull request is being watched here.'))
   }
@@ -1080,6 +1083,40 @@ const BRIEF = 'You hand a coding task over to a fresh session of yourself that w
   '**Goal:** one or two sentences: what the user is trying to get done in the chat (their task, never this briefing).\n**Done:** bullets: what is finished, naming the concrete things changed.\n' +
   '**Decided:** bullets: decisions made and why, and preferences the user stated along the way.\n**Open:** bullets: what is left, unanswered questions, failing checks.\n' +
   '**Files:** the files that matter, as paths, comma-separated.\nLeave out a label that would be empty. Be specific and short, in the language of the chat. No preamble. Write about the chat; don\'t answer or continue it.'
+/** The chat's own model writes the brief of `pack` (the chat so far). */
+async function writeBrief(meta: ChatMeta, pack: string): Promise<string> {
+  const account = getAccount(meta.model.accountId)
+  if (!account) throw new Error(t('That account no longer exists. Pick another model.'))
+  // quoted, or the model takes the pack's "continue from here" as its cue to carry on the chat instead of briefing it
+  const chat = `The chat to brief from:\n<chat>\n${pack}\n</chat>\n\nWrite the brief now, nothing else.`
+  const { model, effort } = meta.model
+  const brief = account.provider === 'claude' ? await claudeOnce(account, BRIEF, chat, undefined, { model, effort })
+    : account.provider === 'codex' ? await codexOnce(account, model, effort, `${BRIEF}\n\n${chat}`, AbortSignal.timeout(180_000))
+    : account.provider === 'antigravity' ? await agyOnce(`${BRIEF}\n\n${chat}`, AbortSignal.timeout(180_000), model === 'default' ? undefined : model, effort || undefined)
+    : await cheapOnce(BRIEF, chat) // ponytail: OpenCode has no one-shot call here; the cheapest model writes its brief
+  // its labels, or the model carried on the chat instead of briefing it
+  if (!brief.includes('**')) throw new Error(t('Couldn’t write the hand-off. The chat goes on as it was.'))
+  return brief.trim()
+}
+/**
+ * Hand off & start fresh: `from` is briefed by its own model exactly like a hand-off, and the new chat `to` starts from
+ * that brief (and `note`, what the app itself knows: the pull request that merged). `to` reads busy meanwhile, so a
+ * message sent early queues behind the brief.
+ */
+export async function handoffTo(from: string, to: string, note = '') {
+  const meta = all()[from]
+  if (!meta || !all()[to]) return
+  send('chat:busy', { chatId: to, busy: true })
+  try {
+    const pack = packFor(logOf(from))
+    if (!pack) return
+    const brief = await writeBrief(meta, pack)
+    append(to, { t: 'handoff', brief: [brief, note.trim()].filter(Boolean).join('\n\n'), ctx: meta.ctx, from: meta.title, ts: Date.now() })
+  } finally {
+    if (!running.has(to)) send('chat:busy', { chatId: to, busy: false })
+  }
+}
+export const handoffToSafe = (from: string, to: string, note?: string) => void handoffTo(from, to, note).catch((err) => send('chat:error', { chatId: to, text: err?.message ?? String(err) }))
 const handing = new Map<string, Promise<void>>()
 export const handoffSafe = (id: string) => void handoffChat(id).catch((err) => send('chat:error', { chatId: id, text: err?.message ?? String(err) }))
 /**
@@ -1101,16 +1138,7 @@ export function handoffChat(id: string, auto = false): Promise<void> {
       if (log.findLastIndex((e) => e.t === 'handoff') > log.findLastIndex((e) => e.t === 'user')) return // nothing said since the last one
       const pack = packFor(log)
       if (!pack) return
-      // quoted, or the model takes the pack's "continue from here" as its cue to carry on the chat instead of briefing it
-      const chat = `The chat to brief from:\n<chat>\n${pack}\n</chat>\n\nWrite the brief now, nothing else.`
-      const { model, effort } = meta.model
-      const brief = account.provider === 'claude' ? await claudeOnce(account, BRIEF, chat, undefined, { model, effort })
-        : account.provider === 'codex' ? await codexOnce(account, model, effort, `${BRIEF}\n\n${chat}`, AbortSignal.timeout(180_000))
-        : account.provider === 'antigravity' ? await agyOnce(`${BRIEF}\n\n${chat}`, AbortSignal.timeout(180_000), model === 'default' ? undefined : model, effort || undefined)
-        : await cheapOnce(BRIEF, chat) // ponytail: OpenCode has no one-shot call here; the cheapest model writes its brief
-      // its labels, or the model carried on the chat instead of briefing it
-      if (!brief.includes('**')) throw new Error(t('Couldn’t write the hand-off. The chat goes on as it was.'))
-      append(id, { t: 'handoff', brief: brief.trim(), ctx: meta.ctx, ...(auto && { auto: true as const }), ts: Date.now() })
+      append(id, { t: 'handoff', brief: await writeBrief(meta, pack), ctx: meta.ctx, ...(auto && { auto: true as const }), ts: Date.now() })
       update(id, { sessions: {}, ctx: 0 })
     } finally {
       handing.delete(id)

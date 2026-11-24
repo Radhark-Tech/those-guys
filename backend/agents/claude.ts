@@ -363,6 +363,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
   const workflows = new Map<string, WorkflowView>() // by task id
   // Commands Claude left running in the background: their card follows them, reading the output file once a second.
   const commands = new Map<string, string>() // Bash call → its command
+  const abouts = new Map<string, string>() // Bash call → what the agent said it does
   const outFiles = new Map<string, string>() // Bash call → where its output goes, from the call's result
   const bgs = new Map<string, BgTask>() // by task id
   let poll: ReturnType<typeof setInterval> | undefined
@@ -372,6 +373,15 @@ export async function runClaude(o: RunOptions): Promise<void> {
       if (tail !== undefined && tail !== b.tail) (b.tail = tail), o.emit({ t: 'bg', bg: { ...b } })
     }
     if (!bgs.size && poll) (clearInterval(poll), (poll = undefined))
+  }
+  const inBg = new Set<string>() // Bash calls left in the background: asked for, or their result says so
+  const waiting = new Map<string, string>() // Bash call → its task, while the turn still waits for it
+  const startBg = (id: string, taskId: string) => {
+    const b: BgTask = { id, taskId, command: commands.get(id)!, about: abouts.get(id), status: 'running', startedAt: Date.now(), file: outFiles.get(id) }
+    b.tail = b.file ? readTail(b.file) : undefined
+    bgs.set(taskId, b)
+    o.emit({ t: 'bg', bg: { ...b } })
+    poll ??= setInterval(tick, 1000)
   }
   const endBg = (taskId: string, status: BgTask['status'], file?: string) => {
     const b = bgs.get(taskId)
@@ -402,11 +412,9 @@ export async function runClaude(o: RunOptions): Promise<void> {
         shownWork = m.tasks.filter((t) => !t.ambient && t.task_type !== 'local_bash' && t.task_type !== 'local_workflow').map((t) => t.description)
       }
       else if (m.type === 'system' && m.subtype === 'task_started' && m.task_type === 'local_bash' && m.tool_use_id && commands.has(m.tool_use_id)) {
-        const b: BgTask = { id: m.tool_use_id, taskId: m.task_id, command: commands.get(m.tool_use_id)!, status: 'running', startedAt: Date.now(), file: outFiles.get(m.tool_use_id) }
-        b.tail = b.file ? readTail(b.file) : undefined
-        bgs.set(m.task_id, b)
-        o.emit({ t: 'bg', bg: { ...b } })
-        poll ??= setInterval(tick, 1000)
+        // every Bash call that runs a while is a task, the ones the turn waits for too: a card only for one left in the background
+        if (inBg.has(m.tool_use_id)) startBg(m.tool_use_id, m.task_id)
+        else waiting.set(m.tool_use_id, m.task_id)
       } else if (m.type === 'system' && m.subtype === 'task_notification' && bgs.has(m.task_id)) endBg(m.task_id, m.status, m.output_file)
       // A workflow shows as a live card under its Workflow call, so its own waiting notice would only repeat it
       else if (m.type === 'system' && m.subtype === 'task_started' && m.task_type === 'local_workflow' && m.tool_use_id) {
@@ -444,7 +452,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
         for (const b of (m.message as any).content ?? []) {
           if (b.type === 'text' && b.text.trim()) o.emit({ t: 'text', text: b.text })
           if (b.type === 'tool_use') o.emit({ t: 'tool_start', id: b.id, name: b.name, summary: summarizeTool(b.name, b.input), input: b.input })
-          if (b.type === 'tool_use' && b.name === 'Bash') bash.set(b.id, String(b.input?.command ?? '')), commands.set(b.id, String(b.input?.command ?? ''))
+          if (b.type === 'tool_use' && b.name === 'Bash') bash.set(b.id, String(b.input?.command ?? '')), commands.set(b.id, String(b.input?.command ?? '')), b.input?.run_in_background === true && inBg.add(b.id), typeof b.input?.description === 'string' && b.input.description.trim() && abouts.set(b.id, b.input.description.trim())
           if (b.type !== 'tool_use') continue
           if (b.name === 'TodoWrite' && Array.isArray(b.input?.todos)) o.emit({ t: 'steps', items: b.input.todos.map((x: any) => planStep(String(x.content ?? ''), x.status)) })
           if (b.name === 'TaskCreate') creating.set(b.id, String(b.input?.subject ?? ''))
@@ -468,8 +476,12 @@ export async function runClaude(o: RunOptions): Promise<void> {
               o.emit({ t: 'tool_result', id: b.tool_use_id, ok: !b.is_error || lookupMiss(bash.get(b.tool_use_id) ?? '', exit), summary })
               bash.delete(b.tool_use_id)
               const out = commands.has(b.tool_use_id) && /written to:\s*(\S+?)[.,;]?(?:\s|$)/.exec(Array.isArray(b.content) ? b.content.map((c: any) => c.text ?? '').join(' ') : String(b.content ?? ''))?.[1]
+              const held = waiting.get(b.tool_use_id)
+              waiting.delete(b.tool_use_id)
               if (out) {
                 outFiles.set(b.tool_use_id, out)
+                inBg.add(b.tool_use_id)
+                if (held) startBg(b.tool_use_id, held) // the turn stopped waiting for it (its timeout): it runs on
                 const bg = [...bgs.values()].find((x) => x.id === b.tool_use_id)
                 if (bg) (bg.file = out), tick()
               }

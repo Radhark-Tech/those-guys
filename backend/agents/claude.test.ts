@@ -238,7 +238,7 @@ test('a command left in the background: a live card with its output, then how it
   vi.mocked(query).mockImplementation(((args: any) => (async function* () {
     const input = args.prompt[Symbol.asyncIterator]()
     const first = (await input.next()).value
-    yield { type: 'assistant', parent_tool_use_id: null, user_message_uuid: first.uuid, message: { content: [{ type: 'tool_use', id: 'c1', name: 'Bash', input: { command: 'bun test', run_in_background: true } }] } }
+    yield { type: 'assistant', parent_tool_use_id: null, user_message_uuid: first.uuid, message: { content: [{ type: 'tool_use', id: 'c1', name: 'Bash', input: { command: 'bun test', description: 'Run the tests', run_in_background: true } }] } }
     yield { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'c1', content: `Command running in background with ID: b1. Output is being written to: ${file}. You will be notified when it finishes.` }] } }
     yield { type: 'system', subtype: 'task_started', task_id: 'b1', task_type: 'local_bash', tool_use_id: 'c1', description: 'bun test' }
     writeFileSync(file, 'ok 1\nok 2\ndone\n')
@@ -246,6 +246,24 @@ test('a command left in the background: a live card with its output, then how it
     yield { type: 'result', subtype: 'success', total_cost_usd: 0, user_message_uuids: [first.uuid] }
   })()) as any)
   await runClaude({ ...options(), emit: (e) => e.t === 'bg' && bgs.push(e.bg) })
-  expect(bgs[0]).toMatchObject({ id: 'c1', taskId: 'b1', command: 'bun test', status: 'running', file, tail: 'ok 1\nloading 100%' })
+  expect(bgs[0]).toMatchObject({ id: 'c1', taskId: 'b1', command: 'bun test', about: 'Run the tests', status: 'running', file, tail: 'ok 1\nloading 100%' })
   expect(bgs.at(-1)).toMatchObject({ status: 'completed', tail: 'ok 1\nok 2\ndone', endedAt: expect.any(Number) })
+})
+
+test('a command the turn waits for gets no background card; one that outlives its wait does', async () => {
+  const bgs: any[] = []
+  vi.mocked(query).mockImplementation(((args: any) => (async function* () {
+    const input = args.prompt[Symbol.asyncIterator]()
+    const first = (await input.next()).value
+    yield { type: 'assistant', parent_tool_use_id: null, user_message_uuid: first.uuid, message: { content: [{ type: 'tool_use', id: 'c1', name: 'Bash', input: { command: 'bun test' } }, { type: 'tool_use', id: 'c2', name: 'Bash', input: { command: 'bun run dev' } }] } }
+    yield { type: 'system', subtype: 'task_started', task_id: 'b1', task_type: 'local_bash', tool_use_id: 'c1', description: 'bun test' }
+    yield { type: 'system', subtype: 'task_started', task_id: 'b2', task_type: 'local_bash', tool_use_id: 'c2', description: 'bun run dev' }
+    yield { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'ok' }] } }
+    yield { type: 'system', subtype: 'task_notification', task_id: 'b1', status: 'completed', summary: '' }
+    yield { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'c2', content: 'Command timed out and is running in background with ID: b2. Output is being written to: /nowhere/b2.output.' }] } }
+    yield { type: 'system', subtype: 'task_notification', task_id: 'b2', status: 'completed', summary: '' }
+    yield { type: 'result', subtype: 'success', total_cost_usd: 0, user_message_uuids: [first.uuid] }
+  })()) as any)
+  await runClaude({ ...options(), emit: (e) => e.t === 'bg' && bgs.push(e.bg) })
+  expect(bgs.map((b) => [b.id, b.status])).toEqual([['c2', 'running'], ['c2', 'completed']])
 })

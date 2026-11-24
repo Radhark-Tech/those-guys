@@ -247,6 +247,8 @@ export interface Calls {
   'chats:compact': (id: string) => void
   'chats:pick': (projectId: string) => { images: string[]; paths: string[]; big: string[] }
   'chats:handoff': (id: string) => void
+  /** The chat `from` is briefed like a hand-off and the new chat `to` starts from that brief (plus `note`). */
+  'chats:handoffTo': (from: string, to: string, note?: string) => void
   'chats:commands': (id: string) => SlashCommand[]
   /** Ghost text for the line being typed in the chat's composer, from its agent's cheapest model; '' when there's none. */
   'chats:complete': (id: string, text: string) => string
@@ -728,6 +730,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:compact': 's',
   'chats:pick': 's',
   'chats:handoff': 's',
+  'chats:handoffTo': 's s s?',
   'chats:commands': 's',
   'chats:complete': 's s',
   'chats:find': 's o[]',

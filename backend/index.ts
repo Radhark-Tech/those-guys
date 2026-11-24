@@ -467,6 +467,7 @@ function registerIpc() {
   handle('chats:steer', (_e, id, text, images) => chats.steer(id, text, images))
   handle('chats:compact', (_e, id) => chats.compactSafe(id))
   handle('chats:handoff', (_e, id) => chats.handoffSafe(id))
+  handle('chats:handoffTo', (_e, from, to, note) => chats.handoffToSafe(from, to, note))
   handle('chats:commands', (_e, id) => chats.commands(id))
   handle('chats:complete', (_e, id, text) => chats.complete(id, text))
   handle('chats:find', (_e, query, sessions) => chats.findSessions(query, sessions))

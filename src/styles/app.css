@@ -3702,7 +3702,7 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .fnt.fixing i { width:9px; height:9px; border-radius:50%; border:1.5px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color:currentColor; animation:spin .8s linear infinite }
 /* /ship's pull request merged: one suggestion, one button */
 .shpd { display:flex; align-items:center; gap:16px; margin-top:10px; color:var(--text) }
-.shpd b { font-weight:600 } .shpd p { margin:2px 0 0; color:var(--muted) } .shpd .btn { margin-left:auto; flex:none }
+.shpd b { font-weight:600 } .shpd p { margin:2px 0 0; color:var(--muted) } .shpd .btn { flex:none } .shpd .btn:first-of-type { margin-left:auto }
 /* /ship's watch over the composer: the ring fills until the next look, spins while a turn works, closes green when ready */
 .shipdk { margin:0 10px 2px; border:1px solid var(--line); border-radius:10px; font:12px var(--sans); flex:none; min-width:0 }
 .shipdk .dkl { display:flex; align-items:center; gap:10px; padding:8px 12px; cursor:pointer; min-width:0 }
