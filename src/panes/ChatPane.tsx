@@ -449,7 +449,8 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         const wf = e.name === 'Workflow' ? flows.get(e.id) : undefined // once it ended; while it runs, the bar over the composer follows it
         if (wf) out.push(<div key={k} style={at}><ToolLine {...tc} /><WorkflowCard chatId={chatId} wf={wf} /></div>)
         // a command left running: its card, out of any fold so it stays in view
-        else if (bgs.has(e.id) || liveBg.has(e.id)) out.push(<div key={k} style={at}><BgCard pid={pid} chatId={chatId} id={e.id} ended={bgs.get(e.id)} /></div>)
+        // (a chat from before 0.79 logged one for every command that ran a while: those stay plain lines)
+        else if ((bgs.has(e.id) || liveBg.has(e.id)) && ((e.input as { run_in_background?: boolean } | undefined)?.run_in_background === true || /running in (the )?background/i.test(tc.r?.summary ?? ''))) out.push(<div key={k} style={at}><BgCard pid={pid} chatId={chatId} id={e.id} ended={bgs.get(e.id)} /></div>)
         else if (EDITS.has(e.name) || tc.r?.blocked) (working(e.name), out.push(<div key={k} style={at}><ToolLine {...tc} /></div>)) // a blocked one shows where it happened
         // nothing rendered since this run's last call: it joins the run
         else if (run && run.at === out.length) (ended.has(turnAt) && work.get(turnAt)?.names.push(e.name), run.calls.push(tc))
