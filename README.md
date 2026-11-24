@@ -98,6 +98,8 @@ An agent can answer a message that needs no reply (an ok, a thanks, good news) w
 
 Granola-style notes for your calls, fully on device (macOS 26 speech, no tokens, audio never written). Type along the live transcript, hit **Enhance notes**, get summary and action items. Shared screens are captured automatically. Calendar nudges with a brief from past meetings, search and Ask across every meeting, Send to Slack.
 
+In person, one microphone hears everyone, so there is no Me and Them: switch New meeting to **In the room** (it does so itself for a calendar event with guests and no call link) and list who's there. The transcript is one plain conversation while it records; when you stop, an agent reads it with your notes and puts the names on, from what was said (who's asked by name, who answers, who takes what). A guess is marked with a ?, a line with no clue stays Someone, and Who said what lists only the guesses, a click each. The summary reads those names.
+
 ![Meetings](docs/media/meetings.png)
 
 ### Sync
@@ -157,7 +159,7 @@ Google Calendar in Meetings needs a Google OAuth client (Desktop app, Calendar A
 - Codex runs through `codex exec`, which has no interactive approvals: the sandbox (`workspace-write`, or `read-only` in plan mode) is the permission boundary.
 - Usage meters come from Claude's rate-limit events, so they appear after the first reply. Codex doesn't report limits to the CLI.
 - Compact on Codex drops the thread; the next turn starts from a condensed handoff pack.
-- Meetings transcribe in Português or English: the one picked, unless the first ~10 seconds of speech sound like the other (both listen until then, so nothing is lost). Speakers are only Me and Them.
+- Meetings transcribe in Português or English: the one picked, unless the first ~10 seconds of speech sound like the other (both listen until then, so nothing is lost). Speakers are only Me and Them on a call; in person, names come afterwards from what was said, never from voices.
 
 ## Install (macOS, Apple Silicon)
 

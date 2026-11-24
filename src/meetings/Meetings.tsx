@@ -8,7 +8,7 @@ import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane, copyRich, md } from '../panes/ChatPane'
 import DOMPurify from 'dompurify'
 import { marked as mdHtml } from 'marked'
-import { bubbles, fromNotes, lineAt } from './bubbles'
+import { bubbles, fromNotes, lineAt, spoken, type Bubble } from './bubbles'
 import { again, labelStats } from './launcher'
 import { tint, TINTS, labelColor, setLabelColor, ComingUp, CalendarSettings, EventLine, EventNotes, useNow, record, hm, pick, CAL, VIDEO, MIC } from './Calendar'
 import { Home, AskIcon, allMeetings, type Scope } from './Ask'
@@ -43,15 +43,16 @@ export const keep = (k: string, v: unknown) => {
 const when = (at: number) => new Date(at).toLocaleString(dateLocale(), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 const length = (m: Meeting) => (m.endedAt ? ` · ${Math.max(1, Math.round((m.endedAt - m.startedAt) / 60_000))} min` : '')
 /** How loud a side is right now (peak, square-rooted so speech doesn't look faint). */
-const Meter = ({ me, v }: { me?: boolean; v: number }) => (
+const Meter = ({ me, v, room }: { me?: boolean; v: number; room?: boolean }) => (
   <span className="meter" title={me ? t('What the recorder hears from your microphone') : (isWin ? t('What the recorder hears from this PC') : t('What the recorder hears from this Mac'))}>
-    <small>{me ? t('Me') : t('Them')}</small>
+    <small>{room ? t('Room') : me ? t('Me') : t('Them')}</small>
     <i><b style={{ width: `${Math.min(100, Math.sqrt(v) * 100)}%` }} /></i>
   </span>
 )
-const Meters = () => {
+/** `room`: in person, the microphone is the whole meeting. */
+const Meters = ({ room }: { room?: boolean }) => {
   const l = useApp((s) => s.meetLevel)
-  return <span className="meters"><Meter me v={l.me} /><Meter v={l.them} /></span>
+  return <span className="meters"><Meter me room={room} v={l.me} />{!room && <Meter v={l.them} />}</span>
 }
 /* ---------- labels: who a meeting is for ---------- */
 
@@ -505,6 +506,8 @@ function LiveMic({ mic }: { mic: string }) {
 }
 
 const TAG = 'M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM8 6.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3'
+const USERS = 'M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20M10 11.5a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7zM20 20v-1.5a3.5 3.5 0 0 0-2.5-3.35M15 4.65a3.5 3.5 0 0 1 0 6.7'
+const ONCALL = 'M15.5 10l5-3v10l-5-3zM5 6.5h8.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z'
 const DOC = 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4'
 const GLOBE = 'M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18'
 const REDO = 'M20 7v5h-5M20 12a8 8 0 1 0-2.3 5.7'
@@ -544,6 +547,9 @@ function Start({ title: initial }: { title?: string }) {
   const labels = useLabels()
   const tpls = useTemplates()
   const [tpl, setTpl] = useState<string | null>(null) // null: the label's default
+  const [room, setRoom] = useState<boolean | null>(null) // null: an event with guests and no call link looks in person
+  const [people, setPeople] = useState<string[] | null>(null) // the others in the room; null: the event's guests
+  const [adding, setAdding] = useState('')
   const line = useRef<HTMLInputElement>(null)
   const labChip = useRef<HTMLButtonElement>(null)
   const tplChip = useRef<HTMLButtonElement>(null)
@@ -594,11 +600,12 @@ function Start({ title: initial }: { title?: string }) {
   const fallback = mics?.list.find((m) => m.uid === mics.default)?.name
   const go = async () => {
     if (busy || liveId || !canRecordMeetings) return
+    const typed = adding.replace(/[*?,]/g, '').trim() // a name still in the box counts
     setBusy(true)
     keep(LANG_KEY, langNow)
     keep(MIC_KEY, picked)
     if (tplNow) keepTemplate(lab, tplNow.id)
-    await startMeeting(title, langNow, picked || undefined, lab || undefined, used?.key, undefined, tplNow?.id) // an event's prepped notes take the recording (main)
+    await startMeeting(title, langNow, picked || undefined, lab || undefined, used?.key, undefined, tplNow?.id, inRoom ? [...inIt, ...(typed ? [typed] : [])] : undefined) // an event's prepped notes take the recording (main)
     setBusy(false)
   }
   const back = () => (closePop(), line.current?.focus())
@@ -606,7 +613,16 @@ function Start({ title: initial }: { title?: string }) {
   // below "You'll get", which it updates
   const openTpls = () => tplNow && popAt(line.current?.closest('.mlbox')?.querySelector('.myget') ?? tplChip.current!, <TplPick list={tpls} v={tplNow.id} def={lab && labDefault ? { id: labDefault, label: lab } : undefined} onPick={(id) => ((dirty.current = true), setTpl(id), back())} />)
   // named guests; a nameless one by their email, unless it looks like a group or list
-  const names = (used ?? last?.event)?.attendees.filter((a) => a.name?.trim() || !GROUP.test(a.email.split('@')[0])).map(personName) ?? []
+  const guests = (e?: CalEvent) => e?.attendees.filter((a) => a.name?.trim() || !GROUP.test(a.email.split('@')[0])).map(personName) ?? []
+  const names = guests(used ?? last?.event)
+  const inRoom = room ?? !!(used && !used.meetUrl && used.attendees.length)
+  const inIt = people ?? guests(used)
+  const known = useMemo(() => [...new Set(ms.flatMap((m) => [...(m.room ?? []), ...guests(m.event)]))].slice(0, 80), [ms]) // offered while typing a name
+  const add = () => {
+    const n = adding.replace(/[*?,]/g, '').trim()
+    if (n && !inIt.includes(n)) setPeople([...inIt, n])
+    setAdding('')
+  }
   const day = (ms: number) => new Date(ms).setHours(0, 0, 0, 0)
   const nm = (e: CalEvent) => (now >= e.start ? t('Now · {time}', { time: hm(e.start) }) : e.start - now < 60 * 60_000 ? t('in {n} min', { n: Math.ceil((e.start - now) / 60_000) })
     : day(e.start) === day(now) ? hm(e.start) : day(e.start) === day(now + 86_400_000) ? `${t('Tomorrow')} ${hm(e.start)}` : when(e.start))
@@ -655,6 +671,10 @@ function Start({ title: initial }: { title?: string }) {
                 onClick={() => setLang(langNow === 'pt-BR' ? 'en-US' : 'pt-BR')}>
                 <Icon d={GLOBE} />{MEETING_LANGS[langNow]}
               </button>
+              <button className="mlck" aria-pressed={inRoom} title={inRoom ? t('In person: one microphone hears everyone, and the names go on the transcript afterwards, from what was said. Click if it’s a call.') : t('A call: the others are what this computer plays, you are your microphone. Click if everyone is in the room.')}
+                onClick={() => setRoom(!inRoom)}>
+                <Icon d={inRoom ? USERS : ONCALL} />{inRoom ? t('In the room') : t('On a call')}
+              </button>
               {/* ponytail: no level meter, meetingd only hears a mic while recording; add a monitor mode to it for a live meter */}
               <label className="mlck mic" title={picked ? t('Read straight from this mic, without echo cancellation: wear headphones if the others come out of the speakers.') : isWin ? t('Follows the Windows input setting, without echo cancellation: wear headphones if the others come out of the speakers.') : t('Follows the Mac’s input setting, with echo cancellation.')}>
                 {MIC}
@@ -664,10 +684,27 @@ function Start({ title: initial }: { title?: string }) {
                 </select>
               </label>
               <span className="grow" />
-              <button className="btn crec" disabled={busy || !!liveId || !canRecordMeetings} title={!canRecordMeetings ? t('Recording needs the Mac app for now') : isWin ? t('Records what this PC plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.') : t('Records what this Mac plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.')} onClick={() => void go()}>
+              <button className="btn crec" disabled={busy || !!liveId || !canRecordMeetings} title={!canRecordMeetings ? t('Recording needs the Mac app for now') : inRoom ? t('Records the room through your microphone. The audio isn’t kept.') : isWin ? t('Records what this PC plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.') : t('Records what this Mac plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.')} onClick={() => void go()}>
                 {prep ? t('Record into Prep notes') : t('Start recording')}<kbd><Icon d={ENTER} /></kbd>
               </button>
             </div>
+            {inRoom && (
+              <div className="mroom">
+                <b>{t('In the room')}</b>
+                <span className="who">{t('You')}</span>
+                {inIt.map((n) => (
+                  <span key={n} className="who">{n}<button title={t('Remove')} aria-label={t('Remove')} onClick={() => setPeople(inIt.filter((x) => x !== n))}><Icon d="M18 6L6 18M6 6l12 12" /></button></span>
+                ))}
+                <input value={adding} placeholder={t('Add a name')} list={adding ? 'mroomnames' : undefined} onChange={(e) => setAdding(e.target.value)} onBlur={add}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ',') (e.preventDefault(), adding.trim() ? add() : e.key === 'Enter' && void go())
+                    if (e.key === 'Backspace' && !adding && inIt.length) setPeople(inIt.slice(0, -1))
+                    if (e.key === 'Escape') line.current?.focus()
+                  }} />
+                <datalist id="mroomnames">{known.filter((n) => !inIt.includes(n)).map((n) => <option key={n} value={n} />)}</datalist>
+                <small>{t('One microphone hears everyone. When you stop, the names go on the transcript, from what was said.')}</small>
+              </div>
+            )}
             {tplNow && (tplNow.sections.length > 0 || names.length > 0) && (
               <div className="myget">
                 <b>{t('You’ll get')}</b>
@@ -1025,6 +1062,42 @@ function AutoBan({ m, model, has, summarize, pick }: { m: Meeting; model: ModelC
 
 const TgSpin = () => <span className="tgspin" aria-hidden>tg</span>
 
+/**
+ * An in-person meeting, once stopped: the names an agent put on its lines from what was said. Only what it wasn't sure of is listed
+ * (a guess, or one of two), each settled in a click; lines nobody could place stay "Someone" in the transcript, where any name can be changed.
+ */
+function WhoSaid({ m, lines, why, set, menu, jump, name }: { m: Meeting; lines: Bubble[]; why: Record<string, { why?: string; or?: string }>; set: (at: string, name: string) => void; menu: (el: Element, at: string) => void; jump: (at: string) => void; name: () => void }) {
+  const none = lines.filter((l) => l.who === 'room').length
+  if (m.named === 'running') return <div className="mwhos"><p><TgSpin />{t('Putting the names on the transcript, from what was said…')}</p></div>
+  if (m.named !== 'done') return none ? <div className="mwhos"><p>{t('The transcript has no names yet.')}<button className="btn" onClick={name}>{t('Put names on')}</button></p></div> : null
+  const guesses = lines.filter((l) => l.guess)
+  if (!guesses.length && !none) return null
+  const first = (n: string) => n.split(' ')[0]
+  return (
+    <div className="mwhos">
+      <div className="hd"><b>{t('Who said what')}</b><small>{t('{n} of {all} lines named', { n: lines.length - none, all: lines.length })}</small></div>
+      {guesses.slice(0, 4).map((l, i) => {
+        const or = why[l.at]?.or
+        return (
+          <div key={l.at + i} className="row">
+            <button className="at" title={t('Where it was said')} onClick={() => jump(l.at)}>{l.at.replace(/^00:/, '')}</button>
+            <span><q>{l.text}</q>{why[l.at]?.why && <small>{why[l.at].why}</small>}</span>
+            {or && or !== l.name
+              ? <><button className="btn" onClick={() => set(l.at, l.name!)}>{first(l.name!)}</button><button className="btn" onClick={() => set(l.at, or)}>{first(or)}</button></>
+              : <><button className="btn" onClick={() => set(l.at, l.name!)}>{t('Yes, {name}', { name: first(l.name!) })}</button><button className="btn" onClick={(e) => menu(e.currentTarget, l.at)}>{t('Someone else')}</button></>}
+          </div>
+        )
+      })}
+      {(guesses.length > 4 || none > 0) && (
+        <p className="ft">
+          {guesses.length > 4 && t('More guesses in the transcript: {n}.', { n: guesses.length - 4 })}{' '}
+          {none > 0 && t('Lines with no name: {n}. The summary says “the team” for those. Click a name in the transcript to change it.', { n: none })}
+        </p>
+      )}
+    </div>
+  )
+}
+
 function Detail({ m }: { m: Meeting }) {
   const live = useApp((s) => (s.meetLive?.id === m.id ? s.meetLive : null))
   const busy = useApp((s) => !!s.meetLive) // another one recording
@@ -1032,7 +1105,7 @@ function Detail({ m }: { m: Meeting }) {
   const chat = useApp((s) => (sel.chatId ? s.chats[sel.chatId] : undefined))
   const summaryBusy = useApp((s) => !!(m.chatIds.summary && s.chats[m.chatIds.summary]?.busy)) || !!m.auto?.running // the automatic one's chat isn't loaded here
   const askBusy = useApp((s) => !!(m.chatIds.live && s.chats[m.chatIds.live]?.busy)) // its Ask chat may edit notes.md
-  const [doc, setDoc] = useState<{ transcript: string; notes: string; summary: string; snapshots: string[]; actions: StoredItem[] | null } | null>(null)
+  const [doc, setDoc] = useState<{ transcript: string; notes: string; summary: string; snapshots: string[]; actions: StoredItem[] | null; who?: { people: string[]; why: Record<string, { why?: string; or?: string }> } } | null>(null)
   // Granola's way: your notes (or the summary that enhanced them) in front, the transcript beside when asked for
   const [tab, setTab] = useState<'notes' | 'summary'>(() => (m.chatIds.summary && !live ? 'summary' : 'notes'))
   const [tx, setTx] = useState(() => !!sel.at || stored<boolean>(TX_KEY) === true)
@@ -1049,7 +1122,11 @@ function Detail({ m }: { m: Meeting }) {
       if (!opened.current && !live && d.summary) setTab('summary')
       opened.current = true
     }).catch((err) => toast(errText(err)))
-  }, [m.id, m.title, live?.status, summaryBusy, askBusy, m.chatIds.summary, editing]) // a rename rewrites the transcript's heading; an edit may rewrite actions.json
+  }, [m.id, m.title, live?.status, summaryBusy, askBusy, m.chatIds.summary, editing, m.named]) // a rename rewrites the transcript's heading; an edit may rewrite actions.json; names go on an in-person one's lines
+  // in person: who said a line, set by hand (its "Who said what", or the name on the line)
+  const setWho = (at: string, name: string) => void call('meetings:who', m.id, at, name).then(() => call('meetings:get', m.id)).then(setDoc).catch((err) => toast(errText(err)))
+  const whoMenu = (el: Element, at: string) => menuAt(el, [...(doc?.who?.people ?? []).map((p) => ({ label: p, onClick: () => setWho(at, p) })), { label: t('Nobody in particular'), onClick: () => setWho(at, '') }])
+  const lines = useMemo(() => (m.room ? spoken(doc?.transcript ?? '') : []), [doc?.transcript, !m.room])
   useEffect(() => window.tg.on((ch, p) => {
     if (ch === 'meeting:snapshot' && p.id === m.id) setDoc((d) => d && !d.snapshots.includes(p.file) ? { ...d, snapshots: [...d.snapshots, p.file].sort() } : d)
   }), [m.id])
@@ -1081,11 +1158,12 @@ function Detail({ m }: { m: Meeting }) {
   const said = useMemo(() => {
     if (!vol?.me && !vol?.them) return base
     const out = [...base]
-    for (const who of ['them', 'me'] as const) {
-      if (!vol[who]) continue
+    for (const side of ['them', 'me'] as const) {
+      if (!vol[side]) continue
+      const who = m.room ? 'room' : side // one microphone: whoever it is
       const last = out.at(-1)
-      if (last?.who === who) out[out.length - 1] = { ...last, vol: vol[who] }
-      else out.push({ who, at: '', text: '', vol: vol[who] })
+      if (last?.who === who) out[out.length - 1] = { ...last, vol: vol[side] }
+      else out.push({ who, at: '', text: '', vol: vol[side] })
     }
     return out
   }, [base, vol])
@@ -1323,7 +1401,7 @@ function Detail({ m }: { m: Meeting }) {
           }}>{shown(m.title)}</b>
         <button className="mchip" style={tint(m.label)} title={t('Who this meeting is for')} onClick={(e) => popAt(e.currentTarget, <LabelEdit m={m} />)}>{m.label ? shown(m.label) : t('Add label')}</button>
         <small className={live ? 'mrec' : ''}>{live && <span className="led busy" style={{ ['--sc' as any]: 'var(--err)' }} />}{status}{live?.status === 'recording' && <Elapsed from={m.startedAt} />}</small>
-        {live?.status === 'recording' && <Meters />}
+        {live?.status === 'recording' && <Meters room={!!m.room} />}
         <span className="grow" />
         {m.event && <EventLine e={m.event} on={m.onEvent} />}
       </div>
@@ -1352,6 +1430,7 @@ function Detail({ m }: { m: Meeting }) {
                 <h3>{shown(m.title)}</h3>
                 <small>{new Date(m.startedAt).toLocaleDateString(dateLocale(), { weekday: 'long', month: 'long', day: 'numeric' })}{m.label && ` · ${shown(m.label)}`}</small>
               </div>
+              {m.room && !live && doc?.who && <WhoSaid m={m} lines={lines} why={doc.who.why} set={setWho} menu={whoMenu} jump={jumpTo} name={() => withModel((x) => void call('meetings:names', m.id, x).catch((err) => toast(errText(err))))} />}
               {doc && (
                 <div className="mnotes" hidden={showSummary}>
                   <NotesPad id={m.id} text={doc.notes} live={!!live} onSaved={(notes) => setDoc((d) => d && { ...d, notes })} />
@@ -1377,7 +1456,12 @@ function Detail({ m }: { m: Meeting }) {
                 onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48 }}>
                 {said.length ? said.map((b, i) => (
                   <div key={i} className={`mb ${b.who}`} data-at={b.at || undefined}>
-                    <small>{b.who === 'me' ? t('Me') : t('Them')}{b.at && ` · ${b.at.replace(/^00:/, '')}`}</small>
+                    <small>
+                      {b.who === 'me' ? t('Me') : b.who === 'them' ? t('Them') : !live && doc?.who && b.at && (
+                        <button className={`mwho${b.guess ? ' guess' : b.who === 'room' ? ' none' : ''}`} title={doc.who.why[b.at]?.why ?? t('Who said this?')} onClick={(e) => whoMenu(e.currentTarget, b.at)}>{b.who === 'name' ? `${b.name}${b.guess ? '?' : ''}` : t('Someone')}</button>
+                      )}
+                      {b.at && `${b.who === 'room' && (live || !doc?.who) ? '' : ' · '}${b.at.replace(/^00:/, '')}`}
+                    </small>
                     <p>{b.text}{b.vol && <span className="vol">{b.text ? ' ' : ''}{b.vol}</span>}</p>
                   </div>
                 )) : <p className="sempty">{live ? t('Listening…') : t('Nothing was transcribed.')}</p>}
@@ -1429,7 +1513,7 @@ function Detail({ m }: { m: Meeting }) {
                 </button>
               )}
               {!live && (summaryBusy
-                ? m.chatIds.summary && <button className="cb" title={t('The chat that wrote the summary: ask it for changes')} onClick={() => withModel((x) => meetingChat(m.id, x, 'summary'))}><TgSpin />{hasSummary || !hasNotes ? t('Summarizing…') : t('Enhancing…')}</button>
+                ? m.chatIds.summary && <button className="cb" title={t('The chat that wrote the summary: ask it for changes')} onClick={() => withModel((x) => meetingChat(m.id, x, 'summary'))}><TgSpin />{m.named === 'running' ? t('Putting names on…') : hasSummary || !hasNotes ? t('Summarizing…') : t('Enhancing…')}</button>
                 : (
                   <>
                     {(hasSummary || hasNotes) && tplButton}

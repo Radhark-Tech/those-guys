@@ -55,7 +55,7 @@ vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
 vi.mock('./accounts', () => ({ accountsWithModels: () => [{ account: { id: 'a1' }, models: [{ id: 'm', efforts: ['low', 'high'] }], default: 'm' }] }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
-import { resumeAutos, askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, setGone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
+import { setSpeaker, resumeAutos, askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, setGone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
 import { actionItems, transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
 
@@ -612,5 +612,67 @@ describe('summarized on its own once it stops', () => {
     expect(fake.messages).toEqual([])
     resumeAutos()
     expect(fake.created.at(-1)).toMatchObject({ model: { accountId: 'a1', model: 'm', effort: 'high' }, meetingId: m.id })
+  })
+})
+
+describe('in person: one microphone, the names put on afterwards', () => {
+  it('lines are Room while it records; once stopped an agent says who said what, only people in the room are named, and a line can be set by hand', async () => {
+    fake.prefs = { name: 'Gabriel', autoSummary: true, summaryMin: 0, summaryDelay: 600 }
+    const m = startMeeting('Planning', 'en-US', undefined, undefined, undefined, undefined, ['Ana Souza', ' Rafael* Lima?', 'Ana Souza'])
+    expect(m.room).toEqual(['Ana Souza', 'Rafael Lima'])
+    const p = fake.procs.at(-1), dir = join(fake.home, 'those-guys', 'meetings', m.id)
+    const text = () => readFileSync(join(dir, 'transcript.md'), 'utf8')
+    say(p, { t: 'seg', who: 'me', text: 'Ana, is it still failing?', final: true, began: m.startedAt + 1000 })
+    say(p, { t: 'seg', who: 'them', text: 'Yes.', final: true, began: m.startedAt + 2000 })
+    say(p, { t: 'seg', who: 'me', text: 'I can take it.', final: true, began: m.startedAt + 3000 })
+    say(p, { t: 'seg', who: 'me', text: 'Fine.', final: true, began: m.startedAt + 4000 })
+    await tick()
+    expect(text()).toContain('**Room** [00:00:01]: Ana, is it still failing?')
+    expect(text()).not.toMatch(/\*\*(Me|Them)\*\*/)
+    fake.onSend = () => writeFileSync(join(dir, 'speakers.json'), JSON.stringify({ lines: [
+      { at: '00:00:02', who: 'ana souza', sure: true, why: 'asked by name' },
+      { at: '00:00:03', who: 'Gabriel', sure: false, or: 'Rafael Lima', why: 'takes the work' },
+      { at: '00:00:04', who: 'Carla', sure: true }, // nobody in the room
+    ] }))
+    p.emit('close', 0)
+    expect(getMeeting(m.id).meta.named).toBe('running')
+    expect(getMeeting(m.id).meta.auto).toBeUndefined() // the summary's wait starts once the names are on
+    await tick()
+    expect(fake.messages[0]).toMatch(/In the room: Gabriel \(the user\), Ana Souza, Rafael Lima/)
+    expect(text()).toMatch(/\*\*Room\*\* \[00:00:01\][\s\S]*\*\*Ana Souza\*\* \[00:00:02\]: Yes\.[\s\S]*\*\*Gabriel\?\*\* \[00:00:03\][\s\S]*\*\*Room\*\* \[00:00:04\]/)
+    const got = getMeeting(m.id)
+    expect(got.meta).toMatchObject({ named: 'done', auto: { at: expect.any(Number) } })
+    expect(got.who).toEqual({ people: ['Gabriel', 'Ana Souza', 'Rafael Lima'], why: { '00:00:02': { why: 'asked by name' }, '00:00:03': { why: 'takes the work', or: 'Rafael Lima' }, '00:00:04': {} } })
+    setSpeaker(m.id, '00:00:03', 'Rafael Lima')
+    setSpeaker(m.id, '00:00:02', 'Mallory') // not in the room: nobody in particular
+    expect(text()).toMatch(/\*\*Room\*\* \[00:00:02\]: Yes\.[\s\S]*\*\*Rafael Lima\*\* \[00:00:03\]: I can take it\./)
+  })
+  it('a call stays Me and Them, and nobody is asked for names', async () => {
+    const m = startMeeting('Call', 'en-US')
+    const p = fake.procs.at(-1)
+    say(p, { t: 'seg', who: 'me', text: 'Hi.', final: true, began: m.startedAt + 1000 })
+    await tick()
+    p.emit('close', 0)
+    await tick()
+    expect(getMeeting(m.id).transcript).toContain('**Me** [00:00:01]: Hi.')
+    expect(getMeeting(m.id).who).toBeUndefined()
+    expect(fake.messages).toEqual([])
+  })
+  it('summarized by hand before its names are on: the names first, then the summary reads them', async () => {
+    const m = startMeeting('Sync', 'en-US', undefined, undefined, undefined, undefined, ['Ana Souza'])
+    const p = fake.procs.at(-1), dir = join(fake.home, 'those-guys', 'meetings', m.id)
+    say(p, { t: 'seg', who: 'me', text: 'Hello.', final: true, began: m.startedAt + 1000 })
+    await tick()
+    const quit = stopAll() // no names on a quit
+    p.emit('close', 0)
+    await quit
+    fake.onSend = () => writeFileSync(join(dir, fake.messages.length === 1 ? 'speakers.json' : 'summary.md'), fake.messages.length === 1 ? '{"lines":[{"at":"00:00:01","who":"Ana Souza"}]}' : '# Sync')
+    summarize(m.id, model)
+    await tick()
+    await tick()
+    expect(fake.messages).toHaveLength(2)
+    expect(fake.messages[1]).toMatch(/in person[\s\S]*In the room: .*Ana Souza/)
+    expect(getMeeting(m.id).transcript).toContain('**Ana Souza** [00:00:01]: Hello.')
+    expect(getMeeting(m.id).summary).toBe('# Sync')
   })
 })

@@ -1257,7 +1257,7 @@ export async function findSessions(query: string, sessions: { id: string; name: 
 /** Lets any chat find the user's meetings when they mention one ("the meeting earlier about this project"). */
 const MEETINGS_NOTE =
   "The user's recorded meetings are in ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/, each with meeting.json (title, label: the company it's for or Personal, language, start and end time), " +
-  'transcript.md (**Me** is the user, **Them** the other participants), notes.md (the user\'s own notes, if they took any), snapshots/ (pictures of screens shared, named by time) and summary.md when summarized. When the user refers to a meeting (by topic, date or company), find it there (newest first) and read it.'
+  'transcript.md (**Me** is the user, **Them** the other participants; one recorded in person names who spoke, **Room** when that isn\'t known), notes.md (the user\'s own notes, if they took any), snapshots/ (pictures of screens shared, named by time) and summary.md when summarized. When the user refers to a meeting (by topic, date or company), find it there (newest first) and read it.'
 
 /** What an orchestrator chat needs from crew.ts (set by index.ts; crew.ts imports this file). */
 type McpStdio = { command: string; args: string[]; env?: Record<string, string> }
@@ -1341,7 +1341,7 @@ function meetingsNote({ ids, scope, all }: NonNullable<ChatMeta['meetingsAsk']>)
   const every = all || (!ids.length && scope === t('All meetings'))
   return "This chat answers the user's questions across their recorded meetings, from the folders in this one: " +
     (every ? 'all of them. ' : ids.length ? `only these meetings: ${ids.join(', ')}. ` : `none: there are no meetings in this scope (${scope}), so say so instead of reading the others. `) +
-    'Read summary.md first (meeting.json has the name, label, start time and guests), and transcript.md where you need what was said; its lines are "**Me** [hh:mm:ss]: …" (Me is the user). ' +
+    'Read summary.md first (meeting.json has the name, label, start time and guests), and transcript.md where you need what was said; its lines are "**Me** [hh:mm:ss]: …" (Me is the user; a meeting recorded in person has the speaker\'s name there instead, with a ? when it\'s a guess, or Room when unknown). ' +
     'Answer briefly. After each point, cite where it was said as a markdown link, [Meeting name · 7 Oct · 31:12](meeting:<folder name>#00:31:12), with the time of the transcript line (leave out the # part when it is only in the summary). ' +
     "Don't change any files."
 }

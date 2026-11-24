@@ -408,7 +408,8 @@ export interface Calls {
   'meetings:list': () => Meeting[]
   /** `snapshots`: the screens shared in it, snapshots/<hh-mm-ss>.jpg, shown through tg-asset://meet/<id>/<file>. */
   /** `actions`: its actions.json, null when there's none. */
-  'meetings:get': (id: string) => { meta: Meeting; transcript: string; notes: string; summary: string; snapshots: string[]; actions: StoredItem[] | null }
+  /** `who`: an in-person meeting's people (you first), and why the agent named each line it did, by the line's clock (`or`: the other one it could be). */
+  'meetings:get': (id: string) => { meta: Meeting; transcript: string; notes: string; summary: string; snapshots: string[]; actions: StoredItem[] | null; who?: { people: string[]; why: Record<string, { why?: string; or?: string }> } }
   /** Tick (or untick) the `i`th item of a meeting's actions.json. */
   'meetings:done': (id: string, i: number, done: boolean) => void
   /** Delete (or bring back) a meeting's action item or open question. */
@@ -418,7 +419,12 @@ export interface Calls {
   /** The meeting being recorded right now, if any. */
   'meetings:current': () => MeetingState | null
   /** Start recording system audio and the mic; the transcript streams as `meeting:segment` events. `event`: a calendar event's key. */
-  'meetings:start': (title: string, lang: MeetingLang, mic?: string, label?: string, event?: string, template?: string) => Meeting
+  /** `room`: in person, through one microphone: the others in the room. */
+  'meetings:start': (title: string, lang: MeetingLang, mic?: string, label?: string, event?: string, template?: string, room?: string[]) => Meeting
+  /** In an in-person meeting: who said the line(s) at `at` (hh:mm:ss), one of its people; '' for nobody in particular. */
+  'meetings:who': (id: string, at: string, name: string) => void
+  /** Have an agent read an in-person meeting's transcript and put the names on it. */
+  'meetings:names': (id: string, model: ModelChoice) => void
   'meetings:resume': (id: string, mic?: string) => Meeting
   /** The event's prepped meeting, made now if it has none (notes before recording). */
   'meetings:prep': (key: string, lang: MeetingLang, template?: string) => Meeting
@@ -828,7 +834,9 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:gone': 's n b',
   'meetings:actions': '',
   'meetings:current': '',
-  'meetings:start': 's pt-BR|en-US s? s? s? s?',
+  'meetings:start': 's pt-BR|en-US s? s? s? s? s[]?',
+  'meetings:who': 's s s',
+  'meetings:names': 's o',
   'meetings:resume': 's s?',
   'meetings:prep': 's pt-BR|en-US s?',
   'meetings:toEvent': 's b',

@@ -602,11 +602,13 @@ function registerIpc() {
   handle('meetings:gone', (_e, id, i, gone) => meetings.setGone(id, i, gone))
   handle('meetings:actions', () => meetings.openActions())
   handle('meetings:current', () => meetings.current())
-  handle('meetings:start', async (_e, title, lang, mic, label, key, template) => {
+  handle('meetings:who', (_e, id, at, name) => meetings.setSpeaker(id, at, name))
+  handle('meetings:names', (_e, id, model) => void meetings.nameSpeakers(id, ModelChoiceSchema.parse(model)))
+  handle('meetings:start', async (_e, title, lang, mic, label, key, template, room) => {
     await meetings.askMic()
     const event = key ? gcal.eventFor(key) : undefined
     const prep = key && meetings.prepped(key) // its prepped notes become the recording's
-    const m = prep ? meetings.resumeMeeting(prep.id, mic) : meetings.startMeeting(title, lang, mic, label ?? event?.label, event, template)
+    const m = prep ? meetings.resumeMeeting(prep.id, mic, room) : meetings.startMeeting(title, lang, mic, label ?? event?.label, event, template, room)
     gcal.dismiss()
     return m
   })

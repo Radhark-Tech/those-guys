@@ -409,7 +409,7 @@ function ModelMenu({ value, onPick, fixed }: { value: ModelChoice; onPick: (m: M
 
 /* ---------- while a meeting records ---------- */
 
-const SAID = /^\*\*(Me|Them)\*\* \[[\d:]+\]: ([\s\S]*)$/
+const SAID = /^\*\*([^*]+)\*\* \[[\d:]+\]: ([\s\S]*)$/ // Me, Them; in person, Room
 const clock = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000))
   const h = Math.floor(s / 3600)
@@ -476,7 +476,7 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
     if (chatId) void call('chats:model', chatId, lowest(m))
   }
   const last = live.lines.at(-1)?.trim().match(SAID)
-  const said = live.vol.them ? [t('Them'), live.vol.them] : live.vol.me ? [t('Me'), live.vol.me] : last ? [last[1] === 'Me' ? t('Me') : t('Them'), last[2]] : null
+  const said = live.vol.them ? [t('Them'), live.vol.them] : live.vol.me ? [t('Me'), live.vol.me] : last ? [last[1] === 'Me' ? t('Me') : last[1] === 'Them' ? t('Them') : '', last[2]] : null
   const status = live.status === 'starting' ? t('Starting…') : live.status === 'installing' ? t('Getting the speech model ready…') : live.status === 'stopping' ? t('Saving the transcript…') : live.status === 'paused' ? t('Paused. Resume picks it up.') : live.warn
   const bar = (v: number) => ({ height: `${Math.round(3 + Math.min(1, Math.sqrt(v)) * 11)}px` })
   const q = lowest(chat?.meta.model ?? model)

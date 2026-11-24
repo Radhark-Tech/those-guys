@@ -84,10 +84,17 @@ async function baseOf(cwd: string) {
   return head.replace(/^origin\//, '') || (await quiet(gh(cwd, 'repo', 'view', '--json', 'defaultBranchRef', '-q', '.defaultBranchRef.name'))) || 'main'
 }
 
+/** What this branch is measured against: origin's base as it is now (fetched: a stale one counts commits a merged pull request already took, and GitHub then refuses the new one with "No commits between"), else the local one. */
+async function baseRef(cwd: string, base: string) {
+  await quiet(git(cwd, 'fetch', '-q', 'origin', base))
+  return (await quiet(git(cwd, 'rev-parse', '--verify', '-q', `origin/${base}`))) ? `origin/${base}` : base
+}
+
 /** A loop met its checks: commit what's left, push the branch and open a PR, a draft unless `draft` is false (or return the open one). Its URL. */
 export async function openDraftPr(cwd: string, branch: string, title: string, body: string, draft = true): Promise<string> {
   if (await quiet(git(cwd, 'status', '--porcelain'))) await ok(gitCommit(cwd, title, true))
   const base = await baseOf(cwd)
+  await baseRef(cwd, base)
   if (!(await quiet(git(cwd, 'log', '--oneline', `origin/${base}..HEAD`))) && !(await quiet(git(cwd, 'log', '--oneline', `${base}..HEAD`)))) throw new Error(t('Nothing was committed, so there’s no PR to open.'))
   await ok(gitPush(cwd))
   const open = await openPr(cwd, branch)
@@ -145,7 +152,7 @@ export const ship = (chatId: string) => chatTask(chatId, async (k) => {
   const base = await baseOf(cwd)
   const onBase = st.branch === base
   const pr = onBase ? null : await openPr(cwd, st.branch)
-  const ref = (await quiet(git(cwd, 'rev-parse', '--verify', '-q', `origin/${base}`))) ? `origin/${base}` : base
+  const ref = await baseRef(cwd, base)
   const mb = await quiet(git(cwd, 'merge-base', 'HEAD', ref))
   const ahead = mb ? Number(await quiet(git(cwd, 'rev-list', '--count', `${mb}..HEAD`))) || 0 : 0
   const dirty = st.staged.length + st.unstaged.length > 0
@@ -281,7 +288,7 @@ export async function shipAndWatch(chatId: string, level = '') {
       throw err
     }
     if (onBase) pr = null
-    const ref = (await quiet(git(cwd, 'rev-parse', '--verify', '-q', `origin/${base}`))) ? `origin/${base}` : base
+    const ref = await baseRef(cwd, base)
     const mb = await quiet(git(cwd, 'merge-base', 'HEAD', ref))
     const ahead = mb ? Number(await quiet(git(cwd, 'rev-list', '--count', `${mb}..HEAD`))) || 0 : 0
     if (direct && !dirty && !unpushed) return k.say(t('Nothing to ship: no changes, and nothing {base} hasn’t pushed.', { base }))

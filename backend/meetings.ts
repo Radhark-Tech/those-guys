@@ -4,7 +4,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { release, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { MEETING_LANGS, SNAPSHOT_LINE, actionItems, fold, meetingClock, personName, transcriptLine, withoutSnapshots, type ActionItem, type CalEvent, type ChatMeta, type Meeting, type MeetingBrief, type MeetingHit, type MeetingLang, type MeetingState, type MicList, type ModelChoice, type OpenItem, type StoredItem, type SummaryTemplate } from '../shared/types'
+import { MEETING_LANGS, SNAPSHOT_LINE, TRANSCRIPT_LINE, actionItems, fold, meetingClock, personName, transcriptLine, withoutSnapshots, type ActionItem, type CalEvent, type ChatMeta, type Meeting, type MeetingBrief, type MeetingHit, type MeetingLang, type MeetingState, type MicList, type ModelChoice, type OpenItem, type StoredItem, type SummaryTemplate } from '../shared/types'
 import { allChats, appWindow, createChat, getChat, markDone, send, sendMessage, sendTo, setMode, setTitle, showApp } from './chats'
 import * as quick from './quick'
 import { postCard, renderCard } from './slack'
@@ -84,7 +84,7 @@ const snapshots = (id: string) => {
   }
 }
 // a summary from before actions.json: its action items' bullets, ticked into one on the first tick
-export const getMeeting = (id: string) => ({ meta: readMeta(known(id)), transcript: read(id, 'transcript.md'), notes: read(id, 'notes.md'), summary: read(id, 'summary.md'), snapshots: snapshots(id), actions: withEarlier(storedItems(id), actionItems(read(id, 'summary.md')).length) ?? actionItems(read(id, 'summary.md')).map((x, i) => ({ ...x, i })) })
+export const getMeeting = (id: string) => ({ who: speakers(id), meta: readMeta(known(id)), transcript: read(id, 'transcript.md'), notes: read(id, 'notes.md'), summary: read(id, 'summary.md'), snapshots: snapshots(id), actions: withEarlier(storedItems(id), actionItems(read(id, 'summary.md')).length) ?? actionItems(read(id, 'summary.md')).map((x, i) => ({ ...x, i })) })
 /** An actions.json from before `earlier` was written lists this meeting's items first, then the earlier ones it carried on: those past the summary's `n` bullets. */
 const withEarlier = (all: StoredItem[] | null, n: number) => (!all || all.length <= n || all.some((x) => x.earlier || x.question) ? all : all.map((x, k) => (k < n ? x : { ...x, earlier: true as const })))
 function save(id: string, file: string, text: string) {
@@ -175,10 +175,12 @@ export function listWindows(): Promise<{ title: string; app: string }[]> {
 
 /** `mic` is a device uid from listMics; none records the system default (with echo cancellation). */
 const cleanLabel = (s = '') => s.replace(/\s+/g, ' ').trim().slice(0, 40) || undefined
+/** Names as they go between ** in the transcript: no *, no ? (a guess's mark), none twice. */
+const cleanRoom = (names: string[]) => [...new Set(names.map((n) => n.replace(/[*?\[\]\n]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60)).filter(Boolean))].slice(0, 30)
 const cleanTitle = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 120)
 
 /** A new meeting's folder and meeting.json, named for `at`. */
-function create(title: string, lang: MeetingLang, at: Date, label?: string, event?: CalEvent, template?: string, prep?: boolean): Meeting {
+function create(title: string, lang: MeetingLang, at: Date, label?: string, event?: CalEvent, template?: string, prep?: boolean, room?: string[]): Meeting {
   title = cleanTitle(title)
   const untitled = !title
   const p = (n: number) => String(n).padStart(2, '0')
@@ -187,7 +189,7 @@ function create(title: string, lang: MeetingLang, at: Date, label?: string, even
   let id = base
   for (let n = 2; existsSync(dirOf(id)); n++) id = `${base}-${n}`
   mkdirSync(dirOf(id), { recursive: true })
-  const meta: Meeting = { id, title, lang, startedAt: at.getTime(), chatIds: {}, ...(untitled ? { untitled } : {}), label: cleanLabel(label), ...(event ? { event: { ...event, label: undefined } } : {}), ...(template ? { template } : {}), ...(prep ? { prep } : {}) }
+  const meta: Meeting = { id, title, lang, startedAt: at.getTime(), chatIds: {}, ...(untitled ? { untitled } : {}), label: cleanLabel(label), ...(event ? { event: { ...event, label: undefined } } : {}), ...(template ? { template } : {}), ...(prep ? { prep } : {}), ...(room ? { room: cleanRoom(room) } : {}) }
   writeMeta(meta)
   return meta
 }
@@ -199,9 +201,10 @@ const canRecord = () => {
 }
 
 /** `event`: the calendar event it's for, kept in meeting.json (who was invited, its call link, where its summary can go). */
-export function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: CalEvent, template?: string): Meeting {
+/** `room`: in person, through one microphone: the others in the room (the transcript's lines aren't Me and Them then, see nameSpeakers). */
+export function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: CalEvent, template?: string, room?: string[]): Meeting {
   canRecord()
-  const meta = create(title, lang, new Date(), label, event, template)
+  const meta = create(title, lang, new Date(), label, event, template, false, room)
   writeFileSync(join(dirOf(meta.id), 'transcript.md'), heading(meta))
   record(meta, mic)
   return meta
@@ -217,11 +220,12 @@ export function prepMeeting(lang: MeetingLang, event: CalEvent, label?: string, 
 export const prepped = (key: string) => listMeetings().find((m) => m.prep && m.event?.key === key)
 
 /** Record into a finished meeting again: its transcript goes on after a "Resumed" line, its clock from where it started. A prepped one starts its transcript (and clock) now. */
-export function resumeMeeting(id: string, mic?: string): Meeting {
+export function resumeMeeting(id: string, mic?: string, room?: string[]): Meeting {
   canRecord()
   const old = readMeta(known(id))
   clearTimeout(autoTimers.get(id)) // summarized once this recording stops instead
-  const meta: Meeting = { ...old, endedAt: undefined, prep: undefined, auto: undefined, ...(old.prep ? { startedAt: Date.now() } : {}) }
+  // named: the lines recorded now get their names when this one stops
+  const meta: Meeting = { ...old, endedAt: undefined, prep: undefined, auto: undefined, named: undefined, ...(old.prep ? { startedAt: Date.now(), ...(room ? { room: cleanRoom(room) } : {}) } : {}) }
   writeMeta(meta)
   if (old.prep) {
     writeFileSync(join(dirOf(id), 'transcript.md'), heading(meta))
@@ -281,7 +285,7 @@ function record(meta: Meeting, mic?: string) {
         }
       }
       if (!ev.final) return send('meeting:segment', { id, who, text: String(ev.text), final: false })
-      const line = ev.text ? transcriptLine(who, Number(ev.began) - meta.startedAt, String(ev.text)) : ''
+      const line = ev.text ? transcriptLine(meta.room ? 'room' : who, Number(ev.began) - meta.startedAt, String(ev.text)) : '' // one mic for the whole room: nobody's Me
       if (line) {
         appendFileSync(transcript, line)
         lines++
@@ -322,7 +326,9 @@ function record(meta: Meeting, mic?: string) {
     state({ id, status: error ? 'error' : 'stopped', error })
     changed()
     if (lines && !quitting) fireMeeting('meeting-transcript', dirOf(id)) // on quit the workflows already stopped
-    if (lines) autoSummary(id)
+    // an in-person one gets its names first, so the summary's countdown is also the time to fix them (on quit: with the summary, next launch)
+    if (lines && meta.room && !quitting && existsSync(dirOf(id))) void nameSpeakers(id).finally(() => autoSummary(id))
+    else if (lines) autoSummary(id)
   })
   changed()
 }
@@ -454,13 +460,15 @@ const ymd = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_
 const SUMMARY = (m: Meeting, o: { earlier?: { title: string; items: ActionItem[] }; notes?: boolean; glossary: string[]; words: number; tpl?: SummaryTemplate; focus?: string }, me = getPrefs().name || userName()) => {
   const { lang, untitled } = m, earlier = o.earlier, tpl = o.tpl
   const sections = tpl?.sections.length ? `in these sections, headed in ${MEETING_LANGS[lang]} and in this order, leaving out the ones with nothing: ${tpl.sections.join(', ')}` : ''
-  const roster = [me, ...(m.event?.attendees.map(personName) ?? [])]
+  const roster = m.room ? people(m) : [me, ...(m.event?.attendees.map(personName) ?? [])]
   return (untitled ? `This meeting has no name yet: make the first line of summary.md "# " and a short name for it (3 to 6 words, in ${MEETING_LANGS[lang]}), nothing else on that line. ` : '') +
   `Read meeting.json and transcript.md in this folder: a meeting transcribed on-device (meeting.json says who it's for when labeled), so expect some misheard words (fix them from context). ` +
   (o.glossary.length ? `Names and terms are spelled like this (fix misheard ones to match): ${o.glossary.join(', ')}. ` : '') +
-  `**Me** is the user, ${me}; **Them** the other participants. ${roster.length > 1 ? `Invited: ${roster.join(', ')}. ` : ''}` +
+  (m.room
+    ? `It was in person, recorded through one microphone, so each line of transcript.md starts with who said it, worked out afterwards from the conversation (a name ending in ? is a guess), or **Room** when nobody could tell. ${me} is the user. In the room: ${roster.join(', ')}. `
+    : `**Me** is the user, ${me}; **Them** the other participants. ${roster.length > 1 ? `Invited: ${roster.join(', ')}. ` : ''}`) +
   `Name people only from ${roster.length > 1 ? 'that list' : 'the user'} or as the transcript names them; when you can't tell who, leave the name out, never a placeholder like "unidentified" or "nome não identificado". ` +
-  `The summary gets shared (Slack, email), so never write "Me" or "Them" in it: write ${me} for the user, and the others' names or "the team". Write summary.md in this folder, in ${MEETING_LANGS[lang]}, ` +
+  `The summary gets shared (Slack, email), so never write "Me", "Them" or "Room" in it: write ${me} for the user, and the others' names or "the team". Write summary.md in this folder, in ${MEETING_LANGS[lang]}, ` +
   `starting${untitled ? ' after the name' : ''} with a one or two sentence TL;DR, and as long as the meeting calls for: the transcript is about ${o.words} words, so a call of a few minutes gets a few lines and only a long meeting gets full sections. It's ` +
   (o.notes
     ? `${me}'s notes enhanced: notes.md has what they typed during the meeting, which is what mattered to them. Keep every line of it exactly as written, in its order, with its headings and bullets, and under each add what the transcript says about it (details, numbers, who said what). ` +
@@ -526,6 +534,8 @@ export function summarize(id: string, model: ModelChoice, template?: string, foc
   setMode(chatId, 'auto') // writing summary.md must not stop on a prompt, also in chats made before this
   const file = join(dirOf(id), 'summary.md')
   const before = mtime(file)
+  const m0 = readMeta(id)
+  const write = () => {
   const m = readMeta(id)
   if (m.edited && existsSync(file)) copyFileSync(file, join(dirOf(id), 'summary.edited.md')) // the user's version, not lost to the rewrite
   const prev = previous(summarized().filter((x) => x.id !== id), about(m.event, m.label), m.startedAt)
@@ -546,7 +556,82 @@ export function summarize(id: string, model: ModelChoice, template?: string, foc
       fireMeeting('meeting-summary', dirOf(id))
       after?.()
     })
+  }
+  if (m0.room && m0.named !== 'done') void nameSpeakers(id, model).then(() => existsSync(dirOf(id)) && write()) // an in-person one's names go on first: the summary reads them
+  else write()
   return chatId
+}
+
+/* ---------- in person: one microphone hears everyone, so who said what is worked out afterwards, from what was said ---------- */
+
+/** The user first, then the others in the room: the only names a line can get. */
+const people = (m: Meeting) => [getPrefs().name || userName(), ...(m.room ?? [])]
+const NAMES = (m: Meeting, who = people(m)) =>
+  `This meeting was in person, recorded through one microphone: every line of transcript.md in this folder starts **Room** [hh:mm:ss], whoever said it. In the room: ${who[0]} (the user)${who.length > 1 ? `, ${who.slice(1).join(', ')}` : ''}. ` +
+  `Read it and work out who said each line from the conversation itself: who is asked by name and who answers, who takes on what, who speaks for which work. If notes.md is there, the user typed it during the meeting: what it says they do or decided is theirs. ` +
+  `A line only gets a name there's a reason for; one with no clue is left out. Then write speakers.json in this folder: {"lines": [{"at": "hh:mm:ss", "who": "…", "sure": true, "why": "…"}]}: at, the line's time as written; who, a name exactly as listed above; ` +
+  `sure, false when it's a guess (then "or": the other name it could be, if it's one of two); why, the reason in a few words, in ${MEETING_LANGS[m.lang]}. Don't change transcript.md or any other file. Reply with one line: how many lines you named out of how many.`
+
+const naming = new Map<string, Promise<void>>()
+/** An agent (the summary's chat, on `model`, else the one summaries use) reads an in-person meeting's transcript and its speakers.json names go on the lines; nothing without an agent, or for a call. */
+export function nameSpeakers(id: string, model: ModelChoice | null = summaryModel()): Promise<void> {
+  const m = readMeta(known(id))
+  if (!m.room || !model) return Promise.resolve()
+  const going = naming.get(id)
+  if (going) return going
+  const chatId = meetingChat(id, model, 'summary')
+  setMode(chatId, 'auto') // writing speakers.json must not stop on a prompt
+  update(id, { named: 'running' })
+  changed()
+  const file = join(dirOf(id), 'speakers.json')
+  const before = mtime(file)
+  const p = sendMessage(chatId, NAMES(m))
+    .catch((err) => log('meetings', `names ${id}: ${err?.stack ?? err}`))
+    .then(() => {
+      naming.delete(id)
+      if (!existsSync(dirOf(id))) return
+      const wrote = mtime(file) > before
+      if (wrote) applySpeakers(id)
+      update(id, { named: wrote ? 'done' : undefined })
+      changed()
+    })
+  naming.set(id, p)
+  return p
+}
+
+const ROOM_LINE = /^\*\*Room\*\* \[([\d:]+)\]/gm
+/** speakers.json's names onto the **Room** lines, by their time: only people in the room, a guess with a ?. */
+function applySpeakers(id: string) {
+  const who = people(readMeta(id))
+  const by = new Map<string, string>()
+  try {
+    for (const x of JSON.parse(read(id, 'speakers.json')).lines) {
+      const name = who.find((p) => fold(p) === fold(String(x?.who ?? '').trim()))
+      if (name && typeof x.at === 'string') by.set(x.at, name + (x.sure === false || x.or ? '?' : ''))
+    }
+  } catch {} // not the JSON asked for: the lines stay Room
+  // ponytail: two lines in the same second get the same name; number the lines if that ever bites
+  save(id, 'transcript.md', read(id, 'transcript.md').replace(ROOM_LINE, (l, at: string) => (by.has(at) ? `**${by.get(at)}** [${at}]` : l)))
+}
+
+/** An in-person meeting's people, and why the agent named the lines it did (speakers.json), by their clock. */
+function speakers(id: string) {
+  const m = readMeta(known(id))
+  if (!m.room) return undefined
+  const why: Record<string, { why?: string; or?: string }> = {}
+  const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 200) : undefined)
+  try {
+    for (const x of JSON.parse(read(id, 'speakers.json')).lines) if (s(x?.at)) why[s(x.at)!] = { why: s(x.why), or: people(m).find((p) => fold(p) === fold(s(x.or) ?? '')) }
+  } catch {}
+  return { people: people(m), why }
+}
+
+/** The user says who said the line(s) at `at`: one of the room's people, sure now; anything else is nobody in particular. */
+export function setSpeaker(id: string, at: string, name: string) {
+  const m = readMeta(known(id))
+  if (!m.room || !/^\d\d:\d\d:\d\d$/.test(at)) return
+  const who = people(m).includes(name) ? name : 'Room'
+  save(id, 'transcript.md', read(id, 'transcript.md').split('\n').map((l) => (TRANSCRIPT_LINE.exec(l)?.[2] === at ? l.replace(/^\*\*[^*]+\*\*/, () => `**${who}**`) : l)).join('\n'))
 }
 
 /** Its summary went into its calendar event's description just now. */
@@ -599,7 +684,6 @@ export async function deleteMeeting(id: string) {
 
 /* ---------- search: every meeting's text, read on each search ---------- */
 
-const TLINE = /^\*\*(?:Me|Them)\*\* \[([\d:]+)\]: (.*)$/
 /** Around the first word found, so long lines show where it is. */
 function around(text: string, words: string[]) {
   const at = Math.min(...words.map((w) => fold(text).indexOf(w)).filter((i) => i >= 0))
@@ -619,8 +703,8 @@ export function searchMeetings(q: string): MeetingHit[] {
       ...withoutSnapshots(read(m.id, 'summary.md')).split('\n').map(bare).filter(Boolean).map((text) => ({ where: 'summary' as const, text })),
       ...read(m.id, 'notes.md').split('\n').map(bare).filter(Boolean).map((text) => ({ where: 'notes' as const, text })),
       ...read(m.id, 'transcript.md').split('\n').flatMap((l) => {
-        const x = TLINE.exec(l)
-        return x ? [{ where: 'transcript' as const, text: x[2], at: x[1] }] : []
+        const x = TRANSCRIPT_LINE.exec(l)
+        return x ? [{ where: 'transcript' as const, text: x[3], at: x[2] }] : []
       }),
     ]
     const folded = lines.map((l) => fold(l.text))
@@ -850,6 +934,7 @@ export function skipAuto(id: string) {
 
 /** On launch: the ones a quit (or crash) left waiting run now. */
 export function resumeAutos() {
+  for (const m of listMeetings()) if (m.named === 'running') update(m.id, { named: undefined }) // cut off by a quit: asked again with the summary
   for (const m of listMeetings()) if (m.auto?.at || m.auto?.running) {
     if (m.auto.running) update(m.id, { auto: { at: Date.now() } }) // it was cut off midway
     runAuto(m.id)

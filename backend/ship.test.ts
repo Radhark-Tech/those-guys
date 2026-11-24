@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { Task } from './chats'
 
 // a real repo with a real (bare) origin; the chat, the drafting agent and gh are faked
-const fake = vi.hoisted(() => ({ answers: [] as (string | null)[], said: [] as string[], asked: [] as string[], drafts: [] as object[], prompts: [] as string[], gh: [] as string[][], cwd: '' }))
+const fake = vi.hoisted(() => ({ answers: [] as (string | null)[], said: [] as string[], asked: [] as string[], drafts: [] as object[], prompts: [] as string[], gh: [] as string[][], cwd: '', merged: false }))
 vi.mock('../sidecar/host', () => ({ desktop: {}, app: { path: () => tmpdir() } }))
 vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: () => {} }))
 vi.mock('./accounts', () => ({ getAccount: () => undefined }))
@@ -22,7 +22,7 @@ vi.mock('./platform', async (orig) => {
       fake.gh.push(args)
       if (args[1] === 'create') return Promise.resolve({ stdout: 'https://github.com/o/r/pull/7\n', stderr: '' })
       const opened = fake.gh.some((a) => a[1] === 'create')
-      return args[1] === 'view' && opened ? Promise.resolve({ stdout: JSON.stringify({ number: 7, title: 'Add the b file', url: 'u', state: 'OPEN' }), stderr: '' }) : Promise.reject(new Error('no pull requests found'))
+      return args[1] === 'view' && opened && !fake.merged ? Promise.resolve({ stdout: JSON.stringify({ number: 7, title: 'Add the b file', url: 'u', state: 'OPEN' }), stderr: '' }) : Promise.reject(new Error('no pull requests found'))
     },
   }
 })
@@ -97,5 +97,13 @@ describe('ship', () => {
     expect(fake.asked).toEqual(['Do you want to ship branch ship/add-the-b-file?', 'Shall we add the commit message fix: b?'])
     expect(git(root, '--git-dir=origin.git', 'log', '-1', '--format=%s', 'ship/add-the-b-file')).toBe('fix: b')
     expect(fake.said.at(-1)).toBe('Pushed to #7 Add the b file\nu')
+
+    // merged on GitHub since, and this checkout hasn't fetched: nothing to ship, not a pull request GitHub refuses
+    fake.merged = true
+    git(root, '--git-dir=origin.git', 'update-ref', 'refs/heads/main', 'refs/heads/ship/add-the-b-file')
+    const calls = fake.gh.length
+    await ship('c1')
+    expect(fake.said.at(-1)).toBe("Nothing to ship: no changes, and no commits main doesn't have.")
+    expect(fake.gh.slice(calls).some((a) => a[1] === 'create')).toBe(false)
   })
 })

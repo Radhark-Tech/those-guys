@@ -708,7 +708,7 @@ export function TasksView() {
                 <div className="mtx chat tksaid">
                   {lines.map((b, i) => (
                     <div key={i} className={`mb ${b.who}${said!.hit.includes(b) ? ' hit' : ''}`}>
-                      <small>{b.who === 'me' ? t('Me') : t('Them')}{b.at && ` · ${b.at.replace(/^00:/, '')}`}</small>
+                      <small>{[b.who === 'me' ? t('Me') : b.who === 'them' ? t('Them') : b.name && `${b.name}${b.guess ? '?' : ''}`, b.at.replace(/^00:/, '')].filter(Boolean).join(' · ')}</small>
                       <p>{b.text}</p>
                     </div>
                   ))}

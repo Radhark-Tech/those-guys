@@ -353,6 +353,9 @@ export interface Meeting {
   edited?: boolean
   /** Summarized on its own once it stopped (Settings → Meetings): waiting until `at`, `running`, failed (`error`), or left out (`skipped`). */
   auto?: { at?: number; running?: boolean; error?: string; skipped?: 'short' | 'label' }
+  /** In person, through one microphone: who else is in the room. Its transcript's lines start **Room**, until an agent reads it and puts their names on (`named`). */
+  room?: string[]
+  named?: 'running' | 'done'
 }
 /** How a summary is laid out: built in, or a file in ~/those-guys/meetings/templates. */
 export interface SummaryTemplate {
@@ -560,9 +563,11 @@ export const SNAPSHOT_LINE = /^\s*!\[([^\]\n]*)\]\(snapshots\/(\d\d-\d\d-\d\d\.j
 /** summary.md without its snapshot lines, where only its text goes (search, calendar notes, plain-text Slack). */
 export const withoutSnapshots = (md: string) => md.split('\n').filter((l) => !SNAPSHOT_LINE.test(l)).join('\n').replace(/\n{3,}/g, '\n\n')
 
+/** A transcript line: who (Me, Them; in an in-person meeting Room, or a name, with a ? when it's a guess), its clock, what was said. */
+export const TRANSCRIPT_LINE = /^\*\*([^*\n]+)\*\* \[(\d\d:\d\d:\d\d)\]: (.*)$/
 /** One transcript line as written to transcript.md; `ms` is the time since the meeting started. */
-export function transcriptLine(who: 'me' | 'them', ms: number, text: string): string {
-  return `**${who === 'me' ? 'Me' : 'Them'}** [${meetingClock(ms)}]: ${text}\n\n`
+export function transcriptLine(who: 'me' | 'them' | 'room', ms: number, text: string): string {
+  return `**${who === 'me' ? 'Me' : who === 'room' ? 'Room' : 'Them'}** [${meetingClock(ms)}]: ${text}\n\n`
 }
 
 /**

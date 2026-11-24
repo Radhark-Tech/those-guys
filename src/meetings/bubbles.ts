@@ -1,6 +1,15 @@
-export type Bubble = { who: 'me' | 'them'; at: string; text: string; vol?: string }
+import { TRANSCRIPT_LINE as LINE } from '../../shared/types'
 
-const LINE = /^\*\*(Me|Them)\*\* \[(\d\d:\d\d:\d\d)\]: (.*)$/
+/** `who`: a call's two sides; in an in-person meeting 'room' (one mic, nobody in particular) or 'name' (`name`, a `guess` when the agent wasn't sure). */
+export type Bubble = { who: 'me' | 'them' | 'room' | 'name'; at: string; text: string; vol?: string; name?: string; guess?: true }
+const speaker = (label: string): Pick<Bubble, 'who' | 'name' | 'guess'> =>
+  label === 'Me' ? { who: 'me' } : label === 'Them' ? { who: 'them' } : label === 'Room' ? { who: 'room' } : { who: 'name', name: label.replace(/\?$/, ''), ...(label.endsWith('?') && { guess: true as const }) }
+
+/** An in-person meeting's lines, one each (not joined into bubbles): what its "Who said what" lists and fixes. */
+export const spoken = (transcript: string): Bubble[] => transcript.split('\n').flatMap((l) => {
+  const m = LINE.exec(l.trim())
+  return m ? [{ ...speaker(m[1]), at: m[2], text: m[3] }] : []
+})
 
 /** The indices of the items at the latest time at or before `at` (`ats`: their times): a long line is several bubbles with one time. */
 export function lineAt(ats: string[], at: string): number[] {
@@ -21,14 +30,14 @@ export function bubbles(transcript: string, streamed: string[], vol: { me: strin
       const m = LINE.exec(l)
       if (!m || seen.has(l)) return []
       seen.add(l)
-      return [{ who: m[1] === 'Me' ? ('me' as const) : ('them' as const), at: m[2], text: m[3] }]
+      return [{ ...speaker(m[1]), at: m[2], text: m[3] }]
     })
     .sort((a, b) => a.at.localeCompare(b.at)) // the two sides finish lines out of order; stable for equal times
     .flatMap((s) => s.text.split(/(?<=[.?!…])\s+/).map((text) => ({ ...s, text })))
   const out: Bubble[] = []
   for (const s of segs) {
     const last = out.at(-1)
-    if (last?.who === s.who && !(last.text.length >= 80 && /[.?!…]$/.test(last.text))) last.text += ' ' + s.text
+    if (last?.who === s.who && last.name === s.name && last.guess === s.guess && !(last.text.length >= 80 && /[.?!…]$/.test(last.text))) last.text += ' ' + s.text
     else out.push({ ...s })
   }
   for (const who of ['them', 'me'] as const) {
