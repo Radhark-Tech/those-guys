@@ -85,6 +85,11 @@ describe("/ship's watch", () => {
     expect(snapOf(pr({ statusCheckRollup: [{ status: 'IN_PROGRESS' }, { conclusion: 'FAILURE' }] })).ci).toBe('fail')
     expect(snapOf(pr({ statusCheckRollup: [] })).ci).toBe('')
     expect(snapOf(pr({ mergeable: 'CONFLICTING', comments: [{}], reviews: [{ state: 'APPROVED' }, { state: 'CHANGES_REQUESTED' }] }))).toMatchObject({ conflict: true, notes: 2 })
+    // a bot's comments and reviews count only when the watch was told to read that bot
+    const bot = (login: string) => ({ author: { __typename: 'Bot', login } })
+    const talk = pr({ comments: [bot('coderabbitai'), bot('github-actions'), { author: { __typename: 'User', login: 'ana' } }], reviews: [{ state: 'COMMENTED', ...bot('coderabbitai') }] })
+    expect(snapOf(talk).notes).toBe(1)
+    expect(snapOf(talk, ['coderabbitai']).notes).toBe(3)
   })
 
   it('wakes for what changed, not for what its own turn did', () => {
@@ -103,6 +108,15 @@ describe("/ship's watch", () => {
     // the first look: red checks get a turn, green ones a line
     expect(watchStep(undefined, red).wake).toEqual(['checks are failing'])
     expect(watchStep(undefined, { ...ok, notes: 4 })).toEqual({ ready: true })
+  })
+
+  it("a pull request not checked out here: every turn on it only reads", async () => {
+    fake.sent = []; fake.busy = false
+    fake.chats = [{ id: 'r', title: 'x' }]
+    watch('r', '/elsewhere', { number: 59, url: 'https://github.com/o/r/pull/59' }, undefined, [], true)
+    await watchTick(new Date(2026, 10, 23, 12, 2), async () => ({ state: 'OPEN', headRefOid: 'a', mergeable: 'MERGEABLE', statusCheckRollup: [{ conclusion: 'FAILURE' }], reviews: [], comments: [] }))
+    expect(fake.sent[0]).toContain("Never clone it, check it out, edit, commit, push or comment")
+    unwatch('r')
   })
 
   it("a pull request given by its URL: its worktree goes when the watch ends, and the checkout's branch never moved", async () => {
@@ -132,6 +146,7 @@ describe("/ship's watch", () => {
     fake.chats = [{ id: 'c', title: 'x' }]
     watch('c', '/repo', { number: 7, url: 'u' })
     let now: object = pr({ statusCheckRollup: [{ status: 'IN_PROGRESS' }] })
+    expect(fake.chats[0].crons[0].watch.readOnly).toBeUndefined()
     const view = async () => now
     await watchTick(new Date(2026, 10, 23, 12, 1), view) // an odd minute
     expect(fake.chats[0].crons[0].watch.snap).toBeUndefined()

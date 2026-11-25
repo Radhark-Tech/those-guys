@@ -2,7 +2,7 @@ import { openInCode, send, startFresh } from '../state/actions'
 import { get } from '../state/store'
 import { t } from '../../shared/i18n'
 
-type Finding = { file: string; line?: number; summary: string; short_summary?: string; failure_scenario?: string; verdict?: 'CONFIRMED' | 'PLAUSIBLE'; outcome?: 'fixed' | 'skipped' | 'no_change_needed' }
+type Finding = { file: string; line?: number; summary: string; short_summary?: string; failure_scenario?: string; verdict?: 'CONFIRMED' | 'PLAUSIBLE'; outcome?: 'fixed' | 'skipped' | 'no_change_needed'; by?: string[] }
 
 /**
  * A code review's findings (Claude's ReportFindings call) as a card: each with how sure it is or what became of it,
@@ -11,7 +11,7 @@ type Finding = { file: string; line?: number; summary: string; short_summary?: s
  * and a finding still open whose file was `edited` since reads as being fixed. `stale`: a later review has its own card.
  */
 export function FindingsCard({ pid, chatId, root, input, after, edited = '', busy, stale }: { pid: string; chatId: string; root?: string; input: unknown; after?: unknown; edited?: string; busy: boolean; stale: boolean }) {
-  const o = (input ?? {}) as { findings?: Finding[]; level?: string }
+  const o = (input ?? {}) as { findings?: Finding[]; level?: string; reviewers?: string[]; round?: number; readOnly?: boolean } // reviewers, round: a review the app ran (/ship's Review again)
   const list = (x: unknown) => { const l = (x as { findings?: Finding[] } | undefined)?.findings; return Array.isArray(l) ? l.filter((f) => f && typeof f.file === 'string' && typeof f.summary === 'string') : [] }
   const then = list(after)
   const first = list(input)
@@ -28,12 +28,12 @@ export function FindingsCard({ pid, chatId, root, input, after, edited = '', bus
     <div className="bgc fnd">
       <div className="bgh">
         <b>{t('Code review')}</b>
-        <span className="bgt">{[o.level && t('{level} effort', { level: o.level }), !fs.length ? t('no findings') : fs.length === 1 ? t('1 finding') : t('{n} findings', { n: fs.length }), fixed && t('{n} fixed', { n: fixed })].filter(Boolean).join(', ')}</span>
-        {!stale && fs.some((f) => !f.outcome) && <button className="btn" disabled={busy} onClick={() => send(chatId, t('Apply the fixes for the findings above.'))}>{t('Apply fixes')}</button>}
+        <span className="bgt">{[o.round && t('round {n}', { n: o.round }), o.reviewers?.length && o.reviewers.join(t(' and ')), o.level && t('{level} effort', { level: o.level }), !fs.length ? t('no findings') : fs.length === 1 ? t('1 finding') : t('{n} findings', { n: fs.length }), fixed && t('{n} fixed', { n: fixed })].filter(Boolean).join(', ')}</span>
+        {!stale && !o.readOnly && fs.some((f) => !f.outcome) && <button className="btn" disabled={busy} onClick={() => send(chatId, t('Apply the fixes for the findings above.'))}>{t('Apply fixes')}</button>}
       </div>
       {fs.map((f, i) => (
         <div key={i} className={f.outcome ? 'fnr done' : 'fnr'}>
-          <div>{fixing(f) ? <span className="fnt fixing"><i />{t('Fixing')}</span> : tag(f) && <span className={`fnt${f.outcome === 'fixed' ? ' done' : f.outcome ? '' : f.verdict === 'CONFIRMED' ? ' sure' : ''}`}>{tag(f)}</span>}{f.short_summary || f.summary}</div>
+          <div>{fixing(f) ? <span className="fnt fixing"><i />{t('Fixing')}</span> : tag(f) && <span className={`fnt${f.outcome === 'fixed' ? ' done' : f.outcome ? '' : f.verdict === 'CONFIRMED' ? ' sure' : ''}`}>{tag(f)}</span>}{f.short_summary || f.summary}{f.by?.length && o.reviewers && o.reviewers.length > 1 ? <span className="fnby">{f.by.map((b) => <i key={b}>{b}</i>)}</span> : null}</div>
           {f.short_summary && <p>{f.summary}</p>}
           {f.failure_scenario && <p>{f.failure_scenario}</p>}
           <button className="fnf" title={t('Open in Code')} onClick={() => open(f)}>{f.file}{f.line ? `:${f.line}` : ''}</button>

@@ -456,7 +456,7 @@ function registerIpc() {
   handle('chats:get', (_e, id) => chats.getChat(id))
   handle('chats:flush', () => chats.flushLogs())
   // in a loop's run that failed or stopped, what you write is its next turn (loops.takeOver)
-  handle('chats:send', (_e, id, text, images) => void ((images?.length || !loops.takeOver(id, text)) && chats.sendSafe(id, text, images)))
+  handle('chats:send', (_e, id, text, images) => void ((images?.length || !loops.takeOver(id, text)) && chats.sendSafe(id, text, images, true)))
   handle('chats:schedule', (_e, id, at, text, images) => chats.schedule(id, at, text, images))
   handle('chats:model', (_e, id, model) => chats.setModel(id, ModelChoiceSchema.parse(model)))
   handle('chats:mode', (_e, id, mode) => chats.setMode(id, mode))
@@ -576,6 +576,7 @@ function registerIpc() {
 
   // ship: the session toolbar's button, its flow per project folder
   handle('ship:start', (_e, chatId) => ship.ship(chatId))
+  handle('ship:review', (_e, chatId, reviewers, level, whole) => void ship.reviewAgain(chatId, reviewers.map((m) => ModelChoiceSchema.parse(m)), level ?? '', !!whole))
   handle('ship:get', (_e, projectId) => ship.getFlow(projectPath(projectId)))
   handle('ship:save', (_e, projectId, flow) => ship.saveFlow(projectPath(projectId), flow && ShipFlowSchema.parse(flow)))
 
@@ -756,7 +757,7 @@ async function phoneChat(projectId: string, text: string, images: string[]) {
   const meta = chats.createChat(projectId, model, last?.work ?? last?.mode ?? 'auto', { title: 'New chat' })
   if (projectId === QUICK) chats.send('quick:changed', null)
   chats.send('phone:opened', meta)
-  chats.sendSafe(meta.id, text, images)
+  chats.sendSafe(meta.id, text, images, true) // typed on the phone
   return meta
 }
 

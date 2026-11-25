@@ -115,6 +115,12 @@ export function logOf(id: string): LogEntry[] {
 
 /** A line from the app in the chat (a loop's verdicts). */
 export const noteIn = (id: string, text: string) => append(id, { t: 'notice', text, ts: Date.now() })
+/** A review the app ran, as the chat's review card (what Claude's ReportFindings shows). */
+export function findingsIn(id: string, input: object) {
+  const tid = randomUUID()
+  append(id, { t: 'tool_start', id: tid, name: 'ReportFindings', summary: '', input, ts: Date.now() } as LogEntry)
+  append(id, { t: 'tool_result', id: tid, ok: true, summary: '', ts: Date.now() })
+}
 /** /ship's pull request merged: the line, and under it the offer to mark the chat done and start fresh. */
 export const shippedIn = (id: string, text: string, shipped: { pr: number; url: string }) => append(id, { t: 'notice', text, shipped, ts: Date.now() })
 /** The agent's emoji under your last message (its React tool). */
@@ -788,7 +794,8 @@ function tellOutdated(id: string, account: Account, cwd: string) {
 }
 
 /** One user turn: route it to the chat's current account, resuming or seeding as needed. */
-export async function sendMessage(id: string, text: string, opts: { raw?: boolean; images?: string[] } = {}): Promise<void> {
+/** `typed`: the user typed it (the composer, the phone, a send they scheduled), which /ship asks for. */
+export async function sendMessage(id: string, text: string, opts: { raw?: boolean; images?: string[]; typed?: boolean } = {}): Promise<void> {
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
   if (!meta || !account) return send('chat:error', { chatId: id, text: t('That account no longer exists. Pick another model.') })
@@ -822,15 +829,27 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     return append(id, { t: 'notice', text: meta.mode === 'plan' ? t('Left plan mode.') : t('Plan mode: the agent plans and makes no edits. /plan again to leave.'), ts: Date.now() })
   }
   // /ship: the app ships, then the chat reviews the pull request and looks after it; /ship stop ends that
-  const shipArg = slash && /^\/ship(?:\s|$)/.test(text.trim()) ? shipping.shipArgs(text.trim().slice(5)) : undefined
+  const [, shipCmd, steward] = (slash && /^\/(ship(:steward)?)(?:\s|$)/.exec(text.trim())) || []
+  const shipArg = shipCmd ? shipping.shipArgs(text.trim().slice(shipCmd.length + 1), !!steward) : undefined
   if (shipArg !== undefined) {
     append(id, { t: 'user', text: text.trim(), ts: Date.now() })
-    if (shipArg && !shipArg.stop) {
-      if (Math.random() < 1 / 3) append(id, { t: 'react', emoji: '🫡', say: true, ts: Date.now() }) // now and then, a salute under /ship
-      return void shipping.shipAndWatch(id, shipArg.level, shipArg.url)
+    if (!shipArg) return noteIn(id, steward ? t('Usage: /ship:steward [pull request number or URL] [+bot ...] | stop | terms. Watches the pull request without reviewing it first.') : t('Usage: /ship [low|medium|high|xhigh|max] [pull request number or URL] [+bot ...] | stop | terms. +bot also reads that bot’s comments.'))
+    if (shipArg.terms) return noteIn(id, shipping.TERMS())
+    if (shipArg.stop) {
+      const n = sessionLoops.unwatch(id)
+      return noteIn(id, n ? t('Stopped watching #{n}. /ship watches it again.', { n }) : t('No pull request is being watched here.'))
     }
-    const n = shipArg ? sessionLoops.unwatch(id) : undefined
-    return noteIn(id, !shipArg ? t('Usage: /ship [low|medium|high|xhigh|max] [pull request URL], or /ship stop to stop watching its pull request.') : n ? t('Stopped watching #{n}. /ship watches it again.', { n }) : t('No pull request is being watched here.'))
+    // it commits and pushes as you: only from a line you typed, never from a loop, a schedule, a workflow or an agent
+    if (!opts.typed) return noteIn(id, t('Nothing started: /ship runs only from a message you type yourself.'))
+    if (shipArg.review) {
+      // /ship review [level] [+agent ...]: this chat's agent and the ones named read it again
+      const named = shipArg.bots.map((b) => [b, shipping.reviewerOf(b, shipArg.level)] as const)
+      const gone = named.filter(([, m]) => !m).map(([b]) => b)
+      if (gone.length) return noteIn(id, t('No agent account named {names}. Name one by its agent (codex, claude) or its label.', { names: gone.join(', ') }))
+      return void shipping.reviewAgain(id, [meta.model, ...named.map(([, m]) => m!)], shipArg.level)
+    }
+    if (Math.random() < 1 / 3) append(id, { t: 'react', emoji: '🫡', say: true, ts: Date.now() }) // now and then, a salute under /ship
+    return void shipping.shipAndWatch(id, shipArg, !!steward)
   }
   const [, cmd, arg = ''] = text.trim().match(/^\/(help|memory|export|add-dir)(?:\s+([\s\S]*))?$/) ?? []
   if (slash && cmd) return appCommand(id, meta, account, cwd, cmd, arg.trim())
@@ -1054,7 +1073,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
  * drops the thread and the next turn starts fresh with the handoff pack (older turns condensed).
  */
 /** For fire-and-forget callers (IPC, MCP): a failure shows in the chat instead of vanishing as an unhandled rejection. */
-export const sendSafe = (id: string, text: string, images?: string[]) => void sendMessage(id, text, { images }).catch((err) => send('chat:error', { chatId: id, text: err?.message ?? String(err) }))
+export const sendSafe = (id: string, text: string, images?: string[], typed?: boolean) => void sendMessage(id, text, { images, typed }).catch((err) => send('chat:error', { chatId: id, text: err?.message ?? String(err) }))
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
 /** Send later: keeps the prompt on the chat (so it outlives a restart) and sends it at `at`; `at` 0 cancels. */
 export function schedule(id: string, at: number, text = '', images?: string[]) {
@@ -1074,7 +1093,7 @@ function arm(id: string) {
     if (Date.now() < s.at) return arm(id)
     if (isBusy(id)) return timers.set(id, setTimeout(() => arm(id), 30_000)) // the turn running goes first
     update(id, { scheduled: undefined })
-    sendSafe(id, s.text, s.images)
+    sendSafe(id, s.text, s.images, true) // the user wrote it, to go later
   }, Math.min(Math.max(0, s.at - Date.now()), 2 ** 31 - 1)))
 }
 /** At launch: each chat's prompt set for later, one that came due while the app was closed goes now. */

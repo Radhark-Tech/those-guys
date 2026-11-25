@@ -90,6 +90,10 @@ The pink sailboat beside Done. The chat's model drafts the PR name, commit messa
 
 `/ship <pull request URL>` looks after a pull request that's already open, pushing nothing: the chat reviews it and the app watches it the same way. Your checkout never changes branch: when it's on another one, the pull request's branch gets a worktree of its own, removed once the watch ends. A pull request from a fork or another repository is reviewed only.
 
+`/ship [low|…|max] [<pr#>|<pr url>|stop|terms] [+bot ...]`: `+coderabbitai` (any GitHub bot) also wakes the chat for that bot's comments, which are ignored otherwise; `+codex` (one of your agent accounts) adds it as a reviewer. `/ship:steward` only watches, with no review first. `/ship terms` lists what it does and never does: it runs only from a message you type (never a loop, a schedule or an agent), never forces a push and stops when GitHub has commits your branch lacks, and refuses a branch that tracks another remote or name, an odd branch name, or an origin that is a fork.
+
+**Review again** (on the /ship row over the composer, or `/ship review [level] [+agent ...]`) has other agents read the pull request: tick Codex next to this chat's Claude, say. They only read, in parallel; their findings come back as one review card, each marked with who found it, and this chat's own agent fixes what's real and pushes. From the second round on they read only what changed since the last one.
+
 While it watches, a row over the composer shows the loop: a ring that fills until the app looks again (every two minutes), the pull request as a link, how it stands (checks running, failing, ready to merge) and Stop; a click opens its checks by name and why each pass woke. The review keeps one card: its findings turn to Fixing, then Fixed or Skipped, in place. Once the pull request is merged, the chat offers Start fresh (a new session, no handoff) or Hand off & start fresh: the new session starts from a brief of this one, written behind the scenes like the hand-off of a full chat, plus what merged and what the review left open.
 
 ### Reactions

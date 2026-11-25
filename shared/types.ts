@@ -315,7 +315,9 @@ export const SHIP_TURN = /^(?:Scheduled check-in|Review) · #\d+[^\n]*(?=\n)/
 /** One /loop job of a chat. `last`: the minute it last matched; `due`: matched while the chat was busy, sent once it's free. `watch`: /ship's, due when its pull request changes instead of at a time. */
 export type ChatCron = { id: string; prompt: string; cron?: string; at?: number; recurring: boolean; createdAt: number; last?: string; due?: true; watch?: PrWatch }
 /** A pull request /ship watches from a chat, in `cwd`: how it stood when last looked at (`snap`), the turns it has woken (`passes`), `fresh` while what the last turn did to it (its push, its replies) isn't in `snap` yet, and `log`: why each of those turns woke. */
-export type PrWatch = { pr: number; url: string; cwd: string; snap?: PrSnap; passes: number; fresh?: true; log?: string[]; tree?: PrTree }
+export type PrWatch = { pr: number; url: string; cwd: string; snap?: PrSnap; passes: number; fresh?: true; log?: string[]; tree?: PrTree; bots?: string[]; reviewed?: string; rounds?: number; readOnly?: true } // readOnly: not checked out here (another repository, a fork): read, never changed
+/** One finding of a review the app ran (/ship's review again): who found it in `by`, the rest as ReportFindings has it. */
+export type ReviewFinding = { file: string; line?: number; summary: string; short_summary?: string; failure_scenario?: string; by?: string[]; outcome?: 'fixed' | 'skipped' | 'no_change_needed' }
 /** Where a pull request given to /ship by its URL is worked on when the chat's checkout is on another branch: a worktree (`dir`, detached at the head of `branch`), removed when the watch ends. */
 export type PrTree = { dir: string; branch: string }
 /** What a watch compares: open or not, the head commit, its checks, a conflict with the base, and how many comments and reviews it has. */

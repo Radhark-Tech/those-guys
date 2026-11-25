@@ -3,6 +3,8 @@ import { describe, it, expect, test, vi } from 'vitest'
 vi.mock('../sidecar/host', () => ({ Window: { ofPage: () => null }, notify: () => {}, desktop: {} }))
 const store = vi.hoisted(() => ({ save: vi.fn(), appendLine: vi.fn(), appendLineAsync: vi.fn(async (_f: string, _e: unknown) => {}), flushAppends: vi.fn(async () => {}) }))
 vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: store.save, appendLine: store.appendLine, appendLineAsync: store.appendLineAsync, flushAppends: store.flushAppends, appending: () => false, readLines: () => [], dataDir: () => '/nonexistent-tg-test' }))
+const shipAndWatch = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('./ship', async (orig) => ({ ...(await orig<typeof import('./ship')>()), shipAndWatch }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => ({ id, provider: id === 'codex' ? 'codex' : 'claude', label: 'a' }) }))
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
 const runClaude = vi.hoisted(() => vi.fn(async (o: any) => o.emit({ t: 'turn_end' })))
@@ -460,6 +462,24 @@ test("Claude: don't ask again for an MCP tool holds for the chat, whatever its i
   await answer('allow', 5)
   await done
   expect(prompts().slice(3).some((e) => e.t === 'permission' && e.forever)).toBe(false)
+})
+
+test('/ship starts only from a line the user typed; terms, stop and a bad line answer without starting', async () => {
+  attach({ isDestroyed: () => false, send: vi.fn() } as any)
+  setProjectResolver(() => '/repo')
+  const chat = createChat('p', { accountId: 'a1', model: 'm', effort: 'low' })
+  const notes = () => getChat(chat.id).entries.flatMap((e) => (e.t === 'notice' ? [e.text] : []))
+  await sendMessage(chat.id, '/ship high') // a loop, a schedule, an agent
+  expect(shipAndWatch).not.toHaveBeenCalled()
+  expect(notes().at(-1)).toMatch(/only from a message you type/)
+  await sendMessage(chat.id, '/ship:steward 12 +coderabbitai', { typed: true })
+  expect(shipAndWatch).toHaveBeenLastCalledWith(chat.id, { pr: 12, bots: ['coderabbitai'] }, true)
+  await sendMessage(chat.id, '/ship terms')
+  expect(notes().at(-1)).toMatch(/^\/ship, in full:/)
+  await sendMessage(chat.id, '/ship whatever', { typed: true })
+  expect(notes().at(-1)).toMatch(/^Usage: \/ship /)
+  expect(shipAndWatch).toHaveBeenCalledTimes(1)
+  expect(runClaude).not.toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.stringContaining('/ship') }))
 })
 
 describe('Desk organization and sources', () => {

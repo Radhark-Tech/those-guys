@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import { useApp } from '../state/store'
+import { useApp, acctColor, modelLabel } from '../state/store'
+import type { ModelChoice } from '../../shared/types'
+import { AGENT_NAME } from '../../shared/types'
 import { call } from '../api'
 import { t } from '../../shared/i18n'
 
@@ -13,6 +15,7 @@ const C = 2 * Math.PI * 6 // the ring's length
 export function ShipDock({ chatId, busy }: { chatId: string; busy: boolean }) {
   const job = useApp((s) => s.chats[chatId]?.meta.crons?.find((c) => c.watch))
   const [open, setOpen] = useState(false)
+  const [rev, setRev] = useState(false)
   const [now, setNow] = useState(() => new Date())
   const w = job?.watch
   const idle = !!w && !busy
@@ -50,8 +53,10 @@ export function ShipDock({ chatId, busy }: { chatId: string; busy: boolean }) {
         </a>
         <button className="st" aria-expanded={open} title={t('Checks and passes')}>{status}</button>
         <span className="nx">{busy ? '' : kind === 'ok' ? t('merging is yours') : t('looks again in {time}', { time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` })}</span>
+        {!busy && <button className={rev ? 'rv on' : 'rv'} aria-expanded={rev} onClick={(e) => { e.stopPropagation(); setRev(!rev) }}>{t('Review again')}</button>}
         <button className="stop" title={t('Stop watching this pull request')} onClick={(e) => { e.stopPropagation(); void call('loops:cancel', chatId, job.id) }}>{t('Stop')}</button>
       </div>
+      {rev && !busy && <ReviewAgain chatId={chatId} pr={w.pr} readOnly={!!w.readOnly} onDone={() => setRev(false)} />}
       {open && (
         <div className="dkx">
           <section>
@@ -65,6 +70,62 @@ export function ShipDock({ chatId, busy }: { chatId: string; busy: boolean }) {
           </section>
         </div>
       )}
+    </div>
+  )
+}
+
+const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max']
+const KEY = 'tg.shipReviewers' // the reviewers last picked, by project
+/**
+ * Review again: which agents read the pull request (this chat's own is in by default; any other account adds a second
+ * read) and how hard. They only read; this chat's agent fixes what they find. Round 2 on reads only what changed.
+ */
+function ReviewAgain({ chatId, pr, readOnly, onDone }: { chatId: string; pr: number; readOnly: boolean; onDone: () => void }) {
+  const meta = useApp((s) => s.chats[chatId]?.meta)
+  const accounts = useApp((s) => s.accounts)
+  const pid = meta?.projectId ?? ''
+  const saved = (() => { try { return (JSON.parse(localStorage.getItem(KEY) ?? '{}')[pid] ?? null) as string[] | null } catch { return null } })()
+  const [on, setOn] = useState<string[]>(() => saved ?? [meta?.model.accountId ?? ''])
+  const [level, setLevel] = useState(meta?.model.effort && LEVELS.includes(meta.model.effort) ? meta.model.effort : 'high')
+  const [whole, setWhole] = useState(false)
+  if (!meta) return null
+  // the chat's own model for its account; each other account on its default
+  const choice = (id: string): ModelChoice | undefined => {
+    if (id === meta.model.accountId) return { ...meta.model, effort: level }
+    const a = accounts.find((x) => x.account.id === id)
+    const m = a && (a.models.find((x) => x.id === a.default) ?? a.models[0])
+    return a && m ? { accountId: id, model: m.id, effort: m.efforts.includes(level) ? level : m.efforts.at(-1) ?? level } : undefined
+  }
+  const go = () => {
+    const reviewers = on.flatMap((id) => choice(id) ?? [])
+    if (!reviewers.length) return
+    try { localStorage.setItem(KEY, JSON.stringify({ ...JSON.parse(localStorage.getItem(KEY) ?? '{}'), [pid]: on })) } catch {}
+    onDone()
+    void call('ship:review', chatId, reviewers, level, whole)
+  }
+  return (
+    <div className="dkr" onClick={(e) => e.stopPropagation()}>
+      <p>{readOnly ? t('They only read #{n}. It isn’t checked out here, so nothing is fixed from this chat.', { n: pr }) : t('They only read #{n}; this chat fixes what’s real and pushes.', { n: pr })}</p>
+      {accounts.map(({ account: a }) => {
+        const m = choice(a.id)
+        return m && (
+          <label key={a.id} className="who">
+            <input type="checkbox" checked={on.includes(a.id)} onChange={(e) => setOn(e.target.checked ? [...on, a.id] : on.filter((x) => x !== a.id))} />
+            <i style={{ background: `var(${acctColor(a.id)})` }} />
+            <b>{AGENT_NAME[a.provider].replace(' Code', '')}</b>
+            <span>{modelLabel({ ...m, effort: '' })}</span>
+            {a.id === meta.model.accountId && <em>{t('this chat')}</em>}
+          </label>
+        )
+      })}
+      <div className="lv">
+        <span>{t('Effort')}</span>
+        {LEVELS.map((l) => <button key={l} className={l === level ? 'on' : ''} onClick={() => setLevel(l)}>{l}</button>)}
+      </div>
+      <div className="ft">
+        {!readOnly && <label><input type="checkbox" checked={whole} onChange={(e) => setWhole(e.target.checked)} />{t('The whole pull request, not only what changed since the last review')}</label>}
+        <button className="btn pri" disabled={!on.some((id) => choice(id))} onClick={go}>{t('Review')}</button>
+      </div>
     </div>
   )
 }

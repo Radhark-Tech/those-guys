@@ -191,8 +191,9 @@ const skipped = new Map<string, number>()
 const where = new Map<string, { mtime: number; cwd: string }>()
 
 // Sessions left behind by the app's old follow-up-suggestion runs; they aren't the user's.
-// ponytail: that feature is gone, drop this once those sessions age out of the 30-day window.
-const ours = (title: string) => title.startsWith('You just had this exchange with the user')
+// ponytail: that feature is gone, drop its prefix once those sessions age out of the 30-day window.
+// And /ship's reviewers (ship.ts REVIEWER): read-only runs in the project folder, not chats.
+const ours = (title: string) => title.startsWith('You just had this exchange with the user') || title.startsWith('You review pull request #')
 const within = (dir: string, p: string) => {
   const r = relative(dir, p)
   return !r.startsWith('..') && !isAbsolute(r)

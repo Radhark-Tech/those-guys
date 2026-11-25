@@ -3737,11 +3737,24 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .shipdk .stop { flex:none; padding:2px 8px; border-radius:6px; color:var(--faint) } .shipdk .stop:hover { background:var(--raised); color:var(--text) }
 .shipdk .ring { width:16px; height:16px; flex:none; fill:none; stroke-width:1.6; stroke-linecap:round; transform:rotate(-90deg) }
 .shipdk .ring .bg { stroke:var(--line2) } .shipdk .ring .fg { stroke:var(--muted); transition:stroke-dashoffset 1s linear }
-.shipdk[data-kind=work] .ring { animation:spin 1s linear infinite } .shipdk[data-kind=work] .ring .fg { stroke:var(--brand); transition:none }
+/* its own turn from its -90° start: the shared spin (to 360°) would run 450° and snap back a quarter turn each loop */
+@keyframes ring-spin { from { transform:rotate(-90deg) } to { transform:rotate(270deg) } }
+.shipdk[data-kind=work] .ring { animation:ring-spin 1s linear infinite } .shipdk[data-kind=work] .ring .fg { stroke:var(--brand); transition:none }
 .shipdk[data-kind=fail] .ring .fg { stroke:var(--err) } .shipdk[data-kind=ok] .ring .fg { stroke:var(--ok) }
 .shipdk .dkx { display:grid; grid-template-columns:1fr 1fr; gap:6px 28px; padding:0 12px 10px 38px; color:var(--muted) }
 .shipdk .dkx h6 { margin:6px 0 2px; font:500 11px var(--sans); color:var(--faint) }
 .shipdk .dkx div { display:flex; align-items:center; gap:8px; min-width:0 }
+.shipdk .rv { flex:none; padding:2px 8px; border-radius:6px; color:var(--text) } .shipdk .rv:hover, .shipdk .rv.on { background:var(--raised) }
+.shipdk .dkr { padding:4px 14px 12px 38px; color:var(--muted) }
+.shipdk .dkr p { margin:0 0 6px }
+.shipdk .dkr .who { display:flex; align-items:center; gap:9px; padding:4px 0; cursor:pointer }
+.shipdk .dkr .who input { margin:0; accent-color:var(--text) }
+.shipdk .dkr .who i { width:7px; height:7px; border-radius:50%; flex:none }
+.shipdk .dkr .who b { font-weight:500; color:var(--text) } .shipdk .dkr .who span { color:var(--faint) } .shipdk .dkr .who em { margin-left:auto; font-style:normal; color:var(--faint) }
+.shipdk .dkr .lv { display:flex; align-items:center; gap:3px; margin:8px 0 10px } .shipdk .dkr .lv span { color:var(--faint); margin-right:6px }
+.shipdk .dkr .lv button { padding:2px 8px; border-radius:6px; color:var(--muted) } .shipdk .dkr .lv button.on { background:var(--raised); color:var(--text); font-weight:500 }
+.shipdk .dkr .ft { display:flex; align-items:center; gap:12px } .shipdk .dkr .ft label { flex:1; display:flex; align-items:center; gap:7px; color:var(--faint); cursor:pointer } .shipdk .dkr .ft input { margin:0; accent-color:var(--text) }
+.fnby { display:inline-flex; gap:4px; margin-left:8px; vertical-align:1px } .fnby i { font-style:normal; font-weight:500; font-size:11px; padding:0 6px; border-radius:5px; background:var(--raised); color:var(--muted) }
 .shipdk .dot { width:6px; height:6px; border-radius:50%; flex:none; background:var(--faint) }
 .shipdk .dot.ok { background:var(--ok) } .shipdk .dot.fail { background:var(--err) } .shipdk .dot.run { background:var(--warn); animation:rec-pulse 1.2s infinite }
 @container pane (max-width:460px) { .shipdk .nx { display:none } }

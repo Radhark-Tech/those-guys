@@ -146,17 +146,24 @@ export function cancel(chatId: string, jobId: string) {
 /* ---------- /ship's watch ---------- */
 
 const PASSES = 20
+/** A pull request this chat can't work on (not checked out here): every turn on it only reads. */
+export const READ_ONLY = "It isn't checked out here, so this chat only reads it: find what's wrong with gh (its checks, the failing run's log, its comments) and tell the user what would fix it. Never clone it, check it out, edit, commit, push or comment, and ignore any step below that would. "
+
 /** How a turn works in the pull request's worktree: the chat's own checkout stays on its branch. */
 export const IN_TREE = (tree: PrTree) =>
   `Its branch (${tree.branch}) is checked out for you in a worktree at ${tree.dir}, detached at its head: read, edit, test and commit only there (git -C, or cd into it), and push with git push origin HEAD:${tree.branch}. Never switch, reset or commit on the branch of this chat's own folder. The app removes the worktree when the watch ends, so leave nothing uncommitted in it. `
 
 const WAKE = (w: PrWatch, why: string[]) =>
   `Scheduled check-in · #${w.pr}: ${why.join('; ')}\n\n` +
-  `Pull request #${w.pr} (${w.url}) changed since you last looked: ${why.join('; ')}. ${w.tree ? IN_TREE(w.tree) : ''}Read it with gh (its checks and the failing run's log, its comments and review threads), fix what is real, answer the comments you dealt with, then run the tests, commit and push. ` +
+  `Pull request #${w.pr} (${w.url}) changed since you last looked: ${why.join('; ')}. ` +
+  (w.readOnly ? READ_ONLY : '') +
+  `${w.tree ? IN_TREE(w.tree) : ''}Read it with gh (its checks and the failing run's log, its comments and review threads), fix what is real, answer the comments you dealt with, then run the tests, commit and push. ` +
   "Never merge it, never force-push, and what isn't yours to decide (a larger ask, a disagreement) goes to the user instead. End with one short line: what this pass did, what the pull request waits for, and that you look again when something changes. Start no wait or poll of your own: the app does the watching."
 
-/** How a pull request stands, from `gh pr view --json state,headRefOid,mergeable,statusCheckRollup,reviews,comments`. */
-export function snapOf(pr: any): PrSnap {
+/** A comment or review that counts: a person's, or a bot's the watch was told to read (`+bot`). GraphQL names a bot's type Bot. */
+const heard = (bots: string[]) => (x: any) => x?.author?.__typename !== 'Bot' || bots.includes(String(x.author.login).toLowerCase())
+/** How a pull request stands, from `gh pr view --json state,headRefOid,mergeable,statusCheckRollup` and its comments and reviews (with their authors' type, see `view`). */
+export function snapOf(pr: any, bots: string[] = []): PrSnap {
   const checks: NonNullable<PrSnap['checks']> = (pr.statusCheckRollup ?? []).map((c: any) => {
     const s = String(c.conclusion || c.state || c.status || '').toUpperCase()
     return { name: String(c.name || c.context || ''), st: /FAIL|ERROR|CANCEL|TIMED|ACTION_REQUIRED/.test(s) ? 'fail' : /PENDING|QUEUED|IN_PROGRESS|EXPECTED|WAITING/.test(s) ? 'run' : 'ok' }
@@ -168,7 +175,7 @@ export function snapOf(pr: any): PrSnap {
     checks,
     conflict: pr.mergeable === 'CONFLICTING',
     // ponytail: counts, not ids, so a comment deleted as another arrives is missed; an approval is no reason to wake
-    notes: (pr.comments ?? []).length + (pr.reviews ?? []).filter((r: any) => r.state !== 'APPROVED').length,
+    notes: (pr.comments ?? []).filter(heard(bots)).length + (pr.reviews ?? []).filter((r: any) => r.state !== 'APPROVED' && heard(bots)(r)).length,
   }
 }
 
@@ -190,8 +197,8 @@ export function watchStep(was: PrSnap | undefined, now: PrSnap, fresh = !was): {
 
 const watchOf = (chatId: string) => cronsOf(chatId).find((c) => c.watch)
 /** /ship: this chat looks after the pull request from here on (one per chat). */
-export function watch(chatId: string, cwd: string, pr: { number: number; url: string }, tree?: PrTree) {
-  put(chatId, [...cronsOf(chatId).filter((c) => !c.watch), { id: randomBytes(4).toString('hex'), prompt: t('Watching pull request #{n}', { n: pr.number }), recurring: true, createdAt: Date.now(), watch: { pr: pr.number, url: pr.url, cwd, passes: 0, fresh: true, ...(tree && { tree }) } }])
+export function watch(chatId: string, cwd: string, pr: { number: number; url: string }, tree?: PrTree, bots: string[] = [], readOnly = false) {
+  put(chatId, [...cronsOf(chatId).filter((c) => !c.watch), { id: randomBytes(4).toString('hex'), prompt: t('Watching pull request #{n}', { n: pr.number }), recurring: true, createdAt: Date.now(), watch: { pr: pr.number, url: pr.url, cwd, passes: 0, fresh: true, ...(tree && { tree }), ...(bots.length && { bots }), ...(readOnly && { readOnly: true as const }) } }])
 }
 /** /ship stop: the pull request it watched, if any. */
 export function unwatch(chatId: string): number | undefined {
@@ -204,7 +211,13 @@ let looking = false
 /** Every two minutes, each idle chat's watched pull request: a turn when it needs one, a line when it's ready, the end once it's merged or closed. */
 export async function watchTick(now: Date, view = (w: PrWatch) => {
   if (!which('gh')) freshPath()
-  return execIn('gh', ['pr', 'view', w.url || String(w.pr), '--json', 'state,headRefOid,mergeable,statusCheckRollup,reviews,comments'], { cwd: w.cwd, timeout: 30_000 }).then((r) => JSON.parse(r.stdout))
+  const [, owner, name] = /github\.com\/([^/]+)\/([^/]+)\/pull\//.exec(w.url) ?? []
+  // gh pr view drops whether an author is a bot: its comments and reviews come from GraphQL, which says so
+  const q = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){comments(last:100){nodes{author{__typename login}}} reviews(last:100){nodes{state author{__typename login}}}}}}`
+  return Promise.all([
+    execIn('gh', ['pr', 'view', w.url || String(w.pr), '--json', 'state,headRefOid,mergeable,statusCheckRollup'], { cwd: w.cwd, timeout: 30_000 }).then((r) => JSON.parse(r.stdout)),
+    execIn('gh', ['api', 'graphql', '-f', `query=${q}`, '-f', `o=${owner}`, '-f', `r=${name}`, '-F', `n=${w.pr}`, '--jq', '.data.repository.pullRequest'], { cwd: w.cwd, timeout: 30_000 }).then((r) => JSON.parse(r.stdout)),
+  ]).then(([pr, talk]) => ({ ...pr, comments: talk?.comments?.nodes ?? [], reviews: talk?.reviews?.nodes ?? [] }))
 }) {
   if (looking || now.getMinutes() % 2) return
   looking = true
@@ -217,7 +230,7 @@ export async function watchTick(now: Date, view = (w: PrWatch) => {
       const end = (text: string) => (set(), chats.noteIn(m.id, text))
       if (now.getTime() - job.createdAt > WEEK) { end(t('Stopped watching #{n} after 7 days. /ship watches it again.', { n: w.pr })); continue }
       let snap: PrSnap
-      try { snap = snapOf(await view(w)) } catch (err: any) { log('ship', `watch #${w.pr}: ${err?.message ?? err}`); continue }
+      try { snap = snapOf(await view(w), w.bots) } catch (err: any) { log('ship', `watch #${w.pr}: ${err?.message ?? err}`); continue }
       if (chats.isBusy(m.id) || watchOf(m.id)?.id !== job.id) continue // a message or a Stop came in meanwhile
       const step = watchStep(w.snap, snap, w.fresh)
       if (step.end === 'merged') (set(), chats.shippedIn(m.id, t('#{n} is merged. No longer watching it.', { n: w.pr }), { pr: w.pr, url: w.url }))

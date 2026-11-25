@@ -378,6 +378,8 @@ export interface Calls {
 
   /** The toolbar's Ship: its questions run in this chat; resolves once it's over. */
   'ship:start': (chatId: string) => void
+  /** /ship's pull request read again by these reviewers (any agent accounts), then fixed by the chat's own agent. `whole`: all of it, not only what changed since the last round. */
+  'ship:review': (chatId: string, reviewers: ModelChoice[], level?: string, whole?: boolean) => void
   /** A project's Ship flow; the default one (saved: false) until it's saved. */
   'ship:get': (projectId: string) => { flow: ShipFlow; saved: boolean }
   /** Save a project's Ship flow; none goes back to the default. */
@@ -812,6 +814,7 @@ export const ARGS: { [K in CallName]: string } = {
   'teams:delete': 's',
   'teams:build': 's o o?',
   'ship:start': 's',
+  'ship:review': 's o[] s? b?',
   'ship:get': 's',
   'ship:save': 's o?',
   'tasks:list': '',

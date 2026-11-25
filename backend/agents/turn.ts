@@ -16,10 +16,10 @@ export const runAgent = (o: RunOptions) => RUN[o.account.provider](o)
  * One read-only turn on the picked agent, nothing saved: it may look around `cwd` but can't change it, and every
  * question or permission it asks for is declined. Its reply's text; stopped by `signal` or after 5 minutes.
  */
-export async function oneTurn(model: ModelChoice, cwd: string, prompt: string, signal?: AbortSignal): Promise<string> {
+export async function oneTurn(model: ModelChoice, cwd: string, prompt: string, signal?: AbortSignal, ms = 5 * 60_000): Promise<string> {
   const account = getAccount(model.accountId)
   if (!account) throw new Error(t('That agent account is gone. Pick another.'))
-  const timeout = AbortSignal.timeout(5 * 60_000)
+  const timeout = AbortSignal.timeout(ms)
   let reply = ''
   let failed = ''
   const o: RunOptions = {
