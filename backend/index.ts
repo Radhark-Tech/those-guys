@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { CONSOLE, FILES, QUICK, isPrPid, treeOf, type Project } from '../shared/types'
-import { ARGS, badArgs, GuideInstructionsSchema, LoopPartsSchema, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, QuickSendSchema, ReviewMarkSchema, ReviewMemorySchema, ShipFlowSchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
+import { ARGS, badArgs, GuideInstructionsSchema, LoopPartsSchema, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, QuickSendSchema, ReviewMarkSchema, ReviewMemorySchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
 import { load, save, withLock } from './store'
 import { host, onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
 import * as pty from './pty'
@@ -574,11 +574,10 @@ function registerIpc() {
   handle('teams:delete', (_e, id) => teams.deleteTeam(id))
   handle('teams:build', (_e, text, model, draft) => teams.buildTeam(text, ModelChoiceSchema.parse(model), draft && TeamDraftSchema.parse(draft)))
 
-  // ship: the session toolbar's button, its flow per project folder
-  handle('ship:start', (_e, chatId) => ship.ship(chatId))
+  // ship: /ship from a button (a worktree's Open PR), and Review again
+  handle('ship:start', (_e, chatId) => ship.shipAndWatch(chatId))
+  handle('ship:home', (_e, chatId, base) => ship.goHome(chatId, base))
   handle('ship:review', (_e, chatId, reviewers, level, whole) => void ship.reviewAgain(chatId, reviewers.map((m) => ModelChoiceSchema.parse(m)), level ?? '', !!whole))
-  handle('ship:get', (_e, projectId) => ship.getFlow(projectPath(projectId)))
-  handle('ship:save', (_e, projectId, flow) => ship.saveFlow(projectPath(projectId), flow && ShipFlowSchema.parse(flow)))
 
   // tasks: meetings' action items, your own in ~/those-guys/tasks.json, Jira and Linear read only
   handle('tasks:list', () => tasks.listTasks())
@@ -633,7 +632,7 @@ function registerIpc() {
   handle('meetings:summary', (_e, id, text) => meetings.saveSummary(id, text))
   handle('meetings:rename', (_e, id, to) => meetings.renameMeeting(id, to))
   handle('meetings:reveal', (_e, id) => meetings.revealMeeting(id))
-  handle('meetings:slack', (_e, id, channel, name, what) => meetings.toSlack(id, channel, name, what))
+  handle('meetings:slack', (_e, id, channel, name, what, skip) => meetings.toSlack(id, channel, name, what, skip))
   handle('slack:status', () => slack.slackStatus())
   handle('slack:connect', (_e, token) => slack.connectSlack(token))
   handle('slack:listen', (_e, token) => slack.listenSlack(token))

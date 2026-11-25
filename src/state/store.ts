@@ -112,7 +112,7 @@ export interface AppState {
   /** The workflow open in its view ('new' = the empty form), and the run shown next to it. */
   wfSel: { id: string | 'new' | null; chatId?: string }
   /** The Workflows view's tab: workflows, or teams (global, never mixed into the workflow list). */
-  wfTab: 'flows' | 'teams' | 'ship'
+  wfTab: 'flows' | 'teams'
   /** A loop's open tab, and the Skills view's (Teams moved there). */
   loopTab: 'build' | 'runs' | 'performance'
   skillsTab: 'skills' | 'teams'

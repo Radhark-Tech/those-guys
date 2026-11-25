@@ -200,7 +200,7 @@ export type AgentEvent =
   | { t: 'plan'; reqId: string; plan: string }
   | { t: 'steps'; items: PlanStep[] } // the agent's own plan, whole, each time it changes: Claude's todos, Codex's and OpenCode's plan
   | { t: 'plan_done'; reqId: string; reply: PlanReply }
-  | { t: 'notice'; text: string; update?: Provider; team?: boolean; shipped?: { pr: number; url: string } } // update: offers to update that agent's CLI; team: the team was left here; shipped: /ship's pull request merged, so the chat offers a fresh start
+  | { t: 'notice'; text: string; update?: Provider; team?: boolean; shipped?: { pr: number; url: string; base?: string } } // update: offers to update that agent's CLI; team: the team was left here; shipped: /ship's pull request merged, so the chat offers a fresh start
   | { t: 'turn_end'; ctx?: number; costUsd?: number; tokens?: number } // tokens: what the agent wrote in the turn, where it says
   | { t: 'workflow'; wf: WorkflowView } // kept in the log once the workflow ends; while it runs, sent live only
   | { t: 'bg'; bg: BgTask } // the same: kept once the command ends, sent live while it runs
@@ -565,8 +565,9 @@ export const meetingClock = (ms: number) => {
 
 /** A snapshot summary.md shows next to what was said about it, on its own line: ![what it shows](snapshots/hh-mm-ss.jpg). */
 export const SNAPSHOT_LINE = /^\s*!\[([^\]\n]*)\]\(snapshots\/(\d\d-\d\d-\d\d\.jpg)\)\s*$/
-/** summary.md without its snapshot lines, where only its text goes (search, calendar notes, plain-text Slack). */
-export const withoutSnapshots = (md: string) => md.split('\n').filter((l) => !SNAPSHOT_LINE.test(l)).join('\n').replace(/\n{3,}/g, '\n\n')
+/** summary.md without its snapshot lines, where only its text goes (search, calendar notes, plain-text Slack); with `only`, without just those files' lines. */
+export const withoutSnapshots = (md: string, only?: string[]) =>
+  md.split('\n').filter((l) => { const s = SNAPSHOT_LINE.exec(l); return !s || (!!only && !only.includes(s[2])) }).join('\n').replace(/\n{3,}/g, '\n\n')
 
 /** A transcript line: who (Me, Them; in an in-person meeting Room, or a name, with a ? when it's a guess), its clock, what was said. */
 export const TRANSCRIPT_LINE = /^\*\*([^*\n]+)\*\* \[(\d\d:\d\d:\d\d)\]: (.*)$/
@@ -780,24 +781,6 @@ export interface Worker {
   max?: number
 }
 
-/**
- * One step of a project's Ship flow (the toolbar's Ship button): a yes/no question in the chat, or `draft`, where the
- * chat's model drafts the PR name, commit message and description. `$branch`, `$base`, `$pr_name`, `$commit_message`
- * and `$pr_body` in the question are filled in; `no` is what answering No does.
- */
-export interface ShipStep {
-  kind: 'ship' | 'draft' | 'pr' | 'commit' | 'body' | 'isdraft' | 'custom'
-  header: string
-  question: string
-  no: 'stop' | 'skip' | 'redraft'
-}
-/** A project's Ship flow: its steps in order, the model that drafts (unset: the chat's own), notes for it, and draft PRs. */
-export interface ShipFlow {
-  steps: ShipStep[]
-  model?: ModelChoice
-  notes: string
-  draftPr: boolean
-}
 
 /**
  * A team is ~/those-guys/teams/<id>.md: an orchestrator (model, permission mode, instructions) and the workers it

@@ -17,11 +17,9 @@ import { RailIcon, type RailIconName } from './RailIcons'
 import type { BarItem, RailSection } from '../../shared/contracts'
 import { CONSOLE, DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../shared/types'
 import { CHAT_ICON, CLOCK, FORK_ICON, SHELL_ICON, TEAM_ICON, teamMenu, whenText } from '../panes/ChatPane'
-import { leaves } from '../panes/tree'
 import { TreeTabs, WorktreeList, chatInTree, useTrees } from '../panes/Worktree'
 import { dateLocale, t } from '../../shared/i18n'
 import { cloneName } from '../../shared/os'
-import { SHIP_ON } from '../workflows/Teams'
 
 // The project tab being dragged and the side it's from, for every side's strip: tabs reorder live as it passes their
 // midpoint, and the other side becomes where it drops.
@@ -685,31 +683,6 @@ function NamePop({ title, value, onDone }: { title: string; value: string; onDon
   )
 }
 
-const SAILBOAT = 'M22 18H2a4 4 0 0 0 4 4h12a4 4 0 0 0 4-4zM21 14 10 2 3 14h18zM10 2v16'
-/** Sessions whose Ship questions are open (the button shows a dot). */
-const useShipping = create<Record<string, true>>(() => ({}))
-
-/** Ship from a session: its focused chat, else its first one, else a new chat pane, asks the project's Ship questions. */
-async function shipFrom(pid: string, id: string) {
-  const w = get().ws[pid]
-  const s = w?.sessions.find((x) => x.id === id)
-  if (!s || useShipping.getState()[id]) return
-  const focused = s.focus != null ? w.panes[s.focus]?.chatId : undefined
-  const chatId = focused ?? leaves(s.tree).map((sid) => w.panes[sid]?.chatId).find(Boolean) ?? (await addPane(pid, 'chat'))?.chatId
-  if (!chatId) return
-  useShipping.setState({ [id]: true })
-  try {
-    await call('ship:start', chatId)
-  } catch (err) {
-    toast(errText(err))
-  } finally {
-    useShipping.setState((x) => {
-      const { [id]: _, ...rest } = x
-      return rest
-    }, true)
-  }
-}
-
 export function Toolbar({ pid }: { pid: string }) {
   const side = useContext(SideCtx)
   const s = useApp((st) => sideSession(st, side))
@@ -719,8 +692,6 @@ export function Toolbar({ pid }: { pid: string }) {
     return [cs.filter((c) => sum(c).needs).length, busy.length, busy[0] ? acctColor(busy[0].meta.model.accountId) : '--claude'] as const
   }))
   const shells = useApp((st) => s?.panes.filter((sid) => st.ws[pid].panes[sid]?.kind === 'shell').length ?? 0)
-  const repo = useApp((st) => st.git[pid]) !== null // unknown (not polled yet) counts as one
-  const shipping = useShipping((x) => !!s && !!x[s.id])
   const [editing, setEditing] = useState(false)
   const status = s?.done ? t('Done')
     : [
@@ -745,9 +716,6 @@ export function Toolbar({ pid }: { pid: string }) {
       <button className="ib addp" style={{ ['--c' as any]: 'var(--tunnel)' }} title={t('Add a chat, shell or team')} onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="2" y="4" width="20" height="16" rx="3" /><path d="M7 10l3 2-3 2M13 15h4" /></svg>{t('New terminal')}
       </button>
-      {SHIP_ON && <button className={`ib ship${shipping ? ' busy' : ''}`} aria-label={t('Ship')} title={repo ? undefined : t('Not a git repo')} onClick={() => s && shipFrom(pid, s.id)} disabled={!s || s.done || !repo}>
-        <svg className="g" viewBox="0 0 24 24" aria-hidden><path d={SAILBOAT} /></svg><span className="lbl">{t('SHIP!')}</span>
-      </button>}
       <button className="ib go" style={{ ['--c' as any]: 'var(--ok)' }} title={t('Finish this session and stop its shells')} onClick={() => askDone(pid)} disabled={!s || s.done}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><path d={CHECK} /></svg>{t('Done::button')}
       </button>

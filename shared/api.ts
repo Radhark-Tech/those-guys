@@ -1,6 +1,6 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, ShipFlow, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, SessionLoop, Brain, YouApps, SlackState, DeskCollection, DeskSource, DeskVersion } from './types'
+import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, SessionLoop, Brain, YouApps, SlackState, DeskCollection, DeskSource, DeskVersion } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t, type Lang } from './i18n'
 import type { PhoneState } from '../backend/phone'
@@ -379,11 +379,9 @@ export interface Calls {
   /** The toolbar's Ship: its questions run in this chat; resolves once it's over. */
   'ship:start': (chatId: string) => void
   /** /ship's pull request read again by these reviewers (any agent accounts), then fixed by the chat's own agent. `whole`: all of it, not only what changed since the last round. */
+  /** /ship's pull request merged: the chat's checkout goes back to `base` and pulls it. */
+  'ship:home': (chatId: string, base: string) => void
   'ship:review': (chatId: string, reviewers: ModelChoice[], level?: string, whole?: boolean) => void
-  /** A project's Ship flow; the default one (saved: false) until it's saved. */
-  'ship:get': (projectId: string) => { flow: ShipFlow; saved: boolean }
-  /** Save a project's Ship flow; none goes back to the default. */
-  'ship:save': (projectId: string, flow?: ShipFlow) => void
 
   /** Tasks: meetings' action items and your own (tasks.json), open or ticked this week. */
   'tasks:list': () => Task[]
@@ -444,7 +442,7 @@ export interface Calls {
   'cal:nudged': () => CalEvent | null
   'cal:dismiss': () => void
   /** Post the meeting's card (its name) to a Slack channel or a person's DM, with its summary in the thread. */
-  'meetings:slack': (id: string, channel: string, name: string, what?: 'short' | 'actions') => { link?: string; image: boolean }
+  'meetings:slack': (id: string, channel: string, name: string, what?: 'short' | 'actions', skip?: string[]) => { link?: string; image: boolean }
   /** The connected Slack workspace, or null. */
   'slack:status': () => SlackState | null
   /** Check an app-level token (xapp-, Socket Mode) with Slack, keep it and start hearing Slack. */
@@ -814,9 +812,8 @@ export const ARGS: { [K in CallName]: string } = {
   'teams:delete': 's',
   'teams:build': 's o o?',
   'ship:start': 's',
+  'ship:home': 's s',
   'ship:review': 's o[] s? b?',
-  'ship:get': 's',
-  'ship:save': 's o?',
   'tasks:list': '',
   'tasks:add': 's s?',
   'tasks:edit': 's o',
@@ -855,7 +852,7 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:summary': 's s',
   'meetings:rename': 's s',
   'meetings:reveal': 's',
-  'meetings:slack': 's s s s?',
+  'meetings:slack': 's s s s? s[]?',
   'slack:status': '',
   'slack:listen': 's',
   'slack:hi': '',
@@ -1091,17 +1088,6 @@ export const TeamSchema = z.object({
   workers,
   instructions: z.string(),
 })
-export const ShipFlowSchema = z.object({
-  steps: z.array(z.object({
-    kind: z.enum(['ship', 'draft', 'pr', 'commit', 'body', 'isdraft', 'custom']),
-    header: z.string().trim().max(40),
-    question: z.string().trim().max(500),
-    no: z.enum(['stop', 'skip', 'redraft']),
-  }).strict()).max(20),
-  model: ModelChoiceSchema.optional(),
-  notes: z.string().max(4000),
-  draftPr: z.boolean(),
-}).strict()
 export const TeamDraftSchema = z.object({
   name: z.string().trim().min(1).max(120),
   model: ModelChoiceSchema,

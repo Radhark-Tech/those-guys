@@ -122,7 +122,7 @@ export function findingsIn(id: string, input: object) {
   append(id, { t: 'tool_result', id: tid, ok: true, summary: '', ts: Date.now() })
 }
 /** /ship's pull request merged: the line, and under it the offer to mark the chat done and start fresh. */
-export const shippedIn = (id: string, text: string, shipped: { pr: number; url: string }) => append(id, { t: 'notice', text, shipped, ts: Date.now() })
+export const shippedIn = (id: string, text: string, shipped: { pr: number; url: string; base?: string }) => append(id, { t: 'notice', text, shipped, ts: Date.now() })
 /** The agent's emoji under your last message (its React tool). */
 export function react(id: string, emoji: string) {
   const log = logOf(id)
@@ -1031,7 +1031,8 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     await runAgent(o)
   } catch (err: any) {
     if (!ctrl.signal.aborted) log('agent:error', `${id} ${account.provider}: ${err?.stack ?? err}`) // a stop throws too: not an error
-    if (!ctrl.signal.aborted) emit({ t: 'error', text: err?.message ?? String(err) })
+    // an agent started in a folder that's gone (a removed worktree) fails with whatever its CLI says about the spawn: name the folder instead
+    if (!ctrl.signal.aborted) emit({ t: 'error', text: existsSync(o.cwd) ? err?.message ?? String(err) : t('Its folder is gone: {path}', { path: o.cwd }) })
   } finally {
     const how = ctrl.signal.aborted ? 'interrupted' : failed ? `failed: ${why}` : ended ? 'done' : 'no end'
     log('turn', `${id} ${account.provider} ${o.model ?? ''} ${o.effort ?? ''} ${o.mode} ${((Date.now() - t0) / 1000).toFixed(1)}s ${cost != null ? `$${cost.toFixed(3)} ` : ''}${how}`)

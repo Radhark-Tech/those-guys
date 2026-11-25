@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { Task } from './chats'
 
 // a real repo with a real (bare) origin; the chat, the drafting agent and gh are faked
-const fake = vi.hoisted(() => ({ answers: [] as (string | null)[], said: [] as string[], asked: [] as string[], drafts: [] as object[], prompts: [] as string[], gh: [] as string[][], cwd: '', merged: false, reviews: {} as Record<string, string>, crons: undefined as any, cards: [] as any[], sent: [] as string[], updates: [] as any[] }))
+const fake = vi.hoisted(() => ({ answers: [] as (string | null)[], said: [] as string[], asked: [] as string[], drafts: [] as object[], prompts: [] as string[], gh: [] as string[][], cwd: '', merged: false, was: '', reviews: {} as Record<string, string>, crons: undefined as any, cards: [] as any[], sent: [] as string[], updates: [] as any[] }))
 vi.mock('../sidecar/host', () => ({ desktop: {}, app: { path: () => tmpdir() } }))
 vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: () => {} }))
 vi.mock('./accounts', () => ({
@@ -27,11 +27,13 @@ vi.mock('./platform', async (orig) => {
       if (cmd !== 'gh') return real.execIn(cmd, args, o)
       fake.gh.push(args)
       if (args[1] === 'create') return Promise.resolve({ stdout: 'https://github.com/o/r/pull/7\n', stderr: '' })
+      if (args[1] === 'view' && fake.was && String(args.at(-1)).includes('headRefOid')) return Promise.resolve({ stdout: JSON.stringify({ number: 5, state: 'MERGED', headRefOid: fake.was }), stderr: '' })
       const opened = fake.gh.some((a) => a[1] === 'create')
       return args[1] === 'view' && opened && !fake.merged ? Promise.resolve({ stdout: JSON.stringify({ number: 7, title: 'Add the b file', url: 'u', state: 'OPEN' }), stderr: '' }) : Promise.reject(new Error('no pull requests found'))
     },
   }
 })
+vi.mock('./sessionLoops', async (orig) => ({ ...(await orig<typeof import('./sessionLoops')>()), watch: () => {} }))
 vi.mock('./chats', () => ({
   chatTask: async (_id: string, f: (k: Task) => Promise<void>) =>
     f({
@@ -48,16 +50,12 @@ vi.mock('./chats', () => ({
   findingsIn: (_id: string, input: any) => void fake.cards.push(input),
   allChats: () => [{ id: 'c1', model: { accountId: 'cl', model: 'opus', effort: 'high' }, crons: fake.crons }],
 }))
-import { ship, shipAndWatch, fill, mergeFindings, parseDraft, parseFindings, reviewerNames, reviewerOf, sameRepo, shipArgs } from './ship'
+import { goHome, shipAndWatch, mergeFindings, parseDraft, parseFindings, reviewerNames, reviewerOf, sameRepo, shipArgs } from './ship'
 
 const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' }
 const git = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, env }).toString().trim()
 
 describe('ship', () => {
-  it('fills $vars and leaves unknown ones', () => {
-    expect(fill('Ship $branch to $base? $nope', { branch: 'b', base: 'main' })).toBe('Ship b to main? $nope')
-  })
-
   it('reads what follows /ship: a level, a pull request URL, both, or stop', () => {
     const url = 'https://github.com/o/r/pull/59'
     expect(shipArgs('')).toEqual({ bots: [] })
@@ -103,61 +101,6 @@ describe('ship', () => {
     expect(() => parseDraft('nope')).toThrow(/wasn't a draft/)
   })
 
-  it('on main: asks, redrafts a declined name, takes a typed commit message, branches off, commits, pushes and opens the PR', async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tg-ship-')))
-    const r = (fake.cwd = join(root, 'work'))
-    git(root, 'init', '-q', '--bare', '-b', 'main', 'origin.git')
-    git(root, 'init', '-q', '-b', 'main', 'work')
-    for (const [k, v] of [['user.name', 't'], ['user.email', 't@t']]) git(r, 'config', k, v)
-    writeFileSync(join(r, 'a.txt'), 'one\n')
-    git(r, 'add', '.')
-    git(r, 'commit', '-qm', 'feat: first')
-    git(r, 'remote', 'add', 'origin', join(root, 'origin.git'))
-    git(r, 'push', '-q', '-u', 'origin', 'main')
-    git(r, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
-    writeFileSync(join(r, 'a.txt'), 'two\n')
-    writeFileSync(join(r, 'b.txt'), 'new file\n')
-
-    fake.drafts.push({ pr_name: 'Add b', commit_message: 'feat: add b\n\nWith a body.', pr_body: 'Adds b.' }, { pr_name: 'Add the b file' })
-    fake.answers.push('Yes', 'No', 'Yes', 'feat: b, typed')
-    await ship('c1')
-
-    expect(fake.asked).toEqual(['Do you want to ship branch main?', 'Shall we name this PR Add b?', 'Shall we name this PR Add the b file?', 'Shall we add the commit message feat: add b?\n\nWith a body.'])
-    expect(fake.prompts[0]).toContain('feat: first') // the base branch's style
-    expect(fake.prompts[0]).toContain('new file') // an untracked file's content
-    expect(fake.prompts[1]).toContain('turned down: pr name "Add b"')
-    expect(git(r, 'branch', '--show-current')).toBe('ship/add-the-b-file')
-    expect(git(r, 'log', '-1', '--format=%s')).toBe('feat: b, typed')
-    expect(git(r, 'status', '--porcelain')).toBe('')
-    expect(git(root, '--git-dir=origin.git', 'branch', '--list', 'ship/*')).toContain('ship/add-the-b-file')
-    expect(git(r, 'branch', '--show-current') && git(r, 'rev-parse', 'main')).toBe(git(root, '--git-dir=origin.git', 'rev-parse', 'main')) // main untouched
-    expect(fake.gh.at(-1)).toEqual(['pr', 'create', '--base', 'main', '--head', 'ship/add-the-b-file', '--title', 'Add the b file', '--body', 'Adds b.'])
-    expect(fake.said.at(-1)).toBe('Opened #7 Add the b file\nhttps://github.com/o/r/pull/7')
-
-    // nothing new since: told so, nothing asked
-    fake.asked.length = 0
-    await ship('c1')
-    expect(fake.asked).toEqual([])
-    expect(fake.said.at(-1)).toBe('Nothing new to ship: #7 has it all.')
-
-    // a change later goes to the open PR: no name asked, only the commit
-    writeFileSync(join(r, 'b.txt'), 'changed\n')
-    fake.drafts.push({ commit_message: 'fix: b' })
-    fake.answers.push('Yes', 'Yes')
-    await ship('c1')
-    expect(fake.asked).toEqual(['Do you want to ship branch ship/add-the-b-file?', 'Shall we add the commit message fix: b?'])
-    expect(git(root, '--git-dir=origin.git', 'log', '-1', '--format=%s', 'ship/add-the-b-file')).toBe('fix: b')
-    expect(fake.said.at(-1)).toBe('Pushed to #7 Add the b file\nu')
-
-    // merged on GitHub since, and this checkout hasn't fetched: nothing to ship, not a pull request GitHub refuses
-    fake.merged = true
-    git(root, '--git-dir=origin.git', 'update-ref', 'refs/heads/main', 'refs/heads/ship/add-the-b-file')
-    const calls = fake.gh.length
-    await ship('c1')
-    expect(fake.said.at(-1)).toBe("Nothing to ship: no changes, and no commits main doesn't have.")
-    expect(fake.gh.slice(calls).some((a) => a[1] === 'create')).toBe(false)
-  })
-
   it('/ship pushes nothing GitHub would lose, nor a branch it can’t push as it is', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'tg-shipguard-')))
     const r = (fake.cwd = join(root, 'work'))
@@ -186,6 +129,59 @@ describe('ship', () => {
     git(r, 'branch', '-q', '-u', 'origin/feat')
     await shipAndWatch('c1')
     expect(fake.said.at(-1)).toMatch(/^Nothing pushed\. side tracks origin\/feat/)
+  })
+
+  it('/ship on a branch whose pull request is merged: asks, then ships only what came after from a new branch off the base', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tg-shipmerged-')))
+    const r = (fake.cwd = join(root, 'work'))
+    git(root, 'init', '-q', '--bare', '-b', 'main', 'origin.git')
+    git(root, 'clone', '-q', 'origin.git', 'work')
+    for (const [k, v] of [['user.name', 't'], ['user.email', 't@t']]) git(r, 'config', k, v)
+    git(r, 'commit', '-q', '--allow-empty', '-m', 'one')
+    git(r, 'push', '-q', 'origin', 'HEAD:main')
+    git(r, 'switch', '-q', '-c', 'feat')
+    writeFileSync(join(r, 'a.txt'), 'a\n')
+    git(r, 'add', '.'); git(r, 'commit', '-q', '-m', 'a')
+    git(r, 'push', '-q', '-u', 'origin', 'feat')
+    fake.was = git(r, 'rev-parse', 'HEAD')
+    // squash-merged on GitHub: main has a's change in a commit of its own
+    git(root, 'clone', '-q', 'origin.git', 'other')
+    writeFileSync(join(root, 'other', 'a.txt'), 'a\n')
+    git(join(root, 'other'), 'add', '.')
+    git(join(root, 'other'), '-c', 'user.name=o', '-c', 'user.email=o@o', 'commit', '-q', '-m', 'a (#5)')
+    git(join(root, 'other'), 'push', '-q')
+    try {
+      // nothing since the merge: told so, nothing asked or opened
+      fake.asked.length = 0; fake.gh.length = 0
+      await shipAndWatch('c1')
+      expect(fake.said.at(-1)).toMatch(/^#5, this branch’s pull request, is merged already, and nothing here came after it/)
+      expect(fake.asked).toEqual([])
+      // a change since: declined, nothing happens
+      writeFileSync(join(r, 'b.txt'), 'b\n')
+      await shipAndWatch('c1')
+      expect(fake.asked).toEqual(['#5, this branch’s pull request, is merged already. Open a new one with what changed since?'])
+      expect(fake.said.at(-1)).toBe('Not shipped.')
+      expect(git(r, 'branch', '--show-current')).toBe('feat')
+      // accepted: a new branch off main holding only the new commit
+      fake.drafts.push({ pr_name: 'Add b', commit_message: 'feat: b', pr_body: 'Adds b.' })
+      fake.answers.push('New branch and pull request')
+      fake.prompts.length = 0
+      await shipAndWatch('c1')
+      expect(fake.prompts[0]).toContain('b.txt')
+      expect(fake.prompts[0]).not.toContain('a.txt') // the merged change isn't drafted again
+      expect(git(r, 'branch', '--show-current')).toBe('ship/add-b')
+      expect(git(r, 'log', '--format=%s', 'origin/main..HEAD')).toBe('feat: b')
+      expect(git(r, 'rev-parse', 'HEAD')).toBe(git(root, '--git-dir=origin.git', 'rev-parse', 'ship/add-b'))
+      expect(git(r, 'rev-parse', 'feat')).toBe(fake.was) // feat left as it was
+      expect(fake.gh.find((a) => a[1] === 'create')).toEqual(['pr', 'create', '--base', 'main', '--head', 'ship/add-b', '--title', 'Add b', '--body', 'Adds b.'])
+      // once it's merged, the card's way back: the base branch, pulled
+      await goHome('c1', 'main')
+      expect(git(r, 'branch', '--show-current')).toBe('main')
+      expect(git(r, 'rev-parse', 'HEAD')).toBe(git(root, '--git-dir=origin.git', 'rev-parse', 'main'))
+      expect(fake.said.at(-1)).toBe('Back on main, up to date with origin.')
+    } finally {
+      fake.was = ''
+    }
   })
 
   it('review again: two agents read what changed since the last round, one card, then this chat fixes', async () => {

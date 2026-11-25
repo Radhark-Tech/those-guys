@@ -13,17 +13,13 @@ import type { ModelChoice, PermissionMode, Team, TeamDraft, Worker } from '../..
 const G = ({ children }: { children: ReactNode }) => <svg className="g" viewBox="0 0 24 24" aria-hidden>{children}</svg>
 const Chevron = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
 
-/** Ship is hidden for now (the toolbar's button and Workflows › Ship); true brings both back. */
-export const SHIP_ON = false
-
-/** Workflows | Teams | Ship, atop each list: teams are global and never mixed into the workflow list; Ship is per project. */
+/** Workflows | Teams, atop each list: teams are global and never mixed into the workflow list. */
 export function WfTabs() {
   const tab = useApp((s) => s.wfTab)
   return (
     <div className="seg wtabs" role="radiogroup" aria-label={t('Workflows or teams')}>
       <button role="radio" aria-checked={tab === 'flows'} onClick={() => set({ wfTab: 'flows' })}>{t('Workflows')}</button>
       <button role="radio" aria-checked={tab === 'teams'} onClick={() => set({ wfTab: 'teams' })}>{t('Teams')}</button>
-      {SHIP_ON && <button role="radio" aria-checked={tab === 'ship'} onClick={() => set({ wfTab: 'ship' })}>{t('Ship')}</button>}
     </div>
   )
 }

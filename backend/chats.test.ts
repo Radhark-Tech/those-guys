@@ -520,3 +520,13 @@ describe('Desk organization and sources', () => {
     expect(getChat(chat.id).meta).toMatchObject({ done: false, desk: { archived: false } })
   })
 })
+
+test('a run that fails in a folder that is gone names the folder, not the CLI’s spawn error', async () => {
+  const wc = { isDestroyed: () => false, send: vi.fn() }
+  attach(wc as any)
+  setProjectResolver(() => '/gone/worktree')
+  const chat = createChat('p', { accountId: 'claude', model: 'm', effort: 'low' })
+  runClaude.mockRejectedValueOnce(new ReferenceError('Claude Code native binary at /x exists but failed to launch.'))
+  await sendMessage(chat.id, 'hi')
+  expect(getChat(chat.id).entries.find((e: any) => e.t === 'error')).toMatchObject({ text: 'Its folder is gone: /gone/worktree' })
+})

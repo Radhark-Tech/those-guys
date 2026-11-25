@@ -5,8 +5,6 @@ import { popAt, closePop, confirmDlg } from '../ui'
 import { call, errText, mod, kbd } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane } from '../panes/ChatPane'
-import { SHIP_ON } from './Teams'
-import { ShipView } from './Ship'
 import { keepFor, peek, take, useKept } from './kept'
 import { useLoopRoom } from '../chrome/Onboarding'
 import { t, dateLocale } from '../../shared/i18n'
@@ -82,11 +80,9 @@ const needsYou = (r: WorkflowRun) => r.status === 'needs' || (r.loop ? r.loop.st
 /* ---------- the view ---------- */
 
 export const WorkflowsView = () => {
-  const tab = useApp((s) => s.wfTab)
   const sel = useApp((s) => s.wfSel)
   const list = useApp((s) => s.workflows)
   useEffect(() => void refreshWorkflows(), [])
-  if (tab === 'ship' && SHIP_ON) return <ShipView />
   if (sel.id === 'new') return <NewLoop />
   const w = list.find((x) => x.id === sel.id)
   return w ? <LoopPage key={w.id} initial={w} /> : <Home />

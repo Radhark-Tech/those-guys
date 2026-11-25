@@ -82,8 +82,6 @@ Automations that run on your Claude or Codex account: on demand, on a schedule, 
 
 ### Ship
 
-The pink sailboat beside Done. The chat's model drafts the PR name, commit message and description from the diff; you confirm, the app commits, pushes and opens the PR.
-
 ![Ship](docs/media/ship.gif)
 
 `/ship` in a chat asks nothing: it commits what's uncommitted, pushes the branch and opens its pull request, then the chat reviews the change (a Code review card: each finding with its file and line, Apply fixes), fixes the real problems and pushes. From there the app watches the pull request and wakes the chat when its checks fail, it conflicts or someone comments, until it is merged or closed; the watch lists under Loops with Stop, and `/ship stop` ends it. It never merges and never force-pushes. Run on the default branch, it goes by what the repository does: one that has merged pull requests gets a branch of its own (`ship/<name>`) and its pull request; one that never has is asked, that or a push straight to the default branch.

@@ -215,7 +215,7 @@ export async function watchTick(now: Date, view = (w: PrWatch) => {
   // gh pr view drops whether an author is a bot: its comments and reviews come from GraphQL, which says so
   const q = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){comments(last:100){nodes{author{__typename login}}} reviews(last:100){nodes{state author{__typename login}}}}}}`
   return Promise.all([
-    execIn('gh', ['pr', 'view', w.url || String(w.pr), '--json', 'state,headRefOid,mergeable,statusCheckRollup'], { cwd: w.cwd, timeout: 30_000 }).then((r) => JSON.parse(r.stdout)),
+    execIn('gh', ['pr', 'view', w.url || String(w.pr), '--json', 'state,headRefOid,headRefName,baseRefName,mergeable,statusCheckRollup'], { cwd: w.cwd, timeout: 30_000 }).then((r) => JSON.parse(r.stdout)),
     execIn('gh', ['api', 'graphql', '-f', `query=${q}`, '-f', `o=${owner}`, '-f', `r=${name}`, '-F', `n=${w.pr}`, '--jq', '.data.repository.pullRequest'], { cwd: w.cwd, timeout: 30_000 }).then((r) => JSON.parse(r.stdout)),
   ]).then(([pr, talk]) => ({ ...pr, comments: talk?.comments?.nodes ?? [], reviews: talk?.reviews?.nodes ?? [] }))
 }) {
@@ -230,10 +230,16 @@ export async function watchTick(now: Date, view = (w: PrWatch) => {
       const end = (text: string) => (set(), chats.noteIn(m.id, text))
       if (now.getTime() - job.createdAt > WEEK) { end(t('Stopped watching #{n} after 7 days. /ship watches it again.', { n: w.pr })); continue }
       let snap: PrSnap
-      try { snap = snapOf(await view(w), w.bots) } catch (err: any) { log('ship', `watch #${w.pr}: ${err?.message ?? err}`); continue }
+      let raw: any
+      try { snap = snapOf((raw = await view(w)), w.bots) } catch (err: any) { log('ship', `watch #${w.pr}: ${err?.message ?? err}`); continue }
       if (chats.isBusy(m.id) || watchOf(m.id)?.id !== job.id) continue // a message or a Stop came in meanwhile
       const step = watchStep(w.snap, snap, w.fresh)
-      if (step.end === 'merged') (set(), chats.shippedIn(m.id, t('#{n} is merged. No longer watching it.', { n: w.pr }), { pr: w.pr, url: w.url }))
+      if (step.end === 'merged') {
+        // still on the merged branch, in the chat's own checkout: the card offers the way back to the base
+        const there = !w.tree && !w.readOnly && raw?.headRefName && raw.baseRefName && (await execIn('git', ['symbolic-ref', '--short', '-q', 'HEAD'], { cwd: w.cwd }).then((r) => r.stdout.trim(), () => '')) === raw.headRefName
+        set()
+        chats.shippedIn(m.id, t('#{n} is merged. No longer watching it.', { n: w.pr }), { pr: w.pr, url: w.url, ...(there && { base: raw.baseRefName as string }) })
+      }
       else if (step.end) end(t('#{n} is closed. No longer watching it.', { n: w.pr }))
       else if (step.wake && w.passes >= PASSES) end(t('#{n} still needs work after {max} turns on it, so the watch stopped. /ship watches it again.', { n: w.pr, max: PASSES }))
       else {

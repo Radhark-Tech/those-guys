@@ -184,12 +184,14 @@ const CHANNEL_KEY = 'tg.slackChannel' // the channel last used per label ('' = a
 /** #channel, or @person: their DM channel ids start with D. */
 const slackTag = (s: { name: string; person?: boolean; channel?: string }) => (s.person || s.channel?.startsWith('D') ? '@' : '#') + s.name
 
-function SlackSend({ m }: { m: Meeting }) {
+function SlackSend({ m, shots }: { m: Meeting; shots: { f: string; alt: string }[] }) {
   const [status, setStatus] = useState<{ team: string } | null | undefined>(undefined)
   const [channels, setChannels] = useState<SlackChannel[] | null>(null)
   const [ch, setCh] = useState('')
   const [token, setToken] = useState('')
   const [what, setWhat] = useState<'' | 'short' | 'actions'>('')
+  const [skip, setSkip] = useState<string[]>([]) // the screens left out of this send
+  const files = [...new Map(shots.map((s) => [s.f, s.alt])).entries()]
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string>()
   const [peopleErr, setPeopleErr] = useState<string>()
@@ -231,7 +233,7 @@ function SlackSend({ m }: { m: Meeting }) {
   const send = () => run(async () => {
     const c = channels?.find((x) => x.id === ch)
     if (!c) return
-    const r = await call('meetings:slack', m.id, c.id, c.name, what || undefined)
+    const r = await call('meetings:slack', m.id, c.id, c.name, what || undefined, what ? undefined : skip)
     keep(CHANNEL_KEY, { ...last, [m.label ?? '']: c.id, '': c.id })
     closePop()
     toast(r.image ? t('Sent to {to}.', { to: slackTag(c) }) : t('Sent to {to}, without the card: Slack didn’t take the image in time.', { to: slackTag(c) }))
@@ -281,6 +283,26 @@ function SlackSend({ m }: { m: Meeting }) {
         <option value="short">{t('A shorter summary')}</option>
         <option value="actions">{t('Only the action items')}</option>
       </select>
+      {files.length > 0 && (what ? <small>{t('Goes without screens.')}</small> : (
+        <div className="mpicks">
+          <div className="hd">
+            <b>{t('Screens')}</b><small>{t('{n} of {total}', { n: files.length - skip.length, total: files.length })}</small><span className="grow" />
+            <button className="mlink" onClick={() => setSkip(skip.length < files.length ? files.map(([f]) => f) : [])}>{skip.length < files.length ? t('None') : t('All')}</button>
+          </div>
+          <div className="grid">
+            {files.map(([f, alt]) => {
+              const on = !skip.includes(f)
+              return (
+                <button key={f} className="mpick" aria-pressed={on} title={`${alt ? alt + ' · ' : ''}${on ? t('Leave this screen out') : t('Send this screen')}`} onClick={() => setSkip(on ? [...skip, f] : skip.filter((x) => x !== f))}>
+                  <img src={shotSrc(m.id, f)} alt={alt} />
+                  <i><svg viewBox="0 0 12 12"><path d="M2.5 6.5l2.5 2.5 4.5-5.5" /></svg></i>
+                  <small>{shotAt(f).replace(/^00:/, '')}</small>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      ))}
       <small>{t('Posts a card with the meeting’s name, and its summary in the thread. Private channels need /invite @Those guys first; people get it as a DM from the app.')}</small>
       {peopleErr && <small>{t('No people to pick: {error}', { error: peopleErr })}</small>}
       <div className="mrow">
@@ -1534,7 +1556,7 @@ function Detail({ m }: { m: Meeting }) {
                       <button className="cb" title={t('Copy the summary, formatted for Gmail, Docs or Notion')} onClick={copySummary}><Icon d={COPY} /><span>{t('Copy')}</span></button>
                       <button className="cb" title={t('Other ways to copy')} aria-label={t('Other ways to copy')} onClick={(e) => copyMenu(e.currentTarget)}><Icon d="M6 9l6 6 6-6" /></button>
                     </span>
-                    <button className="cb" title={t('Post its card and summary to a Slack channel')} onClick={(e) => popAt(e.currentTarget, <SlackSend m={m} />)}><SlackLogo /><span>{t('Send')}</span></button>
+                    <button className="cb" title={t('Post its card and summary to a Slack channel')} onClick={(e) => popAt(e.currentTarget, <SlackSend m={m} shots={placed} />)}><SlackLogo /><span>{t('Send')}</span></button>
                   </>
                 ))}
               <button className="cb ic" title={t('More')} aria-label={t('More')} onClick={(e) => more(e.currentTarget)}><Icon d={DOTS} /></button>

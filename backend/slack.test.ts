@@ -6,6 +6,7 @@ vi.mock('../sidecar/host', () => ({
 const saved = vi.hoisted(() => ({ v: null as any }))
 vi.mock('./store', () => ({ load: (_n: string, f: unknown) => saved.v ?? f, save: (_n: string, v: unknown) => void (saved.v = v) }))
 import { connectSlack, listenSlack, mrkdwn, onSlackEvent, postCard, slackPeople, slackStatus, stopListening, waitHi, type SlackEvent } from './slack'
+import { withoutSnapshots } from '../shared/types'
 
 type Call = { method: string; auth?: string; body: any }
 let calls: Call[] = []
@@ -127,5 +128,14 @@ describe('slack', () => {
     })
     expect((await slackPeople()).map((p) => [p.id, p.name])).toEqual([['U1', 'Ana'], ['U2', 'Zed']])
     expect(calls[1].body.cursor).toBe('c')
+  })
+})
+
+describe('withoutSnapshots', () => {
+  const md = '## A\ntext\n\n![one](snapshots/00-01-00.jpg)\n\n## B\n![two](snapshots/00-02-00.jpg)\nend'
+  it('drops every screen, or only the ones named', () => {
+    expect(withoutSnapshots(md)).toBe('## A\ntext\n\n## B\nend')
+    expect(withoutSnapshots(md, ['00-02-00.jpg'])).toBe('## A\ntext\n\n![one](snapshots/00-01-00.jpg)\n\n## B\nend')
+    expect(withoutSnapshots(md, [])).toBe(md)
   })
 })

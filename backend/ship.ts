@@ -1,9 +1,8 @@
-// Ship, the session toolbar's button: questions in the chat's question box, the chat's model drafts the PR name,
-// commit message and description, then the app itself commits, pushes and opens the PR with gh (no agent turn, so no
-// permission prompts). Each project's flow is edited in Workflows → Ship and kept in ship.json by project folder.
+// /ship: the app commits, pushes and opens the pull request with gh (the chat's model drafts the words), then the chat
+// reviews it and the app watches it. Also the pull request a loop opens once it met its checks.
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ModelChoice, PrTree, ReviewFinding, ShipFlow, ShipStep } from '../shared/types'
+import type { ModelChoice, PrTree, ReviewFinding } from '../shared/types'
 import { AGENT_NAME } from '../shared/types'
 import { accountsWithModels, getAccount } from './accounts'
 import { modelsFor, resolveModel } from './agents/models'
@@ -12,43 +11,15 @@ import { allChats, chatTask, findingsIn, noteIn, sendSafe, update } from './chat
 import * as sessionLoops from './sessionLoops'
 import { gitChanges, gitCommit, gitPush, gitSwitch } from './git'
 import { execIn, freshPath, which } from './platform'
-import { load, save } from './store'
 import { home, slug } from './workflows'
 import { t } from '../shared/i18n'
 
-export const defaultFlow = (): ShipFlow => ({
-  steps: [
-    { kind: 'ship', header: t('Ship'), question: t('Do you want to ship branch $branch?'), no: 'stop' },
-    { kind: 'draft', header: t('Draft'), question: '', no: 'skip' },
-    { kind: 'pr', header: t('PR name'), question: t('Shall we name this PR $pr_name?'), no: 'redraft' },
-    { kind: 'commit', header: t('Commit::step'), question: t('Shall we add the commit message $commit_message?'), no: 'skip' },
-  ],
-  notes: '',
-  draftPr: false,
-})
-
-const flows = () => load<Record<string, ShipFlow>>('ship.json', {})
-export const getFlow = (path: string) => {
-  const f = flows()[path]
-  return { flow: f ?? defaultFlow(), saved: !!f }
-}
-export function saveFlow(path: string, flow?: ShipFlow) {
-  const all = flows()
-  if (flow) all[path] = flow
-  else delete all[path]
-  save('ship.json', all)
-}
-
 type Field = 'pr_name' | 'commit_message' | 'pr_body'
-const FIELD: Partial<Record<ShipStep['kind'], Field>> = { pr: 'pr_name', commit: 'commit_message', body: 'pr_body' }
 const ABOUT: Record<Field, string> = {
   pr_name: "pr_name: the PR's title, under 70 characters, no trailing period.",
   pr_body: "pr_body: the PR's description in Markdown: what changed and why in a few lines or bullets, and how to try it when that isn't obvious. No heading on top.",
   commit_message: 'commit_message: the message for committing the uncommitted changes: a subject line under 72 characters, then a blank line and a short body only when it helps.',
 }
-
-/** `$name` → its value; unknown or not drafted yet, it stays as written. */
-export const fill = (s: string, vars: Record<string, string | undefined>) => s.replace(/\$(\w+)/g, (m, k: string) => vars[k] ?? m)
 
 /** The drafter's JSON (last fenced block, else the outermost braces, as a description with its own ``` cuts the block short): its string fields, trimmed. */
 export function parseDraft(reply: string): Partial<Record<Field, string>> {
@@ -77,7 +48,6 @@ const ok = async (p: Promise<string | null>) => {
   const err = await p
   if (err) throw new Error(err)
 }
-const quote = (s: string) => JSON.stringify(s.split('\n')[0])
 
 /** The branch PRs go to: origin's default, else GitHub's, else main. */
 async function baseOf(cwd: string) {
@@ -110,6 +80,13 @@ async function openPr(cwd: string, branch: string): Promise<{ number: number; ti
   return v?.state === 'OPEN' ? v : null
 }
 
+/** The merged pull request this branch came from, while this checkout still holds its head: what's here since is new work, and the branch itself is done. */
+async function mergedPr(cwd: string, branch: string): Promise<{ number: number; headRefOid: string } | null> {
+  const p = await quiet(gh(cwd, 'pr', 'view', branch, '--json', 'number,state,headRefOid'))
+  const v = p && JSON.parse(p)
+  return v?.state === 'MERGED' && (await git(cwd, 'merge-base', '--is-ancestor', v.headRefOid, 'HEAD').then(() => true, () => false)) ? v : null
+}
+
 /** What the drafter reads: the base branch's commit style, this branch's commits, and the diff (cut to fit). */
 async function context(cwd: string, ref: string, mb: string, untracked: string[]) {
   const since = mb || 'HEAD'
@@ -138,109 +115,8 @@ const infoOf = (m: ModelChoice) => {
   const id = a ? resolveModel(a, m.model).model : m.model
   return { id, info: a && modelsFor(a).find((x) => x.id === id) }
 }
-/** The model that drafts: the flow's own, else the chat's at its lowest effort (a commit message needs no deep thinking). */
-function drafter(flow: ShipFlow, chat: ModelChoice): ModelChoice {
-  if (flow.model && getAccount(flow.model.accountId)) return flow.model
-  return { ...chat, effort: infoOf(chat).info?.efforts[0] ?? chat.effort }
-}
-
-/** Ship from this chat: what's asked comes from its project's flow. Resolves once it's over. */
-export const ship = (chatId: string) => chatTask(chatId, async (k) => {
-  const { cwd } = k
-  const st = await gitChanges(cwd)
-  if (!st) return k.say(t("Not a git repo, so there's nothing to ship."))
-  if (!st.branch || st.branch === '(detached)') return k.say(t('Not on a branch. Switch to one to ship it.'))
-  const base = await baseOf(cwd)
-  const onBase = st.branch === base
-  const pr = onBase ? null : await openPr(cwd, st.branch)
-  const ref = await baseRef(cwd, base)
-  const mb = await quiet(git(cwd, 'merge-base', 'HEAD', ref))
-  const ahead = mb ? Number(await quiet(git(cwd, 'rev-list', '--count', `${mb}..HEAD`))) || 0 : 0
-  const dirty = st.staged.length + st.unstaged.length > 0
-  const unpushed = !st.upstream || st.ahead > 0
-  if (!dirty && (pr ? !unpushed : !ahead)) return k.say(pr ? t('Nothing new to ship: #{n} has it all.', { n: pr.number }) : t("Nothing to ship: no changes, and no commits {base} doesn't have.", { base }))
-
-  const { flow } = getFlow(cwd)
-  const model = drafter(flow, k.meta.model)
-  const vars: Record<string, string | undefined> = { branch: st.branch, base, ...(pr && { pr_name: pr.title }) }
-  const notes = flow.notes.trim() ? [flow.notes.trim()] : []
-  let skipCommit = false
-  let asDraft = flow.draftPr
-  const wanted = (): Field[] => [...(pr ? [] : (['pr_name', 'pr_body'] as Field[])), ...(dirty && !skipCommit ? (['commit_message'] as Field[]) : [])]
-  let ctx = ''
-  const draft = async (fields: Field[], declined?: string) => {
-    if (!fields.length) return
-    k.say(t('{model} is drafting {what}…', { model: infoOf(model).info?.label ?? infoOf(model).id, what: fields.map((f) => ({ pr_name: t('the PR name'), commit_message: t('the commit message'), pr_body: t('the description') })[f]).join(', ') }))
-    ctx ||= await context(cwd, ref, mb, st.unstaged.filter((c) => c.code === 'U').map((c) => c.path))
-    const prompt = [
-      `You write the words for shipping a developer's changes on branch ${st.branch} (into ${base}). Reply with one JSON object in a \`\`\`json block with only these keys:`,
-      ...fields.map((f) => `- ${ABOUT[f]}`),
-      "Match the style and language of the base branch's recent commit subjects (e.g. conventional commits). The user's notes win over all of this.",
-      notes.length ? `The user's notes:\n${notes.join('\n')}` : '',
-      declined ? `The user turned down: ${declined}. Write a different one.` : '',
-      ctx,
-    ].filter(Boolean).join('\n\n')
-    const d = parseDraft(await oneTurn(model, join(home(), 'ship'), prompt, k.signal)) // outside the project: its history doesn't pick this up as a chat
-    for (const f of fields) if (d[f]) vars[f] = d[f]
-  }
-
-  for (const s of flow.steps) {
-    if (k.signal.aborted) return
-    if (s.kind === 'draft') {
-      await draft(wanted())
-      continue
-    }
-    if (pr && (s.kind === 'pr' || s.kind === 'body' || s.kind === 'isdraft')) continue // the PR is open already
-    if (s.kind === 'commit' && !dirty) continue
-    const field = FIELD[s.kind]
-    for (;;) {
-      const yes = s.kind === 'ship' && onBase ? t("It goes on a new branch; {base} isn't pushed", { base }) : s.kind === 'ship' && pr ? t('Pushes to #{n} {title}', { n: pr.number, title: pr.title }) : ''
-      const no = s.no === 'stop' ? t("Stop, don't ship") : s.no === 'redraft' && field ? t('Draft another') : s.kind === 'commit' ? t("Don't commit; ship what's committed") : s.kind === 'isdraft' ? t('Ready for review') : ''
-      // a multi-line value (a commit body, the description): its first line in the question, the rest under it
-      const firsts = Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, v?.split('\n')[0]]))
-      const rest = Object.entries(vars).flatMap(([k, v]) => (s.question.includes('$' + k) && v?.includes('\n') ? [v.slice(v.indexOf('\n')).trim()] : [])).filter(Boolean)
-      const q = [fill(s.question, firsts) || s.header, ...rest].join('\n\n')
-      const a = await k.ask({ question: q, header: s.header, multiSelect: false, options: [{ label: t('Yes'), description: yes }, { label: t('No'), description: no }] })
-      if (a == null || (a === t('No') && s.no === 'stop')) return k.say(t('Not shipped.'))
-      if (a === t('No') && s.no === 'redraft' && field) {
-        await draft([field], `${field.replace('_', ' ')} "${vars[field]}"`)
-        continue
-      }
-      const typed = a !== t('Yes') && a !== t('No')
-      if (typed && field) vars[field] = a
-      else if (typed || s.kind === 'custom') notes.push(s.kind === 'custom' ? `${q} ${a}` : a) // read by the drafter when asked before it
-      if (s.kind === 'commit') skipCommit = a === t('No')
-      if (s.kind === 'isdraft' && !typed) asDraft = a === t('Yes')
-      break
-    }
-  }
-  if (k.signal.aborted) return
-  // a flow without a Draft step still needs the words
-  await draft(wanted().filter((f) => !vars[f]))
-
-  if (!(dirty && !skipCommit) && !ahead && !(pr && unpushed)) return k.say(t('Nothing committed to ship.'))
-  let branch = st.branch
-  if (onBase) {
-    const name = `ship/${slug(vars.pr_name ?? '', 'changes')}`
-    branch = name
-    for (let n = 2; await quiet(git(cwd, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`)); n++) branch = `${name}-${n}`
-    await k.run(`git switch -c ${branch}`, () => ok(gitSwitch(cwd, branch, true)))
-  }
-  if (dirty && !skipCommit) await k.run(`git commit -m ${quote(vars.commit_message!)}`, () => ok(gitCommit(cwd, vars.commit_message!, true)))
-  await k.run('git push -u origin HEAD', () => ok(gitPush(cwd)))
-  if (pr) return k.say(t('Pushed to #{n} {title}\n{url}', { n: pr.number, title: pr.title, url: pr.url }))
-  const title = vars.pr_name!
-  let url: string
-  try {
-    url = await k.run(`gh pr create --base ${base} --title ${quote(title)}${asDraft ? ' --draft' : ''}`, () =>
-      gh(cwd, 'pr', 'create', '--base', base, '--head', branch, '--title', title, '--body', vars.pr_body ?? '', ...(asDraft ? ['--draft'] : [])))
-  } catch (err: any) {
-    if (err?.code === 'ENOENT') return k.say(t('Pushed. Opening the PR needs the GitHub CLI: brew install gh, then gh auth login.'))
-    throw err
-  }
-  url = url.split('\n').at(-1) ?? url
-  k.say(t('Opened #{n} {title}\n{url}', { n: /\/pull\/(\d+)/.exec(url)?.[1] ?? '?', title, url }))
-})
+/** The model that drafts: the chat's at its lowest effort (a commit message needs no deep thinking). */
+const drafter = (chat: ModelChoice): ModelChoice => ({ ...chat, effort: infoOf(chat).info?.efforts[0] ?? chat.effort })
 
 /* ---------- /ship: no questions. Push, open the pull request, review it in the chat, then watch it ---------- */
 
@@ -287,6 +163,7 @@ export const TERMS = () => [
   t('/ship, in full:'),
   t('· Runs only from a message you type: a loop, a schedule, a workflow or an agent can’t start it.'),
   t('· With no pull request yet, it commits what’s uncommitted (not in a public repository), pushes the branch to origin under its own name and opens the pull request as you.'),
+  t('· On a branch whose pull request is merged already, it asks before moving what changed since to a new branch and pull request.'),
   t('· It never forces a push. When GitHub has commits your branch doesn’t, it stops and asks you to pull.'),
   t('· It refuses a branch that tracks another remote or another name, one whose name isn’t plain (letters, digits, - / . _ + @) or is only a number, and an origin that is a fork.'),
   t('· Then this chat reviews the change and fixes what’s real (/ship:steward skips the review), and the app watches the pull request for up to 7 days and 20 turns: failing checks, conflicts, comments and reviews from people. A bot’s comments only count with +bot.'),
@@ -303,6 +180,14 @@ async function unsafe(cwd: string, branch: string): Promise<string | undefined> 
   const behind = Number(await quiet(git(cwd, 'rev-list', '--count', `HEAD..refs/remotes/origin/${branch}`))) || 0
   if (behind) return t('GitHub has {n} commit(s) on {branch} that your branch doesn’t, and /ship never forces a push. Pull, then run /ship again.', { n: behind, branch })
 }
+
+/** /ship's pull request merged: back to the base branch, pulled (fast-forward only). Uncommitted work comes along, or git refuses and says why. */
+export const goHome = (chatId: string, base: string) => chatTask(chatId, async (k) => {
+  const err = await gitSwitch(k.cwd, base, false)
+  if (err) return k.say(t('Still on your branch. git couldn’t switch to {base}:\n{err}', { base, err }))
+  const pulled = await git(k.cwd, 'pull', '-q', '--ff-only').then(() => true, () => false)
+  k.say(pulled ? t('Back on {base}, up to date with origin.', { base }) : t('Back on {base}. git couldn’t pull it, so it is as it was here.', { base }))
+})
 
 /* ---------- review again: other agents read, this chat fixes ---------- */
 
@@ -487,31 +372,47 @@ export async function shipAndWatch(chatId: string, a: Partial<ShipArgs> = {}, st
       throw err
     }
     if (onBase) pr = null
+    // this branch's pull request is merged: only what came after it counts, and it ships from a new branch off the base
+    const was = !pr && !onBase ? await mergedPr(cwd, st.branch) : null
     const ref = await baseRef(cwd, base)
-    const mb = await quiet(git(cwd, 'merge-base', 'HEAD', ref))
+    const mb = was?.headRefOid ?? (await quiet(git(cwd, 'merge-base', 'HEAD', ref)))
     const ahead = mb ? Number(await quiet(git(cwd, 'rev-list', '--count', `${mb}..HEAD`))) || 0 : 0
+    if (was && !dirty && !ahead) return k.say(t('#{n}, this branch’s pull request, is merged already, and nothing here came after it. Make a change, then run /ship again.', { n: was.number }))
     if (direct && !dirty && !unpushed) return k.say(t('Nothing to ship: no changes, and nothing {base} hasn’t pushed.', { base }))
     if (!direct && !pr && !dirty && !ahead) return k.say(t('This branch has no open pull request, and there is nothing here to open one for: nothing uncommitted, and no commit that {base} lacks. Make a change, then run /ship again.', { base }))
     if (dirty && (await quiet(gh(cwd, 'repo', 'view', '--json', 'visibility', '-q', '.visibility'))) === 'PUBLIC')
       return k.say(t("Your change isn't committed, and for a public repository /ship doesn't commit anything for you. Commit your work, then run /ship again."))
+    if (was) {
+      const yes = t('New branch and pull request')
+      const a = await k.ask({ question: t('#{n}, this branch’s pull request, is merged already. Open a new one with what changed since?', { n: was.number }), header: t('Ship'), multiSelect: false, options: [
+        { label: yes, description: t('What changed since #{n} moves to a new branch off {base}, and its pull request is opened, reviewed and watched. {branch} isn’t pushed.', { n: was.number, base, branch: st.branch }) },
+        { label: t('Don’t ship'), description: t('Nothing is committed or pushed.') },
+      ] })
+      if (a !== yes) return k.say(t('Not shipped.'))
+    }
     if (dirty || !pr) {
       const fields: Field[] = [...(pr || direct ? [] : (['pr_name', 'pr_body'] as Field[])), ...(dirty ? (['commit_message'] as Field[]) : [])]
-      const d = !fields.length ? {} : parseDraft(await oneTurn(drafter(getFlow(cwd).flow, k.meta.model), join(home(), 'ship'), [
+      const d = !fields.length ? {} : parseDraft(await oneTurn(drafter(k.meta.model), join(home(), 'ship'), [
         `You write the words for shipping a developer's changes on branch ${st.branch} (into ${base}). Reply with one JSON object in a \`\`\`json block with only these keys:`,
         ...fields.map((f) => `- ${ABOUT[f]}`),
         "Match the style and language of the base branch's recent commit subjects (e.g. conventional commits).",
         await context(cwd, ref, mb, st.unstaged.filter((c) => c.code === 'U').map((c) => c.path)),
       ].join('\n\n'), k.signal))
       if (k.signal.aborted) return
-      if (onBase && !direct) {
-        // as the Ship button: the work leaves the default branch for one named after its pull request
+      if ((onBase && !direct) || was) {
+        // the work leaves the default branch for one named after its pull request
         const name = `ship/${slug(d.pr_name ?? '', 'changes')}`
         branch = name
         for (let n = 2; await quiet(git(cwd, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`)); n++) branch = `${name}-${n}`
         await ok(gitSwitch(cwd, branch, true))
       }
       if (dirty) await ok(gitCommit(cwd, d.commit_message ?? d.pr_name ?? branch, true))
-      if (dirty || unpushed || onBase) await ok(gitPush(cwd))
+      // off the base as it is now, without the merged commits (a squash left them out of the base's history)
+      if (was && !(await git(cwd, 'rebase', '-q', '--onto', ref, was.headRefOid).then(() => true, () => false))) {
+        await quiet(git(cwd, 'rebase', '--abort'))
+        return k.say(t('Nothing pushed. What changed since #{n} conflicts with {base}. It’s committed on {branch}: rebase it onto {base}, then run /ship again.', { n: was.number, base, branch }))
+      }
+      if (dirty || unpushed || onBase || was) await ok(gitPush(cwd))
       if (direct) return k.say(t('Pushed to {base}. No pull request, so nothing is watched.', { base }))
       if (!pr) {
         const title = d.pr_name ?? branch

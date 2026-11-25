@@ -669,11 +669,12 @@ async function slackText(summary: string, what?: string): Promise<string> {
   return short
 }
 
-/** The meeting on Slack: its card (kept as card.png) as the message, the summary (or `what` of it) in the thread. Only when asked. */
-export async function toSlack(id: string, channel: string, name: string, what?: string) {
+/** The meeting on Slack: its card (kept as card.png) as the message, the summary (or `what` of it) in the thread, without the screens in `skip`. Only when asked. */
+export async function toSlack(id: string, channel: string, name: string, what?: string, skip?: string[]) {
   const { meta, summary: whole } = getMeeting(id)
   if (!whole.trim()) throw new Error(t('Summarize it first: the summary is what goes in the Slack thread.'))
-  const summary = await slackText(whole, what)
+  const text = await slackText(whole, what)
+  const summary = skip?.length ? withoutSnapshots(text, skip) : text
   const line = cardLine(meta)
   const card = await renderCard(meta.title, line)
   writeFileSync(join(dirOf(id), 'card.png'), card)

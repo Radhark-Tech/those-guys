@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { call } from '../api'
 import { openInCode, send, startFresh } from '../state/actions'
 import { get } from '../state/store'
 import { t } from '../../shared/i18n'
@@ -44,10 +46,12 @@ export function FindingsCard({ pid, chatId, root, input, after, edited = '', bus
 }
 
 /** Under the line that /ship's pull request merged: the work is shipped, so the next thing starts in a fresh chat that knows what this one left. */
-export function ShippedCard({ chatId, shipped }: { chatId: string; shipped: { pr: number; url: string } }) {
+export function ShippedCard({ chatId, shipped }: { chatId: string; shipped: { pr: number; url: string; base?: string } }) {
+  const [home, setHome] = useState(false)
   return (
     <div className="bgc shpd">
       <div><b>{t('This work is shipped.')}</b><p>{t('Start the next thing in a fresh chat. Handed off, it starts from a brief of this one: the goal, what’s done, what merged in #{n} and what its review left open.', { n: shipped.pr })}</p></div>
+      {shipped.base && !home && <button className="btn" title={t('Switches this checkout to {base} and pulls it.', { base: shipped.base })} onClick={() => (setHome(true), void call('ship:home', chatId, shipped.base!))}>{t('Back to {base}', { base: shipped.base })}</button>}
       <button className="btn" onClick={() => void startFresh(chatId, shipped, false)}>{t('Start fresh')}</button>
       <button className="btn pri" onClick={() => void startFresh(chatId, shipped, true)}>{t('Hand off & start fresh')}</button>
     </div>
