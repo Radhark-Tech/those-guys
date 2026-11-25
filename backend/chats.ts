@@ -822,16 +822,15 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     return append(id, { t: 'notice', text: meta.mode === 'plan' ? t('Left plan mode.') : t('Plan mode: the agent plans and makes no edits. /plan again to leave.'), ts: Date.now() })
   }
   // /ship: the app ships, then the chat reviews the pull request and looks after it; /ship stop ends that
-  const shipArg = slash ? /^\/ship(?:\s+(\S+))?\s*$/.exec(text.trim()) : null
-  const shipLevel = /^(low|medium|high|xhigh|max)$/.test(shipArg?.[1] ?? '')
-  if (shipArg) {
+  const shipArg = slash && /^\/ship(?:\s|$)/.test(text.trim()) ? shipping.shipArgs(text.trim().slice(5)) : undefined
+  if (shipArg !== undefined) {
     append(id, { t: 'user', text: text.trim(), ts: Date.now() })
-    if (!shipArg[1] || shipLevel) {
+    if (shipArg && !shipArg.stop) {
       if (Math.random() < 1 / 3) append(id, { t: 'react', emoji: '🫡', say: true, ts: Date.now() }) // now and then, a salute under /ship
-      return void shipping.shipAndWatch(id, shipArg[1])
+      return void shipping.shipAndWatch(id, shipArg.level, shipArg.url)
     }
-    const n = shipArg[1] === 'stop' ? sessionLoops.unwatch(id) : undefined
-    return noteIn(id, shipArg[1] !== 'stop' ? t('Usage: /ship [low|medium|high|xhigh|max], or /ship stop to stop watching its pull request.') : n ? t('Stopped watching #{n}. /ship watches it again.', { n }) : t('No pull request is being watched here.'))
+    const n = shipArg ? sessionLoops.unwatch(id) : undefined
+    return noteIn(id, !shipArg ? t('Usage: /ship [low|medium|high|xhigh|max] [pull request URL], or /ship stop to stop watching its pull request.') : n ? t('Stopped watching #{n}. /ship watches it again.', { n }) : t('No pull request is being watched here.'))
   }
   const [, cmd, arg = ''] = text.trim().match(/^\/(help|memory|export|add-dir)(?:\s+([\s\S]*))?$/) ?? []
   if (slash && cmd) return appCommand(id, meta, account, cwd, cmd, arg.trim())
@@ -965,12 +964,14 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     askPermission: (tool, summary) =>
       new Promise<PermissionDecision>((resolve) => {
         const where = whereAsked()
-        // MCP elicitations have no upstream session grant; keep the exact consent in the chat log.
-        if (account.provider === 'codex' && tool.startsWith('mcp__')) {
+        // "Don't ask again" for an MCP tool is kept in the chat's log: the agent's own grant is lost with its process (a new
+        // turn after a while, a restart), or never made (Claude suggests no rule for some plugins' tools; Codex's MCP
+        // elicitations have no session grant, and their consent is for that exact request).
+        if (tool.startsWith('mcp__')) {
           const entries = logOf(where)
           const role = where !== id ? meta.lead!.role : undefined
-          const requests = new Set(entries.flatMap((e) => e.t === 'permission' && e.tool === tool && e.summary === summary && e.role === role ? [e.reqId] : []))
-          if (entries.some((e) => e.t === 'permission_done' && e.decision === 'always' && requests.has(e.reqId))) {
+          const requests = new Set(entries.flatMap((e) => e.t === 'permission' && e.tool === tool && (account.provider !== 'codex' || e.summary === summary) && e.role === role ? [e.reqId] : []))
+          if (entries.some((e) => e.t === 'permission_done' && (e.decision === 'always' || e.decision === 'forever') && requests.has(e.reqId))) {
             resolve('always')
             return
           }
@@ -983,7 +984,8 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
         }
         pendingPerms.set(reqId, done)
         ctrl.signal.addEventListener('abort', () => pendingPerms.has(reqId) && done('deny'))
-        append(where, { t: 'permission', reqId, tool, summary, ...(where !== id && { role: meta.lead!.role }), ts: Date.now() })
+        // an MCP tool asked about in chat after chat: Claude can allow it for good (its user settings), so the prompt offers that
+        append(where, { t: 'permission', reqId, tool, summary, ...(where !== id ? { role: meta.lead!.role } : account.provider === 'claude' && tool.startsWith('mcp__') && { forever: true as const }), ts: Date.now() })
       }),
     askQuestions: (questions) =>
       ask((reqId) => ({ t: 'question', reqId, questions }), (reqId, answers) => ({ t: 'question_done', reqId, answers }), null),

@@ -231,6 +231,12 @@ export const drafts = new Map<string, { text: string; imgs: string[] }>()
 export const sideKey = (s: Pick<Side, 'pid' | 'view' | 'pr' | 'tree'>) =>
   s.view === 'code' ? `${s.pid}:code${s.pr ? `#${s.pr.repo}#${s.pr.number}` : s.tree ? `#${s.tree}` : ''}` : s.view === 'artifacts' || s.view === 'sessions' ? `${s.pid}:${s.view}` : s.view
 
+/**
+ * The worktree each project's Code was last put on, so Code comes back to it after another view or project.
+ * ponytail: memory only, so a restart opens Code on the project folder; keep it with the window's layout if that's missed
+ */
+export const codeTrees = new Map<string, string>()
+
 /** The id a side's Code runs under: its PR's checkout, one of its project's worktrees, or the project. */
 export const codePid = (s: Pick<Side, 'pid' | 'pr' | 'tree'>) => (s.pr ? prPid(s.pr.repo, s.pr.number) : s.pid && s.tree ? treePid(s.pid, s.tree) : s.pid)
 
@@ -277,7 +283,7 @@ export function reconcile(prev: AppState, patch: Partial<AppState>): Partial<App
   const focus = Math.min(patch.focus ?? prev.focus, sides.length - 1)
   if (!moved && ('active' in patch || 'view' in patch)) {
     const f = sides[focus], pid = 'active' in patch ? patch.active! : f.pid, view = patch.view ?? f.view
-    if (pid !== f.pid || view !== f.view) sides = sides.map((s, i) => (i === focus ? { ...s, pid, view, ...(view === 'code' && pid === s.pid ? {} : { pr: undefined, tree: undefined }) } : s))
+    if (pid !== f.pid || view !== f.view) sides = sides.map((s, i) => (i === focus ? { ...s, pid, view, ...(view === 'code' && pid === s.pid ? (s.view === 'code' ? {} : { tree: (pid && codeTrees.get(pid)) || undefined }) : { pr: undefined, tree: (view === 'code' && pid && codeTrees.get(pid)) || undefined }) } : s))
   }
   const f = sides[focus]
   if (sides.length > 1) {

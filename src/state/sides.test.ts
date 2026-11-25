@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { treeOf } from '../../shared/types'
-import { codePid, reconcile, tabsOf, sideSid, sideSession, type AppState, type Side, type Workspace } from './store'
+import { codePid, codeTrees, reconcile, tabsOf, sideSid, sideSession, type AppState, type Side, type Workspace } from './store'
 
 const st = (sides: Omit<Side, 'id'>[], focus = 0, ws: Record<string, Workspace> = {}) =>
   ({ sides: sides.map((s, id) => ({ ...s, id })), focus, active: sides[focus].pid, view: sides[focus].view, ws }) as AppState
@@ -23,6 +23,15 @@ describe('split sides', () => {
     expect(reconcile(st([{ pid: 'a', view: 'code', pr }]), { active: 'a' }).sides![0].pr).toBe(pr)
     expect(reconcile(st([{ pid: 'a', view: 'code', pr }]), { active: 'b' }).sides![0].pr).toBeUndefined()
     expect(reconcile(st([{ pid: 'a', view: 'code', pr }]), { view: 'sessions' }).sides![0].pr).toBeUndefined()
+  })
+
+  it('Code comes back to the worktree it was on, after another view or another project', () => {
+    codeTrees.set('a', '/tmp/w')
+    expect(reconcile(st([{ pid: 'a', view: 'sessions' }]), { view: 'code' }).sides![0].tree).toBe('/tmp/w')
+    expect(reconcile(st([{ pid: 'b', view: 'code' }]), { active: 'a' }).sides![0].tree).toBe('/tmp/w')
+    expect(reconcile(st([{ pid: 'a', view: 'code', tree: '/tmp/w' }]), { active: 'b' }).sides![0].tree).toBeUndefined()
+    codeTrees.delete('a') // back on the project folder, or the worktree removed
+    expect(reconcile(st([{ pid: 'a', view: 'sessions' }]), { view: 'code' }).sides![0].tree).toBeUndefined()
   })
 
   it('drops the worktree once the side leaves Code, and Code runs under its id', () => {

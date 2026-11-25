@@ -6,6 +6,8 @@ import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 
 const fake = vi.hoisted(() => ({ home: '', procs: [] as any[], sent: [] as [string, any][], fired: [] as [string, string][], created: [] as any[], messages: [] as string[], titles: [] as [string, string][], firedAs: [] as string[], onSend: null as null | (() => void), screen: 'denied', prefs: {} as Record<string, any> }))
+// macOS 26 (Darwin 25) is what recording needs: CI's runner is older
+vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), release: () => '25.0.0' }))
 vi.mock('../sidecar/host', () => ({
   app: { packaged: false, resources: '', path: (name: string) => name }, desktop: { trash: vi.fn() }, notify: () => {}, Window: { all: () => [] },
   permissions: { status: () => fake.screen }, // Screen Recording: not allowed unless a test says so

@@ -1,13 +1,13 @@
 // Ship, the session toolbar's button: questions in the chat's question box, the chat's model drafts the PR name,
 // commit message and description, then the app itself commits, pushes and opens the PR with gh (no agent turn, so no
 // permission prompts). Each project's flow is edited in Workflows → Ship and kept in ship.json by project folder.
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ModelChoice, ShipFlow, ShipStep } from '../shared/types'
+import type { ModelChoice, PrTree, ShipFlow, ShipStep } from '../shared/types'
 import { getAccount } from './accounts'
 import { modelsFor, resolveModel } from './agents/models'
 import { oneTurn } from './agents/turn'
-import { chatTask, noteIn, sendSafe } from './chats'
+import { chatTask, noteIn, sendSafe, update } from './chats'
 import * as sessionLoops from './sessionLoops'
 import { gitChanges, gitCommit, gitPush, gitSwitch } from './git'
 import { execIn, freshPath, which } from './platform'
@@ -243,13 +243,29 @@ export const ship = (chatId: string) => chatTask(chatId, async (k) => {
 
 /* ---------- /ship: no questions. Push, open the pull request, review it in the chat, then watch it ---------- */
 
-const REVIEW = (pr: { number: number; url: string }, level: string) =>
+const REVIEW = (pr: { number: number; url: string }, level: string, given?: { tree?: PrTree; here: boolean }) =>
   `Review · #${pr.number} before watching it\n\n` +
-  `The app has just pushed this branch, and pull request #${pr.number} (${pr.url}) is open. From here on the app watches it and wakes you when something changes (a check goes red, a conflict, a comment), until it is merged or closed.\n` +
-  `1. Review the change: call the Skill tool with skill "code-review" and args "${level ? level + ' ' : ''}${pr.number}"${level ? '' : ' (no effort level: it reuses the last one)'}. Without that skill, review the pull request's diff yourself for real bugs.\n` +
+  (!given
+    ? `The app has just pushed this branch, and pull request #${pr.number} (${pr.url}) is open. `
+    : `The user asked you to look after pull request #${pr.number} (${pr.url}), which is already open; the app pushed nothing. ` +
+      (given.tree ? sessionLoops.IN_TREE(given.tree) : given.here ? "This folder is on its branch already. " : "Its branch can't be worked on from here (another repository, or a fork's branch), so review only: say what you found and change nothing, here or in any checkout. ")) +
+  "From here on the app watches it and wakes you when something changes (a check goes red, a conflict, a comment), until it is merged or closed.\n" +
+  `1. Review the change: call the Skill tool with skill "code-review" and args "${level ? level + ' ' : ''}${given ? pr.url : pr.number}"${level ? '' : ' (no effort level: it reuses the last one)'}. Without that skill, review the pull request's diff yourself for real bugs.\n` +
   "2. Fix the real problems in the working tree. Leave what is a matter of taste.\n" +
   "3. Run the project's own tests, then commit and push the fixes. Never force-push, never merge the pull request, and never push to the default branch.\n" +
   "4. End with one short line: what you fixed, what the pull request waits for, and that you look again when something changes. Start no wait or poll of your own: the app does the watching."
+
+/** `remote` (git's URL for origin, https or ssh) is GitHub's `owner/name`. */
+export const sameRepo = (remote: string, repo: string) => !!repo && remote.toLowerCase().replace(/\.git$/, '').replace(/\/+$/, '').endsWith(`${remote.includes('://') ? '/' : ':'}${repo.toLowerCase()}`)
+
+/** What follows /ship: `stop`, or an effort level and a pull request's URL, either or neither, in any order. null: not understood. */
+export function shipArgs(rest: string): { stop?: true; level?: string; url?: string } | null {
+  const args = rest.split(/\s+/).filter(Boolean)
+  if (args.length === 1 && args[0] === 'stop') return { stop: true }
+  const level = args.find((a) => /^(low|medium|high|xhigh|max)$/.test(a))
+  const url = args.find((a) => /^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/\d+/.test(a))
+  return args.length === (level ? 1 : 0) + (url ? 1 : 0) ? { level, url } : null
+}
 
 /**
  * /ship, as Claude Code's: commits what's uncommitted (a drafted message), pushes the branch and opens its pull request
@@ -258,10 +274,34 @@ const REVIEW = (pr: { number: number; url: string }, level: string) =>
  * branch, it goes by what the repository does: one that has merged pull requests gets a branch of its own (ship/<name>)
  * and its pull request; one that never has is asked, that or a push straight to the default branch (nothing to watch then).
  */
-export async function shipAndWatch(chatId: string, level = '') {
-  let up: { number: number; url: string; cwd: string } | undefined
+export async function shipAndWatch(chatId: string, level = '', url?: string) {
+  let up: { number: number; url: string; cwd: string; given?: { tree?: PrTree; here: boolean } } | undefined
   await chatTask(chatId, async (k) => {
     const { cwd } = k
+    if (url) {
+      // a pull request that's already open, this checkout's or not: nothing is pushed, it's reviewed and watched
+      let pr: { number: number; url: string; state: string; headRefName: string; isCrossRepository: boolean }
+      try {
+        pr = JSON.parse(await gh(cwd, 'pr', 'view', url, '--json', 'number,url,state,headRefName,isCrossRepository'))
+      } catch (err: any) {
+        return k.say(err?.code === 'ENOENT' ? t("GitHub CLI (gh) isn't installed, and /ship needs it to open and watch a pull request: brew install gh, then gh auth login.") : t('gh couldn’t read that pull request, so nothing is watched:\n{err}', { err: String(err?.stderr || err?.message || err).trim() }))
+      }
+      if (pr.state !== 'OPEN') return k.say(pr.state === 'MERGED' ? t('#{n} is merged already, so there is nothing to watch.', { n: pr.number }) : t('#{n} is closed, so there is nothing to watch.', { n: pr.number }))
+      // this checkout's branch is never switched: on another one, the pull request's gets a worktree of its own, removed when the watch ends
+      const [, repo = ''] = /^https:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\//.exec(pr.url) ?? []
+      const mine = !pr.isCrossRepository && sameRepo(await quiet(git(cwd, 'remote', 'get-url', 'origin')), repo)
+      const here = mine && (await quiet(git(cwd, 'symbolic-ref', '--short', '-q', 'HEAD'))) === pr.headRefName
+      let tree: PrTree | undefined
+      if (mine && !here) {
+        const dir = join(home(), 'worktrees', repo.split('/')[1], `pr-${pr.number}`)
+        await git(cwd, 'fetch', '-q', 'origin', pr.headRefName)
+        if (!existsSync(dir)) await git(cwd, 'worktree', 'add', '-q', '--detach', dir, 'FETCH_HEAD')
+        tree = { dir, branch: pr.headRefName }
+        if (!k.meta.dirs?.includes(dir)) update(chatId, { dirs: [...(k.meta.dirs ?? []), dir] }) // the agent may edit there
+      }
+      up = { number: pr.number, url: pr.url, cwd, given: { tree, here } }
+      return
+    }
     const st = await gitChanges(cwd)
     if (!st) return k.say(t("This folder isn't in a git repository. Run /ship from your project's checkout."))
     if (!st.branch || st.branch === '(detached)') return k.say(t("You're not on a branch, so there is no pull request to open or watch. Check out your branch, then run /ship again."))
@@ -325,7 +365,7 @@ export async function shipAndWatch(chatId: string, level = '') {
     up = { number: pr.number, url: pr.url, cwd }
   })
   if (!up) return
-  sessionLoops.watch(chatId, up.cwd, up)
-  noteIn(chatId, t('The pull request is open: #{n}\n{url}', { n: up.number, url: up.url }))
-  sendSafe(chatId, REVIEW(up, level))
+  sessionLoops.watch(chatId, up.cwd, up, up.given?.tree)
+  noteIn(chatId, url ? t('Watching pull request #{n}\n{url}', { n: up.number, url: up.url }) : t('The pull request is open: #{n}\n{url}', { n: up.number, url: up.url }))
+  sendSafe(chatId, REVIEW(up, level, up.given))
 }

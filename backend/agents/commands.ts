@@ -21,7 +21,7 @@ const app = (): SlashCommand[] => [
   { name: 'help', description: t('List the commands this chat understands'), argumentHint: '' },
   { name: 'memory', description: t("Open the project's CLAUDE.md / AGENTS.md (user: your own, for every project)"), argumentHint: '[user]' },
   { name: 'export', description: t('Save this chat as Markdown in Artifacts'), argumentHint: '' },
-  { name: 'ship', description: t('Commit and push your work and open a pull request if the branch has none, review it in this chat, fix the real problems, then watch the pull request (failing checks, conflicts, comments) until it is merged or closed. Never merges it'), argumentHint: '[low|medium|high|xhigh|max] [stop]' },
+  { name: 'ship', description: t('Commit and push your work and open a pull request if the branch has none, review it in this chat, fix the real problems, then watch the pull request (failing checks, conflicts, comments) until it is merged or closed. Never merges it'), argumentHint: '[low|medium|high|xhigh|max] [pull request URL] [stop]' },
 ]
 const addDir = (): SlashCommand => ({ name: 'add-dir', description: t('Let the agent read and edit a folder outside this project'), argumentHint: t('<folder>') })
 // Codex exec has no /status; the app reads Codex's usage log instead (chats.ts).

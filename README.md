@@ -88,6 +88,8 @@ The pink sailboat beside Done. The chat's model drafts the PR name, commit messa
 
 `/ship` in a chat asks nothing: it commits what's uncommitted, pushes the branch and opens its pull request, then the chat reviews the change (a Code review card: each finding with its file and line, Apply fixes), fixes the real problems and pushes. From there the app watches the pull request and wakes the chat when its checks fail, it conflicts or someone comments, until it is merged or closed; the watch lists under Loops with Stop, and `/ship stop` ends it. It never merges and never force-pushes. Run on the default branch, it goes by what the repository does: one that has merged pull requests gets a branch of its own (`ship/<name>`) and its pull request; one that never has is asked, that or a push straight to the default branch.
 
+`/ship <pull request URL>` looks after a pull request that's already open, pushing nothing: the chat reviews it and the app watches it the same way. Your checkout never changes branch: when it's on another one, the pull request's branch gets a worktree of its own, removed once the watch ends. A pull request from a fork or another repository is reviewed only.
+
 While it watches, a row over the composer shows the loop: a ring that fills until the app looks again (every two minutes), the pull request as a link, how it stands (checks running, failing, ready to merge) and Stop; a click opens its checks by name and why each pass woke. The review keeps one card: its findings turn to Fixing, then Fixed or Skipped, in place. Once the pull request is merged, the chat offers Start fresh (a new session, no handoff) or Hand off & start fresh: the new session starts from a brief of this one, written behind the scenes like the hand-off of a full chat, plus what merged and what the review left open.
 
 ### Reactions
@@ -96,7 +98,7 @@ An agent can answer a message that needs no reply (an ok, a thanks, good news) w
 
 ### Meetings
 
-Granola-style notes for your calls, fully on device (macOS 26 speech, no tokens, audio never written). Type along the live transcript, hit **Enhance notes**, get summary and action items. Shared screens are captured automatically. Calendar nudges with a brief from past meetings, search and Ask across every meeting, Send to Slack.
+Granola-style notes for your calls, fully on device (macOS 26 speech, no tokens, audio never written). Type along the live transcript, hit **Enhance notes**, get summary and action items. Shared screens are captured automatically. Calendar nudges with a brief from past meetings, search and Ask across every meeting, Send to Slack (the whole summary, a shorter one, or only the action items).
 
 In person, one microphone hears everyone, so there is no Me and Them: switch New meeting to **In the room** (it does so itself for a calendar event with guests and no call link) and list who's there. The transcript is one plain conversation while it records; when you stop, an agent reads it with your notes and puts the names on, from what was said (who's asked by name, who answers, who takes what). A guess is marked with a ?, a line with no clue stays Someone, and Who said what lists only the guesses, a click each. The summary reads those names.
 

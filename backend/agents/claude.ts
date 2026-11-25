@@ -317,6 +317,8 @@ export async function runClaude(o: RunOptions): Promise<void> {
         // Stopped with the prompt open: a plain deny lets the model retry, so end the turn instead.
         if (o.signal.aborted) return { behavior: 'deny', message: 'The user stopped this turn.', interrupt: true }
         if (d === 'deny') return { behavior: 'deny', message: 'The user said no. Ask what to do instead.' }
+        // forever: the rule goes to Claude's own user settings (this account's ~/.claude/settings.json), so no chat asks again
+        if (d === 'forever') return { behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'addRules', rules: [{ toolName: tool }], behavior: 'allow', destination: 'userSettings' }] }
         return { behavior: 'allow', updatedInput: input, ...(d === 'always' && suggestions ? { updatedPermissions: suggestions } : {}) }
       },
     },

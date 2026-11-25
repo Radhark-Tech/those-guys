@@ -419,6 +419,49 @@ test('Codex remembers exact MCP consent across turns in the same chat', async ()
   await done
 })
 
+test("Claude: don't ask again for an MCP tool holds for the chat, whatever its input, and only for that tool", async () => {
+  attach({ isDestroyed: () => false, send: vi.fn() } as any)
+  setProjectResolver(() => '/repo')
+  const chat = createChat('p', { accountId: 'a1', model: 'm', effort: 'low' })
+  const got: string[] = []
+  const ask = (tool: string, summary: string) => {
+    runClaude.mockImplementationOnce(async (o: any) => {
+      got.push(await o.askPermission(tool, summary))
+      o.emit({ t: 'turn_end' })
+    })
+    return sendMessage(chat.id, 'continue')
+  }
+  const prompts = () => getChat(chat.id).entries.filter((e) => e.t === 'permission')
+  const answer = async (decision: 'allow' | 'always' | 'forever', count: number) => {
+    await vi.waitFor(() => expect(prompts()).toHaveLength(count))
+    const entry = prompts().at(-1)!
+    if (entry.t === 'permission') answerPermission(entry.reqId, decision)
+  }
+  let done = ask('mcp__ctx__execute', 'cat a')
+  await answer('always', 1)
+  await done
+  await ask('mcp__ctx__execute', 'grep b') // a new turn, another command: not asked
+  expect(got).toEqual(['always', 'always'])
+  expect(prompts()).toHaveLength(1)
+  done = ask('mcp__ctx__other', 'x')
+  await answer('allow', 2)
+  await done
+  expect(prompts().map((e) => e.t === 'permission' && e.forever)).toEqual([true, true]) // an MCP tool can be allowed for good
+  done = ask('mcp__ctx__other', 'y')
+  await answer('forever', 3)
+  await done
+  expect(got.at(-1)).toBe('forever') // Claude writes the rule to its user settings
+  await ask('mcp__ctx__other', 'z')
+  expect(prompts()).toHaveLength(3)
+  done = ask('Bash', 'ls') // the agent's own tools keep the agent's own rules
+  await answer('always', 4)
+  await done
+  done = ask('Bash', 'rm x')
+  await answer('allow', 5)
+  await done
+  expect(prompts().slice(3).some((e) => e.t === 'permission' && e.forever)).toBe(false)
+})
+
 describe('Desk organization and sources', () => {
   it('offers sources on every turn, lets their folders be read, and brings an archived chat back when written in', async () => {
     attach({ isDestroyed: () => false, send: vi.fn() } as any)

@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { ChatCron, PrSnap, PrWatch, SessionLoop } from '../shared/types'
+import type { ChatCron, PrSnap, PrTree, PrWatch, SessionLoop } from '../shared/types'
 import { REACTIONS, reactionOf } from '../shared/types'
 import { dateLocale, t } from '../shared/i18n'
 import * as chats from './chats'
@@ -41,7 +41,25 @@ function next(c: Pick<ChatCron, 'cron' | 'at'>, from = new Date()): number | und
 }
 
 const cronsOf = (chatId: string) => chats.getChat(chatId).meta?.crons ?? []
-const put = (chatId: string, crons: ChatCron[]) => chats.update(chatId, { crons: crons.length ? crons : undefined })
+const put = (chatId: string, crons: ChatCron[]) => {
+  const tree = watchOf(chatId)?.watch?.tree
+  const cwd = watchOf(chatId)?.watch?.cwd
+  chats.update(chatId, { crons: crons.length ? crons : undefined })
+  if (tree && cwd && !crons.some((c) => c.watch?.tree?.dir === tree.dir)) void dropTree(chatId, cwd, tree) // the watch is over, however it ended
+}
+/**
+ * The worktree /ship made for a pull request given by its URL goes with its watch. Not forced: one with work not committed stays, and the chat says where.
+ * ponytail: a chat deleted while it watches leaves its worktree behind (git worktree remove); sweep ~/those-guys/worktrees/<repo>/pr-* if that piles up
+ */
+async function dropTree(chatId: string, cwd: string, tree: PrTree) {
+  try {
+    await execIn('git', ['worktree', 'remove', tree.dir], { cwd, timeout: 60_000 })
+    const dirs = chats.getChat(chatId)?.meta?.dirs?.filter((d: string) => d !== tree.dir)
+    chats.update(chatId, { dirs: dirs?.length ? dirs : undefined })
+  } catch (err: any) {
+    chats.noteIn(chatId, t('The worktree for {branch} stays at {dir}: git wouldn’t remove it.\n{err}', { branch: tree.branch, dir: tree.dir, err: String(err?.stderr || err?.message || err).trim() }))
+  }
+}
 
 /** The chat's cron tools, for one turn of its Claude. */
 export function serverFor(chatId: string) {
@@ -128,9 +146,13 @@ export function cancel(chatId: string, jobId: string) {
 /* ---------- /ship's watch ---------- */
 
 const PASSES = 20
+/** How a turn works in the pull request's worktree: the chat's own checkout stays on its branch. */
+export const IN_TREE = (tree: PrTree) =>
+  `Its branch (${tree.branch}) is checked out for you in a worktree at ${tree.dir}, detached at its head: read, edit, test and commit only there (git -C, or cd into it), and push with git push origin HEAD:${tree.branch}. Never switch, reset or commit on the branch of this chat's own folder. The app removes the worktree when the watch ends, so leave nothing uncommitted in it. `
+
 const WAKE = (w: PrWatch, why: string[]) =>
   `Scheduled check-in · #${w.pr}: ${why.join('; ')}\n\n` +
-  `Pull request #${w.pr} (${w.url}) changed since you last looked: ${why.join('; ')}. Read it with gh (its checks and the failing run's log, its comments and review threads), fix what is real, answer the comments you dealt with, then run the tests, commit and push. ` +
+  `Pull request #${w.pr} (${w.url}) changed since you last looked: ${why.join('; ')}. ${w.tree ? IN_TREE(w.tree) : ''}Read it with gh (its checks and the failing run's log, its comments and review threads), fix what is real, answer the comments you dealt with, then run the tests, commit and push. ` +
   "Never merge it, never force-push, and what isn't yours to decide (a larger ask, a disagreement) goes to the user instead. End with one short line: what this pass did, what the pull request waits for, and that you look again when something changes. Start no wait or poll of your own: the app does the watching."
 
 /** How a pull request stands, from `gh pr view --json state,headRefOid,mergeable,statusCheckRollup,reviews,comments`. */
@@ -168,8 +190,8 @@ export function watchStep(was: PrSnap | undefined, now: PrSnap, fresh = !was): {
 
 const watchOf = (chatId: string) => cronsOf(chatId).find((c) => c.watch)
 /** /ship: this chat looks after the pull request from here on (one per chat). */
-export function watch(chatId: string, cwd: string, pr: { number: number; url: string }) {
-  put(chatId, [...cronsOf(chatId).filter((c) => !c.watch), { id: randomBytes(4).toString('hex'), prompt: t('Watching pull request #{n}', { n: pr.number }), recurring: true, createdAt: Date.now(), watch: { pr: pr.number, url: pr.url, cwd, passes: 0, fresh: true } }])
+export function watch(chatId: string, cwd: string, pr: { number: number; url: string }, tree?: PrTree) {
+  put(chatId, [...cronsOf(chatId).filter((c) => !c.watch), { id: randomBytes(4).toString('hex'), prompt: t('Watching pull request #{n}', { n: pr.number }), recurring: true, createdAt: Date.now(), watch: { pr: pr.number, url: pr.url, cwd, passes: 0, fresh: true, ...(tree && { tree }) } }])
 }
 /** /ship stop: the pull request it watched, if any. */
 export function unwatch(chatId: string): number | undefined {
@@ -182,7 +204,7 @@ let looking = false
 /** Every two minutes, each idle chat's watched pull request: a turn when it needs one, a line when it's ready, the end once it's merged or closed. */
 export async function watchTick(now: Date, view = (w: PrWatch) => {
   if (!which('gh')) freshPath()
-  return execIn('gh', ['pr', 'view', String(w.pr), '--json', 'state,headRefOid,mergeable,statusCheckRollup,reviews,comments'], { cwd: w.cwd, timeout: 30_000 }).then((r) => JSON.parse(r.stdout))
+  return execIn('gh', ['pr', 'view', w.url || String(w.pr), '--json', 'state,headRefOid,mergeable,statusCheckRollup,reviews,comments'], { cwd: w.cwd, timeout: 30_000 }).then((r) => JSON.parse(r.stdout))
 }) {
   if (looking || now.getMinutes() % 2) return
   looking = true

@@ -193,7 +193,7 @@ export type AgentEvent =
   | { t: 'text'; text: string }
   | { t: 'tool_start'; id: string; name: string; summary: string; input?: unknown }
   | { t: 'tool_result'; id: string; ok: boolean; summary: string; blocked?: true } // blocked: old Antigravity runs, skipped for want of an OK
-  | { t: 'permission'; reqId: string; tool: string; summary: string; role?: string } // role: a team worker's, asked in its orchestrator's chat
+  | { t: 'permission'; reqId: string; tool: string; summary: string; role?: string; forever?: true } // role: a team worker's, asked in its orchestrator's chat
   | { t: 'permission_done'; reqId: string; decision: PermissionDecision }
   | { t: 'question'; reqId: string; questions: Question[]; ship?: boolean; blocked?: unknown } // blocked: an old Antigravity end-of-turn card, not shown
   | { t: 'question_done'; reqId: string; answers: Record<string, string> | null } // null = dismissed
@@ -208,7 +208,8 @@ export type AgentEvent =
   | { t: 'mcp'; accountId: string } // /mcp: a card listing that account's MCP servers for the chat's folder
   | { t: 'react'; emoji: string; say?: true } // the agent's reaction to the user's message before it, shown under that message; `say`: with a few passing words
 
-export type PermissionDecision = 'allow' | 'always' | 'deny'
+/** `always`: for the chat. `forever`: in every chat, offered where the agent can keep it (`forever` on the prompt): Claude writes the rule to its own user settings. */
+export type PermissionDecision = 'allow' | 'always' | 'forever' | 'deny'
 
 /** An MCP server of one account in one project, as /mcp shows it. */
 export interface McpServer {
@@ -314,7 +315,9 @@ export const SHIP_TURN = /^(?:Scheduled check-in|Review) · #\d+[^\n]*(?=\n)/
 /** One /loop job of a chat. `last`: the minute it last matched; `due`: matched while the chat was busy, sent once it's free. `watch`: /ship's, due when its pull request changes instead of at a time. */
 export type ChatCron = { id: string; prompt: string; cron?: string; at?: number; recurring: boolean; createdAt: number; last?: string; due?: true; watch?: PrWatch }
 /** A pull request /ship watches from a chat, in `cwd`: how it stood when last looked at (`snap`), the turns it has woken (`passes`), `fresh` while what the last turn did to it (its push, its replies) isn't in `snap` yet, and `log`: why each of those turns woke. */
-export type PrWatch = { pr: number; url: string; cwd: string; snap?: PrSnap; passes: number; fresh?: true; log?: string[] }
+export type PrWatch = { pr: number; url: string; cwd: string; snap?: PrSnap; passes: number; fresh?: true; log?: string[]; tree?: PrTree }
+/** Where a pull request given to /ship by its URL is worked on when the chat's checkout is on another branch: a worktree (`dir`, detached at the head of `branch`), removed when the watch ends. */
+export type PrTree = { dir: string; branch: string }
 /** What a watch compares: open or not, the head commit, its checks, a conflict with the base, and how many comments and reviews it has. */
 export type PrSnap = { state: string; head: string; ci: 'ok' | 'fail' | 'pending' | ''; conflict: boolean; notes: number; checks?: { name: string; st: 'ok' | 'fail' | 'run' }[] }
 /** A /loop running somewhere: in an app chat (`chatId`), or in a Claude Code session outside the app (`pid`, read from its transcript). */

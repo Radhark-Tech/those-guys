@@ -4,8 +4,8 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { release, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { MEETING_LANGS, SNAPSHOT_LINE, TRANSCRIPT_LINE, actionItems, fold, meetingClock, personName, transcriptLine, withoutSnapshots, type ActionItem, type CalEvent, type ChatMeta, type Meeting, type MeetingBrief, type MeetingHit, type MeetingLang, type MeetingState, type MicList, type ModelChoice, type OpenItem, type StoredItem, type SummaryTemplate } from '../shared/types'
-import { allChats, appWindow, createChat, getChat, markDone, send, sendMessage, sendTo, setMode, setTitle, showApp } from './chats'
+import { MEETING_LANGS, SNAPSHOT_LINE, TRANSCRIPT_LINE, actionItems, actionLines, fold, meetingClock, personName, transcriptLine, withoutSnapshots, type ActionItem, type CalEvent, type ChatMeta, type Meeting, type MeetingBrief, type MeetingHit, type MeetingLang, type MeetingState, type MicList, type ModelChoice, type OpenItem, type StoredItem, type SummaryTemplate } from '../shared/types'
+import { allChats, appWindow, cheapOnce, createChat, getChat, markDone, send, sendMessage, sendTo, setMode, setTitle, showApp } from './chats'
 import * as quick from './quick'
 import { postCard, renderCard } from './slack'
 import { fireMeeting, home, slug } from './workflows'
@@ -653,10 +653,27 @@ export const cardLine = (m: Meeting) =>
     m.label ?? '',
   ].filter(Boolean).join(' · ')
 
-/** The meeting on Slack: its card (kept as card.png) as the message, the summary in the thread. Only when asked. */
-export async function toSlack(id: string, channel: string, name: string) {
-  const { meta, summary } = getMeeting(id)
-  if (!summary.trim()) throw new Error(t('Summarize it first: the summary is what goes in the Slack thread.'))
+const SHORTER = 'You shorten a meeting summary before it is posted to a Slack thread. Keep what was decided and every action item with its owner and date; drop the discussion, the detail and any image. ' +
+  'At most a third of its length, in markdown with the same headings where they still have something under them, in the summary\'s own language. Reply with the shortened summary and nothing else.'
+/** What of a summary goes to Slack: all of it, a shorter one the cheapest model writes, or only its action items (heading and bullets as written). */
+async function slackText(summary: string, what?: string): Promise<string> {
+  if (what === 'actions') {
+    const lines = summary.split('\n')
+    const at = actionLines(lines)
+    if (!at.length) throw new Error(t('This summary has no action items.'))
+    return [lines.findLast((l, i) => i < at[0] && /^#{1,6}\s/.test(l)), ...at.map((i) => lines[i])].join('\n')
+  }
+  if (what !== 'short') return summary
+  const short = (await cheapOnce(SHORTER, withoutSnapshots(summary))).trim()
+  if (!short) throw new Error(t('Couldn’t shorten it: no agent account to write it with.'))
+  return short
+}
+
+/** The meeting on Slack: its card (kept as card.png) as the message, the summary (or `what` of it) in the thread. Only when asked. */
+export async function toSlack(id: string, channel: string, name: string, what?: string) {
+  const { meta, summary: whole } = getMeeting(id)
+  if (!whole.trim()) throw new Error(t('Summarize it first: the summary is what goes in the Slack thread.'))
+  const summary = await slackText(whole, what)
   const line = cardLine(meta)
   const card = await renderCard(meta.title, line)
   writeFileSync(join(dirOf(id), 'card.png'), card)

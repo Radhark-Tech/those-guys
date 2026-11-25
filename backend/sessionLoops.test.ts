@@ -105,6 +105,28 @@ describe("/ship's watch", () => {
     expect(watchStep(undefined, { ...ok, notes: 4 })).toEqual({ ready: true })
   })
 
+  it("a pull request given by its URL: its worktree goes when the watch ends, and the checkout's branch never moved", async () => {
+    const { execFileSync } = await import('node:child_process')
+    const { mkdtempSync, existsSync, realpathSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tg-watch-')))
+    const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: root }).toString().trim()
+    git('init', '-q', '-b', 'main'); git('commit', '-q', '--allow-empty', '-m', 'one'); git('branch', 'feat')
+    const dir = join(root, '..', `${root.split('/').at(-1)}-pr-7`)
+    git('worktree', 'add', '-q', '--detach', dir, 'feat')
+    fake.notes = []
+    fake.chats = [{ id: 'c', title: 'x', dirs: [dir] }]
+    watch('c', root, { number: 7, url: 'u' }, { dir, branch: 'feat' })
+    tick(even) // any other write of the chat's jobs keeps it
+    expect(existsSync(dir)).toBe(true)
+    expect(unwatch('c')).toBe(7)
+    await vi.waitFor(() => expect(existsSync(dir)).toBe(false))
+    await vi.waitFor(() => expect(fake.chats[0].dirs).toBeUndefined())
+    expect(git('symbolic-ref', '--short', 'HEAD')).toBe('main')
+    expect(fake.notes).toEqual([])
+  })
+
   it('looks every two minutes at idle chats, sends a turn, says ready, and ends at the merge', async () => {
     fake.sent = []; fake.notes = []; fake.busy = false
     fake.chats = [{ id: 'c', title: 'x' }]

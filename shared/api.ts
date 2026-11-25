@@ -442,7 +442,7 @@ export interface Calls {
   'cal:nudged': () => CalEvent | null
   'cal:dismiss': () => void
   /** Post the meeting's card (its name) to a Slack channel or a person's DM, with its summary in the thread. */
-  'meetings:slack': (id: string, channel: string, name: string) => { link?: string; image: boolean }
+  'meetings:slack': (id: string, channel: string, name: string, what?: 'short' | 'actions') => { link?: string; image: boolean }
   /** The connected Slack workspace, or null. */
   'slack:status': () => SlackState | null
   /** Check an app-level token (xapp-, Socket Mode) with Slack, keep it and start hearing Slack. */
@@ -852,7 +852,7 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:summary': 's s',
   'meetings:rename': 's s',
   'meetings:reveal': 's',
-  'meetings:slack': 's s s',
+  'meetings:slack': 's s s s?',
   'slack:status': '',
   'slack:listen': 's',
   'slack:hi': '',

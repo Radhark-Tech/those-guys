@@ -13,7 +13,7 @@ import { ShipDock } from './ShipDock'
 import { AgentPet } from './AgentMark'
 import { EDITS, toolDigest, turnStats } from './digest'
 import { AGENT_NAME, QUICK, SHIP_TURN } from '../../shared/types'
-import type { LogEntry, ModelChoice, PlanReply, Question, SlashCommand, Team, WorkflowView, BgTask } from '../../shared/types'
+import type { LogEntry, ModelChoice, PermissionDecision, PlanReply, Question, SlashCommand, Team, WorkflowView, BgTask } from '../../shared/types'
 import type { PastPrompt, Recap } from '../../shared/contracts'
 import { envCmd, shq } from '../../shared/os'
 import { dateLocale, t } from '../../shared/i18n'
@@ -466,7 +466,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         if (answered.get(e.reqId) === 'deny') out.push(<div key={k} className="res">  ⎿  <span className="er">{t('Denied')}</span> {e.role && <b>{e.role} · </b>}{e.tool}({e.summary})</div>)
         else if (!answered.has(e.reqId))
           // a turn that ended without an answer (a quit or crash) can't take one any more
-          out.push(busy ? <Permission key={k} reqId={e.reqId} tool={e.tool} summary={e.summary} role={e.role} /> : <div key={k} className="res">  ⎿  <span className="er">{t('Dismissed')}</span> {e.tool}({e.summary})</div>)
+          out.push(busy ? <Permission key={k} reqId={e.reqId} tool={e.tool} summary={e.summary} role={e.role} forever={e.forever} /> : <div key={k} className="res">  ⎿  <span className="er">{t('Dismissed')}</span> {e.tool}({e.summary})</div>)
         else if (e.role) out.push(<div key={k} className="res">  ⎿  {t('Allowed')} <b>{e.role}</b> · {e.tool}({e.summary})</div>)
         break
       case 'question': {
@@ -987,19 +987,20 @@ function PlanChoice({ reqId, chatId, pid, plan }: { reqId: string; chatId: strin
   )
 }
 
-function Permission({ reqId, tool, summary, role }: { reqId: string; tool: string; summary: string; role?: string }) {
+function Permission({ reqId, tool, summary, role, forever }: { reqId: string; tool: string; summary: string; role?: string; forever?: true }) {
   const first = useRef<HTMLButtonElement>(null)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (ours(box.current)) first.current?.focus()
   }, [])
-  const answer = (d: 'allow' | 'always' | 'deny') => call('chats:permission', reqId, d)
+  const answer = (d: PermissionDecision) => call('chats:permission', reqId, d)
   return (
-    <div className="box" ref={box} onKeyDown={(e) => { arrows(e); if (e.key === '1') answer('allow'); if (e.key === '2') answer('always'); if (e.key === '3' || e.key === 'Escape') answer('deny') }}>
+    <div className="box" ref={box} onKeyDown={(e) => { arrows(e); if (e.key === '1') answer('allow'); if (e.key === '2') answer('always'); if (e.key === '3') answer(forever ? 'forever' : 'deny'); if ((forever && e.key === '4') || e.key === 'Escape') answer('deny') }}>
       <div className="q">{role && <><b>{t('The {role} wants to run', { role })}</b>{'\n'}</>}{tool}  <code>{summary}</code>{'\n'}{role ? t("Your team's permission mode doesn't cover it. Allow it?") : t('Do you want to proceed?')}</div>
       <button className="opt" ref={first} onClick={() => answer('allow')}>{role ? t('1. Yes, once') : t('1. Yes')}</button>
       <button className="opt" onClick={() => answer('always')}>{role ? t('2. Yes, and don’t ask again for {tool} from the {role}', { tool, role }) : t('2. Yes, and don’t ask again for {tool} in this chat', { tool })}</button>
-      <button className="opt" onClick={() => answer('deny')}>{t('3. No, tell it what to do instead  (esc)')}</button>
+      {forever && <button className="opt" onClick={() => answer('forever')}>{t('3. Yes, and never ask again for {tool}, in any chat', { tool })}</button>}
+      <button className="opt" onClick={() => answer('deny')}>{forever ? t('4. No, tell it what to do instead  (esc)') : t('3. No, tell it what to do instead  (esc)')}</button>
     </div>
   )
 }

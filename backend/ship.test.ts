@@ -37,7 +37,7 @@ vi.mock('./chats', () => ({
       run: async (_s, g) => g(),
     }),
 }))
-import { ship, fill, parseDraft } from './ship'
+import { ship, fill, parseDraft, sameRepo, shipArgs } from './ship'
 
 const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' }
 const git = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, env }).toString().trim()
@@ -45,6 +45,23 @@ const git = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, env }
 describe('ship', () => {
   it('fills $vars and leaves unknown ones', () => {
     expect(fill('Ship $branch to $base? $nope', { branch: 'b', base: 'main' })).toBe('Ship b to main? $nope')
+  })
+
+  it('reads what follows /ship: a level, a pull request URL, both, or stop', () => {
+    const url = 'https://github.com/o/r/pull/59'
+    expect(shipArgs('')).toEqual({})
+    expect(shipArgs(' high')).toEqual({ level: 'high' })
+    expect(shipArgs(' ' + url)).toEqual({ url })
+    expect(shipArgs(` ${url} max`)).toEqual({ level: 'max', url })
+    expect(shipArgs(' stop')).toEqual({ stop: true })
+    expect(shipArgs(' nope')).toBeNull()
+    expect(shipArgs(' https://github.com/o/r/issues/59')).toBeNull()
+    expect(shipArgs(' high stop')).toBeNull()
+    // whose checkout this is, for a pull request given by its URL
+    expect(sameRepo('git@github.com:O/r.git', 'o/r')).toBe(true)
+    expect(sameRepo('https://github.com/o/r', 'o/r')).toBe(true)
+    expect(sameRepo('https://github.com/xo/r.git', 'o/r')).toBe(false)
+    expect(sameRepo('', 'o/r')).toBe(false)
   })
 
   it('reads a draft whose description has its own ``` block', () => {

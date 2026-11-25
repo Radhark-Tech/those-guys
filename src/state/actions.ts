@@ -1,5 +1,5 @@
 import { call, errText } from '../api'
-import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, shown, toast, defaultModel, acctColor, parseWs, tabsOf, codePid, type AppState, type Pane, type Session, type Side as WinSide } from './store'
+import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, shown, toast, defaultModel, acctColor, parseWs, tabsOf, codePid, codeTrees, type AppState, type Pane, type Session, type Side as WinSide } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, mapLeaves, type Node, type Side } from '../panes/tree'
 import { AGENT_NAME, CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type MeetingLang, type MeetingState, type ChatMeta, type DeskCollection, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
 import { disposeTerm, getTerm } from '../panes/terms'
@@ -970,9 +970,24 @@ export async function refreshGit() {
 /** The focused side's Code on one of the project's worktrees (`dir`), or back on the project folder. */
 export function codeTree(pid: string, dir?: string) {
   const { sides, focus } = get()
+  if (dir) codeTrees.set(pid, dir)
+  else codeTrees.delete(pid)
   set({ sides: sides.map((s, i) => (i === focus ? { ...s, pid, view: 'code', pr: undefined, tree: dir } : s)) })
   void refreshGit()
 }
+
+// Code back on a worktree it remembered: one removed meanwhile (here, by /ship, in a terminal) gives way to the project folder
+useApp.subscribe((s, p) => {
+  const f = s.sides[s.focus], was = p.sides[p.focus]
+  if (!f?.pid || !f.tree || f.view !== 'code' || (was?.view === 'code' && was.pid === f.pid && was.tree === f.tree)) return
+  const { pid, tree } = f
+  void call('worktree:list', pid).then((l) => {
+    if (l.some((w) => w.dir === tree)) return
+    if (codeTrees.get(pid) === tree) codeTrees.delete(pid)
+    const now = get().sides[get().focus]
+    if (now?.pid === pid && now.view === 'code' && now.tree === tree) codeTree(pid)
+  }, () => {})
+})
 
 let polling = false
 /** The 3s poll runs only while the window has focus (background throttling is off, so the page never reads as hidden), one at a time for slow repos. */

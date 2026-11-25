@@ -189,6 +189,7 @@ function SlackSend({ m }: { m: Meeting }) {
   const [channels, setChannels] = useState<SlackChannel[] | null>(null)
   const [ch, setCh] = useState('')
   const [token, setToken] = useState('')
+  const [what, setWhat] = useState<'' | 'short' | 'actions'>('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string>()
   const [peopleErr, setPeopleErr] = useState<string>()
@@ -230,7 +231,7 @@ function SlackSend({ m }: { m: Meeting }) {
   const send = () => run(async () => {
     const c = channels?.find((x) => x.id === ch)
     if (!c) return
-    const r = await call('meetings:slack', m.id, c.id, c.name)
+    const r = await call('meetings:slack', m.id, c.id, c.name, what || undefined)
     keep(CHANNEL_KEY, { ...last, [m.label ?? '']: c.id, '': c.id })
     closePop()
     toast(r.image ? t('Sent to {to}.', { to: slackTag(c) }) : t('Sent to {to}, without the card: Slack didn’t take the image in time.', { to: slackTag(c) }))
@@ -274,6 +275,11 @@ function SlackSend({ m }: { m: Meeting }) {
             {channels.filter((c) => c.person).map((c) => <option key={c.id} value={c.id}>@{c.name}</option>)}
           </optgroup>
         )}
+      </select>
+      <select value={what} onChange={(e) => setWhat(e.target.value as typeof what)} aria-label={t('What to send')}>
+        <option value="">{t('The whole summary')}</option>
+        <option value="short">{t('A shorter summary')}</option>
+        <option value="actions">{t('Only the action items')}</option>
       </select>
       <small>{t('Posts a card with the meeting’s name, and its summary in the thread. Private channels need /invite @Those guys first; people get it as a DM from the app.')}</small>
       {peopleErr && <small>{t('No people to pick: {error}', { error: peopleErr })}</small>}

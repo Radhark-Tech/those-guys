@@ -632,7 +632,7 @@ function registerIpc() {
   handle('meetings:summary', (_e, id, text) => meetings.saveSummary(id, text))
   handle('meetings:rename', (_e, id, to) => meetings.renameMeeting(id, to))
   handle('meetings:reveal', (_e, id) => meetings.revealMeeting(id))
-  handle('meetings:slack', (_e, id, channel, name) => meetings.toSlack(id, channel, name))
+  handle('meetings:slack', (_e, id, channel, name, what) => meetings.toSlack(id, channel, name, what))
   handle('slack:status', () => slack.slackStatus())
   handle('slack:connect', (_e, token) => slack.connectSlack(token))
   handle('slack:listen', (_e, token) => slack.listenSlack(token))

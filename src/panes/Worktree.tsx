@@ -3,7 +3,7 @@
 // at once. Once the chat starts, a worktree chat stays where it is, and a strip over the composer shows what its branch
 // changed, with Merge and Open PR. A shell pane's header has the same chip (`sid`): Worktree moves the shell there.
 import { useEffect, useState } from 'react'
-import { useApp, get, set, toast, curSession } from '../state/store'
+import { useApp, get, set, toast, curSession, codeTrees } from '../state/store'
 import { codeTree, forkToWorktree, moveShell, newSession, refreshGit, revealChat } from '../state/actions'
 import { call, errText, OS } from '../api'
 import { closePop, confirmDlg, menuAt, popAt } from '../ui'
@@ -278,7 +278,7 @@ export function WorktreeList({ pid, sid, code, q, trees, load }: { pid: string; 
     if (w.branch) void run('', () => chatInTree(pid, w.branch!))
   }
   const remove = (w: WorktreeInfo) => {
-    const go = (force: boolean) => run(t('Removing…'), () => call('worktree:remove', pid, w.dir, force), t('Removed the worktree of {branch}. The branch stays.', { branch: w.branch ?? w.dir })).then((ok) => (ok && code === w.dir && codeTree(pid), load()))
+    const go = (force: boolean) => run(t('Removing…'), () => call('worktree:remove', pid, w.dir, force), t('Removed the worktree of {branch}. The branch stays.', { branch: w.branch ?? w.dir })).then((ok) => (ok && codeTrees.get(pid) === w.dir && codeTrees.delete(pid), ok && code === w.dir && codeTree(pid), load()))
     if (!w.files) return void go(false)
     closePop()
     confirmDlg({

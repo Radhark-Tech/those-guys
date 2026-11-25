@@ -17,6 +17,8 @@ const fake = vi.hoisted(() => ({
   jpeg: null as null | ((b: Buffer) => Promise<Buffer>), cursor: null as null | (() => Promise<{ x: number; y: number }>),
   barOpen: false, captures: 0,
 }))
+// macOS 26 (Darwin 25) is what recording needs: CI's runner is older
+vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), release: () => '25.0.0' }))
 vi.mock('../sidecar/host', () => ({
   app: { packaged: false, resources: '', path: (name: string) => name }, desktop: { trash: vi.fn() }, notify: () => {}, Window: { all: () => [] },
   permissions: { status: () => 'granted' },
