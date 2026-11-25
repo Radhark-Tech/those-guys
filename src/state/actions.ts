@@ -396,9 +396,10 @@ const stored = <T,>(k: string): T | null => {
 
 /** `resume`: a finished meeting's id, recorded into again; `template`: its summary's, else the label's last one. */
 /** `room`: in person, the others in the room. */
-export async function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: string, resume?: string, template?: string, room?: string[]) {
+/** `audio`: keep its audio or not; none follows Settings → Meetings. */
+export async function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: string, resume?: string, template?: string, room?: string[], audio?: boolean) {
   try {
-    const m = await (resume ? call('meetings:resume', resume, mic) : call('meetings:start', title, lang, mic, label, event, template ?? stored<Record<string, string>>(TEMPLATE_KEY)?.[label ?? ''], room))
+    const m = await (resume ? call('meetings:resume', resume, mic) : call('meetings:start', title, lang, mic, label, event, template ?? stored<Record<string, string>>(TEMPLATE_KEY)?.[label ?? ''], room, audio))
     set({ meetLive: { id: m.id, status: 'starting', vol: { me: '', them: '' }, lines: [] }, meetLevel: { me: 0, them: 0 }, meetSel: { id: m.id } })
   } catch (err) {
     toast(errText(err))

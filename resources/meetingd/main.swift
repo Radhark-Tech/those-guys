@@ -1,7 +1,11 @@
 // meetingd: the Meetings helper. System audio ("them") and the mic ("me") go through macOS on-device
-// speech (SpeechAnalyzer), one JSON object per stdout line. Audio is never written to disk.
+// speech (SpeechAnalyzer), one JSON object per stdout line. Audio is only written to disk when asked for (--audio).
 //
-//   meetingd record <pt-BR|en-US> [mic-uid]   until "stop" on stdin, stdin EOF or SIGTERM; no uid = system default mic;
+//   meetingd record <pt-BR|en-US> [mic-uid] [--audio <file.m4a>]
+//                                     until "stop" on stdin, stdin EOF or SIGTERM; no uid = system default mic;
+//                                     --audio: both sides mixed into that file, {"t":"audio","file","began"} once it's being
+//                                     written; "audio <file.m4a>" on stdin starts one mid-meeting, "audio off" stops it
+//                                     ({"t":"audio","file","off":true}; the file stays, for whoever asked to delete);
 //                                     the other language listens too until it's clear which one the meeting is in
 //                                     (lines come out once it is), and takes over if it's that one;
 //                                     "lang <pt-BR|en-US>" on stdin switches the language without a gap;
@@ -13,6 +17,7 @@
 //   meetingd mics                     {"t":"mics","default":uid,"list":[{"uid","name"}]}: the microphones
 //   meetingd watch                    {"t":"mic","on":bool} when the default mic starts/stops being used
 //   meetingd file <locale> <path>     transcribe an audio file (self-check of the speech pipeline)
+//   meetingd tape <file.m4a>          two seconds of a tone through the meeting's audio file (self-check of keeping audio)
 //   meetingd dictate <locale> --file <path>   dictate an audio file instead of the mic (self-check of telling the language)
 //   meetingd keys                     {"t":"snap","app":bundleId,"win":id} when both ⌘ keys go down together (win: the
 //                                     front app's front window, when it has one), {"t":"quick"} on a
@@ -176,6 +181,110 @@ final class Stream: @unchecked Sendable {
   }
 }
 
+/**
+ * A meeting's audio, kept when asked for: "me" and "them" mixed into one mono AAC file on the wall clock, so a second
+ * into the file is a second after `began` whatever the devices did (a pause, or a mic that started late, is silence).
+ * add() is called from each source's audio thread; a timer writes what the clock says is due.
+ */
+// ponytail: an .m4a only plays once closed, so a recorder that's killed (not stopped) loses this file; write CAF and convert on stop if that bites
+final class Tape: @unchecked Sendable {
+  static let rate = 24_000.0
+  /** One source: only its own audio thread touches the converter; the queue is shared with the timer, under `lock`. */
+  final class Side {
+    var converter: AVAudioConverter?
+    var mono: AVAudioFormat?
+    var queue: [Float] = [] // waits here ~0.3s (`primed` once it has that much), so the timer never runs dry between a device's chunks
+    var primed = false
+  }
+  let url: URL
+  let began = Date()
+  private let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Tape.rate, channels: 1, interleaved: false)!
+  private var file: AVAudioFile?
+  private let lock = NSLock()
+  private let sides = ["me": Side(), "them": Side()]
+  private var written = 0
+  private let q = DispatchQueue(label: "meetingd.tape")
+  private let timer: DispatchSourceTimer
+
+  init(_ path: String) throws {
+    url = URL(fileURLWithPath: path)
+    file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: Tape.rate, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 40_000], commonFormat: .pcmFormatFloat32, interleaved: false)
+    timer = DispatchSource.makeTimerSource(queue: q)
+    timer.schedule(deadline: .now() + 0.25, repeating: 0.25)
+    timer.setEventHandler { [weak self] in self?.write() }
+    timer.resume()
+  }
+
+  func add(_ who: String, _ input: AVAudioPCMBuffer) {
+    guard let side = sides[who], input.frameLength > 0 else { return }
+    // several channels in: channel 0 is the voice (see Stream.feed)
+    var buf = input
+    if input.format.channelCount > 1, let src = input.floatChannelData {
+      if side.mono?.sampleRate != input.format.sampleRate { side.mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: input.format.sampleRate, channels: 1, interleaved: false) }
+      guard let m = side.mono, let one = AVAudioPCMBuffer(pcmFormat: m, frameCapacity: input.frameLength) else { return }
+      one.frameLength = input.frameLength
+      let stride = input.format.isInterleaved ? Int(input.format.channelCount) : 1
+      for i in 0..<Int(input.frameLength) { one.floatChannelData![0][i] = src[0][i * stride] }
+      buf = one
+    }
+    if side.converter == nil || side.converter!.inputFormat != buf.format { side.converter = AVAudioConverter(from: buf.format, to: fmt) }
+    guard let converter = side.converter,
+          let out = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(Double(buf.frameLength) * Tape.rate / buf.format.sampleRate) + 1024)
+    else { return }
+    var given = false
+    let status = converter.convert(to: out, error: nil) { _, st in
+      if given { st.pointee = .noDataNow; return nil }
+      given = true
+      st.pointee = .haveData
+      return buf
+    }
+    guard status != .error, out.frameLength > 0, let d = out.floatChannelData else { return }
+    lock.withLock {
+      side.queue.append(contentsOf: UnsafeBufferPointer(start: d[0], count: Int(out.frameLength)))
+      // the timer stalled, or the device runs fast: the oldest goes, so the file stays on the clock
+      let over = side.queue.count - Int(Tape.rate * 2)
+      if over > 0 { side.queue.removeFirst(over + Int(Tape.rate * 0.3)) }
+    }
+  }
+
+  /** On the timer's queue: what the clock says is due since the last time, each side's samples summed, silence where one has none. */
+  private func write() {
+    // a second at most at a time: after the Mac slept an hour, what's due is an hour, not one buffer of it
+    var due = Int(Date().timeIntervalSince(began) * Tape.rate) - written
+    while due > 0, file != nil { let n = min(due, Int(Tape.rate)); write(n); due -= n }
+  }
+  private func write(_ n: Int) {
+    guard let file, let out = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(n)) else { return }
+    out.frameLength = AVAudioFrameCount(n)
+    let d = out.floatChannelData![0]
+    for i in 0..<n { d[i] = 0 }
+    lock.withLock {
+      for side in sides.values {
+        if !side.primed, side.queue.count < Int(Tape.rate * 0.3) { continue }
+        let take = min(n, side.queue.count)
+        for i in 0..<take { d[i] = max(-1, min(1, d[i] + side.queue[i])) }
+        side.queue.removeFirst(take)
+        side.primed = take == n // ran dry: silence until it has its ~0.3s again
+      }
+    }
+    do { try file.write(from: out) } catch {
+      emit(["t": "warn", "text": "Couldn't keep the audio: \(error.localizedDescription)"])
+      self.file = nil
+    }
+    written += n
+  }
+
+  /** What's due is written and the file closed: playable from here on. */
+  func stop() {
+    timer.cancel()
+    q.sync {
+      for side in sides.values { side.primed = true } // the last of it goes in, however little
+      write()
+      file = nil
+    }
+  }
+}
+
 typealias Pair = (me: Stream, them: Stream)
 /** "me" and "them", swapped as a pair when the language changes mid-meeting; the audio threads feed whichever is current. */
 final class Ears: @unchecked Sendable {
@@ -183,7 +292,13 @@ final class Ears: @unchecked Sendable {
   private var pair: Pair
   private var other: Pair? // the other language, listening too until it's clear which one the meeting is in
   private var _paused = false
+  private var _tape: Tape?
   init(_ me: Stream, _ them: Stream) { pair = (me, them) }
+  /** The audio file both sides also go into, while one is being kept. */
+  var tape: Tape? {
+    get { lock.withLock { _tape } }
+    set { lock.withLock { _tape = newValue } }
+  }
   var me: Stream { lock.withLock { pair.me } }
   var them: Stream { lock.withLock { pair.them } }
   /** While paused the audio threads drop what they hear: nothing reaches the transcriber. */
@@ -193,12 +308,14 @@ final class Ears: @unchecked Sendable {
   }
   func feedMe(_ b: AVAudioPCMBuffer) {
     if paused { return }
-    let (s, o) = lock.withLock { (pair.me, other?.me) }
+    let (s, o, t) = lock.withLock { (pair.me, other?.me, _tape) }
+    t?.add("me", b)
     s.feed(b); o?.feed(b)
   }
   func feedThem(_ b: AVAudioPCMBuffer) {
     if paused { return }
-    let (s, o) = lock.withLock { (pair.them, other?.them) }
+    let (s, o, t) = lock.withLock { (pair.them, other?.them, _tape) }
+    t?.add("them", b)
     s.feed(b); o?.feed(b)
   }
   var all: [Stream] { lock.withLock { [pair.me, pair.them] + (other.map { [$0.me, $0.them] } ?? []) } }
@@ -407,7 +524,7 @@ func relang(_ ears: Ears, _ lang: String) async {
 }
 
 /** Resolves on "stop", stdin EOF, SIGTERM or SIGINT; "lang <code>" lines go to onLang, "pause"/"resume" to onPause. */
-func stopRequested(onLang: @escaping @Sendable (String) -> Void, onMic: @escaping @Sendable (String?) -> Void, onPause: @escaping @Sendable (Bool) -> Void) async {
+func stopRequested(onLang: @escaping @Sendable (String) -> Void, onMic: @escaping @Sendable (String?) -> Void, onPause: @escaping @Sendable (Bool) -> Void, onAudio: @escaping @Sendable (String?) -> Void = { _ in }) async {
   let (stream, cont) = AsyncStream.makeStream(of: Void.self)
   Thread {
     while let line = readLine() {
@@ -416,6 +533,7 @@ func stopRequested(onLang: @escaping @Sendable (String) -> Void, onMic: @escapin
       if l.hasPrefix("lang ") { onLang(String(l.dropFirst(5))) }
       if l.hasPrefix("mic ") { onMic(l == "mic default" ? nil : String(l.dropFirst(4))) }
       if l == "pause" || l == "resume" { onPause(l == "pause") }
+      if l.hasPrefix("audio ") { onAudio(l == "audio off" ? nil : String(l.dropFirst(6))) }
     }
     cont.yield()
   }.start()
@@ -502,7 +620,22 @@ final class MicInput: @unchecked Sendable {
   }
 }
 
-func record(_ lang: String, _ micUID: String?) async {
+/** Starts (a path) or stops (nil) keeping the meeting's audio; one file at a time. */
+func keepAudio(_ ears: Ears, _ path: String?) {
+  if let old = ears.tape {
+    ears.tape = nil
+    old.stop()
+    emit(["t": "audio", "file": old.url.lastPathComponent, "off": true])
+  }
+  guard let path else { return }
+  do {
+    let t = try Tape(path)
+    ears.tape = t
+    emit(["t": "audio", "file": t.url.lastPathComponent, "began": t.began.timeIntervalSince1970 * 1000])
+  } catch { emit(["t": "warn", "text": "Couldn't keep the audio: \(error.localizedDescription)"]) }
+}
+
+func record(_ lang: String, _ micUID: String?, audio: String? = nil) async {
   let loc = await locale(lang)
   let ears = Ears(Stream("me", loc), Stream("them", loc))
   await ensureModel(ears.them, lang)
@@ -530,6 +663,7 @@ func record(_ lang: String, _ micUID: String?) async {
   } else { emit(["t": "warn", "text": "Microphone access is off for Those guys (System Settings → Privacy & Security → Microphone). Recording the others only."]) }
 
   emit(["t": "status", "s": "recording"])
+  if let audio { keepAudio(ears, audio) }
   let meter = Task {
     var warned = false
     while !Task.isCancelled {
@@ -555,12 +689,13 @@ func record(_ lang: String, _ micUID: String?) async {
     // ponytail: devices stay open (mic indicator stays on) so resuming has no gap; close them if users want the dot off
     ears.paused = p
     emit(["t": "status", "s": p ? "paused" : "recording"])
-  })
+  }, onAudio: { path in DispatchQueue.main.async { keepAudio(ears, path) } })
 
   switcher.cancel()
   meter.cancel()
   sys.stop()
   mic.stop()
+  if let t = ears.tape { ears.tape = nil; t.stop() } // closed first: finishing the transcript can take a while, and a quit doesn't wait
   for s in ears.all { await s.finish() }
   // still working it out (a short meeting, or one long monologue): whichever it sounded more like, now that both heard it all
   if let l = ears.verdict(0) { _ = await settle(ears, l, auto: true) }
@@ -671,6 +806,31 @@ func transcribeFile(_ lang: String, _ path: String) async {
   await s.finish()
   emit(["t": "status", "s": "stopped"])
   exit(0)
+}
+
+/** Self-check of keeping audio: a 440 Hz tone as "me" (48 kHz stereo, in 100 ms chunks like a device's), then the file read back. */
+func tapeCheck(_ path: String) async {
+  do {
+    let tape = try Tape(path)
+    let fmt = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+    for k in 0..<20 {
+      let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 4800)!
+      b.frameLength = 4800
+      for i in 0..<4800 { b.floatChannelData![0][i] = 0.5 * sin(Float(k * 4800 + i) * 2 * .pi * 440 / 48_000) }
+      tape.add("me", b)
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    try await Task.sleep(for: .milliseconds(600))
+    tape.stop()
+    let f = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+    let all = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length))!
+    try f.read(into: all)
+    var peak: Float = 0
+    for i in 0..<Int(all.frameLength) { peak = max(peak, abs(all.floatChannelData![0][i])) }
+    let secs = Double(f.length) / f.processingFormat.sampleRate
+    emit(["t": "tape", "secs": secs, "peak": peak])
+    exit(secs > 2 && secs < 3.2 && peak > 0.3 ? 0 : 1)
+  } catch { fail("\(error)") }
 }
 
 func micInUse() -> Bool {
@@ -985,21 +1145,27 @@ func screens(_ dir: String, _ startedAt: Double, _ debug: Bool, _ also: [String]
   }
 }
 
-let args = CommandLine.arguments
+var args = CommandLine.arguments
+var audioPath: String? // record's --audio <file>, wherever it is
+if let i = args.firstIndex(of: "--audio"), i + 1 < args.count, args.count > 1, args[1] == "record" {
+  audioPath = args[i + 1]
+  args.removeSubrange(i...i + 1)
+}
 if args.count > 1, args[1] == "keys" { keys() } // a run loop on the main thread, not a Task
 Task {
   switch (args.count > 1 ? args[1] : "", args.count) {
-  case ("record", 3), ("record", 4): await record(args[2], args.count > 3 ? args[3] : nil)
+  case ("record", 3), ("record", 4): await record(args[2], args.count > 3 ? args[3] : nil, audio: audioPath)
   case ("mics", _): listMics()
   case ("dictate", 3): await dictate(args[2])
   case ("dictate", 5) where args[3] == "--file": await dictate(args[2], file: args[4])
   case ("file", 4): await transcribeFile(args[2], args[3])
+  case ("tape", 3): await tapeCheck(args[2])
   case ("watch", _): watch()
   case ("screens", 4...):
     let rest = args.dropFirst(4)
     await screens(args[2], Double(args[3]) ?? 0, rest.first == "--debug", rest.filter { $0 != "--debug" }.map(fold))
   case ("windows", _): await listWindows()
-  default: fail("usage: meetingd record <pt-BR|en-US> [mic-uid] | dictate <pt-BR|en-US> | mics | watch | keys | file <locale> <path> | screens <dir> <started-ms> [--debug] [window-name…] | windows")
+  default: fail("usage: meetingd record <pt-BR|en-US> [mic-uid] [--audio <file.m4a>] | tape <file.m4a> | dictate <pt-BR|en-US> | mics | watch | keys | file <locale> <path> | screens <dir> <started-ms> [--debug] [window-name…] | windows")
   }
 }
 dispatchMain()

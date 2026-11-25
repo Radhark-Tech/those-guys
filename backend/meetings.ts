@@ -4,7 +4,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { release, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { MEETING_LANGS, SNAPSHOT_LINE, TRANSCRIPT_LINE, actionItems, actionLines, fold, meetingClock, personName, transcriptLine, withoutSnapshots, type ActionItem, type CalEvent, type ChatMeta, type Meeting, type MeetingBrief, type MeetingHit, type MeetingLang, type MeetingState, type MicList, type ModelChoice, type OpenItem, type StoredItem, type SummaryTemplate } from '../shared/types'
+import { AUDIO_FILE, MEETING_LANGS, SNAPSHOT_LINE, TRANSCRIPT_LINE, actionItems, actionLines, fold, meetingClock, personName, audioExpires, transcriptLine, withoutSnapshots, type ActionItem, type CalEvent, type ChatMeta, type Meeting, type MeetingBrief, type MeetingHit, type MeetingLang, type MeetingState, type MicList, type ModelChoice, type OpenItem, type StoredItem, type SummaryTemplate } from '../shared/types'
 import { allChats, appWindow, cheapOnce, createChat, getChat, markDone, send, sendMessage, sendTo, setMode, setTitle, showApp } from './chats'
 import * as quick from './quick'
 import { postCard, renderCard } from './slack'
@@ -17,7 +17,7 @@ import { replaceFile } from './store'
 import { dateLocale, t } from '../shared/i18n'
 import { PUBLIC } from '../shared/cal'
 
-/** ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/: meeting.json, transcript.md, notes.md (what the user typed), snapshots/<hh-mm-ss>.jpg (screens shared in it), summary.md, and actions.json (what's still open) once summarized. */
+/** ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/: meeting.json, transcript.md, notes.md (what the user typed), snapshots/<hh-mm-ss>.jpg (screens shared in it), audio.m4a (when its audio is kept), summary.md, and actions.json (what's still open) once summarized. */
 export const meetingsDir = () => join(home(), 'meetings')
 const dirOf = (id: string) => join(meetingsDir(), id)
 /** The recorder: resources/meetingd/main.swift (on Windows resources/meetingd-win), built into out/meetingd (dev) or the app's resources (packaged). */
@@ -37,11 +37,28 @@ export const oldMacError = () => new Error(t('Dictation and meeting recording ne
 export const hasHelper = () => existsSync(helper()) && !oldMac()
 const canHelp = () => (process.platform === 'darwin' || process.platform === 'win32') && hasHelper()
 
-const readMeta = (id: string): Meeting => ({ ...JSON.parse(readFileSync(join(dirOf(id), 'meeting.json'), 'utf8')), id }) // the folder is the id: a copied folder's stale one must not write over the original
-function writeMeta(m: Meeting) {
+/** A meeting's audio.json: which audio files it has here, and what was chosen for them. Beside meeting.json but not in it: Sync leaves `audio*` on this
+ *  computer, so another one never lists (or deletes) files it doesn't have. Only names the recorder writes come out of it: they become paths to delete. */
+function readAudio(id: string): Pick<Meeting, 'audio' | 'audioKeep' | 'audioOff'> {
+  try {
+    const j = JSON.parse(readFileSync(join(dirOf(id), 'audio.json'), 'utf8'))
+    const audio = Array.isArray(j.audio) ? j.audio.flatMap((a: any) => (typeof a?.file === 'string' && AUDIO_FILE.test(a.file) && Number.isFinite(a.at) ? [{ file: a.file, at: a.at, ...(Number.isFinite(a.end) && { end: a.end }) }] : [])) : undefined
+    return { ...(audio && { audio }), ...(j.audioKeep === true && { audioKeep: true }), ...(j.audioOff === true && { audioOff: true }) }
+  } catch {
+    return {}
+  }
+}
+const readMeta = (id: string): Meeting => {
+  const { audio: _a, audioKeep: _k, audioOff: _o, ...m } = JSON.parse(readFileSync(join(dirOf(id), 'meeting.json'), 'utf8'))
+  return { ...m, ...readAudio(id), id } // the folder is the id: a copied folder's stale one must not write over the original
+}
+function writeMeta({ audio, audioKeep, audioOff, ...m }: Meeting) {
   const f = join(dirOf(m.id), 'meeting.json')
   writeFileSync(f + '.tmp', JSON.stringify(m, null, 2))
   replaceFile(f + '.tmp', f)
+  const index = JSON.stringify({ audio, audioKeep, audioOff })
+  if (index === '{}') rmSync(join(dirOf(m.id), 'audio.json'), { force: true })
+  else if (read(m.id, 'audio.json') !== index) writeFileSync(join(dirOf(m.id), 'audio.json'), index)
 }
 const update = (id: string, patch: Partial<Meeting>) => writeMeta({ ...readMeta(id), ...patch })
 const read = (id: string, file: string) => {
@@ -118,10 +135,10 @@ export function saveSummary(id: string, text: string) {
 }
 /** 'templates': the folder of your own summary templates, made if missing. */
 export const revealMeeting = (id: string) => desktop.reveal(id === 'templates' ? (mkdirSync(dirOf(id), { recursive: true }), dirOf(id)) : dirOf(known(id)))
-/** A snapshot's file, for the renderer to show; null when the name isn't one. */
+/** A snapshot's file, for the renderer to show, or the meeting's audio, to play; null when the name is neither. */
 export function snapshotPath(id: string, file: string): string | null {
   try {
-    return SNAP.test(file) ? join(dirOf(known(id)), 'snapshots', file) : null
+    return SNAP.test(file) ? join(dirOf(known(id)), 'snapshots', file) : AUDIO_FILE.test(file) ? join(dirOf(known(id)), file) : null
   } catch {
     return null
   }
@@ -130,13 +147,14 @@ export function snapshotPath(id: string, file: string): string | null {
 /* ---------- recording: one meetingd process per meeting ---------- */
 
 // gone: meetingd screens saw the call's window close; ending: the "Call ended" countdown to stopping
-let cur: { id: string; proc: ChildProcess; shots?: ChildProcess; startedAt: number; status: MeetingState['status']; error?: string; mic?: string; gone?: boolean; ending?: NodeJS.Timeout } | null = null
+// audio: the file its audio is going into right now
+let cur: { id: string; proc: ChildProcess; shots?: ChildProcess; startedAt: number; status: MeetingState['status']; error?: string; mic?: string; gone?: boolean; ending?: NodeJS.Timeout; audio?: string } | null = null
 /** The meeting being recorded, so a reloaded window picks it back up. */
-export const current = (): MeetingState | null => cur && { id: cur.id, status: cur.status, mic: cur.mic ?? '' }
+export const current = (): MeetingState | null => cur && { id: cur.id, status: cur.status, mic: cur.mic ?? '', audio: !!cur.audio }
 
 function state(s: MeetingState) {
   if (cur?.id === s.id) cur.status = s.status
-  send('meeting:state', cur?.id === s.id ? { ...s, mic: cur.mic ?? '' } : s)
+  send('meeting:state', cur?.id === s.id ? { ...s, mic: cur.mic ?? '', audio: !!cur.audio } : s)
   if (s.status === 'stopped' || s.status === 'error') quick.meetingOff()
   else quick.meetingOn()
   // a finished recording comes up in Meetings, ready for notes and the summary
@@ -202,11 +220,12 @@ const canRecord = () => {
 
 /** `event`: the calendar event it's for, kept in meeting.json (who was invited, its call link, where its summary can go). */
 /** `room`: in person, through one microphone: the others in the room (the transcript's lines aren't Me and Them then, see nameSpeakers). */
-export function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: CalEvent, template?: string, room?: string[]): Meeting {
+/** `audio`: keep its audio or not; none follows Settings → Meetings. */
+export function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: CalEvent, template?: string, room?: string[], audio?: boolean): Meeting {
   canRecord()
   const meta = create(title, lang, new Date(), label, event, template, false, room)
   writeFileSync(join(dirOf(meta.id), 'transcript.md'), heading(meta))
-  record(meta, mic)
+  record(meta, mic, audio)
   return meta
 }
 
@@ -220,7 +239,7 @@ export function prepMeeting(lang: MeetingLang, event: CalEvent, label?: string, 
 export const prepped = (key: string) => listMeetings().find((m) => m.prep && m.event?.key === key)
 
 /** Record into a finished meeting again: its transcript goes on after a "Resumed" line, its clock from where it started. A prepped one starts its transcript (and clock) now. */
-export function resumeMeeting(id: string, mic?: string, room?: string[]): Meeting {
+export function resumeMeeting(id: string, mic?: string, room?: string[], audio?: boolean): Meeting {
   canRecord()
   const old = readMeta(known(id))
   clearTimeout(autoTimers.get(id)) // summarized once this recording stops instead
@@ -231,15 +250,29 @@ export function resumeMeeting(id: string, mic?: string, room?: string[]): Meetin
     writeFileSync(join(dirOf(id), 'transcript.md'), heading(meta))
     changed()
   } else appendFileSync(join(dirOf(id), 'transcript.md'), `_${t('Resumed')} ${new Date().toLocaleTimeString()}_\n\n`)
-  record(meta, mic)
+  record(meta, mic, audio)
   return meta
 }
 
-function record(meta: Meeting, mic?: string) {
+/** The Mac recorder can keep the audio; the Windows one only transcribes. */
+const canKeepAudio = () => process.platform === 'darwin'
+/** The next audio file a meeting has no use for yet: audio.m4a, then audio-2.m4a… (one per recording run). */
+function nextAudio(id: string) {
+  const had = readMeta(id).audio ?? []
+  for (let n = 1; ; n++) {
+    const f = n === 1 ? 'audio.m4a' : `audio-${n}.m4a`
+    if (!had.some((a) => a.file === f) && !existsSync(join(dirOf(id), f))) return f
+  }
+}
+
+/** `audio`: said for this recording; else as the meeting was last recorded (one made without audio stays without), else Settings → Meetings. */
+function record(meta: Meeting, mic?: string, audio?: boolean) {
   quitting = false // recording again: whatever quit stopped is over
   const { id, title, lang } = meta
   const transcript = join(dirOf(id), 'transcript.md')
-  const proc = spawn(helper(), ['record', lang, ...(mic ? [mic] : [])], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, TG_WHISPER_MODEL: join(app.path('userData'), 'whisper', 'ggml-small-q5_1.bin') }, windowsHide: true })
+  const keep = canKeepAudio() && (audio ?? (meta.audioOff ? false : getPrefs().meetAudio !== false))
+  if (canKeepAudio()) update(id, { audioOff: keep ? undefined : true })
+  const proc = spawn(helper(), ['record', lang, ...(mic ? [mic] : []), ...(keep ? ['--audio', join(dirOf(id), nextAudio(id))] : [])], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, TG_WHISPER_MODEL: join(app.path('userData'), 'whisper', 'ggml-small-q5_1.bin') }, windowsHide: true })
   const shots = getPrefs().snapshots !== false && screenOk() ? watchScreens(id, meta.startedAt) : undefined
   cur = { id, proc, shots, startedAt: meta.startedAt, status: 'starting', mic } // 'installing' only once meetingd says it's downloading a model
   quick.meetingOn() // now rather than on its first status: a calendar nudge hands its corner straight over
@@ -310,6 +343,13 @@ function record(meta: Meeting, mic?: string) {
       changed()
       if (ev.auto) send('meeting:warn', { id, lang: ev.lang, text: t('This meeting sounds like {lang}, so it switched to transcribing in it.', { lang: MEETING_LANGS[ev.lang as MeetingLang] }) })
     }
+    else if (ev.t === 'audio' && AUDIO_FILE.test(ev.file) && cur?.id === id) {
+      // its file is being written from `began` on; "off" closed it (audioLive already took it out of meeting.json)
+      if (!ev.off && existsSync(dirOf(id))) update(id, { audio: [...(readMeta(id).audio ?? []).filter((a) => a.file !== ev.file), { file: ev.file, at: Math.round(Number(ev.began)) }] })
+      cur.audio = ev.off ? undefined : ev.file
+      state({ id, status: cur.status })
+      changed()
+    }
     else if (ev.t === 'error' && cur?.id === id) cur.error = String(ev.text)
   })
   proc.stderr!.on('data', (d) => log('meetingd', String(d).trim()))
@@ -321,8 +361,9 @@ function record(meta: Meeting, mic?: string) {
       clearTimeout(cur.ending)
     } // the one running now: a pause ends it, resuming starts another
     const error = code ? (cur?.id === id && cur.error) || t('The recorder stopped unexpectedly (exit {code}).', { code }) : undefined
+    const taped = cur?.id === id ? cur.audio : undefined // its audio file ends here
     if (cur?.id === id) cur = null
-    if (existsSync(dirOf(id))) update(id, { endedAt: Date.now() })
+    if (existsSync(dirOf(id))) update(id, { endedAt: Date.now(), ...(taped && { audio: readMeta(id).audio?.map((a) => (a.file === taped ? { ...a, end: Date.now() } : a)) }) })
     state({ id, status: error ? 'error' : 'stopped', error })
     changed()
     if (lines && !quitting) fireMeeting('meeting-transcript', dirOf(id)) // on quit the workflows already stopped
@@ -404,6 +445,51 @@ export function setMeetingMic(uid?: string) {
   cur.proc.stdin?.write(`mic ${uid || 'default'}\n`)
   cur.mic = uid || undefined
   state({ id: cur.id, status: cur.status })
+}
+
+/* ---------- a meeting's audio: kept to hear a line of the transcript, deleted after a while (Settings → Meetings) ---------- */
+
+/** While recording: keep the audio from now on (a new file), or stop and throw away what this recording kept. */
+export function audioLive(on: boolean) {
+  const c = cur
+  if (!c || !canKeepAudio() || (c.status !== 'recording' && c.status !== 'paused') || on === !!c.audio) return
+  if (on) return (update(c.id, { audioOff: undefined }), void c.proc.stdin?.write(`audio ${join(dirOf(c.id), nextAudio(c.id))}\n`))
+  const file = c.audio!
+  c.proc.stdin?.write('audio off\n')
+  c.audio = undefined
+  const rest = (readMeta(c.id).audio ?? []).filter((a) => a.file !== file)
+  update(c.id, { audio: rest.length ? rest : undefined, audioOff: true }) // none again, not "deleted"
+  rmSync(join(dirOf(c.id), file), { force: true }) // the recorder still closes it; nothing is left of it
+  state({ id: c.id, status: c.status })
+  changed()
+}
+
+/** Its audio stays until deleted by hand, or goes with the others again. */
+export function audioKeep(id: string, keep: boolean) {
+  update(known(id), { audioKeep: keep || undefined })
+  changed()
+}
+
+/** Its audio to the Trash; the transcript, notes and summary stay. */
+export async function audioDelete(id: string) {
+  if (cur?.id === known(id)) throw new Error(t('Stop the recording first.'))
+  for (const a of readMeta(id).audio ?? []) if (existsSync(join(dirOf(id), a.file))) await desktop.trash(join(dirOf(id), a.file))
+  update(id, { audio: [], audioKeep: undefined })
+  changed()
+}
+
+/** On launch and a few times a day: audio older than Settings → Meetings allows is deleted for good (not the one being recorded, nor one marked to keep). */
+export function sweepAudio() {
+  const days = getPrefs().meetAudioDays ?? 7
+  let any = false
+  for (const m of listMeetings()) {
+    const at = audioExpires(m, days)
+    if (!at || at > Date.now() || cur?.id === m.id) continue
+    for (const a of m.audio!) rmSync(join(dirOf(m.id), a.file), { force: true })
+    update(m.id, { audio: [] })
+    any = true
+  }
+  if (any) changed()
 }
 
 /* ---------- chats about a meeting: ordinary chats that work in its folder, outside any project ---------- */

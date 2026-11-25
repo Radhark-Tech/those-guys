@@ -86,6 +86,10 @@ export interface Prefs {
   snapshots?: boolean
   /** Other windows to snapshot while recording, by part of their title or their app's name. */
   snapshotWindows?: string[]
+  /** Keep each meeting's audio (Mac), to hear a line of its transcript; on unless turned off. A meeting can still say otherwise. */
+  meetAudio?: boolean
+  /** Days a meeting's audio is kept after it ended (7 unless set; 0 = until deleted by hand). */
+  meetAudioDays?: number
   /** Summarize each meeting once its recording stops; off unless turned on. */
   autoSummary?: boolean
   /** The agent that writes meeting summaries, by hand or on their own. */

@@ -1,4 +1,4 @@
-//! `tg-asset://look/<file>`, `img/<name>`, `out/<pid>/<name>`, `meet/<id>/<file>`: read-only files the page shows.
+//! `tg-asset://look/<file>`, `img/<name>`, `out/<pid>/<name>`, `meet/<id>/<file>`: read-only files the page shows (and a meeting's audio, played).
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::json;
@@ -182,6 +182,7 @@ fn mime(path: &str) -> &'static str {
         "woff2" => "font/woff2",
         "ttf" => "font/ttf",
         "otf" => "font/otf",
+        "m4a" => "audio/mp4",
         _ => "application/octet-stream",
     }
 }

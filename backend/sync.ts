@@ -259,11 +259,12 @@ async function ensureRepo(url: string) {
   if (cur !== url) await git('remote', cur ? 'set-url' : 'add', 'origin', url)
   // never convert line endings: a log must stay byte-identical for decide()
   writeIfChanged(join(home(), '.gitattributes'), '* -text\n')
-  // this computer's only: PR checkouts (Review) and chats' worktrees, each with a .git that breaks `git add`
+  // this computer's only: PR checkouts (Review) and chats' worktrees, each with a .git that breaks `git add`; and meetings' audio
+  // with its index (audio.m4a, audio.json): voices don't go into a git history, where deleting them after a week wouldn't delete them
   const ignore = join(home(), '.gitignore')
   const had = readOr(ignore) ?? ''
   const lines = had.split('\n')
-  const missing = ['workspaces/', 'reviews/', 'worktrees/', '*.tmp', '.DS_Store', 'Thumbs.db'].filter((l) => !lines.includes(l))
+  const missing = ['workspaces/', 'reviews/', 'worktrees/', 'meetings/*/audio*', '*.tmp', '.DS_Store', 'Thumbs.db'].filter((l) => !lines.includes(l))
   if (missing.length) appendFileSync(ignore, `${had && !had.endsWith('\n') ? '\n' : ''}${missing.join('\n')}\n`)
   // committed before they were ignored (as gitlinks): out of the index, left on disk
   if ((await git('ls-files', '--', 'worktrees', 'reviews', 'workspaces')).trim()) await git('rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', 'worktrees', 'reviews', 'workspaces')

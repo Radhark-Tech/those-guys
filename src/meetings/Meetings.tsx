@@ -3,16 +3,17 @@ import { useApp, set, acct, acctLogo, effortLabel, modelLabel, defaultModel, sho
 import { openMeeting, refreshMeetings, startMeeting, resumeMeeting, meetingChat, loadChat, askMeetings, send, steer, TEMPLATE_KEY } from '../state/actions'
 import { popAt, closePop, confirmDlg, menuAt, NewButton, viewImages, CallEnded, useUi } from '../ui'
 import { useShallow } from 'zustand/react/shallow'
-import { call, canRecordMeetings, errText, isWin, OS } from '../api'
+import { call, canKeepAudio, canRecordMeetings, errText, isWin, OS } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane, copyRich, md } from '../panes/ChatPane'
 import DOMPurify from 'dompurify'
 import { marked as mdHtml } from 'marked'
 import { bubbles, fromNotes, lineAt, spoken, type Bubble } from './bubbles'
+import { useAudio, WAVE } from './Audio'
 import { again, labelStats } from './launcher'
 import { tint, TINTS, labelColor, setLabelColor, ComingUp, CalendarSettings, EventLine, EventNotes, useNow, record, hm, pick, CAL, VIDEO, MIC } from './Calendar'
 import { Home, AskIcon, allMeetings, type Scope } from './Ask'
-import { openSettings, setPref, summaryModelPref } from '../chrome/Onboarding'
+import { openSettings, setPref, summaryModelPref, useMeetAudio } from '../chrome/Onboarding'
 import { MEETING_LANGS, QUESTIONS, SNAPSHOT_LINE, actionItems, type ActionItem, type CalEvent, type MeetingBrief, actionLines, fold, personName, withoutSnapshots, type Meeting, type OpenItem, type StoredItem, type MeetingHit, type MeetingLang, type MicList, type ModelChoice, type SlackChannel, type SummaryTemplate } from '../../shared/types'
 import { t, dateLocale, getLang } from '../../shared/i18n'
 
@@ -626,6 +627,10 @@ function Start({ title: initial }: { title?: string }) {
   useEffect(loadMics, [])
   const picked = mics?.list.some((m) => m.uid === mic) ? mic : '' // a mic that's gone falls back to the default
   const fallback = mics?.list.find((m) => m.uid === mics.default)?.name
+  // its audio: kept unless Settings → Meetings says otherwise, or this one does
+  const audioPref = useMeetAudio()
+  const [audioPick, setAudioPick] = useState<boolean | null>(null)
+  const audioOn = canKeepAudio && (audioPick ?? audioPref.on)
   const go = async () => {
     if (busy || liveId || !canRecordMeetings) return
     const typed = adding.replace(/[*?,]/g, '').trim() // a name still in the box counts
@@ -633,7 +638,7 @@ function Start({ title: initial }: { title?: string }) {
     keep(LANG_KEY, langNow)
     keep(MIC_KEY, picked)
     if (tplNow) keepTemplate(lab, tplNow.id)
-    await startMeeting(title, langNow, picked || undefined, lab || undefined, used?.key, undefined, tplNow?.id, inRoom ? [...inIt, ...(typed ? [typed] : [])] : undefined) // an event's prepped notes take the recording (main)
+    await startMeeting(title, langNow, picked || undefined, lab || undefined, used?.key, undefined, tplNow?.id, inRoom ? [...inIt, ...(typed ? [typed] : [])] : undefined, canKeepAudio ? audioOn : undefined) // an event's prepped notes take the recording (main)
     setBusy(false)
   }
   const back = () => (closePop(), line.current?.focus())
@@ -703,6 +708,12 @@ function Start({ title: initial }: { title?: string }) {
                 onClick={() => setRoom(!inRoom)}>
                 <Icon d={inRoom ? USERS : ONCALL} />{inRoom ? t('In the room') : t('On a call')}
               </button>
+              {canKeepAudio && (
+                <button className="mlck" aria-pressed={audioOn} title={audioOn ? (audioPref.days ? t('The audio is kept on this Mac, to hear any line of the transcript, and deleted after {when}. Click to keep only the transcript.', { when: audioPref.days === 1 ? t('1 day') : audioPref.days === 7 ? t('1 week') : audioPref.days === 30 ? t('1 month') : t('{n} days', { n: audioPref.days }) }) : t('The audio is kept on this Mac, to hear any line of the transcript. Click to keep only the transcript.')) : t('Only the transcript is kept. Click to keep the audio too.')}
+                  onClick={() => setAudioPick(!audioOn)}>
+                  <Icon d={WAVE} />{audioOn ? t('Audio kept') : t('No audio')}
+                </button>
+              )}
               {/* ponytail: no level meter, meetingd only hears a mic while recording; add a monitor mode to it for a live meter */}
               <label className="mlck mic" title={picked ? t('Read straight from this mic, without echo cancellation: wear headphones if the others come out of the speakers.') : isWin ? t('Follows the Windows input setting, without echo cancellation: wear headphones if the others come out of the speakers.') : t('Follows the Mac’s input setting, with echo cancellation.')}>
                 {MIC}
@@ -712,7 +723,7 @@ function Start({ title: initial }: { title?: string }) {
                 </select>
               </label>
               <span className="grow" />
-              <button className="btn crec" disabled={busy || !!liveId || !canRecordMeetings} title={!canRecordMeetings ? t('Recording needs the Mac app for now') : inRoom ? t('Records the room through your microphone. The audio isn’t kept.') : isWin ? t('Records what this PC plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.') : t('Records what this Mac plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.')} onClick={() => void go()}>
+              <button className="btn crec" disabled={busy || !!liveId || !canRecordMeetings} title={!canRecordMeetings ? t('Recording needs the Mac app for now') : audioOn ? (inRoom ? t('Records the room through your microphone. The audio stays on this Mac.') : t('Records what this Mac plays (the others) and your microphone (you). Nothing joins the call, and the audio stays on this Mac.')) : inRoom ? t('Records the room through your microphone. The audio isn’t kept.') : isWin ? t('Records what this PC plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.') : t('Records what this Mac plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.')} onClick={() => void go()}>
                 {prep ? t('Record into Prep notes') : t('Start recording')}<kbd><Icon d={ENTER} /></kbd>
               </button>
             </div>
@@ -1180,6 +1191,8 @@ function Detail({ m }: { m: Meeting }) {
   }, [summaryBusy])
   const showSummary = tab === 'summary' && hasSummary
 
+  // its kept audio: a click on a line plays it from there, and the line being heard is marked
+  const audio = useAudio(m, !!live)
   const vol = live?.vol
   const base = useMemo(() => bubbles(doc?.transcript ?? '', streamed, { me: '', them: '' }), [doc?.transcript, streamed])
   // what's being said right now changes on every partial: only the trailing bubbles take it, without reparsing the rest
@@ -1195,6 +1208,11 @@ function Detail({ m }: { m: Meeting }) {
     }
     return out
   }, [base, vol])
+  const heard = useMemo(() => new Set(audio.now ? lineAt(said.map((b) => b.at ?? ''), audio.now) : []), [audio.now, said])
+  const first = Math.min(...heard)
+  useEffect(() => {
+    if (Number.isFinite(first)) scroller.current?.querySelectorAll('.mb')[first]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [first])
   // follows the conversation while you're at the bottom; scrolling up to reread stops that until you're back
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(!!live)
@@ -1483,7 +1501,9 @@ function Detail({ m }: { m: Meeting }) {
               <div className="mtx chat mdrawer" ref={scroller}
                 onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48 }}>
                 {said.length ? said.map((b, i) => (
-                  <div key={i} className={`mb ${b.who}`} data-at={b.at || undefined}>
+                  <div key={i} className={`mb ${b.who}${b.at && audio.has(b.at) ? ' play' : ''}${heard.has(i) ? ' now' : ''}`} data-at={b.at || undefined}
+                    title={b.at && audio.has(b.at) ? t('Click to hear it') : undefined}
+                    onClick={b.at && audio.has(b.at) ? (e) => { if (getSelection()?.isCollapsed !== false && !(e.target as Element).closest('button')) audio.play(b.at) } : undefined}>
                     <small>
                       {b.who === 'me' ? t('Me') : b.who === 'them' ? t('Them') : !live && doc?.who && b.at && (
                         <button className={`mwho${b.guess ? ' guess' : b.who === 'room' ? ' none' : ''}`} title={doc.who.why[b.at]?.why ?? t('Who said this?')} onClick={(e) => whoMenu(e.currentTarget, b.at)}>{b.who === 'name' ? `${b.name}${b.guess ? '?' : ''}` : t('Someone')}</button>
@@ -1493,6 +1513,7 @@ function Detail({ m }: { m: Meeting }) {
                     <p>{b.text}{b.vol && <span className="vol">{b.text ? ' ' : ''}{b.vol}</span>}</p>
                   </div>
                 )) : <p className="sempty">{live ? t('Listening…') : t('Nothing was transcribed.')}</p>}
+                {audio.bar}
               </div>
             )}
           </div>
@@ -1511,6 +1532,12 @@ function Detail({ m }: { m: Meeting }) {
                     ? <button className="cb resume" onClick={() => call('meetings:pause', false)}><Icon d={PLAY} />{t('Resume')}</button>
                     : <button className="cb ic mpause" title={t('Pause')} aria-label={t('Pause')} onClick={() => call('meetings:pause', true)}><Icon d={PAUSE} /></button>)}
                   {recording && <LiveMic mic={live.mic ?? ''} />}
+                  {recording && canKeepAudio && (
+                    <button className={`cb maudl${live.audio ? '' : ' off'}`} aria-pressed={!!live.audio} title={live.audio ? t('The audio is being kept, to hear any line later. Click to stop and throw away what this recording kept.') : t('Only the transcript is kept. Click to keep the audio from here on.')}
+                      onClick={() => call('meetings:audioLive', !live.audio).catch((err) => toast(errText(err)))}>
+                      <Icon d={WAVE} /><span>{live.audio ? t('Audio kept') : t('No audio')}</span>
+                    </button>
+                  )}
                 </>
               ) : (
                 <>

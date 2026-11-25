@@ -361,6 +361,24 @@ export interface Meeting {
   /** In person, through one microphone: who else is in the room. Its transcript's lines start **Room**, until an agent reads it and puts their names on (`named`). */
   room?: string[]
   named?: 'running' | 'done'
+  /** Its audio, kept when asked for (Mac): one file per recording run, from `at` to `end` (epoch ms; no end while it records). Empty once deleted; none when it never had any. */
+  /** This and the two below live in the meeting's audio.json, not meeting.json: this computer's only, like the audio itself (Sync leaves both out). */
+  audio?: { file: string; at: number; end?: number }[]
+  /** Its audio stays until deleted by hand (Settings → Meetings deletes the others after a while). */
+  audioKeep?: boolean
+  /** It was last recorded without audio: recording into it again doesn't keep any either, whatever Settings says. */
+  audioOff?: boolean
+}
+/** A meeting's audio files: audio.m4a, then audio-2.m4a… for each time it was recorded into again. */
+export const AUDIO_FILE = /^audio(?:-\d+)?\.m4a$/
+/** When a meeting's audio is deleted on its own: `days` (Settings → Meetings; 0 never) after it ended; none when it's kept. */
+export const audioExpires = (m: Meeting, days: number) => (!m.audio?.length || m.audioKeep || !days ? undefined : (m.endedAt ?? m.startedAt) + days * 86_400_000)
+
+/** What the app keeps on disk (Settings → Storage), in bytes. `cats`: everything, by kind; meetings and artifacts also one by one, to clean up. */
+export interface StorageUsage {
+  cats: { id: 'worktrees' | 'artifacts' | 'app' | 'meetings' | 'desk' | 'chats' | 'reviews' | 'other'; bytes: number }[]
+  meetings: { id: string; title: string; startedAt: number; endedAt?: number; bytes: number; audio: number; keep?: boolean; expires?: number }[]
+  artifacts: { projectId: string; project: string; name: string; ts: number; bytes: number }[]
 }
 /** How a summary is laid out: built in, or a file in ~/those-guys/meetings/templates. */
 export interface SummaryTemplate {
@@ -430,7 +448,7 @@ export const MEETING_LANGS: Record<MeetingLang, string> = { 'pt-BR': 'Português
 export type MeetingEvent = 'meeting-transcript' | 'meeting-summary'
 /** Input devices by Core Audio uid; `default` is the system default input's uid. */
 export type MicList = { default: string | null; list: { uid: string; name: string }[] }
-export type MeetingState = { id: string; status: 'starting' | 'installing' | 'recording' | 'paused' | 'stopping' | 'stopped' | 'error'; error?: string; /** the mic picked; '' the system default */ mic?: string }
+export type MeetingState = { id: string; status: 'starting' | 'installing' | 'recording' | 'paused' | 'stopping' | 'stopped' | 'error'; error?: string; /** the mic picked; '' the system default */ mic?: string; /** its audio is being kept */ audio?: boolean }
 
 /** An open GitHub PR where the user is asked to review or is assigned (main/prs.ts, through gh). */
 export interface Pr {

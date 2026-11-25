@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { call, canRecordMeetings, errText, isLinux, isWin, kbd, OS } from '../api'
+import { call, canKeepAudio, canRecordMeetings, errText, isLinux, isWin, kbd, OS } from '../api'
+import { StorageSettings } from './Storage'
 import { create } from 'zustand'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -508,6 +509,36 @@ function SidebarSettings() {
 
 /** The agent meeting summaries are written with: the one picked here or in a meeting, else the default. */
 export const summaryModelPref = () => useProfile.getState().prefs?.summaryModel
+/** Meetings' audio: kept by default or not, and for how many days (0: until deleted by hand). */
+export const useMeetAudio = () => {
+  const p = usePrefs()
+  return { on: p.meetAudio !== false, days: p.meetAudioDays ?? 7 }
+}
+/** Settings → Meetings' audio group: the default for new meetings, how long it's kept, and how much there is now. */
+function AudioSettings() {
+  const { on, days } = useMeetAudio()
+  const n = useApp((s) => s.meetings.filter((m) => m.audio?.length).length)
+  return (
+    <>
+      <Toggle on={on} set={(v) => setPref({ meetAudio: v })} label={t('Keep the audio of each meeting')} hint={t('So you can click a line of the transcript and hear it. It stays on this Mac, and a meeting can still be recorded without it: the Audio chip on New meeting and while recording.')} />
+      <div className={`tglsub${on ? '' : ' off'}`}>
+        <label className="tgl">
+          <span>{t('Delete the audio after')}<small>{t('The transcript, notes and summary stay. A meeting marked Keep is never deleted.')}</small></span>
+          <select value={days} onChange={(e) => setPref({ meetAudioDays: Number(e.target.value) })}>
+            <option value={1}>{t('1 day')}</option>
+            <option value={7}>{t('1 week')}</option>
+            <option value={30}>{t('1 month')}</option>
+            <option value={0}>{t('Never')}</option>
+          </select>
+        </label>
+      </div>
+      <div className="tgl" style={{ cursor: 'default' }}>
+        <span>{t('Kept right now')}<small>{n === 1 ? t('Audio of 1 meeting') : n ? t('Audio of {n} meetings', { n }) : t('No meeting has audio kept.')}</small></span>
+        <button className="btn" onClick={() => openSettings('storage')}>{t('Manage in Storage')}</button>
+      </div>
+    </>
+  )
+}
 
 function MeetingSettings() {
   const p = useProfile((s) => s.prefs) ?? {}
@@ -558,6 +589,7 @@ function MeetingSettings() {
           <div className="wban warn">{t('Workflows that run when a summary is written will run on their own too, before you read it: {names}.', { names: flows.map((w) => w.name).join(', ') })}</div>
         )}
       </div>
+      {canKeepAudio && <AudioSettings />}
       {!isWin && <Toggle on={p.snapshots !== false} set={(v) => setPref({ snapshots: v })} label={t('Snapshot shared screens in meetings')} hint={t('While recording, a picture of each new screen someone shares in Gather, Meet, Teams or Zoom goes into the meeting and its summary. Both ⌘ adds one by hand.')} />}
       {!isWin && p.snapshots !== false && <SnapshotWindows names={p.snapshotWindows ?? []} />}
     </div>
@@ -1016,7 +1048,7 @@ function EditorSettings() {
   )
 }
 
-type SettingsTab = 'profile' | 'notify' | 'theme' | 'code' | 'sidebar' | 'bar' | 'app' | 'cli' | 'review' | 'meetings' | 'calendar' | 'sync' | 'phone' | 'history'
+type SettingsTab = 'profile' | 'notify' | 'theme' | 'code' | 'sidebar' | 'bar' | 'app' | 'cli' | 'review' | 'meetings' | 'calendar' | 'storage' | 'sync' | 'phone' | 'history'
 
 /** Settings, at a tab (the What's new panel opens the command line's). */
 export function openSettings(tab: SettingsTab) {
@@ -1060,6 +1092,7 @@ export function Settings() {
     ['review', '--ok', t('Review'), () => <ReviewSettings />],
     canRecordMeetings && ['meetings', '--rec', t('Meetings'), () => <MeetingSettings />],
     ['calendar', '--db', 'Google Calendar', () => <CalendarPrefs />],
+    ['storage', '--codex', t('Storage'), () => <StorageSettings />],
     ['sync', '--gemini', t('Sync'), () => <SyncSettings />],
     ['phone', '--tunnel', t('Phone access'), () => <PhoneSettings usePrefs={usePrefs} setPref={setPref} />],
     ['history', '--tunnel', t('Your CLI history'), () => <>

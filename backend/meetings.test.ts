@@ -57,6 +57,7 @@ vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
 vi.mock('./accounts', () => ({ accountsWithModels: () => [{ account: { id: 'a1' }, models: [{ id: 'm', efforts: ['low', 'high'] }], default: 'm' }] }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
+import { audioDelete, audioKeep, audioLive, sweepAudio } from './meetings'
 import { setSpeaker, resumeAutos, askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, setGone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
 import { actionItems, transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
@@ -67,7 +68,7 @@ const tick = () => new Promise((r) => setTimeout(r, 5))
 
 beforeEach(() => {
   fake.home = mkdtempSync(join(tmpdir(), 'tg-meet-'))
-  Object.assign(fake, { procs: [], sent: [], fired: [], created: [], messages: [], titles: [], firedAs: [], onSend: null, screen: 'denied', prefs: {} })
+  Object.assign(fake, { procs: [], sent: [], fired: [], created: [], messages: [], titles: [], firedAs: [], onSend: null, screen: 'denied', prefs: { meetAudio: false } }) // audio: its own tests turn it on
 })
 
 describe('transcript lines', () => {
@@ -90,7 +91,7 @@ describe('a recording', () => {
     say(p, { t: 'seg', who: 'them', text: 'Bom dia.', final: true, began: m.startedAt + 2000 })
     say(p, { t: 'seg', who: 'me', text: '', final: true, began: m.startedAt + 3000 })
     await tick()
-    expect(current()).toEqual({ id: m.id, status: 'recording', mic: '' })
+    expect(current()).toEqual({ id: m.id, status: 'recording', mic: '', audio: false })
     const { transcript } = getMeeting(m.id)
     expect(transcript).toMatch(/^# Weekly Sync\n\n_.* · Português_\n\n\*\*Them\*\* \[00:00:02\]: Bom dia\.\n\n$/)
     expect(fake.sent.filter(([c]) => c === 'meeting:segment').map(([, s]) => [s.final, s.text.trim()])).toEqual([[false, 'Bom'], [true, expect.stringMatching(/Bom dia/)], [true, '']])
@@ -176,6 +177,98 @@ describe('a recording', () => {
   })
 })
 
+describe('audio', () => {
+  const dir = (id: string) => join(fake.home, 'those-guys', 'meetings', id)
+  it('is kept unless Settings or the meeting says otherwise, in a file per recording run', async () => {
+    fake.prefs = {} // on unless turned off
+    const m = startMeeting('Kept', 'pt-BR')
+    expect(vi.mocked(spawn).mock.lastCall![1]).toEqual(['record', 'pt-BR', '--audio', join(dir(m.id), 'audio.m4a')])
+    const p = fake.procs[0]
+    say(p, { t: 'status', s: 'recording' })
+    say(p, { t: 'audio', file: 'audio.m4a', began: m.startedAt + 900 })
+    await tick()
+    expect(current()).toMatchObject({ audio: true })
+    expect(getMeeting(m.id).meta.audio).toEqual([{ file: 'audio.m4a', at: m.startedAt + 900 }])
+    expect(snapshotPath(m.id, 'audio.m4a')).toBe(join(dir(m.id), 'audio.m4a'))
+    expect(snapshotPath(m.id, 'meeting.json')).toBeNull()
+
+    // turned off mid-meeting: what this recording kept is thrown away, and the meeting has none again
+    writeFileSync(join(dir(m.id), 'audio.m4a'), 'aac')
+    audioLive(false)
+    expect(p.stdin.write).toHaveBeenCalledWith('audio off\n')
+    expect(existsSync(join(dir(m.id), 'audio.m4a'))).toBe(false)
+    expect(getMeeting(m.id).meta.audio).toBeUndefined()
+    audioLive(true)
+    expect(p.stdin.write).toHaveBeenCalledWith(`audio ${join(dir(m.id), 'audio.m4a')}\n`)
+    p.emit('close', 0)
+
+    fake.prefs = { meetAudio: false }
+    startMeeting('Not kept', 'pt-BR')
+    expect(vi.mocked(spawn).mock.lastCall![1]).toEqual(['record', 'pt-BR'])
+    fake.procs[1].emit('close', 0)
+    startMeeting('This one is', 'pt-BR', undefined, undefined, undefined, undefined, undefined, true)
+    expect(vi.mocked(spawn).mock.lastCall![1]).toContain('--audio')
+    fake.procs[2].emit('close', 0)
+  })
+
+  it('a meeting recorded without it is recorded into again without it, whatever Settings says', () => {
+    fake.prefs = {}
+    const m = startMeeting('Private', 'pt-BR', undefined, undefined, undefined, undefined, undefined, false)
+    fake.procs[0].emit('close', 0)
+    resumeMeeting(m.id)
+    expect(vi.mocked(spawn).mock.lastCall![1]).toEqual(['record', 'pt-BR'])
+    fake.procs[1].emit('close', 0)
+  })
+
+  it('its index stays out of meeting.json (Sync carries that), knows where each file ends, and only ever names audio files', async () => {
+    fake.prefs = {}
+    const m = startMeeting('Local', 'pt-BR')
+    say(fake.procs[0], { t: 'audio', file: 'audio.m4a', began: m.startedAt })
+    await tick()
+    fake.procs[0].emit('close', 0)
+    expect(readFileSync(join(dir(m.id), 'meeting.json'), 'utf8')).not.toContain('audio')
+    expect(getMeeting(m.id).meta.audio).toEqual([{ file: 'audio.m4a', at: m.startedAt, end: expect.any(Number) }])
+    // an index someone else wrote: its other names are never a path to delete
+    writeFileSync(join(dir(m.id), 'audio.json'), JSON.stringify({ audio: [{ file: '../../secret.txt', at: 1 }, { file: 'notes.md', at: 1 }, { file: 'audio.m4a', at: 5 }] }))
+    expect(getMeeting(m.id).meta.audio).toEqual([{ file: 'audio.m4a', at: 5 }])
+  })
+
+  it('is deleted once older than Settings allows, unless marked to keep; by hand it goes to the Trash', async () => {
+    fake.prefs = {}
+    const mk = (title: string) => {
+      const m = startMeeting(title, 'pt-BR')
+      say(fake.procs.at(-1), { t: 'audio', file: 'audio.m4a', began: m.startedAt })
+      writeFileSync(join(dir(m.id), 'audio.m4a'), 'aac')
+      return m
+    }
+    const old = mk('Old')
+    await tick()
+    fake.procs.at(-1).emit('close', 0)
+    const kept = mk('Kept')
+    await tick()
+    fake.procs.at(-1).emit('close', 0)
+    const fresh = mk('Fresh')
+    await tick()
+    fake.procs.at(-1).emit('close', 0)
+    const age = (id: string) => writeFileSync(join(dir(id), 'meeting.json'), JSON.stringify({ ...getMeeting(id).meta, endedAt: Date.now() - 8 * 86_400_000 }))
+    age(old.id), age(kept.id)
+    audioKeep(kept.id, true)
+    sweepAudio()
+    expect(existsSync(join(dir(old.id), 'audio.m4a'))).toBe(false)
+    expect(getMeeting(old.id).meta.audio).toEqual([]) // deleted, not "never had any"
+    expect(getMeeting(old.id).transcript).toContain('# Old')
+    expect(existsSync(join(dir(kept.id), 'audio.m4a'))).toBe(true)
+    expect(existsSync(join(dir(fresh.id), 'audio.m4a'))).toBe(true)
+    fake.prefs = { meetAudioDays: 0 } // never
+    audioKeep(kept.id, false)
+    sweepAudio()
+    expect(existsSync(join(dir(kept.id), 'audio.m4a'))).toBe(true)
+
+    await audioDelete(fresh.id)
+    expect(getMeeting(fresh.id).meta.audio).toEqual([])
+  })
+})
+
 describe('snapshots', () => {
   it('watch the other windows named in Settings too', () => {
     fake.screen = 'granted'
@@ -217,7 +310,7 @@ describe('snapshots', () => {
     expect(shots.stdin.end).toHaveBeenCalled()
     say(rec, { t: 'status', s: 'paused' })
     await tick()
-    expect(current()).toEqual({ id: m.id, status: 'paused', mic: '' })
+    expect(current()).toEqual({ id: m.id, status: 'paused', mic: '', audio: false })
     pauseMeeting(true)
     expect(rec.stdin.write).toHaveBeenCalledTimes(1)
     pauseMeeting(false)

@@ -189,7 +189,7 @@ fn valid_relay(url: &str) -> bool {
 fn valid_pref(key: &str, value: &Value) -> bool {
     match key {
         "mcp" | "awake" | "phone" | "notify" | "doneTab" | "notifyDone" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
-        | "snapshots" | "console" | "portSuggest" | "autocomplete" | "taskBadge" | "reviewBadge" | "autoSummary"
+        | "snapshots" | "console" | "portSuggest" | "autocomplete" | "taskBadge" | "reviewBadge" | "autoSummary" | "meetAudio"
         | "steps" | "linear" | "recap" | "autoHandoff" | "handoffTip" | "deskAuto" => value.is_boolean(),
         "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "monoFont" | "sound"
         | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
@@ -207,6 +207,7 @@ fn valid_pref(key: &str, value: &Value) -> bool {
         }),
         "summaryDelay" => value.as_u64().is_some_and(|secs| secs <= 600),
         "summaryMin" => value.as_u64().is_some_and(|mins| mins <= 60),
+        "meetAudioDays" => value.as_u64().is_some_and(|days| days <= 3650),
         "summarySkip" | "snapshotWindows" => value.as_array().is_some_and(|labels| labels.iter().all(Value::is_string)),
         "hidden" => value.as_array().is_some_and(|values| {
             values.iter().all(|value| {
@@ -641,9 +642,14 @@ pub fn asset_path(data_dir: &Path, host: &str, rel: &str) -> Option<PathBuf> {
         }
         "meet" => {
             let (id, file) = rel.split_once('/')?;
-            if !id
+            let id_ok = id
                 .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'));
+            // its audio: audio.m4a, audio-2.m4a… (AUDIO_FILE in shared/types.ts)
+            if id_ok && meeting_audio(file) {
+                return Some(dirs::home_dir()?.join("those-guys/meetings").join(id).join(file));
+            }
+            if !id_ok
                 || !file.ends_with(".jpg")
                 || file.len() != 12
                 || !file
@@ -667,6 +673,16 @@ pub fn asset_path(data_dir: &Path, host: &str, rel: &str) -> Option<PathBuf> {
         }
         _ => None,
     }
+}
+
+fn meeting_audio(file: &str) -> bool {
+    let Some(stem) = file.strip_suffix(".m4a") else {
+        return false;
+    };
+    stem == "audio"
+        || stem
+            .strip_prefix("audio-")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Installed packages, caches and builds an agent's project brings into the out folder; keep in sync with NOT_ARTIFACTS in backend/chats.ts.
@@ -3882,6 +3898,12 @@ mod tests {
             super::asset_path(&data, "img", "legacy.png"),
             Some(data.join("images/legacy.png"))
         );
+        // a meeting's audio by its exact names only
+        assert!(super::asset_path(&data, "meet", "2026-01-01-1000-x/audio.m4a").is_some());
+        assert!(super::asset_path(&data, "meet", "2026-01-01-1000-x/audio-2.m4a").is_some());
+        for no in ["notes.m4a", "audio-.m4a", "audio-x.m4a", "../audio.m4a", "audio.m4a/x", "meeting.json"] {
+            assert!(super::asset_path(&data, "meet", &format!("2026-01-01-1000-x/{no}")).is_none(), "{no}");
+        }
         let file = super::call(
             &data,
             "chats:file",

@@ -33,6 +33,7 @@ import * as teams from './teams'
 import * as ship from './ship'
 import * as crew from './crew'
 import * as meetings from './meetings'
+import * as storage from './storage'
 import { startDictation, stopDictation } from './dictate'
 import * as tasks from './tasks'
 import * as prs from './prs'
@@ -604,11 +605,11 @@ function registerIpc() {
   handle('meetings:current', () => meetings.current())
   handle('meetings:who', (_e, id, at, name) => meetings.setSpeaker(id, at, name))
   handle('meetings:names', (_e, id, model) => void meetings.nameSpeakers(id, ModelChoiceSchema.parse(model)))
-  handle('meetings:start', async (_e, title, lang, mic, label, key, template, room) => {
+  handle('meetings:start', async (_e, title, lang, mic, label, key, template, room, audio) => {
     await meetings.askMic()
     const event = key ? gcal.eventFor(key) : undefined
     const prep = key && meetings.prepped(key) // its prepped notes become the recording's
-    const m = prep ? meetings.resumeMeeting(prep.id, mic, room) : meetings.startMeeting(title, lang, mic, label ?? event?.label, event, template, room)
+    const m = prep ? meetings.resumeMeeting(prep.id, mic, room, audio) : meetings.startMeeting(title, lang, mic, label ?? event?.label, event, template, room, audio)
     gcal.dismiss()
     return m
   })
@@ -658,6 +659,11 @@ function registerIpc() {
   handle('meetings:autoSkip', (_e, id) => meetings.skipAuto(id))
   handle('meetings:templates', () => meetings.templates())
   handle('meetings:delete', (_e, id) => meetings.deleteMeeting(id))
+  handle('meetings:audioLive', (_e, on) => meetings.audioLive(on))
+  handle('meetings:audioKeep', (_e, id, keep) => meetings.audioKeep(id, keep))
+  handle('meetings:audioDelete', (_e, id) => meetings.audioDelete(id))
+  handle('storage:usage', () => storage.usage(projects.map((p) => ({ id: p.id, name: p.name }))))
+  handle('storage:reveal', (_e, cat) => storage.reveal(cat))
   handle('meetings:search', (_e, q) => meetings.searchMeetings(q))
   handle('meetings:ask', (_e, ids, scope, model, all) => meetings.askChat(ids, scope, ModelChoiceSchema.parse(model), all))
   handle('meetings:asks', () => meetings.asks())
@@ -788,7 +794,9 @@ const phone = createPhone({
   models: () => accounts.listAccounts().map((a) => ({ id: a.id, label: a.label, provider: a.provider, models: modelsFor(a).map(({ id, label, efforts }) => ({ id, label, efforts })) })),
   saveImage: (pid, data, ext) => chats.saveImage(pid, data, ext),
   asset: async (url) => {
-    const file = assetFile(new URL(url))
+    const u = new URL(url)
+    if (u.host === 'meet' && !u.pathname.endsWith('.jpg')) return null // a meeting's snapshots only: its audio stays on this computer
+    const file = assetFile(u)
     return file ? new Uint8Array(await readFile(file).catch(() => Buffer.alloc(0))) : null
   },
   changed: (s) => chats.sendTo('app', 'phone:state', s),
@@ -895,7 +903,7 @@ serve('boot', () => ({ lang: getLang() }))
 app.ready().then(() => {
   startLog()
   applyLang()
-  // tg-asset://look/<file> serves the imported theme and icon files, tg-asset://img/<name> pasted images, tg-asset://out/<pid>/<name> agent output, tg-asset://meet/<id>/<file> meeting snapshots (read-only, those folders only).
+  // tg-asset://look/<file> serves the imported theme and icon files, tg-asset://img/<name> pasted images, tg-asset://out/<pid>/<name> agent output, tg-asset://meet/<id>/<file> meeting snapshots and audio (read-only, those folders only).
   assets.serve((u) => {
     const file = assetFile(u)
     const notFound = () => new Response('not found', { status: 404 })
@@ -942,6 +950,8 @@ app.ready().then(() => {
   workflows.startScheduler()
   meetings.watchMic()
   meetings.resumeAutos()
+  meetings.sweepAudio()
+  setInterval(meetings.sweepAudio, 6 * 3600_000).unref()
   gcal.start()
   widgets.start()
   watchSnapKeys()

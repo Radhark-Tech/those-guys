@@ -3745,3 +3745,43 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .bgdot.failed { background:var(--err) }
 .bgdot.stopped { background:var(--faint) }
 .bglog { margin:8px 0 0; padding:9px 12px; background:var(--sunk); border-radius:8px; color:var(--muted); font:11.5px/1.6 var(--mono); white-space:pre-wrap; word-break:break-word; max-height:10em; overflow:auto }
+
+/* a meeting's kept audio: the player docked under the transcript, and its lines click to play */
+.mb.play { cursor:pointer }
+.mb.play:hover p { border-color:var(--line2) } .mb.room.play:hover p, .mb.name.play:hover p { background:var(--raised) }
+.mb.now p { box-shadow:0 0 0 1.5px var(--icon) } .mb.room.now p, .mb.name.now p { box-shadow:none; background:color-mix(in srgb, var(--icon) 14%, transparent) }
+.maud { position:sticky; bottom:-12px; z-index:2; flex:none; margin:auto -14px -12px; padding:8px 12px 7px; background:var(--pane); border-top:1px solid var(--line); display:flex; flex-direction:column; gap:3px; user-select:none }
+.maud .row { display:flex; align-items:center; gap:9px }
+.maud .pp { width:30px; height:30px; flex:none; border-radius:50%; background:var(--text); color:var(--pane); display:grid; place-items:center }
+.maud .pp:hover { opacity:.88 }
+.maud .ico.f { fill:currentColor; stroke-width:0; color:inherit; width:13px; height:13px }
+.maud time { flex:none; min-width:36px; font-size:11.5px; color:var(--muted); font-variant-numeric:tabular-nums } .maud time:last-of-type { text-align:right }
+.maud input[type=range] { flex:1; min-width:0; height:16px; margin:0; appearance:none; background:none; cursor:pointer }
+.maud input[type=range]::-webkit-slider-runnable-track { height:3px; border-radius:2px; background:linear-gradient(to right, var(--icon) var(--p,0%), var(--line2) var(--p,0%)) }
+.maud input[type=range]::-webkit-slider-thumb { appearance:none; width:11px; height:11px; margin-top:-4px; border-radius:50%; background:var(--text) }
+.maud .spd { flex:none; min-width:36px; height:24px; border-radius:6px; border:1px solid var(--line2); font-size:11.5px; color:var(--muted) } .maud .spd:hover { color:var(--text) }
+.maud small { display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--muted); min-width:0; white-space:nowrap; overflow:hidden }
+.maud small .ico { width:12px; height:12px }
+.maud small button { color:var(--muted); text-decoration:underline; text-underline-offset:3px; font-size:11.5px } .maud small button:hover { color:var(--text) }
+.maud small span:last-child { color:var(--faint); overflow:hidden; text-overflow:ellipsis }
+.maud.gone { font-size:12px; color:var(--muted); padding:10px 14px }
+.cb.maudl.off span { text-decoration:line-through; text-decoration-color:var(--faint) }
+/* Settings → Storage */
+.stwait { display:flex; align-items:center; gap:10px; padding:10px 0 }
+.stor { display:flex; flex-direction:column }
+.sttot { display:flex; align-items:baseline; gap:10px; padding:6px 0 12px } .sttot b { font-size:26px; font-weight:600; letter-spacing:-.01em } .sttot span { color:var(--muted) }
+.stbar { display:flex; gap:2px; height:10px; border-radius:5px; overflow:hidden; margin-bottom:10px } .stbar i { background:var(--icon); min-width:3px; transition:flex-grow .25s }
+.stcat { border-top:1px solid var(--line) }
+.sthd { width:100%; display:flex; align-items:center; gap:12px; padding:12px 0; text-align:left }
+.sthd > i { width:9px; height:9px; flex:none; border-radius:3px; background:var(--icon) }
+.sthd > span { flex:1; min-width:0 } .sthd small { display:block; color:var(--muted); font-size:12px }
+.sthd b { font-weight:500; font-variant-numeric:tabular-nums } .sthd .ico { transition:transform .15s } .stcat.open .sthd .ico { transform:rotate(90deg) }
+.stin { padding:0 0 14px 21px } .stin.stro { display:flex; align-items:center; gap:14px; color:var(--muted); font-size:12.5px }
+.sttools { display:flex; align-items:center; gap:12px; margin-bottom:6px; color:var(--muted); font-size:12.5px }
+.stlink { color:var(--muted); text-decoration:underline; text-underline-offset:3px; font-size:12.5px; white-space:nowrap } .stlink:hover { color:var(--text) }
+.stit { display:grid; grid-template-columns:16px minmax(0,1fr) auto 64px; align-items:center; gap:12px; padding:7px 0; border-top:1px solid var(--line); cursor:pointer }
+.sttools + .stit { border-top:0 }
+.stit input { margin:0; accent-color:var(--icon) } .stit .n { overflow:hidden; text-overflow:ellipsis; white-space:nowrap } .stit small { color:var(--muted); font-size:12px }
+.stit .w { color:var(--muted); font-size:12px } .stit .s { text-align:right; font-variant-numeric:tabular-nums }
+.stact { display:flex; align-items:center; gap:12px; margin-top:10px; color:var(--muted); font-size:12.5px } .stact .btn:disabled { opacity:.45 }
+.stnone { color:var(--muted); padding:6px 0 }

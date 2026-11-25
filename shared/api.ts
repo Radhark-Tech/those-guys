@@ -1,6 +1,6 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, SessionLoop, Brain, YouApps, SlackState, DeskCollection, DeskSource, DeskVersion } from './types'
+import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, StorageUsage, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, SessionLoop, Brain, YouApps, SlackState, DeskCollection, DeskSource, DeskVersion } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t, type Lang } from './i18n'
 import type { PhoneState } from '../backend/phone'
@@ -420,7 +420,18 @@ export interface Calls {
   'meetings:current': () => MeetingState | null
   /** Start recording system audio and the mic; the transcript streams as `meeting:segment` events. `event`: a calendar event's key. */
   /** `room`: in person, through one microphone: the others in the room. */
-  'meetings:start': (title: string, lang: MeetingLang, mic?: string, label?: string, event?: string, template?: string, room?: string[]) => Meeting
+  /** `audio`: keep its audio or not; none follows Settings → Meetings. */
+  'meetings:start': (title: string, lang: MeetingLang, mic?: string, label?: string, event?: string, template?: string, room?: string[], audio?: boolean) => Meeting
+  /** While recording: keep the audio from now on, or stop and throw away what this recording kept. */
+  'meetings:audioLive': (on: boolean) => void
+  /** A meeting's audio stays until deleted by hand, or goes with the others again. */
+  'meetings:audioKeep': (id: string, keep: boolean) => void
+  /** A meeting's audio to the Trash; its transcript, notes and summary stay. */
+  'meetings:audioDelete': (id: string) => void
+  /** Everything the app keeps on disk, by kind, and its meetings and artifacts one by one. */
+  'storage:usage': () => StorageUsage
+  /** Show one kind's folder in the file manager. */
+  'storage:reveal': (cat: string) => void
   /** In an in-person meeting: who said the line(s) at `at` (hh:mm:ss), one of its people; '' for nobody in particular. */
   'meetings:who': (id: string, at: string, name: string) => void
   /** Have an agent read an in-person meeting's transcript and put the names on it. */
@@ -834,7 +845,12 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:gone': 's n b',
   'meetings:actions': '',
   'meetings:current': '',
-  'meetings:start': 's pt-BR|en-US s? s? s? s? s[]?',
+  'meetings:start': 's pt-BR|en-US s? s? s? s? s[]? b?',
+  'meetings:audioLive': 'b',
+  'meetings:audioKeep': 's b',
+  'meetings:audioDelete': 's',
+  'storage:usage': '',
+  'storage:reveal': 's',
   'meetings:who': 's s s',
   'meetings:names': 's o',
   'meetings:resume': 's s?',
@@ -991,6 +1007,8 @@ export const PrefsPatchSchema = z.object({
   calRail: z.boolean(),
   snapshots: z.boolean(),
   snapshotWindows: z.array(z.string().min(1).max(80)).max(20),
+  meetAudio: z.boolean(),
+  meetAudioDays: z.number().int().min(0).max(3650),
   autoSummary: z.boolean(),
   summaryModel: ModelChoiceSchema,
   summaryDelay: z.number().int().min(0).max(600),

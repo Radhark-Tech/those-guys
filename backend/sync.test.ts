@@ -87,6 +87,16 @@ describe('two computers', () => {
     expect(existsSync(join(b.home, 'those-guys', '.git'))).toBe(false) // the repo lives in userData
   })
 
+  it('leaves a meeting\'s audio and its index on the computer that recorded it', async () => {
+    const meet = join(a.home, 'those-guys', 'meetings', '2026-01-01-1000-x')
+    mkdirSync(meet, { recursive: true })
+    for (const f of ['meeting.json', 'audio.m4a', 'audio-2.m4a', 'audio.json']) writeFileSync(join(meet, f), '{}')
+    await on(a)
+    await on(b)
+    const there = (f: string) => existsSync(join(b.home, 'those-guys', 'meetings', '2026-01-01-1000-x', f))
+    expect(['meeting.json', 'audio.m4a', 'audio-2.m4a', 'audio.json'].map(there)).toEqual([true, false, false, false])
+  })
+
   it('keeps both computers\' tasks when both changed tasks.json', async () => {
     const tasks = (m: Machine, local: { id: string; text: string }[], marks = {}) => writeFileSync(join(m.home, 'those-guys', 'tasks.json'), JSON.stringify({ local, marks }, null, 2) + '\n')
     const t0 = { id: 't0', text: 'base' }
