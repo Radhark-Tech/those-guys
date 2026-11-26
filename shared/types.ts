@@ -369,7 +369,11 @@ export interface Meeting {
   audioKeep?: boolean
   /** It was last recorded without audio: recording into it again doesn't keep any either, whatever Settings says. */
   audioOff?: boolean
+  /** Taken in from a file someone shared (shared/meetingFile.ts): who shared it, its id on their computer, when it was imported. */
+  from?: { name: string; id: string; at: number }
 }
+/** A shared meeting's file before it's imported: what it holds, the meeting it would replace (imported before), and the calendar events it could be (`best`: the first is likely it). */
+export type MeetingImport = { title: string; by: string; startedAt: number; endedAt?: number; lines: number; summary: boolean; dup?: string; events: CalEvent[]; best: boolean }
 /** A meeting's audio files: audio.m4a, then audio-2.m4a… for each time it was recorded into again. */
 export const AUDIO_FILE = /^audio(?:-\d+)?\.m4a$/
 /** When a meeting's audio is deleted on its own: `days` (Settings → Meetings; 0 never) after it ended; none when it's kept. */
@@ -587,6 +591,21 @@ export const SNAPSHOT_LINE = /^\s*!\[([^\]\n]*)\]\(snapshots\/(\d\d-\d\d-\d\d\.j
 /** summary.md without its snapshot lines, where only its text goes (search, calendar notes, plain-text Slack); with `only`, without just those files' lines. */
 export const withoutSnapshots = (md: string, only?: string[]) =>
   md.split('\n').filter((l) => { const s = SNAPSHOT_LINE.exec(l); return !s || (!!only && !only.includes(s[2])) }).join('\n').replace(/\n{3,}/g, '\n\n')
+
+/**
+ * What a meeting's folder holds, said once for the agents that read it: the note every chat gets, a meeting's own chat's, Ask's and INDEX.md's
+ * header are all built on this, so they can't drift apart. A file added to the folder, or a change to these, is described here.
+ */
+export const MEETING_FILES =
+  "meeting.json (its name, label: the company it's for or Personal, language, startedAt and endedAt in epoch ms, event: its calendar event with the guests, from: who shared it, when it was imported from someone else), " +
+  'summary.md once summarized (read it first: it is usually enough), ' +
+  'transcript.md (what was said, a line each as "**Me** [hh:mm:ss]: …", the time counted from the meeting\'s start; **Me** is the user and **Them** the other participants; ' +
+  "one recorded in person or imported has the speaker's name there instead, with a ? when it's a guess and **Room** when unknown, and an imported one has no Me), " +
+  "notes.md (the user's own notes, if they took any), " +
+  'actions.json once summarized ({"open": […]}: its action items and open questions, each with text, owner, due, at: when it was agreed, done once ticked) ' +
+  'and snapshots/ (pictures of screens shared, named hh-mm-ss.jpg by when they were shown).'
+/** The file in ~/those-guys/meetings that lists every meeting on a line (backend/meetings.ts writes it). */
+export const MEETINGS_INDEX = 'INDEX.md'
 
 /** A transcript line: who (Me, Them; in an in-person meeting Room, or a name, with a ? when it's a guess), its clock, what was said. */
 export const TRANSCRIPT_LINE = /^\*\*([^*\n]+)\*\* \[(\d\d:\d\d:\d\d)\]: (.*)$/

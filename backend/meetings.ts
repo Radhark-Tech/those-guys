@@ -1,13 +1,13 @@
 import { app, desktop, image, notify as systemNotify, permissions } from '../sidecar/host'
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { release, userInfo } from 'node:os'
+import { release, tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { AUDIO_FILE, MEETING_LANGS, SNAPSHOT_LINE, TRANSCRIPT_LINE, actionItems, actionLines, fold, meetingClock, personName, audioExpires, transcriptLine, withoutSnapshots, type ActionItem, type CalEvent, type ChatMeta, type Meeting, type MeetingBrief, type MeetingHit, type MeetingLang, type MeetingState, type MicList, type ModelChoice, type OpenItem, type StoredItem, type SummaryTemplate } from '../shared/types'
+import { AUDIO_FILE, MEETING_FILES, MEETINGS_INDEX, MEETING_LANGS, SNAPSHOT_LINE, TRANSCRIPT_LINE, actionItems, actionLines, fold, meetingClock, personName, audioExpires, transcriptLine, withoutSnapshots, type ActionItem, type CalEvent, type ChatMeta, type Meeting, type MeetingBrief, type MeetingImport, type MeetingHit, type MeetingLang, type MeetingState, type MicList, type ModelChoice, type OpenItem, type StoredItem, type SummaryTemplate } from '../shared/types'
 import { allChats, appWindow, cheapOnce, createChat, getChat, markDone, send, sendMessage, sendTo, setMode, setTitle, showApp } from './chats'
 import * as quick from './quick'
-import { postCard, renderCard } from './slack'
+import { postCard, postFile, renderCard, threadFile } from './slack'
 import { fireMeeting, home, slug } from './workflows'
 import { getPrefs } from './look'
 import { log } from './log'
@@ -16,6 +16,7 @@ import { dictating } from './dictate'
 import { replaceFile } from './store'
 import { dateLocale, t } from '../shared/i18n'
 import { PUBLIC } from '../shared/cal'
+import { meetingFile, parseMeetingFile } from '../shared/meetingFile'
 
 /** ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/: meeting.json, transcript.md, notes.md (what the user typed), snapshots/<hh-mm-ss>.jpg (screens shared in it), audio.m4a (when its audio is kept), summary.md, and actions.json (what's still open) once summarized. */
 export const meetingsDir = () => join(home(), 'meetings')
@@ -59,6 +60,7 @@ function writeMeta({ audio, audioKeep, audioOff, ...m }: Meeting) {
   const index = JSON.stringify({ audio, audioKeep, audioOff })
   if (index === '{}') rmSync(join(dirOf(m.id), 'audio.json'), { force: true })
   else if (read(m.id, 'audio.json') !== index) writeFileSync(join(dirOf(m.id), 'audio.json'), index)
+  indexSoon()
 }
 const update = (id: string, patch: Partial<Meeting>) => writeMeta({ ...readMeta(id), ...patch })
 const read = (id: string, file: string) => {
@@ -73,7 +75,52 @@ function known(id: string) {
   if (!/^[\w-]+$/.test(id) || !existsSync(join(dirOf(id), 'meeting.json'))) throw new Error(t('That meeting is gone.'))
   return id
 }
-const changed = () => send('meetings:changed', null)
+const changed = () => (indexSoon(), send('meetings:changed', null))
+
+/* ---------- INDEX.md: every meeting on one line, so an agent finds one in a single read (a folder keeps the name it was made with, often just "meeting") ---------- */
+
+const pad = (n: number) => String(n).padStart(2, '0')
+/** One meeting's line: when it started (this computer's time) and how long it ran, its name, who it's for, who was there, its folder and the files in it. */
+function indexLine(m: Meeting): string {
+  const dir = dirOf(m.id), d = new Date(m.startedAt)
+  const size = (f: string) => statSync(join(dir, f), { throwIfNoEntry: false })?.size ?? 0
+  const there = m.room?.length ? m.room : (m.event?.attendees ?? []).map(personName)
+  const shots = snapshots(m.id).length
+  const files = [size('summary.md') && 'summary.md', size('transcript.md') && 'transcript.md', size('notes.md') && 'notes.md', size('actions.json') && 'actions.json', shots && `snapshots/ (${shots})`].filter(Boolean)
+  const flat = (x: string) => x.replace(/\s+/g, ' ').trim()
+  return '- ' + [
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` + (cur?.id === m.id ? ', recording now' : m.prep ? ', not recorded yet' : m.endedAt ? `, ${Math.max(1, Math.round((m.endedAt - m.startedAt) / 60_000))} min` : ''),
+    `**${flat(m.title)}**`,
+    m.label && `label: ${flat(m.label)}`,
+    there.length > 0 && `with: ${there.map(flat).join(', ')}`, // all of them: a meeting is looked up by anyone who was there
+    m.from && `shared by: ${flat(m.from.name)}`,
+    `folder: ${m.id}`,
+    `has: ${files.join(', ') || 'nothing yet'}`,
+  ].filter(Boolean).join(' · ')
+}
+// ponytail: one file for all of them, ~280 bytes a meeting (85 are 24 KB); a file per year once it's too long to read in one go
+const indexText = (list: Meeting[]) =>
+  `# Meetings\n\nEvery meeting recorded or imported on this computer, newest first, one per line: when it started and how long it ran, its name, who it's for (label), who was there, its folder here and the files in it. ` +
+  `Those guys rewrites this file whenever a meeting changes: don't edit it.\n\nEach folder has ${MEETING_FILES}\n\n${list.map(indexLine).join('\n')}\n`
+/** Written only when it says something new (it's read far more than it changes), and never the first thing in the folder. */
+export function writeIndex() {
+  try {
+    if (!existsSync(meetingsDir())) return
+    const f = join(meetingsDir(), MEETINGS_INDEX), text = indexText(listMeetings())
+    if (existsSync(f) && readFileSync(f, 'utf8') === text) return
+    writeFileSync(f + '.tmp', text)
+    replaceFile(f + '.tmp', f)
+  } catch (err: any) {
+    log('meetings', `index: ${err?.message ?? err}`)
+  }
+}
+let indexing: NodeJS.Timeout | undefined
+/** After any change to a meeting (its json, a file of its, a recording starting or stopping): once for a burst of them. */
+export function indexSoon() {
+  clearTimeout(indexing)
+  indexing = setTimeout(writeIndex, 500)
+  indexing.unref()
+}
 
 export function listMeetings(): Meeting[] {
   let ids: string[] = []
@@ -108,6 +155,7 @@ function save(id: string, file: string, text: string) {
   const f = join(dirOf(known(id)), file)
   writeFileSync(f + '.tmp', text)
   replaceFile(f + '.tmp', f)
+  indexSoon()
 }
 /** What the user types in the meeting, kept as they go; the summary enhances it. A prep's notes cleared take the prep with them. */
 export function saveNotes(id: string, text: string) {
@@ -756,7 +804,7 @@ async function slackText(summary: string, what?: string): Promise<string> {
 }
 
 /** The meeting on Slack: its card (kept as card.png) as the message, the summary (or `what` of it) in the thread, without the screens in `skip`. Only when asked. */
-export async function toSlack(id: string, channel: string, name: string, what?: string, skip?: string[]) {
+export async function toSlack(id: string, channel: string, name: string, what?: string, skip?: string[], file?: boolean) {
   const { meta, summary: whole } = getMeeting(id)
   if (!whole.trim()) throw new Error(t('Summarize it first: the summary is what goes in the Slack thread.'))
   const text = await slackText(whole, what)
@@ -774,7 +822,84 @@ export async function toSlack(id: string, channel: string, name: string, what?: 
   const r = await postCard(channel, card, meta.title, line, summary.replace(/^\s*#\s+.*\n+/, ''), by, shots) // the name is on the card
   update(id, { slack: [...(readMeta(id).slack ?? []), { channel: r.channel, name, link: r.link, at: Date.now() }] })
   changed()
-  return { link: r.link, image: r.image }
+  if (!file) return { link: r.link, image: r.image }
+  // the meeting itself, for whoever has the app: the last reply, so the thread reads the same without it
+  const f = exportMeeting(id)
+  const sent = await threadFile(r.channel, r.ts, f.name, Buffer.from(f.text), meta.title, meta.lang === 'pt-BR' ? 'Resumo e transcrição: arraste este arquivo para Meetings no Those guys para importar.' : 'Summary and transcript: drop this file into Meetings in Those guys to import it.')
+    .then(() => true, (err) => (log('slack', `meeting file: ${err}`), false))
+  return { link: r.link, image: r.image, file: sent }
+}
+
+/* ---------- sharing: a meeting as one Markdown file (shared/meetingFile.ts), and one of those taken in ---------- */
+
+/** The meeting as a file to hand over: its summary (with your notes under it when asked) and its transcript, your lines under your name. */
+export function exportMeeting(id: string, notes?: boolean): { name: string; text: string } {
+  const { meta, summary, transcript, notes: mine } = getMeeting(id)
+  if (!summary.trim() && !transcript.split('\n').some((l) => TRANSCRIPT_LINE.test(l.trim()))) throw new Error(t('Nothing to share yet: this meeting has no summary or transcript.'))
+  const by = getPrefs().name || userName()
+  const more = notes && mine.trim() ? `\n\n## ${meta.lang === 'pt-BR' ? 'Notas de' : 'Notes from'} ${by}\n\n${mine.trim()}` : ''
+  return { name: `${slug(meta.title, 'meeting')}.md`, text: meetingFile({ id: meta.from?.id ?? meta.id, title: meta.title, start: meta.startedAt, end: meta.endedAt, lang: meta.lang, by, summary: summary + more, transcript }) }
+}
+
+const shared = (text: string) => {
+  const f = text.length <= 5_000_000 ? parseMeetingFile(text) : null
+  if (!f) throw new Error(t('That isn’t a meeting shared from Those guys.'))
+  return f
+}
+/** The one imported from the same person's same meeting before. */
+const importedBefore = (f: { id: string; by: string }) => listMeetings().find((m) => m.from?.id === f.id && m.from.name === f.by)
+
+/** What a shared file would bring in (the calendar events it could be are added by the caller, which knows the calendar). */
+export function importInfo(text: string): Omit<MeetingImport, 'events' | 'best'> {
+  const f = shared(text)
+  return { title: f.title, by: f.by, startedAt: f.start, endedAt: f.end, lines: f.transcript ? f.transcript.split('\n\n').length : 0, summary: !!f.summary, dup: importedBefore(f)?.id }
+}
+
+/** A shared file as a meeting here: its transcript and summary, on the calendar event picked for it. One imported before is replaced, keeping what was done to it here (label, notes, chats). */
+export function importMeeting(text: string, event?: CalEvent): Meeting {
+  const f = shared(text)
+  const from = { name: f.by, id: f.id, at: Date.now() }
+  const had = importedBefore(f)
+  if (had && cur?.id === had.id) throw new Error(t('Stop the recording first.'))
+  const made = had ?? create(f.title, f.lang, new Date(f.start), event?.label, event)
+  const meta: Meeting = { ...made, endedAt: f.end ?? f.start, from, ...(had && { title: f.title, untitled: undefined }), ...(had && event && { event: { ...event, label: undefined }, label: had.label ?? cleanLabel(event.label) }) }
+  writeMeta(meta)
+  save(meta.id, 'transcript.md', heading(meta) + (f.transcript ? f.transcript + '\n\n' : ''))
+  const summary = f.summary ? `# ${meta.title}\n\n${f.summary}\n` : ''
+  if (!had) summary && save(meta.id, 'summary.md', summary)
+  else if (!summary) for (const gone of ['summary.md', 'actions.json']) rmSync(join(dirOf(meta.id), gone), { force: true }) // the file has none now: the old one isn't this transcript's
+  else if (read(meta.id, 'summary.md') !== summary) {
+    saveSummary(meta.id, summary) // like an edit: the items still there keep what was ticked and dismissed here
+    update(meta.id, { edited: had.edited })
+  }
+  changed()
+  return meta
+}
+
+/* ---------- a stretch of the audio, cut out to keep or send ---------- */
+
+/** `from` to `to` seconds of one of its audio files as an m4a of its own: avconvert, the Mac's own (the audio is only kept there). */
+export async function audioClip(id: string, file: string, from: number, to: number): Promise<Buffer> {
+  const src = AUDIO_FILE.test(file) && readMeta(known(id)).audio?.some((a) => a.file === file) ? join(dirOf(id), file) : ''
+  if (!src || !existsSync(src)) throw new Error(t('The audio file is gone.'))
+  if (!(from >= 0 && to > from)) throw new Error(t('Pick where the section starts and ends.'))
+  const out = join(tmpdir(), `tg-clip-${process.pid}-${Date.now()}.m4a`)
+  try {
+    await new Promise<void>((ok, no) => execFile('/usr/bin/avconvert', ['--source', src, '--output', out, '--preset', 'PresetAppleM4A', '--start', String(from), '--duration', String(to - from), '--replace'], { timeout: 120_000 }, (err, _o, stderr) => (err ? no(new Error(t('Couldn’t cut the audio: {error}', { error: String(stderr || err.message).trim().slice(0, 200) }))) : ok())))
+    return readFileSync(out)
+  } finally {
+    rmSync(out, { force: true })
+  }
+}
+
+/** That stretch on Slack: a message naming the meeting and the stretch, the audio in its thread. `at`: the stretch's clock in the meeting, as shown. */
+export async function audioToSlack(id: string, file: string, from: number, to: number, channel: string) {
+  const meta = readMeta(known(id))
+  const part = meta.audio?.find((a) => a.file === file)
+  const clock = (s: number) => meetingClock((part?.at ?? meta.startedAt) - meta.startedAt + s * 1000).replace(/^00:/, '')
+  const span = `${clock(from)} – ${clock(to)}`
+  const by = `@${getPrefs().name || userName()} ${meta.lang === 'pt-BR' ? 'compartilhou um trecho do áudio' : 'shared a stretch of the audio'}`
+  await postFile(channel, `**${meta.title}** · ${span}\n${by}`, `${slug(meta.title, 'meeting')}-${clock(from).replace(/:/g, '.')}.m4a`, await audioClip(id, file, from, to), `${meta.title} · ${span}`)
 }
 
 export async function deleteMeeting(id: string) {

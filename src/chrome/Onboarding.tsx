@@ -106,7 +106,7 @@ export function setPref(patch: Partial<Prefs>) {
   return window.tg.call('prefs:set', patch)
 }
 
-function Toggle({ on, set, label, hint }: { on: boolean; set: (v: boolean) => void; label: ReactNode; hint?: string }) {
+export function Toggle({ on, set, label, hint }: { on: boolean; set: (v: boolean) => void; label: ReactNode; hint?: string }) {
   return (
     <label className="tgl">
       <span>{label}{hint && <small>{hint}</small>}</span>

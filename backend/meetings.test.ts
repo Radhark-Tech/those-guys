@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 
@@ -57,7 +57,7 @@ vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
 vi.mock('./accounts', () => ({ accountsWithModels: () => [{ account: { id: 'a1' }, models: [{ id: 'm', efforts: ['low', 'high'] }], default: 'm' }] }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
-import { audioDelete, audioKeep, audioLive, sweepAudio } from './meetings'
+import { audioDelete, audioKeep, audioLive, sweepAudio, exportMeeting, importInfo, importMeeting, writeIndex } from './meetings'
 import { setSpeaker, resumeAutos, askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, setGone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
 import { actionItems, transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
@@ -769,5 +769,73 @@ describe('in person: one microphone, the names put on afterwards', () => {
     expect(fake.messages[1]).toMatch(/in person[\s\S]*In the room: .*Ana Souza/)
     expect(getMeeting(m.id).transcript).toContain('**Ana Souza** [00:00:01]: Hello.')
     expect(getMeeting(m.id).summary).toBe('# Sync')
+  })
+})
+
+describe('sharing', () => {
+  it('a meeting goes out as one file and comes in on another computer: your lines under your name, on the event picked, replaced when imported again', () => {
+    fake.prefs = { meetAudio: false, name: 'Gabriel' }
+    const m = startMeeting('Retro', 'pt-BR', undefined, 'Acme')
+    fake.procs[0].emit('close', 0)
+    const dir = join(fake.home, 'those-guys', 'meetings', m.id)
+    writeFileSync(join(dir, 'transcript.md'), '# Retro\n\n' + transcriptLine('me', 3000, 'Bora.') + transcriptLine('them', 7000, 'Saiu.'))
+    writeFileSync(join(dir, 'summary.md'), '# Retro\n\nO deploy atrasou.\n\n## Action items\n\n- Pedro: pipeline\n')
+    writeFileSync(join(dir, 'notes.md'), 'só meu')
+    const f = exportMeeting(m.id)
+    expect(f.name).toBe('retro.md')
+    expect(f.text).toContain('**Gabriel** [00:00:03]: Bora.')
+    expect(f.text).not.toContain('só meu')
+    expect(exportMeeting(m.id, true).text).toContain('## Notas de Gabriel\n\nsó meu')
+
+    expect(importInfo(f.text)).toMatchObject({ title: 'Retro', by: 'Gabriel', lines: 2, summary: true, dup: undefined })
+    const ev = { key: 'k@1', title: 'Retro', start: m.startedAt, end: m.startedAt + 3_600_000, label: 'Radhark', attendees: [] } as any
+    const got = importMeeting(f.text, ev)
+    expect(got.id).not.toBe(m.id) // a meeting of its own, beside the one recorded here
+    expect(got).toMatchObject({ title: 'Retro', lang: 'pt-BR', startedAt: m.startedAt, label: 'Radhark', from: { name: 'Gabriel', id: m.id }, event: { key: 'k@1' } })
+    const doc = getMeeting(got.id)
+    expect(doc.transcript).toContain('**Gabriel** [00:00:03]: Bora.\n\n**Them** [00:00:07]: Saiu.')
+    expect(doc.summary).toBe('# Retro\n\nO deploy atrasou.\n\n## Action items\n\n- Pedro: pipeline\n')
+    expect(doc.actions).toEqual([{ text: 'pipeline', owner: 'Pedro', i: 0 }])
+
+    setLabel(got.id, 'Mine')
+    setDone(got.id, 0, true) // ticked here
+    expect(importInfo(f.text).dup).toBe(got.id)
+    importMeeting(f.text) // the same file again: nothing done here is lost
+    expect(storedItems(got.id)![0]).toMatchObject({ text: 'pipeline', done: true })
+    const again = importMeeting(f.text.replace('O deploy atrasou.', 'Mudou.'))
+    expect(again).toMatchObject({ id: got.id, label: 'Mine', event: { key: 'k@1' } })
+    expect(getMeeting(got.id).summary).toContain('Mudou.')
+    expect(storedItems(got.id)![0]).toMatchObject({ text: 'pipeline', done: true }) // its summary changed, the item didn't
+    expect(() => importMeeting(f.text.slice(0, f.text.indexOf('# Retro')))).toThrow(/shared from/) // cut short after its header: the good one stays
+    expect(getMeeting(got.id).transcript).toContain('Bora.')
+    importMeeting(f.text.replace(/## Summary[\s\S]*?(?=<!-- those-guys:transcript)/, '## Summary\n\n')) // shared again without a summary: the old one isn't this file's
+    expect(getMeeting(got.id).summary).toBe('')
+    expect(storedItems(got.id)).toBeNull()
+    expect(listMeetings()).toHaveLength(2)
+    expect(() => importMeeting('# just notes')).toThrow(/shared from/)
+  })
+})
+
+describe('INDEX.md', () => {
+  it('lists every meeting on a line under what a folder holds: found by its name though its folder is just "meeting", rewritten only when something changed', () => {
+    const ev = { key: 'k@1', title: 'Kickoff', start: 0, end: 1, attendees: [{ email: 'ana.souza@acme.com' }, { email: 'x@acme.com', name: 'Bo Li' }] } as any
+    const a = startMeeting('', 'en-US', undefined, 'Acme', ev) // untitled: its folder is …-meeting
+    fake.procs[0].emit('close', 0)
+    renameMeeting(a.id, 'Pricing | Q4\nplan')
+    const dir = join(fake.home, 'those-guys', 'meetings')
+    writeFileSync(join(dir, a.id, 'summary.md'), '# Pricing\n')
+    const imported = importMeeting('---\nthose-guys: meeting/1\nid: z\ntitle: Retro\nstart: 2026-11-20T13:00:00Z\nlanguage: pt-BR\nshared_by: Pedro\n---\n\n<!-- those-guys:summary -->\n## Summary\n\n<!-- those-guys:transcript -->\n## Transcript\n\n**Pedro** [00:00:01]: Oi.\n')
+    writeIndex()
+    const index = readFileSync(join(dir, 'INDEX.md'), 'utf8')
+    expect(index).toContain('Each folder has meeting.json (')
+    const lines = index.split('\n').filter((l) => l.startsWith('- '))
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toMatch(new RegExp(`^- \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, 1 min · \\*\\*Pricing \\| Q4 plan\\*\\* · label: Acme · with: Ana Souza, Bo Li · folder: ${a.id} · has: summary\\.md, transcript\\.md$`))
+    expect(a.id).toMatch(/-meeting$/)
+    expect(lines[1]).toContain(`**Retro** · shared by: Pedro · folder: ${imported.id} · has: transcript.md`)
+    expect(listMeetings()).toHaveLength(2) // the index isn't a meeting
+    const at = statSync(join(dir, 'INDEX.md')).mtimeMs
+    writeIndex()
+    expect(statSync(join(dir, 'INDEX.md')).mtimeMs).toBe(at)
   })
 })

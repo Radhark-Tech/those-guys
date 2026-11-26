@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
 import { useApp, set, acct, acctLogo, effortLabel, modelLabel, defaultModel, shown, toast, useVisible } from '../state/store'
 import { openMeeting, refreshMeetings, startMeeting, resumeMeeting, meetingChat, loadChat, askMeetings, send, steer, TEMPLATE_KEY } from '../state/actions'
 import { popAt, closePop, confirmDlg, menuAt, NewButton, viewImages, CallEnded, useUi } from '../ui'
@@ -13,7 +13,8 @@ import { useAudio, WAVE } from './Audio'
 import { again, labelStats } from './launcher'
 import { tint, TINTS, labelColor, setLabelColor, ComingUp, CalendarSettings, EventLine, EventNotes, useNow, record, hm, pick, CAL, VIDEO, MIC } from './Calendar'
 import { Home, AskIcon, allMeetings, type Scope } from './Ask'
-import { openSettings, setPref, summaryModelPref, useMeetAudio } from '../chrome/Onboarding'
+import { ShareMeeting, ImportButton, useImportDrop, SHARE } from './Share'
+import { openSettings, setPref, summaryModelPref, useMeetAudio, Toggle } from '../chrome/Onboarding'
 import { MEETING_LANGS, QUESTIONS, SNAPSHOT_LINE, actionItems, type ActionItem, type CalEvent, type MeetingBrief, actionLines, fold, personName, withoutSnapshots, type Meeting, type OpenItem, type StoredItem, type MeetingHit, type MeetingLang, type MicList, type ModelChoice, type SlackChannel, type SummaryTemplate } from '../../shared/types'
 import { t, dateLocale, getLang } from '../../shared/i18n'
 
@@ -183,16 +184,13 @@ function Regenerate({ m, list, enhance, onGo }: { m: Meeting; list: SummaryTempl
 
 const CHANNEL_KEY = 'tg.slackChannel' // the channel last used per label ('' = any)
 /** #channel, or @person: their DM channel ids start with D. */
-const slackTag = (s: { name: string; person?: boolean; channel?: string }) => (s.person || s.channel?.startsWith('D') ? '@' : '#') + s.name
+export const slackTag = (s: { name: string; person?: boolean; channel?: string }) => (s.person || s.channel?.startsWith('D') ? '@' : '#') + s.name
 
-function SlackSend({ m, shots }: { m: Meeting; shots: { f: string; alt: string }[] }) {
+/** The connected workspace (undefined while asking, null when none) and where a send can go: its channels and people, the one last used for `label` picked. */
+export function useSlack(label?: string) {
   const [status, setStatus] = useState<{ team: string } | null | undefined>(undefined)
   const [channels, setChannels] = useState<SlackChannel[] | null>(null)
   const [ch, setCh] = useState('')
-  const [token, setToken] = useState('')
-  const [what, setWhat] = useState<'' | 'short' | 'actions'>('')
-  const [skip, setSkip] = useState<string[]>([]) // the screens left out of this send
-  const files = [...new Map(shots.map((s) => [s.f, s.alt])).entries()]
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string>()
   const [peopleErr, setPeopleErr] = useState<string>()
@@ -202,7 +200,7 @@ function SlackSend({ m, shots }: { m: Meeting; shots: { f: string; alt: string }
       .then(([chans, people]) => {
         const list = [...chans, ...people]
         setChannels(list)
-        const want = last[m.label ?? ''] ?? last['']
+        const want = last[label ?? ''] ?? last['']
         setCh(list.some((c) => c.id === want) ? want : '')
       })
       .catch((e) => setErr(errText(e)))
@@ -226,18 +224,59 @@ function SlackSend({ m, shots }: { m: Meeting; shots: { f: string; alt: string }
       setBusy(false)
     }
   }
+  /** `f` with the channel picked, which is the one offered next time. */
+  const sendTo = (f: (c: SlackChannel) => Promise<void>) => run(async () => {
+    const c = channels?.find((x) => x.id === ch)
+    if (!c) return
+    await f(c)
+    keep(CHANNEL_KEY, { ...last, [label ?? '']: c.id, '': c.id })
+  })
+  return { status, setStatus, channels, ch, setCh, busy, err, peopleErr, loadChannels, run, sendTo }
+}
+export const ChannelSelect = ({ s }: { s: ReturnType<typeof useSlack> }) => (
+  <select value={s.ch} disabled={!s.channels} onChange={(e) => s.setCh(e.target.value)} aria-label={t('Slack channel or person')}>
+    <option value="">{s.channels ? t('Pick a channel or person') : t('Loading channels…')}</option>
+    <optgroup label={t('Channels')}>
+      {s.channels?.filter((c) => !c.person).map((c) => <option key={c.id} value={c.id}>#{c.name}{c.private ? ` (${t('private')})` : ''}</option>)}
+    </optgroup>
+    {s.channels?.some((c) => c.person) && (
+      <optgroup label={t('People')}>
+        {s.channels.filter((c) => c.person).map((c) => <option key={c.id} value={c.id}>@{c.name}</option>)}
+      </optgroup>
+    )}
+  </select>
+)
+
+const FILE_KEY = 'tg.slackFile' // the meeting's file goes with the send (on until turned off)
+/** A screen picked for the send, shown large beside the popover while the pointer (or the focus) is on its thumbnail: which one it is can't be told at 70px. */
+type Peek = { f: string; alt: string; at: CSSProperties; fit: CSSProperties }
+const peekAt = (el: Element, f: string, alt: string): Peek => {
+  const r = (el.closest('.pop') ?? el).getBoundingClientRect()
+  const w = Math.min(640, Math.max(r.left, innerWidth - r.right) - 24), h = Math.min(480, innerHeight - 16)
+  const left = r.left >= innerWidth - r.right // the side with more room
+  return { f, alt, fit: { maxWidth: w, maxHeight: h - 30 }, at: { top: Math.max(h / 2 + 8, Math.min(innerHeight - h / 2 - 8, r.top + r.height / 2)), ...(left ? { right: innerWidth - r.left + 10 } : { left: r.right + 10 }) } }
+}
+
+function SlackSend({ m, shots }: { m: Meeting; shots: { f: string; alt: string }[] }) {
+  const s = useSlack(m.label)
+  const { status, setStatus, ch, busy, err, peopleErr, run } = s
+  const [token, setToken] = useState('')
+  const [what, setWhat] = useState<'' | 'short' | 'actions'>('')
+  const [skip, setSkip] = useState<string[]>([]) // the screens left out of this send
+  const [file, setFile] = useState(() => stored<boolean>(FILE_KEY) !== false)
+  const [whole, setWhole] = useState(false) // with only part of the summary picked, the file (all of it, and the transcript) goes only when asked for again
+  const attach = what ? whole : file
+  const [peek, setPeek] = useState<Peek | null>(null)
+  const files = [...new Map(shots.map((s) => [s.f, s.alt])).entries()]
   const connect = () => run(async () => {
     setStatus(await call('slack:connect', token))
     setToken('')
-    await loadChannels()
+    await s.loadChannels()
   })
-  const send = () => run(async () => {
-    const c = channels?.find((x) => x.id === ch)
-    if (!c) return
-    const r = await call('meetings:slack', m.id, c.id, c.name, what || undefined, what ? undefined : skip)
-    keep(CHANNEL_KEY, { ...last, [m.label ?? '']: c.id, '': c.id })
+  const send = () => s.sendTo(async (c) => {
+    const r = await call('meetings:slack', m.id, c.id, c.name, what || undefined, what ? undefined : skip, attach)
     closePop()
-    toast(r.image ? t('Sent to {to}.', { to: slackTag(c) }) : t('Sent to {to}, without the card: Slack didn’t take the image in time.', { to: slackTag(c) }))
+    toast(!r.image ? t('Sent to {to}, without the card: Slack didn’t take the image in time.', { to: slackTag(c) }) : r.file === false ? t('Sent to {to}, without the meeting’s file: Slack didn’t take it.', { to: slackTag(c) }) : t('Sent to {to}.', { to: slackTag(c) }))
   })
   const createApp = async () => window.open(`https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(await call('slack:manifest'))}`)
   const copyManifest = async () => {
@@ -268,18 +307,8 @@ function SlackSend({ m, shots }: { m: Meeting; shots: { f: string; alt: string }
     <div className="mslack">
       <div className="mrow"><b>{t('Send to Slack')}</b><span className="grow" /><small>{status.team}</small></div>
       {!!m.slack?.length && <small>{t('Already sent to {to}.', { to: m.slack.map(slackTag).join(', ') })}</small>}
-      <select value={ch} disabled={!channels} onChange={(e) => setCh(e.target.value)} aria-label={t('Slack channel or person')}>
-        <option value="">{channels ? t('Pick a channel or person') : t('Loading channels…')}</option>
-        <optgroup label={t('Channels')}>
-          {channels?.filter((c) => !c.person).map((c) => <option key={c.id} value={c.id}>#{c.name}{c.private ? ` (${t('private')})` : ''}</option>)}
-        </optgroup>
-        {channels?.some((c) => c.person) && (
-          <optgroup label={t('People')}>
-            {channels.filter((c) => c.person).map((c) => <option key={c.id} value={c.id}>@{c.name}</option>)}
-          </optgroup>
-        )}
-      </select>
-      <select value={what} onChange={(e) => setWhat(e.target.value as typeof what)} aria-label={t('What to send')}>
+      <ChannelSelect s={s} />
+      <select value={what} onChange={(e) => (setWhat(e.target.value as typeof what), setWhole(false))} aria-label={t('What to send')}>
         <option value="">{t('The whole summary')}</option>
         <option value="short">{t('A shorter summary')}</option>
         <option value="actions">{t('Only the action items')}</option>
@@ -294,7 +323,8 @@ function SlackSend({ m, shots }: { m: Meeting; shots: { f: string; alt: string }
             {files.map(([f, alt]) => {
               const on = !skip.includes(f)
               return (
-                <button key={f} className="mpick" aria-pressed={on} title={`${alt ? alt + ' · ' : ''}${on ? t('Leave this screen out') : t('Send this screen')}`} onClick={() => setSkip(on ? [...skip, f] : skip.filter((x) => x !== f))}>
+                <button key={f} className="mpick" aria-pressed={on} aria-label={`${alt ? alt + ' · ' : ''}${on ? t('Leave this screen out') : t('Send this screen')}`} onClick={() => setSkip(on ? [...skip, f] : skip.filter((x) => x !== f))}
+                  onMouseEnter={(e) => setPeek(peekAt(e.currentTarget, f, alt))} onFocus={(e) => setPeek(peekAt(e.currentTarget, f, alt))} onMouseLeave={() => setPeek(null)} onBlur={() => setPeek(null)}>
                   <img src={shotSrc(m.id, f)} alt={alt} />
                   <i><svg viewBox="0 0 12 12"><path d="M2.5 6.5l2.5 2.5 4.5-5.5" /></svg></i>
                   <small>{shotAt(f).replace(/^00:/, '')}</small>
@@ -304,6 +334,14 @@ function SlackSend({ m, shots }: { m: Meeting; shots: { f: string; alt: string }
           </div>
         </div>
       ))}
+      {peek && !what && (
+        <figure className="mpeek" style={peek.at}>
+          <img src={shotSrc(m.id, peek.f)} alt="" style={peek.fit} />
+          <figcaption><b>{shotAt(peek.f).replace(/^00:/, '')}</b>{peek.alt}<span className="grow" />{skip.includes(peek.f) ? t('Left out') : t('Goes with the summary')}</figcaption>
+        </figure>
+      )}
+      <Toggle on={attach} set={(v) => (what ? setWhole(v) : (setFile(v), keep(FILE_KEY, v)))} label={t('Attach the meeting')}
+        hint={what ? t('The file is the whole meeting, whatever goes in the thread: its full summary and its transcript.') : t('Its summary and transcript as one file in the thread: whoever has Those guys drops it into Meetings to import it.')} />
       <small>{t('Posts a card with the meeting’s name, and its summary in the thread. Private channels need /invite @Those guys first; people get it as a DM from the app.')}</small>
       {peopleErr && <small>{t('No people to pick: {error}', { error: peopleErr })}</small>}
       <div className="mrow">
@@ -421,10 +459,10 @@ export function MeetingsView() {
   const groups: [string, Meeting[]][] = byLabel
     ? [...new Set(list.map((m) => m.label ?? ''))].sort((a, b) => (!a ? 1 : !b ? -1 : shown(a).localeCompare(shown(b)))).map((l) => [l, list.filter((m) => (m.label ?? '') === l)])
     : [['', list]]
-  const sub = (m: Meeting) => (liveId === m.id ? t('Recording') : m.prep && m.event ? (m.event.end < Date.now() ? t('Not recorded') : t('Notes · starts {time}', { time: hm(m.event.start) })) : `${when(m.startedAt)}${length(m)}`)
+  const sub = (m: Meeting) => (liveId === m.id ? t('Recording') : m.prep && m.event ? (m.event.end < Date.now() ? t('Not recorded') : t('Notes · starts {time}', { time: hm(m.event.start) })) : `${when(m.startedAt)}${length(m)}${m.from ? ` · ${t('from {name}', { name: m.from.name })}` : ''}`)
   const row = (m: Meeting) => (
     <button key={m.id} className="sess" aria-current={open?.id === m.id} onClick={() => openMeeting(open?.id === m.id ? null : m.id)}>
-      <span className={`led ${liveId === m.id ? 'busy' : m.chatIds.summary ? 'on' : 'off'}`} style={{ ['--sc' as any]: `var(${liveId === m.id ? '--err' : '--db'})` }} />
+      <span className={`led ${liveId === m.id ? 'busy' : m.chatIds.summary || m.from ? 'on' : 'off'}`} style={{ ['--sc' as any]: `var(${liveId === m.id ? '--err' : '--db'})` }} />
       <span className="nm">{shown(m.title)}<em>{sub(m)}</em></span>
       {m.label && !byLabel && <span className="chip" style={tint(m.label)}>{shown(m.label)}</span>}
     </button>
@@ -443,12 +481,16 @@ export function MeetingsView() {
       </button>
     )
   }
+  const drop = useImportDrop()
   return (
-    <div className="view skills wf">
+    <div className={`view skills wf${drop.over ? ' mdrop' : ''}`} data-drop={t('Drop to import the meeting')} {...drop.on}>
       <nav className="slist" aria-label={t('Meetings')}>
         <div className="shead">
           <b>{t('Meetings')}</b>
-          {canRecordMeetings && <NewButton title={t('Record a meeting')} onClick={() => set({ meetSel: { id: 'new' } })} />}
+          <span className="shbtns">
+            <ImportButton />
+            {canRecordMeetings && <NewButton title={t('Record a meeting')} onClick={() => set({ meetSel: { id: 'new' } })} />}
+          </span>
         </div>
         {list.length > 0 && (
           <label className="msearch">
@@ -1474,7 +1516,7 @@ function Detail({ m }: { m: Meeting }) {
             <div className="mpaper">
               <div className="mphead">
                 <h3>{shown(m.title)}</h3>
-                <small>{new Date(m.startedAt).toLocaleDateString(dateLocale(), { weekday: 'long', month: 'long', day: 'numeric' })}{m.label && ` · ${shown(m.label)}`}</small>
+                <small>{new Date(m.startedAt).toLocaleDateString(dateLocale(), { weekday: 'long', month: 'long', day: 'numeric' })}{m.label && ` · ${shown(m.label)}`}{m.from && ` · ${t('Shared by {name}', { name: m.from.name })}`}</small>
               </div>
               {m.room && !live && doc?.who && <WhoSaid m={m} lines={lines} why={doc.who.why} set={setWho} menu={whoMenu} jump={jumpTo} name={() => withModel((x) => void call('meetings:names', m.id, x).catch((err) => toast(errText(err))))} />}
               {doc && (
@@ -1505,7 +1547,7 @@ function Detail({ m }: { m: Meeting }) {
                     title={b.at && audio.has(b.at) ? t('Click to hear it') : undefined}
                     onClick={b.at && audio.has(b.at) ? (e) => { if (getSelection()?.isCollapsed !== false && !(e.target as Element).closest('button')) audio.play(b.at) } : undefined}>
                     <small>
-                      {b.who === 'me' ? t('Me') : b.who === 'them' ? t('Them') : !live && doc?.who && b.at && (
+                      {b.who === 'me' ? t('Me') : b.who === 'them' ? t('Them') : b.who === 'name' && !doc?.who ? `${b.name}${b.guess ? '?' : ''}` /* an imported one: its lines came with their names */ : !live && doc?.who && b.at && (
                         <button className={`mwho${b.guess ? ' guess' : b.who === 'room' ? ' none' : ''}`} title={doc.who.why[b.at]?.why ?? t('Who said this?')} onClick={(e) => whoMenu(e.currentTarget, b.at)}>{b.who === 'name' ? `${b.name}${b.guess ? '?' : ''}` : t('Someone')}</button>
                       )}
                       {b.at && `${b.who === 'room' && (live || !doc?.who) ? '' : ' · '}${b.at.replace(/^00:/, '')}`}
@@ -1586,6 +1628,9 @@ function Detail({ m }: { m: Meeting }) {
                     <button className="cb" title={t('Post its card and summary to a Slack channel')} onClick={(e) => popAt(e.currentTarget, <SlackSend m={m} shots={placed} />)}><SlackLogo /><span>{t('Send')}</span></button>
                   </>
                 ))}
+              {!live && !editing && doc && (hasSummary || base.length > 0) && (
+                <button className="cb" title={t('The meeting as a file someone else can import: its summary and transcript')} onClick={(e) => popAt(e.currentTarget, <ShareMeeting m={m} hasNotes={hasNotes} />)}><Icon d={SHARE} /><span>{t('Share meeting')}</span></button>
+              )}
               <button className="cb ic" title={t('More')} aria-label={t('More')} onClick={(e) => more(e.currentTarget)}><Icon d={DOTS} /></button>
             </div>
           </div>

@@ -3,7 +3,7 @@ import { ARCHIVE, DOCUMENT, IMAGE, downloadFile } from '../panes/fileLinks'
 import { call, errText, OS } from '../api'
 import { openInCode, openProject, revealChat } from '../state/actions'
 import { get, set, toast } from '../state/store'
-import { confirmDlg, openMenu, viewImages } from '../ui'
+import { closePop, confirmDlg, openMenu, popAt, viewImages } from '../ui'
 import { QUICK, type Paste } from '../../shared/types'
 import { t, dateLocale } from '../../shared/i18n'
 
@@ -39,6 +39,47 @@ const ICON = {
 }
 const LAYOUTS: [Layout, string][] = [['list', t('List')], ['small', t('Small icons')], ['medium', t('Medium icons')]]
 const Svg = ({ d }: { d: keyof typeof ICON }) => <svg className="g" viewBox="0 0 24 24">{ICON[d]}</svg>
+
+const DAYS_KEY = 'tg.artifacts.cleanDays'
+/** Clean up: what was last written more than so many days ago, to the Trash. Pasted images stay unless asked for: the chats that sent them would show them as missing. */
+function CleanUp({ pid, done }: { pid: string; done: () => void }) {
+  const [days, setDays] = useState(() => Number(localStorage.getItem(DAYS_KEY)) || 30)
+  const [pasted, setPasted] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const ok = Number.isInteger(days) && days >= 1
+  // counted where they're moved from: the list in the view stops at a thousand files
+  const [old, setOld] = useState<{ n: number; bytes: number } | null>(null)
+  useEffect(() => {
+    setOld(null)
+    if (!ok) return
+    let live = true
+    call('chats:cleanArtifacts', pid, days, pasted, true).then((r) => live && setOld(r)).catch((x) => live && toast(errText(x)))
+    return () => { live = false }
+  }, [pid, days, pasted, ok])
+  const go = async () => {
+    setBusy(true)
+    try {
+      localStorage.setItem(DAYS_KEY, String(days))
+      const r = await call('chats:cleanArtifacts', pid, days, pasted)
+      closePop()
+      toast(r.n === 1 ? t('Moved 1 file to the Trash ({size})', { size: bytes(r.bytes) }) : t('Moved {n} files to the Trash ({size})', { n: r.n, size: bytes(r.bytes) }))
+      done()
+    } catch (x) {
+      toast(errText(x))
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="aclean">
+      <b>{t('Clean up artifacts')}</b>
+      <label className="row">{t('Older than')}<input type="number" min={1} step={1} value={Number.isFinite(days) ? days : ''} aria-label={t('Days')} onChange={(e) => setDays(e.target.valueAsNumber)} onKeyDown={(e) => e.key === 'Enter' && !!old?.n && !busy && void go()} />{t('days')}</label>
+      <label className="row"><input type="checkbox" checked={pasted} onChange={(e) => setPasted(e.target.checked)} />{t('Also what was pasted into chats')}</label>
+      {pasted && <small>{t('A chat that sent one of them will show it as missing.')}</small>}
+      <small>{!old ? '\u00a0' : old.n ? (old.n === 1 ? t('1 file, {size}.', { size: bytes(old.bytes) }) : t('{n} files, {size}.', { n: old.n, size: bytes(old.bytes) })) : t('Nothing that old.')} {old && t('They go to the Trash, so you can put them back.')}</small>
+      <div className="row"><button className="btn go" disabled={!old?.n || busy} onClick={go}>{busy ? t('Cleaning up…') : t('Move to Trash')}</button></div>
+    </div>
+  )
+}
 
 /** The file a chat's link asked for (its path in out, or just its name), selected once the list is (re)loaded. */
 let want: { pid: string; name: string; chatId?: string } | null = null
@@ -194,6 +235,7 @@ export function ArtifactsView({ pid }: { pid: string }) {
         <div className="seg alayout" role="radiogroup" aria-label={t('View')}>
           {LAYOUTS.map(([l, label]) => <button key={l} role="radio" aria-checked={layout === l} title={label} aria-label={label} onClick={() => setLayout(l)}><Svg d={l} /></button>)}
         </div>
+        <button className="btn" disabled={!items.length} title={t('Move artifacts older than a number of days to the Trash')} onClick={(e) => popAt(e.currentTarget, <CleanUp pid={pid} done={() => void load()} />)}>{t('Clean up…')}</button>
         <button className="btn" title={dir} onClick={() => call('chats:openOutDir', pid)}>{t('Open in {app}', { app: OS.files })}</button>
         <button className="btn" title={dir} onClick={() => navigator.clipboard.writeText(dir).then(() => toast(t('Copied path')))}>{t('Copy path')}</button>
       </div>

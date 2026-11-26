@@ -18,6 +18,7 @@ vi.mock('./agents/codex', () => ({ runCodex, expandCodexSkill, codexOnce }))
 const modelsFor = vi.hoisted(() => vi.fn((): { id: string; efforts: string[]; supportsFast?: boolean }[] => []))
 vi.mock('./agents/models', async (orig) => ({ ...(await orig<object>()), modelsFor }))
 import { answerPermission, artifactPath, attach, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
+import { MEETING_FILES } from '../shared/types'
 
 test('Codex skill commands reach the agent and keep the original command in chat history', async () => {
   store.save.mockReset()
@@ -243,8 +244,11 @@ describe('instructions', () => {
     await sendMessage(plain.id, 'hi')
     const [mine, theirs] = runClaude.mock.calls.map((c: any) => c[0].instructions as string)
     expect(mine).not.toMatch(/Artifacts/)
-    expect(mine).toMatch(/~\/those-guys\/meetings/)
-    expect(mine).toMatch(/recorded in \/m\/x\. Its transcript\.md is appended live/)
+    expect(mine).toMatch(/~\/those-guys\/meetings: INDEX\.md there lists every one/)
+    expect(mine).toMatch(/recorded in \/m\/x, a folder with meeting\.json \(.*Its transcript\.md is appended live/)
+    expect(mine.split(MEETING_FILES)).toHaveLength(3) // one description of a meeting's folder, in both notes
+    expect(theirs).toContain(MEETING_FILES)
+    expect(theirs).toMatch(/go in \S*\.those-guys\/out: .*What was made there before is listed in \S*\.those-guys\/ARTIFACTS\.md, a line per file/) // told to read what's there, not only to write
     expect(theirs).toMatch(/Artifacts/)
     expect(theirs).toMatch(/~\/those-guys\/meetings/)
     expect(theirs).not.toMatch(/appended live/)

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { call, errText, OS } from '../api'
 import { toast, useVisible } from '../state/store'
-import { menuAt } from '../ui'
+import { closePop, menuAt, popAt } from '../ui'
+import { ChannelSelect, slackTag, useSlack } from './Meetings'
 import { useMeetAudio } from '../chrome/Onboarding'
 import { t, dateLocale } from '../../shared/i18n'
 import { audioExpires, meetingClock, type Meeting } from '../../shared/types'
@@ -14,7 +15,81 @@ const Ico = ({ d, fill }: { d: string; fill?: boolean }) => <svg className={fill
 export const WAVE = 'M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4'
 const PLAY = 'M8 5.5v13l10-6.5z'
 const PAUSE = 'M8 5.5h3v13H8zM13 5.5h3v13h-3z'
+const DOWN = 'M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14'
 const DOTS = 'M5.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM12 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM18.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2z'
+
+/** A time typed as the transcript shows it (12:30, 1:02:05), in seconds; none when it isn't one. */
+const typed = (v: string) => (/^\d+(:\d{1,2}){0,2}$/.test(v.trim()) ? secs(v.trim()) : undefined)
+/** A time of the stretch, typed: taken on Enter or on leaving the field, put back when it isn't a time. */
+function TimeBox({ v, set, label }: { v: number; set: (s: number) => void; label: string }) {
+  const [text, setText] = useState<string>()
+  const done = () => { const s = typed(text ?? ''); if (s !== undefined) set(s); setText(undefined) }
+  return <input value={text ?? mmss(v)} aria-label={label} onChange={(e) => setText(e.target.value)} onBlur={done} onKeyDown={(e) => e.key === 'Enter' && done()} />
+}
+
+/**
+ * Download audio: the file as it is, or a stretch of it cut out (two handles, or the times typed as the transcript shows them); the stretch can go to Slack too.
+ * `off`: how far into the meeting the file starts, so its times read like the transcript's. `hear`: play the stretch in the player.
+ */
+// ponytail: one file at a time; a meeting recorded in several runs is cut within the part the player has, not across them
+function Clip({ m, file, off, total, part, hear }: { m: Meeting; file: string; off: number; total: number; part?: string; hear: (from: number, to: number) => void }) {
+  const [a, setA] = useState(0)
+  const [b, setB] = useState(total)
+  const [busy, setBusy] = useState(false)
+  const slack = useSlack(m.label)
+  const whole = a <= 0 && b >= total
+  const from = (v: number) => setA(Math.max(0, Math.min(v, b - 1)))
+  const to = (v: number) => setB(Math.min(total, Math.max(v, a + 1)))
+  const len = Math.round(b - a)
+  const pct = (v: number) => `${total ? (v / total) * 100 : 0}%`
+  const name = `${m.title.replace(/[\\/:*?"<>|]/g, ' ').trim() || 'meeting'}${whole ? '' : ` ${mmss(off + a)}-${mmss(off + b)}`.replace(/:/g, '.')}.m4a`
+  const download = async () => {
+    setBusy(true)
+    try {
+      // ponytail: the bytes cross to the shell's save dialog in one piece (~18 MB for a whole hour); write it from the backend if that gets slow
+      const bytes = whole ? new Uint8Array(await (await fetch(`tg-asset://meet/${m.id}/${file}`)).arrayBuffer()) : await call('meetings:audioClip', m.id, file, a, b)
+      if (await call('files:saveCopy', name, bytes)) (closePop(), toast(t('Saved {name}.', { name })))
+    } catch (err) {
+      toast(errText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const send = () => slack.sendTo(async (c) => {
+    await call('meetings:audioSlack', m.id, file, a, b, c.id)
+    closePop()
+    toast(t('Sent to {to}.', { to: slackTag(c) }))
+  })
+  return (
+    <div className="mslack mclip">
+      <div className="mrow"><b>{t('Download audio')}</b><span className="grow" />{part && <small>{part}</small>}</div>
+      <div className="mcut" style={{ ['--a' as any]: pct(a), ['--b' as any]: pct(b) }}>
+        <i />
+        <input type="range" min={0} max={total} step={1} value={a} aria-label={t('Where the section starts')} onChange={(e) => from(Number(e.target.value))} />
+        <input type="range" min={0} max={total} step={1} value={b} aria-label={t('Where the section ends')} onChange={(e) => to(Number(e.target.value))} />
+      </div>
+      <div className="mrow mtimes">
+        <TimeBox v={off + a} set={(v) => from(v - off)} label={t('Where the section starts')} />
+        <span>–</span>
+        <TimeBox v={off + b} set={(v) => to(v - off)} label={t('Where the section ends')} />
+        <small>{whole ? t('All of it') : len >= 60 ? t('{m} min {s} s', { m: Math.floor(len / 60), s: len % 60 }) : t('{s} s', { s: len })}</small>
+        <span className="grow" />
+        <button className="mlink" onClick={() => hear(a, b)}>{t('Listen')}</button>
+        {!whole && <button className="mlink" onClick={() => (setA(0), setB(total))}>{t('All')}</button>}
+      </div>
+      <small>{t('Drag the ends, or type the times as the transcript shows them, to keep only that section.')}</small>
+      <div className="mrow"><button className="btn go" disabled={busy} onClick={download}>{busy ? t('Cutting…') : whole ? t('Download') : t('Download section')}</button></div>
+      {slack.status && <small>{t('Send to Slack')}</small>}
+      {slack.status && (
+        <div className="mrow msend">
+          <ChannelSelect s={slack} />
+          <button className="btn" disabled={slack.busy || !slack.ch} onClick={send}>{slack.busy ? t('Sending…') : t('Send')}</button>
+        </div>
+      )}
+      {slack.status && slack.err && <p className="bad">{slack.err}</p>}
+    </div>
+  )
+}
 
 /**
  * A finished meeting's kept audio: `play(at)` starts it at a transcript line's clock, `now` is the clock of what's playing
@@ -48,10 +123,12 @@ export function useAudio(m: Meeting, live: boolean): { has: (at: string) => bool
   }, [m.id, parts.map((p) => p.file).join()])
 
   const turn = useRef(0) // only the latest play asked for goes on: a click while another loads takes over
-  const start = async (i: number, pos: number) => {
+  const until = useRef<number | undefined>(undefined) // hearing a stretch before cutting it out: where it ends
+  const start = async (i: number, pos: number, end?: number) => {
     const a = el.current, p = parts[i]
     if (!a || !p) return
     const mine = ++turn.current
+    until.current = end
     try {
       let u = urls.current.get(p.file)
       if (!u) {
@@ -108,7 +185,7 @@ export function useAudio(m: Meeting, live: boolean): { has: (at: string) => bool
     return { has: () => false, now: '', play: () => {}, bar: gone || null }
   }
   const p = parts[Math.min(part, parts.length - 1)]
-  const total = dur || Math.max(0, ((m.endedAt ?? p.at) - p.at) / 1000) // until it's loaded: about as long as the recording
+  const total = dur || Math.max(0, ((p.end ?? m.endedAt ?? p.at) - p.at) / 1000) // until it's loaded: about as long as the recording
   const exp = audioExpires(m, days)
   const keep = (v: boolean) => call('meetings:audioKeep', m.id, v).catch((err) => toast(errText(err)))
   const more = (at: Element) => menuAt(at, [
@@ -121,7 +198,10 @@ export function useAudio(m: Meeting, live: boolean): { has: (at: string) => bool
     <div className="maud">
       <audio ref={mount} hidden preload="auto"
         onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
-        onTimeUpdate={(e) => setCur(e.currentTarget.currentTime)}
+        onTimeUpdate={(e) => {
+          setCur(e.currentTarget.currentTime)
+          if (until.current !== undefined && e.currentTarget.currentTime >= until.current) (until.current = undefined, e.currentTarget.pause())
+        }}
         onDurationChange={(e) => setDur(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
         onEnded={() => (part + 1 < parts.length ? void start(part + 1, 0) : setPlaying(false))} />
       <div className="row">
@@ -131,6 +211,8 @@ export function useAudio(m: Meeting, live: boolean): { has: (at: string) => bool
           onChange={(e) => { const v = Number(e.target.value); setCur(v); if (ready && el.current) el.current.currentTime = v }} />
         <time>{mmss(total)}</time>
         <button className="spd" title={t('Speed')} onClick={speed}>{rate}×</button>
+        <button className="cb ic" disabled={total < 2} title={t('Download the audio, or a section of it')} aria-label={t('Download audio')}
+          onClick={(e) => popAt(e.currentTarget, <Clip m={m} file={p.file} off={Math.max(0, (p.at - m.startedAt) / 1000)} total={Math.floor(total)} part={parts.length > 1 ? t('Part {i} of {n}', { i: Math.min(part, parts.length - 1) + 1, n: parts.length }) : undefined} hear={(from, to) => void start(Math.min(part, parts.length - 1), from, to)} />)}><Ico d={DOWN} /></button>
         <button className="cb ic" title={t('More')} aria-label={t('More')} onClick={(e) => more(e.currentTarget)}><Ico d={DOTS} /></button>
       </div>
       <small>

@@ -134,13 +134,20 @@ export async function slackPeople() {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-/** An image uploaded unshared, for a message's blocks to show by its id. */
-async function upload(filename: string, data: Buffer, title: string) {
-  const up = await api('files.getUploadURLExternal', { filename, length: String(data.length), alt_txt: title }, { form: true })
+/** An image uploaded unshared, for a message's blocks to show by its id; with `to`, any file shared in that thread, `comment` above it. */
+async function upload(filename: string, data: Buffer, title: string, to?: { channel: string; ts: string; comment?: string }) {
+  const up = await api('files.getUploadURLExternal', { filename, length: String(data.length), ...(!to && { alt_txt: title }) }, { form: true })
   const put = await fetch(up.upload_url, { method: 'POST', body: new Uint8Array(data) })
   if (!put.ok) throw new Error(`Slack upload: HTTP ${put.status}`)
-  await api('files.completeUploadExternal', { files: [{ id: up.file_id, title }] }, { form: true })
+  await api('files.completeUploadExternal', { files: [{ id: up.file_id, title }], ...(to && { channel_id: to.channel, thread_ts: to.ts, ...(to.comment && { initial_comment: to.comment }) }) }, { form: true })
   return String(up.file_id)
+}
+/** A file in a thread (`channel` and `ts` as posting its first message returned them). */
+export const threadFile = (channel: string, ts: string, filename: string, data: Buffer, title: string, comment?: string) => upload(filename, data, title, { channel, ts, comment })
+/** A message of its own (to a channel, or a person by their id) with a file in its thread. */
+export async function postFile(to: string, text: string, filename: string, data: Buffer, title: string) {
+  const parent = await api('chat.postMessage', { channel: to, text: mrkdwn(text), unfurl_links: false })
+  await threadFile(String(parent.channel), String(parent.ts), filename, data, title)
 }
 
 /** Slack takes a moment to process an uploaded image: a not-ready one is retried, then the message goes without its images rather than not at all. */

@@ -1,7 +1,7 @@
 import { codexFast } from './agents/fast'
 import { randomUUID } from 'node:crypto'
 import { desktop, dialog, notify, Window, type Page } from '../sidecar/host'
-import { AGENT_NAME, QUICK, REACTIONS, SHIP_TURN, SOUNDS, isStage, reactionOf, type Sound } from '../shared/types'
+import { AGENT_NAME, QUICK, REACTIONS, SHIP_TURN, SOUNDS, isStage, reactionOf, type Sound, MEETING_FILES, MEETINGS_INDEX } from '../shared/types'
 import type { Recap } from '../shared/contracts'
 import type { Account, AgentEvent, ChatMeta, DeskCollection, DeskSource, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
 import { load, save, appendLine, appendLineAsync, appending, flushAppends, readLines, dataDir, replaceFile } from './store'
@@ -24,6 +24,7 @@ import { execIn, freshPath, pathFor, which, wslOf } from './platform'
 import { dateLocale, t } from '../shared/i18n'
 import { brief, getBrain } from './brain'
 import { snapshot } from './deskVersions'
+import * as outIndex from './outIndex'
 import * as sessionLoops from './sessionLoops'
 import * as shipping from './ship'
 
@@ -249,7 +250,8 @@ const NOT_ARTIFACT_FILE = /\.(whl|pyc|pyo)$/
 /** ponytail: whatever the next language's dependency folder is called, the view never lists more than this; a new name goes in NOT_ARTIFACTS. */
 const MAX_OUT = 1000
 /** Every file in the out folder, subfolders included (agents group files per task), as `sub/name` paths. Hidden, NOT_ARTIFACTS and virtualenv (any name: it holds pyvenv.cfg) folders aren't even read. */
-export function outFiles(projectId: string): { name: string; ts: number; size: number }[] {
+/** `max`: the view's limit; the index and Clean up read them all (the walk stops where it is, before the newest are sorted first). */
+export function outFiles(projectId: string, max = MAX_OUT): { name: string; ts: number; size: number }[] {
   const root = outDir(projectId)
   const files: { name: string; ts: number; size: number }[] = []
   const walk = (rel: string) => {
@@ -259,7 +261,7 @@ export function outFiles(projectId: string): { name: string; ts: number; size: n
     } catch {}
     if (rel && ents.some((d) => d.name === 'pyvenv.cfg')) return
     for (const d of ents) {
-      if (files.length >= MAX_OUT) return
+      if (files.length >= max) return
       if (d.name.startsWith('.') || d.name.includes('\\') || NOT_ARTIFACTS.has(d.name)) continue // what outPath wouldn't resolve
       const name = rel ? `${rel}/${d.name}` : d.name
       if (d.isDirectory()) walk(name)
@@ -272,6 +274,17 @@ export function outFiles(projectId: string): { name: string; ts: number; size: n
   }
   walk('')
   return files.sort((a, b) => b.ts - a.ts)
+}
+/** A project's INDEX.md of its artifacts, as the folder stands now; with `turn`, the files written since it started go down as its chat's first. */
+function indexOut(projectId: string, turn?: { since: number; chatId: string }) {
+  try {
+    // ponytail: more than the view's thousand (its walk stops where it is, so the newest can be past it), still bounded: this runs around every turn
+    const dir = outDir(projectId), files = outFiles(projectId, 5000)
+    if (turn) outIndex.claim(dir, files, turn.since, { id: turn.chatId, title: all()[turn.chatId]?.title ?? '' })
+    outIndex.write(dir, files, (id) => all()[id]?.title)
+  } catch (err: any) {
+    log('artifacts', `index ${projectId}: ${err?.message ?? err}`) // a project whose folder is gone
+  }
 }
 /** A file in a project's out folder, maybe in a subfolder; no `..` or hidden parts, so nothing outside it resolves. */
 export function outPath(projectId: string, name: string): string | null {
@@ -872,6 +885,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   if (meta.desk?.archived) update(id, { desk: { ...all()[id].desk, archived: false } }) // writing in an archived Desk chat brings it back
   const desk = meta.projectId === QUICK
   if (desk) try { snapshot(id, deskOut(id)) } catch (err: any) { log('desk', `versions ${id}: ${err?.message ?? err}`) } // the version this turn may change
+  else if (meta.projectId) indexOut(meta.projectId) // what's there now, the user's own files too, for the agent to read
   if (meta.team?.paused) update(id, { team: { ...meta.team, paused: false } }) // talking to a paused orchestrator picks it back up
   const before = logOf(id).slice()
   const images = (opts.images ?? []).filter((n) => imagePath(n))
@@ -931,11 +945,11 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     instructions: [
       // a chat outside any project (global workflow runs, meeting chats) has no Artifacts folder
       'Text the user will paste into a document, email or message (a section, a draft, a write-up) goes in a ```markdown code block: the app shows it formatted and copies it so it pastes formatted.',
-      meta.projectId ? `Save files you download or produce for the user (images, docs, exports) in ${pathFor(cwd, meta.projectId === QUICK ? deskOut(meta.id) : outDir(meta.projectId))} — they show in the app's Artifacts view. When you hand the user such files, tell them they're in Artifacts.` : '',
+      meta.projectId ? artifactsNote(pathFor(cwd, desk ? deskOut(meta.id) : outDir(meta.projectId)), desk ? undefined : pathFor(cwd, outIndex.indexPath(outDir(meta.projectId)))) : '',
       // an agent inside WSL has its own ~: the meetings are on the Windows side
       wslOf(cwd) ? MEETINGS_NOTE.replace('~/those-guys/meetings', pathFor(cwd, join(homedir(), 'those-guys', 'meetings'))) : MEETINGS_NOTE,
       meta.projectId === QUICK ? 'This chat is on Desk, outside any project: no repo is open here unless the user points at one. Answer the way the question needs; short questions get short answers.' : '',
-      meta.meetingId ? `This chat is about the meeting recorded in ${cwd}. Its transcript.md is appended live while the meeting is recorded: re-read it before every answer. notes.md has the notes the user typed in it, if any. summary.md is its summary once written. snapshots/ has pictures of screens shared in it, each named by when it was shown (hh-mm-ss, the transcript's clock).` : '',
+      meta.meetingId ? `This chat is about the meeting recorded in ${cwd}, a folder with ${MEETING_FILES} Its transcript.md is appended live while the meeting is recorded: re-read it before every answer.` : '',
       meta.team ? teamNote(meta) : '',
       meta.lead ? workerNote(meta) : '',
       meta.pr ? `This chat tests GitHub PR #${meta.pr.number} of ${meta.pr.repo}, checked out in ${pathFor(cwd, cwd)}. Build, run and use it from there to check the PR does what it says, then report what passed, what failed with steps to reproduce, and what you couldn't check. Don't change the PR's code, commit or push; scratch files go in the Artifacts folder.` : '',
@@ -1040,6 +1054,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     log('turn', `${id} ${account.provider} ${o.model ?? ''} ${o.effort ?? ''} ${o.mode} ${((Date.now() - t0) / 1000).toFixed(1)}s ${cost != null ? `$${cost.toFixed(3)} ` : ''}${how}`)
     running.delete(id)
     if (desk) try { snapshot(id, deskOut(id)) } catch (err: any) { log('desk', `versions ${id}: ${err?.message ?? err}`) }
+    else if (meta.projectId) indexOut(meta.projectId, { since: t0, chatId: id })
     liveMode.delete(id)
     steers.delete(id)
     stoppers.delete(id)
@@ -1278,10 +1293,17 @@ export async function findSessions(query: string, sessions: { id: string; name: 
 }
 
 // Set by index.ts so chats can resolve a project's folder without importing the project store.
+/** Where a chat's files for the user go, and (a project's) the `index` of the ones made before: without it an agent only ever writes there. */
+const artifactsNote = (dir: string, index?: string) =>
+  `Files made for the user (images, docs, exports, prototypes) go in ${dir}: they show in the app's Artifacts view, so when you hand the user one, tell them it's in Artifacts. ` +
+  (index ? `What was made there before is listed in ${index}, a line per file (when, its path, what it is, the chat that made it): read it when the user refers to something made earlier, and before making what may already be there. ` +
+    "Change a file in place when the user asks for changes to it, rather than leaving a second copy beside it. " : '') +
+  "Give a file a name that says what it is, put a task's several files in a folder of their own, and keep what isn't for the user (test screenshots, logs, builds, downloads you only read) out of it, in a temp folder."
 /** Lets any chat find the user's meetings when they mention one ("the meeting earlier about this project"). */
 const MEETINGS_NOTE =
-  "The user's recorded meetings are in ~/those-guys/meetings/<YYYY-MM-DD-HHmm-title>/, each with meeting.json (title, label: the company it's for or Personal, language, start and end time), " +
-  'transcript.md (**Me** is the user, **Them** the other participants; one recorded in person names who spoke, **Room** when that isn\'t known), notes.md (the user\'s own notes, if they took any), snapshots/ (pictures of screens shared, named by time) and summary.md when summarized. When the user refers to a meeting (by topic, date or company), find it there (newest first) and read it.'
+  `The user's recorded meetings are in ~/those-guys/meetings: ${MEETINGS_INDEX} there lists every one on a line (when, its name, label, who was there, its folder), newest first. ` +
+  `Each is a folder, <YYYY-MM-DD-HHmm-title>/, with ${MEETING_FILES} ` +
+  `When the user refers to a meeting (by topic, date, company or person), find it in ${MEETINGS_INDEX} (a folder's name can be from before the meeting had its name) and read it.`
 
 /** What an orchestrator chat needs from crew.ts (set by index.ts; crew.ts imports this file). */
 type McpStdio = { command: string; args: string[]; env?: Record<string, string> }
@@ -1365,7 +1387,7 @@ function meetingsNote({ ids, scope, all }: NonNullable<ChatMeta['meetingsAsk']>)
   const every = all || (!ids.length && scope === t('All meetings'))
   return "This chat answers the user's questions across their recorded meetings, from the folders in this one: " +
     (every ? 'all of them. ' : ids.length ? `only these meetings: ${ids.join(', ')}. ` : `none: there are no meetings in this scope (${scope}), so say so instead of reading the others. `) +
-    'Read summary.md first (meeting.json has the name, label, start time and guests), and transcript.md where you need what was said; its lines are "**Me** [hh:mm:ss]: …" (Me is the user; a meeting recorded in person has the speaker\'s name there instead, with a ? when it\'s a guess, or Room when unknown). ' +
+    `${MEETINGS_INDEX} lists every meeting on a line (when, its name, label, who was there, its folder). Each folder has ${MEETING_FILES} ` +
     'Answer briefly. After each point, cite where it was said as a markdown link, [Meeting name · 7 Oct · 31:12](meeting:<folder name>#00:31:12), with the time of the transcript line (leave out the # part when it is only in the summary). ' +
     "Don't change any files."
 }

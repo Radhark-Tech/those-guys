@@ -33,6 +33,7 @@ import * as teams from './teams'
 import * as ship from './ship'
 import * as crew from './crew'
 import * as meetings from './meetings'
+import { eventsNear } from '../shared/meetingFile'
 import * as storage from './storage'
 import { startDictation, stopDictation } from './dictate'
 import * as tasks from './tasks'
@@ -412,6 +413,20 @@ function registerIpc() {
     return clipboard.text(/\.(txt|md|json|csv|ya?ml|html?|css|[jt]sx?|py|sh|sql|log|svg|xml)$/i.test(path) ? await readFile(path, 'utf8') : path)
   })
 
+  handle('chats:cleanArtifacts', async (_e, projectId, days, pasted, count) => {
+    const before = Date.now() - Math.max(1, days) * 86_400_000
+    const old = [
+      ...chats.outFiles(projectId, Infinity).filter((f) => f.ts < before).map((f) => ({ path: chats.outPath(projectId, f.name), size: f.size })),
+      // a dropped file sits in a folder of its own, which goes with it
+      ...(pasted ? chats.pastes(projectId).filter((p) => p.ts < before).map((p) => ({ path: chats.droppedPath(p.name) ? dirname(chats.droppedPath(p.name)!) : chats.pastePath(p.name), size: p.size })) : []),
+    ].filter((f): f is { path: string; size: number } => !!f.path && existsSync(f.path))
+    if (count) return { n: old.length, bytes: old.reduce((sum, f) => sum + f.size, 0) }
+    let n = 0, bytes = 0
+    for (const f of old)
+      await desktop.trash(f.path).then(() => (n++, (bytes += f.size)), (err) => log('artifacts', `trash ${f.path}: ${err?.message ?? err}`)) // one that won't go doesn't stop the rest
+    return { n, bytes }
+  })
+
   // accounts that affect the agent backend
   handle('accounts:login', (_e, id, projectId) => accounts.loginAccount(id, projectPath(projectId)))
   handle('accounts:add', (_e, provider, label, projectId) => accounts.addAccount(provider, label, projectId && projectPath(projectId)))
@@ -633,7 +648,19 @@ function registerIpc() {
   handle('meetings:summary', (_e, id, text) => meetings.saveSummary(id, text))
   handle('meetings:rename', (_e, id, to) => meetings.renameMeeting(id, to))
   handle('meetings:reveal', (_e, id) => meetings.revealMeeting(id))
-  handle('meetings:slack', (_e, id, channel, name, what, skip) => meetings.toSlack(id, channel, name, what, skip))
+  handle('meetings:slack', (_e, id, channel, name, what, skip, file) => meetings.toSlack(id, channel, name, what, skip, file))
+  handle('meetings:export', (_e, id, notes) => meetings.exportMeeting(id, notes))
+  handle('meetings:importInfo', (_e, text) => {
+    const info = meetings.importInfo(text)
+    return { ...info, ...eventsNear(gcal.get().events, info.startedAt, info.endedAt, info.title) }
+  })
+  handle('meetings:import', (_e, text, key) => {
+    const event = key ? gcal.eventFor(key) : undefined
+    if (key && !event) throw new Error(t('That event isn’t on your calendars anymore.'))
+    return meetings.importMeeting(text, event)
+  })
+  handle('meetings:audioClip', async (_e, id, file, from, to) => new Uint8Array(await meetings.audioClip(id, file, from, to)))
+  handle('meetings:audioSlack', (_e, id, file, from, to, channel) => meetings.audioToSlack(id, file, from, to, channel))
   handle('slack:status', () => slack.slackStatus())
   handle('slack:connect', (_e, token) => slack.connectSlack(token))
   handle('slack:listen', (_e, token) => slack.listenSlack(token))
@@ -951,6 +978,8 @@ app.ready().then(() => {
   meetings.watchMic()
   meetings.resumeAutos()
   meetings.sweepAudio()
+  meetings.writeIndex() // INDEX.md: also for meetings from before it existed
+  sync.onSynced(meetings.indexSoon)
   setInterval(meetings.sweepAudio, 6 * 3600_000).unref()
   gcal.start()
   widgets.start()

@@ -5,7 +5,7 @@ vi.mock('../sidecar/host', () => ({
 }))
 const saved = vi.hoisted(() => ({ v: null as any }))
 vi.mock('./store', () => ({ load: (_n: string, f: unknown) => saved.v ?? f, save: (_n: string, v: unknown) => void (saved.v = v) }))
-import { connectSlack, listenSlack, mrkdwn, onSlackEvent, postCard, slackPeople, slackStatus, stopListening, waitHi, type SlackEvent } from './slack'
+import { connectSlack, listenSlack, mrkdwn, onSlackEvent, postCard, postFile, slackPeople, slackStatus, stopListening, waitHi, type SlackEvent } from './slack'
 import { withoutSnapshots } from '../shared/types'
 
 type Call = { method: string; auth?: string; body: any }
@@ -51,6 +51,16 @@ describe('slack', () => {
     expect(calls[4].body.blocks[0]).toEqual({ type: 'context', elements: [{ type: 'mrkdwn', text: '@Gabriel shared' }] })
     expect(calls[4].body.blocks[1]).toEqual({ type: 'image', slack_file: { id: 'F1' }, alt_text: 'Kickoff' })
     expect(calls[5].body).toMatchObject({ channel: 'C1', thread_ts: '1.2', blocks: [{ type: 'markdown', text: '## Decisions\n- **Ship** Friday' }] })
+  })
+
+  it('a file goes in the thread of a message of its own: to a person, in the DM that message opened', async () => {
+    saved.v = { token: Buffer.from('enc:xoxb-1').toString('base64'), team: 'T' }
+    fakeSlack({ 'chat.postMessage': { ok: true, channel: 'D9', ts: '5.1' }, 'files.getUploadURLExternal': { ok: true, upload_url: 'https://upload.test/a', file_id: 'FA' } })
+    await postFile('U7', '**Retro** · 12:30 – 14:10', 'retro-12.30.m4a', Buffer.from('aac'), 'Retro · 12:30 – 14:10')
+    expect(calls.map((c) => c.method)).toEqual(['chat.postMessage', 'files.getUploadURLExternal', 'UPLOAD', 'files.completeUploadExternal'])
+    expect(calls[0].body).toMatchObject({ channel: 'U7', text: '*Retro* · 12:30 – 14:10' })
+    expect(calls[1].body).toEqual({ filename: 'retro-12.30.m4a', length: '3' })
+    expect(calls[3].body).toMatchObject({ channel_id: 'D9', thread_ts: '5.1' })
   })
 
   it('still posts without the image, says why Slack refused, and speaks mrkdwn where markdown blocks are missing', async () => {

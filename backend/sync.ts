@@ -261,10 +261,11 @@ async function ensureRepo(url: string) {
   writeIfChanged(join(home(), '.gitattributes'), '* -text\n')
   // this computer's only: PR checkouts (Review) and chats' worktrees, each with a .git that breaks `git add`; and meetings' audio
   // with its index (audio.m4a, audio.json): voices don't go into a git history, where deleting them after a week wouldn't delete them
+  // and the meetings' INDEX.md: each computer writes its own from the meetings it has, so two of them never merge
   const ignore = join(home(), '.gitignore')
   const had = readOr(ignore) ?? ''
   const lines = had.split('\n')
-  const missing = ['workspaces/', 'reviews/', 'worktrees/', 'meetings/*/audio*', '*.tmp', '.DS_Store', 'Thumbs.db'].filter((l) => !lines.includes(l))
+  const missing = ['workspaces/', 'reviews/', 'worktrees/', 'meetings/*/audio*', 'meetings/INDEX.md', '*.tmp', '.DS_Store', 'Thumbs.db'].filter((l) => !lines.includes(l))
   if (missing.length) appendFileSync(ignore, `${had && !had.endsWith('\n') ? '\n' : ''}${missing.join('\n')}\n`)
   // committed before they were ignored (as gitlinks): out of the index, left on disk
   if ((await git('ls-files', '--', 'worktrees', 'reviews', 'workspaces')).trim()) await git('rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', 'worktrees', 'reviews', 'workspaces')
@@ -305,6 +306,9 @@ async function merge() {
 /** Commits the other side hasn't got. */
 const ahead = () => git('rev-list', '--count', 'HEAD', '--not', '--remotes=origin').then((n) => +n.trim(), () => 0)
 
+let synced = () => {}
+/** Run after every round (set by index.ts, which knows what reads the synced folder). */
+export const onSynced = (f: () => void) => void (synced = f)
 /** One round: this computer's changes in, the others' changes out, both ways; a race with another push merges again. */
 export function syncNow(): Promise<void> {
   const cfg = getPrefs().sync
@@ -341,6 +345,7 @@ export function syncNow(): Promise<void> {
       running = null
       busy = false
       publish()
+      synced() // meetings from another computer may have arrived
       const waiting = Object.keys(arrived())
       if (waiting.length) chats.send('sync:arrived', waiting)
     }

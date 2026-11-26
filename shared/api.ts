@@ -1,6 +1,6 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingLang, MeetingState, MicList, StorageUsage, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, SessionLoop, Brain, YouApps, SlackState, DeskCollection, DeskSource, DeskVersion } from './types'
+import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingImport, MeetingLang, MeetingState, MicList, StorageUsage, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, SessionLoop, Brain, YouApps, SlackState, DeskCollection, DeskSource, DeskVersion } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
 import { t, type Lang } from './i18n'
 import type { PhoneState } from '../backend/phone'
@@ -235,6 +235,9 @@ export interface Calls {
   'desk:restore': (id: string, name: string, hash: string, current: string) => void
   /** Act on an Artifacts file: a paste name (<projectId>/<file>) or an out file name. copy puts an image or a text file's contents on the clipboard, else its path. */
   'chats:artifact': (projectId: string, name: string, op: 'copy' | 'reveal' | 'trash') => void
+  /** A project's artifacts last written more than `days` ago, to the Trash: what agents saved, and with `pasted` what was pasted or dropped into its chats too. How many went, and their bytes. */
+  /** `count`: only how many would go, and their bytes; nothing is moved. */
+  'chats:cleanArtifacts': (projectId: string, days: number, pasted?: boolean, count?: boolean) => { n: number; bytes: number }
   'chats:model': (id: string, model: ModelChoice) => void
   'chats:mode': (id: string, mode: PermissionMode) => void
   'chats:work': (id: string, mode: PermissionMode) => void
@@ -453,7 +456,18 @@ export interface Calls {
   'cal:nudged': () => CalEvent | null
   'cal:dismiss': () => void
   /** Post the meeting's card (its name) to a Slack channel or a person's DM, with its summary in the thread. */
-  'meetings:slack': (id: string, channel: string, name: string, what?: 'short' | 'actions', skip?: string[]) => { link?: string; image: boolean }
+  /** `file`: also the meeting as a Markdown file in the thread, for whoever has the app to import. */
+  'meetings:slack': (id: string, channel: string, name: string, what?: 'short' | 'actions', skip?: string[], file?: boolean) => { link?: string; image: boolean; file?: boolean }
+  /** The meeting as one Markdown file (its summary and transcript; `notes`: yours too), to save or copy: `name` is the file's. */
+  'meetings:export': (id: string, notes?: boolean) => { name: string; text: string }
+  /** What a shared meeting's file holds, before importing it; throws when the text isn't one. */
+  'meetings:importInfo': (text: string) => MeetingImport
+  /** Take a shared meeting in, linked to the calendar event `key` if given; one imported before is replaced. */
+  'meetings:import': (text: string, key?: string) => Meeting
+  /** A stretch of a meeting's kept audio (`from` to `to`, seconds into `file`) as an m4a of its own. */
+  'meetings:audioClip': (id: string, file: string, from: number, to: number) => Uint8Array
+  /** That stretch posted to a Slack channel or person. */
+  'meetings:audioSlack': (id: string, file: string, from: number, to: number, channel: string) => void
   /** The connected Slack workspace, or null. */
   'slack:status': () => SlackState | null
   /** Check an app-level token (xapp-, Socket Mode) with Slack, keep it and start hearing Slack. */
@@ -737,6 +751,7 @@ export const ARGS: { [K in CallName]: string } = {
   'desk:version': 's s s',
   'desk:restore': 's s s s',
   'chats:artifact': 's s s',
+  'chats:cleanArtifacts': 's n b? b?',
   'chats:model': 's o',
   'chats:mode': `s ${MODES.join('|')}`,
   'chats:work': 's default|acceptEdits|auto|dontAsk|bypassPermissions',
@@ -868,7 +883,12 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:summary': 's s',
   'meetings:rename': 's s',
   'meetings:reveal': 's',
-  'meetings:slack': 's s s s? s[]?',
+  'meetings:slack': 's s s s? s[]? b?',
+  'meetings:export': 's b?',
+  'meetings:importInfo': 's',
+  'meetings:import': 's s?',
+  'meetings:audioClip': 's s n n',
+  'meetings:audioSlack': 's s n n s',
   'slack:status': '',
   'slack:listen': 's',
   'slack:hi': '',
