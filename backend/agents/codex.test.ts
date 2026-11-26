@@ -123,6 +123,17 @@ function turnWith(over: Partial<RunOptions>) {
   return { child, requests, events, asked, done, say, started: () => vi.waitFor(() => expect(requests.filter((r) => r.method === 'turn/start')).not.toHaveLength(0)) }
 }
 
+test.each([[true, 'priority'], [false, 'default'], [undefined, undefined]] as const)('Codex fast=%s sends service tier %s', async (fast, tier) => {
+  const { child, requests, done, started } = turnWith({ fast })
+  try {
+    await started()
+    expect(requests.find((r) => r.method === 'turn/start').params.serviceTier).toBe(tier)
+  } finally {
+    child.kill()
+    await done
+  }
+})
+
 test("an action Codex's auto-reviewer blocked is offered to the user; allowed after the turn ended, Codex is told and gets a turn to run it", async () => {
   const { child, requests, events, asked, done, say, started } = turnWith({})
   try {

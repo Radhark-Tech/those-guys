@@ -7,7 +7,7 @@ import { ChatPane, Thumbs } from '../panes/ChatPane'
 import { ModelPicker } from '../panes/ModelPicker'
 import { useDictation } from '../panes/Dictate'
 import { call, errText } from '../api'
-import { useDeskAuto } from '../chrome/Onboarding'
+import { useCodexFast, useDeskAuto } from '../chrome/Onboarding'
 import { useDeskDraft, setDeskDraft, addDeskStarter, addDeskFiles, pickDeskFiles, submitDeskDraft, type Att } from './draft'
 import { DeskSide, bringIn, meetingSource, taskSource, sourceIcon, openDeskPanel, FOLDER, MIC, TASK } from './DeskSide'
 import { keepFor } from '../workflows/kept'
@@ -49,6 +49,7 @@ function DeskHome() {
   const [picked, setPicked] = useState<ModelChoice | null>(() => (autoOn ? null : defaultModel()))
   const auto = useMemo(() => autoModel(), [accounts, limits])
   const model = picked ?? auto?.model ?? null
+  const fast = useCodexFast(model)
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => void (meetings.length || refreshMeetings(), tasks || refreshTasks().catch(() => {})), [])
   const put = (v: string) => (addDeskStarter(v), requestAnimationFrame(() => box.current?.focus()))
@@ -81,7 +82,7 @@ function DeskHome() {
         <div className="row">
           <button className="deskplus" disabled={sending || uploads > 0} title={t('Bring in a meeting, a task, a project or files')} onClick={(e) => plus(e.currentTarget)}><G d={PLUS} /></button>
           <button className="agent" disabled={sending} title={model ? acctName(model.accountId) : undefined} onClick={(e) => popAt(e.currentTarget, <ModelPicker latest value={model} onPick={setPicked} />)}>
-            {model ? <><span className="ag">{acctLogo(model.accountId)}</span><span className="agt">{!picked && <em className="deskauto">{t('Auto')}</em>}<b>{modelLabel(model)}</b><small>· {effortLabel(model.effort).toLowerCase()}</small></span></> : <span className="agt"><b>{t('Pick an agent')}</b></span>}
+            {model ? <><span className="ag">{acctLogo(model.accountId)}</span><span className="agt">{!picked && <em className="deskauto">{t('Auto')}</em>}<b>{modelLabel(model)}</b><small>· {effortLabel(model.effort).toLowerCase()}{fast && ' · Fast'}</small></span></> : <span className="agt"><b>{t('Pick an agent')}</b></span>}
             <svg className="g cv" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
           </button>
           {picked && auto && <button className="link q" title={t('Let Desk pick again')} onClick={() => setPicked(null)}>{t('Auto')}</button>}

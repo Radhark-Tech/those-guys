@@ -77,6 +77,7 @@ export interface ModelInfo {
   description: string
   efforts: string[]
   contextWindow: number
+  supportsFast?: boolean
   /** OpenCode's free models, offered without a login: the picker shows the ones the user picked. */
   free?: boolean
 }
@@ -189,7 +190,7 @@ export const planStep = (text: string, status?: string): PlanStep => ({ text, st
 
 /** One normalized event stream for every agent CLI. */
 export type AgentEvent =
-  | { t: 'turn_start'; accountId: string; model: string; effort?: string; ultracode?: boolean }
+  | { t: 'turn_start'; accountId: string; model: string; effort?: string; ultracode?: boolean; fast?: boolean }
   | { t: 'text'; text: string }
   | { t: 'tool_start'; id: string; name: string; summary: string; input?: unknown }
   | { t: 'tool_result'; id: string; ok: boolean; summary: string; blocked?: true } // blocked: old Antigravity runs, skipped for want of an OK

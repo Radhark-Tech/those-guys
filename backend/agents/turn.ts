@@ -1,3 +1,4 @@
+import { codexFast } from './fast'
 import { mkdirSync } from 'node:fs'
 import type { ModelChoice } from '../../shared/types'
 import { getAccount } from '../accounts'
@@ -26,6 +27,7 @@ export async function oneTurn(model: ModelChoice, cwd: string, prompt: string, s
     account,
     model: resolveModel(account, model.model).model,
     effort: model.effort,
+    fast: codexFast(account, model.model),
     mode: 'review',
     cwd,
     prompt,

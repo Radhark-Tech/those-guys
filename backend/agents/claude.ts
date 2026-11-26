@@ -51,6 +51,7 @@ export interface RunOptions {
   disallow?: string[]
   /** Claude runs each task as a workflow of agents */
   ultracode?: boolean
+  fast?: boolean
   /** hands back controls for the running turn: its permission mode (Claude only), and steering */
   onLive?: (live: Live) => void
   /** the MCP servers' state at the end of a turn (Claude only) */

@@ -2521,6 +2521,8 @@ export const PT: Record<string, string> = {
   "Only what your rules allow runs.": "Só roda o que suas regras permitem.",
   "Anything goes. Only in folders you trust.": "Vale tudo. Só em pastas em que você confia.",
   "Older models": "Modelos anteriores",
+  "Fast mode": "Modo Fast",
+  "Faster responses. May use more credits.": "Respostas mais rápidas. Pode consumir mais créditos.",
   "A workflow of agents per task. Slower, about 4× the tokens.": "Um workflow de agentes por tarefa. Mais lento, cerca de 4× os tokens.",
   "Send later ⇧⌘↩": "Enviar depois ⇧⌘↩",
   "Type to steer or queue…": "Digite para redirecionar ou enfileirar…",

@@ -6,7 +6,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import type { BarItem, Prefs, FoundProject, RailSection } from '../../shared/contracts'
 import type { Detected } from '../look'
-import { AGENT_NAME, SOUNDS, type Sound, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../shared/types'
+import { AGENT_NAME, SOUNDS, type Sound, type ModelChoice, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../shared/types'
 import { LANGS, dateLocale, notesIn, t, type Lang, type LangPref } from '../../shared/i18n'
 import { AgentMark } from '../panes/AgentMark'
 import { SettingIcon } from './RailIcons'
@@ -55,6 +55,16 @@ export async function loadProfile() {
 /** The next calendar meeting at the rail's bottom; on unless turned off. */
 /** The Console in the rail and on ⌘8; off until turned on in Settings. */
 export const useConsole = () => useProfile((s) => s.prefs?.console) === true
+export const useCodexFastPref = () => useProfile((s) => s.prefs?.codexFast)
+export function useCodexFast(model?: ModelChoice | null) {
+  const enabled = useCodexFastPref()
+  return useApp((s) => {
+    if (!enabled || !model) return false
+    const entry = s.accounts.find((a) => a.account.id === model.accountId)
+    const id = model.model === 'default' ? entry?.default : model.model
+    return !!entry?.models.some((m) => m.id === id && m.supportsFast)
+  })
+}
 export const usePrefsLoaded = () => useProfile((s) => s.prefs !== null)
 /** Loops stop at these % of an account's 5h window and week, keeping the rest for you. */
 export const useLoopRoom = (): [number, number] => [useProfile((s) => s.prefs?.loopRoom5h ?? 80), useProfile((s) => s.prefs?.loopRoomWeek ?? 90)]

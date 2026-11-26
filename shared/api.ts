@@ -1018,6 +1018,7 @@ export const PrefsPatchSchema = z.object({
   hidden: z.array(z.enum(['code', 'review', 'skills', 'artifacts', 'workflows', 'meetings', 'tasks'])),
   startIn: z.enum(['desk', 'sessions']),
   deskAuto: z.boolean(),
+  codexFast: z.boolean(),
   taskBadge: z.boolean(),
   reviewBadge: z.boolean(),
   linear: z.boolean(),

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { RunOptions } from './claude'
-import { codexHome, codexModels, contextWindowOf, defaultModelOf } from './models'
+import { codexHome, codexModels, contextWindowOf, defaultModelOf, offersFast } from './models'
 import type { Account, ModelInfo, PermissionMode, RateLimit } from '../../shared/types'
 import { planStep } from '../../shared/types'
 import { inHost, isWin, killTree, pathFor, wslEnv } from '../platform'
@@ -109,6 +109,7 @@ export function codexModelList(a: Account, cwd?: string): Promise<{ models: Mode
   return appServerCall(a, 'model/list', cwd).then((r) => {
     const models: ModelInfo[] = (r.data as any[]).filter((m) => !m.hidden).map((m) => ({
       id: m.model,
+      supportsFast: offersFast(m.serviceTiers, m.additionalSpeedTiers),
       label: m.displayName ?? m.model,
       description: m.description ?? '',
       efforts: (m.supportedReasoningEfforts ?? []).map((e: any) => e.reasoningEffort),
@@ -295,7 +296,7 @@ export function runCodex(o: RunOptions): Promise<void> {
   const turn = async (text: string, images?: string[], skill?: RunOptions['skill']) => {
     const collaborationMode = { mode: o.mode === 'plan' ? 'plan' : 'default', settings: { model, reasoning_effort: o.effort || null, developer_instructions: null } }
     turnOver = false
-    turnId = (await call('turn/start', { threadId: thread, input: input(text, images, skill), effort: o.effort, collaborationMode })).turn.id
+    turnId = (await call('turn/start', { threadId: thread, input: input(text, images, skill), effort: o.effort, serviceTier: o.fast === undefined ? undefined : o.fast ? 'priority' : 'default', collaborationMode })).turn.id
   }
   const fail = (err: Error) => {
     if (!o.signal.aborted && !over) o.emit({ t: 'error', text: withHint(`Codex: ${err.message}`, o.cwd) })

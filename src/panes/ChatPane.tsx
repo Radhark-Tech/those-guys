@@ -19,7 +19,7 @@ import { envCmd, shq } from '../../shared/os'
 import { dateLocale, t } from '../../shared/i18n'
 import { ARCHIVE, DOCUMENT, IMAGE, deskOutName, openChatFile, resolveDeskFile } from './fileLinks'
 import { showArtifact } from '../chrome/Artifacts'
-import { useAutocomplete, useRecapPref, useStepsPref } from '../chrome/Onboarding'
+import { useAutocomplete, useCodexFast, useRecapPref, useStepsPref } from '../chrome/Onboarding'
 import { StepsBar, type StepsSize } from './Steps'
 import { turnSteps } from './turnSteps'
 import { McpCard } from '../chrome/Mcp'
@@ -294,6 +294,7 @@ export const md = (text: string): ReactNode[] =>
 
 // memo: the composer re-renders its pane on every keystroke; the history only changes with its entries
 export const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model, end }: { pid: string; chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice; end?: ReactNode }) {
+  const fast = useCodexFast(model)
   const renderEntries = useDeferredValue(entries)
   const cwd = useApp((s) => s.chats[chatId]?.meta.cwd) // where its relative file links point
   // your messages can be edited and resent, except in a worker (read only), a PR's read-only chat and an orchestrator (its workers would lose track)
@@ -428,7 +429,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
       }
       case 'turn_start':
         if (quiet.has(i)) { out.push(<Fragment key={k} />); break }
-        out.push(<div key={k} className="hd" style={{ ['--ac' as any]: `var(${acctColor(e.accountId)})` }}>● {modelLabel({ accountId: e.accountId, model: e.model, effort: '' })}{e.effort && ` ${effortShort(e.effort)}`} <span>{acctName(e.accountId)}</span>{e.ultracode && <span className="uctag">Ultracode</span>}</div>)
+        out.push(<div key={k} className="hd" style={{ ['--ac' as any]: `var(${acctColor(e.accountId)})` }}>● {modelLabel({ accountId: e.accountId, model: e.model, effort: '' })}{e.effort && ` ${effortShort(e.effort)}`} <span>{acctName(e.accountId)}</span>{e.fast && <span>Fast</span>}{e.ultracode && <span className="uctag">Ultracode</span>}</div>)
         break
       case 'text': {
         // The CLI runs some commands (/permissions, /plugin…) only in its terminal UI: one click runs it there, same account and folder.
@@ -544,7 +545,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
   const tail = run as { at: number; live: { on: boolean } } | null // set in the loop above, which TS can't follow
   if (tail && busy && tail.at === out.length) tail.live.on = true
   return (
-    <div className="tui" data-pid={pid} data-chat-id={chatId} data-root={cwd} ref={ref} onScroll={(ev) => { const t = ev.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40 }}>
+    <div className="tui" data-fast={fast || undefined} data-pid={pid} data-chat-id={chatId} data-root={cwd} ref={ref} onScroll={(ev) => { const t = ev.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40 }}>
       {first < 0 && (
         <div className="empty">
           <span className="pet" style={{ color: `var(${acctColor(model.accountId)})` }}><AgentPet provider={acct(model.accountId)?.account.provider} /></span>
@@ -1308,6 +1309,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
   const visible = useVisible()
   const focused = on && visible // in a view kept hidden (a meeting's chat): not its shortcuts
   const chat = useApp((s) => s.chats[chatId])
+  const fast = useCodexFast(chat?.meta.model)
   const [text, setText] = useState(() => drafts.get(chatId)?.text ?? '')
   const [imgs, setImgs] = useState<string[]>(() => drafts.get(chatId)?.imgs ?? [])
   const draft = useRef({ text, imgs })
@@ -1753,7 +1755,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
           <input ref={pickFiles} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = '' }} />
           <button className="agent" title={acctName(meta.model.accountId)} onClick={(e) => popAt(e.currentTarget, <ModelPicker value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} work={meta.work ?? (stage === 'build' ? meta.mode : 'auto')} onWork={(m) => call('chats:work', chatId, m)} />)}>
             <span className="ag">{acctLogo(meta.model.accountId)}</span>
-            <span className="agt"><b>{modelLabel(meta.model)}</b><small>· {effortLabel(meta.model.effort).toLowerCase()}{meta.model.ultracode && acct(meta.model.accountId)?.account.provider === 'claude' && <> · <span className="uct">Ultracode</span></>}</small></span>
+            <span className="agt"><b>{modelLabel(meta.model)}</b><small>· {effortLabel(meta.model.effort).toLowerCase()}{fast && <span className="fast-mark" title={t('Fast mode')}> <svg viewBox="0 0 12 16" aria-hidden><path d="M7.5 1 1 9h4l-.6 6L11 6.6H7z" /></svg>Fast</span>}{meta.model.ultracode && acct(meta.model.accountId)?.account.provider === 'claude' && <> · <span className="uct">Ultracode</span></>}</small></span>
             <svg className="g cv" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
           </button>
           <ModeSwitch stage={readOnly ? undefined : stage} onPick={setStage} agy={agy} />

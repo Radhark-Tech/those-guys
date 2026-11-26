@@ -190,7 +190,7 @@ fn valid_pref(key: &str, value: &Value) -> bool {
     match key {
         "mcp" | "awake" | "phone" | "notify" | "doneTab" | "notifyDone" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
         | "snapshots" | "console" | "portSuggest" | "autocomplete" | "taskBadge" | "reviewBadge" | "autoSummary" | "meetAudio"
-        | "steps" | "linear" | "recap" | "autoHandoff" | "handoffTip" | "deskAuto" => value.is_boolean(),
+        | "steps" | "linear" | "recap" | "autoHandoff" | "handoffTip" | "deskAuto" | "codexFast" => value.is_boolean(),
         "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "monoFont" | "sound"
         | "lang" | "reviewCheckout" | "reviewLang" => value.is_string(),
         "handoffAt" => value.as_u64().is_some_and(|pct| (50..=95).contains(&pct)),

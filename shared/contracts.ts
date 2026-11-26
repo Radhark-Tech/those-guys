@@ -31,6 +31,7 @@ export interface Look {
 }
 
 export interface Prefs {
+  codexFast?: boolean
   mcp?: boolean
   awake?: boolean
   /** Phone access (backend/phone.ts): this computer reachable from paired phones through the relay. */

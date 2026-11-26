@@ -1,3 +1,4 @@
+import { codexFast } from './agents/fast'
 import { randomUUID } from 'node:crypto'
 import { desktop, dialog, notify, Window, type Page } from '../sidecar/host'
 import { AGENT_NAME, QUICK, REACTIONS, SHIP_TURN, SOUNDS, isStage, reactionOf, type Sound } from '../shared/types'
@@ -920,6 +921,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     account,
     model: meta.model.model,
     effort: meta.model.effort,
+    fast: codexFast(account, meta.model.model),
     ultracode: account.provider === 'claude' && !!meta.model.ultracode,
     mode: meta.mode,
     cwd,
@@ -969,14 +971,14 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       if (live.mcp) mcps.set(id, { accountId: account.id, cwd, mcp: live.mcp })
       if (run) run.next = async (text, images) => {
         const current = all()[id]
-        if (direct || text.trimStart().startsWith('/') || current.mode !== o.mode || current.model.accountId !== account.id || current.model.model !== o.model || current.model.effort !== o.effort || !!current.model.ultracode !== !!o.ultracode) {
+        if (direct || text.trimStart().startsWith('/') || current.mode !== o.mode || current.model.accountId !== account.id || current.model.model !== o.model || current.model.effort !== o.effort || codexFast(account, current.model.model) !== o.fast || !!current.model.ultracode !== !!o.ultracode) {
           ctrl.abort() // settings/commands need a fresh query, not a steer into the old one
           return false
         }
         ended = failed = false
         busy(true) // reserve the turn before another queued message can arrive
         if (!(await steer(id, text, images, true))) return false
-        append(id, { t: 'turn_start', accountId: account.id, model: o.model, effort: o.effort, ...(o.ultracode && { ultracode: true }), ts: Date.now() })
+        append(id, { t: 'turn_start', accountId: account.id, model: o.model, effort: o.effort, ...(o.ultracode && { ultracode: true }), ...(o.fast && { fast: true }), ts: Date.now() })
         return true
       }
     },
@@ -1027,7 +1029,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const t0 = Date.now()
   try {
     run = startRunning(id, ctrl)
-    append(id, { t: 'turn_start', accountId: account.id, model: meta.model.model, effort: meta.model.effort, ...(o.ultracode && { ultracode: true }), ts: Date.now() })
+    append(id, { t: 'turn_start', accountId: account.id, model: meta.model.model, effort: meta.model.effort, ...(o.ultracode && { ultracode: true }), ...(o.fast && { fast: true }), ts: Date.now() })
     await runAgent(o)
   } catch (err: any) {
     if (!ctrl.signal.aborted) log('agent:error', `${id} ${account.provider}: ${err?.stack ?? err}`) // a stop throws too: not an error

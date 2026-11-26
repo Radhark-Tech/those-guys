@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { setPref, useCodexFastPref } from '../chrome/Onboarding'
 import { AgentLogo } from './AgentMark'
 import { useApp, acct, acctName, acctLogo, acctColor, effortLabel, toast, get, pickedModels, setPickedModels, shownModels } from '../state/store'
 import { closePop, openMenu, confirmDlg } from '../ui'
@@ -47,6 +48,7 @@ const modelsOf = (a: Entry | undefined, latest?: boolean): ModelInfo[] => {
 /** One column per choice (agent, model, effort, permissions); each click applies at once. Build/Plan/Review stays in the composer. */
 export function ModelPicker({ value, onPick, work, onWork, latest }: { value: ModelChoice | null; onPick: (m: ModelChoice) => void; work?: PermissionMode; onWork?: (m: PermissionMode) => void; latest?: boolean }) {
   const accounts = useApp((s) => s.accounts)
+  const fast = useCodexFastPref()
   const limits = useApp((s) => s.limits)
   const outdated = useApp((s) => s.outdated)
   // the popover's props are a snapshot, so the picker tracks what's been chosen itself
@@ -297,6 +299,12 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
             <div className="meff" role="radiogroup" aria-label={t('Effort')}>
               {selInfo.efforts.map((e) => <button key={e} role="radio" aria-checked={sel.effort === e} onClick={() => pick(sel.accountId, sel.model, e)}>{effortLabel(e)}</button>)}
             </div>
+          )}
+          {sel && selProvider === 'codex' && selInfo?.supportsFast && (
+            <button className={`mrow fast-mode${fast ? ' lit' : ''}`} role="switch" aria-checked={!!fast} onClick={() => void setPref({ codexFast: !fast })}>
+              <span><b>{t('Fast mode')}</b><small>{t('Faster responses. May use more credits.')}</small></span>
+              <span className="mswitch"><i /></span>
+            </button>
           )}
           {onWork && (<>
             <span className="lab">{t('Permissions')}</span>

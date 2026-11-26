@@ -1,3 +1,4 @@
+import { codexFast } from './agents/fast'
 // Review: the open GitHub PRs the user is asked to review or is assigned (or all in the repos open here), all through the gh CLI. Each one can be checked
 // out (a worktree of its project, or the project's own branch), read with a guide an agent writes from that checkout,
 // tested by an agent there, and reviewed back on GitHub.
@@ -669,6 +670,7 @@ async function readPr<T>(repo: string, n: number, model: ModelChoice, note: stri
     account,
     model: resolveModel(account, model.model).model,
     effort: model.effort,
+    fast: codexFast(account, model.model),
     mode: 'review',
     cwd,
     untrusted: true,

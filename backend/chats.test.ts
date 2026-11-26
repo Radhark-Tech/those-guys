@@ -6,7 +6,8 @@ vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: store.sav
 const shipAndWatch = vi.hoisted(() => vi.fn(async () => {}))
 vi.mock('./ship', async (orig) => ({ ...(await orig<typeof import('./ship')>()), shipAndWatch }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => ({ id, provider: id === 'codex' ? 'codex' : 'claude', label: 'a' }) }))
-vi.mock('./look', () => ({ getPrefs: () => ({}) }))
+const prefs = vi.hoisted(() => ({} as { codexFast?: boolean }))
+vi.mock('./look', () => ({ getPrefs: () => prefs }))
 const runClaude = vi.hoisted(() => vi.fn(async (o: any) => o.emit({ t: 'turn_end' })))
 const claudeOnce = vi.hoisted(() => vi.fn(async () => ''))
 vi.mock('./agents/claude', () => ({ runClaude, claudeOnce }))
@@ -14,7 +15,7 @@ const runCodex = vi.hoisted(() => vi.fn(async (o: any) => o.emit({ t: 'turn_end'
 const expandCodexSkill = vi.hoisted(() => vi.fn(async (_a: unknown, _cwd: string, _text: string) => null as { text: string; skill: { name: string; path: string } } | null))
 const codexOnce = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ''))
 vi.mock('./agents/codex', () => ({ runCodex, expandCodexSkill, codexOnce }))
-const modelsFor = vi.hoisted(() => vi.fn((): { id: string; efforts: string[] }[] => []))
+const modelsFor = vi.hoisted(() => vi.fn((): { id: string; efforts: string[]; supportsFast?: boolean }[] => []))
 vi.mock('./agents/models', async (orig) => ({ ...(await orig<object>()), modelsFor }))
 import { answerPermission, artifactPath, attach, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
 
@@ -37,6 +38,27 @@ test('Codex skill commands reach the agent and keep the original command in chat
   expect(wc.send).toHaveBeenCalledWith('chat:error', expect.objectContaining({ text: expect.stringContaining('/help lists commands and skills') }))
   await sendMessage(chat.id, 'continue')
   expect(runCodex).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: expect.stringContaining('continue'), skill: undefined }))
+})
+
+test('new Codex chats keep the Fast preference across sessions until it is disabled', async () => {
+  setProjectResolver(() => '/repo')
+  modelsFor.mockReturnValue([{ id: 'm', efforts: ['low'], supportsFast: true }])
+  try {
+    const start = async (model: string) => {
+      const chat = createChat('p', { accountId: 'codex', model, effort: 'low' })
+      await sendMessage(chat.id, 'go')
+      return runCodex.mock.lastCall?.[0].fast
+    }
+    prefs.codexFast = true
+    expect(await start('m')).toBe(true)
+    expect(await start('unsupported')).toBeUndefined()
+    expect(await start('m')).toBe(true)
+    prefs.codexFast = false
+    expect(await start('m')).toBe(false)
+  } finally {
+    delete prefs.codexFast
+    modelsFor.mockReturnValue([])
+  }
 })
 
 describe('chat setup failure', () => {

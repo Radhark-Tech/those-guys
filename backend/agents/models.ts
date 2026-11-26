@@ -28,6 +28,10 @@ const AGY: ModelInfo[] = [{ id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', d
 const FALLBACK = { claude: () => CLAUDE, codex: codexModels, opencode: () => OPENCODE, antigravity: () => AGY }
 const fallback = (a: Account) => FALLBACK[a.provider](a)
 
+export function offersFast(tiers?: { id: string }[], speeds?: string[]): boolean {
+  return !!(tiers?.some((tier) => tier.id === 'priority' || tier.id === 'fast') || speeds?.includes('fast'))
+}
+
 /** Codex keeps the models an account can use in models_cache.json; read it per account. */
 export function codexModels(a: Account): ModelInfo[] {
   try {
@@ -37,6 +41,7 @@ export function codexModels(a: Account): ModelInfo[] {
       .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99)) // Codex's own default comes first
       .map((m) => ({
         id: m.slug,
+        supportsFast: offersFast(m.service_tiers, m.additional_speed_tiers),
         label: m.display_name ?? m.slug,
         description: m.description ?? '',
         efforts: (m.supported_reasoning_levels ?? []).map((r: any) => r.effort),
