@@ -818,6 +818,8 @@ export const PT: Record<string, string> = {
   'Disabling…': 'Desativando…',
   'Reconnect': 'Reconectar',
   'Dismiss': 'Dispensar',
+  'Don’t ask again': 'Não perguntar de novo',
+  'Never ask about {name} again': 'Nunca mais perguntar sobre {name}',
   'Reconnecting…': 'Reconectando…',
   'Reconnect failed': 'Reconectar os que falharam',
   'Reconnect every failed server': 'Reconectar todos os servidores que falharam',

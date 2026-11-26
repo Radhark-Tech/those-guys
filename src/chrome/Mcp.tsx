@@ -29,6 +29,8 @@ export function newlyFailing(k: string, list: McpServer[], prompted: Set<string>
     return true
   })
 }
+const MUTED = 'tg.mcpMuted' // server names the user said never to ask about again
+const muted = () => new Set<string>(JSON.parse(localStorage.getItem(MUTED) ?? '[]'))
 const PROMPTED = 'tg.mcpPrompted' // survives restarts, so a server still failing then doesn't prompt again
 let prompted: Set<string> | undefined
 const up = new Set<string>() // this run's servers seen connected
@@ -37,7 +39,8 @@ function setList(id: string, aid: string, servers: McpServer[] | false) {
   useMcp.setState((s) => ({ lists: { ...s.lists, [k]: servers } }))
   if (!servers) return
   prompted ??= new Set(JSON.parse(localStorage.getItem(PROMPTED) ?? '[]'))
-  const fresh = newlyFailing(k, servers, prompted, up)
+  const m = muted()
+  const fresh = newlyFailing(k, servers, prompted, up).filter((x) => !m.has(x.name))
   localStorage.setItem(PROMPTED, JSON.stringify([...prompted]))
   useMcp.setState((s) => ({
     asks: [...s.asks.filter((a) => keyOf(a.id, a.aid) !== k || (unsettled(servers.find((x) => x.name === a.name)) && !fresh.some((x) => x.name === a.name))), ...fresh.map((x) => ({ id, aid, name: x.name }))],
@@ -190,7 +193,7 @@ export function McpButton() {
   const pid = useApp((s) => s.active)
   useApp((s) => s.accounts)
   const keys = PROVIDERS.map(accountOf).flatMap((aid) => (pid && aid ? [keyOf(pid, aid)] : []))
-  const bad = useMcp((s) => keys.flatMap((k) => s.lists[k] || []).filter((x) => x.status === 'failed' || x.status === 'needs-auth').length)
+  const bad = useMcp((s) => { const m = muted(); return keys.flatMap((k) => s.lists[k] || []).filter((x) => failing(x) && !m.has(x.name)).length })
   return (
     <button className="portsbtn mcp" title={t('MCP servers')} aria-label={t('MCP servers')}
       onMouseDownCapture={() => (wasOpen = (useUi.getState().pop?.node as ReactElement | undefined)?.type === McpPop)} // a click on the button again closes it (the outside click already did)
@@ -253,6 +256,10 @@ export function McpAsk() {
 function AskRow({ a, s }: { a: Ask; s: McpServer }) {
   const busy = useMcp((x) => x.busy[`${keyOf(a.id, a.aid)}:${a.name}`])
   const close = () => useMcp.setState((x) => ({ asks: x.asks.filter((y) => y !== a) }))
+  const mute = () => {
+    localStorage.setItem(MUTED, JSON.stringify([...muted().add(a.name)]))
+    useMcp.setState((x) => ({ asks: x.asks.filter((y) => y.name !== a.name) }))
+  }
   const chat = get().projects.some((p) => p.id === a.id) ? undefined : a.id // a chat in its own folder lists under its id
   const go = main(s)
   return (
@@ -266,6 +273,7 @@ function AskRow({ a, s }: { a: Ask; s: McpServer }) {
       ) : (
         <button className="po-ic po-expose" title={t('Connectors are signed in on claude.ai')} onClick={() => (window.open('https://claude.ai/settings/connectors'), close())}>{t('Manage on claude.ai')}</button>
       )}
+      <button className="po-ic po-expose" title={t('Never ask about {name} again', { name: s.name })} onClick={mute}>{t('Don’t ask again')}</button>
       <button className="po-ic" title={t('Dismiss')} aria-label={t('Dismiss')} onClick={close}><Ic d="M6 6l12 12M18 6L6 18" /></button>
       <div className="det">{acctName(a.aid)} · {s.status === 'failed' ? s.error || LABEL.failed : LABEL['needs-auth']}</div>
     </div>

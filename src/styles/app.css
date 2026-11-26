@@ -2080,10 +2080,10 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .btn.crec { background:var(--rec); border-color:var(--rec); color:#fff; font-weight:600 }
 .btn.crec:disabled { opacity:.5 }
 .chome .wban { margin:0 }
-.clist { border:1px solid var(--line); border-radius:12px; background:var(--pane); overflow:hidden }
-.cday { display:grid; grid-template-columns:104px minmax(0,1fr); border-top:1px solid var(--line) }
+.clist { border:1px solid var(--line); border-radius:12px; background:var(--pane); overflow:hidden; display:grid; grid-template-columns:minmax(104px,max-content) minmax(0,1fr) }
+.cday { display:grid; grid-column:1 / -1; grid-template-columns:subgrid; border-top:1px solid var(--line) }
 .cday:first-child { border-top:0 }
-.cdd { padding:14px 0 14px 18px; display:flex; gap:8px; align-items:flex-start }
+.cdd { padding:14px 14px 14px 18px; display:flex; gap:8px; align-items:flex-start }
 .cdd big { font-size:25px; font-weight:300; line-height:1; font-variant-numeric:tabular-nums }
 .cdd span { display:flex; flex-direction:column; font-size:11px; line-height:1.3; color:var(--faint) }
 .cdd b { color:var(--text); font-weight:600; display:flex; align-items:center; gap:4px; text-transform:capitalize }
