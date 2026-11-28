@@ -570,12 +570,14 @@ async function forkedPane(pid: string, chatId: string): Promise<Pane> {
   return chatPane(pid, meta, meta.title)
 }
 
-/** Fork the chat in pane `sid`: the copy opens next to it. */
-export async function forkChat(pid: string, sid: number) {
+/** Fork the chat in pane `sid`: the copy opens next to it, and is sent `ask` when given (/btw). */
+export async function forkChat(pid: string, sid: number, ask?: string) {
   const chatId = get().ws[pid].panes[sid]?.chatId
   if (!chatId || !roomNext(pid, sid, 'row')) return
   try {
-    place(pid, (await forkedPane(pid, chatId)).sid, sid)
+    const pane = await forkedPane(pid, chatId)
+    place(pid, pane.sid, sid)
+    if (ask?.trim() && pane.chatId) send(pane.chatId, ask)
   } catch (e) {
     toast(errText(e))
   }

@@ -786,7 +786,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .thumbs button { position:absolute; top:4px; right:4px; width:18px; height:18px; border-radius:50%; border:0; background:rgb(0 0 0 / .6); color:#fff; font-size:13px; line-height:1; cursor:pointer }
 .comp textarea { border:0; background:transparent; resize:none; padding:14px 16px; font-size:14px; line-height:1.45; outline:none; min-height:min(var(--tah, 0px), 60cqh); max-height:60cqh; field-sizing:content }
 /* Drag the composer's top edge to make it taller; double-click goes back to growing with the text */
-.comp .grow { position:absolute; top:-6px; left:16px; right:16px; height:12px; cursor:row-resize; touch-action:none; z-index:1 }
+.comp > .grow { position:absolute; top:-6px; left:16px; right:16px; height:12px; cursor:row-resize; touch-action:none; z-index:1 }
 .comp textarea::placeholder { color:var(--faint) }
 /* Ghost text: a see-through copy of the draft in the textarea's grid cell, the guess after it */
 .comp .tawrap { display:grid; grid-template-columns:minmax(0,1fr) }
@@ -3757,6 +3757,7 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 /* a meeting's kept audio: the player docked under the transcript, and its lines click to play */
 .mb.play { cursor:pointer }
 .mb.play:hover p { border-color:var(--line2) } .mb.room.play:hover p, .mb.name.play:hover p { background:var(--raised) }
+.mb.pick p { background:color-mix(in srgb, var(--accent) 16%, transparent) }
 .mb.now p { box-shadow:0 0 0 1.5px var(--icon) } .mb.room.now p, .mb.name.now p { box-shadow:none; background:color-mix(in srgb, var(--icon) 14%, transparent) }
 .maud { position:sticky; bottom:-12px; z-index:2; flex:none; margin:auto -14px -12px; padding:8px 12px 7px; background:var(--pane); border-top:1px solid var(--line); display:flex; flex-direction:column; gap:3px; user-select:none }
 .maud .row { display:flex; align-items:center; gap:9px }

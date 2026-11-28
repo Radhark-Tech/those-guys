@@ -1,6 +1,6 @@
 import { Fragment, memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useApp, get, set, useVisible, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, effortsOf, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
-import { addPane, enqueue, sendToShell, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
+import { addPane, forkChat, moveChat, switchSession, enqueue, sendToShell, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
 import { call, errText, isWin, slash, kbd, mod, OS } from '../api'
 import { popAt, closePop, menuAt, openMenu, noAutocorrect, type MenuItem } from '../ui'
 import DOMPurify from 'dompurify'
@@ -19,13 +19,13 @@ import { envCmd, shq } from '../../shared/os'
 import { dateLocale, t } from '../../shared/i18n'
 import { ARCHIVE, DOCUMENT, IMAGE, deskOutName, openChatFile, resolveDeskFile } from './fileLinks'
 import { showArtifact } from '../chrome/Artifacts'
-import { useAutocomplete, useCodexFast, useRecapPref, useStepsPref } from '../chrome/Onboarding'
+import { openSettings, showNews, useAutocomplete, useCodexFast, useRecapPref, useStepsPref } from '../chrome/Onboarding'
 import { StepsBar, type StepsSize } from './Steps'
 import { turnSteps } from './turnSteps'
 import { McpCard } from '../chrome/Mcp'
 import { useDictation } from './Dictate'
 import { BranchChip, WorktreeStrip } from './Worktree'
-import { ChatStarters } from '../chrome/Chrome'
+import { ChatStarters, themeMenu } from '../chrome/Chrome'
 
 /** How long the running prompt has been going, in minutes; ticks while shown. */
 /** Screen shots taken `y` CSS px apart, `vh` tall, into one page cut in slices: Claude shrinks very tall images past reading. */
@@ -1521,9 +1521,65 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
   if (!chat) return <div className="tui"><span className="res">{t('Loading…')}</span></div>
   const { meta, entries, busy } = chat
   const color = acctColor(meta.model.accountId)
+  // Commands Claude Code only has in its terminal: here they do or open the app's own thing, for every agent, working or not.
+  const appCmd = (line: string): boolean => {
+    const [, cmd, arg = ''] = /^\/(resume|rewind|branch|btw|theme|stop|copy|artifacts|workflows|remote-control|login|skills|release-notes|cd|tasks)(?:\s+([\s\S]*))?$/.exec(line.trim()) ?? []
+    const at = ta.current
+    if (!cmd || !at) return false
+    const sid = Object.values(get().ws[pid]?.panes ?? {}).find((p) => p.chatId === chatId)?.sid
+    const has = (s: string) => s.toLowerCase().includes(arg.trim().toLowerCase())
+    const pickFrom = (items: MenuItem[], none: string) => (items.length ? menuAt(at, items.slice(0, 20), true) : toast(none))
+    if (cmd === 'resume') {
+      const w = get().ws[pid]
+      pickFrom((w?.sessions ?? []).filter((s) => !(sid != null && s.panes.includes(sid)) && has(s.name)).sort((a, b) => (b.seen ?? 0) - (a.seen ?? 0))
+        .map((s) => ({ label: shown(s.name), onClick: () => switchSession(pid, s.id) })), t('No other session to resume here.'))
+    } else if (cmd === 'rewind') {
+      if (busy) return toast(t('Stop the chat first (esc), then edit.')), true
+      // like Edit on that message: the chat goes back to before it and the message comes back to the box
+      pickFrom(entries.flatMap((e, i) => (e.t === 'user' && has(e.text) ? [{ label: e.text.replace(/\s+/g, ' ').slice(0, 70), onClick: async () => {
+        try {
+          await call('chats:edit', chatId, i)
+          const c = get().chats[chatId]
+          if (c) set({ chats: { ...get().chats, [chatId]: { ...c, entries: c.entries.slice(0, i) } } })
+          setText(e.text)
+          setImgs(e.images ?? [])
+          ta.current?.focus()
+        } catch (err) {
+          toast(errText(err))
+        }
+      } }] : [])).reverse(), t('No message to rewind to.'))
+    } else if (cmd === 'branch' || cmd === 'btw') {
+      if (sid != null) void forkChat(pid, sid, cmd === 'btw' ? arg : undefined) // /btw: the side question goes to the copy
+    } else if (cmd === 'cd') {
+      // the agent's folder is its project's: the chat moves to the project picked and carries on there
+      if (meta.lead || meta.team) return toast(t('A team chat stays in its project.')), true
+      const there = get().projects.filter((p) => !p.closed && p.id !== pid && has(p.name)).slice(0, 20)
+      if (there.length) menuAt(at, [{ heading: t('Move this chat into a project') }, ...there.map((p): MenuItem => ({ icon: <i className="pdot" style={{ ['--c' as any]: `var(${p.color})` }} />, label: p.name, onClick: () => void moveChat(chatId, p.id) }))], true)
+      else toast(t('Open another project first.'))
+    } else if (cmd === 'tasks') {
+      pickFrom(Object.values(get().liveBgs[chatId] ?? {}).map((b) => ({ label: `${t('Stop')}: ${(b.about ?? b.command).replace(/\s+/g, ' ').slice(0, 60)}`, onClick: () => void call('chats:stopTask', chatId, b.taskId) })), t('No background task is running.'))
+    } else if (cmd === 'release-notes') showNews()
+    else if (cmd === 'theme') menuAt(at, themeMenu(), true)
+    else if (cmd === 'stop') busy ? stop() : toast(t('Nothing is running.'))
+    else if (cmd === 'copy') {
+      const last = entries.findLast((e) => e.t === 'text')
+      if (last?.t === 'text') void navigator.clipboard.writeText(last.text).then(() => toast(t('Copied')))
+      else toast(t('Nothing to copy yet.'))
+    } else if (cmd === 'artifacts' || cmd === 'workflows') set({ view: cmd })
+    else if (cmd === 'remote-control') openSettings('phone')
+    else if (cmd === 'skills') set({ view: 'you', youPage: 'skills', skillsTab: 'skills' })
+    else {
+      // login: accounts live in the model picker, opened by this pane's agent button
+      let el: HTMLElement | null = at
+      while (el && !el.querySelector('button.agent')) el = el.parentElement
+      el?.querySelector<HTMLElement>('button.agent')?.click()
+    }
+    return true
+  }
   const submit = (t = text) => {
     if (!t.trim() && !imgs.length) return // an image alone is a message too
     if (/^\/voice\s*$/.test(t.trim())) { setText(''); dict.start(''); return }
+    if (appCmd(t)) return setText('')
     remember(t, path)
     walk.current = past.current = null
     peak.current = lost.current = ''

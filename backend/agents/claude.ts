@@ -33,6 +33,8 @@ export interface RunOptions {
   fork?: boolean
   /** folders besides cwd it may read and edit */
   dirs?: string[]
+  /** the Chrome extension's browser tools (/chrome) */
+  chrome?: boolean
   signal: AbortSignal
   emit: (e: AgentEvent) => void
   onSession: (id: string) => void
@@ -279,6 +281,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
       resume: o.resume,
       forkSession: o.fork,
       additionalDirectories: o.dirs?.map((d) => pathFor(o.cwd, d)),
+      ...(o.chrome && { extraArgs: { chrome: null } }),
       ...(wslOf(o.cwd) ? { spawnClaudeCodeProcess: inWsl(o.cwd) } : {}),
       abortController,
       // a PR's checkout: its .claude settings (hooks, allow rules) are the PR author's, not the user's

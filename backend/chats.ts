@@ -16,7 +16,7 @@ import { codexHome, modelsFor } from './agents/models'
 import { outdated, outdatedNow } from './agents/versions'
 import { homedir } from 'node:os'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, type Dirent } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { getPrefs } from './look'
 import { commandsFor, expandCodexPrompt } from './agents/commands'
@@ -542,13 +542,15 @@ export function refreshLimits(): Promise<void> {
 // with no chat turn or popup reading in the last 30 minutes, the bar refreshes itself
 setInterval(() => Date.now() - fresh >= 30 * 60_000 && void refreshLimits(), 60_000).unref()
 
-/** Codex /status: its 5h and weekly usage, read fresh. */
-async function codexStatus(id: string, account: Account) {
-  const rows = await codexUsage(account).catch((e) => (log('limits', `${account.id}: ${e.message}`), []))
+/** /status: the chat's model and mode, and the account's 5h and weekly usage, read fresh (neither CLI runs its own outside the terminal). */
+async function status(id: string, account: Account) {
+  const meta = all()[id]
+  append(id, { t: 'user', text: '/status', ts: Date.now() })
+  const rows = await (account.provider === 'codex' ? codexUsage(account) : claudeUsage(account)).catch((e) => (log('limits', `${account.id}: ${e.message}`), []))
   rows.forEach(saveLimit)
   const at = (t?: number) => (t ? new Date(t * 1000).toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '?')
   const text = rows.map((l) => t('{kind}: {pct}% used, resets {at}', { kind: l.kind.replace('five_hour', '5h').replace('seven_day', t('week')), pct: Math.round((l.utilization ?? 0) * 100), at: at(l.resetsAt) }))
-  append(id, { t: 'notice', text: text.length ? `${t('Codex usage · {account}', { account: account.label })}\n${text.join('\n')}` : t('Codex did not report usage.'), ts: Date.now() })
+  append(id, { t: 'notice', text: [`${account.label} · ${[meta.model.model, meta.model.effort, meta.mode].filter(Boolean).join(' · ')}`, ...(text.length ? text : [t('No plan usage reported.')])].join('\n'), ts: Date.now() })
 }
 
 /** /help, /memory, /export, /add-dir: the CLI only has these in its terminal UI (Codex exec has none), so the app answers them. */
@@ -580,6 +582,29 @@ async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: str
     const md = toTurns(logOf(id).slice(0, -1)).map((t) => `## ${t.who}\n\n${t.lines.map((l) => l.text).join('\n\n')}`).join('\n\n')
     writeFileSync(path, `# ${meta.title}\n\n${md}\n`)
     return say(meta.projectId ? t('Exported to {path} (in Artifacts).', { path }) : t('Exported to {path}.', { path }))
+  }
+  // the picker owns these: run in the session they'd change it behind the picker's back
+  if (cmd === 'model' || cmd === 'effort') return say(t('Pick the model and effort in the model picker under the message box.'))
+  if (cmd === 'rename') return arg ? setTitle(id, arg.slice(0, 140), true) : say(t('Usage: /rename <name>. Names this chat.'))
+  if (cmd === 'permissions' || cmd === 'hooks') {
+    // ponytail: the settings file itself, no rules editor; build one if editing JSON by hand gets old
+    if (account.provider !== 'claude' && account.provider !== 'codex') return say(t('/{cmd} is for Claude and Codex chats.', { cmd }))
+    const mine = claude ? join(account.configDir ?? join(homedir(), '.claude'), 'settings.json') : join(codexHome(account), 'config.toml')
+    const path = claude && arg === 'project' ? join(cwd, '.claude', 'settings.json') : mine
+    if (!existsSync(path)) (mkdirSync(dirname(path), { recursive: true }), writeFileSync(path, claude ? '{}\n' : ''))
+    if (path !== mine && meta.projectId) send('code:open', { projectId: meta.projectId, path })
+    else void desktop.openPath(path)
+    const where = claude ? (cmd === 'hooks' ? t('Hooks are under "hooks".') : t('Allow, ask and deny rules are under "permissions".')) : cmd === 'hooks' ? t('Hooks are under [hooks].') : t('What Codex may do is approval_policy and sandbox_mode.')
+    return say(`${t('Opened {path}.', { path })} ${where}${claude && arg !== 'project' ? ' ' + t("This project's own: /{cmd} project.", { cmd }) : ''}`)
+  }
+  if (cmd === 'chrome') {
+    if (!claude) return say(t('/chrome is for Claude chats.'))
+    if (arg === 'off') return update(id, { chrome: false }), say(t('Chrome is off for this chat from the next message.'))
+    update(id, { chrome: true })
+    // what Claude Code's own /chrome does to reconnect: the extension picks this page up and dials back in
+    // ponytail: opens in the default browser; if that isn't Chrome the link has to be opened there by hand
+    void desktop.open('https://clau.de/chrome/reconnect')
+    return say(t('Chrome is on for this chat: the agent reconnects to the extension on your next message. Keep Chrome open with the Claude extension signed in to this account. /chrome off turns it off.'))
   }
   // add-dir
   if (account.provider === 'codex') return say(t('Codex works in the project folder only; /add-dir is for the other agents.'))
@@ -814,6 +839,8 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const account = meta && getAccount(meta.model.accountId)
   if (!meta || !account) return send('chat:error', { chatId: id, text: t('That account no longer exists. Pick another model.') })
   if (!opts.raw && (account.provider === 'claude' || account.provider === 'codex') && /^\/mcp\b/.test(text.trim())) return mcpCommand(id, account)
+  // Claude Code's /autofix-pr is the app's /ship:steward
+  if (!opts.raw && /^\/autofix-pr(?=\s|$)/.test(text.trim())) return sendMessage(id, text.trim().replace(/^\/autofix-pr/, '/ship:steward'), opts)
   const h = handing.get(id)
   if (h) return h.catch(() => {}).then((): Promise<void> => sendMessage(id, text, opts)) // it starts on the fresh session
   const active = running.get(id)
@@ -865,12 +892,13 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     if (Math.random() < 1 / 3) append(id, { t: 'react', emoji: '🫡', say: true, ts: Date.now() }) // now and then, a salute under /ship
     return void shipping.shipAndWatch(id, shipArg, !!steward)
   }
-  const [, cmd, arg = ''] = text.trim().match(/^\/(help|memory|export|add-dir)(?:\s+([\s\S]*))?$/) ?? []
+  const [, cmd, arg = ''] = text.trim().match(/^\/(help|memory|export|add-dir|chrome|rename|model|effort|permissions|hooks)(?:\s+([\s\S]*))?$/) ?? []
   if (slash && cmd) return appCommand(id, meta, account, cwd, cmd, arg.trim())
   let body = text
   let skill: RunOptions['skill']
-  if (slash && account.provider === 'codex' && /^\/status(?:\s|$)/.test(text.trim())) return codexStatus(id, account)
+  if (slash && (account.provider === 'codex' || account.provider === 'claude') && /^\/status(?:\s|$)/.test(text.trim())) return status(id, account)
   if (slash && account.provider === 'codex') {
+    if (/^\/goal\s*$/.test(text.trim())) return append(id, { t: 'user', text: text.trim(), ts: Date.now() }), noteIn(id, t('Usage: /goal <condition>. Codex keeps working until it is met.'))
     const x = expandCodexPrompt(account, text)
     const s = x == null ? await expandCodexSkill(account, cwd, text) : null
     if (x == null && !s) return send('chat:error', { chatId: id, text: t('Codex has no {cmd} here. /help lists commands and skills. Custom prompts run as /prompts:<name>.', { cmd: text.trim().split(/\s/)[0] }) })
@@ -967,6 +995,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     images: images.map((n) => imagePath(n)!),
     resume: sess?.id,
     fork: sess?.fork,
+    chrome: meta.chrome,
     dirs: desk ? [...new Set([...(meta.dirs ?? []), ...(meta.desk?.sources ?? []).flatMap((x) => x.dir && existsSync(x.dir) ? [x.dir] : [])])] : meta.dirs,
     signal: ctrl.signal,
     emit,

@@ -9,7 +9,7 @@ import { ChatPane, copyRich, md } from '../panes/ChatPane'
 import DOMPurify from 'dompurify'
 import { marked as mdHtml } from 'marked'
 import { bubbles, fromNotes, lineAt, spoken, type Bubble } from './bubbles'
-import { useAudio, WAVE } from './Audio'
+import { lineCuts, useAudio, WAVE, type Cut } from './Audio'
 import { again, labelStats } from './launcher'
 import { tint, TINTS, labelColor, setLabelColor, ComingUp, CalendarSettings, EventLine, EventNotes, useNow, record, hm, pick, CAL, VIDEO, MIC } from './Calendar'
 import { Home, AskIcon, allMeetings, type Scope } from './Ask'
@@ -1234,7 +1234,6 @@ function Detail({ m }: { m: Meeting }) {
   const showSummary = tab === 'summary' && hasSummary
 
   // its kept audio: a click on a line plays it from there, and the line being heard is marked
-  const audio = useAudio(m, !!live)
   const vol = live?.vol
   const base = useMemo(() => bubbles(doc?.transcript ?? '', streamed, { me: '', them: '' }), [doc?.transcript, streamed])
   // what's being said right now changes on every partial: only the trailing bubbles take it, without reparsing the rest
@@ -1250,6 +1249,19 @@ function Detail({ m }: { m: Meeting }) {
     }
     return out
   }, [base, vol])
+  // lines selected to cut out of the audio (first, last): a new selection replaces them, with ⌘ it adds; a click clears them
+  const [picks, setPicks] = useState<Cut[]>([])
+  useEffect(() => setPicks([]), [m.id])
+  const pickCuts = useMemo(() => lineCuts(said.map((b) => b.at ?? ''), picks), [said, picks])
+  const audio = useAudio(m, !!live, pickCuts)
+  const pickLines = (e: React.MouseEvent) => {
+    const s = getSelection()
+    if (!s || s.isCollapsed) return e.metaKey || setPicks([])
+    const line = (n: Node | null) => Number((n instanceof Element ? n : n?.parentElement)?.closest<HTMLElement>('.mb[data-i]')?.dataset.i ?? NaN)
+    const [i, j] = [line(s.anchorNode), line(s.focusNode)].sort((x, y) => x - y)
+    if (Number.isFinite(i) && Number.isFinite(j)) setPicks((p) => [...(e.metaKey ? p : []), [i, j]])
+  }
+  const picked = (i: number) => picks.some(([a, b]) => i >= a && i <= b)
   const heard = useMemo(() => new Set(audio.now ? lineAt(said.map((b) => b.at ?? ''), audio.now) : []), [audio.now, said])
   const first = Math.min(...heard)
   useEffect(() => {
@@ -1540,10 +1552,10 @@ function Detail({ m }: { m: Meeting }) {
                 ))}
             </div>
             {tx && (
-              <div className="mtx chat mdrawer" ref={scroller}
+              <div className="mtx chat mdrawer" ref={scroller} onMouseUp={live ? undefined : pickLines}
                 onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48 }}>
                 {said.length ? said.map((b, i) => (
-                  <div key={i} className={`mb ${b.who}${b.at && audio.has(b.at) ? ' play' : ''}${heard.has(i) ? ' now' : ''}`} data-at={b.at || undefined}
+                  <div key={i} className={`mb ${b.who}${b.at && audio.has(b.at) ? ' play' : ''}${heard.has(i) ? ' now' : ''}${picked(i) ? ' pick' : ''}`} data-at={b.at || undefined} data-i={i}
                     title={b.at && audio.has(b.at) ? t('Click to hear it') : undefined}
                     onClick={b.at && audio.has(b.at) ? (e) => { if (getSelection()?.isCollapsed !== false && !(e.target as Element).closest('button')) audio.play(b.at) } : undefined}>
                     <small>

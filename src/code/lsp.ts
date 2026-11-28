@@ -4,7 +4,7 @@ import { CloseAction, ErrorAction } from 'vscode-languageclient/browser'
 import { AbstractMessageReader, AbstractMessageWriter, type DataCallback, type Message, type Disposable } from 'vscode-jsonrpc/browser'
 import { create } from 'zustand'
 import { toast } from '../state/store'
-import { projectOf } from './codeStore'
+import { projectOf, pc } from './codeStore'
 import { t } from '../../shared/i18n'
 
 /* The language servers run in the main process; these relay their JSON-RPC over IPC. */
@@ -91,10 +91,56 @@ window.tg.on((ch, p) => {
   }
 })
 
+const installing = new Map<string, () => void>() // install terminal → what starts the server when it ends
+window.tg.on((ch, p) => {
+  if (ch === 'pty:exit' && installing.has(p.id)) (installing.get(p.id)!(), installing.delete(p.id))
+})
+
+/** Run a server's install command in a terminal, and start the server when that ends. */
+export async function installServer(projectId: string, serverId: string, cmd: string) {
+  const { newTerm } = await import('./Terminals') // not at the top: Terminals needs codeStore, which needs this file
+  // a command pane goes on as a shell after its command; `&& exit` ends it when the install worked, and stays open on an error
+  // ponytail: Windows PowerShell 5 has no `&&` (pwsh does); give it `; if ($?) { exit }` if someone installs from there
+  await newTerm(projectId, { cmd: `${cmd} && exit` })
+  const term = pc(projectId).termAt
+  if (term) installing.set(term, () => {
+    const lang = Object.entries(useLsp.getState().langs).find(([k, ids]) => k.startsWith(`${projectId}:`) && ids.includes(serverId))?.[0].slice(projectId.length + 1)
+    if (lang) void restartLanguageServers(projectId, lang)
+  })
+}
+
+/** Say a server isn't installed, with a button that installs it. False when there's no install command. */
+function offerInstall(projectId: string, serverId: string): boolean {
+  const cmd = useLsp.getState().servers[`${projectId}:${serverId}`]?.install
+  if (cmd) toast(t('{id} language server not installed, so go to definition and errors are off.', { id: serverName(serverId) }), () => void installServer(projectId, serverId, cmd), t('Install'))
+  return !!cmd
+}
+
+let asking = false
+/** Go to definition (⌘-click, F12) in a file whose server isn't installed says so, instead of doing nothing. */
+function askOnDefinition() {
+  if (asking) return
+  asking = true
+  vscode.languages.registerDefinitionProvider({ scheme: 'file' }, {
+    provideDefinition(doc) {
+      const { servers, langs } = useLsp.getState()
+      for (const [k, ids] of Object.entries(langs)) {
+        const pid = k.slice(0, k.lastIndexOf(':'))
+        const root = projectOf(pid)?.path
+        if (!k.endsWith(`:${doc.languageId}`) || !root || !doc.uri.path.startsWith(vscode.Uri.file(root).path)) continue
+        const id = ids.find((id) => servers[`${pid}:${id}`]?.missing)
+        if (id) offerInstall(pid, id)
+      }
+      return null
+    },
+  })
+}
+
 const noticed = new Set<string>() // servers whose missing-install notice showed this run
 
 /** Make sure the right language servers are running for this project and language. */
 export async function ensureLanguageClient(projectId: string, languageId: string): Promise<void> {
+  askOnDefinition()
   const servers = await window.tg.call('lsp:servers', languageId, projectId)
   useLsp.setState((s) => ({ langs: { ...s.langs, [`${projectId}:${languageId}`]: servers.map((x) => x.id) } }))
   await Promise.all(servers.map(async ({ id, languages, install }) => {
@@ -147,7 +193,7 @@ async function start(projectId: string, serverId: string, key: string, languages
     lspLog(msg)
     if (!noticed.has(serverId)) {
       noticed.add(serverId)
-      toast(useLsp.getState().servers[key]?.install ? t('{id} language server not installed. Click it in the status bar to install.', { id: serverName(serverId) }) : msg)
+      if (!offerInstall(projectId, serverId)) toast(msg)
     }
     return null
   }

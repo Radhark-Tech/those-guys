@@ -371,7 +371,7 @@ const PALETTES: Record<LightTheme | DarkTheme, string> = {
 }
 
 /** Palettes for whichever mode is showing (dark ones at night), then the mode itself. Current state is read off <html>. */
-function themeMenu(mode = document.documentElement.dataset.theme ?? 'system'): MenuItem[] {
+export function themeMenu(mode = document.documentElement.dataset.theme ?? 'system'): MenuItem[] {
   const root = document.documentElement.dataset
   // a mode just picked may still be animating in, so it's worked out here rather than read off <html>
   const dark = mode === 'system' ? matchMedia('(prefers-color-scheme: dark)').matches : mode === 'dark'

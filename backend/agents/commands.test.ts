@@ -22,6 +22,10 @@ describe('codex prompts', () => {
   it('expands arguments', () => {
     expect(expandCodexPrompt(a, '/prompts:fix 42 flaky')).toBe('Fix 42 because flaky. All: 42 flaky')
     expect(expandCodexPrompt(a, '/nope')).toBeNull()
+    // the app's own: /init, /review and /goal go to Codex as a prompt carrying what was typed after them
+    expect(expandCodexPrompt(a, '/goal all tests pass')).toContain('Your goal: all tests pass')
+    expect(expandCodexPrompt(a, '/review')).toContain('uncommitted changes')
+    expect(expandCodexPrompt(a, '/init')).toContain('AGENTS.md')
   })
   it('adds skills for this account and folder without shadowing app commands', async () => {
     codexSkills.mockResolvedValueOnce([
@@ -31,7 +35,7 @@ describe('codex prompts', () => {
     const commands = await commandsFor(a, '/repo')
     expect(codexSkills).toHaveBeenLastCalledWith(a, '/repo')
     expect(commands).toContainEqual({ name: 'ponytail:ponytail', description: 'Keep changes small', argumentHint: '[prompt]' })
-    expect(commands.filter((c) => c.name === 'status')).toEqual([expect.objectContaining({ description: 'Your 5h and weekly Codex usage' })])
+    expect(commands.filter((c) => c.name === 'status')).toEqual([expect.objectContaining({ description: "This chat's model and mode, and your 5h and weekly usage" })])
     expect(commands).toContainEqual({ name: 'prompts:fix', description: 'Fix an issue', argumentHint: '<id> <why>' })
   })
   it('keeps app commands and prompts when skill discovery fails', async () => {

@@ -278,6 +278,8 @@ export interface ChatMeta {
   meetingId?: string
   /** Folders outside cwd the agent may use (/add-dir). */
   dirs?: string[]
+  /** /chrome: Claude gets the Chrome extension's browser tools in this chat. */
+  chrome?: boolean
   /** An orchestrator: its team as it was when started, each role's chat, the chat whose plan it took (`from`), paused by Stop now. */
   team?: { id: string; name: string; instructions: string; workers: Worker[]; chats: Record<string, string>; from?: string; paused?: boolean }
   /** A former orchestrator that went on alone: its team's name and each role's chat, read only now. */

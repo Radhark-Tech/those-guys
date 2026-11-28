@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, 
 import type { ChatMeta, LogEntry, Meeting, ModelChoice, RateLimit, PermissionDecision, Provider, Question, StoredItem, Task } from '../../shared/types'
 import { AGENT_NAME, DARK_THEMES, LIGHT_THEMES, QUICK, type Surfaces } from '../../shared/types'
 import { computerLook, getSkin, setComputerLook, setSkin, type Look } from './skin'
-import type { LinkState } from './link'
+import { PAIR, type LinkState } from './link'
 import { ago, cached, canDictate, extOf, fetchBlob, imgUrl, isImage, keep, link, md, meetUrl, mimeOf, outUrl, size, upload, useBlobUrl, useDictation, useLive } from './data'
 import { dateLocale, t } from '../../shared/i18n'
 import logo from './logo.png'
@@ -180,7 +180,63 @@ export function App() {
   )
 }
 
+/** The camera, reading the pairing QR code: a home-screen app has its own storage, so a code scanned by the phone's
+ *  Camera would pair the browser instead. The page starts again on the link it read, as if opened from it. */
+function Scanner({ close }: { close: () => void }) {
+  const video = useRef<HTMLVideoElement>(null)
+  const [err, setErr] = useState(false)
+  useEffect(() => {
+    let off = false
+    let stream: MediaStream | undefined
+    let timer: ReturnType<typeof setTimeout>
+    void (async () => {
+      try {
+        const [{ default: jsQR }, s] = await Promise.all([import('jsqr'), navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })])
+        stream = s
+        const v = video.current
+        if (off || !v) return s.getTracks().forEach((x) => x.stop())
+        v.srcObject = s
+        await v.play()
+        const cv = document.createElement('canvas')
+        const ctx = cv.getContext('2d', { willReadFrequently: true })!
+        const tick = () => {
+          if (off) return
+          if (v.videoWidth) {
+            const k = Math.min(1, 640 / v.videoWidth)
+            cv.width = v.videoWidth * k
+            cv.height = v.videoHeight * k
+            ctx.drawImage(v, 0, 0, cv.width, cv.height)
+            const hit = jsQR(ctx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height)?.data.match(PAIR)
+            if (hit) {
+              location.hash = hit[0]
+              return location.reload()
+            }
+          }
+          timer = setTimeout(tick, 150)
+        }
+        tick()
+      } catch {
+        setErr(true)
+      }
+    })()
+    return () => {
+      off = true
+      clearTimeout(timer)
+      stream?.getTracks().forEach((x) => x.stop())
+    }
+  }, [])
+  return (
+    <div className="scan">
+      <video ref={video} playsInline muted />
+      <p>{err ? t('Allow the camera for this page to scan the code.') : t('Point at the QR code in Settings › Phone access.')}</p>
+      <button className="round" onClick={close} aria-label={t('Close')}><I n="x" /></button>
+    </div>
+  )
+}
+
 function Gate({ st }: { st: LinkState }) {
+  const [scan, setScan] = useState(false)
+  const canScan = (st.s === 'unpaired' || st.s === 'denied') && !!navigator.mediaDevices
   const [icon, title, text, retry] =
     st.s === 'unpaired' ? ['lock', t('Pair with your computer'), t('On your computer, open those guys › Settings › Phone access, turn it on and scan the QR code with this phone.'), false]
       : st.s === 'pairing' ? ['lock', t('Pair with your computer'), t('Check that your computer shows the same code, then accept there.'), false]
@@ -196,6 +252,8 @@ function Gate({ st }: { st: LinkState }) {
       <p>{text}</p>
       {st.s === 'pairing' && <div className="code">{st.code.replace(/(\d{3})(\d{3})/, '$1 $2')}</div>}
       {retry && <button className="btn" onClick={link.retry}>{t('Try now')}</button>}
+      {canScan && <button className="btn" onClick={() => setScan(true)}>{t('Scan the QR code')}</button>}
+      {canScan && scan && <Scanner close={() => setScan(false)} />}
     </div></div></div>
   )
 }

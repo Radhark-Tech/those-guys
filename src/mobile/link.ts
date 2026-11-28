@@ -11,6 +11,9 @@ export type LinkState =
   | { s: 'offline' }
   | { s: 'denied' }
 
+/** A pairing link's fragment: #<deviceId>.<secret>. */
+export const PAIR = /#([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{16,})$/
+
 interface Saved { key: CryptoKey; pub: Uint8Array; deviceId?: string }
 
 // ---- IndexedDB: one record ---------------------------------------------------------------------------------------
@@ -74,7 +77,7 @@ export function createLink() {
   async function start() {
     me = await identity()
     // a pairing link: #<deviceId>.<secret>; the fragment never reached the relay, and leaves the address bar now
-    const m = location.hash.match(/^#([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{16,})$/)
+    const m = location.hash.match(PAIR)
     if (m) {
       history.replaceState(null, '', location.pathname)
       if (me.deviceId !== m[1]) {

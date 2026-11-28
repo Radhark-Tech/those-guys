@@ -289,7 +289,7 @@ export interface Calls {
   'app:installCli': () => { name: string; dir: string }
   'app:revealLog': () => void
   /** Release notes since the version the user ran last; empty after the first ask per version. */
-  'app:whatsNew': () => Release[]
+  'app:whatsNew': (asked?: boolean) => Release[]
   /** Preview an alert sound. */
   'sound:play': (sound: Sound) => void
 
@@ -464,10 +464,10 @@ export interface Calls {
   'meetings:importInfo': (text: string) => MeetingImport
   /** Take a shared meeting in, linked to the calendar event `key` if given; one imported before is replaced. */
   'meetings:import': (text: string, key?: string) => Meeting
-  /** A stretch of a meeting's kept audio (`from` to `to`, seconds into `file`) as an m4a of its own. */
-  'meetings:audioClip': (id: string, file: string, from: number, to: number) => Uint8Array
-  /** That stretch posted to a Slack channel or person. */
-  'meetings:audioSlack': (id: string, file: string, from: number, to: number, channel: string) => void
+  /** Stretches of a meeting's kept audio (`cuts`: from, to, from, to… seconds into `file`) joined in one m4a. */
+  'meetings:audioClip': (id: string, file: string, cuts: number[]) => Uint8Array
+  /** Those stretches posted to a Slack channel or person. */
+  'meetings:audioSlack': (id: string, file: string, cuts: number[], channel: string) => void
   /** The connected Slack workspace, or null. */
   'slack:status': () => SlackState | null
   /** Check an app-level token (xapp-, Socket Mode) with Slack, keep it and start hearing Slack. */
@@ -606,7 +606,7 @@ export type CallName = keyof Calls
 
 /**
  * What main accepts for each call's arguments, checked before the handler runs.
- * s string · n number · b boolean · o object · s[] strings · u8 bytes · a|b|c one of those words · trailing ? optional
+ * s string · n number · b boolean · o object · s[] strings · n[] numbers · u8 bytes · a|b|c one of those words · trailing ? optional
  */
 const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions', 'plan', 'review'] as const
 
@@ -788,7 +788,7 @@ export const ARGS: { [K in CallName]: string } = {
   'app:cli': '',
   'app:installCli': '',
   'app:revealLog': '',
-  'app:whatsNew': '',
+  'app:whatsNew': 'b?',
   'sound:play': 's',
   'history:scan': '',
   'history:import': 's[]',
@@ -887,8 +887,8 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:export': 's b?',
   'meetings:importInfo': 's',
   'meetings:import': 's s?',
-  'meetings:audioClip': 's s n n',
-  'meetings:audioSlack': 's s n n s',
+  'meetings:audioClip': 's s n[]',
+  'meetings:audioSlack': 's s n[] s',
   'slack:status': '',
   'slack:listen': 's',
   'slack:hi': '',
@@ -966,6 +966,7 @@ const is: Record<string, (v: unknown) => boolean> = {
   b: (v) => typeof v === 'boolean',
   o: (v) => typeof v === 'object' && v !== null && !Array.isArray(v),
   's[]': (v) => Array.isArray(v) && v.every((x) => typeof x === 'string'),
+  'n[]': (v) => Array.isArray(v) && v.every((x) => typeof x === 'number' && Number.isFinite(x)),
   'o[]': (v) => Array.isArray(v) && v.every((x) => typeof x === 'object' && x !== null && !Array.isArray(x)),
   u8: (v) => v instanceof Uint8Array,
 }

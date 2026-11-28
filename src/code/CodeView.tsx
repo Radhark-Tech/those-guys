@@ -6,11 +6,11 @@ import { EditorHost, NO_STATUS, type Status } from './EditorHost'
 import { useProblems } from './Problems'
 import { Panel } from './Panel'
 import { usePorts } from '../chrome/Ports'
-import { newTerm, splitTerm } from './Terminals'
+import { splitTerm } from './Terminals'
 import { useSymbols, symbolPath } from './outline'
 import { monaco, toggleWordWrap, initVscode } from './vscode'
 import { Ci, Ib, SymIcon, type CiName } from './Ci'
-import { useLsp, restartLanguageServers, serverName } from './lsp'
+import { useLsp, restartLanguageServers, installServer, serverName } from './lsp'
 import { BranchPop } from '../chrome/Chrome'
 import { refreshGit } from '../state/actions'
 import { useCode, pc, upd, openFile, pinTab, save, saveAll, closeTab, closeOthers, reopenClosed, isDirty, projectOf, allTabs, reloadFromDisk, keepMine, toggleQuickOpen, rel, isMd, reorderTabs, togglePanel, showOutline, revealInExplorer, abs, focusGroup, openToSide, moveToGroup, joinGroups, splitOff, dragTab, OPEN_MIME, refs, type Tab, type Group } from './codeStore'
@@ -350,7 +350,7 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
   const lspMenu = (e: React.MouseEvent) => {
     const r = e.currentTarget.getBoundingClientRect()
     const items = [
-      ...lsp.filter((s) => s.missing && s.install).map((s) => ({ label: t('Install {name}: {cmd}', { name: serverName(s.server), cmd: s.install! }), onClick: () => void newTerm(pid, { cmd: s.install }) })),
+      ...lsp.filter((s) => s.missing && s.install).map((s) => ({ label: t('Install {name}: {cmd}', { name: serverName(s.server), cmd: s.install! }), onClick: () => void installServer(pid, s.server, s.install!) })),
       { label: t('Restart language server'), onClick: () => void restartLanguageServers(pid, status.langId) },
       { label: t('Show Output'), onClick: () => upd(pid, (p) => ({ ...p, termOpen: true, panel: 'output' })) },
     ]

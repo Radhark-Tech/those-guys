@@ -878,28 +878,53 @@ export function importMeeting(text: string, event?: CalEvent): Meeting {
 
 /* ---------- a stretch of the audio, cut out to keep or send ---------- */
 
-/** `from` to `to` seconds of one of its audio files as an m4a of its own: avconvert, the Mac's own (the audio is only kept there). */
-export async function audioClip(id: string, file: string, from: number, to: number): Promise<Buffer> {
+const run = (cmd: string, args: string[]) => new Promise<void>((ok, no) => execFile(cmd, args, { timeout: 120_000 }, (err, _o, stderr) => (err ? no(new Error(t('Couldn’t cut the audio: {error}', { error: String(stderr || err.message).trim().slice(0, 200) }))) : ok())))
+
+/** WAV files of the same format joined: the first one's header, every one's samples. */
+export function joinWav(files: Buffer[]): Buffer {
+  const data = (b: Buffer) => {
+    for (let i = 12; i + 8 <= b.length; i += 8 + b.readUInt32LE(i + 4) + (b.readUInt32LE(i + 4) & 1)) if (b.toString('ascii', i, i + 4) === 'data') return { at: i, pcm: b.subarray(i + 8, i + 8 + b.readUInt32LE(i + 4)) }
+    throw new Error('no data in the WAV')
+  }
+  const first = data(files[0])
+  const pcm = Buffer.concat(files.map((f) => data(f).pcm))
+  const head = Buffer.from(files[0].subarray(0, first.at + 8))
+  head.writeUInt32LE(pcm.length, first.at + 4)
+  head.writeUInt32LE(head.length - 8 + pcm.length, 4)
+  return Buffer.concat([head, pcm])
+}
+
+/**
+ * Stretches of one of its audio files (`cuts`: from, to, from, to… seconds) as one m4a, in that order: avconvert and afconvert, the Mac's own (the audio is only kept there).
+ * One is cut as it is; several are cut, turned to WAV, joined, and made m4a again.
+ */
+export async function audioClip(id: string, file: string, cuts: number[]): Promise<Buffer> {
   const src = AUDIO_FILE.test(file) && readMeta(known(id)).audio?.some((a) => a.file === file) ? join(dirOf(id), file) : ''
   if (!src || !existsSync(src)) throw new Error(t('The audio file is gone.'))
-  if (!(from >= 0 && to > from)) throw new Error(t('Pick where the section starts and ends.'))
-  const out = join(tmpdir(), `tg-clip-${process.pid}-${Date.now()}.m4a`)
+  const pairs = Array.from({ length: cuts.length >> 1 }, (_, i) => [cuts[2 * i], cuts[2 * i + 1]] as const)
+  if (!pairs.length || cuts.length % 2 || pairs.some(([from, to]) => !(from >= 0 && to > from))) throw new Error(t('Pick where the section starts and ends.'))
+  const tmp = join(tmpdir(), `tg-clip-${process.pid}-${Date.now()}`)
+  mkdirSync(tmp, { recursive: true })
   try {
-    await new Promise<void>((ok, no) => execFile('/usr/bin/avconvert', ['--source', src, '--output', out, '--preset', 'PresetAppleM4A', '--start', String(from), '--duration', String(to - from), '--replace'], { timeout: 120_000 }, (err, _o, stderr) => (err ? no(new Error(t('Couldn’t cut the audio: {error}', { error: String(stderr || err.message).trim().slice(0, 200) }))) : ok())))
-    return readFileSync(out)
+    for (const [i, [from, to]] of pairs.entries()) await run('/usr/bin/avconvert', ['--source', src, '--output', join(tmp, `${i}.m4a`), '--preset', 'PresetAppleM4A', '--start', String(from), '--duration', String(to - from), '--replace'])
+    if (pairs.length === 1) return readFileSync(join(tmp, '0.m4a'))
+    for (const i of pairs.keys()) await run('/usr/bin/afconvert', [join(tmp, `${i}.m4a`), '-o', join(tmp, `${i}.wav`), '-f', 'WAVE', '-d', 'LEI16'])
+    writeFileSync(join(tmp, 'all.wav'), joinWav([...pairs.keys()].map((i) => readFileSync(join(tmp, `${i}.wav`)))))
+    await run('/usr/bin/afconvert', [join(tmp, 'all.wav'), '-o', join(tmp, 'all.m4a'), '-f', 'm4af', '-d', 'aac'])
+    return readFileSync(join(tmp, 'all.m4a'))
   } finally {
-    rmSync(out, { force: true })
+    rmSync(tmp, { recursive: true, force: true })
   }
 }
 
-/** That stretch on Slack: a message naming the meeting and the stretch, the audio in its thread. `at`: the stretch's clock in the meeting, as shown. */
-export async function audioToSlack(id: string, file: string, from: number, to: number, channel: string) {
+/** Those stretches on Slack: a message naming the meeting and the stretches, the audio in its thread. */
+export async function audioToSlack(id: string, file: string, cuts: number[], channel: string) {
   const meta = readMeta(known(id))
   const part = meta.audio?.find((a) => a.file === file)
   const clock = (s: number) => meetingClock((part?.at ?? meta.startedAt) - meta.startedAt + s * 1000).replace(/^00:/, '')
-  const span = `${clock(from)} – ${clock(to)}`
+  const span = cuts.flatMap((s, i) => (i % 2 ? [] : [`${clock(s)} – ${clock(cuts[i + 1])}`])).join(', ')
   const by = `@${getPrefs().name || userName()} ${meta.lang === 'pt-BR' ? 'compartilhou um trecho do áudio' : 'shared a stretch of the audio'}`
-  await postFile(channel, `**${meta.title}** · ${span}\n${by}`, `${slug(meta.title, 'meeting')}-${clock(from).replace(/:/g, '.')}.m4a`, await audioClip(id, file, from, to), `${meta.title} · ${span}`)
+  await postFile(channel, `**${meta.title}** · ${span}\n${by}`, `${slug(meta.title, 'meeting')}-${clock(cuts[0]).replace(/:/g, '.')}.m4a`, await audioClip(id, file, cuts), `${meta.title} · ${span}`)
 }
 
 export async function deleteMeeting(id: string) {

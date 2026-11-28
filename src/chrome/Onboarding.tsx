@@ -908,16 +908,23 @@ const shipped = (html: string) =>
 /** The release that brought the command line tool: updating past it shows its commands beside the notes. */
 const CLI_SINCE = 'v0.37.0'
 
+/** /release-notes: What's new again, with the latest releases' notes. */
+export const showNews = () => window.dispatchEvent(new Event('tg:news'))
+
 /** After an update: the release notes of every version since the one the user ran last. */
 export function WhatsNew() {
   const ready = useProfile((s) => s.prefs?.onboard === 'done' && !s.wslPending && !s.importing)
   const [news, setNews] = useState<{ html: string; tag: string; cli: boolean } | null>(null)
   useEffect(() => {
-    void window.tg.call('app:whatsNew').then((rs) => rs.length && setNews({
+    const load = (asked: boolean) => void window.tg.call('app:whatsNew', asked).then((rs) => rs.length ? setNews({
       html: shipped(DOMPurify.sanitize(marked.parse(rs.map((r) => `#### ${r.tag.replace(/^v/, '')}\n\n${notesIn(r.notes)}`).join('\n\n'), { async: false }))),
       tag: rs[0].tag.replace(/^v/, ''),
       cli: !isWin && rs.some((r) => r.tag === CLI_SINCE),
-    }))
+    }) : asked && toast(t("Couldn't get the release notes: needs gh signed in.")))
+    load(false)
+    const again = () => load(true)
+    window.addEventListener('tg:news', again)
+    return () => window.removeEventListener('tg:news', again)
   }, [])
   if (!news || !ready) return null
   const close = () => setNews(null)

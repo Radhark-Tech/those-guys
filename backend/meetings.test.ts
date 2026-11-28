@@ -57,7 +57,7 @@ vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
 vi.mock('./accounts', () => ({ accountsWithModels: () => [{ account: { id: 'a1' }, models: [{ id: 'm', efforts: ['low', 'high'] }], default: 'm' }] }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
-import { audioDelete, audioKeep, audioLive, sweepAudio, exportMeeting, importInfo, importMeeting, writeIndex } from './meetings'
+import { audioDelete, audioKeep, audioLive, sweepAudio, exportMeeting, importInfo, importMeeting, writeIndex, joinWav } from './meetings'
 import { setSpeaker, resumeAutos, askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, setGone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
 import { actionItems, transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
@@ -837,5 +837,23 @@ describe('INDEX.md', () => {
     const at = statSync(join(dir, 'INDEX.md')).mtimeMs
     writeIndex()
     expect(statSync(join(dir, 'INDEX.md')).mtimeMs).toBe(at)
+  })
+})
+
+describe('joinWav', () => {
+  const wav = (pcm: number[], extra = false) => {
+    const chunks = [Buffer.from('fmt '), Buffer.alloc(4), Buffer.alloc(16), ...(extra ? [Buffer.from('FLLR'), Buffer.from([3, 0, 0, 0]), Buffer.alloc(4)] : []), Buffer.from('data'), Buffer.alloc(4), Buffer.from(pcm)]
+    const b = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVE'), ...chunks])
+    b.writeUInt32LE(16, 16)
+    b.writeUInt32LE(pcm.length, b.indexOf('data') + 4)
+    b.writeUInt32LE(b.length - 8, 4)
+    return b
+  }
+  it('keeps the first header, joins every one’s samples, fixes the sizes', () => {
+    const out = joinWav([wav([1, 2], true), wav([3, 4, 5, 6])])
+    const at = out.indexOf('data')
+    expect(out.readUInt32LE(at + 4)).toBe(6)
+    expect([...out.subarray(at + 8)]).toEqual([1, 2, 3, 4, 5, 6])
+    expect(out.readUInt32LE(4)).toBe(out.length - 8)
   })
 })

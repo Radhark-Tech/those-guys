@@ -173,14 +173,17 @@ export const releasesSince = (all: Release[], seen: string | undefined, cur: str
   all.filter(({ tag }) => !isNewer(cur, tag) && (seen ? isNewer(seen, tag) : !isNewer(tag, cur)))
 
 /** Release notes since the version the user ran last, once per update. A fresh install records its version and shows none. */
-export async function whatsNew(): Promise<Release[]> {
-  if (!app.packaged) return []
+export async function whatsNew(asked = false): Promise<Release[]> {
   const { seenVersion, onboard } = getPrefs()
   const cur = app.version
-  if (seenVersion === cur) return []
-  if (onboard !== 'done') return (setPrefs({ seenVersion: cur }), [])
+  if (!asked) {
+    if (!app.packaged || seenVersion === cur) return []
+    if (onboard !== 'done') return (setPrefs({ seenVersion: cur }), [])
+  }
   try {
     const { stdout } = await run('gh', ['api', `repos/${REPO}/releases`, '--jq', '[.[] | select((.draft | not) and (.body // "") != "") | {tag: .tag_name, notes: .body}]'], { timeout: 15000 })
+    // /release-notes: this version's and the four before it
+    if (asked) return (JSON.parse(stdout) as Release[]).filter(({ tag }) => !isNewer(cur, tag)).slice(0, 5)
     setPrefs({ seenVersion: cur })
     return releasesSince(JSON.parse(stdout), seenVersion, cur)
   } catch {

@@ -500,7 +500,7 @@ function registerIpc() {
   handle('app:mcpSetup', (_e, cli) => mcp.setupCommand(cli))
   handle('app:cli', () => cliStatus())
   handle('app:installCli', () => installCli())
-  handle('app:whatsNew', whatsNew)
+  handle('app:whatsNew', (_e, asked) => whatsNew(asked))
   // Straight to this app's row in Notifications is handled in Tauri/Rust.
 
   // past sessions from the CLIs' own history
@@ -659,8 +659,8 @@ function registerIpc() {
     if (key && !event) throw new Error(t('That event isn’t on your calendars anymore.'))
     return meetings.importMeeting(text, event)
   })
-  handle('meetings:audioClip', async (_e, id, file, from, to) => new Uint8Array(await meetings.audioClip(id, file, from, to)))
-  handle('meetings:audioSlack', (_e, id, file, from, to, channel) => meetings.audioToSlack(id, file, from, to, channel))
+  handle('meetings:audioClip', async (_e, id, file, cuts) => new Uint8Array(await meetings.audioClip(id, file, cuts)))
+  handle('meetings:audioSlack', (_e, id, file, cuts, channel) => meetings.audioToSlack(id, file, cuts, channel))
   handle('slack:status', () => slack.slackStatus())
   handle('slack:connect', (_e, token) => slack.connectSlack(token))
   handle('slack:listen', (_e, token) => slack.listenSlack(token))
