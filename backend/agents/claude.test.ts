@@ -267,3 +267,22 @@ test('a command the turn waits for gets no background card; one that outlives it
   await runClaude({ ...options(), emit: (e) => e.t === 'bg' && bgs.push(e.bg) })
   expect(bgs.map((b) => [b.id, b.status])).toEqual([['c2', 'running'], ['c2', 'completed']])
 })
+
+test('a steer shows when the CLI takes it in, not when the turn ends', async () => {
+  let live!: Live
+  const show = vi.fn()
+  vi.mocked(query).mockImplementation(((args: any) => (async function* () {
+    const input = args.prompt[Symbol.asyncIterator]()
+    const first = (await input.next()).value
+    await live.steer('steer', [], show)
+    const second = (await input.next()).value
+    yield { type: 'command_lifecycle', command_uuid: second.uuid, state: 'queued' }
+    expect(show).not.toHaveBeenCalled()
+    yield { type: 'command_lifecycle', command_uuid: second.uuid, state: 'started' }
+    expect(show).toHaveBeenCalledTimes(1)
+    yield { type: 'result', subtype: 'success', total_cost_usd: 0, user_message_uuids: [first.uuid, second.uuid] }
+    yield { type: 'system', subtype: 'session_state_changed', state: 'idle' }
+  })()) as any)
+  await runClaude({ ...options(), onLive: (value) => (live = value) })
+  expect(show).toHaveBeenCalledTimes(1)
+})

@@ -382,6 +382,7 @@ function registerIpc() {
   fallback('chats:image', (_e, projectId, data, ext) => chats.saveImage(projectId, data, ext))
   fallback('chats:file', (_e, projectId, name, data) => chats.saveFile(projectId, name, data))
   handle('chats:pick', (_e, projectId) => chats.pickFiles(projectId))
+  handle('files:dropped', (_e, paths) => chats.droppedFiles(paths))
   fallback('chats:pastes', (_e, projectId) => chats.pastes(projectId))
   fallback('chats:openImage', (_e, name) => {
     const path = chats.pastePath(name)

@@ -203,6 +203,12 @@ export async function pickFiles(projectId: string): Promise<{ images: string[]; 
   }
   return out
 }
+/** What was dropped on the window: the shell hands the page paths only, and the page's own drop event never comes (see src/bridge/tauri.ts). */
+export const droppedFiles = (paths: string[]) => paths.map((p) => {
+  const st = statSync(p)
+  const dir = st.isDirectory()
+  return { size: st.size, dir, data: dir || st.size > 50 * 1024 * 1024 ? undefined : new Uint8Array(readFileSync(p)) }
+})
 /** A dropped file, `<projectId>/<8 hex>/<name>`: its copy in the pastes folder. */
 export function droppedPath(name: string): string | null {
   const m = /^([\w-]+)\/([0-9a-f]{8})\/([^/\\]+)$/.exec(name)

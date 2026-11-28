@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const invoke = vi.fn()
 let onEvent: (e: { payload: [string, unknown] }) => void
 let listenOpts: unknown
-let onDrop: (e: { payload: { type: string; paths?: string[] } }) => void
+let onDrop: (e: { payload: { type: string; paths?: string[]; position?: { x: number; y: number } } }) => void
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: async (_name: string, fn: typeof onEvent, opts: unknown) => { onEvent = fn; listenOpts = opts } }))
 vi.mock('@tauri-apps/api/webview', () => ({ getCurrentWebview: () => ({ label: 'main-1', onDragDropEvent: async (fn: typeof onDrop) => { onDrop = fn } }) }))
@@ -80,38 +80,52 @@ describe('window.tg.on', () => {
   })
 })
 
-describe('window.tg.pathOf (dropped files)', () => {
-  const file = (name: string) => ({ name }) as File
-  it("returns the path of a file the shell's drop event listed, matched by name", async () => {
-    onDrop({ payload: { type: 'drop', paths: ['/Users/me/a/pic.png', '/Users/me/b/doc.pdf'] } })
-    expect(await tg().pathOf(file('pic.png'))).toBe('/Users/me/a/pic.png')
-    expect(await tg().pathOf(file('doc.pdf'))).toBe('/Users/me/b/doc.pdf')
+describe('files dropped on the window', () => {
+  // the shell's drop event is the only one there is: the page's is made from it, at the element under the pointer
+  const sent: { type: string; e: any }[] = []
+  const el = { dispatchEvent: (e: any) => sent.push({ type: e.type, e }) }
+  const drop = async (paths: string[], infos: unknown[]) => {
+    invoke.mockImplementation(async (cmd: string, a: any) => (cmd === 'tg_call' && a.name === 'files:dropped' ? infos : null))
+    onDrop({ payload: { type: 'drop', paths, position: { x: 10, y: 20 } } })
+    await tg().pathOf({ name: '' } as File)
+  }
+  beforeEach(() => {
+    sent.length = 0
+    vi.stubGlobal('document', { elementFromPoint: () => el, body: el })
+    vi.stubGlobal('MouseEvent', class { constructor(public type: string, init: object) { Object.assign(this, init) } })
   })
-  it("returns '' for a file that isn't on disk (pasted)", async () => {
-    expect(await tg().pathOf(file('pasted.png'))).toBe('')
+  it('becomes a drop on the element under the pointer, with the files read from disk and their paths', async () => {
+    await drop(['/Users/me/a/pic.png', '/Users/me/b/notes.md'], [{ size: 3, dir: false, data: new Uint8Array([1, 2, 3]) }, { size: 2, dir: false, data: new Uint8Array([4, 5]) }])
+    expect(sent.map((x) => x.type)).toEqual(['drop'])
+    const { dataTransfer, clientX, clientY } = sent[0].e
+    expect([clientX, clientY]).toEqual([10, 20])
+    expect(dataTransfer.types).toEqual(['Files'])
+    const [pic, notes] = dataTransfer.files as File[]
+    expect([pic.name, pic.type, pic.size]).toEqual(['pic.png', 'image/png', 3])
+    expect(new Uint8Array(await notes.arrayBuffer())).toEqual(new Uint8Array([4, 5]))
+    expect(await tg().pathOf(pic)).toBe('/Users/me/a/pic.png')
+    expect(await tg().pathOf(notes)).toBe('/Users/me/b/notes.md')
   })
-  it('hovering (enter/over/leave) does not forget the last drop', async () => {
-    onDrop({ payload: { type: 'drop', paths: ['/a/pic.png'] } })
-    onDrop({ payload: { type: 'over' } })
+  it('a folder has no bytes, a file over 50 MB keeps its size', async () => {
+    await drop(['/p/src', '/p/big.mov'], [{ size: 96, dir: true }, { size: 60 * 1024 * 1024, dir: false }])
+    const [dir, big] = sent[0].e.dataTransfer.files as File[]
+    await expect(dir.arrayBuffer()).rejects.toThrow()
+    expect(big.size).toBe(60 * 1024 * 1024)
+  })
+  it('hovering becomes dragover, leaving becomes dragleave on the element last hovered', () => {
+    onDrop({ payload: { type: 'over', position: { x: 1, y: 2 } } })
     onDrop({ payload: { type: 'leave' } })
-    expect(await tg().pathOf(file('pic.png'))).toBe('/a/pic.png')
+    expect(sent.map((x) => x.type)).toEqual(['dragover', 'dragleave'])
+    expect(sent[0].e.dataTransfer.types).toEqual(['Files'])
   })
-  it('a new drop replaces the previous list', async () => {
-    onDrop({ payload: { type: 'drop', paths: ['/a/old.png'] } })
-    onDrop({ payload: { type: 'drop', paths: ['/b/new.png'] } })
-    expect(await tg().pathOf(file('old.png'))).toBe('')
-    expect(await tg().pathOf(file('new.png'))).toBe('/b/new.png')
+  it("makes none when the webview's own drop came", async () => {
+    winListeners.drop({ isTrusted: true, dataTransfer: { types: ['Files'] } })
+    await drop(['/a/x.txt'], [{ size: 1, dir: false, data: new Uint8Array([1]) }])
+    expect(sent).toEqual([])
+    expect(await tg().pathOf({ name: 'x.txt' } as File)).toBe('/a/x.txt')
   })
-  it("waits for the shell's drop event when the page's drop comes first", async () => {
-    winListeners.drop({})
-    const path = tg().pathOf(file('notes.md'))
-    onDrop({ payload: { type: 'drop', paths: ['/Users/me/notes.md'] } })
-    expect(await path).toBe('/Users/me/notes.md')
-  })
-  it("doesn't wait when the shell's drop event came first", async () => {
-    onDrop({ payload: { type: 'drop', paths: ['/Users/me/a.txt'] } })
-    winListeners.drop({})
-    expect(await tg().pathOf(file('a.txt'))).toBe('/Users/me/a.txt')
+  it("pathOf is '' for a file that isn't on disk (pasted)", async () => {
+    expect(await tg().pathOf({ name: 'pasted.png' } as File)).toBe('')
   })
 })
 

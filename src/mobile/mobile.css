@@ -20,6 +20,8 @@
 }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent }
 html, body, #root { height:100%; margin:0 }
+/* iOS home-screen app: 100% comes up short by the status bar height, leaving a strip under the tab bar; 100vh is the whole screen there. */
+@media (display-mode: standalone) { @supports (-webkit-touch-callout:none) { html { height:100vh } } }
 body { background:var(--bg); color:var(--text); font:13px/1.4 var(--sans); -webkit-font-smoothing:antialiased; overflow:hidden; overscroll-behavior:none; -webkit-text-size-adjust:100% }
 button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer; text-align:inherit }
 button:disabled { opacity:.45 }

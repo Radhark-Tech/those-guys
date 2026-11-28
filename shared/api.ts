@@ -586,6 +586,8 @@ export interface Calls {
   'files:saveCopy': (name: string, data: Uint8Array) => boolean
   /** Files opened from Finder since the last ask, now readable by the editor. */
   'files:take': () => string[]
+  /** What was dropped on the window, by path: a file's bytes (none for a folder, or over 50 MB). */
+  'files:dropped': (paths: string[]) => { size: number; dir: boolean; data?: Uint8Array }[]
   /** What a widget link asked the page to open before it had loaded: [channel, payload] each. */
   'links:take': () => [string, unknown][]
   /** Files with unsaved edits, so quitting can offer to save them. */
@@ -948,6 +950,7 @@ export const ARGS: { [K in CallName]: string } = {
   'prs:sourcesMissing': '',
   'files:saveCopy': 's u8',
   'files:take': '',
+  'files:dropped': 's[]',
   'links:take': '',
   'code:dirty': 's[]',
   'mcp:reply': 's o',

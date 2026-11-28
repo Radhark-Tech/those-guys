@@ -25,23 +25,44 @@ export async function installBridge() {
     })
   }, { target: { kind: 'WebviewWindow', label: getCurrentWebview().label } })
 
-  // A dropped file arrives as a path in the shell's own drop event; the page's File has only a name. Match them by name.
-  // That event usually lands after the page's drop, so a drop waits for it (briefly: a drop from another page has none).
+  // Files dragged in from outside reach the shell only: with Tauri's drop handler on, the webview never gets dragover or drop
+  // (wry answers the drag itself). So the page's events are made here from the shell's, at the element under the pointer,
+  // carrying real Files read from disk. `pathOf` gives a dropped File its path back, by name.
   const dropped = new Map<string, string>()
-  let landed = false
-  let arrive = () => {}
-  let next = Promise.resolve()
-  void getCurrentWebview().onDragDropEvent((event) => {
-    if (event.payload.type !== 'drop') return
+  const TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
+  let ready: Promise<unknown> = Promise.resolve()
+  let last: Element | null = null
+  let real = 0 // when the webview's own drop last came, should a platform deliver it after all: then none is made
+  window.addEventListener('drop', (e) => { if (e.isTrusted && e.dataTransfer?.types.includes('Files')) real = Date.now() }, true)
+  const send = (type: string, at: { x: number; y: number } | null, files: File[]) => {
+    // macOS reports points, Windows pixels
+    const k = platform === 'darwin' ? 1 : window.devicePixelRatio || 1
+    const [clientX, clientY] = at ? [at.x / k, at.y / k] : [0, 0]
+    const target = (at ? document.elementFromPoint(clientX, clientY) : last) ?? document.body
+    last = type === 'dragover' ? target : null
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY })
+    Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files, items: [], dropEffect: 'copy', effectAllowed: 'all', getData: () => '', setData: () => {} } })
+    target.dispatchEvent(event)
+  }
+  void getCurrentWebview().onDragDropEvent(({ payload }) => {
+    if (payload.type === 'enter' || payload.type === 'over') return send('dragover', payload.position, [])
+    if (payload.type === 'leave') return send('dragleave', null, [])
+    const { paths, position } = payload
     dropped.clear()
-    for (const path of event.payload.paths) dropped.set(path.split(/[\\/]/).pop() ?? path, path)
-    landed = true
-    arrive()
+    const name = (path: string) => path.split(/[\\/]/).pop() ?? path
+    for (const path of paths) dropped.set(name(path), path)
+    ready = (invoke('tg_call', { name: 'files:dropped', args: [paths] }).then(fromWire) as Promise<{ size: number; dir: boolean; data?: Uint8Array }[]>).then((infos) => {
+      if (Date.now() - real < 1000) return
+      send('drop', position, paths.map((path, i) => {
+        const { size, dir, data } = infos[i]
+        const file = new File(data ? [data as BlobPart] : [], name(path), { type: TYPES[name(path).split('.').pop()!.toLowerCase()] ?? '' })
+        // a folder has no bytes to read, a file over 50 MB keeps its size so it can be turned away
+        if (dir) Object.defineProperty(file, 'arrayBuffer', { value: () => Promise.reject(new Error('a folder')) })
+        else if (!data) Object.defineProperty(file, 'size', { value: size })
+        return file
+      }))
+    }).catch((err) => console.error('drop:', err))
   })
-  window.addEventListener('drop', () => {
-    next = landed ? Promise.resolve() : new Promise((r) => ((arrive = r), setTimeout(r, 500)))
-    landed = false
-  }, true)
 
   // WebView2 serves the shell's `tg-asset://` scheme only as http://tg-asset.localhost/ (a `tg-asset://` image is a broken one), so point the page's there.
   if (platform === 'win32') {
@@ -83,7 +104,7 @@ export async function installBridge() {
   window.tg = {
     platform,
     lang: lang as Window['tg']['lang'],
-    pathOf: (file: File) => next.then(() => dropped.get(file.name) ?? ''),
+    pathOf: (file: File) => ready.then(() => dropped.get(file.name) ?? ''),
     call: ((name: string, ...args: unknown[]) => invoke('tg_call', { name, args: toWire(args) }).then(fromWire, (e) => Promise.reject(e instanceof Error ? e : new Error(String(e))))) as Window['tg']['call'],
     // each `on` is its own subscription, even of the same function
     on: (cb: Listener) => {

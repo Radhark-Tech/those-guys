@@ -450,6 +450,10 @@ export async function runClaude(o: RunOptions): Promise<void> {
           if (w && w !== waitingOn) o.emit({ t: 'notice', text: t('Waiting on background work: {work}. Send a message to steer, esc to stop.', { work: w }) })
           waitingOn = w
         }
+      } else if ((m as any).type === 'command_lifecycle') {
+        // The CLI took a queued message in. A turn a typed prompt started echoes a folded steer's uuid only on its result,
+        // so without this the steer would show as unread until the turn ends. Not in the SDK's types.
+        if ((m as any).state === 'started') shown([(m as any).command_uuid])
       } else if (m.type === 'assistant') {
         if (m.parent_tool_use_id) continue // subagent chatter stays inside its Task line
         shown([...(m.user_message_uuids ?? []), m.user_message_uuid])
