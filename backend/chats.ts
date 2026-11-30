@@ -856,9 +856,10 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     try {
       if (await active.next?.(text, opts.images ?? [])) return
       await active.done
-      return sendMessage(id, text, opts) // starts its run before the finally below: busy never drops in between
+      return await sendMessage(id, text, opts) // starts its run before the finally below: busy never drops in between
     } finally {
       starting.delete(id)
+      if (!running.has(id)) send('chat:busy', { chatId: id, busy: false }) // it never started a run: the renderer may send the next
     }
   }
   let cwd: string
@@ -1102,7 +1103,8 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       delivered()
     } finally {
       // An implement turn follows: stay busy so the renderer keeps its queue until that turn ends (else a queued message races it and is lost)
-      try { if (!((handoff || implement) && !ctrl.signal.aborted)) send('chat:busy', { chatId: id, busy: false }) } finally { run?.finish() }
+      // nor while a queued message restarts the connection: the renderer would send the next one into this one's turn, and lose it
+      try { if (!((handoff || implement) && !ctrl.signal.aborted) && !starting.has(id)) send('chat:busy', { chatId: id, busy: false }) } finally { run?.finish() }
     }
   }
   if ((handoff || implement) && !ctrl.signal.aborted) {

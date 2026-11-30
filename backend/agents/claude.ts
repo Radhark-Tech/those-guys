@@ -339,19 +339,14 @@ export async function runClaude(o: RunOptions): Promise<void> {
       const s = sdkMode(m)
       if (s) q.setPermissionMode(s).catch((e) => o.emit({ t: 'notice', text: t("Claude didn't switch modes: {reason}", { reason: e?.message ?? e }) }))
     },
-    steer: async (text, images, show) => {
+    steer: async (text, images) => {
       if (input.closed) return false
       const m = userMsg(text, images)
       pending.add(m.uuid!)
-      if (show) unshown.set(m.uuid!, show)
       input.push(m)
-      return 'later'
+      return true // in the chat now, like Codex's, not once the CLI takes it in
     },
   })
-
-  // Steers not in the chat yet: Claude often finishes what it was writing first, so each shows when the CLI takes it in.
-  const unshown = new Map<string, () => void>()
-  const shown = (uuids: (string | undefined)[]) => uuids.forEach((u) => { if (u) unshown.get(u)?.(), unshown.delete(u) })
 
   let lastInput = 0
   let toldMode = false
@@ -399,10 +394,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
   try {
     for await (const m of q as AsyncIterable<SDKMessage>) {
       if (o.signal.aborted) break // whatever the CLI says while it shuts down (abort errors, retries) is not part of the chat
-      // ponytail: command_lifecycle is untyped in the SDK; 'started' is when the CLI takes a message in (folded between tool rounds, or its own turn). Without it, the uuid stamps below.
-    if ((m as any).type === 'command_lifecycle') {
-      if ((m as any).state === 'started') shown([(m as any).command_uuid])
-    } else if (m.type === 'system' && (m as any).subtype === 'init') {
+      if (m.type === 'system' && (m as any).subtype === 'init') {
         o.onSession(m.session_id)
         // The CLI quietly runs a mode it can't use (auto off for the plan, model, fast mode or settings) as default, saying so only in its terminal UI.
         const want = sdkMode(o.mode)
@@ -450,13 +442,8 @@ export async function runClaude(o: RunOptions): Promise<void> {
           if (w && w !== waitingOn) o.emit({ t: 'notice', text: t('Waiting on background work: {work}. Send a message to steer, esc to stop.', { work: w }) })
           waitingOn = w
         }
-      } else if ((m as any).type === 'command_lifecycle') {
-        // The CLI took a queued message in. A turn a typed prompt started echoes a folded steer's uuid only on its result,
-        // so without this the steer would show as unread until the turn ends. Not in the SDK's types.
-        if ((m as any).state === 'started') shown([(m as any).command_uuid])
       } else if (m.type === 'assistant') {
         if (m.parent_tool_use_id) continue // subagent chatter stays inside its Task line
-        shown([...(m.user_message_uuids ?? []), m.user_message_uuid])
         const u = (m.message as any).usage
         if (u) lastInput = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
         for (const b of (m.message as any).content ?? []) {
@@ -509,7 +496,6 @@ export async function runClaude(o: RunOptions): Promise<void> {
         // A steer that came too late to fold in runs as its own follow-up turn; the chat's turn ends with the last one.
         // ponytail: a CLI without either UUID echo counts everything as answered, so a late steer is dropped.
         const took = m.user_message_uuids ?? (m.user_message_uuid ? [m.user_message_uuid] : [...pending])
-        shown(took)
         for (const u of took) pending.delete(u)
         if (m.subtype !== 'success') o.emit({ t: 'error', text: t('Claude stopped: {reason}', { reason: m.subtype.replace(/_/g, ' ') }) })
         if (pending.size) continue
@@ -529,6 +515,5 @@ export async function runClaude(o: RunOptions): Promise<void> {
   } finally {
     for (const id of [...bgs.keys()]) endBg(id, 'stopped') // the CLI went away, and they with it
     if (poll) clearInterval(poll)
-    shown([...unshown.keys()]) // never taken in (stopped, or the CLI went away): still the user's words, kept
   }
 }

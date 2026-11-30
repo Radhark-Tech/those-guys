@@ -69,7 +69,7 @@ test('a background server leaves the chat idle and accepts another turn without 
     yield { type: 'system', subtype: 'session_state_changed', state: 'idle' }
     expect(args.prompt.closed).toBe(false)
     expect(onBusy).toHaveBeenLastCalledWith(false)
-    expect(await live.steer('follow up', [])).toBe('later')
+    expect(await live.steer('follow up', [])).toBe(true)
     const second = (await input.next()).value
     yield { type: 'system', subtype: 'session_state_changed', state: 'running' }
     expect(onBusy).toHaveBeenLastCalledWith(true)
@@ -192,40 +192,19 @@ test('a mode the CLI quietly dropped (auto off for this plan) is told once, not 
   expect(notices).toEqual([])
 })
 
-test('a steer shows where Claude took it in, after the answer it was still writing', async () => {
+test('a steer is in the chat at once, like Codex, and still reaches the running turn', async () => {
   let live!: Live
-  const log: string[] = []
-  const say = (text: string, uuid?: string) => ({ type: 'assistant', parent_tool_use_id: null, ...(uuid && { user_message_uuid: uuid, user_message_uuids: [uuid] }), message: { content: [{ type: 'text', text }] } })
+  let took: unknown
   vi.mocked(query).mockImplementation(((args: any) => (async function* () {
     const input = args.prompt[Symbol.asyncIterator]()
     const first = (await input.next()).value
-    expect(await live.steer('push it', [], () => log.push('user: push it'))).toBe('later')
+    took = await live.steer('push it', [])
     const second = (await input.next()).value
-    yield say('the review', first.uuid)
-    yield { type: 'result', subtype: 'success', total_cost_usd: 0, user_message_uuids: [first.uuid] }
-    yield say('pushed', second.uuid)
-    yield { type: 'result', subtype: 'success', total_cost_usd: 0, user_message_uuids: [second.uuid] }
-  })()) as any)
-  await runClaude({ ...options(), onLive: (v) => (live = v), emit: (e) => e.t === 'text' && log.push(e.text) })
-  expect(log).toEqual(['the review', 'user: push it', 'pushed'])
-})
-
-test('a steer folded in between tool rounds shows when the CLI takes it in, before the reply', async () => {
-  let live!: Live
-  const log: string[] = []
-  vi.mocked(query).mockImplementation(((args: any) => (async function* () {
-    const input = args.prompt[Symbol.asyncIterator]()
-    const first = (await input.next()).value
-    await live.steer('say mango', [], () => log.push('user: say mango'))
-    const second = (await input.next()).value
-    yield { type: 'assistant', parent_tool_use_id: null, user_message_uuid: first.uuid, message: { content: [{ type: 'tool_use', id: 't', name: 'Bash', input: { command: 'x' } }] } }
-    yield { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 't', content: 'yo' }] } }
-    yield { type: 'command_lifecycle', command_uuid: second.uuid, state: 'started' }
-    yield { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'yo. mango' }] } }
+    expect(second.message.content).toContain('push it')
     yield { type: 'result', subtype: 'success', total_cost_usd: 0, user_message_uuids: [first.uuid, second.uuid] }
   })()) as any)
-  await runClaude({ ...options(), onLive: (v) => (live = v), emit: (e) => e.t === 'text' && log.push(e.text) })
-  expect(log).toEqual(['user: say mango', 'yo. mango'])
+  await runClaude({ ...options(), onLive: (v) => (live = v) })
+  expect(took).toBe(true)
 })
 
 test('a command left in the background: a live card with its output, then how it ended', async () => {
@@ -268,21 +247,3 @@ test('a command the turn waits for gets no background card; one that outlives it
   expect(bgs.map((b) => [b.id, b.status])).toEqual([['c2', 'running'], ['c2', 'completed']])
 })
 
-test('a steer shows when the CLI takes it in, not when the turn ends', async () => {
-  let live!: Live
-  const show = vi.fn()
-  vi.mocked(query).mockImplementation(((args: any) => (async function* () {
-    const input = args.prompt[Symbol.asyncIterator]()
-    const first = (await input.next()).value
-    await live.steer('steer', [], show)
-    const second = (await input.next()).value
-    yield { type: 'command_lifecycle', command_uuid: second.uuid, state: 'queued' }
-    expect(show).not.toHaveBeenCalled()
-    yield { type: 'command_lifecycle', command_uuid: second.uuid, state: 'started' }
-    expect(show).toHaveBeenCalledTimes(1)
-    yield { type: 'result', subtype: 'success', total_cost_usd: 0, user_message_uuids: [first.uuid, second.uuid] }
-    yield { type: 'system', subtype: 'session_state_changed', state: 'idle' }
-  })()) as any)
-  await runClaude({ ...options(), onLive: (value) => (live = value) })
-  expect(show).toHaveBeenCalledTimes(1)
-})
