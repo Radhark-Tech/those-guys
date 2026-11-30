@@ -594,10 +594,13 @@ export function QuickList() {
   const hit = (c: ChatState) => !needle || [c.meta.title, ...c.entries.map((e) => ('text' in e && typeof e.text === 'string' ? e.text : ''))].some((s) => s.toLowerCase().includes(needle))
   const rows = ids.flatMap((id) => {
     const c = chats[id]
-    if (!c || (!c.entries.some((e) => e.t === 'user') && id !== sel) || !inFolder(c.meta, folder) || !hit(c)) return [] // a new one shows while it's open
+    // a new one shows while it's open; a folder's archived ones show below it
+    if (!c || (!c.entries.some((e) => e.t === 'user') && id !== sel) || !(inFolder(c.meta, folder) || inFolder({ ...c.meta, done: false, desk: { ...c.meta.desk, archived: false } }, folder)) || !hit(c)) return []
     const last = c.entries.findLast((e) => e.t === 'user' || e.t === 'text')
     return [{ c, needs: sum(c).needs, working: c.busy, at: c.entries.at(-1)?.ts ?? 0, preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '' }]
   }).sort((a, b) => Number(!!b.c.meta.desk?.pinned) - Number(!!a.c.meta.desk?.pinned) || b.at - a.at)
+  const old = folder === 'archived' ? [] : rows.filter((r) => deskArchived(r.c.meta))
+  const live = rows.filter((r) => !old.includes(r))
   const folderName = (f: string) => f === 'all' ? t('All chats') : f === 'unfiled' ? t('Unfiled') : f === 'archived' ? t('Archived') : cols.find((c) => c.id === f)?.name ?? t('All chats')
   const named = (el: Element, title: string, value: string, done: (name: string) => void) => popAt(el, <NamePop title={title} value={value} onDone={done} />)
   const newCol = (el: Element) => named(el, t('New collection'), '', (name) => {
@@ -644,7 +647,7 @@ export function QuickList() {
     <div key={c.meta.id} role="button" tabIndex={0} className={`sess${deskArchived(c.meta) ? ' done' : ''}`} aria-current={!arts && sel === c.meta.id}
       onClick={() => openQuick(c.meta.id)} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && openQuick(c.meta.id)}
       onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, actions(c)) }}>
-      {c.meta.desk?.pinned ? <span className="spin-ic" title={t('Pinned')}><Stroke d={PIN} /></span> : <span className={`led on${working && !needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${needs ? '--warn' : working ? acctColor(c.meta.model.accountId) : deskArchived(c.meta) ? '--faint' : '--ok'})` }} />}
+      {c.meta.desk?.pinned ? <span className="spin-ic" title={t('Pinned')}><Stroke d={PIN} /></span> : (needs || working) && <span className={`led on${needs ? '' : ' pulse'}`} style={{ ['--sc' as any]: `var(${needs ? '--warn' : acctColor(c.meta.model.accountId)})` }} />}
       <span className="nm">{shown(c.meta.title)}{preview && <em>{needs ? t('Waiting for your permission') : preview}</em>}</span>
       {needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : working && <span className="chip" style={{ ['--cc' as any]: `var(${acctColor(c.meta.model.accountId)})` }}>{t('Working')}</span>}
       <button className="x more" aria-label={t('More actions')} title={t('More actions')} onClick={(e) => { e.stopPropagation(); menuAt(e.currentTarget, actions(c)) }}><Stroke d={MORE} /></button>
@@ -661,7 +664,9 @@ export function QuickList() {
       <button className="sfolder" aria-haspopup="menu" title={t('Collections and archive')} onClick={(e) => folders(e.currentTarget)}>{folderName(folder)}<Stroke d="M6 9l6 6 6-6" /></button>
       {ids.length > 0 && <input className="sfind" type="search" placeholder={t('Search {list}…', { list: folderName(folder) })} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />}
       <div className="sscroll">
-        {rows.map(row)}
+        {live.map(row)}
+        {old.length > 0 && <div className="sh">{t('Archived')}</div>}
+        {old.map(row)}
         {!rows.length && <p className="sempty">{needle ? t('No chat matches.') : folder === 'archived' ? t('Archived chats show here.') : folder === 'all' ? t('Chats outside any project show here, the quick bar’s too.') : t('No chats here yet.')}</p>}
       </div>
     </nav>

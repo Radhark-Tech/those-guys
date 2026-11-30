@@ -488,6 +488,11 @@ export function MeetingsView() {
         <div className="shead">
           <b>{t('Meetings')}</b>
           <span className="shbtns">
+            {sel.id != null && (
+              <button className="ib" title={t('Meetings home')} aria-label={t('Meetings home')} onClick={() => openMeeting(null)}>
+                <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M3 11l9-8 9 8M5 10v10h14V10M10 20v-6h4v6" /></svg>
+              </button>
+            )}
             <ImportButton />
             {canRecordMeetings && <NewButton title={t('Record a meeting')} onClick={() => set({ meetSel: { id: 'new' } })} />}
           </span>

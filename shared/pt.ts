@@ -936,6 +936,7 @@ export const PT: Record<string, string> = {
   'Codex has no {cmd} here. /help lists commands and skills. Custom prompts run as /prompts:<name>.': 'O Codex não tem {cmd} aqui. /help lista comandos e skills. Prompts personalizados rodam como /prompts:<nome>.',
   'Compacted. {agent} kept a summary of the conversation.': 'Compactado. O {agent} guardou um resumo da conversa.',
   'Compacted. The next turn starts a fresh session with a condensed summary of this chat.': 'Compactado. O próximo turno começa uma sessão nova com um resumo condensado deste chat.',
+  'Meetings home': 'Início das reuniões',
   'Refusing to touch {path}: it is outside the project': 'Recusando mexer em {path}: está fora do projeto',
   '{name} already exists': '{name} já existe',
   'Search failed': 'A busca falhou',

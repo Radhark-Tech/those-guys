@@ -168,7 +168,7 @@ function Viewer() {
 /** A sidebar header's "+ New" button, styled like the toolbar's .ib buttons. */
 export const NewButton = ({ title, onClick }: { title: string; onClick: () => void }) => (
   <button className="ib" style={{ ['--c' as any]: 'var(--brand)' }} title={title} onClick={onClick}>
-    <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>{t('New')}
+    <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg><span>{t('New')}</span>
   </button>
 )
 

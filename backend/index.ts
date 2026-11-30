@@ -55,8 +55,8 @@ import { freshPath, isWin, samePath, slash, wslOf } from './platform'
 import { getLang, langFor, setLang, t } from '../shared/i18n'
 import { fromWire, toWire } from '../shared/wire'
 
-/** PR and WSL paths still need the Bun runtime; normal project calls never reach these fallbacks. */
-const checkouts = () => chats.allChats().flatMap((m) => ((m.pr || m.ask) && m.cwd ? [m.cwd] : []))
+/** Folders chats work in outside their project (worktrees, PR checkouts, /add-dir): files there open like a project's. PR and WSL paths still need the Bun runtime; normal project calls never reach these fallbacks. */
+const checkouts = () => chats.allChats().flatMap((m) => [...(m.cwd ? [m.cwd] : []), ...(m.dirs ?? [])])
 const COLORS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db']
 let projects: Project[] = []
 const diskProjects = () => load<Project[]>('projects.json', []).map((p) => ({ ...p, path: slash(p.path) }))
