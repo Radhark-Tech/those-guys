@@ -92,11 +92,15 @@ jobs:
           if-no-files-found: error
       # Storage bills by the GB-hour: drop this OS's builds older than 4 days, but always keep the newest one
       - name: Prune old builds
+        # never fails the build: a concurrent run may delete first (404), fork/Dependabot tokens can't delete (403)
+        continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
-          gh api "repos/${{ github.repository }}/actions/artifacts?name=those-guys-${{ matrix.os }}&per_page=100" \
-            --jq "[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | reverse | .[1:][]
-                  | select(.created_at < \"$(date -u -d '4 days ago' +%FT%TZ 2>/dev/null || date -u -v-4d +%FT%TZ)\") | .id" |
-            while read -r id; do gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"; done
+          gh api --paginate "repos/$REPO/actions/artifacts?name=those-guys-${{ matrix.os }}&per_page=100" \
+            --jq '.artifacts[] | select(.expired == false) | [.created_at, .id] | @tsv' |
+            sort -r | tail -n +2 |
+            awk -v cutoff="$(jq -nr 'now - 4*86400 | todate')" '$1 < cutoff { print $2 }' |
+            while read -r id; do gh api -X DELETE "repos/$REPO/actions/artifacts/$id" || true; done
