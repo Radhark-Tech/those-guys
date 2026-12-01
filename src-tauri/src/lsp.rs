@@ -93,9 +93,10 @@ pub const SERVERS: &[Spec] = &[
     spec(
         "python",
         &["python"],
-        &["pyright-langserver", "basedpyright-langserver"],
+        // ty takes `server` instead: see command()
+        &["ty", "pyright-langserver", "basedpyright-langserver"],
         &["--stdio"],
-        "npm i -g pyright",
+        "uv tool install ty",
     ),
     spec(
         "go",
@@ -355,7 +356,8 @@ fn command(app: &tauri::AppHandle, server_id: &str) -> Option<(PathBuf, Vec<Stri
             .filter(|path| path.is_file());
         return Some((packaged.or_else(|| which(exe))?, args));
     }
-    Some((spec.programs.iter().find_map(|p| which(p))?, args))
+    let (program, name) = spec.programs.iter().find_map(|p| which(p).map(|b| (b, *p)))?;
+    Some((program, if name == "ty" { vec!["server".into()] } else { args }))
 }
 
 /// A program on the login PATH, or where Homebrew, cargo, go and npm put them.

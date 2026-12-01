@@ -33,7 +33,7 @@ const onPath = (programs: string[], args: string[]) => () => {
 export const SERVERS: Record<string, () => string[] | null> = {
   typescript: () => { const exe = tsExe(); return exe ? [exe, '--lsp', '--stdio'] : null },
   eslint: onPath(['vscode-eslint-language-server'], ['--stdio']),
-  python: onPath(['pyright-langserver', 'basedpyright-langserver'], ['--stdio']),
+  python: () => onPath(['ty'], ['server'])() ?? onPath(['pyright-langserver', 'basedpyright-langserver'], ['--stdio'])(),
   go: onPath(['gopls'], []),
   rust: onPath(['rust-analyzer'], []),
   terraform: onPath(['terraform-ls'], ['serve']),
