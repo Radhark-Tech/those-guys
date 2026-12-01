@@ -156,6 +156,9 @@ describe('Code theme', () => {
     expect(v['--c-status']).toBe('#007acc')
     expect(v['--term-bg']).toBe('#fff')
     expect(v['--muted']).toContain('color-mix')
+    expect(v['--on-brand']).toBeUndefined()
+    // `initial` drops any inherited --on-brand, so each var(--on-brand, X) falls back to its own X
+    expect(chromeVars({ 'button.background': '#0e639c' })['--on-brand']).toBe('initial')
     expect(paletteVars('nope')).toEqual({})
     expect(paletteVars('porcelain')['--pane']).toBe('#FFFFFF')
   })

@@ -8,7 +8,7 @@ import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane, copyRich, md } from '../panes/ChatPane'
 import DOMPurify from 'dompurify'
 import { marked as mdHtml } from 'marked'
-import { bubbles, fromNotes, lineAt, spoken, type Bubble } from './bubbles'
+import { bubbles, fromNotes, lineAt } from './bubbles'
 import { lineCuts, useAudio, WAVE, type Cut } from './Audio'
 import { again, labelStats } from './launcher'
 import { tint, TINTS, labelColor, setLabelColor, ComingUp, CalendarSettings, EventLine, EventNotes, useNow, record, hm, pick, CAL, VIDEO, MIC } from './Calendar'
@@ -1148,42 +1148,6 @@ function AutoBan({ m, model, has, summarize, pick }: { m: Meeting; model: ModelC
 
 const TgSpin = () => <span className="tgspin" aria-hidden>tg</span>
 
-/**
- * An in-person meeting, once stopped: the names an agent put on its lines from what was said. Only what it wasn't sure of is listed
- * (a guess, or one of two), each settled in a click; lines nobody could place stay "Someone" in the transcript, where any name can be changed.
- */
-function WhoSaid({ m, lines, why, set, menu, jump, name }: { m: Meeting; lines: Bubble[]; why: Record<string, { why?: string; or?: string }>; set: (at: string, name: string) => void; menu: (el: Element, at: string) => void; jump: (at: string) => void; name: () => void }) {
-  const none = lines.filter((l) => l.who === 'room').length
-  if (m.named === 'running') return <div className="mwhos"><p><TgSpin />{t('Putting the names on the transcript, from what was said…')}</p></div>
-  if (m.named !== 'done') return none ? <div className="mwhos"><p>{t('The transcript has no names yet.')}<button className="btn" onClick={name}>{t('Put names on')}</button></p></div> : null
-  const guesses = lines.filter((l) => l.guess)
-  if (!guesses.length && !none) return null
-  const first = (n: string) => n.split(' ')[0]
-  return (
-    <div className="mwhos">
-      <div className="hd"><b>{t('Who said what')}</b><small>{t('{n} of {all} lines named', { n: lines.length - none, all: lines.length })}</small></div>
-      {guesses.slice(0, 4).map((l, i) => {
-        const or = why[l.at]?.or
-        return (
-          <div key={l.at + i} className="row">
-            <button className="at" title={t('Where it was said')} onClick={() => jump(l.at)}>{l.at.replace(/^00:/, '')}</button>
-            <span><q>{l.text}</q>{why[l.at]?.why && <small>{why[l.at].why}</small>}</span>
-            {or && or !== l.name
-              ? <><button className="btn" onClick={() => set(l.at, l.name!)}>{first(l.name!)}</button><button className="btn" onClick={() => set(l.at, or)}>{first(or)}</button></>
-              : <><button className="btn" onClick={() => set(l.at, l.name!)}>{t('Yes, {name}', { name: first(l.name!) })}</button><button className="btn" onClick={(e) => menu(e.currentTarget, l.at)}>{t('Someone else')}</button></>}
-          </div>
-        )
-      })}
-      {(guesses.length > 4 || none > 0) && (
-        <p className="ft">
-          {guesses.length > 4 && t('More guesses in the transcript: {n}.', { n: guesses.length - 4 })}{' '}
-          {none > 0 && t('Lines with no name: {n}. The summary says “the team” for those. Click a name in the transcript to change it.', { n: none })}
-        </p>
-      )}
-    </div>
-  )
-}
-
 function Detail({ m }: { m: Meeting }) {
   const live = useApp((s) => (s.meetLive?.id === m.id ? s.meetLive : null))
   const busy = useApp((s) => !!s.meetLive) // another one recording
@@ -1209,10 +1173,9 @@ function Detail({ m }: { m: Meeting }) {
       opened.current = true
     }).catch((err) => toast(errText(err)))
   }, [m.id, m.title, live?.status, summaryBusy, askBusy, m.chatIds.summary, editing, m.named]) // a rename rewrites the transcript's heading; an edit may rewrite actions.json; names go on an in-person one's lines
-  // in person: who said a line, set by hand (its "Who said what", or the name on the line)
+  // in person: who said a line, set by hand (the name on the line)
   const setWho = (at: string, name: string) => void call('meetings:who', m.id, at, name).then(() => call('meetings:get', m.id)).then(setDoc).catch((err) => toast(errText(err)))
   const whoMenu = (el: Element, at: string) => menuAt(el, [...(doc?.who?.people ?? []).map((p) => ({ label: p, onClick: () => setWho(at, p) })), { label: t('Nobody in particular'), onClick: () => setWho(at, '') }])
-  const lines = useMemo(() => (m.room ? spoken(doc?.transcript ?? '') : []), [doc?.transcript, !m.room])
   useEffect(() => window.tg.on((ch, p) => {
     if (ch === 'meeting:snapshot' && p.id === m.id) setDoc((d) => d && !d.snapshots.includes(p.file) ? { ...d, snapshots: [...d.snapshots, p.file].sort() } : d)
   }), [m.id])
@@ -1535,7 +1498,6 @@ function Detail({ m }: { m: Meeting }) {
                 <h3>{shown(m.title)}</h3>
                 <small>{new Date(m.startedAt).toLocaleDateString(dateLocale(), { weekday: 'long', month: 'long', day: 'numeric' })}{m.label && ` · ${shown(m.label)}`}{m.from && ` · ${t('Shared by {name}', { name: m.from.name })}`}</small>
               </div>
-              {m.room && !live && doc?.who && <WhoSaid m={m} lines={lines} why={doc.who.why} set={setWho} menu={whoMenu} jump={jumpTo} name={() => withModel((x) => void call('meetings:names', m.id, x).catch((err) => toast(errText(err))))} />}
               {doc && (
                 <div className="mnotes" hidden={showSummary}>
                   <NotesPad id={m.id} text={doc.notes} live={!!live} onSaved={(notes) => setDoc((d) => d && { ...d, notes })} />

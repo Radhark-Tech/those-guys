@@ -953,7 +953,7 @@ app.ready().then(() => {
   prs.setProjects(() => projects)
   worktrees.setProjectLookup((id) => projects.find((p) => p.id === id))
   sync.onSettings((p) => (prefsChanged(p), chats.send('prefs:changed', p))) // another computer's
-  chats.onTurnEnd(sync.syncLater)
+  chats.onTurnEnd((id) => (sync.syncLater(), prs.testEnded(id)))
   chats.armSchedules()
   registerIpc()
   if (getPrefs().mcp || mcp.devBuild) mcp.startMcp(mcpDeps)

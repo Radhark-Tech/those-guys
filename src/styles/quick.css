@@ -34,7 +34,7 @@ html.quick body { background:var(--pane) }
 .qchip .g { width:12px; height:12px }
 .qchip b { color:var(--text); font-weight:600; overflow:hidden; text-overflow:ellipsis }
 .qchip .led { --sc:var(--ok) }
-.qsend { width:30px; height:30px; border-radius:8px; display:grid; place-items:center; background:var(--claude); color:#fff; flex:none; margin-left:4px }
+.qsend { width:30px; height:30px; border-radius:8px; display:grid; place-items:center; background:var(--claude); color:var(--on-brand, #fff); flex:none; margin-left:4px }
 .qsend.off { background:var(--raised); color:var(--faint) }
 .qsend .g { width:15px; height:15px; stroke-width:2.2 }
 

@@ -145,7 +145,7 @@ function append(id: string, entry: LogEntry) {
   if (entry.t === 'user' && !isCmd(entry.text) && !SHIP_TURN.test(entry.text)) (retitleSoon(id), void describe(id, entry.text))
   if (entry.t === 'turn_end') {
     void flushAppends().catch(() => {})
-    turnEnded()
+    turnEnded(id)
   }
   const needs = entry.t === 'permission' || entry.t === 'question' || entry.t === 'plan'
   if (needs) notifyNeeded(id, entry)
@@ -449,8 +449,8 @@ export async function recap(id: string): Promise<Recap | null> {
 
 /* ---------- sync (sync.ts): a chat travels as its log plus the meta that isn't tied to this computer ---------- */
 
-let turnEnded = () => {}
-export const onTurnEnd = (f: () => void) => (turnEnded = f)
+let turnEnded = (_id: string) => {}
+export const onTurnEnd = (f: (id: string) => void) => (turnEnded = f)
 export const allChats = () => Object.values(all())
 export const isBusy = (id: string) => !!running.get(id)?.busy || starting.has(id) || handing.has(id)
 export const flushLogs = () => flushAppends()

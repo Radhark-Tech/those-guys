@@ -5,12 +5,6 @@ export type Bubble = { who: 'me' | 'them' | 'room' | 'name'; at: string; text: s
 const speaker = (label: string): Pick<Bubble, 'who' | 'name' | 'guess'> =>
   label === 'Me' ? { who: 'me' } : label === 'Them' ? { who: 'them' } : label === 'Room' ? { who: 'room' } : { who: 'name', name: label.replace(/\?$/, ''), ...(label.endsWith('?') && { guess: true as const }) }
 
-/** An in-person meeting's lines, one each (not joined into bubbles): what its "Who said what" lists and fixes. */
-export const spoken = (transcript: string): Bubble[] => transcript.split('\n').flatMap((l) => {
-  const m = LINE.exec(l.trim())
-  return m ? [{ ...speaker(m[1]), at: m[2], text: m[3] }] : []
-})
-
 /** The indices of the items at the latest time at or before `at` (`ats`: their times): a long line is several bubbles with one time. */
 export function lineAt(ats: string[], at: string): number[] {
   const t = ats.reduce((m, a) => (a && a <= at && a > m ? a : m), '')

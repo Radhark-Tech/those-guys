@@ -51,7 +51,7 @@ code, pre, .mono { font-family:var(--mono) }
 .tab { display:grid; justify-items:center; gap:1px; font-size:10px; color:var(--faint); position:relative; padding:3px 0; text-align:center }
 .tab.cur { color:var(--text) }
 .tab.hub > .i { width:40px; height:40px; padding:10px; margin-top:-14px; border-radius:50%; background:var(--pane); border:1px solid var(--line); color:var(--muted); box-shadow:0 2px 8px color-mix(in srgb, var(--text) 10%, transparent) }
-.tab.hub.cur > .i { background:var(--brand); border-color:var(--brand); color:#fff }
+.tab.hub.cur > .i { background:var(--brand); border-color:var(--brand); color:var(--on-brand, #fff) }
 .tab.hub .n { top:-14px; left:calc(50% + 10px) }
 .tab .n { position:absolute; top:-2px; left:calc(50% + 5px); min-width:15px; height:15px; padding:0 4px; border-radius:99px; background:var(--warn); color:#111; font:700 9.5px/15px var(--sans); text-align:center }
 
@@ -144,7 +144,7 @@ code, pre, .mono { font-family:var(--mono) }
 .field { flex:1; min-height:34px; max-height:140px; border:1px solid var(--line2); background:var(--pane); color:var(--text); border-radius:17px; padding:7px 12px; font:16px/1.25 var(--sans); resize:none; outline:none } /* 16px: iOS doesn't zoom in */
 .field:focus { border-color:var(--brand) }
 .round { width:34px; height:34px; border-radius:50%; display:grid; place-items:center; color:var(--muted); flex:none }
-.round.send { background:var(--brand); color:#fff }
+.round.send { background:var(--brand); color:var(--on-brand, #fff) }
 .round.stop { background:var(--err); color:#fff }
 .round.rec { background:var(--rec); color:#fff; box-shadow:0 0 0 4px color-mix(in srgb, var(--rec) 25%, transparent) }
 
@@ -157,7 +157,7 @@ code, pre, .mono { font-family:var(--mono) }
 .r.mdl .opts { width:100%; padding-top:6px }
 
 /* new chat button over the chat list */
-.fab { position:fixed; right:16px; bottom:calc(72px + var(--safe-b)); width:52px; height:52px; border-radius:16px; display:grid; place-items:center; background:var(--brand); color:#fff; box-shadow:0 4px 14px color-mix(in srgb, var(--brand) 35%, transparent); z-index:2 }
+.fab { position:fixed; right:16px; bottom:calc(72px + var(--safe-b)); width:52px; height:52px; border-radius:16px; display:grid; place-items:center; background:var(--brand); color:var(--on-brand, #fff); box-shadow:0 4px 14px color-mix(in srgb, var(--brand) 35%, transparent); z-index:2 }
 .fab .i { width:22px; height:22px; stroke-width:2 }
 .fab ~ .body, .body:has(~ .fab) { padding-bottom:76px }
 
@@ -166,7 +166,7 @@ code, pre, .mono { font-family:var(--mono) }
 .sw-tog { width:38px; height:22px; border-radius:11px; background:var(--line2); position:relative; flex:none; transition:background .15s }
 .sw-tog::after { content:''; position:absolute; top:2px; left:2px; width:18px; height:18px; border-radius:50%; background:#fff; transition:transform .15s }
 .sw-tog.on { background:var(--brand) }
-.sw-tog.on::after { transform:translateX(16px) }
+.sw-tog.on::after { transform:translateX(16px); background:var(--on-brand, #fff) }
 .seg.off, .skins:has(.skin:disabled) { opacity:.5 }
 .skins { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px; padding:4px 12px 8px }
 .skin { display:grid; gap:5px; justify-items:center; font-size:11.5px; color:var(--muted); padding:6px 4px; border-radius:10px; border:1.5px solid transparent }
@@ -246,7 +246,7 @@ code, pre, .mono { font-family:var(--mono) }
 .hello p { margin:6px 0 0; color:var(--muted); font-size:13.5px }
 .askbox { display:flex; align-items:center; gap:10px; min-height:52px; padding:0 8px 0 16px; border-radius:16px; background:var(--pane); border:1px solid var(--line); color:var(--muted); font-size:14px; box-shadow:0 1px 0 color-mix(in srgb, var(--text) 4%, transparent) }
 .askbox > span:first-child { flex:1 }
-.askbox .go { width:36px; height:36px; border-radius:50%; display:grid; place-items:center; background:var(--brand); color:#fff }
+.askbox .go { width:36px; height:36px; border-radius:50%; display:grid; place-items:center; background:var(--brand); color:var(--on-brand, #fff) }
 .askbox:active { background:var(--raised) }
 .tiles { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px }
 .tile { background:var(--pane); border-radius:14px; padding:12px 14px; display:grid; gap:3px; min-height:72px; align-content:start }

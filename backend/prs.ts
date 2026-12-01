@@ -851,15 +851,52 @@ export async function buildReview(repo: string, n: number, model: ModelChoice, n
 /* ---------- testing it: a chat in the checkout ---------- */
 
 /** together: the user says what to check, the agent does it; alone: it runs the plan and reports. Both keep evidence. */
-export function testPrompt(d: PrDetail, g: ReviewGuide | undefined, mode: TestMode) {
+/** What the guide learned of the PR, so the test starts from the review: its intent, what changes where, and the bugs it suspects (not the dismissed ones). */
+function guideContext(g: ReviewGuide, dropped: string[], together: boolean) {
+  const out = new Set(dropped)
+  const bugs = g.steps.flatMap((s) => s.checks).filter((c) => c.priority !== undefined && !out.has(suggestionKey({ path: c.file, title: c.title ?? '' })))
+  return [
+    '', 'From the review guide the user read:', ...(g.purpose ? [`Intent: ${g.purpose}`] : []), g.overview,
+    '', 'What it changes:', ...g.steps.map((s) => `- ${s.title}${s.files.length ? ` (${s.files.join(', ')})` : ''}`),
+    ...(bugs.length ? ['', together ? 'Bugs the guide suspects, for reference:' : 'Bugs the guide suspects; check whether they happen:', ...bugs.map((c) => `- P${c.priority} ${c.title ?? ''}: ${c.claim} (${c.file}${c.line ? `:${c.line}` : ''})`)] : []),
+  ]
+}
+
+/** The hand steps (1-based) a test report says passed: its last line, exactly "PASSED: 1, 3"; anything else ticks nothing. */
+export function passedSteps(report: string, count: number): number[] {
+  const last = report.trim().split('\n').at(-1) ?? ''
+  const m = last.match(/^\W*PASSED:\W*((?:\d+\s*,\s*)*\d+)\W*$/)
+  return [...new Set(m?.[1].split(',').map(Number) ?? [])].filter((i) => i >= 1 && i <= count)
+}
+
+/** A test chat's turn ended: the hand steps its report says passed get ticked in the plan, so nobody tests them again. */
+export function testEnded(id: string) {
+  try {
+    const pr = allChats().find((m) => m.id === id)?.pr
+    if (!pr) return
+    const s = getState(pr.repo, pr.number)
+    // only an agent testing alone, on the plan it was given, and from this turn's reply
+    if (s.testChatId !== id || !s.testSteps || JSON.stringify(s.testSteps) !== JSON.stringify(s.guide?.tests.manual)) return
+    const log = logOf(id)
+    const report = log.slice(log.findLastIndex((e) => e.t === 'user') + 1).findLast((e) => e.t === 'text')
+    const passed = report?.t === 'text' ? passedSteps(report.text, s.testSteps.length) : []
+    if (passed.length) mark(pr.repo, pr.number, { done: Object.fromEntries(passed.map((i) => [`t${i - 1}`, true])) })
+  } catch (e) {
+    log('prs:testEnded', String((e as Error)?.message ?? e))
+  }
+}
+
+export function testPrompt(d: PrDetail, g: ReviewGuide | undefined, mode: TestMode, dropped: string[] = []) {
   const lang = `Write to the user in ${reviewLang(d.repo)}.`
   const evidence = `Keep evidence in the Artifacts folder under pr-${d.number}-test/: a screenshot of what you saw (screencapture on macOS, or a headless browser for a web page) and the log or command output that proves a result, each named after its check, like 01-sign-in.png and 01-sign-in.log.`
   const mock = "If a check needs a backend or API response you can't get here (a service that's down, needs credentials, or data in a shape you need, like several plans of different lengths), mocking that response is fine, in the app's network layer or with the browser's request interception, never in the PR's code. Ask the user before mocking, saying what you'd mock and why, and mark which checks ran on mocked data."
   const manual = g?.tests.manual.map((m, i) => `${i + 1}. ${m}`) ?? []
+  const ctx = g ? guideContext(g, dropped, mode === 'together') : []
   if (mode === 'together') return [
     `Test PR #${d.number} "${d.title}" (${d.repo}) together with the user, in this folder, its checkout (${d.head} into ${d.base}).`,
     '',
     "First get it ready to try: install and build it, start it if it runs, and say how to reach it. Then wait for the user: they say what to check, you do it and say plainly whether it passed. " + evidence + ' ' + mock + " Don't change the PR's code. " + lang,
+    ...ctx,
     ...(manual.length ? ['', 'Their test plan, for reference:', ...manual] : []),
   ].join('\n')
   return [
@@ -868,9 +905,12 @@ export function testPrompt(d: PrDetail, g: ReviewGuide | undefined, mode: TestMo
     ...(g
       ? [g.tests.agent, ...(g.tests.run?.length ? ['', 'To run it:', ...g.tests.run.map((c) => `  ${c}`)] : []), '', 'Steps a person would check by hand:', ...manual]
       : ['Work out how to build and run it from the repo (README, package.json, Makefile...), then exercise what the PR changes. Its description:', d.body.trim() || '(none)']),
+    ...ctx,
     '',
     `Build and run it here and use it the way a user would. ${evidence} ${mock}`,
     "End with a table of each check: passed, failed or couldn't check, and its evidence files. Then what failed with how to reproduce, and what the PR promises that you couldn't check. Don't change the PR's code. " + lang,
+    // read by testEnded: the steps that passed get ticked in the plan
+    ...(manual.length ? ['Then, as the very last line, the numbers of the steps a person would check by hand that passed for sure, in English like this: PASSED: 1, 3 (or PASSED: none).'] : []),
   ].join('\n')
 }
 
@@ -885,8 +925,8 @@ export async function testChat(repo: string, n: number, model: ModelChoice, mode
   const d = await getPr(repo, n)
   const s = getState(repo, n)
   const meta = createChat(p.id, { ...model, model: resolveModel(account, model.model).model }, 'auto', { title: `Test · PR #${n}`, cwd, pr: { repo, number: n } })
-  putState(repo, n, { ...s, testChatId: meta.id })
-  sendSafe(meta.id, testPrompt(d, s.guide, mode))
+  putState(repo, n, { ...s, testChatId: meta.id, testSteps: mode === 'alone' && s.guide?.tests.manual.length ? s.guide.tests.manual : undefined })
+  sendSafe(meta.id, testPrompt(d, s.guide, mode, s.dropped))
   return meta.id
 }
 

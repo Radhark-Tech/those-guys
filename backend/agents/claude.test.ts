@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: vi.fn() }))
-import { inbox, planOnly, runClaude, workflowOf, type Live, type RunOptions } from './claude'
+import { chromeByDefault, inbox, planOnly, runClaude, workflowOf, type Live, type RunOptions } from './claude'
 import type { AgentEvent } from '../../shared/types'
 
 const msg = (content: string) => ({ type: 'user' as const, message: { role: 'user' as const, content }, parent_tool_use_id: null, session_id: '' })
@@ -247,3 +247,21 @@ test('a command the turn waits for gets no background card; one that outlives it
   expect(bgs.map((b) => [b.id, b.status])).toEqual([['c2', 'running'], ['c2', 'completed']])
 })
 
+test('Claude in Chrome "Enabled by default" turns on CLAUDE_CODE_ENABLE_CFC, which an SDK session needs to connect Chrome', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const dir = mkdtempSync(join(tmpdir(), 'cfc-'))
+  const account = { id: 'a', provider: 'claude', configDir: dir } as any
+  expect(chromeByDefault(account)).toBe(false) // no config yet
+  writeFileSync(join(dir, '.claude.json'), '{"claudeInChromeDefaultEnabled": false}')
+  expect(chromeByDefault(account)).toBe(false)
+  writeFileSync(join(dir, '.claude.json'), '{"claudeInChromeDefaultEnabled": true}')
+  expect(chromeByDefault(account)).toBe(true)
+  let env: any
+  vi.mocked(query).mockImplementation(((args: any) => ((env = args.options.env), (async function* () {
+    yield { type: 'result', subtype: 'success', total_cost_usd: 0 }
+  })())) as any)
+  await runClaude({ ...options(), account })
+  expect(env.CLAUDE_CODE_ENABLE_CFC).toBe('1')
+})

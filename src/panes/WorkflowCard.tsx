@@ -38,7 +38,7 @@ function Orbit() {
   const f = `url(#${g})`
   return (
     <svg className="wforbit" viewBox="0 0 24 24" aria-hidden>
-      <defs><linearGradient id={g} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#A855F7" /><stop offset=".5" stopColor="#EC4899" /><stop offset="1" stopColor="#FB923C" /></linearGradient></defs>
+      <defs><linearGradient id={g} x1="0" y1="0" x2="1" y2="1"><stop offset="0" style={{ stopColor: 'var(--glow, #A855F7)' }} /><stop offset=".5" style={{ stopColor: 'var(--glow, #EC4899)' }} /><stop offset="1" style={{ stopColor: 'var(--glow-b, #FB923C)' }} /></linearGradient></defs>
       <g fill="none" stroke={f} strokeWidth="1.6">
         <ellipse cx="12" cy="12" rx="9" ry="4" opacity=".5" />
         <ellipse cx="12" cy="12" rx="9" ry="4" opacity=".5" transform="rotate(60 12 12)" />

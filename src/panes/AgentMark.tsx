@@ -9,8 +9,12 @@ const CLAWD = 'M3 0h12v2H3zM3 2h2v2H3zM6 2h6v2H6zM13 2h2v2h-2zM1 4h16v2H1zM3 6h1
  * so it can move. Each part is a list of [fill, path].
  */
 type Part = keyof typeof CX
+// --pet / --pet-eye: a palette can repaint it (NeyHub: lime, dark eyes and outlines, the white highlight kept); otherwise its own blues
+const OUTLINE = ['#262f66', '#34418f']
+const petFill = (part: Part, fill: string) =>
+  fill === '#f0fbff' ? fill : `var(${part === 'eyes' || OUTLINE.includes(fill) ? '--pet-eye' : '--pet'}, ${fill})`
 const Px = ({ part, className }: { part: Part; className?: string }) => (
-  <g className={className}>{CX[part].map(([fill, d]) => <path key={fill} fill={fill} d={d} />)}</g>
+  <g className={className}>{CX[part].map(([fill, d]) => <path key={fill} style={{ fill: petFill(part, fill) }} d={d} />)}</g>
 )
 
 type Provider = P | undefined
@@ -97,6 +101,8 @@ export function AgentPet({ provider }: { provider: Provider }) {
     <svg className="pet" viewBox="0 -3 18 14" shapeRendering="crispEdges" aria-hidden>
       <g className="bob" fill="currentColor">
         <path d="M3 0h12v2H3zM3 2h2v2H3zM6 2h6v2H6zM13 2h2v2h-2zM3 4h12v2H3zM3 6h12v2H3z" />
+        {/* the eyes are holes; NeyHub fills them dark (white holes get lost in a lime body) */}
+        <path d="M5 2h1v2H5zM12 2h1v2h-1z" style={{ fill: 'var(--pet-eye, transparent)' }} />
         <rect className="lid" x="5" y="2" width="1" height="2" />
         <rect className="lid" x="12" y="2" width="1" height="2" />
         <rect className="arm" x="1" y="4" width="2" height="2" />
@@ -154,7 +160,7 @@ export function AgentLogo({ provider }: { provider: Provider }) {
     )
   return (
     <svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden>
-      <path d={CLAUDE_LOGO} fill="#D97757" />
+      <path d={CLAUDE_LOGO} style={{ fill: 'var(--spark, #D97757)' }} />
     </svg>
   )
 }

@@ -1,7 +1,7 @@
 import { call, errText } from '../api'
 import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, shown, toast, defaultModel, acctColor, parseWs, tabsOf, codePid, codeTrees, type AppState, type Pane, type Session, type Side as WinSide } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, mapLeaves, type Node, type Side } from '../panes/tree'
-import { AGENT_NAME, CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, type CalEvent, type Provider, type MeetingLang, type MeetingState, type ChatMeta, type DeskCollection, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
+import { AGENT_NAME, CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, surfaceVars, type CalEvent, type Provider, type MeetingLang, type MeetingState, type ChatMeta, type DeskCollection, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
 import { disposeTerm, getTerm } from '../panes/terms'
 import { closeProjectCode } from '../code/lifecycle'
 import { loadLook } from '../look'
@@ -38,10 +38,9 @@ export function applyLight(l: LightTheme | undefined) {
 export const isDark = () => (document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark'
 
 // The non-default palettes as CSS, from the shared table: each takes over the surfaces while its mode is showing.
-const vars = (p: Surfaces) => Object.entries(p).map(([k, v]) => `--${k}:${v}`).join(';')
 const paletteCss = (mode: 'light' | 'dark', list: Record<string, Surfaces>) =>
   Object.entries(list).slice(1).map(([n, p]) =>
-    `@media (prefers-color-scheme: ${mode}) { :root[data-${mode}="${n}"]:not([data-theme="${mode === 'dark' ? 'light' : 'dark'}"]) { ${vars(p)} } }\n:root[data-${mode}="${n}"][data-theme="${mode}"] { ${vars(p)} }`)
+    `@media (prefers-color-scheme: ${mode}) { :root[data-${mode}="${n}"]:not([data-theme="${mode === 'dark' ? 'light' : 'dark'}"]) { ${surfaceVars(p)} } }\n:root[data-${mode}="${n}"][data-theme="${mode}"] { ${surfaceVars(p)} }`)
 document.head.append(Object.assign(document.createElement('style'), { textContent: [...paletteCss('light', LIGHT_THEMES), ...paletteCss('dark', DARK_THEMES)].join('\n') }))
 
 export async function boot() {

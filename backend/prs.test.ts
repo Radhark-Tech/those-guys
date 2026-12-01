@@ -3,14 +3,14 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-const fake = vi.hoisted(() => ({ home: '/nowhere', prefs: {} as Record<string, unknown>, rule: '', chats: [] as { id: string; projectId: string; cwd?: string }[] }))
+const fake = vi.hoisted(() => ({ home: '/nowhere', prefs: {} as Record<string, unknown>, rule: '', chats: [] as { id: string; projectId: string; cwd?: string; pr?: { repo: string; number: number } }[], logs: {} as Record<string, { t: string; text?: string }[]> }))
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), homedir: () => fake.home }))
 vi.mock('../sidecar/host', () => ({ desktop: {} }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => (id === 'a' ? { id, provider: 'claude', label: 'a' } : undefined) }))
 vi.mock('./agents/models', () => ({ resolveModel: (_a: unknown, id: string) => ({ model: id }) }))
 vi.mock('./agents/claude', () => ({ runClaude: vi.fn() }))
 vi.mock('./agents/codex', () => ({ runCodex: vi.fn() }))
-vi.mock('./chats', () => ({ cheapOnce: async () => fake.rule, send: () => {}, createChat: vi.fn(), sendSafe: vi.fn(), isBusy: (id: string) => id === 'busy', allChats: () => fake.chats }))
+vi.mock('./chats', () => ({ cheapOnce: async () => fake.rule, send: () => {}, createChat: vi.fn(), sendSafe: vi.fn(), isBusy: (id: string) => id === 'busy', allChats: () => fake.chats, logOf: (id: string) => fake.logs[id] ?? [] }))
 vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
 const gh = vi.hoisted(() => vi.fn())
 vi.mock('./sync', () => ({ gh, ghRaw: gh }))
@@ -18,7 +18,7 @@ vi.mock('./log', () => ({ log: () => {} }))
 import { runClaude } from './agents/claude'
 import { searchWords } from '../shared/types'
 import { parseDiff } from '../src/review/diff'
-import { base, buildGuide, checkOf, discussion, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, getMemory, getRepoLang, setRepoLang, setMemory, reviewPrompt, againstRules, mark, mergePrs, withSizes, parseGuide, parseSuggestions, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt, waiting } from './prs'
+import { base, buildGuide, checkOf, discussion, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, getMemory, getRepoLang, setRepoLang, setMemory, reviewPrompt, againstRules, mark, mergePrs, withSizes, parseGuide, parseSuggestions, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt, passedSteps, testEnded, waiting } from './prs'
 
 const found = (repo: string, number: number, updatedAt: string) => ({ number, title: `t${number}`, repository: { nameWithOwner: repo }, author: { login: 'ana' }, updatedAt, url: '', isDraft: false })
 
@@ -240,6 +240,42 @@ describe('prs', () => {
     expect(alone).toMatch(/run it[\s\S]*1\. sign in[\s\S]*table/)
     expect(together).toMatch(/wait for the user[\s\S]*1\. sign in/)
     expect(together).not.toMatch(/run it/)
+  })
+  it("gives the test the guide's context and reads back which hand steps passed", () => {
+    const d = { number: 12, title: 't', repo: 'a/x', head: 'h', base: 'main', body: '' } as Parameters<typeof testPrompt>[0]
+    const bug = { title: 'Leaks', claim: 'the token shows', file: 'a.ts', line: 3, priority: 1 }, gone = { ...bug, title: 'Old', file: 'b.ts' }
+    const g = { headSha: 's', purpose: 'Sign in faster', overview: 'o', steps: [{ title: 'Auth', text: [], files: ['a.ts'], checks: [bug, gone] }], tests: { manual: ['sign in', 'sign out'], agent: 'run it' } }
+    const alone = testPrompt(d, g, 'alone', ['b.ts — Old'])
+    expect(alone).toMatch(/Intent: Sign in faster[\s\S]*- Auth \(a\.ts\)[\s\S]*P1 Leaks: the token shows \(a\.ts:3\)[\s\S]*PASSED: 1, 3/)
+    expect(alone).not.toMatch(/Old/)
+    expect(testPrompt(d, g, 'together')).toMatch(/Intent: Sign in faster/)
+    expect(passedSteps('| 1 | ok |\nPASSED: 1, 3, 3, 9\n', 3)).toEqual([1, 3])
+    expect(passedSteps('**PASSED:** 2', 3)).toEqual([2])
+    expect(passedSteps('PASSED: none', 3)).toEqual([])
+    expect(passedSteps('PASSED: 1, 3 (2 needs credentials)', 3)).toEqual([]) // not exactly the line: nothing ticked
+    expect(passedSteps('Passed: 2 checks', 3)).toEqual([])
+    expect(passedSteps('PASSED: 1\nthen a note', 3)).toEqual([]) // not the last line
+  })
+  it('ticks the hand steps an alone test passed, on the plan it was given, from the turn that just ended', () => {
+    fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
+    mkdirSync(join(fake.home, 'those-guys', 'reviews', 'acme', 'app'), { recursive: true })
+    const manual = ['a', 'b', 'c']
+    const put = (x: object) => writeFileSync(base('acme/app', 5) + '.json', JSON.stringify({ done: {}, notes: {}, guide: { headSha: 's', overview: 'o', steps: [], tests: { manual, agent: 'x' } }, testChatId: 'c1', ...x }))
+    fake.chats = [{ id: 'c1', projectId: 'p', pr: { repo: 'acme/app', number: 5 } }]
+    fake.logs.c1 = [{ t: 'user', text: 'go' }, { t: 'text', text: 'report\nPASSED: 1, 3' }]
+    put({ testSteps: manual })
+    testEnded('c1')
+    expect(getState('acme/app', 5).done).toEqual({ t0: true, t2: true })
+    put({}) // together: no plan given
+    testEnded('c1')
+    expect(getState('acme/app', 5).done).toEqual({})
+    put({ testSteps: ['old'] }) // the guide was rewritten since
+    testEnded('c1')
+    expect(getState('acme/app', 5).done).toEqual({})
+    put({ testSteps: manual })
+    fake.logs.c1.push({ t: 'user', text: 'and now?' }) // a follow-up whose turn wrote no text
+    testEnded('c1')
+    expect(getState('acme/app', 5).done).toEqual({})
   })
   it('gives a reply that is no guide one more turn in its session to fix it', async () => {
     const { dirs, git } = await fixture()

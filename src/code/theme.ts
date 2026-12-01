@@ -10,8 +10,15 @@ const LIGHT: typeof DARK = {
   claude: '#E4572E', codex: '#3A4FE0', gemini: '#00A08A', dev: '#C28A00', tunnel: '#0A84D6', db: '#C026D3',
   brand: '#E0217A', ok: '#16A34A', warn: '#C27A00', err: '#E11D48',
 }
+/** Editor theme id of a palette: its name, except a dark one sharing its name with a light one (NeyHub) gets `-dark`. */
+const editorId = (n: string, dark: boolean) => (dark && n in LIGHT_THEMES ? `${n}-dark` : n)
+/** The palette and mode behind an editor theme id: `editorId` the other way round. */
+export function paletteOf(id: string): { name: string; dark: boolean } {
+  const base = id.replace(/-dark$/, '')
+  return base !== id && editorId(base, true) === id ? { name: base, dark: true } : { name: id, dark: !(id in LIGHT_THEMES) }
+}
 const ALL = [
-  ...Object.entries(DARK_THEMES).map(([n, p]) => ({ n, dark: true, c: { ...DARK, ...p } })),
+  ...Object.entries(DARK_THEMES).map(([n, p]) => ({ n: editorId(n, true), dark: true, c: { ...DARK, ...p } })),
   ...Object.entries(LIGHT_THEMES).map(([n, p]) => ({ n, dark: false, c: { ...LIGHT, ...p } })),
 ]
 
@@ -99,7 +106,7 @@ function theme(name: string, c: Surfaces & typeof DARK, dark: boolean) {
       { scope: ['meta.function.decorator', 'entity.name.function.decorator', 'punctuation.definition.decorator'], settings: { foreground: c.gemini } },
       { scope: ['keyword.operator.logical.python'], settings: { foreground: c.codex } },
       { scope: ['support.function.magic', 'support.variable.magic'], settings: { foreground: c.tunnel } },
-      { scope: ['constant.character.format.placeholder', 'storage.type.format'], settings: { foreground: c.brand } },
+      { scope: ['constant.character.format.placeholder', 'storage.type.format'], settings: { foreground: (dark ? DARK : LIGHT).brand } }, // syntax keeps the mode's pink, even under a palette with its own brand
     ],
     semanticTokenColors: {
       'function': c.tunnel,
@@ -116,10 +123,12 @@ function theme(name: string, c: Surfaces & typeof DARK, dark: boolean) {
   }
 }
 
-const root = document.documentElement.dataset
 /** The app's own palettes, also offered as editor themes. */
 export const APP_THEMES = ALL.map(({ n, dark }) => ({ id: `app:${n}`, label: `those guys ${n}`, uiTheme: dark ? 'vs-dark' : 'vs' }))
-export const themeName = (dark: boolean) => `those guys ${dark ? (root.dark ?? 'indigo') : (root.light ?? 'porcelain')}`
+export function themeName(dark: boolean) {
+  const root = document.documentElement.dataset // read on call: codeTheme imports this module where there is no DOM
+  return `those guys ${dark ? editorId(root.dark ?? 'indigo', true) : (root.light ?? 'porcelain')}`
+}
 
 export const THEME_EXTENSION = {
   config: {

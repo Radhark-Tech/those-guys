@@ -180,6 +180,20 @@ const inWsl = (cwd: string) => (s: SpawnOptions) => {
 const envOf = (a: Account) => ({ ...(process.env as Record<string, string>), ...(a.configDir ? { CLAUDE_CONFIG_DIR: a.configDir } : {}) })
 
 /**
+ * Claude in Chrome's "Enabled by default" (claudeInChromeDefaultEnabled in the account's config). An SDK session ignores it:
+ * the CLI connects Chrome at start-up only with --chrome or CLAUDE_CODE_ENABLE_CFC=1, so the app passes the latter for it.
+ */
+export function chromeByDefault(a: Account): boolean {
+  // where the CLI keeps it: $CLAUDE_CONFIG_DIR/.claude.json, else ~/.claude.json (a stray ~/.claude/.claude.json isn't read)
+  const f = a.configDir ? join(a.configDir, '.claude.json') : join(homedir(), '.claude.json')
+  try {
+    return JSON.parse(readFileSync(f, 'utf8')).claudeInChromeDefaultEnabled === true
+  } catch {
+    return false
+  }
+}
+
+/**
  * The models this account can use, straight from the CLI (no prompt is sent): aliases like `opus` become the model
  * they resolve to, and the "Default (recommended)" row names the default. `known` is every id or alias it accepts.
  */
@@ -299,7 +313,8 @@ export async function runClaude(o: RunOptions): Promise<void> {
       // Session state events distinguish active turns from idle connections with background shells.
       // Headless Claude has no task tools unless asked; they're its plan, shown as the chat's steps.
       // REPORT_FINDINGS: /code-review hands its findings to ReportFindings (the chat's review card) instead of printing them.
-      env: { ...envOf(o.account), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_CODE_REPORT_FINDINGS: '1' },
+      // Chrome first, so a CLAUDE_CODE_ENABLE_CFC the user exported still wins.
+      env: { ...(chromeByDefault(o.account) && { CLAUDE_CODE_ENABLE_CFC: '1' }), ...envOf(o.account), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_CODE_REPORT_FINDINGS: '1' },
       canUseTool: async (tool, input, { suggestions }): Promise<PermissionResult> => {
         // Claude asking the user something: the answers ride back in the tool's input.
         if (tool === 'AskUserQuestion') {

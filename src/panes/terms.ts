@@ -30,6 +30,7 @@ const theme = () => {
 /** xterm's colors from a VS Code theme's `colors`, the rest from CSS variables (`v`). */
 export function xtermTheme(c: Record<string, string>, css: (name: string) => string) {
   const t = (k: string, fallback: string) => c[`terminal.${k}`] ?? fallback
+  const a = (k: string) => css(`--ansi-${k}`) || css(`--${k}`) // a palette that recolours the accents (NeyHub) keeps the mode's ANSI colours in --ansi-*
   const bg = t('background', c['editor.background'] ?? css('--pane'))
   return {
     background: bg,
@@ -38,12 +39,12 @@ export function xtermTheme(c: Record<string, string>, css: (name: string) => str
     cursorAccent: bg,
     selectionBackground: t('selectionBackground', css('--line2')),
     black: t('ansiBlack', css('--line2')), brightBlack: t('ansiBrightBlack', css('--faint')),
-    red: t('ansiRed', css('--err')), brightRed: t('ansiBrightRed', css('--err')),
-    green: t('ansiGreen', css('--ok')), brightGreen: t('ansiBrightGreen', css('--new')),
-    yellow: t('ansiYellow', css('--warn')), brightYellow: t('ansiBrightYellow', css('--dev')),
-    blue: t('ansiBlue', css('--codex')), brightBlue: t('ansiBrightBlue', css('--tunnel')),
-    magenta: t('ansiMagenta', css('--db')), brightMagenta: t('ansiBrightMagenta', css('--brand')),
-    cyan: t('ansiCyan', css('--gemini')), brightCyan: t('ansiBrightCyan', css('--tunnel')),
+    red: t('ansiRed', a('err')), brightRed: t('ansiBrightRed', a('err')),
+    green: t('ansiGreen', a('ok')), brightGreen: t('ansiBrightGreen', a('new')),
+    yellow: t('ansiYellow', a('warn')), brightYellow: t('ansiBrightYellow', a('dev')),
+    blue: t('ansiBlue', a('codex')), brightBlue: t('ansiBrightBlue', a('tunnel')),
+    magenta: t('ansiMagenta', a('db')), brightMagenta: t('ansiBrightMagenta', a('brand')),
+    cyan: t('ansiCyan', a('gemini')), brightCyan: t('ansiBrightCyan', a('tunnel')),
     white: t('ansiWhite', css('--muted')), brightWhite: t('ansiBrightWhite', css('--text')),
   }
 }

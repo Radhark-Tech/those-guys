@@ -1,5 +1,5 @@
 // The phone's look: the computer's (Auto / Light / Dark and its palettes) unless this phone picked its own, kept here.
-import { DARK_THEMES, LIGHT_THEMES, type DarkTheme, type LightTheme } from '../../shared/types'
+import { DARK_THEMES, LIGHT_THEMES, surfaceEntries, type Surfaces, type DarkTheme, type LightTheme } from '../../shared/types'
 
 export type Look = { mode: 'auto' | 'light' | 'dark'; light: LightTheme; dark: DarkTheme }
 /** `own` unset: follow the computer. */
@@ -26,13 +26,23 @@ export function getSkin(): Skin {
 }
 export const computerLook = () => computer
 
+let setKeys: string[] = []
+/** Sets the palette's flat vars and removes the ones the previous palette set that this one doesn't define. */
+export function setVars(root: Pick<CSSStyleDeclaration, 'setProperty' | 'removeProperty'>, p: Surfaces) {
+  const e = surfaceEntries(p)
+  const keep = new Set(e.map(([k]) => k))
+  for (const k of setKeys) if (!keep.has(k)) root.removeProperty(`--${k}`)
+  for (const [k, v] of e) root.setProperty(`--${k}`, v)
+  setKeys = [...keep]
+}
+
 /** Sets the surfaces on :root (over mobile.css's), the color scheme and the browser bar's color. */
 export function applySkin() {
   const l = getSkin().own ?? computer
   const dark = l.mode === 'dark' || (l.mode === 'auto' && sys.matches)
   const p = dark ? DARK_THEMES[l.dark] : LIGHT_THEMES[l.light]
   const root = document.documentElement.style
-  for (const [k, v] of Object.entries(p)) root.setProperty(`--${k}`, v)
+  setVars(root, p)
   root.colorScheme = dark ? 'dark' : 'light'
   for (const m of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) m.content = p.bg
 }

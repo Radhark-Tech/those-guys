@@ -368,6 +368,7 @@ const PALETTES: Record<LightTheme | DarkTheme, string> = {
   onyx: t('Onyx'), slate: t('Slate'), charcoal: t('Charcoal'), dusk: t('Dusk'), espresso: t('Espresso'),
   chalk: t('Chalk'), smoke: t('Smoke'), pewter: t('Pewter'), mist: t('Mist'), cement: t('Cement'),
   dracula: 'Dracula', tokyo: 'Tokyo Night', gruvbox: 'Gruvbox', rosepine: 'Rosé Pine', midnight: t('Midnight'),
+  neyhub: 'NeyHub',
 }
 
 /** Palettes for whichever mode is showing (dark ones at night), then the mode itself. Current state is read off <html>. */

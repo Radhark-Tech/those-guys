@@ -552,6 +552,8 @@ function ModelButton({ model, setModel }: { model: ModelChoice | null; setModel:
 }
 
 /** One PR: its tabs, what's saved for it, and the agent runs on it. */
+/** The tab each PR was left on, so going back to one finds it where it was (Detail remounts per PR). */
+const lastTab = new Map<string, Tab>()
 function Detail({ repo, number, first }: { repo: string; number: number; first?: Tab }) {
   const pr = useApp((s) => s.prs?.find((p) => p.repo === repo && p.number === number))
   const projects = useApp((s) => s.projects)
@@ -560,7 +562,8 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
   const now = useRef<ReviewState | null>(null) // what's ticked and noted this instant, for the submit popover
   now.current = st
   const [files, setFiles] = useState<DiffFile[] | null>(null)
-  const [tab, setTab] = useState<Tab | null>(first ?? null)
+  const [tab, setTab] = useState<Tab | null>(first ?? lastTab.get(`${repo}#${number}`) ?? null)
+  useEffect(() => void (tab && lastTab.set(`${repo}#${number}`, tab)), [tab])
   const [model, setModel] = useState<ModelChoice | null>(savedModel)
   const [busy, setBusy] = useState<'guide' | 'review' | 'checkout' | 'test' | 'cleanup' | null>(null)
   const [err, setErr] = useState('')
@@ -631,6 +634,12 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     }, () => {}), 1500)
     return () => clearInterval(id)
   }, [reviewing, repo, number])
+
+  // once the test chat stops, the hand steps its report says passed are ticked (prs.testEnded): read them
+  const testing = useApp((s) => !!(st?.testChatId && s.chats[st.testChatId]?.busy))
+  useEffect(() => {
+    if (!testing) void call('prs:state', repo, number).then((x) => now.current && setSt((now.current = { ...now.current, done: { ...now.current.done, ...x.done } })), () => {})
+  }, [testing])
 
   const save = (patch: { done?: Record<string, boolean>; notes?: Record<string, string>; drafts?: Drafts; questions?: string[]; drop?: string[]; learn?: Omit<ReviewLesson, 'at'>[] }) => {
     const s = now.current

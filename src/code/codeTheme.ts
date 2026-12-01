@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { DARK_THEMES, LIGHT_THEMES } from '../../shared/types'
+import { DARK_THEMES, LIGHT_THEMES, type Surfaces } from '../../shared/types'
+import { paletteOf } from './theme'
 
 /* The Code tab's theme (the palette button) paints the whole tab, not just the editor: its colors become the CSS
    variables the Code tab draws with, set on the tab's own element, so the rest of the app keeps its theme. */
@@ -12,6 +13,7 @@ const mix = (pct: number, a = 'var(--text)', b = 'var(--pane)') => `color-mix(in
 
 /** A VS Code theme's workbench colors as the Code tab's variables; what it leaves out is mixed from its text and background. */
 export function chromeVars(c: Record<string, string>): Record<string, string> {
+  const brand = first(c, 'tab.activeBorderTop', 'activityBarBadge.background', 'focusBorder', 'button.background')
   const v: Record<string, string | undefined> = {
     '--pane': c['editor.background'],
     '--text': first(c, 'foreground', 'editor.foreground'),
@@ -22,7 +24,9 @@ export function chromeVars(c: Record<string, string>): Record<string, string> {
     '--line2': first(c, 'editorWidget.border', 'input.border', 'dropdown.border', 'widget.border') ?? mix(22),
     '--muted': c['descriptionForeground'] ?? mix(70),
     '--faint': first(c, 'tab.inactiveForeground', 'editorLineNumber.foreground') ?? mix(45),
-    '--brand': first(c, 'tab.activeBorderTop', 'activityBarBadge.background', 'focusBorder', 'button.background'),
+    '--brand': brand,
+    // the theme's own accent, not NeyHub's lime: `initial` drops NeyHub's dark text, so each var(--on-brand, X) uses its X
+    '--on-brand': brand && 'initial',
     '--c-acts': c['activityBar.background'],
     '--c-tabs': c['editorGroupHeader.tabsBackground'],
     '--c-tab': c['tab.activeBackground'],
@@ -36,7 +40,8 @@ export function chromeVars(c: Record<string, string>): Record<string, string> {
 
 /** One of the app's own palettes, for the Code tab only (its window chrome stays the app's). */
 export function paletteVars(name: string): Record<string, string> {
-  const p = (DARK_THEMES as Record<string, Record<string, string>>)[name] ?? (LIGHT_THEMES as Record<string, Record<string, string>>)[name]
+  const { name: n, dark } = paletteOf(name)
+  const p = ((dark ? DARK_THEMES : LIGHT_THEMES) as Record<string, Surfaces>)[n]
   if (!p) return {}
-  return { ...Object.fromEntries(['pane', 'sunk', 'raised', 'line', 'line2', 'text', 'muted', 'faint', 'term'].map((k) => [`--${k}`, p[k]])), '--term-bg': p.pane }
+  return { ...Object.fromEntries((['pane', 'sunk', 'raised', 'line', 'line2', 'text', 'muted', 'faint', 'term'] as const).map((k) => [`--${k}`, p[k]])), '--term-bg': p.pane }
 }

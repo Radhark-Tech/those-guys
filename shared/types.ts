@@ -24,7 +24,16 @@ export type Sound = keyof typeof SOUNDS
 /** Surface palettes: light ones show by day, dark ones by night; accents stay per mode. The first of each is the default.
  * Light ones are plain greys and whites (no tints); a saved name that's gone falls back to the default. */
 /** `icon`: the one colour the Critters rail icons take in that palette. */
-export type Surfaces = Record<'chrome' | 'bg' | 'pane' | 'raised' | 'sunk' | 'line' | 'line2' | 'text' | 'muted' | 'faint' | 'term' | 'icon', string>
+/** `accents`: accent tokens a palette takes over (only NeyHub), plus `ansi-*` keeping the terminal on the mode's own colours.
+ * Nested on purpose: the editor theme spreads the palette over its accents, and its syntax colours must not change. */
+export type AccentKey = 'claude' | 'codex' | 'gemini' | 'opencode' | 'antigravity' | 'uc' | 'dev' | 'tunnel' | 'db' | 'shell' | 'new' | 'plan' | 'ok' | 'warm' | 'glow' | 'glow-b' | 'mark' | 'sym-class' | 'pet' | 'pet-eye' | 'spark'
+export type Surfaces = Record<'chrome' | 'bg' | 'pane' | 'raised' | 'sunk' | 'line' | 'line2' | 'text' | 'muted' | 'faint' | 'term' | 'icon', string> & Partial<Record<'brand' | 'on-brand', string>>
+  & { accents?: Partial<Record<AccentKey | `ansi-${string}`, string>> }
+/** A palette as CSS declarations, `accents` flattened in. */
+export const surfaceEntries = ({ accents, ...p }: Surfaces) => Object.entries({ ...p, ...accents })
+export const surfaceVars = (p: Surfaces) => surfaceEntries(p).map(([k, v]) => `--${k}:${v}`).join(';')
+const LIME = '#C6FF3D'
+const limeAccents = (warm: string) => ({ ...Object.fromEntries((['claude', 'codex', 'gemini', 'opencode', 'antigravity', 'uc', 'dev', 'tunnel', 'db', 'shell', 'new', 'plan', 'ok', 'glow', 'mark', 'sym-class', 'pet', 'spark'] as const).map((k) => [k, LIME])), warm, 'pet-eye': '#111111' })
 export const LIGHT_THEMES = {
   porcelain: { chrome: '#EDEDED', bg: '#F5F5F5', pane: '#FFFFFF', raised: '#F0F0F0', sunk: '#FAFAFA', line: '#E5E5E5', line2: '#D1D1D1', text: '#171717', muted: '#5E5E5E', faint: '#969696', term: '#262626', icon: '#C2410C' },
   paper: { chrome: '#ECEEF1', bg: '#F6F7F9', pane: '#FFFFFF', raised: '#EEF0F3', sunk: '#FAFBFC', line: '#E2E5EA', line2: '#CBD0D8', text: '#1A1D23', muted: '#5C6370', faint: '#949AA5', term: '#2A2E35', icon: '#2563EB' },
@@ -41,6 +50,9 @@ export const LIGHT_THEMES = {
   pewter: { chrome: '#C9C9C9', bg: '#D2D2D2', pane: '#DDDDDD', raised: '#CDCDCD', sunk: '#D8D8D8', line: '#C2C2C2', line2: '#ABABAB', text: '#101010', muted: '#474747', faint: '#737373', term: '#1C1C1C', icon: '#0369A1' },
   mist: { chrome: '#E9E9E9', bg: '#F1F1F1', pane: '#FBFBFB', raised: '#ECECEC', sunk: '#F6F6F6', line: '#E4E4E4', line2: '#D0D0D0', text: '#262626', muted: '#6E6E6E', faint: '#A3A3A3', term: '#333333', icon: '#A21CAF' },
   cement: { chrome: '#D6D6D6', bg: '#DFDFDF', pane: '#F9F9F9', raised: '#E7E7E7', sunk: '#F2F2F2', line: '#D0D0D0', line2: '#B6B6B6', text: '#0F0F0F', muted: '#4A4A4A', faint: '#7F7F7F', term: '#1A1A1A', icon: '#BE123C' },
+  neyhub: { chrome: '#E9EBEE', bg: '#F4F5F7', pane: '#FFFFFF', raised: '#ECEEF1', sunk: '#F9FAFB', line: '#E2E4E8', line2: '#CBCED4', text: '#17181B', muted: '#5D6068', faint: '#8A8D95', term: '#24262A', icon: '#C6FF3D', brand: '#C6FF3D', 'on-brand': '#111111',
+    // glow-b: the plasma fades to line2 so its flow still shows; the terminal's ANSI colours stay Porcelain's (app.css :root)
+    accents: { ...limeAccents('#8A8D95'), 'glow-b': '#CBCED4', 'ansi-ok': '#16A34A', 'ansi-new': '#12A150', 'ansi-dev': '#C28A00', 'ansi-codex': '#3A4FE0', 'ansi-tunnel': '#0A84D6', 'ansi-db': '#C026D3', 'ansi-gemini': '#00A08A', 'ansi-brand': '#E0217A' } },
 } satisfies Record<string, Surfaces>
 export const DARK_THEMES = {
   indigo: { chrome: '#181A2C', bg: '#151626', pane: '#1C1E31', raised: '#272A44', sunk: '#11121F', line: '#2C2F48', line2: '#3E4263', text: '#F1EFFA', muted: '#AEADC8', faint: '#72739A', term: '#D8D6EA', icon: '#9AA6FF' },
@@ -58,6 +70,9 @@ export const DARK_THEMES = {
   gruvbox: { chrome: '#1D2021', bg: '#1A1C1D', pane: '#282828', raised: '#3C3836', sunk: '#141617', line: '#32302F', line2: '#504945', text: '#EBDBB2', muted: '#BDAE93', faint: '#7C6F64', term: '#D5C4A1', icon: '#FABD2F' },
   rosepine: { chrome: '#1B1928', bg: '#191724', pane: '#1F1D2E', raised: '#26233A', sunk: '#14121D', line: '#2A273F', line2: '#403D52', text: '#E0DEF4', muted: '#B4B1CC', faint: '#6E6A86', term: '#D3D0EA', icon: '#EBBCBA' },
   midnight: { chrome: '#0D1424', bg: '#0A101E', pane: '#111A2E', raised: '#1A2640', sunk: '#070C17', line: '#1B2640', line2: '#2B3A5C', text: '#E4EBF7', muted: '#A0AEC8', faint: '#62708E', term: '#CDD7EA', icon: '#38BDF8' },
+  neyhub: { chrome: '#17181B', bg: '#121315', pane: '#1A1B1F', raised: '#22242A', sunk: '#0E0F11', line: '#24262A', line2: '#33363C', text: '#D8D9DC', muted: '#9A9CA3', faint: '#6E7179', term: '#D8D9DC', icon: '#C6FF3D', brand: '#C6FF3D', 'on-brand': '#111111',
+    // glow-b: the plasma fades to line2 so its flow still shows; the terminal's ANSI colours stay Indigo's (app.css dark :root)
+    accents: { ...limeAccents('#6E7179'), 'glow-b': '#33363C', 'ansi-ok': '#4ADE80', 'ansi-new': '#4ADE80', 'ansi-dev': '#FFC53D', 'ansi-codex': '#4F86FF', 'ansi-tunnel': '#3DB8FF', 'ansi-db': '#E879F9', 'ansi-gemini': '#2EE6C8', 'ansi-brand': '#FF3D8B' } },
 } satisfies Record<string, Surfaces>
 export type LightTheme = keyof typeof LIGHT_THEMES
 export type DarkTheme = keyof typeof DARK_THEMES
@@ -567,6 +582,7 @@ export interface ReviewState {
   done: Record<string, boolean>
   notes: Record<string, string>
   testChatId?: string
+  testSteps?: string[] // the hand steps an agent testing alone was given: its PASSED line is numbered on them, ticked only while the plan is the same
   /** Its Ask chats, oldest first: the last one is open in the PR until it's done. */
   asks?: string[]
   submitted?: { at: number; event: string }
