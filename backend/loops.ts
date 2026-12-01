@@ -5,7 +5,7 @@
 // The run's state lives on its chat (ChatMeta.loop); the loop's own (tickets seen, plan share, errors) in loops.json.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ChatMeta, InboxItem, LoopRun, LoopSource, LoopState, ModelChoice, Task, ThenAction, Workflow } from '../shared/types'
+import type { ChatMeta, GithubEvent, InboxItem, LoopRun, LoopSource, LoopState, ModelChoice, Task, ThenAction, Workflow } from '../shared/types'
 import { notify as systemNotify } from '../sidecar/host'
 import { getAccount } from './accounts'
 import { resolveModel } from './agents/models'
@@ -20,11 +20,15 @@ import { openDraftPr } from './ship'
 import { channelName, person, postSlack, replyInThread, slackLink, slackMe, slackMessage, type SlackEvent } from './slack'
 import { load, save } from './store'
 import { trackerIssue, trackerIssues } from './tasks'
-import { home, listWorkflows, projectIdFor, slug, UNATTENDED, workspaceOf } from './workflows'
+import { gh } from './sync'
+import { home, listWorkflows, pathOfRemote, projectIdFor, slug, UNATTENDED, workspaceOf } from './workflows'
 import { loopTree } from './worktrees'
 import { dateLocale, t } from '../shared/i18n'
 
 type Item = NonNullable<LoopRun['item']>
+/** What a When found: the item, with its issue type and (GitHub) its text. */
+type Hit = Item & { kind?: string; text?: string }
+const isPr = (x: Item) => x.source === 'github' && x.url.includes('/pull/')
 type Window = { u: number; reset: number } // % used, when it resets (ms)
 type State = LoopState
 
@@ -181,6 +185,7 @@ const stamp = () => new Date().toISOString().slice(2, 16).replace(/[-:T]/g, '')
 /** Where a run on `item` works: the folder its project key maps to, else the loop's first project, else its own folder. */
 function folderFor(w: Workflow, item?: Item): string | null {
   const map = w.projectMap && Object.keys(w.projectMap).length ? w.projectMap : null
+  if (item?.source === 'github') return pathOfRemote(`github.com/${item.ref.split('#')[0]}`) ?? w.projects[0] ?? workspaceOf(w.id) // its repo's project, when it's open here
   if (item && map && item.source !== 'slack') return map[item.ref.split('-')[0]] ?? null
   return w.projects[0] ?? workspaceOf(w.id)
 }
@@ -190,13 +195,16 @@ const fill = (s: string, item: Item | undefined, text: string) =>
 
 function firstPrompt(w: Workflow, run: LoopRun, issueText: string, extra: string): string {
   const checks = [...(w.until ?? []), ...(w.check?.trim() ? [`\`${w.check.trim()}\` exits 0`] : [])]
+  const pr = run.item && isPr(run.item) ? run.item.ref.split('#')[1] : ''
+  const what = run.item?.source !== 'github' ? 'The ticket' : pr ? 'The pull request' : 'The GitHub issue'
   return [
     fill(w.prompt, run.item, issueText),
-    run.item && run.item.source !== 'slack' && !/\{issue\./.test(w.prompt) ? `\n\nThe ticket: ${run.item.ref} ${run.item.title} (${run.item.url})${issueText ? `\n\n${issueText}` : ''}` : '',
+    run.item && run.item.source !== 'slack' && !/\{issue\./.test(w.prompt) ? `\n\n${what}: ${run.item.ref} ${run.item.title} (${run.item.url})${issueText ? `\n\n${issueText}` : ''}` : '',
     extra,
     checks.length ? `\n\nYou're done when all of these hold (someone else checks after every turn, from your changes and the command's output):\n${checks.map((c) => `- ${c}`).join('\n')}` : '',
     `\n\nThis loop's memory is ${memoryFile(w.id)}: read it first. When you learn something later runs should know (a setup step, a gotcha in this project), add one short line to it. Keep it under 30 lines.`,
-    run.branch ? `\n\nYou're on the branch ${run.branch}, in a worktree of your own. Commit as you go if you like; don't push or open a PR${opensPr(thenOf(w)) ? ': the app opens a draft PR when it\'s done' : ''}.` : '',
+    pr ? `\n\nTo change the pull request's code, check out its branch here (gh pr checkout ${pr} --repo ${run.item!.ref.split('#')[0]}), commit and push to it; don't open another PR. To only read it, use gh pr view and gh pr diff.`
+    : run.branch ? `\n\nYou're on the branch ${run.branch}, in a worktree of your own. Commit as you go if you like; don't push or open a PR${opensPr(thenOf(w)) ? ': the app opens a draft PR when it\'s done' : ''}.` : '',
     UNATTENDED(w.name),
   ].join('')
 }
@@ -483,19 +491,52 @@ const statusesOf = (...ss: (LoopSource | null | undefined)[]) => [...new Set(ss.
 /** Lowercase without accents: "Assíria" finds "assiria". */
 const fold = (v: string) => v.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
 const itemOf = (x: Task): Item => ({ ref: x.ref!, title: x.text, url: x.url ?? '', source: x.source as Item['source'] })
+const hitOf = (x: Task): Hit => ({ ...itemOf(x), kind: x.kind })
+const bare = ({ text: _text, ...x }: Hit) => x
+
+const GH: Record<GithubEvent, string[]> = {
+  issue: ['issues', '--assignee=@me'],
+  review: ['prs', '--review-requested=@me'],
+  checks: ['prs', '--author=@me', '--checks=failure'],
+  changes: ['prs', '--author=@me', '--review=changes_requested'],
+  pr: ['prs'],
+}
+/** These stop matching once handled (reviewed, green again), so the next time one matches is a new run. */
+const AGAIN = new Set<GithubEvent>(['review', 'checks', 'changes'])
+/** The open issues or PRs on GitHub a When matches now, newest first. ponytail: the newest 100; page it if a When ever matches more */
+export async function githubHits(s: LoopSource): Promise<Hit[]> {
+  const event = s.event ?? 'issue'
+  const repos = s.repos ?? []
+  if (event === 'pr' && !repos.length) throw new Error(t('Name the repos whose PRs start a run.'))
+  const out = await gh('search', ...GH[event], '--state=open', '--sort=created', '--limit=100', ...repos.map((r) => `--repo=${r}`), '--json=number,title,url,body,repository')
+  return (JSON.parse(out) as { number: number; title: string; url: string; body?: string; repository: { nameWithOwner: string } }[])
+    .map((x) => ({ ref: `${x.repository.nameWithOwner}#${x.number}`, title: x.title, url: x.url, source: 'github', kind: event === 'issue' ? 'Issue' : 'PR', text: x.body ?? '' }))
+}
+/** What a When matches now: GitHub's own search, or the trackers' tickets it fits. */
+async function hitsOf(s: LoopSource): Promise<{ found: Hit[]; error?: string }> {
+  if (s.kind === 'github') return { found: await githubHits(s) }
+  const { tasks, errors } = await trackerIssues(statusesOf(s))
+  return { found: tasks.filter((x) => matches(s, x)).map(hitOf), error: Object.values(errors)[0] }
+}
 
 /** The open tickets assigned to you that the loop's When matches (for Run on… and its preview). */
 export async function loopIssues(id: string): Promise<{ items: (Item & { kind?: string })[]; error?: string }> {
   const w = listWorkflows().find((x) => x.id === id)
   if (!w?.source) return { items: [] }
-  const { tasks, errors } = await trackerIssues(statusesOf(w.source))
-  return { items: tasks.filter((x) => matches(w.source!, x)).map((x) => ({ ...itemOf(x), kind: x.kind })), error: Object.values(errors)[0] }
+  const { found, error } = await hitsOf(w.source)
+  return { items: found.map(bare), error }
 }
 
 /** Run `id` now on ticket `ref`, or (no tracker) in each of its folders. */
 export async function runLoop(id: string, ref?: string): Promise<string[]> {
   const w = loopOf(id)
   if (!w) throw new Error(t('That workflow is gone.'))
+  if (ref && w.source?.kind === 'github') {
+    const x = (await githubHits(w.source)).find((y) => y.ref.toLowerCase() === ref.toLowerCase())
+    if (!x) throw new Error(t('Couldn’t find {ref} among what its When matches on GitHub.', { ref }))
+    const { text, kind: _kind, ...item } = x
+    return [await startRun(w, { item, text })]
+  }
   if (ref) {
     const x = (await trackerIssues(statusesOf(w.source))).tasks.find((y) => y.ref === ref)
     const issue = x ? null : await trackerIssue(ref)
@@ -512,18 +553,17 @@ async function fits(sentence: string, what: string): Promise<boolean> {
   const a = await cheapOnce('Answer yes or no, nothing else.', `Does this fit: "${sentence}"?\n\n${what.slice(0, 3500)}`).catch(() => '')
   return !a || /^\s*yes/i.test(a)
 }
-async function agrees(sentence: string, x: Task): Promise<boolean> {
-  const issue = await trackerIssue(x.ref!).catch(() => null)
-  return fits(sentence, [`${x.ref} ${x.text}`, issue?.meta, issue?.text].filter(Boolean).join('\n\n'))
+async function agrees(sentence: string, x: Hit): Promise<boolean> {
+  const issue = x.source === 'github' ? null : await trackerIssue(x.ref).catch(() => null)
+  return fits(sentence, [`${x.ref} ${x.title}`, issue?.meta, issue?.text ?? x.text].filter(Boolean).join('\n\n'))
 }
 
 /** Try a When before saving it: the open tickets it matches now (the first 8) and, with an "only if", whether each would run. */
 /** The first 8 matches; `from` 8 on, the rest (each "only if" is a model call, so the rest only when asked). */
 export async function testWhen(s: LoopSource, onlyIf?: string, from = 0): Promise<{ items: (Item & { kind?: string; runs: boolean })[]; more: number; error?: string }> {
-  const { tasks, errors } = await trackerIssues(statusesOf(s))
-  const found = tasks.filter((x) => matches(s, x))
-  const items = await Promise.all(found.slice(from, from ? undefined : 8).map(async (x) => ({ ...itemOf(x), kind: x.kind, runs: !onlyIf?.trim() || (await agrees(onlyIf, x)) })))
-  return { items, more: Math.max(0, found.length - from - items.length), error: Object.values(errors)[0] }
+  const { found, error } = await hitsOf(s)
+  const items = await Promise.all(found.slice(from, from ? undefined : 8).map(async (x) => ({ ...bare(x), runs: !onlyIf?.trim() || (await agrees(onlyIf, x)) })))
+  return { items, more: Math.max(0, found.length - from - items.length), error }
 }
 
 let polling = false
@@ -533,28 +573,42 @@ export async function pollSources() {
   if (!loops.length || polling) return
   polling = true
   try {
-    const { tasks } = await trackerIssues(statusesOf(...loops.map((w) => w.source)))
+    const { tasks } = loops.some((w) => w.source!.kind !== 'github') ? await trackerIssues(statusesOf(...loops.map((w) => w.source))) : { tasks: [] }
     for (const w of loops) {
       const st = loopState(w.id)
-      const found = tasks.filter((x) => matches(w.source!, x))
+      const s = w.source!
+      let found: Hit[]
+      try {
+        found = s.kind === 'github' ? await githubHits(s) : tasks.filter((x) => matches(s, x)).map(hitOf)
+      } catch (e: any) {
+        log('loops', `poll ${w.id}: ${e?.message ?? e}`) // GitHub didn't answer: this loop waits for the next look, the others go on
+        continue
+      }
       // the first look only marks what's there; with backlog (once, also when it's switched on later) those run too, bar ones it ran already
       if (!w.backlog && st.backlogDone) putState(w.id, { backlogDone: false })
       if (!st.primed || (w.backlog && !st.backlogDone)) {
         const ran = allChats().filter((m) => m.loop?.loopId === w.id && m.loop.item).map((m) => m.loop!.item!.ref)
-        putState(w.id, { primed: true, backlogDone: !!w.backlog, seen: w.backlog ? ran : found.map((x) => x.ref!) })
+        putState(w.id, { primed: true, backlogDone: !!w.backlog, seen: w.backlog ? ran : found.map((x) => x.ref) })
         if (!w.backlog) continue
       }
-      const seen = new Set(loopState(w.id).seen ?? [])
+      let seen = new Set(loopState(w.id).seen ?? [])
+      if (s.kind === 'github' && AGAIN.has(s.event ?? 'issue')) {
+        seen = new Set(found.map((x) => x.ref).filter((r) => seen.has(r))) // what stopped matching is forgotten
+        putState(w.id, { seen: [...seen] })
+      }
+      // a PR one of its own runs opened never starts it again
+      const own = new Set(s.kind === 'github' ? allChats().filter((m) => m.loop?.loopId === w.id && m.loop.pr).map((m) => m.loop!.pr) : [])
       for (const x of found) {
-        if (seen.has(x.ref!)) continue
-        seen.add(x.ref!)
+        if (seen.has(x.ref) || own.has(x.url)) continue
+        seen.add(x.ref)
         putState(w.id, { seen: [...seen].slice(-500) })
-        const skip = (why: string) => putState(w.id, { skipped: [{ ref: x.ref!, why, at: Date.now() }, ...(loopState(w.id).skipped ?? [])].slice(0, 20) })
+        const skip = (why: string) => putState(w.id, { skipped: [{ ref: x.ref, why, at: Date.now() }, ...(loopState(w.id).skipped ?? [])].slice(0, 20) })
         if (w.onlyIf?.trim() && !(await agrees(w.onlyIf, x))) {
           skip(t('Didn’t fit “only if”.'))
           continue
         }
-        await startRun(w, { item: itemOf(x) }).catch((e) => skip(String(e?.message ?? e)))
+        const { text, kind: _kind, ...item } = x
+        await startRun(w, { item, ...(s.kind === 'github' ? { text } : {}) }).catch((e) => skip(String(e?.message ?? e)))
       }
     }
   } catch (e: any) {

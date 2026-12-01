@@ -13,10 +13,11 @@ vi.mock('./platform', () => ({ execIn: async () => ({ stdout: '', stderr: '' }) 
 vi.mock('./ship', () => ({ openDraftPr: async () => '' }))
 vi.mock('./store', () => ({ load: () => fake.state, save: (_n: string, d: any) => void (fake.state = d) }))
 vi.mock('./tasks', () => ({ trackerIssue: async () => null, trackerIssues: async () => ({ tasks: fake.tasks, errors: {} }) }))
-vi.mock('./workflows', () => ({ home: () => '/h', listWorkflows: () => fake.workflows, projectIdFor: () => undefined, slug: (s: string) => s, UNATTENDED: () => '', workspaceOf: (id: string) => `/h/w/${id}` }))
+vi.mock('./workflows', () => ({ home: () => '/h', listWorkflows: () => fake.workflows, projectIdFor: () => undefined, slug: (s: string) => s, UNATTENDED: () => '', workspaceOf: (id: string) => `/h/w/${id}`, pathOfRemote: () => undefined }))
 vi.mock('./worktrees', () => ({ loopTree: async () => '/tree' }))
 vi.mock('./brain', () => ({ learn: () => {}, used: () => {} }))
 vi.mock('./slack', () => ({}))
+vi.mock('./sync', () => ({ gh: async () => JSON.stringify(fake.tasks) }))
 import { followUpRuns, gate, parseVerdict, pollSources, rise, shareOf, slackMatches, takeOver } from './loops'
 import type { LoopRun, LoopSource, Workflow } from '../shared/types'
 
@@ -127,6 +128,30 @@ describe('polling a tracker', () => {
     fake.state.bugs.skipped = []
     await pollSources()
     expect(touched()).toEqual([])
+  })
+})
+
+describe('polling GitHub', () => {
+  const pr = (number: number) => ({ number, title: `PR ${number}`, url: `https://github.com/o/r/pull/${number}`, body: '', repository: { nameWithOwner: 'o/r' } })
+  const loop = (event: string) => ({ id: 'gh', name: 'GH', enabled: true, projects: [], model: { accountId: 'a', model: 'm', effort: 'low' }, mode: 'auto', source: { kind: 'github', types: [], projects: [], event, repos: ['o/r'] } }) as unknown as Workflow
+  const touched = () => [...fake.started, ...((fake.state.gh?.skipped ?? []) as { ref: string }[]).map((x) => x.ref)] // a run that can't make its folder here is listed as skipped
+  beforeEach(() => { fake.state = {}; fake.chats = []; fake.started = [] })
+
+  it('runs on each new PR once, never on one its own run opened', async () => {
+    fake.workflows = [loop('pr')]
+    fake.tasks = [pr(1)]
+    await pollSources() // the first look only marks
+    fake.tasks = [pr(3), pr(2), pr(1)]
+    fake.chats = [{ id: 'c', loop: { loopId: 'gh', pr: 'https://github.com/o/r/pull/3' } }]
+    await pollSources()
+    await pollSources()
+    expect(touched()).toEqual(['o/r#2'])
+  })
+  it('runs again when checks fail again after passing', async () => {
+    fake.workflows = [loop('checks')]
+    fake.state = { gh: { primed: true, seen: [] } }
+    for (const now of [[pr(1)], [pr(1)], [], [pr(1)]]) { fake.tasks = now; await pollSources() }
+    expect(touched()).toEqual(['o/r#1', 'o/r#1'])
   })
 })
 

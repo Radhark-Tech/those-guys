@@ -757,10 +757,11 @@ export interface LoopState {
 /**
  * A loop's When from an app: an issue assigned to you in Jira or Linear (`types`, project keys and, on Jira, `reporters` and `statuses` narrow it), or a
  * Slack message (`on`: you react with `emoji`, someone mentions the app, a new message, a DM to the app) in `channels`
- * ([] = any it's in), counting only your own reaction or message when `who` is 'me'.
+ * ([] = any it's in), counting only your own reaction or message when `who` is 'me'. Or GitHub (`event`): an issue assigned to you, a PR
+ * whose review is asked of you, a PR of yours whose checks fail or that got changes requested, or every PR opened in `repos`.
  */
 export interface LoopSource {
-  kind: 'jira' | 'linear' | 'slack'
+  kind: 'jira' | 'linear' | 'slack' | 'github'
   types: string[]
   projects: string[]
   /** Jira: only issues one of these reported (a part of their name, any case or accent). */
@@ -771,7 +772,11 @@ export interface LoopSource {
   emoji?: string
   channels?: string[]
   who?: 'me' | 'anyone'
+  event?: GithubEvent
+  /** GitHub: only in these repos (owner/name); [] = any, except `pr`, which needs them. */
+  repos?: string[]
 }
+export type GithubEvent = 'issue' | 'review' | 'checks' | 'changes' | 'pr'
 /**
  * One thing a loop does when it's met: open a draft PR, message Slack (`to`: 'me' or a #channel; `text` with {pr},
  * {summary}, {issue.key}, {issue.title} filled in, empty for its last reply), a further turn of its agent (`text`: what
@@ -792,7 +797,7 @@ export interface ThenAction {
 /** A loop run's state, kept on its chat: turns done of `max`, the last check, and why it's waiting. */
 export interface LoopRun {
   loopId: string
-  item?: { ref: string; title: string; url: string; source: 'jira' | 'linear' | 'slack'; thread?: { channel: string; ts: string } }
+  item?: { ref: string; title: string; url: string; source: LoopSource['kind']; thread?: { channel: string; ts: string } }
   turn: number
   max: number
   /** running; paused (a turn limit, an error, the app closed: Keep going); waiting (the plan budget, until `resumeAt`); met; failed (impossible, or an error); stopped by you */

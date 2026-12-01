@@ -235,16 +235,64 @@ export function Face({ name }: { name?: string }) {
   return photo ? <img src={photo} alt="" /> : <>{initial(name)}</>
 }
 
-/** Sync with GitHub through gh: on another computer already, its name, settings, chats, workflows and meetings come over. */
+const ghCmd = () => isWin ? 'winget install GitHub.cli' : isLinux ? 'sudo apt install gh' : 'brew install gh'
+const TICK = <svg viewBox="0 0 24 24" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+const COPY = <svg viewBox="0 0 24 24" aria-hidden><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>
+function CopyBtn({ text }: { text: string }) {
+  const [done, setDone] = useState(false)
+  return <button type="button" className="ghs-copy" onClick={() => void navigator.clipboard.writeText(text).then(() => setDone(true), () => {})}>{COPY}{done ? t('Copied') : t('Copy')}</button>
+}
+
+/**
+ * Connect GitHub through gh, without a terminal: the app installs it (Homebrew), signs in through the browser with gh's
+ * one-time code, then offers sync: on another computer already, its name, settings, chats, workflows and meetings come over.
+ */
 function SyncStep({ fresh }: { fresh: () => void }) {
   const [gh, setGh] = useState<'missing' | 'login' | 'ready' | null>(null)
   const [busy, setBusy] = useState(false)
+  const [can, setCan] = useState(false) // the app can install gh itself
+  const [inst, setInst] = useState<'idle' | 'run' | 'self'>('idle')
+  const [err, setErr] = useState('')
+  const [sign, setSign] = useState<{ code: string; url: string } | 'busy' | null>(null)
+  const [who, setWho] = useState('')
   useEffect(() => {
-    const look = () => void window.tg.call('gh:status').then(setGh)
+    void window.tg.call('gh:canInstall').then(setCan, () => {})
+    const look = () => void window.tg.call('gh:status').then(setGh, () => {})
     look()
     window.addEventListener('focus', look) // installed or logged in from a terminal meanwhile
     return () => window.removeEventListener('focus', look)
   }, [])
+  // while it waits on you (your own install, the browser), it keeps looking
+  const waiting = (gh === 'missing' && (inst === 'self' || !can)) || (gh === 'login' && !!sign && sign !== 'busy')
+  useEffect(() => {
+    if (!waiting) return
+    const id = setInterval(() => void window.tg.call('gh:status').then(setGh, () => {}), 3000)
+    return () => clearInterval(id)
+  }, [waiting])
+  useEffect(() => void (gh === 'ready' && window.tg.call('brain:apps').then((a) => setWho(typeof a.github === 'string' && a.github !== 'missing' ? a.github : ''), () => {})), [gh])
+  const install = async () => {
+    setInst('run')
+    setErr('')
+    try {
+      await window.tg.call('gh:install')
+      setGh(await window.tg.call('gh:status'))
+    } catch (e) {
+      setErr(errText(e))
+    }
+    setInst('idle')
+  }
+  const signIn = async () => {
+    setSign('busy')
+    setErr('')
+    try {
+      const x = await window.tg.call('gh:login')
+      setSign(x)
+      window.open(x.url)
+    } catch (e) {
+      setErr(errText(e))
+      setSign(null)
+    }
+  }
   const run = async () => {
     setBusy(true)
     try {
@@ -264,15 +312,60 @@ function SyncStep({ fresh }: { fresh: () => void }) {
       setBusy(false)
     }
   }
+  const step = (n: number, now: boolean, done: boolean, title: string, note: string, body: ReactNode) => (
+    <div className={`ghs-step${now ? ' now' : done ? ' done' : ''}`}>
+      <span className="n">{done ? TICK : n}</span>
+      <div className="b"><div className="tt">{title}{done && note && <small>{note}</small>}</div>{now && <div className="more">{body}</div>}</div>
+    </div>
+  )
+  const bad = err && <p className="ghs-err">{err}</p>
+  const ready = gh === 'ready'
   return (
     <>
-      <h3>{t('Sync with GitHub?')}</h3>
-      <p>{t('Your name, settings, chats, workflows and meetings on all your computers, kept in a private repo on your GitHub. Set up on another computer already? It all comes right over.')}</p>
-      {gh === 'missing' && <p>{withEl(t("Needs the GitHub CLI: install it ({cmd} or cli.github.com), then run gh auth login. It's picked up when you're back here, no restart needed."), 'cmd', <span className="mono">{isWin ? 'winget install GitHub.cli' : isLinux ? 'sudo apt install gh' : 'brew install gh'}</span>)}</p>}
-      {gh === 'login' && <p>{withEl(t("Sign in to GitHub first: run {cmd} in a terminal, then come back here."), 'cmd', <span className="mono">gh auth login</span>)}</p>}
+      <h3>{ready ? t("You're connected to GitHub") : t('Connect GitHub')}</h3>
+      <p>{ready ? (who ? t('Signed in as {login}. This is what it turns on:', { login: who }) : t('This is what it turns on:')) : gh === 'login' ? t('One step left, about half a minute.') : t('Two steps, about a minute. Nothing to type in a terminal.')}</p>
+      {gh && (
+        <div className="ghs">
+          {step(1, gh === 'missing', gh !== 'missing', t('Install the GitHub CLI'), '', inst === 'run' ? (
+            <p className="ghs-wait"><i />{t('Installing it with {tool}. This takes a minute…', { tool: isWin ? 'winget' : 'Homebrew' })}</p>
+          ) : can && inst === 'idle' ? (
+            <>
+              <p>{t('The app talks to GitHub through gh, GitHub’s own tool, and installs it for you with {tool}.', { tool: isWin ? 'winget' : 'Homebrew' })}</p>
+              {bad}
+              <div className="onbrow"><button className="btn go" onClick={() => void install()} autoFocus>{err ? t('Try again') : t('Install it for me')}</button><button className="link" onClick={() => (setInst('self'), setErr(''))}>{t("I'd rather do it myself")}</button></div>
+            </>
+          ) : (
+            <>
+              <p>{withEl(t("Run this in a terminal, or get it from {site}. It's picked up as soon as it's there, no restart."), 'site', <a href="https://cli.github.com" target="_blank" rel="noreferrer">cli.github.com</a>)}</p>
+              <div className="ghs-cmd"><span>{ghCmd()}</span><CopyBtn text={ghCmd()} /></div>
+              <div className="onbrow"><span className="ghs-wait"><i />{t('Looking for gh…')}</span>{can && <button className="link" onClick={() => setInst('idle')}>{t('Install it for me instead')}</button>}</div>
+            </>
+          ))}
+          {step(2, gh === 'login', ready, t('Sign in to GitHub'), who, sign && sign !== 'busy' ? (
+            <>
+              <p>{withEl(t('Your browser opened {page}. Enter this code there (it’s already copied):'), 'page', <b>{sign.url.replace(/^https:\/\//, '')}</b>)}</p>
+              <div className="ghs-code"><b>{sign.code}</b><CopyBtn text={sign.code} /></div>
+              <div className="onbrow"><span className="ghs-wait"><i />{t('Waiting for you on GitHub…')}</span><a className="link" href={sign.url} target="_blank" rel="noreferrer">{t('Open the page again')}</a><button className="link" onClick={() => void signIn()}>{t('Get a new code')}</button></div>
+            </>
+          ) : (
+            <>
+              <p>{t('Opens github.com in your browser. You approve there; the app never sees your password.')}</p>
+              {bad}
+              <button className="btn go" onClick={() => void signIn()} disabled={sign === 'busy'} autoFocus>{sign === 'busy' ? t('Starting…') : t('Sign in with GitHub')}</button>
+            </>
+          ))}
+        </div>
+      )}
+      {ready && (
+        <ul className="ghs-gets">
+          <li><b>{t('Sync between your computers.')}</b> {t('Your name, settings, chats, workflows and meetings in a private repo on your GitHub. Set up on another computer already? It all comes right over.')}</li>
+          <li><b>{t('Loops on your issues and PRs.')}</b> {t('They start from GitHub and open draft PRs.')}</li>
+          <li><b>{t('Review.')}</b> {t('The PRs waiting on you, with a guide to each.')}</li>
+        </ul>
+      )}
       <div className="acts">
-        <button className="btn ghost" onClick={fresh} disabled={busy}>{t('Not now')}</button>
-        <button className="btn go" onClick={run} disabled={busy} autoFocus>{busy ? t('Syncing…') : t('Sync with GitHub')}</button>
+        <button className="btn ghost" onClick={fresh} disabled={busy}>{ready ? t('Continue without sync') : t('Not now')}</button>
+        {ready && <button className="btn go" onClick={run} disabled={busy} autoFocus>{busy ? t('Syncing…') : t('Sync with GitHub')}</button>}
       </div>
     </>
   )

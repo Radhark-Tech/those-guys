@@ -525,6 +525,9 @@ function registerIpc() {
   handle('sync:create', () => sync.createRepo())
   handle('sync:now', () => sync.syncNow())
   handle('gh:status', () => sync.ghStatus())
+  handle('gh:canInstall', () => sync.canInstallGh())
+  handle('gh:install', () => sync.installGh())
+  handle('gh:login', () => sync.loginGh())
   handle('install:missing', () => sync.missingHere().filter((m) => !getPrefs().installAsked?.includes(m.provider)))
   handle('install:start', (_e, provider, projectId) => {
     accounts.watchLogin(provider)

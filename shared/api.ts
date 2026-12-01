@@ -309,6 +309,9 @@ export interface Calls {
   'sync:now': () => void
   /** GitHub sync's needs: gh installed (found also when installed while the app runs), then logged in. */
   'gh:status': () => 'missing' | 'login' | 'ready'
+  'gh:canInstall': () => boolean
+  'gh:install': () => void
+  'gh:login': () => { code: string; url: string }
 
   /** Windows: a WSL distro where the user has Claude Code or Codex, unless that offer was answered. */
   'wsl:detect': () => { distro: string; home: string; tools: Provider[] } | null
@@ -338,8 +341,8 @@ export interface Calls {
 
   /** Loops (loops.ts): run now (on ticket `ref`), the tickets its When matches, and what to do with a run. */
   'loops:run': (id: string, ref?: string) => string[]
-  'loops:test': (source: LoopSource, onlyIf?: string, from?: number) => { items: { ref: string; title: string; url: string; source: 'jira' | 'linear' | 'slack'; kind?: string; runs: boolean }[]; more: number; error?: string }
-  'loops:issues': (id: string) => { items: { ref: string; title: string; url: string; source: 'jira' | 'linear' | 'slack'; kind?: string }[]; error?: string }
+  'loops:test': (source: LoopSource, onlyIf?: string, from?: number) => { items: { ref: string; title: string; url: string; source: LoopSource['kind']; kind?: string; runs: boolean }[]; more: number; error?: string }
+  'loops:issues': (id: string) => { items: { ref: string; title: string; url: string; source: LoopSource['kind']; kind?: string }[]; error?: string }
   'loops:keep': (chatId: string) => void
   'loops:now': (chatId: string) => void
   /** You say the run is done: its Then runs (the PR, say), its checks aside. */
@@ -800,6 +803,9 @@ export const ARGS: { [K in CallName]: string } = {
   'sync:create': '',
   'sync:now': '',
   'gh:status': '',
+  'gh:canInstall': '',
+  'gh:install': '',
+  'gh:login': '',
   'wsl:detect': '',
   'wsl:use': '',
   'install:missing': '',
@@ -1073,10 +1079,11 @@ const ThenSchema: z.ZodType<ThenAction> = z.lazy(() => z.object({
 }))
 export const LoopPartsSchema = z.object({
   source: z.object({
-    kind: z.enum(['jira', 'linear', 'slack']), types: z.array(z.string().trim().min(1).max(60)).max(20), projects: z.array(z.string().trim().min(1).max(20)).max(30),
+    kind: z.enum(['jira', 'linear', 'slack', 'github']), types: z.array(z.string().trim().min(1).max(60)).max(20), projects: z.array(z.string().trim().min(1).max(20)).max(30),
     reporters: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
     statuses: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
     on: z.enum(['react', 'mention', 'message', 'dm']).optional(), emoji: z.string().trim().max(80).optional(), channels: z.array(z.string().trim().min(1).max(80)).max(30).optional(), who: z.enum(['me', 'anyone']).optional(),
+    event: z.enum(['issue', 'review', 'checks', 'changes', 'pr']).optional(), repos: z.array(z.string().trim().regex(/^[\w.-]+\/[\w.-]+$/, { error: () => t('a repo is written owner/name') })).max(30).optional(),
   }).nullable().optional(),
   onlyIf: z.string().trim().max(400).optional(),
   checker: ModelChoiceSchema.optional(),

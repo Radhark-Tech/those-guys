@@ -77,6 +77,10 @@ function loopParts(f: Record<string, string | string[]>, str: (k: string) => str
     const on = str('slack-on')
     o.source = { kind, types: [], projects: [], on: on === 'mention' || on === 'message' || on === 'dm' ? on : 'react', channels: list('slack-channels'), who: str('slack-who') === 'me' ? 'me' : 'anyone', ...(str('slack-emoji') ? { emoji: str('slack-emoji') } : {}) }
   }
+  if (kind === 'github') {
+    const on = str('github-on')
+    o.source = { kind, types: [], projects: [], event: on === 'review' || on === 'checks' || on === 'changes' || on === 'pr' ? on : 'issue', repos: list('github-repos') }
+  }
   if (str('only-if')) o.onlyIf = str('only-if')
   const map = list('project-map').map((x) => /^([^=]+?)\s*=\s*(.+)$/.exec(x)).filter((m): m is RegExpExecArray => !!m)
   if (map.length) o.projectMap = Object.fromEntries(map.map((m) => [m[1].trim(), m[2].trim()]))
@@ -129,6 +133,9 @@ function loopLines(w: Workflow, one: (v: string) => string): string[] {
     if (w.source.emoji?.trim()) out.push(`slack-emoji: ${one(w.source.emoji.replace(/:/g, ''))}`)
     list('slack-channels', w.source.channels?.map((c) => c.replace(/^#/, ''))) // # starts a comment in the header
     out.push(`slack-who: ${w.source.who ?? 'anyone'}`)
+  } else if (w.source?.kind === 'github') {
+    out.push('source: github', `github-on: ${w.source.event ?? 'issue'}`)
+    list('github-repos', w.source.repos)
   } else if (w.source) {
     out.push(`source: ${w.source.kind}`)
     list('issue-types', w.source.types)
@@ -206,6 +213,8 @@ export function nextRun(expr: string, from = new Date()): Date | null {
 // recipe runs in that repo on every computer; the app itself only ever sees folders.
 let remotes = { toKey: (_path: string): string | undefined => undefined, toPath: (_key: string): string | undefined => undefined }
 export const setRemotes = (r: typeof remotes) => (remotes = r)
+/** The open project cloned from this remote (github.com/org/repo), if any. */
+export const pathOfRemote = (key: string) => remotes.toPath(key)
 const isKey = (x: string) => !/^([a-z]:)?[\\/]/i.test(x)
 /** A folder as a recipe names it: its remote, asked of git when the project's isn't known yet (or it isn't open). */
 const keyOf = async (x: string) => (isKey(x) ? x : remotes.toKey(x) ?? (existsSync(x) ? await gitRemote(x) : undefined) ?? x)
@@ -462,6 +471,7 @@ function builderPrompt(text: string, projectPath: string | undefined, draft?: Wo
     'It can also be a loop: a run that goes on, turn after turn, until checks pass, instead of stopping after one turn. Make it one when the request says "until", names a goal to reach (tests pass, a PR, a ticket handled) or is about tickets:',
     '- "source": {"kind": "jira" or "linear", "types": ["Bug"], "projects": ["API"]} starts a run on every new issue assigned to the user that matches (types and project keys narrow it; [] = any). Jira can add "reporters": ["Ana"] (part of a reporter\'s name) when the request names who opened the tickets, and "statuses": ["Done"] (status names) when it names the ticket\'s status. It replaces the schedule ("schedule": null).',
     '- Or "source": {"kind": "slack", "on": "react", "emoji": "robot_face", "channels": ["bugs"], "who": "me", "types": [], "projects": []} starts a run from a Slack message: when the user ("who": "me", or "anyone") reacts with that emoji ("on": "react"), when someone mentions the app ("mention"), on every new message ("message") in those channels (names without #; [] = any the app is in), or a direct message to the app ("dm"). Only when the request mentions Slack. The run answers in the message\'s thread.',
+    '- Or "source": {"kind": "github", "event": "issue", "repos": ["owner/name"], "types": [], "projects": []} starts a run from GitHub: on every issue assigned to the user ("event": "issue"), every PR whose review is asked of the user ("review"), every PR of the user\'s whose checks fail ("checks") or that got changes requested ("changes"), or every PR opened in those repos by anyone ("pr", which needs "repos"). "repos" narrows the others ([] = any). Only when the request mentions GitHub issues or pull requests as what starts it. A run on a PR works in that repo\'s project and may check out and push to the PR\'s branch.',
     '- "onlyIf": a sentence a cheap model must agree an issue fits before a run starts (e.g. "a real defect with a way to reproduce it").',
     '- "until": short checks, all of which must hold to be done, judged after every turn from the diff and the command output (e.g. "A new test reproduces the bug and passes", "No existing test was changed"). "check": a shell command that must exit 0 (the project\'s test command when you can tell it). "acceptance": true to add the ticket\'s own acceptance criteria. "backlog": true to also run on the matching tickets already there, not only new ones (only when asked).',
     '- "turns": the turn limit per run (default 12); "pct5h" / "pctWeek": the most of the plan\'s 5-hour window / week it may use (e.g. 10 and 3); "notifyPause": true for a macOS notification when it pauses; "flagIf": lines that flag the PR (e.g. "It touched a migration").',

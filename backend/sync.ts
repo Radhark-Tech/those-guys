@@ -4,7 +4,7 @@
 // Another computer continues a chat from its log: its agent has no session there, so it gets the handoff pack.
 // The backend is a private git repo the user owns; its .git lives in userData so agents working in a meeting folder
 // don't find a repo around them. ponytail: git only; another backend (a bucket, a drive) would move this same folder.
-import { execFile } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { promisify } from 'node:util'
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -18,7 +18,7 @@ import { remoteKey } from './git'
 import { listAccounts, localAccountId } from './accounts'
 import * as chats from './chats'
 import { log } from './log'
-import { which, freshPath } from './platform'
+import { which, freshPath, isWin } from './platform'
 import { PrefsPatchSchema } from '../shared/api'
 import { t } from '../shared/i18n'
 
@@ -379,6 +379,48 @@ export const ghRaw = (...args: string[]) => {
 export const gh = (...args: string[]) => ghRaw(...args).then((s) => s.trim())
 /** Whether sync with GitHub can go: gh installed, then logged in. */
 export const ghStatus = () => gh('auth', 'status').then(() => 'ready' as const, (e) => (e?.code === 'ENOENT' ? 'missing' as const : 'login' as const))
+
+const INSTALLER = isWin ? 'winget' : 'brew'
+/** Whether the app can install gh itself: Homebrew is there (winget on Windows). */
+export function canInstallGh() {
+  if (!which(INSTALLER)) freshPath()
+  return !!which(INSTALLER)
+}
+/** Installs gh with Homebrew (winget on Windows); it fails with the installer's last lines. */
+export async function installGh() {
+  if (!canInstallGh()) throw new Error(t('{tool} isn’t installed.', { tool: isWin ? 'winget' : 'Homebrew' }))
+  const args = isWin ? ['install', '--id', 'GitHub.cli', '-e', '--accept-source-agreements', '--accept-package-agreements'] : ['install', 'gh']
+  await run(INSTALLER, args, { timeout: 15 * 60_000, maxBuffer: 16 << 20, windowsHide: true }).catch((e) => {
+    throw new Error(String(e?.stderr || e?.stdout || '').trim().split('\n').slice(-3).join('\n') || t('The install failed.'))
+  })
+  freshPath() // gh is on the PATH a new terminal gets
+  if (!which('gh')) throw new Error(t('It installed, but gh isn’t on your PATH yet. Open a new terminal and check gh --version.'))
+}
+
+let signing: ChildProcess | undefined
+/**
+ * Starts gh's sign-in in the browser: its one-time code (gh copies it) and the page to enter it on. gh waits for the
+ * approval in the background; gh:status says when it's in. Starting again drops the one before.
+ */
+export function loginGh(): Promise<{ code: string; url: string }> {
+  signing?.kill()
+  if (!which('gh')) freshPath()
+  const p = (signing = spawn('gh', ['auth', 'login', '--web', '--clipboard', '-h', 'github.com', '-p', 'https'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }))
+  setTimeout(() => p.kill(), 15 * 60_000).unref() // the code expires
+  return new Promise((resolve, reject) => {
+    let out = ''
+    const read = (d: Buffer) => {
+      out += d
+      const code = /\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/.exec(out)?.[0]
+      const url = /https:\/\/\S+\/login\/device\S*/.exec(out)?.[0]
+      if (code && url) resolve({ code, url })
+    }
+    p.stdout!.on('data', read)
+    p.stderr!.on('data', read)
+    p.on('error', (e: any) => reject(new Error(e?.code === 'ENOENT' ? t('The GitHub CLI isn’t installed.') : String(e?.message ?? e))))
+    p.on('close', () => reject(new Error(out.trim().split('\n').pop() || t('The GitHub CLI failed.')))) // before a code: gh said why (a token in the environment…)
+  })
+}
 
 /** Chats can hold secrets: a GitHub repo must be private, as gh confirms (no answer: no sync). ponytail: other hosts aren't checked */
 async function assertPrivate(key: string) {

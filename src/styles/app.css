@@ -1545,6 +1545,37 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .dots { display:flex; gap:6px }
 .dots i { width:22px; height:4px; border-radius:2px; background:var(--line2) }
 .dots i.past { background:var(--muted) } .dots i.on { background:var(--brand) }
+/* onboarding: connect GitHub in two steps, one open at a time */
+.ghs { display:flex; flex-direction:column; margin-top:6px }
+.ghs-step { display:flex; gap:14px; padding:16px 0; border-top:1px solid var(--line) }
+.ghs-step:last-child { border-bottom:1px solid var(--line) }
+.ghs-step .n { width:26px; height:26px; border-radius:50%; border:1.5px solid var(--line2); display:grid; place-items:center; font-size:12.5px; color:var(--muted); flex:none; margin-top:1px }
+.ghs-step.now .n { border-color:var(--text); color:var(--text) }
+.ghs-step.done .n { background:var(--ok); border-color:var(--ok); color:#fff }
+.ghs-step .n svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round }
+.ghs-step .b { flex:1; min-width:0 }
+.ghs-step .tt { font-weight:500; color:var(--faint); display:flex; align-items:baseline; gap:8px }
+.ghs-step.now .tt, .ghs-step.done .tt { color:var(--text); font-weight:600 }
+.ghs-step .tt small { font-weight:400; color:var(--muted); font-size:13px }
+.ghs-step .more { margin-top:6px; color:var(--muted); display:flex; flex-direction:column; align-items:flex-start; gap:12px }
+.ghs-step .more p { margin:0 }
+.ghs-step .more p b { color:var(--text); font-weight:500 }
+.ghs-step .link, .ghs-step a { color:var(--muted); text-decoration:underline; text-underline-offset:3px; font-size:13px }
+.ghs-step .link:hover, .ghs-step a:hover { color:var(--text) }
+.ghs-wait { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted) }
+.ghs-wait i { width:13px; height:13px; border-radius:50%; border:2px solid var(--line2); border-top-color:var(--text); animation:ghs-spin .8s linear infinite; flex:none }
+@keyframes ghs-spin { to { transform:rotate(360deg) } }
+.ghs-cmd { align-self:stretch; display:flex; align-items:center; gap:10px; background:var(--sunk); border:1px solid var(--line); border-radius:8px; padding:8px 8px 8px 14px; font:13px var(--mono); color:var(--text) }
+.ghs-cmd span { flex:1; user-select:text }
+.ghs-copy { display:inline-flex; align-items:center; gap:6px; padding:4px 8px; border-radius:6px; color:var(--muted); font:12.5px var(--sans) }
+.ghs-copy:hover { background:var(--raised); color:var(--text) }
+.ghs-copy svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
+.ghs-code { display:flex; align-items:center; gap:12px }
+.ghs-code b { font:600 26px/1 var(--mono); letter-spacing:.14em; padding:14px 18px; background:var(--sunk); border:1px solid var(--line); border-radius:10px; color:var(--text); user-select:text }
+.ghs-err { color:var(--err); font-size:13px; white-space:pre-wrap }
+.ghs-gets { list-style:none; margin:4px 0 0; padding:0; display:flex; flex-direction:column; gap:10px; color:var(--muted) }
+.ghs-gets b { color:var(--text); font-weight:500 }
+.onbdlg .acts:has(.btn.ghost:only-child) { justify-content:flex-start }
 .onbin { padding:9px 12px; border-radius:6px; border:1px solid var(--line2); background:var(--sunk); color:var(--text); font-size:14px; outline:none; min-width:0; flex:1 }
 .onbin:focus { border-color:var(--brand) }
 .onbrow { display:flex; align-items:center; gap:10px; flex-wrap:wrap }

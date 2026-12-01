@@ -8,7 +8,7 @@ import { ChatPane } from '../panes/ChatPane'
 import { keepFor, peek, take, useKept } from './kept'
 import { useLoopRoom } from '../chrome/Onboarding'
 import { t, dateLocale } from '../../shared/i18n'
-import type { LoopRun, LoopSource, MeetingEvent, ModelChoice, PermissionMode, SessionLoop, SlackState, ThenAction, Workflow, WorkflowDraft, WorkflowRun } from '../../shared/types'
+import type { GithubEvent, LoopRun, LoopSource, MeetingEvent, ModelChoice, PermissionMode, SessionLoop, SlackState, ThenAction, Workflow, WorkflowDraft, WorkflowRun } from '../../shared/types'
 import { MARK } from '../you/You'
 
 /* Loops (⌘6): a loop is a workflow that can go on, turn after turn, until its checks pass. Build shows it as boxes and
@@ -40,8 +40,14 @@ const I = {
 }
 
 export const isLoop = (w: Pick<Workflow, 'until' | 'check' | 'source' | 'then'>) => !!(w.until?.length || w.check?.trim() || w.source || w.then?.length)
-const tracker = (k: LoopSource['kind']) => (k === 'jira' ? 'Jira' : k === 'linear' ? 'Linear' : 'Slack')
-const ticketed = (s?: LoopSource | null): s is LoopSource => !!s && s.kind !== 'slack'
+const tracker = (k: LoopSource['kind']) => (k === 'jira' ? 'Jira' : k === 'linear' ? 'Linear' : k === 'github' ? 'GitHub' : 'Slack')
+/** A When on a tracker's tickets (Jira, Linear). */
+const ticketed = (s?: LoopSource | null): s is LoopSource & { kind: 'jira' | 'linear' } => !!s && (s.kind === 'jira' || s.kind === 'linear')
+/** A When the app looks for every 5 minutes: tickets, or GitHub's issues and PRs. */
+const polled = (s?: LoopSource | null): s is LoopSource => !!s && s.kind !== 'slack'
+const GH_ON = (): [GithubEvent, string][] => [['issue', t('An issue is assigned to me')], ['review', t('My review is asked on a PR')], ['checks', t('Checks fail on a PR of mine')], ['changes', t('Changes are asked on a PR of mine')], ['pr', t('Anyone opens a PR')]]
+/** A GitHub When, in words: "Anyone opens a PR in org/api". */
+const githubWhen = (s: LoopSource) => `${GH_ON().find(([k]) => k === (s.event ?? 'issue'))![1]}${s.repos?.length ? ` ${t('in {keys}', { keys: s.repos.join(', ') })}` : ''}`
 /** A Slack When, in words: "I react with :robot_face: in #bugs". */
 function slackWhen(s: LoopSource): string {
   const where = s.channels?.length ? s.channels.map((c) => `#${c}`).join(', ') : 'Slack'
@@ -92,6 +98,7 @@ export const WorkflowsView = () => {
 function whenLine(w: Workflow): string {
   if (w.error) return t("Can't read the recipe")
   if (w.source?.kind === 'slack') return `Slack · ${slackWhen(w.source)}`
+  if (w.source?.kind === 'github') return `GitHub · ${githubWhen(w.source)}`
   if (w.source) return t('{tracker} · new {what} for me', { tracker: tracker(w.source.kind), what: w.source.types.join(', ') || t('issue') })
   if (w.on) return t('After {event}', { event: ON[w.on] })
   if (w.schedule) return PRESETS.find(([, c]) => c === w.schedule)?.[0] ?? w.schedule
@@ -362,7 +369,7 @@ const whereMode = (f: Workflow): WhereMode => (f.projectMap && Object.keys(f.pro
 
 function parts(f: Workflow) {
   const s = f.source
-  const whenTok = s?.kind === 'slack' ? slackWhen(s) : s ? `${tracker(s.kind)} ${s.types.join(t(' or ')) || t('issue')}${s.projects.length ? ` ${t('in {keys}', { keys: s.projects.join(', ') })}` : ''}` : f.on ? ON[f.on] : f.schedule ? (PRESETS.find(([, c]) => c === f.schedule)?.[0] ?? f.schedule) : t('you run it')
+  const whenTok = s?.kind === 'slack' ? slackWhen(s) : s?.kind === 'github' ? `GitHub: ${githubWhen(s)}` : s ? `${tracker(s.kind)} ${s.types.join(t(' or ')) || t('issue')}${s.projects.length ? ` ${t('in {keys}', { keys: s.projects.join(', ') })}` : ''}` : f.on ? ON[f.on] : f.schedule ? (PRESETS.find(([, c]) => c === f.schedule)?.[0] ?? f.schedule) : t('you run it')
   const m = whereMode(f)
   const whereTok = m === 'none' ? t('its own folder') : m === 'ticket' ? t('the ticket’s project') : m === 'one' ? project(f.projects[0])?.name ?? f.projects[0].split(/[\\/]/).pop()! : t('{n} projects, once in each', { n: f.projects.length })
   const n = (f.until?.length ?? 0) + (f.check?.trim() ? 1 : 0)
@@ -428,7 +435,7 @@ function LoopPage({ initial: raw, isNew, ask, onLeave }: { initial: Workflow; is
   const run = async (el: Element) => {
     const w = dirty ? await save() : f
     if (!w?.id) return
-    if (ticketed(w.source)) return popAt(el, <RunOn w={w} />)
+    if (polled(w.source)) return popAt(el, <RunOn w={w} />)
     if (isLoop(w)) {
       try {
         await call('loops:run', w.id)
@@ -457,7 +464,7 @@ function LoopPage({ initial: raw, isNew, ask, onLeave }: { initial: Workflow; is
           {!isNew && <button className="lp-btn" onClick={() => call('workflows:reveal', initial.id)}>{t('Show recipe')}</button>}
           {!isNew && <button className="lp-btn" onClick={del}>{t('Delete')}</button>}
           <button className="lp-btn" disabled={!dirty} onClick={() => save()}>{t('Save')} <kbd>{kbd('⌘S')}</kbd></button>
-          <button className="lp-btn pri" onClick={(e) => void run(e.currentTarget)}><G d={I.play} />{ticketed(f.source) ? t('Run on a ticket…') : t('Run now')}</button>
+          <button className="lp-btn pri" onClick={(e) => void run(e.currentTarget)}><G d={I.play} />{f.source?.kind === 'github' ? t('Run on one…') : ticketed(f.source) ? t('Run on a ticket…') : t('Run now')}</button>
         </div>
         <div className="lp-tabs">
           {(['build', 'runs', 'performance'] as const).map((k) => (
@@ -488,11 +495,11 @@ function TryWhen({ source, onlyIf }: { source: LoopSource; onlyIf?: string }) {
   }
   return (
     <div className="lp-try">
-      <button className="lp-btn sm" disabled={r === 'busy'} onClick={go}><G d={I.play} />{r === 'busy' ? t('Checking tickets…') : t('Try it on my tickets')}</button>
+      <button className="lp-btn sm" disabled={r === 'busy'} onClick={go}><G d={I.play} />{r === 'busy' ? t('Checking…') : source.kind === 'github' ? t('Try it on GitHub') : t('Try it on my tickets')}</button>
       {r && r !== 'busy' && (
         <>
           {r.error && <p className="quiet">{r.error}</p>}
-          {!r.error && !r.items.length && <p className="quiet">{t('No open ticket assigned to you matches.')}</p>}
+          {!r.error && !r.items.length && <p className="quiet">{source.kind === 'github' ? t('Nothing open on GitHub matches.') : t('No open ticket assigned to you matches.')}</p>}
           {r.items.map((x) => (
             <a key={x.ref} className={x.runs ? 'row' : 'row no'} href={x.url} target="_blank" rel="noreferrer">
               <G d={x.runs ? I.check : I.x} /><span className="k">{x.ref}</span><span className="tt">{x.title}</span><small>{x.runs ? t('runs') : t('skipped')}</small>
@@ -510,6 +517,7 @@ function RunOn({ w }: { w: Workflow }) {
   const [items, setItems] = useState<{ ref: string; title: string; kind?: string }[] | null>(null)
   const [err, setErr] = useState('')
   const [ref, setRef] = useState('')
+  const gh = w.source?.kind === 'github'
   useEffect(() => void call('loops:issues', w.id).then((r) => (setItems(r.items), setErr(r.error ?? '')), (e) => setErr(errText(e))), [w.id])
   const go = async (r: string) => {
     closePop()
@@ -522,12 +530,12 @@ function RunOn({ w }: { w: Workflow }) {
   }
   return (
     <div className="menu lp-runon">
-      <b>{t('Run on a ticket')}</b>
+      <b>{gh ? t('Run on one') : t('Run on a ticket')}</b>
       {items == null && !err && <p className="quiet">{t('Looking at {tracker}…', { tracker: tracker(w.source!.kind) })}</p>}
       {err && <p className="quiet">{err}</p>}
       {items?.map((x) => <button key={x.ref} className="lp-row as" onClick={() => go(x.ref)}><div className="t"><span className="k">{x.ref}</span>{x.title}</div></button>)}
-      {items?.length === 0 && <p className="quiet">{t('No open ticket assigned to you matches its When.')}</p>}
-      <div className="lp-inline"><input className="mono" value={ref} placeholder="API-123" onChange={(e) => setRef(e.target.value.trim().toUpperCase())} onKeyDown={(e) => e.key === 'Enter' && ref && go(ref)} /><button className="lp-btn sm" disabled={!ref} onClick={() => go(ref)}>{t('Run')}</button></div>
+      {items?.length === 0 && <p className="quiet">{gh ? t('Nothing open on GitHub matches its When.') : t('No open ticket assigned to you matches its When.')}</p>}
+      {!gh && <div className="lp-inline"><input className="mono" value={ref} placeholder="API-123" onChange={(e) => setRef(e.target.value.trim().toUpperCase())} onKeyDown={(e) => e.key === 'Enter' && ref && go(ref)} /><button className="lp-btn sm" disabled={!ref} onClick={() => go(ref)}>{t('Run')}</button></div>}
     </div>
   )
 }
@@ -1022,8 +1030,9 @@ function StepEditor({ k, f, upd, saved }: { k: Step; f: Workflow; upd: (p: Parti
         <p className="lead">{t('What starts a run.')}</p>
         <Fld><Seg value={kind} pick={(v) => upd(v === 'hand' ? { schedule: null, on: null, source: null } : v === 'schedule' ? { schedule: f.schedule ?? '0 9 * * 1-5', on: null, source: null } : v === 'meeting' ? { on: f.on ?? 'meeting-summary', schedule: null, source: null }
           : v === 'slack' ? { source: f.source?.kind === 'slack' ? f.source : { kind: 'slack', types: [], projects: [], on: 'react', emoji: 'robot_face', who: 'me', channels: [] }, schedule: null, on: null, projectMap: undefined }
+          : v === 'github' ? { source: f.source?.kind === 'github' ? f.source : { kind: 'github', types: [], projects: [], event: 'issue', repos: [] }, schedule: null, on: null, projectMap: undefined }
           : { source: { ...src, kind: v, types: v === 'linear' ? [] : src.types }, schedule: null, on: null })}
-          options={[['hand', t('By hand')], ['schedule', t('Schedule')], ['meeting', t('After a meeting')], ['jira', 'Jira'], ['linear', 'Linear'], ['slack', 'Slack']]} /></Fld>
+          options={[['hand', t('By hand')], ['schedule', t('Schedule')], ['meeting', t('After a meeting')], ['jira', 'Jira'], ['linear', 'Linear'], ['github', 'GitHub'], ['slack', 'Slack']]} /></Fld>
         {kind === 'schedule' && (
           <Fld label={t('Schedule')} hint={next?.error ?? (next?.at ? t('Next: {when}. Runs only while the app is open.', { when: when(next.at) }) : next ? t('Never fires.') : ' ')}>
             <div className="lp-inline">
@@ -1044,17 +1053,18 @@ function StepEditor({ k, f, upd, saved }: { k: Step; f: Workflow; upd: (p: Parti
           </Fld>
         )}
         {f.source?.kind === 'slack' && <SlackWhen f={f} upd={upd} />}
+        {f.source?.kind === 'github' && <GithubWhen f={f} upd={upd} />}
         {ticketed(f.source) && <Tracked kind={f.source.kind} />}
         {f.source && (
           <>
             {ticketed(f.source) && <Fld label={t('A ticket assigned to me in {tracker}, where', { tracker: tracker(f.source.kind) })} hint={f.backlog ? t('Checked every 5 minutes. The tickets already there start a run too, then each new one.') : t('Checked every 5 minutes. Only tickets new since you turned it on start a run.')}>
               {f.source.kind === 'jira' ? <JiraWhen s={f.source} put={(p) => upd({ source: { ...f.source!, ...p } })} /> : <div className="lp-inline"><span className="l">{t('Project key is')}</span><input className="mono" value={csv(f.source.projects)} placeholder={t('API, WEB (empty: any)')} onChange={(e) => upd({ source: { ...f.source!, projects: fromCsv(e.target.value.toUpperCase()) } })} /></div>}
             </Fld>}
-            {ticketed(f.source) && <Check on={!!f.backlog} set={(backlog) => upd({ backlog: backlog || undefined })}>{t('Also the tickets already there, not only new ones')}</Check>}
-            <Fld label={t('And only if the ticket is')} hint={t('A quick yes or no on each ticket before the agent starts. It’s not the agent’s instructions. Empty: every ticket runs.')}>
+            {polled(f.source) && <Check on={!!f.backlog} set={(backlog) => upd({ backlog: backlog || undefined })}>{f.source.kind === 'github' ? t('Also the ones already there, not only new ones') : t('Also the tickets already there, not only new ones')}</Check>}
+            <Fld label={f.source.kind === 'github' ? t('And only if it is') : t('And only if the ticket is')} hint={f.source.kind === 'github' ? t('A quick yes or no on each one before the agent starts. It’s not the agent’s instructions. Empty: every one runs.') : t('A quick yes or no on each ticket before the agent starts. It’s not the agent’s instructions. Empty: every ticket runs.')}>
               <textarea rows={2} value={f.onlyIf ?? ''} placeholder={t('a real defect with a way to reproduce it, not a question or a feature request')} onChange={(e) => upd({ onlyIf: e.target.value })} />
             </Fld>
-            {ticketed(f.source) && <TryWhen source={f.source} onlyIf={f.onlyIf} />}
+            {polled(f.source) && <TryWhen source={f.source} onlyIf={f.onlyIf} />}
           </>
         )}
       </>
@@ -1092,7 +1102,7 @@ function StepEditor({ k, f, upd, saved }: { k: Step; f: Workflow; upd: (p: Parti
     )
   }
   if (k === 'do') {
-    const vars = ticketed(f.source) ? ['{issue.key}', '{issue.title}', '{issue.description}', '{issue.url}'] : []
+    const vars = polled(f.source) ? ['{issue.key}', '{issue.title}', '{issue.description}', '{issue.url}'] : []
     const insert = (v: string) => {
       const el = prompt.current
       const at = el?.selectionStart ?? f.prompt.length
@@ -1208,6 +1218,27 @@ function Tracked({ kind }: { kind: 'jira' | 'linear' | 'slack' }) {
   return who.length
     ? <MeLine>{t('“Me” is {who} on {tracker}, from You', { who: who.join(', '), tracker: tracker(kind) })}</MeLine>
     : <div className="lp-jit"><div className="t">{t('{tracker} isn’t connected yet', { tracker: tracker(kind) })}<small>{t('Connect it in Tasks; the loop waits for it.')}</small></div><button className="lp-btn sm" onClick={() => set({ view: 'tasks' })}>{t('Open Tasks')}</button></div>
+}
+
+/** A GitHub When: what on GitHub starts a run, and in which repos. */
+function GithubWhen({ f, upd }: { f: Workflow; upd: (p: Partial<Workflow>) => void }) {
+  const s = f.source!
+  const event = s.event ?? 'issue'
+  const [login, setLogin] = useState<string | null | undefined>(undefined)
+  useEffect(() => void call('brain:apps').then((a) => setLogin(typeof a.github === 'string' && a.github !== 'missing' ? a.github : null), () => setLogin(null)), [])
+  const put = (p: Partial<LoopSource>) => upd({ source: { ...s, ...p } })
+  return (
+    <>
+      {login === null && <div className="lp-jit"><span className="yo-mark">{MARK.github}</span><div className="t">{t('GitHub isn’t connected yet')}<small>{t('It goes through the GitHub CLI: install gh and run gh auth login. The loop waits for it.')}</small></div><button className="lp-btn sm" onClick={() => set({ view: 'you', youPage: 'home' })}>{t('Open You')}</button></div>}
+      <Fld label={t('Start when')} hint={f.backlog ? t('Checked every 5 minutes. The ones already there start a run too, then each new one.') : t('Checked every 5 minutes. Only ones new since you turned it on start a run.')}>
+        <select value={event} onChange={(e) => put({ event: e.target.value as GithubEvent })}>{GH_ON().map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select>
+        {login && event !== 'pr' && <MeLine>{t('“Me” is {who} on {tracker}, from You', { who: login, tracker: 'GitHub' })}</MeLine>}
+      </Fld>
+      <Fld label={t('In')} hint={event === 'pr' ? t('The repos to watch, as owner/name. Every PR opened there starts a run, in that repo’s project when it’s open here.') : t('Repos as owner/name; empty: any. A run works in that repo’s project when it’s open here.')}>
+        <input className="mono" value={csv(s.repos)} placeholder="org/api, org/web" onChange={(e) => put({ repos: fromCsv(e.target.value) })} />
+      </Fld>
+    </>
+  )
 }
 
 /** A Slack When: what in Slack starts a run, where, and whose; the steps that let Slack start loops when it can't yet. */
