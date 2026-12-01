@@ -3862,3 +3862,5 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .aclean .row { display:flex; align-items:center; gap:8px }
 .aclean input[type=number] { width:64px; border:1px solid var(--line); border-radius:7px; background:var(--pane); padding:5px 8px; font-size:13px; color:var(--text); outline:none; font-variant-numeric:tabular-nums }
 .aclean input[type=checkbox] { accent-color:var(--icon); margin:0 }
+.k.lnk { cursor:pointer }
+.k.lnk:hover { text-decoration:underline }
