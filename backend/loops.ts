@@ -29,6 +29,8 @@ type Item = NonNullable<LoopRun['item']>
 /** What a When found: the item, with its issue type and (GitHub) its text. */
 type Hit = Item & { kind?: string; text?: string }
 const isPr = (x: Item) => x.source === 'github' && x.url.includes('/pull/')
+/** The open project cloned from a GitHub item's repo, if any (remotes are kept lowercase, GitHub keeps the name's case). */
+const repoPath = (x: Item) => pathOfRemote(`github.com/${x.ref.split('#')[0].toLowerCase()}`)
 type Window = { u: number; reset: number } // % used, when it resets (ms)
 type State = LoopState
 
@@ -185,7 +187,7 @@ const stamp = () => new Date().toISOString().slice(2, 16).replace(/[-:T]/g, '')
 /** Where a run on `item` works: the folder its project key maps to, else the loop's first project, else its own folder. */
 function folderFor(w: Workflow, item?: Item): string | null {
   const map = w.projectMap && Object.keys(w.projectMap).length ? w.projectMap : null
-  if (item?.source === 'github') return pathOfRemote(`github.com/${item.ref.split('#')[0]}`) ?? w.projects[0] ?? workspaceOf(w.id) // its repo's project, when it's open here
+  if (item?.source === 'github') return repoPath(item) ?? w.projects[0] ?? workspaceOf(w.id) // its repo's project, when it's open here
   if (item && map && item.source !== 'slack') return map[item.ref.split('-')[0]] ?? null
   return w.projects[0] ?? workspaceOf(w.id)
 }
@@ -196,6 +198,7 @@ const fill = (s: string, item: Item | undefined, text: string) =>
 function firstPrompt(w: Workflow, run: LoopRun, issueText: string, extra: string): string {
   const checks = [...(w.until ?? []), ...(w.check?.trim() ? [`\`${w.check.trim()}\` exits 0`] : [])]
   const pr = run.item && isPr(run.item) ? run.item.ref.split('#')[1] : ''
+  const repo = run.item?.ref.split('#')[0]
   const what = run.item?.source !== 'github' ? 'The ticket' : pr ? 'The pull request' : 'The GitHub issue'
   return [
     fill(w.prompt, run.item, issueText),
@@ -203,7 +206,8 @@ function firstPrompt(w: Workflow, run: LoopRun, issueText: string, extra: string
     extra,
     checks.length ? `\n\nYou're done when all of these hold (someone else checks after every turn, from your changes and the command's output):\n${checks.map((c) => `- ${c}`).join('\n')}` : '',
     `\n\nThis loop's memory is ${memoryFile(w.id)}: read it first. When you learn something later runs should know (a setup step, a gotcha in this project), add one short line to it. Keep it under 30 lines.`,
-    pr ? `\n\nTo change the pull request's code, check out its branch here (gh pr checkout ${pr} --repo ${run.item!.ref.split('#')[0]}), commit and push to it; don't open another PR. To only read it, use gh pr view and gh pr diff.`
+    pr && repoPath(run.item!) ? `\n\nTo change the pull request's code, check out its branch here (gh pr checkout ${pr} --repo ${repo}), commit and push to it; don't open another PR. To only read it, use gh pr view and gh pr diff.`
+    : pr ? `\n\nThis folder isn't a checkout of ${repo}: don't check the pull request out here. Read it and answer on it through gh (gh pr view ${pr} --repo ${repo}, gh pr diff, gh pr comment, gh pr review). To change its code, clone it into a new folder here first (gh repo clone ${repo}), check its branch out there and push to it; don't open another PR.`
     : run.branch ? `\n\nYou're on the branch ${run.branch}, in a worktree of your own. Commit as you go if you like; don't push or open a PR${opensPr(thenOf(w)) ? ': the app opens a draft PR when it\'s done' : ''}.` : '',
     UNATTENDED(w.name),
   ].join('')
@@ -341,7 +345,9 @@ async function finish(w: Workflow, chatId: string, cwd: string, v: Verdict | nul
   const act = async (a: ThenAction): Promise<void> => {
     let ok = true
     try {
-      if (a.kind === 'pr') {
+      if (a.kind === 'pr' && run.item && isPr(run.item)) {
+        // it ran on a pull request: its changes went to that one, there's none to open
+      } else if (a.kind === 'pr') {
         if (!run.branch) throw new Error(t('There’s no branch to open it from: it needs a project with git (see Where).'))
         const title = run.item ? `${run.item.ref}: ${run.item.title}` : w.name
         const body = [
@@ -598,8 +604,10 @@ export async function pollSources() {
       }
       // a PR one of its own runs opened never starts it again
       const own = new Set(s.kind === 'github' ? allChats().filter((m) => m.loop?.loopId === w.id && m.loop.pr).map((m) => m.loop!.pr) : [])
+      // one still at work on the same thing isn't joined by a second (checks that fail again mid-run): it starts once that one ends
+      const busy = new Set(s.kind === 'github' ? allChats().filter((m) => m.loop?.loopId === w.id && m.loop.item && (m.loop.status === 'running' || m.loop.status === 'waiting')).map((m) => m.loop!.item!.ref) : [])
       for (const x of found) {
-        if (seen.has(x.ref) || own.has(x.url)) continue
+        if (seen.has(x.ref) || own.has(x.url) || busy.has(x.ref)) continue
         seen.add(x.ref)
         putState(w.id, { seen: [...seen].slice(-500) })
         const skip = (why: string) => putState(w.id, { skipped: [{ ref: x.ref, why, at: Date.now() }, ...(loopState(w.id).skipped ?? [])].slice(0, 20) })

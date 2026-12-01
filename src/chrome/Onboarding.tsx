@@ -262,8 +262,8 @@ function SyncStep({ fresh }: { fresh: () => void }) {
     window.addEventListener('focus', look) // installed or logged in from a terminal meanwhile
     return () => window.removeEventListener('focus', look)
   }, [])
-  // while it waits on you (your own install, the browser), it keeps looking
-  const waiting = (gh === 'missing' && (inst === 'self' || !can)) || (gh === 'login' && !!sign && sign !== 'busy')
+  // while it waits on you in the browser, it keeps looking
+  const waiting = gh === 'login' && !!sign && sign !== 'busy' // a missing gh is looked for on focus only: each look reads the shell's PATH again
   useEffect(() => {
     if (!waiting) return
     const id = setInterval(() => void window.tg.call('gh:status').then(setGh, () => {}), 3000)
@@ -287,6 +287,7 @@ function SyncStep({ fresh }: { fresh: () => void }) {
     try {
       const x = await window.tg.call('gh:login')
       setSign(x)
+      void navigator.clipboard.writeText(x.code).catch(() => {}) // when the webview lets it; Copy is right there
       window.open(x.url)
     } catch (e) {
       setErr(errText(e))
@@ -338,12 +339,12 @@ function SyncStep({ fresh }: { fresh: () => void }) {
             <>
               <p>{withEl(t("Run this in a terminal, or get it from {site}. It's picked up as soon as it's there, no restart."), 'site', <a href="https://cli.github.com" target="_blank" rel="noreferrer">cli.github.com</a>)}</p>
               <div className="ghs-cmd"><span>{ghCmd()}</span><CopyBtn text={ghCmd()} /></div>
-              <div className="onbrow"><span className="ghs-wait"><i />{t('Looking for gh…')}</span>{can && <button className="link" onClick={() => setInst('idle')}>{t('Install it for me instead')}</button>}</div>
+              <div className="onbrow"><small>{t('It checks when you come back here.')}</small>{can && <button className="link" onClick={() => setInst('idle')}>{t('Install it for me instead')}</button>}</div>
             </>
           ))}
           {step(2, gh === 'login', ready, t('Sign in to GitHub'), who, sign && sign !== 'busy' ? (
             <>
-              <p>{withEl(t('Your browser opened {page}. Enter this code there (it’s already copied):'), 'page', <b>{sign.url.replace(/^https:\/\//, '')}</b>)}</p>
+              <p>{withEl(t('Your browser opened {page}. Enter this code there:'), 'page', <b>{sign.url.replace(/^https:\/\//, '')}</b>)}</p>
               <div className="ghs-code"><b>{sign.code}</b><CopyBtn text={sign.code} /></div>
               <div className="onbrow"><span className="ghs-wait"><i />{t('Waiting for you on GitHub…')}</span><a className="link" href={sign.url} target="_blank" rel="noreferrer">{t('Open the page again')}</a><button className="link" onClick={() => void signIn()}>{t('Get a new code')}</button></div>
             </>

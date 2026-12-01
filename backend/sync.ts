@@ -399,13 +399,13 @@ export async function installGh() {
 
 let signing: ChildProcess | undefined
 /**
- * Starts gh's sign-in in the browser: its one-time code (gh copies it) and the page to enter it on. gh waits for the
+ * Starts gh's sign-in in the browser: its one-time code and the page to enter it on. gh waits for the
  * approval in the background; gh:status says when it's in. Starting again drops the one before.
  */
 export function loginGh(): Promise<{ code: string; url: string }> {
   signing?.kill()
   if (!which('gh')) freshPath()
-  const p = (signing = spawn('gh', ['auth', 'login', '--web', '--clipboard', '-h', 'github.com', '-p', 'https'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }))
+  const p = (signing = spawn('gh', ['auth', 'login', '--web', '-h', 'github.com', '-p', 'https'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }))
   setTimeout(() => p.kill(), 15 * 60_000).unref() // the code expires
   return new Promise((resolve, reject) => {
     let out = ''

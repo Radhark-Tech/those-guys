@@ -13,7 +13,7 @@ vi.mock('./platform', () => ({ execIn: async () => ({ stdout: '', stderr: '' }) 
 vi.mock('./ship', () => ({ openDraftPr: async () => '' }))
 vi.mock('./store', () => ({ load: () => fake.state, save: (_n: string, d: any) => void (fake.state = d) }))
 vi.mock('./tasks', () => ({ trackerIssue: async () => null, trackerIssues: async () => ({ tasks: fake.tasks, errors: {} }) }))
-vi.mock('./workflows', () => ({ home: () => '/h', listWorkflows: () => fake.workflows, projectIdFor: () => undefined, slug: (s: string) => s, UNATTENDED: () => '', workspaceOf: (id: string) => `/h/w/${id}`, pathOfRemote: () => undefined }))
+vi.mock('./workflows', () => ({ home: () => '/h', listWorkflows: () => fake.workflows, projectIdFor: () => undefined, slug: (s: string) => s, UNATTENDED: () => '', workspaceOf: (id: string) => `/h/w/${id}`, pathOfRemote: (k: string) => void ((fake as any).remotes ??= []).push(k) }))
 vi.mock('./worktrees', () => ({ loopTree: async () => '/tree' }))
 vi.mock('./brain', () => ({ learn: () => {}, used: () => {} }))
 vi.mock('./slack', () => ({}))
@@ -152,6 +152,19 @@ describe('polling GitHub', () => {
     fake.state = { gh: { primed: true, seen: [] } }
     for (const now of [[pr(1)], [pr(1)], [], [pr(1)]]) { fake.tasks = now; await pollSources() }
     expect(touched()).toEqual(['o/r#1', 'o/r#1'])
+  })
+  it('waits for a run still at work on the same PR, and finds the project whatever the case of its name', async () => {
+    fake.workflows = [loop('checks')]
+    fake.state = { gh: { primed: true, seen: [] } }
+    fake.tasks = [pr(1)]
+    fake.chats = [{ id: 'c', loop: { loopId: 'gh', status: 'running', item: { ref: 'o/r#1' } } }]
+    await pollSources()
+    expect(touched()).toEqual([])
+    fake.chats = [{ id: 'c', loop: { loopId: 'gh', status: 'met', item: { ref: 'o/r#1' } } }]
+    fake.tasks = [{ ...pr(1), repository: { nameWithOwner: 'Org/Repo' } }]
+    await pollSources()
+    expect(touched()).toEqual(['Org/Repo#1'])
+    expect((fake as any).remotes).toContain('github.com/org/repo')
   })
 })
 
