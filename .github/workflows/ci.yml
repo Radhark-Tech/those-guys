@@ -41,6 +41,9 @@ jobs:
         # Windows is dormant and its build is the slowest: only when run by hand
         os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["macos-latest", "windows-latest"]') || fromJSON('["macos-latest"]') }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 40
     # These builds prove it builds and packages; releases are built elsewhere, so skip the release profile's fat LTO here
     env:
@@ -87,3 +90,13 @@ jobs:
             hostapp/src/apps/those-guys/src-tauri/target/release/bundle/dmg/*.dmg
             hostapp/src/apps/those-guys/src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
+      # Storage bills by the GB-hour: drop this OS's builds older than 4 days, but always keep the newest one
+      - name: Prune old builds
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/artifacts?name=those-guys-${{ matrix.os }}&per_page=100" \
+            --jq "[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | reverse | .[1:][]
+                  | select(.created_at < \"$(date -u -d '4 days ago' +%FT%TZ 2>/dev/null || date -u -v-4d +%FT%TZ)\") | .id" |
+            while read -r id; do gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"; done
