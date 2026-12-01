@@ -58,6 +58,10 @@ function slackWhen(s: LoopSource): string {
   return t('someone messages Those guys')
 }
 /** What the recipe holds, to tell an edited form from the saved one. */
+/** A run's ticket, issue or PR ref; clicking it opens it where it lives (inside a row button, so it doesn't select the row). */
+const Ref = ({ it }: { it?: { ref: string; url?: string } }) => it?.url
+  ? <span className="k lnk" role="link" title={it.url} onClick={(e) => (e.stopPropagation(), window.open(it.url))}>{it.ref}</span>
+  : <span className="k">{it?.ref ?? ''}</span>
 const core = (w: Workflow) => JSON.stringify([w.name, w.prompt, w.schedule, w.on, w.model, w.mode, w.enabled, w.projects, w.source, w.onlyIf, w.backlog, w.projectMap, w.until, w.check, w.checker, w.acceptance, w.turns, w.pct5h, w.pctWeek, w.draftPr, w.then, w.layout, w.notifyPause, w.flagIf])
 const loopRuns = (w: Workflow) => (w.runs ?? []).filter((r) => r.loop)
 const project = (path: string) => get().projects.find((p) => p.path === path)
@@ -183,7 +187,7 @@ function Home() {
             {recent.map(({ r, w }) => (
               <button key={r.chatId} className="lp-row as" onClick={() => openWorkflow(w.id, r.chatId)}>
                 <i className="d" style={{ ['--c' as any]: `var(${runColor(r)})` }} />
-                <div className="t">{r.loop?.item && <span className="k">{r.loop.item.ref}</span>}{runTitle(r, w)}<small>{w.name} · {r.at ? when(r.at) : t('Starting')}</small></div>
+                <div className="t">{r.loop?.item && <Ref it={r.loop.item} />}{runTitle(r, w)}<small>{w.name} · {r.at ? when(r.at) : t('Starting')}</small></div>
                 <span className="o" style={{ ['--c' as any]: `var(${runColor(r)})` }}>{outcome(r)}</span>
               </button>
             ))}
@@ -502,7 +506,7 @@ function TryWhen({ source, onlyIf }: { source: LoopSource; onlyIf?: string }) {
           {!r.error && !r.items.length && <p className="quiet">{source.kind === 'github' ? t('Nothing open on GitHub matches.') : t('No open ticket assigned to you matches.')}</p>}
           {r.items.map((x) => (
             <a key={x.ref} className={x.runs ? 'row' : 'row no'} href={x.url} target="_blank" rel="noreferrer">
-              <G d={x.runs ? I.check : I.x} /><span className="k">{x.ref}</span><span className="tt">{x.title}</span><small>{x.runs ? t('runs') : t('skipped')}</small>
+              <G d={x.runs ? I.check : I.x} /><Ref it={x} /><span className="tt">{x.title}</span><small>{x.runs ? t('runs') : t('skipped')}</small>
             </a>
           ))}
           {r.more > 0 && <button className="link q more" disabled={busyMore} onClick={more}>{busyMore ? t('Checking tickets…') : t('and {n} more', { n: r.more })}</button>}
@@ -1301,14 +1305,14 @@ function StepStats({ k, w, f }: { k: Step; w: Workflow; f: Workflow }) {
   const rows: [string, ReactNode][] = []
   if (!runs.length && !(w.runs ?? []).length) return <div className="lp-stats"><h4>{t('In recent runs')}</h4><p className="quiet">{t('Nothing yet: its runs show up here.')}</p></div>
   if (k === 'when') {
-    runs.slice(0, 5).forEach((r) => rows.push([runColor(r), <>{r.loop?.item ? <span className="k">{r.loop.item.ref}</span> : null}{r.loop?.item?.title ?? when(r.at)}</>]))
+    runs.slice(0, 5).forEach((r) => rows.push([runColor(r), <>{r.loop?.item ? <Ref it={r.loop.item} /> : null}{r.loop?.item?.title ?? when(r.at)}</>]))
     st?.skipped?.slice(0, 3).forEach((x) => rows.push(['--faint', <><span className="k">{x.ref}</span>{t('skipped: {why}', { why: x.why })}</>]))
     if (st?.paused) rows.push(['--err', t('Paused itself: {why}', { why: st.paused })])
   } else if (k === 'until') {
     rows.push(['--ok', t('Met in {n} of {total}, after {turns} turns on average', { n: met.length, total: runs.length, turns: avg(met.map((r) => r.loop!.turn)) ?? '-' })])
     const back = met.reduce((a, r) => a + Math.max(0, r.loop!.turn - 1), 0)
     if (back) rows.push(['--warn', t('Sent back {n} times before passing', { n: back })])
-    runs.filter((r) => r.loop!.status === 'paused' || r.loop!.status === 'failed').slice(0, 3).forEach((r) => rows.push([runColor(r), <>{r.loop?.item ? <span className="k">{r.loop.item.ref}</span> : null}{r.loop!.why}</>]))
+    runs.filter((r) => r.loop!.status === 'paused' || r.loop!.status === 'failed').slice(0, 3).forEach((r) => rows.push([runColor(r), <>{r.loop?.item ? <Ref it={r.loop.item} /> : null}{r.loop!.why}</>]))
   } else if (k === 'budget') {
     const used = avg(runs.filter((r) => r.loop!.used != null).map((r) => r.loop!.used!))
     if (used != null) rows.push(['--shell', t('About {n}% of a 5h window per run', { n: used })])
@@ -1360,7 +1364,7 @@ function RunsTab({ w }: { w: Workflow }) {
   const row = (r: WorkflowRun) => (
     <button key={r.chatId} className={!follow && cur?.chatId === r.chatId ? 'lp-run cur' : 'lp-run'} onClick={() => (setFollow(null), openWorkflow(w.id, r.chatId))}>
       <i className={r.loop?.status === 'running' || r.status === 'running' ? 'd run' : 'd'} style={{ ['--c' as any]: `var(${runColor(r)})` }} />
-      <span className="k">{r.loop?.item?.ref ?? ''}</span>
+      <Ref it={r.loop?.item} />
       <span className="t"><span>{runTitle(r, w)}</span><small>{r.at ? when(r.at) : t('Starting')}{r.loop ? ` · ${r.loop.turn === 1 ? t('1 turn') : t('{n} turns', { n: r.loop.turn })}` : ''}{r.loop?.used ? ` · ${t('{n}% of 5h', { n: r.loop.used })}` : ''}{covered.has(r.chatId) && <span className="lp-fum"> · <G d={I.fu} />{t('followed up')}</span>}</small>{(r.loop?.status === 'failed' || r.loop?.status === 'stopped') && r.loop.why && <small className="why">{r.loop.why}</small>}</span>
       <span className="o" style={{ ['--c' as any]: `var(${runColor(r)})` }}>{outcome(r)}</span>
     </button>
@@ -1426,7 +1430,7 @@ function FollowUp({ w, runs, ticked, project, close }: { w: Workflow; runs: Work
         {runs.map((r) => (
           <label key={r.chatId} className="lp-check">
             <input type="checkbox" checked={on.includes(r.chatId)} onChange={() => setOn(on.includes(r.chatId) ? on.filter((x) => x !== r.chatId) : [...on, r.chatId])} />
-            <span className="k">{r.loop?.item?.ref ?? ''}</span><span className="tt">{runTitle(r, w)}</span><small style={{ ['--c' as any]: `var(${runColor(r)})` }}>{outcome(r)}</small>
+            <Ref it={r.loop?.item} /><span className="tt">{runTitle(r, w)}</span><small style={{ ['--c' as any]: `var(${runColor(r)})` }}>{outcome(r)}</small>
           </label>
         ))}
       </div>
@@ -1480,7 +1484,7 @@ function RunDetail({ r, w, openChat }: { r: WorkflowRun; w: Workflow; openChat: 
     <div className="lp-detail">
       <h3>{head}</h3>
       {l?.item && <p className="lp-dtitle">{l.item.title}</p>}
-      <p className="lp-meta">{l?.item && <span className="k">{l.item.ref}</span>}{[r.at ? when(r.at) : '', l?.used ? t('{n}% of the 5h window', { n: l.used }) : ''].filter(Boolean).join(' · ')}{l?.branch && <code>{l.branch}</code>}</p>
+      <p className="lp-meta">{l?.item && <Ref it={l.item} />}{[r.at ? when(r.at) : '', l?.used ? t('{n}% of the 5h window', { n: l.used }) : ''].filter(Boolean).join(' · ')}{l?.branch && <code>{l.branch}</code>}</p>
       {!!l?.checks?.length && (
         <div className="lp-checks">
           {l.checks.map((c, n) => <div key={n} className="item"><span className={c.ok ? 'b y' : 'b n'}>{c.ok && <G d={I.check} />}</span>{c.text}</div>)}
