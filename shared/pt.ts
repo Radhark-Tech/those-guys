@@ -2770,6 +2770,7 @@ export const PT: Record<string, string> = {
   "met": "cumpridas",
   "turns a met run": "turnos por execução cumprida",
   "of 5h a run": "de 5h por execução",
+  "of this week": "desta semana",
   "draft PRs": "PRs em rascunho",
   "{met} met, {paused} paused, {failed} failed": "{met} cumpridas, {paused} pausadas, {failed} falharam",
   "Skills or teams": "Skills ou times",

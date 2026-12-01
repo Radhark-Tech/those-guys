@@ -1555,6 +1555,7 @@ function RunChat({ chatId, back }: { chatId: string; back: () => void }) {
 /* ---------- Performance ---------- */
 
 function PerfTab({ w }: { w: Workflow }) {
+  const wk = useApp((s) => s.loopStates[w.id]?.usage?.[`${w.model.accountId}:seven_day`])
   const runs = loopRuns(w)
   const done = runs.filter((r) => r.loop!.status !== 'running' && r.loop!.status !== 'waiting')
   const met = runs.filter((r) => r.loop!.status === 'met')
@@ -1574,6 +1575,7 @@ function PerfTab({ w }: { w: Workflow }) {
         <div><b>{done.length ? `${Math.round((met.length / done.length) * 100)}%` : '-'}</b>{t('met')}</div>
         <div><b>{avg(met.map((r) => r.loop!.turn)) ?? '-'}</b>{t('turns a met run')}</div>
         <div><b>{used != null ? `${used}%` : '-'}</b>{t('of 5h a run')}</div>
+        <div><b>{wk && wk.reset > Date.now() ? `${wk.used}%` : '-'}</b>{t('of this week')}</div>
         <div><b>{runs.filter((r) => r.loop!.pr).length}</b>{t('draft PRs')}</div>
       </div>
       <div className="lp-bars">
