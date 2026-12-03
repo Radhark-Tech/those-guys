@@ -2007,7 +2007,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mfindb .ico { width:12px; height:12px }
 /* the meeting's commands, in a footer under the notes and the transcript (Granola's way); the header keeps its name, label, date and event */
 .mpanes:has(+ .mfoot) { margin-bottom:-8px } .mpanes:has(+ .mfoot) > * { border-bottom-left-radius:0; border-bottom-right-radius:0 }
-.mfoot { position:relative; z-index:3; container-type:inline-size; display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,340px) auto; align-items:center; gap:10px; min-height:50px; padding:0 8px; border:1px solid var(--line); border-top-color:color-mix(in srgb, var(--line) 80%, var(--warm)); border-radius:0 0 9px 9px; background:color-mix(in srgb, var(--pane) 90%, var(--warm)) }
+.mfoot { position:relative; z-index:3; container-type:inline-size; display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,340px) minmax(max-content,1fr); align-items:center; gap:10px; min-height:50px; padding:0 8px; border:1px solid var(--line); border-top-color:color-mix(in srgb, var(--line) 80%, var(--warm)); border-radius:0 0 9px 9px; background:color-mix(in srgb, var(--pane) 90%, var(--warm)) }
 .mfoot .l, .mfoot .r { display:flex; align-items:center; gap:3px; min-width:0; overflow:hidden }
 .mfoot .r { justify-content:flex-end }
 .mfoot .hair { position:absolute; left:-1px; right:-1px; top:-1px; height:3px; background:color-mix(in srgb, var(--rec) 18%, transparent) }
