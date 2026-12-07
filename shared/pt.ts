@@ -3545,4 +3545,12 @@ export const PT: Record<string, string> = {
   "Call ended · saved": "Chamada encerrada · salva",
   "Saved · {n} min": "Salva · {n} min",
   "Recording saved": "Gravação salva",
+  "labeled {labels}": "com a etiqueta {labels}",
+  "With a label": "Com etiqueta",
+  "Any of these labels; empty: any.": "Qualquer uma destas etiquetas; vazio: qualquer.",
+  "Opened by": "Aberto por",
+  "GitHub logins; empty: anyone. A - in front leaves one out, like -dependabot.": "Logins do GitHub; vazio: qualquer pessoa. Um - na frente deixa alguém de fora, como -dependabot.",
+  "More filters": "Mais filtros",
+  "Anything else GitHub’s search takes, as you’d type it there.": "Qualquer outra coisa que a busca do GitHub aceite, como você digitaria lá.",
+  "an author is a GitHub login": "um autor é um login do GitHub",
 }

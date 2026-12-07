@@ -791,6 +791,12 @@ export interface LoopSource {
   event?: GithubEvent
   /** GitHub: only in these repos (owner/name); [] = any, except `pr`, which needs them. */
   repos?: string[]
+  /** GitHub: only issues or PRs with one of these labels (any case). */
+  labels?: string[]
+  /** GitHub: only ones opened by one of these logins (any case); a leading - leaves that one out (-dependabot). */
+  authors?: string[]
+  /** GitHub: more of GitHub's own search, as typed there (base:main -label:wip). */
+  query?: string
 }
 export type GithubEvent = 'issue' | 'review' | 'checks' | 'changes' | 'pr'
 /**

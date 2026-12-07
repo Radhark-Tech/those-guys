@@ -47,7 +47,7 @@ const ticketed = (s?: LoopSource | null): s is LoopSource & { kind: 'jira' | 'li
 const polled = (s?: LoopSource | null): s is LoopSource => !!s && s.kind !== 'slack'
 const GH_ON = (): [GithubEvent, string][] => [['issue', t('An issue is assigned to me')], ['review', t('My review is asked on a PR')], ['checks', t('Checks fail on a PR of mine')], ['changes', t('Changes are asked on a PR of mine')], ['pr', t('Anyone opens a PR')]]
 /** A GitHub When, in words: "Anyone opens a PR in org/api". */
-const githubWhen = (s: LoopSource) => `${GH_ON().find(([k]) => k === (s.event ?? 'issue'))![1]}${s.repos?.length ? ` ${t('in {keys}', { keys: s.repos.join(', ') })}` : ''}`
+const githubWhen = (s: LoopSource) => `${GH_ON().find(([k]) => k === (s.event ?? 'issue'))![1]}${s.repos?.length ? ` ${t('in {keys}', { keys: s.repos.join(', ') })}` : ''}${s.labels?.length ? ` ${t('labeled {labels}', { labels: s.labels.join(t(' or ')) })}` : ''}`
 /** A Slack When, in words: "I react with :robot_face: in #bugs". */
 function slackWhen(s: LoopSource): string {
   const where = s.channels?.length ? s.channels.map((c) => `#${c}`).join(', ') : 'Slack'
@@ -1240,6 +1240,17 @@ function GithubWhen({ f, upd }: { f: Workflow; upd: (p: Partial<Workflow>) => vo
       </Fld>
       <Fld label={t('In')} hint={event === 'pr' ? t('The repos to watch, as owner/name. Every PR opened there starts a run, in that repo’s project when it’s open here.') : t('Repos as owner/name; empty: any. A run works in that repo’s project when it’s open here.')}>
         <input className="mono" value={csv(s.repos)} placeholder="org/api, org/web" onChange={(e) => put({ repos: fromCsv(e.target.value) })} />
+      </Fld>
+      <Fld label={t('With a label')} hint={t('Any of these labels; empty: any.')}>
+        <input value={csv(s.labels)} placeholder="agent, bug" onChange={(e) => put({ labels: fromCsv(e.target.value) })} />
+      </Fld>
+      {event !== 'checks' && event !== 'changes' && ( // those are your own PRs
+        <Fld label={t('Opened by')} hint={t('GitHub logins; empty: anyone. A - in front leaves one out, like -dependabot.')}>
+          <input className="mono" value={csv(s.authors)} placeholder="-dependabot, -renovate" onChange={(e) => put({ authors: fromCsv(e.target.value) })} />
+        </Fld>
+      )}
+      <Fld label={t('More filters')} hint={t('Anything else GitHub’s search takes, as you’d type it there.')}>
+        <input className="mono" value={s.query ?? ''} placeholder="base:main -label:wip" onChange={(e) => put({ query: e.target.value || undefined })} />
       </Fld>
     </>
   )

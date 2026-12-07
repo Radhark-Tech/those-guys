@@ -17,7 +17,7 @@ vi.mock('./workflows', () => ({ home: () => '/h', listWorkflows: () => fake.work
 vi.mock('./worktrees', () => ({ loopTree: async () => '/tree' }))
 vi.mock('./brain', () => ({ learn: () => {}, used: () => {} }))
 vi.mock('./slack', () => ({}))
-vi.mock('./sync', () => ({ gh: async () => JSON.stringify(fake.tasks) }))
+vi.mock('./sync', () => ({ gh: async (...args: string[]) => (((fake as any).ghArgs = args), JSON.stringify(fake.tasks)) }))
 import { followUpRuns, gate, parseVerdict, pollSources, rise, shareOf, slackMatches, takeOver } from './loops'
 import type { LoopRun, LoopSource, Workflow } from '../shared/types'
 
@@ -165,6 +165,15 @@ describe('polling GitHub', () => {
     await pollSources()
     expect(touched()).toEqual(['Org/Repo#1'])
     expect((fake as any).remotes).toContain('github.com/org/repo')
+  })
+  it('keeps only the labels and authors asked for, and hands the free query to GitHub after --', async () => {
+    const tagged = (number: number, label: string, login: string) => ({ ...pr(number), labels: [{ name: label }], author: { login } })
+    fake.workflows = [{ ...loop('pr'), source: { ...loop('pr').source!, labels: ['Agent'], authors: ['-dependabot[bot]'], query: 'base:main -label:"do not merge"' } }]
+    fake.state = { gh: { primed: true, seen: [] } }
+    fake.tasks = [tagged(1, 'agent', 'ana'), tagged(2, 'bug', 'ana'), tagged(3, 'agent', 'app/dependabot')]
+    await pollSources()
+    expect(touched()).toEqual(['o/r#1'])
+    expect((fake as any).ghArgs.slice(-3)).toEqual(['--', 'base:main', '-label:"do not merge"'])
   })
 })
 

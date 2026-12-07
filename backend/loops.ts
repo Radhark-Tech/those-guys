@@ -514,8 +514,20 @@ export async function githubHits(s: LoopSource): Promise<Hit[]> {
   const event = s.event ?? 'issue'
   const repos = s.repos ?? []
   if (event === 'pr' && !repos.length) throw new Error(t('Name the repos whose PRs start a run.'))
-  const out = await gh('search', ...GH[event], '--state=open', '--sort=created', '--limit=100', ...repos.map((r) => `--repo=${r}`), '--json=number,title,url,body,repository')
-  return (JSON.parse(out) as { number: number; title: string; url: string; body?: string; repository: { nameWithOwner: string } }[])
+  // the free query goes after --, so GitHub's own -label:x isn't read as a flag; quoted parts stay whole
+  const query = s.query?.match(/-?\w+:"[^"]*"|"[^"]*"|\S+/g) ?? []
+  const out = await gh('search', ...GH[event], '--state=open', '--sort=created', '--limit=100', ...repos.map((r) => `--repo=${r}`), '--json=number,title,url,body,repository,labels,author', ...(query.length ? ['--', ...query] : []))
+  // ponytail: labels and authors are any-of, checked here on the newest 100 (GitHub's search ANDs repeated flags)
+  const labels = (s.labels ?? []).map((l) => l.toLowerCase())
+  const login = (a: string) => a.toLowerCase().replace(/^app\//, '').replace(/\[bot\]$/, '') // a bot is app/x in the results, x[bot] on the site
+  const want = (s.authors ?? []).filter((a) => !a.startsWith('-')).map(login)
+  const skip = (s.authors ?? []).filter((a) => a.startsWith('-')).map((a) => login(a.slice(1)))
+  return (JSON.parse(out) as { number: number; title: string; url: string; body?: string; repository: { nameWithOwner: string }; labels?: { name: string }[]; author?: { login: string } }[])
+    .filter((x) => !labels.length || (x.labels ?? []).some((l) => labels.includes(l.name.toLowerCase())))
+    .filter((x) => {
+      const who = login(x.author?.login ?? '')
+      return (!want.length || want.includes(who)) && !skip.includes(who)
+    })
     .map((x) => ({ ref: `${x.repository.nameWithOwner}#${x.number}`, title: x.title, url: x.url, source: 'github', kind: event === 'issue' ? 'Issue' : 'PR', text: x.body ?? '' }))
 }
 /** What a When matches now: GitHub's own search, or the trackers' tickets it fits. */
