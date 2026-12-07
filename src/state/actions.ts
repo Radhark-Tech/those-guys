@@ -1103,7 +1103,8 @@ export async function moveChat(chatId: string, pid: string, branch?: string) {
 
 /* ---------- events from main ---------- */
 
-type ChatUpdate = LogEntry | { t: 'text_delta'; text: string }
+/** `reset`: the agent streams the reply again (a retried request), so what came before goes */
+type ChatUpdate = LogEntry | { t: 'text_delta'; text: string; reset?: boolean }
 const pendingChatEntries = new Map<string, ChatUpdate[]>()
 let chatEntryTimer: ReturnType<typeof setTimeout> | undefined
 function flushChatEntries() {
@@ -1119,7 +1120,8 @@ function flushChatEntries() {
     const entries: LogEntry[] = []
     for (const update of updates) {
       if (update.t === 'text_delta') {
-        if (c.busy) text[chatId] = (text[chatId] ?? '') + update.text
+        if (update.reset) delete text[chatId]
+        if (c.busy && update.text) text[chatId] = (text[chatId] ?? '') + update.text
       } else {
         entries.push(update)
         if (['text', 'turn_start', 'turn_end', 'error', 'react'].includes(update.t)) delete text[chatId]
@@ -1151,7 +1153,7 @@ function dropFlow(chatId: string, id?: string) {
 export function onEvent(channel: string, payload: any) {
   if (channel === 'chat:entry' || channel === 'chat:delta') {
     const { chatId } = payload
-    const update: ChatUpdate = channel === 'chat:delta' ? { t: 'text_delta', text: payload.text } : payload.entry
+    const update: ChatUpdate = channel === 'chat:delta' ? { t: 'text_delta', text: payload.text ?? '', reset: !!payload.reset } : payload.entry
     if (update.t === 'user') steered(chatId, update.text)
     if (update.t === 'workflow') dropFlow(chatId, update.wf.id) // ended: its card is in the chat now
     if (update.t === 'bg') { // ended: the log has it now

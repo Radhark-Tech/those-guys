@@ -6,7 +6,7 @@ import { join } from 'node:path'
 const fake = vi.hoisted(() => ({ home: '/nowhere', prefs: {} as Record<string, unknown>, rule: '', chats: [] as { id: string; projectId: string; cwd?: string; pr?: { repo: string; number: number } }[], logs: {} as Record<string, { t: string; text?: string }[]> }))
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), homedir: () => fake.home }))
 vi.mock('../sidecar/host', () => ({ desktop: {} }))
-vi.mock('./accounts', () => ({ getAccount: (id: string) => (id === 'a' ? { id, provider: 'claude', label: 'a' } : undefined) }))
+vi.mock('./accounts', () => ({ getAccount: (id: string) => (id === 'a' ? { id, provider: 'claude', label: 'a' } : id === 'agy' ? { id, provider: 'antigravity', label: 'default' } : undefined) }))
 vi.mock('./agents/models', () => ({ resolveModel: (_a: unknown, id: string) => ({ model: id }) }))
 vi.mock('./agents/claude', () => ({ runClaude: vi.fn() }))
 vi.mock('./agents/codex', () => ({ runCodex: vi.fn() }))
@@ -18,7 +18,7 @@ vi.mock('./log', () => ({ log: () => {} }))
 import { runClaude } from './agents/claude'
 import { searchWords } from '../shared/types'
 import { parseDiff } from '../src/review/diff'
-import { base, buildGuide, checkOf, discussion, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, getMemory, getRepoLang, setRepoLang, setMemory, reviewPrompt, againstRules, mark, mergePrs, withSizes, parseGuide, parseSuggestions, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt, passedSteps, testEnded, waiting } from './prs'
+import { askChat, base, buildGuide, buildReview, checkOf, discussion, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, getMemory, getRepoLang, setRepoLang, setMemory, reviewPrompt, againstRules, mark, mergePrs, withSizes, parseGuide, parseSuggestions, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt, passedSteps, testEnded, waiting } from './prs'
 
 const found = (repo: string, number: number, updatedAt: string) => ({ number, title: `t${number}`, repository: { nameWithOwner: repo }, author: { login: 'ana' }, updatedAt, url: '', isDraft: false })
 
@@ -465,4 +465,14 @@ describe('repro: PR checkout cleanup', () => {
     expect(existsSync(dirs[3])).toBe(true)
     expect(git(dirs[3], 'rev-parse', 'HEAD')).toBe(mine)
   }, 30_000)
+})
+
+describe('antigravity guard', () => {
+  it('rejects Antigravity accounts for guide, review, test and ask', async () => {
+    const m = { accountId: 'agy', model: 'default', effort: 'high' }
+    await expect(buildGuide('acme/app', 1, m)).rejects.toThrow(/Antigravity/)
+    await expect(buildReview('acme/app', 1, m)).rejects.toThrow(/Antigravity/)
+    await expect(testChat('acme/app', 1, m)).rejects.toThrow(/Antigravity/)
+    await expect(askChat('acme/app', 1, m)).rejects.toThrow(/Antigravity/)
+  })
 })

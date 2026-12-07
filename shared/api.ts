@@ -244,7 +244,7 @@ export interface Calls {
   'chats:model': (id: string, model: ModelChoice) => void
   'chats:mode': (id: string, mode: PermissionMode) => void
   'chats:work': (id: string, mode: PermissionMode) => void
-  'chats:chrome': (id: string, action?: 'connect' | 'off') => ChromeStatus
+  'chats:chrome': (id: string, action?: 'connect' | 'off' | 'check') => ChromeStatus
   'chats:title': (id: string, title: string) => void
   'chats:interrupt': (id: string) => void
   /** Stop one background task of a chat's running turn (a workflow), leaving the turn going. */
@@ -764,7 +764,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:model': 's o',
   'chats:mode': `s ${MODES.join('|')}`,
   'chats:work': 's default|acceptEdits|auto|dontAsk|bypassPermissions',
-  'chats:chrome': 's connect|off?',
+  'chats:chrome': 's connect|off|check?',
   'chats:title': 's s',
   'chats:interrupt': 's',
   'chats:stopTask': 's s',

@@ -11,14 +11,21 @@ const prefs = vi.hoisted(() => ({} as { codexFast?: boolean }))
 vi.mock('./look', () => ({ getPrefs: () => prefs }))
 const runClaude = vi.hoisted(() => vi.fn(async (o: any) => o.emit({ t: 'turn_end' })))
 const claudeOnce = vi.hoisted(() => vi.fn(async () => ''))
-vi.mock('./agents/claude', () => ({ runClaude, claudeOnce }))
+const checkChrome = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<string> => 'ready'))
+vi.mock('./agents/claude', () => ({ runClaude, claudeOnce, checkChrome, chromeEnabled: (_a: unknown, on?: boolean) => on ?? true }))
+const execIn = vi.hoisted(() => vi.fn())
+vi.mock('./platform', async (orig) => {
+  const real = await orig<typeof import('./platform')>()
+  execIn.mockImplementation(real.execIn)
+  return { ...real, execIn }
+})
 const runCodex = vi.hoisted(() => vi.fn(async (o: any) => o.emit({ t: 'turn_end' })))
 const expandCodexSkill = vi.hoisted(() => vi.fn(async (_a: unknown, _cwd: string, _text: string) => null as { text: string; skill: { name: string; path: string } } | null))
 const codexOnce = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ''))
 vi.mock('./agents/codex', () => ({ runCodex, expandCodexSkill, codexOnce }))
 const modelsFor = vi.hoisted(() => vi.fn((): { id: string; efforts: string[]; supportsFast?: boolean }[] => []))
 vi.mock('./agents/models', async (orig) => ({ ...(await orig<object>()), modelsFor }))
-import { answerPermission, artifactPath, attach, attachQuick, chrome, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
+import { answerPermission, artifactPath, attach, attachQuick, chrome, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, update, workingCount } from './chats'
 import { MEETING_FILES } from '../shared/types'
 
 test('live reply text reaches both desktop windows without entering the chat log', async () => {
@@ -50,6 +57,49 @@ test('the Claude /chrome command still opens the reconnect page on Linux', async
     expect(openExternal).toHaveBeenCalledWith('https://clau.de/chrome/reconnect')
     expect(getChat(chat.id).meta.chrome).toBe(true)
   } finally { Object.defineProperty(process, 'platform', platform) }
+})
+
+test('Connect turns Chrome on even when Google Chrome is missing, opening the page in the default browser', async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  Object.defineProperty(process, 'platform', { value: 'darwin' })
+  const url = 'https://clau.de/chrome/reconnect'
+  try {
+    setProjectResolver(() => '/p')
+    const chat = createChat('p', { accountId: 'a1', model: 'm', effort: 'low' })
+    openExternal.mockClear()
+    execIn.mockRejectedValueOnce(new Error('Unable to find application named com.google.Chrome'))
+    expect(await chrome(chat.id, 'connect')).toBe('unknown')
+    expect(execIn).toHaveBeenCalledWith('/usr/bin/open', ['-b', 'com.google.Chrome', url], expect.anything())
+    expect(openExternal).toHaveBeenCalledWith(url)
+    expect(getChat(chat.id).meta.chrome).toBe(true)
+    // no browser at all: still on, and the error says where to go
+    update(chat.id, { chrome: false })
+    execIn.mockRejectedValueOnce(new Error('Unable to find application named com.google.Chrome'))
+    openExternal.mockRejectedValueOnce(new Error('no browser'))
+    await expect(chrome(chat.id, 'connect')).rejects.toThrow(url)
+    expect(getChat(chat.id).meta.chrome).toBe(true)
+  } finally { Object.defineProperty(process, 'platform', platform) }
+})
+
+test('a Chrome status check is shared while it runs and reused for a while, unless asked afresh', async () => {
+  setProjectResolver(() => '/p')
+  const chat = createChat('p', { accountId: 'a1', model: 'm', effort: 'low' })
+  checkChrome.mockClear()
+  let answer!: (s: string) => void
+  checkChrome.mockImplementationOnce(() => new Promise<string>((r) => (answer = r)))
+  const first = chrome(chat.id)
+  const again = chrome(chat.id, 'check') // one CLI at a time, even when asked afresh
+  await vi.waitFor(() => expect(checkChrome).toHaveBeenCalledTimes(1))
+  answer('reconnect')
+  expect([await first, await again]).toEqual(['reconnect', 'reconnect'])
+  await Promise.resolve()
+  expect(await chrome(chat.id)).toBe('reconnect') // a turn ending, a focus: the recent answer
+  expect(checkChrome).toHaveBeenCalledTimes(1)
+  expect(await chrome(chat.id, 'check')).toBe('ready') // Check connection
+  expect(checkChrome).toHaveBeenCalledTimes(2)
+  expect(await chrome(chat.id, 'off')).toBe('off')
+  expect(await chrome(chat.id)).toBe('off')
+  expect(checkChrome).toHaveBeenCalledTimes(2)
 })
 
 test('Codex skill commands reach the agent and keep the original command in chat history', async () => {

@@ -30,6 +30,27 @@ test('streams visible Claude text ahead of the full message and ignores other pa
   expect(events).toEqual([{ t: 'text', text: 'Looking now.' }])
 })
 
+test('a retried request starts the streamed preview over, and a second text block is set apart', async () => {
+  const ev = (event: object) => ({ type: 'stream_event', parent_tool_use_id: null, event })
+  const text = (t: string) => ev({ type: 'content_block_delta', delta: { type: 'text_delta', text: t } })
+  vi.mocked(query).mockImplementation((() => (async function* () {
+    yield ev({ type: 'message_start' })
+    yield text('Half a')
+    yield { type: 'system', subtype: 'api_retry' }
+    yield ev({ type: 'message_start' })
+    yield text('First.')
+    yield ev({ type: 'content_block_start', content_block: { type: 'text', text: '' } })
+    yield text('Second.')
+    yield { type: 'assistant', message: { content: [{ type: 'text', text: 'First.' }, { type: 'text', text: 'Second.' }] } }
+    yield ev({ type: 'message_start' }) // the next request after a complete reply: nothing to start over
+    yield text('Next')
+    yield ev({ type: 'message_start' }) // a retry that sent no api_retry first
+  })()) as any)
+  const calls: [string, boolean | undefined][] = []
+  await runClaude({ ...options(), onTextDelta: (d, reset) => calls.push([d, reset]), emit: () => {} })
+  expect(calls).toEqual([['Half a', undefined], ['', true], ['First.', undefined], ['\n\n', undefined], ['Second.', undefined], ['Next', undefined], ['', true]])
+})
+
 test('inbox yields what was pushed, waits for more, and ends on close', async () => {
   const box = inbox()
   const got: string[] = []
@@ -296,6 +317,8 @@ test('Chrome readiness requires a browser and a CLI that honors permission check
   const { account, cwd } = options()
   expect(await checkChrome(account, cwd)).toBe('unknown')
   expect(request).not.toHaveBeenCalled()
+  // dontAsk refuses what would ask: the status call itself is allowed
+  expect(vi.mocked(query).mock.calls.at(-1)![0].options).toMatchObject({ permissionMode: 'dontAsk', allowedTools: ['mcp__claude-in-chrome__list_connected_browsers'] })
   capabilities.push('mcp_call_check_permissions_v1')
   expect(await checkChrome(account, cwd)).toBe('reconnect')
   expect(request).toHaveBeenCalledWith({ subtype: 'mcp_call', tool: 'mcp__claude-in-chrome__list_connected_browsers', check_permissions: true, result_not_for_model: true })

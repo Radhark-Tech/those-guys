@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { autoModel, pickedModels, set, setPickedModels, shownModels } from './store'
+import { autoModel, defaultModel, pickedModels, rememberModel, set, setPickedModels, shownModels } from './store'
 import type { Account, ModelInfo } from '../../shared/types'
 
 beforeEach(() => {
@@ -55,4 +55,15 @@ test("Desk's Auto takes the most capable agent's least used account, skipping on
   expect(a.why).toContain('20%')
   set({ limits: { ...lim('c1', 0.95), ...lim('c2', 0.92), ...lim('c3', 0.99) } })
   expect(autoModel()!.model.accountId).toBe('codex') // every Claude account is near its limit
+})
+
+test('defaultModel skips excluded providers even when one was last picked', () => {
+  const m = (id: string) => ({ id, label: id, efforts: ['medium', 'high'] }) as ModelInfo
+  const acct = (id: string, provider: string) => ({ account: { id, provider, label: id } as Account, models: [m('best')], default: 'best' })
+  set({ accounts: [acct('agy', 'antigravity'), acct('c1', 'claude')] })
+  rememberModel({ accountId: 'agy', model: 'best', effort: 'high' })
+  expect(defaultModel()?.accountId).toBe('agy')
+  expect(defaultModel(['antigravity'])?.accountId).toBe('c1')
+  set({ accounts: [acct('agy', 'antigravity')] })
+  expect(defaultModel(['antigravity'])).toBeNull()
 })

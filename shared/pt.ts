@@ -803,7 +803,7 @@ export const PT: Record<string, string> = {
   'Claude in Chrome is unavailable for this chat.': 'O Claude no Chrome não está disponível neste chat.',
   'Check connection': 'Verificar conexão',
   'Ready': 'Pronto',
-  'Could not open Google Chrome. Check that it is installed.': 'Não foi possível abrir o Google Chrome. Verifique se ele está instalado.',
+  'Chrome is on for this chat, but no browser opened. Open {url} in the browser with the Claude extension.': 'O Chrome está ligado neste chat, mas nenhum navegador abriu. Abra {url} no navegador com a extensão do Claude.',
   'Pick another session of this project to go back to': 'Escolher outra sessão deste projeto para voltar a ela',
   'Go back to one of your messages: the chat returns to before it and the message to the box': 'Voltar a uma das suas mensagens: o chat retorna para antes dela e a mensagem volta para a caixa',
   'Ask a side question in a copy of this chat, next to it': 'Fazer uma pergunta paralela em uma cópia deste chat, ao lado',

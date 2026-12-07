@@ -169,7 +169,7 @@ const DISTILL = 'A code reviewer dismissed a comment an AI reviewer left on thei
 /** A rule's comment and reason, generalised by the cheapest model into one line the reviewer reads and the agent follows; kept as is on failure. */
 async function distill(repo: string, l: ReviewLesson) {
   try {
-    const rule = flat(await cheapOnce(DISTILL, `Comment: ${flat(l.title, 120)}: ${flat(l.body, 600)}\nTheir reason: ${flat(l.why!, 600)}\n\nWrite the rule in ${reviewLang(repo)}.`), 400)
+    const rule = flat(await cheapOnce(DISTILL, `Comment: ${flat(l.title, 120)}: ${flat(l.body, 600)}\nTheir reason: ${flat(l.why!, 600)}\n\nWrite the rule in ${reviewLang(repo)}.`, { noAgy: true }), 400)
     const m = getMemory(repo)
     if (rule) setMemory(repo, { ...m, list: m.list.map((x) => (x.at === l.at ? { ...x, rule } : x)) })
   } catch (err: any) {
@@ -633,11 +633,17 @@ type Reading = { d: PrDetail; cwd: string; diffFile: string; talkFile?: string; 
  * A reply `parse` throws on with a cause (a slip in a long JSON: a stray brace, a field in the wrong object) gets one
  * more turn in the same session to fix it.
  */
+function reviewAccount(accountId: string) {
+  const account = getAccount(accountId)
+  if (!account) throw new Error(t('That agent account is gone. Pick another.'))
+  if (account.provider === 'antigravity') throw new Error(t("Antigravity isn't available in Review. Pick another agent."))
+  return account
+}
+
 async function readPr<T>(repo: string, n: number, model: ModelChoice, note: string | undefined, o: {
   prompt: (x: Reading) => string; parse: (reply: string, x: Reading) => T; fix: (cause: unknown) => string; start?: (x: Reading) => void; text?: (reply: string, x: Reading) => void; facts?: boolean
 }): Promise<{ out: T; x: Reading }> {
-  const account = getAccount(model.accountId)
-  if (!account) throw new Error(t('That agent account is gone. Pick another.'))
+  const account = reviewAccount(model.accountId)
   // the checkout, the diff and the reply all at one commit: a push in between checks out again
   let at = await checkoutAt(repo, n)
   let d = await snapshot(repo, n)
@@ -916,8 +922,7 @@ export function testPrompt(d: PrDetail, g: ReviewGuide | undefined, mode: TestMo
 
 /** A chat in the PR's checkout (out of the Sessions sidebar) that builds, runs and tests it; returns its id. */
 export async function testChat(repo: string, n: number, model: ModelChoice, mode: TestMode = 'alone'): Promise<string> {
-  const account = getAccount(model.accountId)
-  if (!account) throw new Error(t('That agent account is gone. Pick another.'))
+  const account = reviewAccount(model.accountId)
   const p = await projectFor(repo)
   if (!p) throw new Error(t('Open {repo} as a project first.', { repo }))
   if (busyIn(getPrefs().reviewCheckout === 'branch' ? p.path : await treeDir(p, repo, n), p)) throw new Error(t('The last test chat is still working. Stop it or let it finish first.'))
@@ -936,8 +941,7 @@ export async function testChat(repo: string, n: number, model: ModelChoice, mode
  * with the PR's description (pr-N.md), diff and guide beside it; see chats.askNote.
  */
 export async function askChat(repo: string, n: number, model: ModelChoice): Promise<ChatMeta> {
-  const account = getAccount(model.accountId)
-  if (!account) throw new Error(t('That agent account is gone. Pick another.'))
+  const account = reviewAccount(model.accountId)
   const p = await projectFor(repo)
   const d = await getPr(repo, n)
   const cwd = d.checkout ?? (p && getPrefs().reviewCheckout !== 'branch' ? await checkout(repo, n).catch(() => undefined) : undefined) // no checkout: it answers from the diff
@@ -960,6 +964,7 @@ export const followUp = (repo: string, n: number): Promise<{ meta: ChatMeta; img
   if (!p) throw new Error(t('Open {repo} as a project first.', { repo }))
   const test = allChats().find((m) => m.id === getState(repo, n).testChatId)
   if (!test) throw new Error(t('Test the PR first.'))
+  reviewAccount(test.model.accountId)
   const cwd = (await treeDir(p, repo, n)) + '-work'
   // one there already is the user's work in progress: left as it is
   if (!existsSync(join(cwd, '.git'))) {

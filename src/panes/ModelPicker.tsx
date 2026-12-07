@@ -46,14 +46,15 @@ const modelsOf = (a: Entry | undefined, latest?: boolean): ModelInfo[] => {
 }
 
 /** One column per choice (agent, model, effort, permissions); each click applies at once. Build/Plan/Review stays in the composer. */
-export function ModelPicker({ value, onPick, work, onWork, latest }: { value: ModelChoice | null; onPick: (m: ModelChoice) => void; work?: PermissionMode; onWork?: (m: PermissionMode) => void; latest?: boolean }) {
-  const accounts = useApp((s) => s.accounts)
+export function ModelPicker({ value, onPick, work, onWork, latest, exclude }: { value: ModelChoice | null; onPick: (m: ModelChoice) => void; work?: PermissionMode; onWork?: (m: PermissionMode) => void; latest?: boolean; exclude?: Provider[] }) {
+  const allAccounts = useApp((s) => s.accounts)
+  const accounts = exclude?.length ? allAccounts.filter((a) => !exclude.includes(a.account.provider)) : allAccounts
   const fast = useCodexFastPref()
   const limits = useApp((s) => s.limits)
   const outdated = useApp((s) => s.outdated)
   // the popover's props are a snapshot, so the picker tracks what's been chosen itself
   const [sel, setSel] = useState(value)
-  const [hi, setHi] = useState(value?.accountId ?? accounts[0]?.account.id)
+  const [hi, setHi] = useState(value?.accountId && accounts.some((a) => a.account.id === value.accountId) ? value.accountId : accounts[0]?.account.id)
   const [wk, setWk] = useState(work)
   const [older, setOlder] = useState(false)
   // a sheet over the Model, Effort and Permissions columns: adding an account, or models to an OpenCode one
@@ -205,7 +206,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
           <div className="msheet">
             <div className="msh"><button className="mback" onClick={() => setSheet(null)} aria-label={t('Back')}><Ic d={BACK} /></button><b>{t('Add an account')}</b></div>
             <div className="maccts">
-              {PROVIDERS.map(([p, blurb]) => p === 'antigravity' && hasAgy ? ( // agy signs in one Google account per user
+              {PROVIDERS.filter(([p]) => !exclude?.includes(p)).map(([p, blurb]) => p === 'antigravity' && hasAgy ? ( // agy signs in one Google account per user
                 <div key={p} className="macct" role="button" tabIndex={0} onClick={() => void reconnectAgy()} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void reconnectAgy() } }} title={t('Log in')}>
                   <span className="mlogo"><AgentLogo provider={p} /></span>
                   <b>{AGENT_NAME[p]}</b>

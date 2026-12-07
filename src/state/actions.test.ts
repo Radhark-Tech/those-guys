@@ -58,6 +58,15 @@ it('replaces the streamed reply with one complete entry and clears an interrupte
   expect(get().chats[chatId]).toMatchObject({ busy: false, entries: [entry] })
 })
 
+it('starts the streamed reply over when the agent retries its request', async () => {
+  const chatId = 'retried'
+  set({ chats: { [chatId]: { meta: {} as any, entries: [], busy: true } } })
+  onEvent('chat:delta', { chatId, text: 'Half a' })
+  onEvent('chat:delta', { chatId, text: '', reset: true })
+  onEvent('chat:delta', { chatId, text: 'Whole reply' })
+  await vi.waitFor(() => expect(get().liveText[chatId]).toBe('Whole reply'))
+})
+
 describe('bug: moveTab leaves old side on Welcome', () => {
   it('dragging the shown project out of a single side loads the project left behind on the old side', async () => {
     useApp.setState({ sides: [{ id: 0, pid: 'a', view: 'sessions' }], focus: 0, ws: { a: wsOf('s1', 's1') } } as Partial<AppState>)

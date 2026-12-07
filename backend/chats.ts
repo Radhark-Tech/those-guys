@@ -618,27 +618,42 @@ async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: str
   say(t('Added {dir}. The agent can use it from the next message.', { dir }))
 }
 
-export async function chrome(id: string, action?: 'connect' | 'off'): Promise<ChromeStatus> {
+/** Each check starts a Claude CLI: a recent or running one answers again, per chat, unless it's asked for afresh. */
+const chromeChecks = new Map<string, { key: string; at: number; done: boolean; status: Promise<ChromeStatus> }>()
+const CHROME_CHECK_TTL = 60_000
+
+/** Claude in Chrome for a chat: connect (opens the extension's reconnect page), off, or its status (`check`: not a cached one). */
+export async function chrome(id: string, action?: 'connect' | 'off' | 'check'): Promise<ChromeStatus> {
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
   if (account?.provider !== 'claude') return 'unavailable'
   if (action === 'off') {
+    chromeChecks.delete(id)
     update(id, { chrome: false })
     return 'off'
   }
   const cwd = cwdOf(meta)
   if (wslOf(cwd)) return 'unavailable'
   if (action === 'connect') {
+    chromeChecks.delete(id)
+    update(id, { chrome: true }) // on from the next message, whichever browser the extension lives in
     const url = 'https://clau.de/chrome/reconnect'
-    try {
-      if (process.platform === 'win32') await execIn('cmd.exe', ['/d', '/c', 'start', 'chrome.exe', url], { timeout: 8000 })
-      else if (process.platform === 'darwin') await execIn('/usr/bin/open', ['-b', 'com.google.Chrome', url], { timeout: 8000 })
-      else await desktop.open(url)
-    } catch { throw new Error(t('Could not open Google Chrome. Check that it is installed.')) }
-    update(id, { chrome: true })
+    // Google Chrome first: the extension picks this page up there. Another build or browser (Beta, Canary, Edge…): the default browser.
+    const chromeApp = process.platform === 'win32' ? execIn('cmd.exe', ['/d', '/c', 'start', 'chrome.exe', url], { timeout: 8000 })
+      : process.platform === 'darwin' ? execIn('/usr/bin/open', ['-b', 'com.google.Chrome', url], { timeout: 8000 })
+      : Promise.reject(new Error('no Chrome lookup here'))
+    const opened = await chromeApp.then(() => true, () => desktop.open(url).then(() => true, () => false))
+    if (!opened) throw new Error(t('Chrome is on for this chat, but no browser opened. Open {url} in the browser with the Claude extension.', { url }))
     return 'unknown' // the browser is now open for the user to connect
   }
-  return chromeEnabled(account, meta.chrome) ? checkChrome(account, cwd, !!meta.ask) : 'off'
+  if (!chromeEnabled(account, meta.chrome)) return 'off'
+  const key = `${account.id}\n${cwd}\n${!!meta.ask}`
+  const last = chromeChecks.get(id)
+  if (last?.key === key && (!last.done || (action !== 'check' && Date.now() - last.at < CHROME_CHECK_TTL))) return last.status
+  const check = { key, at: Date.now(), done: false, status: checkChrome(account, cwd, !!meta.ask) }
+  void check.status.finally(() => ((check.at = Date.now()), (check.done = true)))
+  chromeChecks.set(id, check)
+  return check.status
 }
 
 /** /mcp: the CLIs only run it in their terminal UI, so the chat shows a card of the servers to reconnect, sign in or switch. Never stops a running turn. */
@@ -1027,7 +1042,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     dirs: desk ? [...new Set([...(meta.dirs ?? []), ...(meta.desk?.sources ?? []).flatMap((x) => x.dir && existsSync(x.dir) ? [x.dir] : [])])] : meta.dirs,
     signal: ctrl.signal,
     emit,
-    onTextDelta: (text) => { if (text && !ctrl.signal.aborted) send('chat:delta', { chatId: id, text }) },
+    onTextDelta: (text, reset) => { if ((text || reset) && !ctrl.signal.aborted) send('chat:delta', { chatId: id, text, ...(reset && { reset: true }) }) },
     onSession: (sid) => update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0 } } }),
     onRateLimit: saveLimit,
     onMcp: (servers) => void send('mcpsrv:status', { projectId: meta.cwd ? id : meta.projectId, accountId: account.id, servers }), // a chat in its own folder lists under its id
@@ -1318,12 +1333,13 @@ export async function complete(id: string, text: string): Promise<string> {
 }
 
 /** One answer from the cheapest model there is (Haiku, else Codex's Luna) at its lowest effort; '' with no account that can. */
-export async function cheapOnce(system: string, prompt: string): Promise<string> {
+export async function cheapOnce(system: string, prompt: string, opts?: { noAgy?: boolean }): Promise<string> {
   const claude = listAccounts().find((a) => a.provider === 'claude')
   const codex = claude ? undefined : listAccounts().find((a) => a.provider === 'codex')
   const luna = codex && modelsFor(codex).find((m) => /luna/i.test(m.id))
   if (claude) return claudeOnce(claude, system, prompt)
   if (luna) return codexOnce(codex!, luna.id, luna.efforts[0] ?? 'low', `${system}\n\n${prompt}`, AbortSignal.timeout(30_000))
+  if (opts?.noAgy) return ''
   // agy's fastest model: its Flash
   const agy = listAccounts().find((a) => a.provider === 'antigravity')
   const flash = agy && modelsFor(agy).find((m) => /flash/i.test(m.id))

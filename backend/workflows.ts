@@ -327,6 +327,7 @@ export function runWorkflow(id: string, only?: string, extra = ''): string[] {
   if (w.error) throw new Error(t("{workflow} can't run: {error}", { workflow: w.name, error: w.error }))
   const account = getAccount(w.model.accountId)
   if (!account) throw new Error(t("{workflow} can't run: its agent account was removed. Pick another agent.", { workflow: w.name }))
+  if (account.provider === 'antigravity') throw new Error(t("{workflow} can't run on Antigravity. Pick another agent.", { workflow: w.name }))
   const r = resolveModel(account, w.model.model)
   if (r.gone) warnGone(w, r.model)
   const targets = only ? [only] : w.projects.length ? w.projects : [workspaceOf(id)]
@@ -508,5 +509,6 @@ export function parseDraft(reply: string): WorkflowDraft {
  * ponytail: the reply is parsed from a fenced JSON block; use the SDK's outputFormat / Codex's outputSchema if that proves flaky.
  */
 export async function buildWorkflow(text: string, model: ModelChoice, projectPath?: string, draft?: WorkflowDraft): Promise<WorkflowDraft> {
+  if (getAccount(model.accountId)?.provider === 'antigravity') throw new Error(t("Antigravity isn't available in loops. Pick another agent."))
   return parseDraft(await oneTurn(model, projectPath ?? home(), builderPrompt(text, projectPath, draft)))
 }

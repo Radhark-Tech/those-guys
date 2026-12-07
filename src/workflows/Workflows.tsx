@@ -8,7 +8,7 @@ import { ChatPane } from '../panes/ChatPane'
 import { keepFor, peek, take, useKept } from './kept'
 import { useLoopRoom } from '../chrome/Onboarding'
 import { t, dateLocale } from '../../shared/i18n'
-import type { GithubEvent, LoopRun, LoopSource, MeetingEvent, ModelChoice, PermissionMode, SessionLoop, SlackState, ThenAction, Workflow, WorkflowDraft, WorkflowRun } from '../../shared/types'
+import type { GithubEvent, LoopRun, LoopSource, MeetingEvent, ModelChoice, PermissionMode, Provider, SessionLoop, SlackState, ThenAction, Workflow, WorkflowDraft, WorkflowRun } from '../../shared/types'
 import { MARK } from '../you/You'
 
 /* Loops (⌘6): a loop is a workflow that can go on, turn after turn, until its checks pass. Build shows it as boxes and
@@ -66,8 +66,10 @@ const core = (w: Workflow) => JSON.stringify([w.name, w.prompt, w.schedule, w.on
 const loopRuns = (w: Workflow) => (w.runs ?? []).filter((r) => r.loop)
 const project = (path: string) => get().projects.find((p) => p.path === path)
 
+const NO_AGY: Provider[] = ['antigravity']
+
 function blank(): Workflow {
-  const m = defaultModel()
+  const m = defaultModel(NO_AGY)
   return { id: '', name: '', prompt: '', schedule: null, on: null, model: m ? { ...m, model: 'default' } : { accountId: '', model: 'default', effort: 'high' }, mode: 'auto', enabled: false, projects: [] }
 }
 
@@ -889,7 +891,7 @@ function AgentPick({ value, none, set, noReset }: { value?: ModelChoice; none: s
   return (
     <div className="lp-inline">
       {/* the composer's model chip: logo, model, effort; the account on hover */}
-      <button className="agent lp-agent" title={value ? acctName(value.accountId) : undefined} onClick={(e) => popAt(e.currentTarget, <ModelPicker latest value={value ?? null} onPick={(m) => set(m)} />)}>
+      <button className="agent lp-agent" title={value ? acctName(value.accountId) : undefined} onClick={(e) => popAt(e.currentTarget, <ModelPicker latest exclude={NO_AGY} value={value ?? null} onPick={(m) => set(m)} />)}>
         {value && <span className="ag">{acctLogo(value.accountId)}</span>}
         <span className="agt">{value ? <><b>{modelLabel(value)}</b><small>· {effortLabel(value.effort).toLowerCase()}</small></> : <b>{none}</b>}</span>
         <svg className="g cv" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
@@ -935,7 +937,10 @@ function BuildChat({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: P
   const [msgs, setMsgs] = useKept<Said[]>(`wf:${saved.id || 'new'}:chat`, [], (x) => x.length > 0)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  const [model, setModel] = useState<ModelChoice | null>(() => (get().accounts.some((a) => a.account.id === f.model.accountId) ? f.model : defaultModel()))
+  const [model, setModel] = useState<ModelChoice | null>(() => {
+    const a = get().accounts.find((x) => x.account.id === f.model.accountId)
+    return a && a.account.provider !== 'antigravity' ? f.model : defaultModel(NO_AGY)
+  })
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [msgs.length, busy])
   const send = async (say: string) => {
@@ -974,7 +979,7 @@ function BuildChat({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: P
         <textarea rows={1} value={text} disabled={busy} aria-label={t('Change the loop in your own words')} placeholder={t('Change the loop in your own words')} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(text) } }} />
         <div className="crow">
-          <button className="agent" title={t('The agent that changes the loop')} onClick={(e) => popAt(e.currentTarget, <ModelPicker value={model} onPick={setModel} />)}>
+          <button className="agent" title={t('The agent that changes the loop')} onClick={(e) => popAt(e.currentTarget, <ModelPicker exclude={NO_AGY} value={model} onPick={setModel} />)}>
             <span className="ag">{model && acctLogo(model.accountId)}</span>
             <span className="agt">{model ? <><b>{modelLabel(model)}</b><small>· {effortLabel(model.effort).toLowerCase()}</small></> : <b>{t('Pick an agent')}</b>}</span>
             <svg className="g cv" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
@@ -1117,7 +1122,7 @@ function StepEditor({ k, f, upd, saved }: { k: Step; f: Workflow; upd: (p: Parti
       <>
         <p className="lead">{t('The agent that does the work, and what it’s told. Nobody answers its questions, so be specific.')}</p>
         <Fld label={t('Agent')}>
-          <button className="agent lp-agent" title={acctName(f.model.accountId)} onClick={(e) => popAt(e.currentTarget, <ModelPicker latest value={f.model} onPick={(model) => upd({ model })} work={f.mode} onWork={(mode) => upd({ mode })} />)}>
+          <button className="agent lp-agent" title={acctName(f.model.accountId)} onClick={(e) => popAt(e.currentTarget, <ModelPicker latest exclude={NO_AGY} value={f.model} onPick={(model) => upd({ model })} work={f.mode} onWork={(mode) => upd({ mode })} />)}>
             <span className="ag">{acctLogo(f.model.accountId)}</span>
             <span className="agt"><b>{modelLabel(f.model)}</b><small>· {effortLabel(f.model.effort).toLowerCase()} · {MODES[f.mode] ?? f.mode}</small></span>
             <svg className="g cv" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
@@ -1418,7 +1423,10 @@ function RunsTab({ w }: { w: Workflow }) {
 function FollowUp({ w, runs, ticked, project, close }: { w: Workflow; runs: WorkflowRun[]; ticked: string[]; project: string; close: () => void }) {
   const [on, setOn] = useState<string[]>(ticked)
   const [text, setText] = useState('')
-  const [model, setModel] = useState<ModelChoice | undefined>(w.model.accountId ? w.model : defaultModel() ?? undefined)
+  const [model, setModel] = useState<ModelChoice | undefined>(() => {
+    const a = get().accounts.find((x) => x.account.id === w.model.accountId)
+    return a && a.account.provider !== 'antigravity' ? w.model : defaultModel(NO_AGY) ?? undefined
+  })
   const [busy, setBusy] = useState(false)
   const go = async () => {
     if (!model || !on.length || !text.trim()) return

@@ -37,8 +37,8 @@ export interface RunOptions {
   chrome?: boolean
   signal: AbortSignal
   emit: (e: AgentEvent) => void
-  /** Live assistant text for the chat window. Only the complete message goes through emit. */
-  onTextDelta?: (text: string) => void
+  /** Live assistant text for the chat window. Only the complete message goes through emit. `reset`: drop what streamed so far first (a retried request). */
+  onTextDelta?: (text: string, reset?: boolean) => void
   onSession: (id: string) => void
   onRateLimit: (r: RateLimit) => void
   /** Reports activity independently of background shells. Return true to keep their connection alive while idle. */
@@ -265,16 +265,20 @@ export function controlQuery(account: Account, cwd: string) {
   return { q, close: () => (input.close(), abortController.abort()) }
 }
 
+const CHROME_BROWSERS = 'mcp__claude-in-chrome__list_connected_browsers'
+
 /** The Chrome MCP server can be connected while no browser is attached. Ask it only for connection status. */
 export async function checkChrome(account: Account, cwd: string, untrusted?: boolean): Promise<ChromeStatus> {
   const abortController = new AbortController()
-  const timer = setTimeout(() => abortController.abort(), 5000)
+  // start-up and the call each get their own time: a cold CLI and the extension's server coming up can each take seconds
+  let timer = setTimeout(() => abortController.abort(), 15_000)
   const input = inbox()
   try {
     const q = query({ prompt: input, options: {
       cwd, pathToClaudeCodeExecutable: claudeBin, abortController, env: { ...envOf(account), CLAUDE_CODE_ENABLE_CFC: '1' },
       extraArgs: { chrome: null }, strictMcpConfig: true, persistSession: false,
-      settingSources: untrusted ? ['user'] : ['user', 'project', 'local'], permissionMode: 'dontAsk',
+      // dontAsk refuses anything that would ask: allow just this read-only status call (a deny rule of the user's still wins)
+      settingSources: untrusted ? ['user'] : ['user', 'project', 'local'], permissionMode: 'dontAsk', allowedTools: [CHROME_BROWSERS],
     } }) as ReturnType<typeof query> & {
       request?: (msg: { subtype: 'mcp_call'; tool: string; check_permissions: true; result_not_for_model: true }) => Promise<{
         response?: { isError?: boolean; content?: { type: string; text?: string }[] }
@@ -283,8 +287,10 @@ export async function checkChrome(account: Account, cwd: string, untrusted?: boo
     const init = await q.initializationResult() as { capabilities?: string[] }
     // The SDK has no public wrapper for this control request. Older CLIs can ignore check_permissions entirely.
     if (!q.request || !init.capabilities?.includes('mcp_call_check_permissions_v1') || !init.capabilities.includes('mcp_call_result_not_for_model_v1')) return 'unknown'
+    clearTimeout(timer)
+    timer = setTimeout(() => abortController.abort(), 15_000)
     const { response } = await q.request({
-      subtype: 'mcp_call', tool: 'mcp__claude-in-chrome__list_connected_browsers', check_permissions: true, result_not_for_model: true,
+      subtype: 'mcp_call', tool: CHROME_BROWSERS, check_permissions: true, result_not_for_model: true,
     })
     if (response?.isError) return 'unknown'
     const browsers: unknown = JSON.parse(response?.content?.find((block) => block.type === 'text')?.text ?? 'null')
@@ -415,6 +421,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
   let bgWork: string[] = []
   let shownWork: string[] = [] // those the chat has no other view of
   let waitingOn = ''
+  let streamed = false // text went out as deltas that no complete message has replaced yet
   const workflows = new Map<string, WorkflowView>() // by task id
   // Commands Claude left running in the background: their card follows them, reading the output file once a second.
   const commands = new Map<string, string>() // Bash call → its command
@@ -458,6 +465,8 @@ export async function runClaude(o: RunOptions): Promise<void> {
           o.emit({ t: 'notice', text: want === 'auto' ? t("Claude can't use auto mode here (your plan, this model, fast mode or disableAutoMode in your settings), so it's asking for each action. Pick Auto-approve edits or another model.") : t('Claude is running in {mode} mode, not {want}.', { mode: got, want }) })
         }
       }
+      // a failed request is retried from the start: what it streamed would show twice
+      else if (m.type === 'system' && m.subtype === 'api_retry') { if (streamed) (streamed = false), o.onTextDelta?.('', true) }
       else if (m.type === 'system' && m.subtype === 'background_tasks_changed') {
         bgTasks = m.tasks.length
         bgWork = m.tasks.filter((t) => !t.ambient && t.task_type !== 'local_bash').map((t) => t.description)
@@ -498,12 +507,17 @@ export async function runClaude(o: RunOptions): Promise<void> {
         }
       } else if (m.type === 'stream_event') {
         const e = m.event
-        if (!m.parent_tool_use_id && e.type === 'content_block_delta' && e.delta.type === 'text_delta') o.onTextDelta?.(e.delta.text)
+        if (m.parent_tool_use_id) continue // a subagent's text stays inside its Task line
+        // a new request with text still unreplaced is a retry: start the preview over
+        if (e.type === 'message_start' && streamed) (streamed = false), o.onTextDelta?.('', true)
+        else if (e.type === 'content_block_start' && e.content_block.type === 'text' && streamed) o.onTextDelta?.('\n\n') // a second text block of one reply
+        else if (e.type === 'content_block_delta' && e.delta.type === 'text_delta' && e.delta.text) (streamed = true), o.onTextDelta?.(e.delta.text)
       } else if (m.type === 'assistant') {
         if (m.parent_tool_use_id) continue // subagent chatter stays inside its Task line
         const u = (m.message as any).usage
         if (u) lastInput = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
         for (const b of (m.message as any).content ?? []) {
+          if (b.type === 'text') streamed = false // the complete text replaces its preview
           if (b.type === 'text' && b.text.trim()) o.emit({ t: 'text', text: b.text })
           if (b.type === 'tool_use') o.emit({ t: 'tool_start', id: b.id, name: b.name, summary: summarizeTool(b.name, b.input), input: b.input })
           if (b.type === 'tool_use' && b.name === 'Bash') bash.set(b.id, String(b.input?.command ?? '')), commands.set(b.id, String(b.input?.command ?? '')), b.input?.run_in_background === true && inBg.add(b.id), typeof b.input?.description === 'string' && b.input.description.trim() && abouts.set(b.id, b.input.description.trim())

@@ -1,7 +1,7 @@
 import { createContext, createElement, useContext } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
-import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Task, Team, Workflow, WorkflowView, BgTask, InboxItem, LoopState, Brain, DeskCollection } from '../../shared/types'
+import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, Provider, RateLimit, Task, Team, Workflow, WorkflowView, BgTask, InboxItem, LoopState, Brain, DeskCollection } from '../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
 import { AGENT_NAME, CONSOLE, prPid, treePid } from '../../shared/types'
 import { t } from '../../shared/i18n'
@@ -420,12 +420,13 @@ export function toast(msg: string, undo?: () => void, label?: string) {
 }
 
 const MODEL_KEY = 'tg.model'
-export function defaultModel(): ModelChoice | null {
+export function defaultModel(exclude?: Provider[]): ModelChoice | null {
   try {
     const m = JSON.parse(localStorage.getItem(MODEL_KEY) ?? 'null') as ModelChoice | null
-    if (m && acct(m.accountId)) return m
+    const a = m && acct(m.accountId)
+    if (m && a && !exclude?.includes(a.account.provider)) return m
   } catch {}
-  const first = get().accounts[0]
+  const first = get().accounts.find((a) => !exclude?.includes(a.account.provider))
   if (!first) return null
   const model = first.models[0]
   return { accountId: first.account.id, model: model.id, effort: model.efforts.includes('high') ? 'high' : model.efforts[0] ?? 'medium' }

@@ -295,8 +295,8 @@ export const md = (text: string): ReactNode[] =>
 // memo: the composer re-renders its pane on every keystroke; the history only changes with its entries
 export const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model, end }: { pid: string; chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice; end?: ReactNode }) {
   const fast = useCodexFast(model)
-  const deferredEntries = useDeferredValue(entries)
-  const renderEntries = busy ? entries : deferredEntries
+  const renderEntries = useDeferredValue(entries)
+  const lagging = renderEntries !== entries // the streamed reply's entry may be in, not drawn yet: its preview stays up till then
   const cwd = useApp((s) => s.chats[chatId]?.meta.cwd) // where its relative file links point
   // your messages can be edited and resent, except in a worker (read only), a PR's read-only chat and an orchestrator (its workers would lose track)
   const editable = useApp((s) => { const m = s.chats[chatId]?.meta; return !!m && !m.lead && !m.team && m.mode !== 'review' })
@@ -557,7 +557,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         </div>
       )}
       {view}
-      {busy && <LiveReply chatId={chatId} follow={() => { if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight }} />}
+      {(busy || lagging) && <LiveReply chatId={chatId} hold={lagging} follow={() => { if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight }} />}
       {end}
       <Jump scroller={ref} n={renderEntries.filter((e) => e.t === 'text' || e.t === 'tool_start').length} />
     </div>
@@ -565,8 +565,12 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
 })
 
 // Subscribe here so tokens redraw the reply without walking the transcript or the composer.
-function LiveReply({ chatId, follow }: { chatId: string; follow: () => void }) {
-  const text = useApp((s) => s.liveText[chatId] ?? '')
+// `hold`: the transcript hasn't drawn its newest entries yet; the text they replaced stays until it has.
+function LiveReply({ chatId, hold, follow }: { chatId: string; hold: boolean; follow: () => void }) {
+  const live = useApp((s) => s.liveText[chatId] ?? '')
+  const last = useRef('')
+  if (live || !hold) last.current = live
+  const text = live || last.current
   useLayoutEffect(() => { if (text) follow() }, [text, follow])
   return text.trim() && !reactionOf(text) ? <div className="say live-reply" inert>{prose(text)}</div> : null
 }
@@ -734,7 +738,8 @@ function currentWork(entries: LogEntry[]) {
     else if (e.t === 'tool_result') finished.add(e.id)
     else if (e.t === 'tool_start' && !finished.has(e.id)) tool ??= e.name
   }
-  return { waiting }
+  // no turn_start since the last ended (Claude woken by background work, a steer after an error): what runs now, without a start time
+  return { tool, waiting }
 }
 
 /** Where the chat went on in a fresh session: open, the brief that session started from. */
@@ -1340,36 +1345,46 @@ function RecapCard({ r, since, line, onClose }: { r: Recap; since: number; line?
 }
 
 function ChromeControl({ meta, focused, busy }: { meta: ChatMeta; focused: boolean; busy: boolean }) {
-  const [status, setStatus] = useState<ChromeStatus>(meta.chrome ? 'unknown' : 'off')
+  // a chat that never chose follows the account's default, which only main knows: unknown until a check says
+  const [status, setStatus] = useState<ChromeStatus>(meta.chrome === false ? 'off' : 'unknown')
   const [checking, setChecking] = useState(false)
   const [action, setAction] = useState(false)
   const [revision, refresh] = useState(0)
+  const fresh = useRef(false) // the next check skips main's recent answer (Check connection)
+  const connecting = useRef(false) // after Connect: coming back to this window checks again, until Chrome answers
+  useEffect(() => setStatus((s) => (meta.chrome === false ? 'off' : s === 'off' ? 'unknown' : s)), [meta.chrome]) // /chrome or another window changed it
   useEffect(() => {
     if (!focused || busy || action) return
     let alive = true
     let inFlight = false
-    const check = async () => {
+    const check = async (again: boolean) => {
       if (inFlight) return
       inFlight = true
-      setChecking(true)
+      const slow = setTimeout(() => alive && setChecking(true), 200) // a recent answer comes back at once: no flash
       try {
-        const result = await call('chats:chrome', meta.id)
-        if (alive) setStatus(result)
+        const result = await (again ? call('chats:chrome', meta.id, 'check') : call('chats:chrome', meta.id))
+        if (!alive) return
+        setStatus(result)
+        if (result !== 'reconnect' && result !== 'unknown') connecting.current = false
       } catch {
         if (alive) setStatus('unknown')
       } finally {
+        clearTimeout(slow)
         inFlight = false
         if (alive) setChecking(false)
       }
     }
-    void check()
-    window.addEventListener('focus', check)
-    return () => { alive = false; window.removeEventListener('focus', check) }
+    void check(fresh.current)
+    fresh.current = false
+    const back = () => { if (connecting.current) void check(true) }
+    window.addEventListener('focus', back)
+    return () => { alive = false; window.removeEventListener('focus', back) }
   }, [meta.id, meta.cwd, meta.chrome, focused, busy, action, revision])
 
   if (status === 'unavailable') return null
   const change = async (next: 'connect' | 'off') => {
     setAction(true)
+    connecting.current = next === 'connect'
     try { setStatus(await call('chats:chrome', meta.id, next)) }
     catch (err) { toast(errText(err)) }
     finally { setAction(false) }
@@ -1380,7 +1395,7 @@ function ChromeControl({ meta, focused, busy }: { meta: ChatMeta; focused: boole
     : status === 'reconnect' ? t('Reconnect') : t('Check connection')
   return <button className="chrome-ctl" data-status={status} disabled={busy || action} aria-haspopup={status === 'off' ? undefined : 'menu'}
     onClick={(e) => status === 'off' ? void change('connect') : menuAt(e.currentTarget, [
-      { label: t('Check connection'), disabled: checking && focused, onClick: () => refresh((n) => n + 1) },
+      { label: t('Check connection'), disabled: checking && focused, onClick: () => { fresh.current = true; refresh((n) => n + 1) } },
       { label: t('Reconnect'), onClick: () => change('connect') },
       { label: t('Turn off'), onClick: () => change('off') },
     ], true)}>
