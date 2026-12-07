@@ -11,9 +11,8 @@ import { log } from './log'
 import { t } from '../shared/i18n'
 
 /**
- * Both ⌘ keys together (ChatGPT-style): a shot of the window in front goes into the focused chat, or into the quick bar
- * while it's open; while a meeting is recorded, into the meeting as a snapshot. When Chrome is in front, the whole page instead: its tab scrolls one screen at a time, each shot is
- * taken, and the chat stitches them. Double-tapping left ⌘ opens and closes the quick bar.
+ * Both ⌘ keys together (ChatGPT-style): a shot of the window in front goes into the focused chat; while a meeting is recorded, into the meeting as a snapshot. When Chrome is in front, the whole page instead: its tab scrolls one screen at a time, each shot is
+ * taken, and the chat stitches them.
  */
 
 const run = (cmd: string, args: string[]) =>
@@ -65,8 +64,7 @@ async function shootWindow(dir: string, win: number) {
 
 async function snap(appId: string, win?: number) {
   const dir = await mkdtemp(join(tmpdir(), 'tg-snap-'))
-  const bar = quick.isOpen() // left out of the shot, so it stays up
-  const to = bar ? 'quick' : 'app'
+  const bar = quick.isOpen() // the meeting bar, left out of the shot, so it stays up
   const rec = current()?.status === 'recording'
   quick.cloak(true)
   try {
@@ -76,7 +74,7 @@ async function snap(appId: string, win?: number) {
     let hint: string | null = null
     if (appId === 'com.google.Chrome') {
       try {
-        return sendTo(to, 'snap', await chromePage(dir))
+        return sendTo('app', 'snap', await chromePage(dir))
       } catch (err: any) {
         log('snap', `chrome: ${err?.message}`)
         if (/JavaScript/i.test(err?.message ?? '')) hint = t('For the whole page, turn on View › Developer › Allow JavaScript from Apple Events in Chrome.')
@@ -84,9 +82,9 @@ async function snap(appId: string, win?: number) {
     }
     if (win) {
       const w = await shootWindow(dir, win)
-      return sendTo(to, 'snap', { tiles: [{ png: w.png, y: 0 }], vh: w.h, hint })
+      return sendTo('app', 'snap', { tiles: [{ png: w.png, y: 0 }], vh: w.h, hint })
     }
-    sendTo(to, 'snap', { tiles: [{ png: await shoot(dir, 0, under), y: 0 }], vh: b.height, hint })
+    sendTo('app', 'snap', { tiles: [{ png: await shoot(dir, 0, under), y: 0 }], vh: b.height, hint })
   } catch (err: any) {
     log('snap', String(err?.message ?? err))
     send('chat:error', { text: t('Couldn’t take the screenshot. Allow Those guys in System Settings › Privacy & Security › Screen Recording.') })
@@ -105,7 +103,6 @@ export function watchSnapKeys() {
     try {
       const ev = JSON.parse(l)
       if (ev.t === 'error') log('snap', ev.text)
-      if (ev.t === 'quick') return quick.toggle()
       if (ev.t !== 'snap' || busy) return
       busy = true
       void snap(ev.app, Number.isInteger(ev.win) ? ev.win : undefined).finally(() => (busy = false))

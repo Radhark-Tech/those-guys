@@ -1,9 +1,9 @@
-// Quick bar, displays, permissions and wake on the migrated stack. Real: quick.ts, gcal.ts, meetings.ts, the sidecar's
+// Meeting bar, displays, permissions and wake on the migrated stack. Real: quick.ts, gcal.ts, meetings.ts, the sidecar's
 // rpc + host (Window, screens, permissions, power). Faked: the far edge only, the Rust shell on the sidecar's stdin/stdout,
 // so a test can hold any answer of the shell (the cursor, a permission) back and release it when the race calls for it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PassThrough } from 'node:stream'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -79,7 +79,7 @@ afterEach(() => {
 
 // ---- the cursor lookup (was a synchronous screen.getCursorScreenPoint) ----------------------------------------------------
 
-describe('quick bar: the cursor lookup is awaited, the world moves on meanwhile', () => {
+describe('meeting bar: the cursor lookup is awaited, the world moves on meanwhile', () => {
   it('meetingOff while the cursor lookup is pending: the bar does not appear afterwards', async () => {
     const { quick } = await boot()
     const cursor = deferred<{ x: number; y: number }>()
@@ -113,35 +113,57 @@ describe('quick bar: the cursor lookup is awaited, the world moves on meanwhile'
   })
 })
 
-describe('quick bar: meeting and nudge move it to the corner and put it back', () => {
-  it('a meeting shows it in the screen corner under the pointer and hides it again (it opened for the meeting)', async () => {
+describe('meeting bar: in the corner for a meeting or the nudge, then gone', () => {
+  it('a meeting shows it in the corner of the screen under the pointer, without the keyboard; stopped, it lingers, then hides', async () => {
     const { quick } = await boot([LAPTOP, EXTERNAL])
     shell.handlers['screen.cursor'] = () => ({ x: 2000, y: 500 }) // on the external screen
     await quick.meetingOn()
     await settle()
     expect(quick.isOpen()).toBe(true)
-    expect(lastBounds()).toEqual({ x: 1440 + 2560 - 480 - 16, y: 1415 - 16 - 132, width: 480, height: 132 })
+    expect(winCalls('focus')).toHaveLength(0) // the call keeps the keyboard
+    expect(lastBounds()).toEqual({ x: 1440 + 2560 - 8 - 340, y: 1415 - 8 - 64, width: 340, height: 64 })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     quick.meetingOff()
-    await settle()
+    expect(quick.isOpen()).toBe(true) // "saved" for a few seconds
+    vi.advanceTimersByTime(8000)
     expect(quick.isOpen()).toBe(false)
   })
 
-  it('a bar that was open before the meeting stays open and goes back to its home spot at full width', async () => {
+  it('resumed while it lingers: it stays up where it is', async () => {
     const { quick } = await boot()
     shell.handlers['screen.cursor'] = () => ({ x: 10, y: 10 })
-    quick.show()
-    await settle()
-    const before = lastBounds()
     await quick.meetingOn()
-    await settle()
-    expect(lastBounds().width).toBe(480)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     quick.meetingOff()
-    await settle()
+    await quick.meetingOn()
+    vi.advanceTimersByTime(20_000)
     expect(quick.isOpen()).toBe(true)
-    expect(lastBounds()).toEqual(before)
   })
 
-  it('nudge: a closed bar shows without the keyboard, and is hidden again once the nudge is dismissed', async () => {
+  it('grows up and to the left from its corner as the page asks (the pill opening into the card)', async () => {
+    const { quick } = await boot()
+    shell.handlers['screen.cursor'] = () => ({ x: 10, y: 10 })
+    await quick.meetingOn()
+    await settle()
+    quick.fit(420, 428)
+    await settle()
+    expect(lastBounds()).toEqual({ x: 1440 - 8 - 428, y: 25 + 875 - 8 - 420, width: 428, height: 420 })
+  })
+
+  it('dragged, it stays there for the meeting: the next size keeps its bottom right where it was dropped', async () => {
+    const { quick } = await boot([LAPTOP, EXTERNAL])
+    shell.handlers['screen.cursor'] = () => ({ x: 10, y: 10 })
+    await quick.meetingOn()
+    await settle()
+    const id = winCalls('setBounds').at(-1)!.params.id
+    notice('window.event', { id, name: 'moved', data: { bounds: rect(1800, 600, 340, 64) } })
+    await settle()
+    quick.fit(300, 428)
+    await settle()
+    expect(lastBounds()).toEqual({ x: 1800 + 340 - 428, y: 664 - 300, width: 428, height: 300 })
+  })
+
+  it('nudge: shows without the keyboard, and hides once dismissed', async () => {
     const { quick } = await boot()
     shell.handlers['screen.cursor'] = () => ({ x: 10, y: 10 })
     await quick.nudgeOn()
@@ -149,83 +171,44 @@ describe('quick bar: meeting and nudge move it to the corner and put it back', (
     expect(winCalls('showInactive')).toHaveLength(1)
     expect(winCalls('focus')).toHaveLength(0)
     expect(quick.isOpen()).toBe(true)
-    expect(lastBounds().width).toBe(480)
     quick.nudgeOff()
     await settle()
     expect(quick.isOpen()).toBe(false)
   })
 
-  it('nudge: an open bar stays open and returns to where it was', async () => {
-    const { quick } = await boot()
-    shell.handlers['screen.cursor'] = () => ({ x: 10, y: 10 })
-    quick.show()
-    await settle()
-    const before = lastBounds()
-    await quick.nudgeOn()
-    await settle()
-    expect(lastBounds().width).toBe(480)
-    quick.nudgeOff()
-    await settle()
-    expect(quick.isOpen()).toBe(true)
-    expect(lastBounds()).toEqual(before)
-  })
-
-  it('a meeting that starts from the nudge counts as opened for the meeting: hidden when it ends', async () => {
+  it('a meeting recorded from the nudge keeps the bar up, and it goes once that meeting has stopped', async () => {
     const { quick } = await boot()
     shell.handlers['screen.cursor'] = () => ({ x: 10, y: 10 })
     await quick.nudgeOn()
     await quick.meetingOn()
+    quick.nudgeOff() // the calendar drops its nudge once recording
     expect(quick.isOpen()).toBe(true)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     quick.meetingOff()
-    await settle()
+    vi.advanceTimersByTime(8000)
     expect(quick.isOpen()).toBe(false)
-  })
-
-  it('the corner is not kept as the bar’s home when the shell reports it moved', async () => {
-    const { quick } = await boot()
-    shell.handlers['screen.cursor'] = () => ({ x: 10, y: 10 })
-    await quick.meetingOn()
-    await settle()
-    const id = winCalls('setBounds').at(-1)!.params.id
-    notice('window.event', { id, name: 'moved', data: { bounds: lastBounds() } }) // setBounds makes the shell report a move
-    await settle()
-    expect(() => readFileSync(join(userData, 'quick-spot.json'))).toThrow()
   })
 })
 
 // ---- displays (was screen.getAllDisplays / getDisplayNearestPoint, live) -----------------------------------------------
 
 describe('displays', () => {
-  it('placement uses the displays the shell told at startup: centered above the dock of the primary one', async () => {
-    const { quick } = await boot([LAPTOP])
-    quick.show()
+  it('with no pointer to go by, the primary screen’s corner', async () => {
+    const { quick } = await boot([LAPTOP, EXTERNAL])
+    shell.handlers['screen.cursor'] = () => { throw new Error('busy') }
+    await quick.meetingOn()
     await settle()
-    expect(lastBounds()).toEqual({ x: Math.round((1440 - 640) / 2), y: 25 + 875 - 24 - 132, width: 640, height: 132 })
+    expect(lastBounds()).toMatchObject({ x: 1440 - 8 - 340, y: 25 + 875 - 8 - 64 })
   })
 
   it('a `displays` notice from the shell replaces the cache: the next placement follows it', async () => {
     const { quick } = await boot([LAPTOP])
     notice('displays', [EXTERNAL])
     await settle()
-    quick.show()
+    shell.handlers['screen.cursor'] = () => ({ x: 2000, y: 500 })
+    await quick.meetingOn()
     await settle()
-    expect(lastBounds().x).toBe(1440 + Math.round((2560 - 640) / 2))
-  })
-
-  it('a spot saved on a screen that is gone falls back to the primary one', async () => {
-    writeFileSync(join(userData, 'quick-spot.json'), JSON.stringify({ x: 2000, bottom: 800 })) // on the external screen
-    const { quick } = await boot([LAPTOP])
-    quick.show()
-    await settle()
-    expect(lastBounds().x).toBeLessThan(1440)
-  })
-
-  it('a spot saved on an external screen is kept while that screen is attached', async () => {
-    writeFileSync(join(userData, 'quick-spot.json'), JSON.stringify({ x: 2000, bottom: 800 }))
-    const { quick } = await boot([LAPTOP, EXTERNAL])
-    quick.show()
-    await settle()
-    expect(lastBounds()).toMatchObject({ x: 2000, y: 800 - 132 })
+    expect(lastBounds().x).toBe(1440 + 2560 - 8 - 340)
   })
 
   it('a point just outside every screen goes to the nearest one, not the first', async () => {

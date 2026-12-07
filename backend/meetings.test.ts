@@ -55,7 +55,7 @@ vi.mock('./workflows', async () => ({
 }))
 vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
 vi.mock('./accounts', () => ({ accountsWithModels: () => [{ account: { id: 'a1' }, models: [{ id: 'm', efforts: ['low', 'high'] }], default: 'm' }] }))
-vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn() }))
+vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn(), show: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
 import { audioDelete, audioKeep, audioLive, sweepAudio, exportMeeting, importInfo, importMeeting, writeIndex, joinWav } from './meetings'
 import { setSpeaker, resumeAutos, askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, setGone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
@@ -336,23 +336,36 @@ describe('snapshots', () => {
       say(rec, { t: 'status', s: 'recording' })
       say(shots, { t: 'gone' })
       say(rec, { t: 'seg', who: 'them', text: 'Tchau!', final: true, began: Date.now() })
-      await vi.advanceTimersByTimeAsync(10_000)
-      expect(fake.sent.some(([c]) => c === 'meeting:ended')).toBe(false) // someone spoke just now
-      await vi.advanceTimersByTimeAsync(10_000)
-      expect(fake.sent).toContainEqual(['meeting:ended', { id: m.id, until: expect.any(Number) }])
+      await vi.advanceTimersByTimeAsync(30_000)
+      say(rec, { t: 'level', me: 0, them: 0.2 }) // the call still makes a sound: only another tab in its window, say
+      await vi.advanceTimersByTimeAsync(50_000)
+      expect(fake.sent.some(([c]) => c === 'meeting:ended')).toBe(false) // a quiet minute is what asks, not the window alone
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(fake.sent).toContainEqual(['meeting:ended', { id: m.id, until: expect.any(Number), why: 'call' }])
       keepRecording()
       expect(fake.sent.at(-1)).toEqual(['meeting:ended', { id: m.id }])
       await vi.advanceTimersByTimeAsync(60_000)
       expect(rec.stdin.write).not.toHaveBeenCalledWith('stop\n') // kept, and not asked again
       expect(fake.sent.filter(([c, p]) => c === 'meeting:ended' && p.until)).toHaveLength(1)
+      // quiet: 5 minutes warn (Keep going counts as speaking), 10 count down and stop, saying why
+      await vi.advanceTimersByTimeAsync(4 * 60_000)
+      expect(fake.sent).toContainEqual(['meeting:quiet', { id: m.id, until: expect.any(Number) }])
+      keepRecording()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(fake.sent.at(-1)).toEqual(['meeting:quiet', { id: m.id }])
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(fake.sent).toContainEqual(['meeting:ended', { id: m.id, until: expect.any(Number), why: 'quiet' }])
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(rec.stdin.write).toHaveBeenCalledWith('stop\n')
       rec.emit('close', 0)
+      expect(fake.sent).toContainEqual(['meeting:state', expect.objectContaining({ id: m.id, status: 'stopped', why: 'quiet' })])
 
       // an event that ended before the recording began (recorded or resumed later): its end doesn't count
       const past = { key: 'p', title: 'Past', start: Date.now() - 3600_000, end: Date.now() - 6 * 60_000, attendees: [], color: '' } as any
       startMeeting('Past', 'en-US', undefined, undefined, past)
       say(fake.procs[2], { t: 'status', s: 'recording' })
       await vi.advanceTimersByTimeAsync(3 * 60_000)
-      expect(fake.sent.filter(([c, p]) => c === 'meeting:ended' && p.until)).toHaveLength(1)
+      expect(fake.sent.filter(([c, p]) => c === 'meeting:ended' && p.until && p.why === 'call')).toHaveLength(1)
       fake.procs[2].emit('close', 0)
 
       // its event ended 5+ minutes ago and no one spoke for 2: asked, then stopped
@@ -361,7 +374,7 @@ describe('snapshots', () => {
       const late = fake.procs[4]
       say(late, { t: 'status', s: 'recording' })
       await vi.advanceTimersByTimeAsync(6 * 60_000 + 5000)
-      expect(fake.sent.filter(([c, p]) => c === 'meeting:ended' && p.until)).toHaveLength(2)
+      expect(fake.sent.filter(([c, p]) => c === 'meeting:ended' && p.until && p.why === 'call')).toHaveLength(2)
       await vi.advanceTimersByTimeAsync(30_000)
       expect(late.stdin.write).toHaveBeenCalledWith('stop\n')
       late.emit('close', 0)

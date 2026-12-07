@@ -194,9 +194,10 @@ export function snapshotPath(id: string, file: string): string | null {
 
 /* ---------- recording: one meetingd process per meeting ---------- */
 
-// gone: meetingd screens saw the call's window close; ending: the "Call ended" countdown to stopping
+// gone: meetingd screens saw the call's window close; ending: the countdown to stopping by itself (why: the call ended, or
+// no one spoke); kept: "Keep going" was pressed then, which counts as someone speaking
 // audio: the file its audio is going into right now
-let cur: { id: string; proc: ChildProcess; shots?: ChildProcess; startedAt: number; status: MeetingState['status']; error?: string; mic?: string; gone?: boolean; ending?: NodeJS.Timeout; audio?: string } | null = null
+let cur: { id: string; proc: ChildProcess; shots?: ChildProcess; startedAt: number; status: MeetingState['status']; error?: string; mic?: string; gone?: boolean; ending?: NodeJS.Timeout; audio?: string; kept?: number; why?: 'call' | 'quiet' } | null = null
 /** The meeting being recorded, so a reloaded window picks it back up. */
 export const current = (): MeetingState | null => cur && { id: cur.id, status: cur.status, mic: cur.mic ?? '', audio: !!cur.audio }
 
@@ -325,28 +326,43 @@ function record(meta: Meeting, mic?: string, audio?: boolean) {
   cur = { id, proc, shots, startedAt: meta.startedAt, status: 'starting', mic } // 'installing' only once meetingd says it's downloading a model
   quick.meetingOn() // now rather than on its first status: a calendar nudge hands its corner straight over
   let lines = 0
-  let heard = Date.now() // last time anyone spoke; 5 quiet minutes suggest stopping, 10 stop
-  let nudged = false
+  // Quiet: no one spoke and the call made no sound. 5 minutes warn (in the bar too), 10 count down 30 seconds and stop.
+  // The call's window gone (a hang-up, or only another tab in its Chrome window) asks after a quiet minute, not at once.
+  let heard = Date.now() // last time anyone spoke
+  let sound = Date.now() // last time the call made a sound (its audio, not the mic: a fan or typing isn't the call)
+  let warned = false
   let asked = false // "Call ended?" comes once a recording
   const began = Date.now() // the event's end only counts for a recording begun before it (not one resumed later)
+  const ending = (why: 'call' | 'quiet') => {
+    if (!cur || cur.id !== id) return
+    const until = Date.now() + 30_000
+    cur.ending = setTimeout(() => (cur?.id === id && (cur.why = why), stopMeeting()), 30_000)
+    send('meeting:ended', { id, until, why })
+    quick.show(false) // the countdown is in the bar, wherever the user is
+    const win = appWindow()
+    if (!(win?.focused && win.visible) && getPrefs().notify !== false) {
+      if (why === 'call') notify(t('Call ended'), t('"{title}" stops recording in 30 seconds. Click to stop now.', { title }), stopMeeting)
+      else notify(t('Stopping the recording'), t('No one spoke for 10 minutes, so "{title}" stops in 30 seconds. Click to keep it going.', { title }), keepRecording)
+    }
+  }
   const quiet = setInterval(() => {
-    const idle = Date.now() - heard
-    if (cur?.id !== id || cur.status !== 'recording') return
+    if (cur?.id !== id || cur.status !== 'recording' || cur.ending) return
+    const now = Date.now()
+    const last = Math.max(heard, sound, cur.kept ?? 0)
+    const idle = now - last
     const end = meta.event?.end
-    if (!asked && ((cur.gone && idle >= 15_000) || (end && began < end && Date.now() - end >= 5 * 60_000 && idle >= 2 * 60_000))) {
+    if (warned && idle < 5 * 60_000) {
+      warned = false
+      send('meeting:quiet', { id })
+    }
+    if (!asked && ((cur.gone && idle >= 60_000) || (end && began < end && now - end >= 5 * 60_000 && idle >= 2 * 60_000))) {
       asked = true
-      cur.ending = setTimeout(stopMeeting, 30_000)
-      send('meeting:ended', { id, until: Date.now() + 30_000 })
-      const win = appWindow()
-      if (!(win?.focused && win.visible) && getPrefs().notify !== false) notify(t('Call ended'), t('"{title}" stops recording in 30 seconds. Click to stop now.', { title }), stopMeeting)
-    } else if (idle >= 10 * 60_000) {
-      stopMeeting()
-      notify(t('Recording stopped'), t('No one spoke for 10 minutes, so "{title}" was stopped. Its transcript is saved.', { title }), () => showApp() && send('meetings:open', { id }))
-    } else if (idle >= 5 * 60_000 && !nudged) {
-      nudged = true
-      const text = t('No one has spoken for 5 minutes. The recording stops by itself after 10.')
-      send('meeting:warn', { id, text })
-      notify(t('Stop recording?'), text, stopMeeting)
+      ending('call')
+    } else if (idle >= 10 * 60_000) ending('quiet')
+    else if (idle >= 5 * 60_000 && !warned) {
+      warned = true
+      send('meeting:quiet', { id, until: last + 10 * 60_000 })
+      if (getPrefs().notify !== false) notify(t('No one is speaking'), t('"{title}" stops recording by itself after 10 quiet minutes. Click to see it.', { title }), () => quick.show())
     }
   }, 5000)
   createInterface({ input: proc.stdout! }).on('line', (l) => {
@@ -358,13 +374,7 @@ function record(meta: Meeting, mic?: string, audio?: boolean) {
     }
     if (ev.t === 'seg') {
       const who: 'me' | 'them' = ev.who === 'me' ? 'me' : 'them'
-      if (String(ev.text ?? '').trim()) { // an empty partial isn't anyone speaking
-        heard = Date.now()
-        if (nudged) {
-          nudged = false
-          send('meeting:warn', { id, text: undefined })
-        }
-      }
+      if (String(ev.text ?? '').trim()) heard = Date.now() // an empty partial isn't anyone speaking
       if (!ev.final) return send('meeting:segment', { id, who, text: String(ev.text), final: false })
       const line = ev.text ? transcriptLine(meta.room ? 'room' : who, Number(ev.began) - meta.startedAt, String(ev.text)) : '' // one mic for the whole room: nobody's Me
       if (line) {
@@ -380,6 +390,7 @@ function record(meta: Meeting, mic?: string, audio?: boolean) {
       if (ev.s === 'recording' && was !== 'paused' && process.platform === 'darwin' && getPrefs().snapshots !== false && !screenOk()) send('meeting:warn', { id, text: t('Snapshots of shared screens need Screen Recording: allow Those guys in System Settings › Privacy & Security › Screen Recording, or turn them off in Settings.') })
     }
     else if (ev.t === 'level') {
+      if (Number(ev.them) > 0.02) sound = Date.now() // ponytail: fixed floor for the call's audio; tune if a silent call reads above it
       send('meeting:level', { id, me: Number(ev.me) || 0, them: Number(ev.them) || 0 })
     }
     else if (ev.t === 'warn') {
@@ -410,9 +421,10 @@ function record(meta: Meeting, mic?: string, audio?: boolean) {
     } // the one running now: a pause ends it, resuming starts another
     const error = code ? (cur?.id === id && cur.error) || t('The recorder stopped unexpectedly (exit {code}).', { code }) : undefined
     const taped = cur?.id === id ? cur.audio : undefined // its audio file ends here
+    const why = cur?.id === id ? cur.why : undefined
     if (cur?.id === id) cur = null
     if (existsSync(dirOf(id))) update(id, { endedAt: Date.now(), ...(taped && { audio: readMeta(id).audio?.map((a) => (a.file === taped ? { ...a, end: Date.now() } : a)) }) })
-    state({ id, status: error ? 'error' : 'stopped', error })
+    state({ id, status: error ? 'error' : 'stopped', error, ...(!error && why && { why }) })
     changed()
     if (lines && !quitting) fireMeeting('meeting-transcript', dirOf(id)) // on quit the workflows already stopped
     // an in-person one gets its names first, so the summary's countdown is also the time to fix them (on quit: with the summary, next launch)
@@ -462,9 +474,11 @@ export function stopMeeting() {
   setTimeout(() => c.proc.exitCode === null && c.proc.kill('SIGKILL'), 90_000).unref() // Windows transcribes what's still queued first
 }
 
-/** "Call ended" answered with Keep recording: no stop, and no asking again this recording. */
+/** Keep going: answers "Call ended?" (not asked again this recording) or the quiet countdown, and counts as someone speaking. */
 export function keepRecording() {
-  if (!cur?.ending) return
+  if (!cur) return
+  cur.kept = Date.now()
+  if (!cur.ending) return
   clearTimeout(cur.ending)
   cur.ending = undefined
   send('meeting:ended', { id: cur.id })

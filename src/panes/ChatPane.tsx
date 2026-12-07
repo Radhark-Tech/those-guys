@@ -1348,7 +1348,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
   }, [focused])
-  // The Steps strip over the transcript; ⌘⇧W cycles it: open, full size, closed. Only the focused chat takes it.
+  // The Steps strip over the transcript; ⌘⇧S cycles it: open, full size, closed. Only the focused chat takes it.
   const stepsOn = useStepsPref()
   const steps = useMemo(() => (chat && stepsOn ? turnSteps(chat.entries, chat.busy) : null), [chat?.entries, chat?.busy, stepsOn])
   const [stepsSize, setStepsSize] = useState<StepsSize>(0)
@@ -1356,7 +1356,8 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
   useEffect(() => {
     if (!focused || !hasSteps) return
     const key = (e: globalThis.KeyboardEvent) => {
-      if (!mod(e) || !e.shiftKey || e.altKey || e.key.toLowerCase() !== 'w') return
+      if (!mod(e) || !e.shiftKey || e.altKey || e.key.toLowerCase() !== 's') return
+      if ((ta.current ?? ro.current)?.closest('.lane')?.classList.contains('focus') === false) return // Code on the focused side: ⌘⇧S is its save
       e.preventDefault()
       setStepsSize((v) => ((v + 1) % 3) as StepsSize)
     }
@@ -1790,7 +1791,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
             if (e.key === 'Escape' && menu.length) { setText(''); return }
             if (e.key === 'Tab' && rest && e.currentTarget.selectionStart === text.length) { e.preventDefault(); setText(text + rest); return }
             if (e.key === 'Tab' && text.trim()) { e.preventDefault(); queue(); return }
-            if (e.key === 'Enter' && e.shiftKey && e.metaKey) { e.preventDefault(); later(); return }
+            if (e.key === 'Enter' && e.shiftKey && e.metaKey) { e.preventDefault(); e.stopPropagation(); later(); return } // not also the app's pane full size
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() }
             if (e.key === 'Escape' && armed != null) { setArmed(null); return }
             if (e.key === 'Escape' && busy) stop()

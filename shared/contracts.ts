@@ -70,6 +70,8 @@ export interface Prefs {
   worktreeDir?: string
   reviewLang?: Lang | 'app'
   calNudge?: boolean
+  /** How many minutes before a meeting the bar offers to record it (2 when unset). */
+  calNudgeLead?: number
   calRail?: boolean
   console?: boolean
   /** Sidebar sections turned off in Settings; the view still opens by its shortcut. */

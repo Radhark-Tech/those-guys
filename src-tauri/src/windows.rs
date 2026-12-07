@@ -114,7 +114,10 @@ pub fn create(app: &AppHandle, id: u64, options: &Value, hash: &str) -> Result<(
             builder = builder.decorations(false);
         }
     }
-    let _ = quick;
+    // the meeting bar: see-through, its page draws the pill or card and the shadow
+    if quick && flag(options, "transparent") == Some(true) {
+        builder = builder.transparent(true).shadow(false);
+    }
     crate::trace("window: building");
     let window = builder.build().map_err(|error| error.to_string())?;
     crate::trace("window: built");

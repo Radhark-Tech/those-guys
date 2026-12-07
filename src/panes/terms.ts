@@ -161,12 +161,12 @@ export function getTerm(ptyId: string): Entry {
   })
   term.onSelectionChange(() => term.hasSelection() && navigator.clipboard.writeText(term.getSelection()))
   // Windows, like Windows Terminal: Ctrl+V pastes, Ctrl+C copies a selection (else it interrupts), Ctrl+Shift+C copies;
-  // Ctrl+1…8 switch views. Returning false leaves the key to the browser (its paste event) and the app.
+  // Ctrl+0…9 switch views. Returning false leaves the key to the browser (its paste event) and the app.
   if (isWin)
     term.attachCustomKeyEventHandler((ev) => {
       if (ev.type !== 'keydown' || !ev.ctrlKey || ev.altKey) return true
       const k = ev.key.toLowerCase()
-      if (k === 'v' || /^[1-8]$/.test(k)) return false
+      if (k === 'v' || /^[0-9]$/.test(k)) return false
       if (k !== 'c' || !(ev.shiftKey || term.hasSelection())) return true
       ev.preventDefault()
       void navigator.clipboard.writeText(term.getSelection())

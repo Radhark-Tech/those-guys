@@ -208,6 +208,7 @@ fn valid_pref(key: &str, value: &Value) -> bool {
         "summaryDelay" => value.as_u64().is_some_and(|secs| secs <= 600),
         "summaryMin" => value.as_u64().is_some_and(|mins| mins <= 60),
         "meetAudioDays" => value.as_u64().is_some_and(|days| days <= 3650),
+        "calNudgeLead" => value.as_u64().is_some_and(|mins| mins <= 30),
         "summarySkip" | "snapshotWindows" => value.as_array().is_some_and(|labels| labels.iter().all(Value::is_string)),
         "hidden" => value.as_array().is_some_and(|values| {
             values.iter().all(|value| {

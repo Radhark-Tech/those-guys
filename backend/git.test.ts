@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, readFileSync, realpathSync, mkdirSync, rena
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, gitWebUrl, gitStatus, gitCleanBranches, gitBranchGroups } from './git'
+import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, gitWebUrl, gitStatus, gitCleanBranches, gitBranchGroups, gitPullBranch } from './git'
 import { headText } from './files'
 
 vi.mock('../sidecar/host', () => ({ desktop: {} }))
@@ -149,5 +149,15 @@ describe('clean up branches', () => {
     git(r, 'branch', '-q', '-D', 'theirs', 'theirs-merged')
     const g = await gitBranchGroups(r)
     expect([g.local.sort(), g.remote, g.done]).toEqual([['main', 'mine'], ['theirs'], ['done']])
+    expect((await gitBranchGroups(r, true)).local.sort()).toEqual(['done', 'main', 'mine'])
+    // pull without switching: a remote-only branch gets its local one, a local one behind its remote fast-forwards
+    expect(await gitPullBranch(r, 'theirs')).toBeNull()
+    expect(git(r, 'rev-parse', 'theirs')).toEqual(git(r, 'rev-parse', 'origin/theirs'))
+    git(r, 'branch', '-f', 'mine', 'origin/mine~1')
+    expect(await gitPullBranch(r, 'mine')).toBeNull()
+    expect(git(r, 'rev-parse', 'mine')).toEqual(git(r, 'rev-parse', 'origin/mine'))
+    expect(String(git(r, 'branch', '--show-current')).trim()).toBe('main')
+    git(r, 'branch', '-f', 'mine', 'main') // diverged: left alone, with git's reason
+    expect(await gitPullBranch(r, 'mine')).toContain('non-fast-forward')
   })
 })

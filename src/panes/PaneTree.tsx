@@ -106,7 +106,7 @@ export function paneMenu(pid: string, sid: number | null): MenuItem[] {
     ...(pane.kind === 'chat' && !useApp.getState().chats[pane.chatId ?? '']?.meta.lead ? [{ icon: FORK_ICON, label: t('Fork chat'), onClick: () => forkChat(pid, sid) }] : []),
     // a chat that turned out not to be about this project's code: on to Desk, history and all
     ...(pane.kind === 'chat' && pane.chatId && pid !== CONSOLE && pid !== QUICK && !useApp.getState().chats[pane.chatId]?.meta.lead && !useApp.getState().chats[pane.chatId]?.meta.team ? [{ icon: DESK_ICON, label: t('Move to Desk'), onClick: () => void moveChat(pane.chatId!, QUICK) }] : []),
-    { icon: SPLIT_RIGHT, label: t('Split right'), kbd: '⌘D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },
+    { icon: SPLIT_RIGHT, label: t('Split right'), onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },
     { icon: SPLIT_DOWN, label: t('Split down'), kbd: '⌘⇧D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' }) },
     ...(s?.panes.length === 1 ? [] : [{ icon: zoomed ? UNFULL : FULL, label: zoomed ? t('Exit full size') : t('Full size'), kbd: '⌘⇧↩', onClick: () => toggleZoom(pid, sid) }]),
     ...(pane.kind === 'shell' ? [{ icon: '●', label: t('Change color'), onClick: () => recolorPane(pid, sid) }] : []),
@@ -195,9 +195,9 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
         <span className="grow" />
         {chat && <ContextRing chatId={pane.chatId!} ctx={chat.meta.ctx} busy={chat.busy} tip={tip} onTipClose={closeTip} />}
         <span className="acts">
-          <button className="pa" title={kbd(t('Split right ⌘D · ⌥-click: split down'))} aria-label={t('Split right')} onClick={(e) => addPane(pid, pane.kind, { nextTo: sid, dir: e.altKey ? 'col' : 'row' })}>{SPLIT_RIGHT}</button>
+          <button className="pa" title={kbd(t('Split right · ⌥-click: split down'))} aria-label={t('Split right')} onClick={(e) => addPane(pid, pane.kind, { nextTo: sid, dir: e.altKey ? 'col' : 'row' })}>{SPLIT_RIGHT}</button>
           <button className="pa car" aria-label={t('Split…')} onClick={(e) => menuAt(e.currentTarget, [
-            { icon: SPLIT_RIGHT, label: t('Split right'), kbd: '⌘D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },
+            { icon: SPLIT_RIGHT, label: t('Split right'), onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },
             { icon: SPLIT_DOWN, label: t('Split down'), kbd: '⌘⇧D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' }) },
           ])}>{CARET}</button>
           {!solo && <button className="pa full" title={kbd(zoomed ? t('Back to the layout ⌘⇧↩') : t('Full size ⌘⇧↩'))} aria-label={t('Full size')} aria-pressed={zoomed} onClick={() => toggleZoom(pid, sid)}>{zoomed ? UNFULL : FULL}</button>}

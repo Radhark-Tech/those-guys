@@ -2,7 +2,7 @@ import { Component, Fragment, lazy, Suspense, useEffect, useRef, type CSSPropert
 import { mod, call } from './api'
 import { useApp, set, get, curSession, tabsOf, codePid, SideCtx, VisibleCtx, type Side } from './state/store'
 import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide, refreshMeetings, refreshTasks, prFilter, openQuick } from './state/actions'
-import { ProjectTabs, Rail, SessionList, Toolbar, StatusBar, toggleDark } from './chrome/Chrome'
+import { ProjectTabs, Rail, SessionList, Toolbar, StatusBar, toggleDark, askDone } from './chrome/Chrome'
 import { PaneTree } from './panes/PaneTree'
 import { DeskView } from './desk/Desk'
 import { Overlays } from './ui'
@@ -91,9 +91,10 @@ function useShortcuts() {
       if (get().view !== 'sessions' && !inConsole) return
       else if (k === 't' && !e.shiftKey) { e.preventDefault(); addPane(pid, 'shell') } // a shell right away; chats and teams from the + menu
       else if (k === 'n') { e.preventDefault(); newSession(pid, inConsole ? 'shell' : 'chat', inConsole) }
-      else if (k === 'd' && focus != null) { e.preventDefault(); addPane(pid, w.panes[focus].kind, { nextTo: focus, dir: e.shiftKey ? 'col' : 'row' }) }
+      else if (k === 'd' && e.shiftKey && focus != null) { e.preventDefault(); addPane(pid, w.panes[focus].kind, { nextTo: focus, dir: 'col' }) }
       else if (k === 'enter' && e.shiftKey && focus != null) { e.preventDefault(); toggleZoom(pid, focus) }
       else if (k === 'w' && !e.shiftKey && focus != null) { e.preventDefault(); closePane(pid, focus) }
+      else if (k === 'd' && !e.shiftKey && !inConsole && !curSession(w)?.done) { e.preventDefault(); askDone(pid) } // Done, like the toolbar's ✓
     }
     // Ctrl+Tab / Ctrl+Shift+Tab cycle project tabs, like Chrome. Capture phase so terminals and the editor don't eat it.
     const cycle = (e: KeyboardEvent) => {
@@ -115,13 +116,16 @@ function useShortcuts() {
         focusLane()
         return
       }
-      if (!e.ctrlKey || e.key !== 'Tab') return
+      // ⌘⇧[ / ⌘⇧] do the same, like Chrome, Safari and iTerm
+      const bracket = mod(e) && e.shiftKey && !e.altKey && (e.code === 'BracketLeft' || e.code === 'BracketRight')
+      if (!bracket && (!e.ctrlKey || e.key !== 'Tab')) return
       e.preventDefault()
       e.stopPropagation()
       const ids = tabsOf(get(), focus) // the focused side's strip
       if (ids.length < 2) return
       const i = ids.indexOf(active ?? '')
-      openProject(ids[(i + (e.shiftKey ? -1 : 1) + ids.length) % ids.length])
+      const back = bracket ? e.code === 'BracketLeft' : e.shiftKey
+      openProject(ids[(i + (back ? -1 : 1) + ids.length) % ids.length])
     }
     addEventListener('keydown', key)
     addEventListener('keydown', cycle, true)

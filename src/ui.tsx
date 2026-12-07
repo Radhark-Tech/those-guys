@@ -172,9 +172,10 @@ export const NewButton = ({ title, onClick }: { title: string; onClick: () => vo
   </button>
 )
 
-/** The call's window closed (or its event ended and it went quiet): the recording stops when the ring runs out. `bar`: a banner on the meeting's own page instead of the corner card. */
+/** The call's window closed (or its event ended and it went quiet), or no one spoke for 10 minutes: the recording stops when the ring runs out. `bar`: a banner on the meeting's own page instead of the corner card. */
 export function CallEnded({ until, bar }: { until: number; bar?: boolean }) {
   const [now, setNow] = useState(Date.now)
+  const ask = useApp((s) => (s.meetLive?.endWhy === 'quiet' ? t('No one spoke for 10 minutes. Stop recording?') : t('Call ended. Stop recording?')))
   const title = useApp((s) => s.meetings.find((m) => m.id === s.meetLive?.id)?.title)
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 250)
@@ -191,20 +192,20 @@ export function CallEnded({ until, bar }: { until: number; bar?: boolean }) {
   }, [])
   const left = Math.max(0, Math.ceil((until - now) / 1000))
   if (bar) return (
-    <div className="wban warn" role="alertdialog" aria-label={t('Call ended. Stop recording?')}>
-      <b>{t('Call ended. Stop recording?')}</b> <span>{t('It stops by itself in {n}s.', { n: left })}</span>
+    <div className="wban warn" role="alertdialog" aria-label={ask}>
+      <b>{ask}</b> <span>{t('It stops by itself in {n}s.', { n: left })}</span>
       <button className="btn" onClick={() => call('meetings:keep')}>{t('Keep recording')} <kbd>Esc</kbd></button>
       <button className="btn go" onClick={() => call('meetings:stop')}>{t('Stop now')} <kbd>↩</kbd></button>
     </div>
   )
   return (
-    <div className="mended" role="alertdialog" aria-label={t('Call ended. Stop recording?')}>
+    <div className="mended" role="alertdialog" aria-label={ask}>
       <span className="ring">
         <svg viewBox="0 0 36 36" aria-hidden><circle cx="18" cy="18" r="15" pathLength="100" /><circle cx="18" cy="18" r="15" pathLength="100" style={{ strokeDashoffset: 100 - (left / 30) * 100 }} /></svg>
         <b>{left}</b>
       </span>
       <div>
-        <b>{t('Call ended. Stop recording?')}</b>
+        <b>{ask}</b>
         <small>{title && `${title} · `}{t('It stops by itself in {n}s.', { n: left })}</small>
         <div className="mendb">
           <button className="btn" onClick={() => call('meetings:keep')}>{t('Keep recording')} <kbd>Esc</kbd></button>

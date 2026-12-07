@@ -27,6 +27,10 @@ const useDrag = create<{ pid: string | null; from: number }>(() => ({ pid: null,
 /** The tab being dragged, set as the drag starts: WebKit can hold animation frames (and so the state above) until a native drag ends. */
 let dragSrc: { pid: string; from: number } | null = null
 const endDrag = () => { dragSrc = null; useDrag.setState({ pid: null }) }
+// WebKit can lose a tab's dragend; the drop overlay then stays over the window and eats every click.
+// No pointerdown fires mid-drag, so any click (or Escape) means the drag is over.
+const staleDrag = (e: Event) => { if (useDrag.getState().pid && (e.type !== 'keydown' || (e as KeyboardEvent).key === 'Escape')) endDrag() }
+for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, staleDrag, true)
 
 /** Side `i`'s strip: its projects (all of them with one side), the Quick and Files tabs, + and, on the last side, ports, the bell and Settings. */
 export function ProjectTabs({ i }: { i: number }) {
@@ -722,7 +726,7 @@ export function Toolbar({ pid }: { pid: string }) {
       <button className="ib addp" style={{ ['--c' as any]: 'var(--tunnel)' }} title={t('Add a chat, shell or team')} onClick={(e) => menuAt(e.currentTarget, addPaneMenu(pid))}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="2" y="4" width="20" height="16" rx="3" /><path d="M7 10l3 2-3 2M13 15h4" /></svg>{t('New terminal')}
       </button>
-      <button className="ib go" style={{ ['--c' as any]: 'var(--ok)' }} title={t('Finish this session and stop its shells')} onClick={() => askDone(pid)} disabled={!s || s.done}>
+      <button className="ib go" style={{ ['--c' as any]: 'var(--ok)' }} title={kbd(t('Finish this session and stop its shells ⌘D'))} onClick={() => askDone(pid)} disabled={!s || s.done}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><path d={CHECK} /></svg>{t('Done::button')}
       </button>
     </div>
@@ -774,6 +778,8 @@ export function BranchPop({ pid, onTree, code }: { pid: string; onTree?: () => v
   const [busy, setBusy] = useState(false)
   const [fetching, setFetching] = useState(true)
   const [loading, setLoading] = useState(true)
+  const [full, setFull] = useState(false) // the remote and done lists are in, not just the local one
+  const [pulling, setPulling] = useState('')
   const [error, setError] = useState('')
   // opens on Worktrees when a chat of the project works in one
   const [tab, setTab] = useState<'branch' | 'tree'>(() => (code || Object.values(get().chats).some((c) => c.meta.projectId === pid && c.meta.worktree && !c.meta.done) ? 'tree' : 'branch'))
@@ -782,12 +788,15 @@ export function BranchPop({ pid, onTree, code }: { pid: string; onTree?: () => v
   useEffect(() => {
     let live = true
     setGroups(null)
+    setFull(false)
     setLoading(true)
     setFetching(true)
     setError('')
-    load().then((g) => live && setGroups(g), (e) => live && setError(errText(e)))
+    // the local ones at once (sorting the rest asks GitHub and git about every branch, slow in a big repo)
+    call('git:branchGroups', pid, true).then((g) => live && setGroups((x) => x ?? g), () => {})
+    load().then((g) => live && (setGroups(g), setFull(true)), (e) => live && setError(errText(e)))
       .finally(() => live && setLoading(false))
-    // as of the last fetch at once; again after a fresh one
+    // as of the last fetch next; again after a fresh one
     call('git:fetch', pid)
       .then(load)
       .then((g) => live && (setGroups(g), setError('')))
@@ -820,10 +829,23 @@ export function BranchPop({ pid, onTree, code }: { pid: string; onTree?: () => v
       .catch((e) => toast(errText(e)))
       .finally(() => setBusy(false))
   }
+  // up to date without switching: the popup stays open, the lists reload
+  const pull = async (b: string) => {
+    setPulling(b)
+    const err = await call('git:pullBranch', pid, b).catch(errText)
+    if (!err) await load().then(setGroups, () => {})
+    setPulling('')
+    if (b === cur) void refreshGit()
+    toast(err ? err.split('\n')[0] : t('Pulled {branch}.', { branch: b }))
+  }
   const row = (b: string) => (
     <div key={b} className={`brrow${b === cur ? ' on' : ''}`}>
       <button disabled={busy} onClick={() => b !== cur && run(call('git:switch', pid, b, false), t('Switched to {branch}.', { branch: b }))}>
         <span>⎇</span> <b>{b}</b>{b === cur && <i>✓</i>}
+      </button>
+      <button className="brpull" disabled={busy || !!pulling} aria-busy={pulling === b} onClick={() => pull(b)}
+        title={groups?.remote.includes(b) ? t('Bring this branch here without switching to it') : t('Pull this branch without switching to it')} aria-label={t('Pull {branch}', { branch: b })}>
+        {pulling === b ? <span className="sgspin" aria-hidden="true" /> : <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14" /></svg>}
       </button>
     </div>
   )
@@ -852,7 +874,7 @@ export function BranchPop({ pid, onTree, code }: { pid: string; onTree?: () => v
               {onTree && <button className="brnew" onClick={onTree} title={t('A fork of this chat works on a branch in its own folder; this one stays here.')}>{t('Continue in a worktree…')}</button>}
             </div>}
       </> : <>
-      <small>{t('Applies to every conversation in this project.')}{fetching && <span className="brloading" role="status"><span className="sgspin" aria-hidden="true" />{t('Fetching…')}</span>}</small>
+      <small>{t('Applies to every conversation in this project.')}</small>
       <input className="sfind" autoFocus value={q} placeholder={creating ? t('New branch name…') : t('Find a branch…')} aria-label={creating ? t('New branch name') : t('Find a branch')}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
@@ -865,7 +887,12 @@ export function BranchPop({ pid, onTree, code }: { pid: string; onTree?: () => v
           {loading && !groups && <p className="sempty brloading" role="status"><span className="sgspin" aria-hidden="true" />{t('Loading…')}</p>}
           {!groups && !loading && error && <p className="sempty" role="alert">{error}</p>}
           {local.map(row)}
-          {remote.length > 0 && <div className="brsec"><span>{t('Only on the remote')}</span></div>}
+          {(remote.length > 0 || (groups && fetching)) && (
+            <div className="brsec">
+              <span>{t('Only on the remote')}</span>
+              {fetching && <span className="brloading" role="status"><span className="sgspin" aria-hidden="true" />{full ? t('Fetching…') : t('Loading…')}</span>}
+            </div>
+          )}
           {remote.map(row)}
           {done.length > 0 && (
             <div className="brsec">

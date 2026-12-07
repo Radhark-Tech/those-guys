@@ -1371,6 +1371,10 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .brrow > button:first-child { flex:1; display:flex; align-items:center; gap:6px; padding:7px 10px; text-align:left; min-width:0 }
 .brrow b { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .brrow i { font-style:normal; margin-left:auto }
+.brpull { flex:none; display:grid; place-items:center; width:24px; height:24px; border-radius:5px; color:var(--faint); opacity:0 }
+.brrow:hover .brpull, .brpull:focus-visible, .brpull[aria-busy="true"] { opacity:1 }
+.brpull:hover:not(:disabled) { background:var(--pane); color:var(--text) }
+.brpull .g { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
 .brsec { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px; min-height:30px; padding:4px 4px 0 10px; border-top:1px solid var(--line); font-size:11px; color:var(--faint) }
 .brpop hr { border:0; border-top:1px solid var(--line); margin:2px 0 }
 .brnew { text-align:left; padding:7px 10px; border-radius:6px; color:var(--muted) }

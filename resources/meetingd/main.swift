@@ -20,8 +20,7 @@
 //   meetingd tape <file.m4a>          two seconds of a tone through the meeting's audio file (self-check of keeping audio)
 //   meetingd dictate <locale> --file <path>   dictate an audio file instead of the mic (self-check of telling the language)
 //   meetingd keys                     {"t":"snap","app":bundleId,"win":id} when both ⌘ keys go down together (win: the
-//                                     front app's front window, when it has one), {"t":"quick"} on a
-//                                     double tap of left ⌘ alone (needs Input Monitoring)
+//                                     front app's front window, when it has one; needs Input Monitoring)
 //   meetingd windows                  {"t":"windows","list":[{"title","app"}]}: the windows on screen, to pick ones to snapshot
 //   meetingd screens <dir> <started-ms> [--debug] [window-name…]
 //                                     until stdin EOF: every 3s, the call windows (Gather, Meet, Teams, Zoom); one showing
@@ -853,8 +852,6 @@ func watch() -> Never {
 
 // Device-dependent bits of the flags: left ⌘ 0x08, right ⌘ 0x10.
 var bothCmd = false
-// A tap: left ⌘ down and up within 0.3s with nothing else held or typed; two taps within 0.45s are a double tap.
-var leftDown = false, leftAt = 0.0, leftClean = false, lastTap = 0.0
 var keyTap: CFMachPort?
 /// The app's frontmost window on the normal layer (not its menus or panels): what the both-⌘ shot takes.
 func frontWindow(_ pid: pid_t) -> Int? {
@@ -864,11 +861,10 @@ func frontWindow(_ pid: pid_t) -> Int? {
 func keys() -> Never {
   Thread { while readLine() != nil {}; exit(0) }.start() // the app went away
   if !CGPreflightListenEventAccess() { CGRequestListenEventAccess() }
-  let mask = CGEventMask(1 << CGEventType.flagsChanged.rawValue | 1 << CGEventType.keyDown.rawValue)
+  let mask = CGEventMask(1 << CGEventType.flagsChanged.rawValue)
   keyTap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
                              eventsOfInterest: mask, callback: { _, type, ev, _ in
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput, let t = keyTap { CGEvent.tapEnable(tap: t, enable: true) }
-    if type == .keyDown { leftClean = false; lastTap = 0 } // ⌘C and the like, or typing between the taps
     if type == .flagsChanged {
       let f = ev.flags.rawValue
       let now = f & 0x18 == 0x18
@@ -879,16 +875,6 @@ func keys() -> Never {
         emit(snap)
       }
       bothCmd = now
-      let others = f & 0x10 != 0 || !ev.flags.intersection([.maskShift, .maskControl, .maskAlternate, .maskSecondaryFn]).isEmpty
-      let t = ProcessInfo.processInfo.systemUptime
-      if f & 0x08 != 0 && !leftDown {
-        leftDown = true; leftAt = t; leftClean = !others
-      } else if f & 0x08 == 0 && leftDown {
-        leftDown = false
-        if leftClean && !others && t - leftAt < 0.3 {
-          if t - lastTap < 0.45 { emit(["t": "quick"]); lastTap = 0 } else { lastTap = t }
-        } else { lastTap = 0 }
-      } else if others { leftClean = false; lastTap = 0 }
     }
     return Unmanaged.passUnretained(ev)
   }, userInfo: nil)
