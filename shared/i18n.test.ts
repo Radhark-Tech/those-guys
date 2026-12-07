@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { langFor, notesIn, setLang, t } from './i18n'
+import { langFor, limitLabel, notesIn, setLang, t } from './i18n'
 import { PT } from './pt'
 
 // Every t('…') text in the files that import t, as the code spells it (only literals count: t(x) can't be checked).
@@ -34,6 +34,9 @@ describe('i18n', () => {
     expect(notesIn(body, 'en')).toBe('- Ports popover\n\n![Ports](x/assets/news/ports.gif)')
     expect(notesIn(body, 'pt-BR')).toBe('- Popover de portas\n\n![Portas](x/assets/news/ports.gif)')
     expect(notesIn('- only English', 'pt-BR')).toBe('- only English') // releases from before
+  })
+  it('names usage limits', () => {
+    expect(['five_hour', 'seven_day', 'gemini-5h', 'gemini-weekly', '3p-5h', '3p-weekly'].map(limitLabel)).toEqual(['5h', 'week', 'gemini 5h', 'gemini week', 'claude/gpt 5h', 'claude/gpt week'])
   })
   it('fills vars, and falls back to English', () => {
     setLang('pt-BR')

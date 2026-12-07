@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { setPref, useCodexFastPref } from '../chrome/Onboarding'
 import { AgentLogo } from './AgentMark'
-import { useApp, acct, acctName, acctLogo, acctColor, effortLabel, toast, get, pickedModels, setPickedModels, shownModels } from '../state/store'
+import { useApp, acct, acctName, acctLogo, acctColor, effortLabel, toast, get, pickedModels, setPickedModels, shownModels, limitsOf } from '../state/store'
 import { closePop, openMenu, confirmDlg } from '../ui'
 import { call } from '../api'
 import { addPane, refreshAccounts, updateAgent } from '../state/actions'
 import { AGENT_NAME, type ModelChoice, type ModelInfo, type PermissionMode, type Provider } from '../../shared/types'
-import { t } from '../../shared/i18n'
+import { limitLabel, t } from '../../shared/i18n'
 
 const SHIELD = 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z'
 /** Each mode: its label, a one-line hint under it, the full story on hover, its icon. */
@@ -147,15 +147,13 @@ export function ModelPicker({ value, onPick, work, onWork, latest, exclude }: { 
   }
   /** The fuller of an account's limits, for the ring by its name. */
   const usedOf = (id: string) => {
-    const vals = Object.values(limits).filter((l) => l.accountId === id && l.utilization != null).map((l) => l.utilization!)
+    const vals = limitsOf(limits, id).map((l) => l.utilization!)
     return vals.length ? Math.min(100, Math.round(Math.max(...vals) * 100)) : null
   }
   const barLabel = (k: string) =>
-    k === 'five_hour' ? t('5 hours') : k === 'seven_day' ? t('Weekly') : k.replace(/^3p-/, 'Claude/GPT ').replace(/^gemini-/, 'Gemini ').replace(/-weekly$/, ` ${t('week')}`).replace(/-5h$/, ' 5h')
+    k === 'five_hour' ? t('5 hours') : k === 'seven_day' ? t('Weekly') : limitLabel(k)
   const bars = (id: string) => {
-    const std = (['five_hour', 'seven_day'] as const).map((k) => limits[`${id}:${k}`]).filter((l): l is NonNullable<typeof l> => l?.utilization != null)
-    const rows = std.length ? std : Object.values(limits).filter((l) => l.accountId === id && l.utilization != null)
-    return rows.map((l) => {
+    return limitsOf(limits, id).map((l) => {
       const used = Math.min(100, Math.round(l.utilization! * 100)) // as used, like the status bar's
       return (
         <span key={l.kind} className={`ubar${used > 70 ? ' hot' : ''}`} style={{ ['--v' as any]: `${used}%` }}>

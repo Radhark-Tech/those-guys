@@ -21,7 +21,7 @@ import { execFile } from 'node:child_process'
 import { getPrefs } from './look'
 import { commandsFor, expandCodexPrompt } from './agents/commands'
 import { execIn, freshPath, pathFor, which, wslOf } from './platform'
-import { dateLocale, t } from '../shared/i18n'
+import { dateLocale, limitLabel, t } from '../shared/i18n'
 import { brief, getBrain } from './brain'
 import { snapshot } from './deskVersions'
 import * as outIndex from './outIndex'
@@ -535,7 +535,6 @@ function saveLimit(r: RateLimit) {
 }
 
 const usageFor = (a: Account) => (a.provider === 'codex' ? codexUsage(a) : a.provider === 'antigravity' ? agyUsage(a) : claudeUsage(a))
-const limitKind = (k: string) => k.replace('five_hour', '5h').replace('seven_day', t('week')).replace(/^3p-/, 'claude/gpt ').replace(/-weekly$/, ` ${t('week')}`).replace(/-5h$/, ' 5h')
 
 /** Every account's usage, asked of its CLI (no prompt is sent); a refresh already under way is shared. */
 let refreshing: Promise<void> | null = null
@@ -558,7 +557,7 @@ async function status(id: string, account: Account) {
   const rows = account.provider === 'opencode' ? [] : await usageFor(account).catch((e) => (log('limits', `${account.id}: ${e.message}`), []))
   rows.forEach(saveLimit)
   const at = (t?: number) => (t ? new Date(t * 1000).toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '?')
-  const text = rows.map((l) => t('{kind}: {pct}% used, resets {at}', { kind: limitKind(l.kind), pct: Math.round((l.utilization ?? 0) * 100), at: at(l.resetsAt) }))
+  const text = rows.map((l) => t('{kind}: {pct}% used, resets {at}', { kind: limitLabel(l.kind), pct: Math.round((l.utilization ?? 0) * 100), at: at(l.resetsAt) }))
   append(id, { t: 'notice', text: [`${account.label} · ${[meta.model.model, meta.model.effort, meta.mode].filter(Boolean).join(' · ')}`, ...(text.length ? text : [t('No plan usage reported.')])].join('\n'), ts: Date.now() })
 }
 
@@ -882,6 +881,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
   if (!meta || !account) return send('chat:error', { chatId: id, text: t('That account no longer exists. Pick another model.') })
+  if (account.provider === 'antigravity' && (meta.pr || meta.ask)) return send('chat:error', { chatId: id, text: t("Antigravity isn't available in Review. Pick another agent.") }) // a Review chat switched to agy, or made on it before
   if (!opts.raw && (account.provider === 'claude' || account.provider === 'codex') && /^\/mcp\b/.test(text.trim())) return mcpCommand(id, account)
   // Claude Code's /autofix-pr is the app's /ship:steward
   if (!opts.raw && /^\/autofix-pr(?=\s|$)/.test(text.trim())) return sendMessage(id, text.trim().replace(/^\/autofix-pr/, '/ship:steward'), opts)

@@ -432,6 +432,11 @@ export function defaultModel(exclude?: Provider[]): ModelChoice | null {
   return { accountId: first.account.id, model: model.id, effort: model.efforts.includes('high') ? 'high' : model.efforts[0] ?? 'medium' }
 }
 /** Most capable first: Auto tries Claude's accounts, then Codex's, Antigravity's, OpenCode's. */
+/** The limits that say how full an account is: its 5-hour and weekly windows, or every one it reports when it has neither (agy's per-group buckets). */
+export function limitsOf(limits: Record<string, RateLimit>, id: string): RateLimit[] {
+  const std = ['five_hour', 'seven_day'].map((k) => limits[`${id}:${k}`]).filter((l) => l?.utilization != null)
+  return std.length ? std : Object.values(limits).filter((l) => l.accountId === id && l.utilization != null)
+}
 const RANK: Record<string, number> = { claude: 0, codex: 1, antigravity: 2, opencode: 3 }
 /**
  * Desk's Auto: the most capable agent with room left today, on its account that used the least (its 5-hour window, or its
@@ -441,7 +446,7 @@ const RANK: Record<string, number> = { claude: 0, codex: 1, antigravity: 2, open
 export function autoModel(): { model: ModelChoice; why: string } | null {
   const { accounts, limits } = get()
   const used = (id: string) => {
-    const r = Object.values(limits).filter((x) => x.accountId === id && x.utilization != null && (!x.resetsAt || x.resetsAt * 1000 > Date.now()))
+    const r = limitsOf(limits, id).filter((x) => !x.resetsAt || x.resetsAt * 1000 > Date.now())
     return r.length ? Math.max(...r.map((x) => x.utilization!)) : 0 // no reading yet: nothing used
   }
   const all = accounts.filter((e) => e.models.length && RANK[e.account.provider] != null)

@@ -34,3 +34,7 @@ export function notesIn(notes: string, l: Lang = lang): string {
 
 /** The locale dates are written in: the app's language, or the OS's own format when that already is English. */
 export const dateLocale = () => (lang === 'pt-BR' ? 'pt-BR' : /^pt/i.test(Intl.DateTimeFormat().resolvedOptions().locale) ? 'en-US' : undefined)
+
+/** A usage limit's kind as shown: five_hour → 5h, seven_day → week, agy's gemini-5h → gemini 5h, 3p-weekly → claude/gpt week. */
+export const limitLabel = (kind: string) =>
+  kind.replace('five_hour', '5h').replace('seven_day', t('week')).replace(/^3p-/, 'claude/gpt-').replace(/-weekly$/, ` ${t('week')}`).replace(/-5h$/, ' 5h')

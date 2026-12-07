@@ -65,7 +65,7 @@ export function parseUsage(out: string, accountId: string): RateLimit[] {
   const rows: RateLimit[] = []
   for (const g of groups) {
     const buckets: any[] = Array.isArray(g?.buckets) ? [...g.buckets] : []
-    buckets.sort((a, b) => (a?.window === '5h' ? -1 : b?.window === '5h' ? 1 : 0))
+    buckets.sort((a, b) => Number(b?.window === '5h') - Number(a?.window === '5h'))
     for (const b of buckets) {
       if (typeof b?.id !== 'string' || typeof b?.remaining_fraction !== 'number') continue
       const utilization = Math.min(1, Math.max(0, 1 - b.remaining_fraction))
