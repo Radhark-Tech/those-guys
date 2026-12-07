@@ -1,5 +1,5 @@
 import { Component, Fragment, lazy, Suspense, useEffect, useRef, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
-import { mod, call } from './api'
+import { mod, call, isWin } from './api'
 import { useApp, set, get, curSession, tabsOf, codePid, SideCtx, VisibleCtx, type Side } from './state/store'
 import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide, refreshMeetings, refreshTasks, prFilter, openQuick } from './state/actions'
 import { ProjectTabs, Rail, SessionList, Toolbar, StatusBar, toggleDark, askDone } from './chrome/Chrome'
@@ -117,7 +117,9 @@ function useShortcuts() {
         return
       }
       // ⌘⇧[ / ⌘⇧] do the same, like Chrome, Safari and iTerm
+      // (not in the editor on Windows, where Ctrl+Shift+[ and ] fold and unfold; nor with one tab, which has nowhere to go)
       const bracket = mod(e) && e.shiftKey && !e.altKey && (e.code === 'BracketLeft' || e.code === 'BracketRight')
+        && !(isWin && (e.target as Element | null)?.closest?.('.monaco-editor')) && tabsOf(get(), focus).length > 1
       if (!bracket && (!e.ctrlKey || e.key !== 'Tab')) return
       e.preventDefault()
       e.stopPropagation()

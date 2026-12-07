@@ -330,6 +330,7 @@ function record(meta: Meeting, mic?: string, audio?: boolean) {
   // The call's window gone (a hang-up, or only another tab in its Chrome window) asks after a quiet minute, not at once.
   let heard = Date.now() // last time anyone spoke
   let sound = Date.now() // last time the call made a sound (its audio, not the mic: a fan or typing isn't the call)
+  let loud = 0 // since when it has been making one
   let warned = false
   let asked = false // "Call ended?" comes once a recording
   const began = Date.now() // the event's end only counts for a recording begun before it (not one resumed later)
@@ -341,8 +342,10 @@ function record(meta: Meeting, mic?: string, audio?: boolean) {
     quick.show(false) // the countdown is in the bar, wherever the user is
     const win = appWindow()
     if (!(win?.focused && win.visible) && getPrefs().notify !== false) {
-      if (why === 'call') notify(t('Call ended'), t('"{title}" stops recording in 30 seconds. Click to stop now.', { title }), stopMeeting)
-      else notify(t('Stopping the recording'), t('No one spoke for 10 minutes, so "{title}" stops in 30 seconds. Click to keep it going.', { title }), keepRecording)
+      // a click long after, from Notification Center, isn't about whichever meeting records by then
+      const mine = (f: () => void) => () => void (cur?.id === id && cur.ending && f())
+      if (why === 'call') notify(t('Call ended'), t('"{title}" stops recording in 30 seconds. Click to stop now.', { title }), mine(stopMeeting))
+      else notify(t('Stopping the recording'), t('No one spoke for 10 minutes, so "{title}" stops in 30 seconds. Click to keep it going.', { title }), mine(keepRecording))
     }
   }
   const quiet = setInterval(() => {
@@ -374,7 +377,10 @@ function record(meta: Meeting, mic?: string, audio?: boolean) {
     }
     if (ev.t === 'seg') {
       const who: 'me' | 'them' = ev.who === 'me' ? 'me' : 'them'
-      if (String(ev.text ?? '').trim()) heard = Date.now() // an empty partial isn't anyone speaking
+      if (String(ev.text ?? '').trim()) { // an empty partial isn't anyone speaking
+        heard = Date.now()
+        if (cur?.id === id && cur.ending) keepRecording() // someone spoke during the countdown: it isn't over
+      }
       if (!ev.final) return send('meeting:segment', { id, who, text: String(ev.text), final: false })
       const line = ev.text ? transcriptLine(meta.room ? 'room' : who, Number(ev.began) - meta.startedAt, String(ev.text)) : '' // one mic for the whole room: nobody's Me
       if (line) {
@@ -390,7 +396,12 @@ function record(meta: Meeting, mic?: string, audio?: boolean) {
       if (ev.s === 'recording' && was !== 'paused' && process.platform === 'darwin' && getPrefs().snapshots !== false && !screenOk()) send('meeting:warn', { id, text: t('Snapshots of shared screens need Screen Recording: allow Those guys in System Settings › Privacy & Security › Screen Recording, or turn them off in Settings.') })
     }
     else if (ev.t === 'level') {
-      if (Number(ev.them) > 0.02) sound = Date.now() // ponytail: fixed floor for the call's audio; tune if a silent call reads above it
+      // ponytail: fixed floor for the call's audio; tune if a silent call reads above it. Two seconds of it, so a
+      // notification's chime (this recording's own warning too) isn't the call
+      if (Number(ev.them) > 0.02) {
+        loud ||= Date.now()
+        if (Date.now() - loud >= 2000) sound = Date.now()
+      } else loud = 0
       send('meeting:level', { id, me: Number(ev.me) || 0, them: Number(ev.them) || 0 })
     }
     else if (ev.t === 'warn') {

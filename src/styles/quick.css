@@ -32,7 +32,7 @@ html.quick .msg.strong { color:var(--text) }
 html.quick .ok { color:var(--ok); display:inline-flex }
 
 /* the pill: the meeting while you talk; a click opens it up */
-.qpill { display:inline-flex; align-items:center; gap:10px; width:max-content; max-width:calc(100vw - 28px); height:40px; padding:0 6px 0 14px; border-radius:20px;
+.qpill { display:inline-flex; align-items:center; gap:10px; flex:none; width:max-content; height:40px; padding:0 6px 0 14px; border-radius:20px;
   background:var(--pane); box-shadow:0 8px 24px rgb(0 0 0 / .35), 0 0 0 1px var(--line); font-size:13px; cursor:pointer; user-select:none }
 .qalert { display:contents }
 .qalert.warn .msg { color:var(--warn) }
@@ -44,7 +44,7 @@ html.quick .ring circle + circle { stroke:var(--warn); stroke-dasharray:100; tra
 html.quick .ring b { position:absolute; inset:0; display:grid; place-items:center; font-size:10.5px; font-weight:600; font-variant-numeric:tabular-nums }
 
 /* the card: opened, with what's said and Ask */
-.qb { position:relative; width:400px; max-height:calc(100vh - 28px); display:flex; flex-direction:column; background:var(--pane); border-radius:16px; overflow:hidden;
+.qb { position:relative; flex:none; width:400px; max-height:calc(100vh - 28px); display:flex; flex-direction:column; background:var(--pane); border-radius:16px; overflow:hidden;
   box-shadow:0 12px 36px rgb(0 0 0 / .4), 0 0 0 1px var(--line) }
 .qx { position:absolute; top:10px; right:10px; width:22px; height:22px; border-radius:6px; display:grid; place-items:center; color:var(--faint); z-index:2 }
 .qx:hover { background:var(--raised); color:var(--text) }

@@ -148,7 +148,8 @@ export async function gitCleanBranches(cwd: string): Promise<string[]> {
  * `localOnly`: just the local branches, at once (no PR lookup, nothing sorted into remote or done).
  */
 export async function gitBranchGroups(cwd: string, localOnly?: boolean): Promise<{ local: string[]; remote: string[]; done: string[] }> {
-  if (localOnly) return { local: (await run('git', ['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/heads'], { cwd })).stdout.split('\n').filter(Boolean), remote: [], done: [] }
+  // the whole refname: its short form is heads/x when a tag is named x too
+  if (localOnly) return { local: (await run('git', ['for-each-ref', '--sort=-committerdate', '--format=%(refname)', 'refs/heads'], { cwd })).stdout.split('\n').filter(Boolean).map((r) => r.slice(11)), remote: [], done: [] }
   const [base, prs] = await Promise.all([originHead(cwd), prsOf(cwd)])
   const done = await doneBranches(cwd, base, prs)
   const baseSha = base && (await run('git', ['rev-parse', base], { cwd }).then((r) => r.stdout.trim(), () => ''))
@@ -179,13 +180,18 @@ export async function gitPullBranch(cwd: string, name: string): Promise<string |
   const out = (...args: string[]) => run('git', args, { cwd }).then((r) => r.stdout.trim(), () => '')
   if ((await out('branch', '--show-current')) === name) return gitPull(cwd)
   if (!(await out('rev-parse', '--verify', '--quiet', `refs/heads/${name}`))) {
-    const ref = (await out('for-each-ref', '--format=%(refname:short)', `refs/remotes/*/${name}`)).split('\n')[0] // origin/x
-    return ref ? tryGit(cwd, ['branch', '--track', name, ref]) : t('Not a valid branch name.')
+    // on several remotes: the one git switch would take (checkout.defaultRemote), else origin, else the first
+    const refs = (await out('for-each-ref', '--format=%(refname)', `refs/remotes/*/${name}`)).split('\n').filter(Boolean).map((r) => r.slice(13)) // origin/x
+    const first = (await out('config', 'checkout.defaultRemote')) || 'origin'
+    const ref = refs.find((r) => r === `${first}/${name}`) ?? refs[0]
+    return ref ? tryGit(cwd, ['branch', '--track', name, `refs/remotes/${ref}`]) : t('Not a valid branch name.')
   }
   const up = await out('for-each-ref', '--format=%(upstream:remotename)%00%(upstream:remoteref)', `refs/heads/${name}`)
   const [remote, ref] = up.split('\0')
   if (!remote || !ref) return tryGit(cwd, ['rev-parse', '--abbrev-ref', `${name}@{upstream}`]) // git's "no upstream configured"
   const err = await tryGit(cwd, ['fetch', remote, `${ref}:refs/heads/${name}`], 30_000)
+  // only ahead (its upstream is already in it): up to date, as pull --ff-only would say, not a rejected rewind
+  if (err && (await run('git', ['merge-base', '--is-ancestor', 'FETCH_HEAD', `refs/heads/${name}`], { cwd }).then(() => true, () => false))) return null
   return err && err.split('\n').at(-1)!.trim() // past the "From …" line: "! [rejected] x -> x (non-fast-forward)"
 }
 

@@ -336,8 +336,11 @@ describe('snapshots', () => {
       say(rec, { t: 'status', s: 'recording' })
       say(shots, { t: 'gone' })
       say(rec, { t: 'seg', who: 'them', text: 'Tchau!', final: true, began: Date.now() })
-      await vi.advanceTimersByTimeAsync(30_000)
+      await vi.advanceTimersByTimeAsync(28_000)
       say(rec, { t: 'level', me: 0, them: 0.2 }) // the call still makes a sound: only another tab in its window, say
+      await vi.advanceTimersByTimeAsync(2000)
+      say(rec, { t: 'level', me: 0, them: 0.2 })
+      say(rec, { t: 'level', me: 0, them: 0 })
       await vi.advanceTimersByTimeAsync(50_000)
       expect(fake.sent.some(([c]) => c === 'meeting:ended')).toBe(false) // a quiet minute is what asks, not the window alone
       await vi.advanceTimersByTimeAsync(15_000)
@@ -355,6 +358,16 @@ describe('snapshots', () => {
       expect(fake.sent.at(-1)).toEqual(['meeting:quiet', { id: m.id }])
       await vi.advanceTimersByTimeAsync(10 * 60_000)
       expect(fake.sent).toContainEqual(['meeting:ended', { id: m.id, until: expect.any(Number), why: 'quiet' }])
+      // someone speaks during the countdown: it's off, with no one pressing Keep
+      say(rec, { t: 'seg', who: 'me', text: 'Voltei', final: true, began: Date.now() })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(rec.stdin.write).not.toHaveBeenCalledWith('stop\n')
+      // a chime isn't the call: one loud moment doesn't count, quiet goes on to its countdown
+      await vi.advanceTimersByTimeAsync(7 * 60_000)
+      say(rec, { t: 'level', me: 0, them: 0.5 })
+      say(rec, { t: 'level', me: 0, them: 0 })
+      await vi.advanceTimersByTimeAsync(2 * 60_000 + 5000)
+      expect(fake.sent.filter(([c, p]) => c === 'meeting:ended' && p.why === 'quiet' && p.until)).toHaveLength(2)
       await vi.advanceTimersByTimeAsync(30_000)
       expect(rec.stdin.write).toHaveBeenCalledWith('stop\n')
       rec.emit('close', 0)

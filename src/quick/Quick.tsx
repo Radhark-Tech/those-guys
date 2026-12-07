@@ -69,11 +69,13 @@ export function QuickBar() {
   useEffect(() => window.tg.on((ch, p) => void (ch === 'meeting:snapshot' && p.manual && set({ toast: t('Snapshot saved to the meeting') }))), [])
   // stopped: "saved" for as long as main keeps the bar up; a new recording or the nudge takes its place
   const [done, setDone] = useState<Done | null>(null)
+  const mic = useRef<string | undefined>(undefined) // the one it recorded on: Resume goes on with it
   useEffect(() => window.tg.on((ch, p) => {
     if (ch !== 'meeting:state') return
     const s = p as MeetingState
+    if (s.mic !== undefined) mic.current = s.mic || undefined
     if (s.status === 'stopped') {
-      setDone({ id: s.id, why: s.why, meta: null })
+      setDone({ id: s.id, why: s.why, meta: null, mic: mic.current })
       void call('meetings:get', s.id).then((d) => setDone((x) => (x?.id === s.id ? { ...x, meta: d.meta } : x))).catch(() => {})
     } else if (s.status !== 'error') setDone(null)
   }), [])
@@ -165,7 +167,7 @@ function Alert({ now }: { now: number }) {
   useEffect(() => {
     if (!live.ended) return
     const key = (e: KeyboardEvent) => {
-      if ((e.key !== 'Enter' && e.key !== 'Escape') || (e.target as Element).closest?.('textarea, input')) return
+      if ((e.key !== 'Enter' && e.key !== 'Escape') || (e.target as Element).closest?.('textarea, input, button')) return // a focused button answers for itself
       e.preventDefault()
       e.stopPropagation()
       call(e.key === 'Enter' ? 'meetings:stop' : 'meetings:keep')
@@ -200,6 +202,7 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
   const [open, setOpenState] = useState(() => localStorage.getItem(OPEN_KEY) === '1')
   const setOpen = (v: boolean) => (localStorage.setItem(OPEN_KEY, v ? '1' : ''), setOpenState(v))
   const [meta, setMeta] = useState<Meeting | null>(null)
+  const draft = useState('') // the question being typed: here, so shrinking the card keeps it
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     const i = setInterval(() => setNow(Date.now()), 500)
@@ -210,7 +213,7 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
   const status = live.status === 'starting' ? t('Starting…') : live.status === 'installing' ? t('Getting the speech model ready…') : live.status === 'stopping' ? t('Saving…') : null
   const time = meta ? clock(now - meta.startedAt) : ''
   return open
-    ? <MeetingCard model={model} pick={pick} meta={meta} now={now} close={() => setOpen(false)} />
+    ? <MeetingCard model={model} pick={pick} meta={meta} now={now} draft={draft} close={() => setOpen(false)} />
     : <Pill now={now} time={time} alert={!!alert} status={status} open={() => setOpen(true)} />
 }
 
@@ -234,7 +237,7 @@ function Pill({ now, time, alert, status, open }: { now: number; time: string; a
   )
 }
 
-function MeetingCard({ model, pick, meta, now, close }: { model: ModelChoice; pick: (m: ModelChoice) => void; meta: Meeting | null; now: number; close: () => void }) {
+function MeetingCard({ model, pick, meta, now, draft: [text, setText], close }: { model: ModelChoice; pick: (m: ModelChoice) => void; meta: Meeting | null; now: number; draft: [string, (s: string) => void]; close: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const ta = useRef<HTMLTextAreaElement>(null)
   useFit(ref)
@@ -242,7 +245,6 @@ function MeetingCard({ model, pick, meta, now, close }: { model: ModelChoice; pi
   const toast = useApp((s) => s.toast)
   const [chatId, setChatId] = useState<string | null>(null)
   const chat = useApp((s) => (chatId ? s.chats[chatId] : undefined))
-  const [text, setText] = useState('')
   const [menu, setMenu] = useState<'model' | 'lang' | null>(null)
   const [lang, setLang] = useState<MeetingLang | null>(null) // switched here; else the meeting's
   useEffect(() => {
@@ -334,7 +336,7 @@ function MeetingCard({ model, pick, meta, now, close }: { model: ModelChoice; pi
 
 /* ---------- stopped: what happened, for a few seconds (main hides the bar after) ---------- */
 
-type Done = { id: string; why?: 'call' | 'quiet'; meta: Meeting | null }
+type Done = { id: string; why?: 'call' | 'quiet'; meta: Meeting | null; mic?: string }
 
 function Saved({ done }: { done: Done }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -345,7 +347,7 @@ function Saved({ done }: { done: Done }) {
   return (
     <div className="qpill" ref={ref}>
       <span className="ok">{CHECK}</span><span className="msg strong">{what}</span>
-      <button className="qbtn" onClick={() => void call('meetings:resume', done.id).catch((x) => set({ toast: errText(x) }))}>{t('Resume')}</button>
+      <button className="qbtn" onClick={() => void call('meetings:resume', done.id, done.mic).catch((x) => set({ toast: errText(x) }))}>{t('Resume')}</button>
       <button className="qbtn pri" onClick={() => call('quick:app', 'meeting', done.id)}>{t('Open')}</button>
     </div>
   )

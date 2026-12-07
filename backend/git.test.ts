@@ -159,5 +159,21 @@ describe('clean up branches', () => {
     expect(String(git(r, 'branch', '--show-current')).trim()).toBe('main')
     git(r, 'branch', '-f', 'mine', 'main') // diverged: left alone, with git's reason
     expect(await gitPullBranch(r, 'mine')).toContain('non-fast-forward')
+    // only ahead (a commit not pushed yet): up to date, and left where it is
+    git(r, 'branch', '-f', 'mine', 'origin/mine')
+    git(r, 'switch', '-q', 'mine')
+    commit('not pushed')
+    git(r, 'switch', '-q', 'main')
+    const ahead = git(r, 'rev-parse', 'mine')
+    expect(await gitPullBranch(r, 'mine')).toBeNull()
+    expect(git(r, 'rev-parse', 'mine')).toEqual(ahead)
+    // on two remotes: origin's, not the first by name
+    git(r, 'update-ref', 'refs/remotes/aaa/both', 'main')
+    git(r, 'update-ref', 'refs/remotes/origin/both', 'origin/mine')
+    expect(await gitPullBranch(r, 'both')).toBeNull()
+    expect(git(r, 'rev-parse', 'both')).toEqual(git(r, 'rev-parse', 'origin/mine'))
+    // a tag named like a branch: the branch keeps its name in the quick list
+    git(r, 'tag', 'mine')
+    expect((await gitBranchGroups(r, true)).local).toContain('mine')
   })
 })
