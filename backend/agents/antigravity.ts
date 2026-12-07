@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
 import type { RunOptions } from './claude'
-import type { Account, ModelInfo } from '../../shared/types'
+import type { Account, ModelInfo, RateLimit } from '../../shared/types'
 import { AGY_HOME, CLAUDE, contextWindowOf, defaultModelOf } from './models'
 import { killTree, slash } from '../platform'
 import { load, replaceFile, save } from '../store'
@@ -56,6 +56,30 @@ export async function agyModelList(_a: Account): Promise<{ models: ModelInfo[]; 
   const models = parseModels(out)
   if (!models.length) throw new Error(t('agy listed no models (signed in?)'))
   return { models, default: models[0].id, known: [...models.map((m) => m.id), ...out.split('\n').map((l) => l.split('\t')[0].trim()).filter(Boolean)] }
+}
+
+/** `agy usage --json`: per-group 5h and weekly quota buckets (`remaining_fraction` → `utilization`, epoch-0 resets ignored). */
+export function parseUsage(out: string, accountId: string): RateLimit[] {
+  const data = JSON.parse(out)
+  const groups: any[] = data?.command?.data?.groups ?? []
+  const rows: RateLimit[] = []
+  for (const g of groups) {
+    const buckets: any[] = Array.isArray(g?.buckets) ? [...g.buckets] : []
+    buckets.sort((a, b) => (a?.window === '5h' ? -1 : b?.window === '5h' ? 1 : 0))
+    for (const b of buckets) {
+      if (typeof b?.id !== 'string' || typeof b?.remaining_fraction !== 'number') continue
+      const utilization = Math.min(1, Math.max(0, 1 - b.remaining_fraction))
+      const ms = typeof b.reset_time === 'string' ? Date.parse(b.reset_time) : 0
+      const resetsAt = Number.isFinite(ms) && ms > 0 ? ms / 1000 : undefined
+      rows.push({ accountId, kind: b.id, utilization, resetsAt, status: utilization >= 1 ? 'rejected' : 'allowed' })
+    }
+  }
+  return rows
+}
+
+/** Account quota from `agy usage --json` (no prompt is sent). */
+export async function agyUsage(account: Account): Promise<RateLimit[]> {
+  return parseUsage(await agyOut(['usage', '--json']), account.id)
 }
 
 /**

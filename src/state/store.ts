@@ -441,8 +441,8 @@ const RANK: Record<string, number> = { claude: 0, codex: 1, antigravity: 2, open
 export function autoModel(): { model: ModelChoice; why: string } | null {
   const { accounts, limits } = get()
   const used = (id: string) => {
-    const r = ['five_hour', 'seven_day'].map((k) => limits[`${id}:${k}`]).filter((x) => x?.utilization != null && (!x.resetsAt || x.resetsAt * 1000 > Date.now()))
-    return r.length ? Math.max(...r.map((x) => x!.utilization!)) : 0 // no reading yet: nothing used
+    const r = Object.values(limits).filter((x) => x.accountId === id && x.utilization != null && (!x.resetsAt || x.resetsAt * 1000 > Date.now()))
+    return r.length ? Math.max(...r.map((x) => x.utilization!)) : 0 // no reading yet: nothing used
   }
   const all = accounts.filter((e) => e.models.length && RANK[e.account.provider] != null)
   if (!all.length) return null

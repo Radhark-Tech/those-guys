@@ -846,13 +846,13 @@ function Usage() {
                 const v = l.utilization != null ? Math.round(l.utilization * 100) : null
                 return (
                   <span key={l.kind} className="bar">
-                    <span className="k">{l.kind.replace('five_hour', '5h').replace('seven_day', t('week'))}</span>
+                    <span className="k">{l.kind.replace('five_hour', '5h').replace('seven_day', t('week')).replace(/^3p-/, 'claude/gpt ').replace(/-weekly$/, ` ${t('week')}`).replace(/-5h$/, ' 5h')}</span>
                     <span className="track"><i style={{ width: `${v ?? 0}%`, background: v != null && v >= 90 ? 'var(--err)' : v != null && v >= 70 ? 'var(--warn)' : 'var(--brand)' }} /></span>
                     <b>{v != null ? `${v}%` : l.status}</b>
                     {l.resetsAt && <span className="m">{t('resets {date}', { date: new Date(l.resetsAt * 1000).toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }) })}</span>}
                   </span>
                 )
-              }) : <span className="m">{a.provider === 'opencode' || a.provider === 'antigravity' ? t('No plan limits reported.') : t('Shows up after the first reply.')}</span>}
+              }) : <span className="m">{a.provider === 'opencode' ? t('No plan limits reported.') : t('Shows up after the first reply.')}</span>}
             </span>
           </div>
         )

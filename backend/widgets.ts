@@ -18,7 +18,7 @@ const who = (e: CalEvent) => {
   const names = e.attendees.map((a) => a.name?.split(' ')[0] || a.email.split('@')[0])
   return names.length > 2 ? `${names.slice(0, 2).join(', ')} +${names.length - 2}` : names.join(', ')
 }
-const KIND: Record<string, string> = { five_hour: '5h', seven_day: 'week' }
+const KIND: Record<string, string> = { five_hour: '5h', seven_day: 'week', 'gemini-5h': 'gemini 5h', 'gemini-weekly': 'gemini week', '3p-5h': 'claude/gpt 5h', '3p-weekly': 'claude/gpt week' }
 
 export function snapshot(now = Date.now()) {
   const cal = gcal.get()

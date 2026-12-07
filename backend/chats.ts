@@ -10,7 +10,7 @@ import { getAccount, listAccounts } from './accounts'
 import { packFor, toTurns } from './agents/handoff'
 import { checkChrome, chromeEnabled, claudeOnce, claudeUsage, type Live, type RunOptions } from './agents/claude'
 import { codexOnce, codexUsage, expandCodexSkill } from './agents/codex'
-import { agyOnce } from './agents/antigravity'
+import { agyOnce, agyUsage } from './agents/antigravity'
 import { runAgent } from './agents/turn'
 import { codexHome, modelsFor } from './agents/models'
 import { outdated, outdatedNow } from './agents/versions'
@@ -534,12 +534,15 @@ function saveLimit(r: RateLimit) {
   fresh = Date.now()
 }
 
+const usageFor = (a: Account) => (a.provider === 'codex' ? codexUsage(a) : a.provider === 'antigravity' ? agyUsage(a) : claudeUsage(a))
+const limitKind = (k: string) => k.replace('five_hour', '5h').replace('seven_day', t('week')).replace(/^3p-/, 'claude/gpt ').replace(/-weekly$/, ` ${t('week')}`).replace(/-5h$/, ' 5h')
+
 /** Every account's usage, asked of its CLI (no prompt is sent); a refresh already under way is shared. */
 let refreshing: Promise<void> | null = null
 let fresh = 0 // when usage last came in, from a chat turn or a refresh
 export function refreshLimits(): Promise<void> {
-  return (refreshing ??= Promise.all(listAccounts().filter((a) => a.provider !== 'opencode' && a.provider !== 'antigravity').map((a) => // OpenCode and agy report no plan limits
-    (a.provider === 'codex' ? codexUsage(a) : claudeUsage(a)).then((rows) => rows.forEach(saveLimit), (e) => log('limits', `${a.id}: ${e.message}`)),
+  return (refreshing ??= Promise.all(listAccounts().filter((a) => a.provider !== 'opencode').map((a) => // OpenCode reports no plan limits
+    usageFor(a).then((rows) => rows.forEach(saveLimit), (e) => log('limits', `${a.id}: ${e.message}`)),
   )).then(() => {
     fresh = Date.now()
     refreshing = null
@@ -552,10 +555,10 @@ setInterval(() => Date.now() - fresh >= 30 * 60_000 && void refreshLimits(), 60_
 async function status(id: string, account: Account) {
   const meta = all()[id]
   append(id, { t: 'user', text: '/status', ts: Date.now() })
-  const rows = await (account.provider === 'codex' ? codexUsage(account) : claudeUsage(account)).catch((e) => (log('limits', `${account.id}: ${e.message}`), []))
+  const rows = account.provider === 'opencode' ? [] : await usageFor(account).catch((e) => (log('limits', `${account.id}: ${e.message}`), []))
   rows.forEach(saveLimit)
   const at = (t?: number) => (t ? new Date(t * 1000).toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '?')
-  const text = rows.map((l) => t('{kind}: {pct}% used, resets {at}', { kind: l.kind.replace('five_hour', '5h').replace('seven_day', t('week')), pct: Math.round((l.utilization ?? 0) * 100), at: at(l.resetsAt) }))
+  const text = rows.map((l) => t('{kind}: {pct}% used, resets {at}', { kind: limitKind(l.kind), pct: Math.round((l.utilization ?? 0) * 100), at: at(l.resetsAt) }))
   append(id, { t: 'notice', text: [`${account.label} · ${[meta.model.model, meta.model.effort, meta.mode].filter(Boolean).join(' · ')}`, ...(text.length ? text : [t('No plan usage reported.')])].join('\n'), ts: Date.now() })
 }
 

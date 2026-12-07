@@ -757,7 +757,7 @@ function UsagePop() {
             <span><span style={{ color: `var(${acctColor(a.id)})` }}>{acctLogo(a.id)}</span> {acctName(a.id)}</span>
             {rows.length ? rows.map((l) => (
               <span key={l.kind} className="um mono" style={{ ['--c' as any]: `var(${acctColor(a.id)})`, ['--v' as any]: `${Math.round((l.utilization ?? 0) * 100)}%`, fontSize: 11 }}>
-                {l.kind.replace('five_hour', '5h').replace('seven_day', t('week'))}<em style={{ width: 120 }} /><b>{l.utilization != null ? Math.round(l.utilization * 100) + '%' : l.status}</b>
+                {l.kind.replace('five_hour', '5h').replace('seven_day', t('week')).replace(/^3p-/, 'claude/gpt ').replace(/-weekly$/, ` ${t('week')}`).replace(/-5h$/, ' 5h')}<em style={{ width: 120 }} /><b>{l.utilization != null ? Math.round(l.utilization * 100) + '%' : l.status}</b>
                 {l.resetsAt && <span style={{ color: 'var(--faint)' }}>{t('resets {date}', { date: new Date(l.resetsAt * 1000).toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }) })}</span>}
               </span>
             )) : <span style={{ color: 'var(--faint)', fontSize: 12 }}>{t('Shows up after the first reply.')}</span>}
@@ -1018,7 +1018,7 @@ export function StatusBar({ i }: { i: number }) {
         {last && <button className="btheme" title={kbd(t('Theme · ⌥⌘T flips light/dark'))} aria-label={t('Theme')} onClick={(e) => menuAt(e.currentTarget, themeMenu(), true)}><RailIcon name="theme" /></button>}
         {!off.includes('usage') && <button onClick={(e) => popAt(e.currentTarget, <UsagePop />)} title={t('Usage limits')}>
           {used.length ? used.map((id) => {
-            const l = limits[`${id}:five_hour`] ?? limits[`${id}:seven_day`]
+            const l = limits[`${id}:five_hour`] ?? limits[`${id}:seven_day`] ?? Object.values(limits).find((x) => x.accountId === id && x.utilization != null)
             const v = l?.utilization != null ? Math.round(l.utilization * 100) : null
             return (
               <span key={id} className={`um${v != null && v > 70 ? ' hot' : ''}`} style={{ ['--c' as any]: `var(${acctColor(id)})`, ['--v' as any]: `${v ?? 0}%` }}>

@@ -147,20 +147,23 @@ export function ModelPicker({ value, onPick, work, onWork, latest, exclude }: { 
   }
   /** The fuller of an account's limits, for the ring by its name. */
   const usedOf = (id: string) => {
-    const u = Math.max(...(['five_hour', 'seven_day'] as const).map((k) => limits[`${id}:${k}`]?.utilization ?? -1))
-    return u < 0 ? null : Math.min(100, Math.round(u * 100))
+    const vals = Object.values(limits).filter((l) => l.accountId === id && l.utilization != null).map((l) => l.utilization!)
+    return vals.length ? Math.min(100, Math.round(Math.max(...vals) * 100)) : null
   }
-  const bars = (id: string) =>
-    (['five_hour', 'seven_day'] as const).map((k) => {
-      const u = limits[`${id}:${k}`]?.utilization
-      if (u == null) return null
-      const used = Math.min(100, Math.round(u * 100)) // as used, like the status bar's
+  const barLabel = (k: string) =>
+    k === 'five_hour' ? t('5 hours') : k === 'seven_day' ? t('Weekly') : k.replace(/^3p-/, 'Claude/GPT ').replace(/^gemini-/, 'Gemini ').replace(/-weekly$/, ` ${t('week')}`).replace(/-5h$/, ' 5h')
+  const bars = (id: string) => {
+    const std = (['five_hour', 'seven_day'] as const).map((k) => limits[`${id}:${k}`]).filter((l): l is NonNullable<typeof l> => l?.utilization != null)
+    const rows = std.length ? std : Object.values(limits).filter((l) => l.accountId === id && l.utilization != null)
+    return rows.map((l) => {
+      const used = Math.min(100, Math.round(l.utilization! * 100)) // as used, like the status bar's
       return (
-        <span key={k} className={`ubar${used > 70 ? ' hot' : ''}`} style={{ ['--v' as any]: `${used}%` }}>
-          <small>{k === 'five_hour' ? t('5 hours') : t('Weekly')}</small><small>{t('{n}% used', { n: used })}</small><em />
+        <span key={l.kind} className={`ubar${used > 70 ? ' hot' : ''}`} style={{ ['--v' as any]: `${used}%` }}>
+          <small>{barLabel(l.kind)}</small><small>{t('{n}% used', { n: used })}</small><em />
         </span>
       )
     })
+  }
 
   return (
     <div className="mpick" style={sel ? { ['--ac' as any]: `var(${acctColor(sel.accountId)})` } : undefined}>
@@ -171,7 +174,6 @@ export function ModelPicker({ value, onPick, work, onWork, latest, exclude }: { 
             const { account: a } = entry
             const models = listOf(entry)
             const on = sel?.accountId === a.id
-            const agy = a.provider === 'antigravity'
             return (
               <div key={a.id}>
                 <button className={`arow${a.id === hi ? ' hi' : ''}${on ? ' on' : ''}`} style={{ ['--c' as any]: `var(${acctColor(a.id)})` }}
@@ -194,7 +196,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest, exclude }: { 
                   ) : <b className="agt">{acctName(a.id)}</b>}
                   {!on && usedOf(a.id) != null && <span className={`uring${usedOf(a.id)! > 70 ? ' hot' : ''}`} style={{ ['--v' as any]: usedOf(a.id) }} title={t('{n}% used', { n: usedOf(a.id)! })} />}
                 </button>
-                {on && (agy ? <span className="nobar">{t("No usage numbers: agy doesn't report limits or cost")}</span> : bars(a.id))}
+                {on && bars(a.id)}
               </div>
             )
           })}
