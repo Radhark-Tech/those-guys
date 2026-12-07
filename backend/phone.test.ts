@@ -95,7 +95,7 @@ describe.skipIf(!Bun)('phone endpoint', () => {
 
     expect(await p.call('chats:get', 'c1')).toEqual({ meta: { id: 'c1' }, entries: [], busy: false })
     expect(calls).toEqual([['chats:get', ['c1']]])
-    for (const name of ['pty:create', 'fsp:read', 'chats:create', 'tasks:start', 'phone:forget', 'prefs:set', 'git:status', 'quick:send']) {
+    for (const name of ['pty:create', 'fsp:read', 'chats:create', 'tasks:start', 'phone:forget', 'prefs:set', 'git:status']) {
       await expect(p.call(name, 'x')).rejects.toThrow('not available from a phone')
     }
     await expect(p.call('remote:asset', 'tg-asset://look/x.css')).rejects.toThrow('not allowed')

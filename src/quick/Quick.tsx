@@ -1,89 +1,55 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { useApp, get, set, acctIcon, modelLabel, effortLabel, defaultModel, parseWs, shown, effortsOf, lowest, shownModels } from '../state/store'
-import { onEvent, loadChat, send, steer, startMeeting, recordEvent, applyTheme, applyDark, applyLight } from '../state/actions'
+import { useApp, get, set, acctIcon, modelLabel, effortLabel, defaultModel, shown, effortsOf, lowest, shownModels } from '../state/store'
+import { onEvent, loadChat, send, steer, recordEvent, applyTheme, applyDark, applyLight } from '../state/actions'
 import { CAL, VIDEO, hm, who } from '../meetings/Calendar'
-import { Transcript, stitch } from '../panes/ChatPane'
-import { call, errText, isWin, slash } from '../api'
+import { Transcript } from '../panes/ChatPane'
+import { call, errText } from '../api'
 import { noAutocorrect } from '../ui'
-import { AGENT_NAME, QUICK, MEETING_LANGS, type CalEvent, type Meeting, type MeetingBrief, type MeetingLang, type ModelChoice } from '../../shared/types'
-import { dateLocale, getLang, t } from '../../shared/i18n'
+import { AGENT_NAME, QUICK, MEETING_LANGS, type CalEvent, type Meeting, type MeetingBrief, type MeetingLang, type MeetingState, type ModelChoice } from '../../shared/types'
+import { dateLocale, t } from '../../shared/i18n'
 import '../styles/quick.css'
 
 /**
- * The quick bar's page (main/quick.ts opens the app's page as #quick in a floating panel). With no project, a question is
- * answered right here, in a chat that also lists under Quick in the app's Sessions. Pointed at a project or a running
- * session, what's typed and attached goes there and the app comes to the front on it. While a meeting records, it's the
- * meeting's: how long, who's talking, Stop, and questions about what was said, on the bar's model at its lowest effort.
+ * The meeting bar's page (main/quick.ts opens the app's page as #quick in a floating panel). It shows only for meetings:
+ * a calendar meeting about to start (record it?), and one recording: how long, who's talking, Stop, and questions about
+ * what was said, on the app's model at its lowest effort.
  */
 
 const G = ({ children }: { children: ReactNode }) => <svg className="g" viewBox="0 0 24 24" aria-hidden>{children}</svg>
 const X = <G><path d="M6 6l12 12M18 6 6 18" /></G>
 const CHEV = <G><path d="m6 9 6 6 6-6" /></G>
 const UP = <G><path d="M12 19V5M5 12l7-7 7 7" /></G>
-const CLIP = <G><path d="m21 11-8.6 8.6a5 5 0 0 1-7-7l8.5-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9" /></G>
-const LOOSE = <G><circle cx="12" cy="12" r="8" strokeDasharray="3 3" /></G>
-const FOLDER = <G><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></G>
-const FILE = <G><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></G>
 const OUT = <G><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></G>
-const PLUS = <G><path d="M12 5v14M5 12h14" /></G>
 const PAUSE = <G><path d="M9 6v12M15 6v12" /></G>
 const PLAY = <G><path d="m8 5 11 7-11 7z" /></G>
+const CHECK = <G><path d="M5 12.5l4.5 4.5L19 7.5" /></G>
 const STOP = <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none" /></svg>
 
-const CHAT_KEY = 'tg.quickChat'
-const MAX_DROP = 50 * 1024 * 1024
-
-const stored = <T,>(k: string): T | null => {
-  try {
-    return JSON.parse(localStorage.getItem(k) ?? 'null')
-  } catch {
-    return null
-  }
-}
-
-/** Something attached, kept as bytes until it's sent: where it's saved depends on where it goes. */
-type Att = { key: string; name: string; blob: Blob; img: boolean; path?: string; url?: string }
-const IMG = /^image\/(png|jpeg|gif|webp)$/
-const toAtt = (b: Blob, name: string, path?: string): Att => {
-  const img = IMG.test(b.type)
-  return { key: Math.random().toString(36).slice(2), name, blob: b, img, path: path || undefined, url: img ? URL.createObjectURL(b) : undefined }
-}
-const fromFiles = (files: File[]) => Promise.all(files.map(async (f) => toAtt(f, f.name, slash(await window.tg.pathOf(f)))))
-
-/** Into the project they go to: images as its pastes, files by their path in it (copied in from outside it). */
-async function upload(pid: string, atts: Att[]) {
-  const root = get().projects.find((p) => p.id === pid)?.path
-  const images: string[] = []
-  const paths: string[] = []
-  for (const a of atts) {
-    const bytes = async () => new Uint8Array(await a.blob.arrayBuffer())
-    if (a.img) images.push(await call('chats:image', pid, await bytes(), a.blob.type.slice(6)))
-    else if (a.path && root && a.path.startsWith(slash(root) + '/')) paths.push(a.path.slice(slash(root).length + 1))
-    else if (a.blob.size > MAX_DROP) throw new Error(t('{name} is over 50 MB; copy it into the project instead.', { name: a.name }))
-    else paths.push(await call('chats:file', pid, a.name, await bytes()))
-  }
-  return { images, text: paths.map((p) => (/\s/.test(p) ? `"${p}"` : p)).join(' ') }
-}
-
-/** The page's height as its content would have it (the conversation scrolls past what the window allows): main sizes the window to it. */
-function useFit(ref: RefObject<HTMLDivElement | null>) {
+/** Room around the pill or card for its shadow: the window is see-through, the page draws both. */
+const PAD = 14
+/**
+ * The page's size as its content would have it: main sizes the window to it, anchored at the bottom right. A card's height
+ * is its content's (the conversation scrolls past what the window allows); a pill (`row`) is as wide as what it says.
+ */
+function useFit(ref: RefObject<HTMLDivElement | null>, row = false) {
   useEffect(() => {
     const el = ref.current!
-    let last = 0
+    let last = ''
     const fit = () => {
-      let h = 0
-      for (const c of el.children as HTMLCollectionOf<HTMLElement>) if (!c.matches('.qx, .qdrop')) h += c.matches('.tui') ? c.scrollHeight : c.offsetHeight
-      h = Math.ceil(h)
-      if (h !== last) void call('quick:size', (last = h))
+      // a card: all of it, margins too, plus what its conversation is scrolling for want of room
+      const tui = row ? null : el.querySelector<HTMLElement>(':scope > .tui')
+      const h = row ? el.offsetHeight : el.scrollHeight + (tui ? tui.scrollHeight - tui.clientHeight : 0)
+      const size = [Math.ceil(h) + 2 * PAD, Math.ceil(el.offsetWidth) + 2 * PAD]
+      if (size.join() !== last) void call('quick:size', size[0], size[1]), (last = size.join())
     }
     const ro = new ResizeObserver(fit)
-    const watch = () => [...el.children].forEach((c) => ro.observe(c))
+    const watch = () => [el, ...el.children].forEach((c) => ro.observe(c))
     const mo = new MutationObserver(() => (watch(), fit()))
     watch()
     mo.observe(el, { childList: true, subtree: true, characterData: true })
     fit()
     return () => (ro.disconnect(), mo.disconnect())
-  }, [ref])
+  }, [ref, row])
 }
 
 /** Esc closes the bar, or the open menu first. */
@@ -99,22 +65,25 @@ export function QuickBar() {
   useEffect(() => window.tg.on((ch) => ch === 'quick:shown' && pick(null)), [])
   const base = defaultModel()
   const model = picked ?? (base && lowest(base))
-  const [atts, setAtts] = useState<Att[]>([])
-  // both ⌘ while the bar is open: the shot lands here
-  useEffect(() => window.tg.on((ch, p) => {
-    if (ch !== 'snap') return
-    if (p.hint) set({ toast: p.hint })
-    let i = 0
-    void stitch(p.tiles, p.vh, async (b) => setAtts((x) => [...x, toAtt(b, `screen-${++i}.png`)]))
-  }), [])
   // both ⌘ while recording: the shot went into the meeting instead
   useEffect(() => window.tg.on((ch, p) => void (ch === 'meeting:snapshot' && p.manual && set({ toast: t('Snapshot saved to the meeting') }))), [])
+  // stopped: "saved" for as long as main keeps the bar up; a new recording or the nudge takes its place
+  const [done, setDone] = useState<Done | null>(null)
+  const mic = useRef<string | undefined>(undefined) // the one it recorded on: Resume goes on with it
+  useEffect(() => window.tg.on((ch, p) => {
+    if (ch !== 'meeting:state') return
+    const s = p as MeetingState
+    if (s.mic !== undefined) mic.current = s.mic || undefined
+    if (s.status === 'stopped') {
+      setDone({ id: s.id, why: s.why, meta: null, mic: mic.current })
+      void call('meetings:get', s.id).then((d) => setDone((x) => (x?.id === s.id ? { ...x, meta: d.meta } : x))).catch(() => {})
+    } else if (s.status !== 'error') setDone(null)
+  }), [])
   if (!ready) return null
   if (nudge && !meeting) return <Nudge ev={nudge} /> // recording needs no model
+  if (!meeting) return done ? <Saved done={done} /> : null // the bar is only a meeting's
   if (!model) return <Note text={t('Add an agent account first: open the model picker in any chat.')} />
-  return meeting
-    ? <MeetingBar model={model} pick={pick} />
-    : <AskBar model={model} pick={pick} atts={atts} setAtts={setAtts} />
+  return <MeetingBar model={model} pick={pick} />
 }
 
 function Note({ text }: { text: string }) {
@@ -123,240 +92,7 @@ function Note({ text }: { text: string }) {
   return <div className="qb" ref={ref}><p className="qnote">{text}</p><button className="qx" onClick={hide} title={t('Close')} aria-label={t('Close')}>{X}</button></div>
 }
 
-/* ---------- with no meeting: ask here, or send to a project or a session ---------- */
-
-type Target = { kind: 'none' } | { kind: 'project'; pid: string; name: string } | { kind: 'session'; pid: string; chatId: string; name: string; project: string }
-type Running = { pid: string; project: string; chatId: string; title: string; busy: boolean; at: number }
-
-/** Sessions open in the projects (not done, talked in), newest first: what the bar can send into. */
-async function running(): Promise<Running[]> {
-  const out: Running[] = []
-  for (const p of get().projects) {
-    const w = parseWs(await call('ws:get', p.id).catch(() => null))
-    for (const s of w?.sessions ?? []) {
-      const chatId = !s.done && s.panes.map((sid) => w!.panes[sid]?.chatId).find(Boolean)
-      if (!chatId) continue
-      await loadChat(chatId)
-      const c = get().chats[chatId]
-      if (c?.entries.some((e) => e.t === 'user')) out.push({ pid: p.id, project: p.name, chatId, title: c.meta.title, busy: c.busy, at: c.entries.at(-1)?.ts ?? 0 })
-    }
-  }
-  return out.sort((a, b) => b.at - a.at).slice(0, 8)
-}
-
-function AskBar({ model, pick, atts, setAtts }: { model: ModelChoice; pick: (m: ModelChoice) => void; atts: Att[]; setAtts: (f: (a: Att[]) => Att[]) => void }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const ta = useRef<HTMLTextAreaElement>(null)
-  useFit(ref)
-  const [text, setText] = useState('')
-  const [target, setTarget] = useState<Target>({ kind: 'none' })
-  const [menu, setMenu] = useState<'where' | 'model' | 'lang' | null>(null)
-  const [sessions, setSessions] = useState<Running[] | null>(null)
-  const [dragging, setDragging] = useState(false)
-  const [sending, setSending] = useState(false)
-  const [chatId, setChatId] = useState<string | null>(() => localStorage.getItem(CHAT_KEY))
-  const chat = useApp((s) => (chatId ? s.chats[chatId] : undefined))
-  const projects = useApp((s) => s.projects)
-  const toast = useApp((s) => s.toast)
-  const sessModel = useApp((s) => (target.kind === 'session' ? s.chats[target.chatId]?.meta.model : undefined))
-  const shownModel = sessModel ?? model
-  const fresh = () => {
-    setChatId(null)
-    localStorage.removeItem(CHAT_KEY)
-  }
-  // the quick chat this bar was in; gone (deleted) means a fresh one
-  useEffect(() => {
-    if (chatId) void loadChat(chatId).then(() => !get().chats[chatId] && fresh())
-  }, [chatId])
-  useEffect(() => {
-    const focus = () => ta.current?.focus()
-    focus()
-    addEventListener('focus', focus)
-    const off = window.tg.on((ch) => ch === 'quick:shown' && focus())
-    return () => (removeEventListener('focus', focus), off())
-  }, [])
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') return menu ? setMenu(null) : hide()
-    }
-    addEventListener('keydown', key)
-    return () => removeEventListener('keydown', key)
-  }, [menu])
-  // files dragged onto any part of the bar
-  useEffect(() => {
-    const has = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
-    const over = (e: DragEvent) => has(e) && (e.preventDefault(), setDragging(true))
-    const leave = (e: DragEvent) => !e.relatedTarget && setDragging(false)
-    const drop = (e: DragEvent) => {
-      if (!has(e)) return
-      e.preventDefault()
-      setDragging(false)
-      void fromFiles([...e.dataTransfer!.files]).then((a) => setAtts((x) => [...x, ...a]))
-      ta.current?.focus()
-    }
-    addEventListener('dragover', over)
-    addEventListener('dragleave', leave)
-    addEventListener('drop', drop)
-    return () => (removeEventListener('dragover', over), removeEventListener('dragleave', leave), removeEventListener('drop', drop))
-  }, [setAtts])
-
-  const openWhere = () => {
-    if (menu === 'where') return setMenu(null)
-    setMenu('where')
-    void call('projects:list').then((projects) => set({ projects })).then(running).then(setSessions)
-  }
-  const talked = target.kind === 'none' && !!chat?.entries.some((e) => e.t === 'user')
-  const busy = target.kind === 'none' && !!chat?.busy
-
-  const submit = async () => {
-    if ((!text.trim() && !atts.length) || sending) return
-    const pid = target.kind === 'none' ? QUICK : target.pid
-    setSending(true)
-    try {
-      const up = await upload(pid, atts)
-      const body = [text.trim(), up.text].filter(Boolean).join(' ')
-      if (target.kind === 'none') {
-        let id = chatId && get().chats[chatId] ? chatId : null
-        if (!id) {
-          const meta = await call('chats:create', QUICK, model, 'auto')
-          set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
-          localStorage.setItem(CHAT_KEY, (id = meta.id))
-          setChatId(id)
-        }
-        const c = get().chats[id]
-        if (c?.busy) void steer(id, body, up.images)
-        else {
-          const m = c?.meta.model
-          if (m && (m.accountId !== model.accountId || m.model !== model.model || m.effort !== model.effort)) await call('chats:model', id, model)
-          send(id, body, up.images)
-        }
-      } else {
-        await call('quick:send', target.kind === 'session' ? { pid, chatId: target.chatId, text: body, images: up.images } : { pid, text: body, images: up.images, model })
-      }
-      setText('')
-      atts.forEach((a) => a.url && URL.revokeObjectURL(a.url))
-      setAtts(() => [])
-    } catch (err) {
-      set({ toast: errText(err) })
-    } finally {
-      setSending(false)
-    }
-  }
-  const where = target.kind === 'none'
-    ? <>{LOOSE}{t('No project')}</>
-    : target.kind === 'project'
-      ? <>{FOLDER}<b>{target.name}</b>· {t('new session')}</>
-      : <><span className="led" /><b>{shown(target.name)}</b>· {target.project}</>
-
-  return (
-    <div className={`qb${talked ? ' talk' : ''}`} ref={ref}>
-      {talked && (
-        <header className="qh">
-          <span className="qmk">{acctIcon(chat!.meta.model.accountId)}</span>
-          <b className="grip" data-tauri-drag-region>{shown(chat!.meta.title)}</b>
-          <button className="qlink" onClick={() => call('quick:app', 'chat', chatId!)}>{OUT}{t('Open in app')}</button>
-          <span className="qsp" />
-        </header>
-      )}
-      {talked && <Transcript pid={QUICK} chatId={chatId!} entries={chat!.entries} busy={chat!.busy} model={chat!.meta.model} />}
-      {menu === 'where' && (
-        <div className="qmenu">
-          <button className={`qmr${target.kind === 'none' ? ' on' : ''}`} onClick={() => (setTarget({ kind: 'none' }), setMenu(null))}>{LOOSE}<span className="t">{t('No project')}<em>{t('answers here')}</em></span></button>
-          <div className="qmh">{t('Running sessions')}</div>
-          {sessions === null ? <p className="qmn">{t('Loading…')}</p> : !sessions.length ? <p className="qmn">{t('None open right now.')}</p> : sessions.map((s) => (
-            <button key={s.chatId} className={`qmr${target.kind === 'session' && target.chatId === s.chatId ? ' on' : ''}`}
-              onClick={() => (setTarget({ kind: 'session', pid: s.pid, chatId: s.chatId, name: s.title, project: s.project }), setMenu(null))}>
-              <span className={`led on${s.busy ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${s.busy ? '--claude' : '--ok'})` }} />
-              <span className="t">{shown(s.title)}<em>{s.project}</em></span>
-            </button>
-          ))}
-          <div className="qmh">{t('New session in')}</div>
-          {projects.map((p) => (
-            <button key={p.id} className={`qmr${target.kind === 'project' && target.pid === p.id ? ' on' : ''}`} onClick={() => (setTarget({ kind: 'project', pid: p.id, name: p.name }), setMenu(null))}>
-              <span className="sw" style={{ background: `var(${p.color})` }} /><span className="t">{p.name}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {menu === 'model' && <ModelMenu value={model} onPick={(m) => (pick(m), setMenu(null))} />}
-      {menu === 'lang' && <LangMenu value={meetLang()} onPick={(k) => (setMenu(null), void quickMeet(k))} />}
-      {toast && <p className="qnote">{toast}</p>}
-      {atts.length > 0 && (
-        <div className="qthumbs">
-          {atts.map((a) => (
-            <span key={a.key} className="qth">
-              {a.url ? <img src={a.url} alt="" /> : <span className="fi">{FILE}</span>}
-              <span className="nm">{a.name}</span>
-              <button className="x" aria-label={t('Remove')} onClick={() => setAtts((x) => x.filter((y) => y !== a))}>{X}</button>
-            </span>
-          ))}
-        </div>
-      )}
-      <textarea {...noAutocorrect} ref={ta} rows={1} value={text} placeholder={talked ? t('Reply…') : target.kind === 'none' ? t('Ask a quick question, or drop files…') : t('What should it do with this?')}
-        onChange={(e) => setText(e.target.value)}
-        onPaste={(e) => {
-          if (!e.clipboardData.files.length) return
-          e.preventDefault()
-          void fromFiles([...e.clipboardData.files]).then((a) => setAtts((x) => [...x, ...a]))
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey) (e.preventDefault(), void submit())
-        }} />
-      <div className="qtools">
-        <label className="qib" title={t('Attach files')}>
-          {CLIP}
-          <input type="file" multiple hidden onChange={(e) => (void fromFiles([...(e.target.files ?? [])]).then((a) => setAtts((x) => [...x, ...a])), (e.target.value = ''))} />
-        </label>
-        <span className="sep" />
-        <button className={`qchip where${menu === 'where' ? ' on' : ''}`} onClick={openWhere}>{where}{CHEV}</button>
-        <button className={`qchip record${menu === 'lang' ? ' on' : ''}`} title={t('Records now; sort it out later in Meetings')} onClick={() => setMenu(menu === 'lang' ? null : 'lang')}><span className="recdot" />{t('Record meeting')}</button>
-        <span className="grow grip" />
-        <button className={`qchip${menu === 'model' ? ' on' : ''}`} onClick={() => setMenu(menu === 'model' ? null : 'model')} disabled={target.kind === 'session'}
-          title={target.kind === 'session' ? t('A running session keeps its own model') : undefined}>
-          <span className="qmk">{acctIcon(shownModel.accountId)}</span>{modelLabel(shownModel)} · {effortLabel(shownModel.effort).toLowerCase()}{target.kind !== 'session' && CHEV}
-        </button>
-        {busy
-          ? <button className="qsend" title={t('Stop')} aria-label={t('Stop')} onClick={() => call('chats:interrupt', chatId!)}>{STOP}</button>
-          : <button className={`qsend${text.trim() || atts.length ? '' : ' off'}`} aria-label={t('Send')} onClick={submit} disabled={sending}>{UP}</button>}
-      </div>
-      <Perms />
-      <button className="qx" onClick={hide} title={isWin ? t('Close') : t('Close (or double-tap left ⌘)')} aria-label={t('Close')}>{X}</button>
-      {dragging && <div className="qdrop">{PLUS}{t('Drop to attach')}</div>}
-    </div>
-  )
-}
-
-/** Under the bar while macOS keeps agents (they run as the app) off the screen, or meetings off the mic. */
-function Perms() {
-  const [p, setP] = useState<{ screen: string; mic: string } | null>(null)
-  const [later, setLater] = useState(false)
-  useEffect(() => {
-    const read = () => void call('perms:get').then(setP)
-    read()
-    addEventListener('focus', read) // back from System Settings
-    const off = window.tg.on((ch) => ch === 'quick:shown' && read())
-    return () => (removeEventListener('focus', read), off())
-  }, [])
-  if (!p || later) return null
-  const screen = p.screen !== 'granted'
-  const mic = p.mic === 'denied' || p.mic === 'restricted' // never asked: the first meeting asks
-  if (!screen && !mic) return null
-  return (
-    <div className="qperm">
-      <span className="grow">
-        <b>{screen && mic ? t('Agents can’t see your screen, and meetings can’t hear you') : screen ? t('Agents can’t see your screen') : t('Meetings can’t hear you')}</b>
-        <small>{screen ? t('Turn it on in System Settings › Privacy & Security, then reopen the app.') : t('Turn it on in System Settings › Privacy & Security.')}</small>
-      </span>
-      {screen && <button onClick={() => call('perms:ask', 'screen')}>{t('Turn on screenshots')}</button>}
-      {mic && <button onClick={() => call('perms:ask', 'mic')}>{t('Turn on the microphone')}</button>}
-      <button className="q" onClick={() => setLater(true)}>{t('Not now')}</button>
-    </div>
-  )
-}
-
 const LANG_KEY = 'tg.meetLang'
-/** The language last picked for a meeting, here or in Meetings. */
-const meetLang = () => stored<MeetingLang>(LANG_KEY) ?? (getLang() === 'pt-BR' ? 'pt-BR' : 'en-US')
 const keepLang = (l: MeetingLang) => localStorage.setItem(LANG_KEY, JSON.stringify(l))
 
 /** The languages a meeting is transcribed in; picking one starts recording, or switches the one recording. */
@@ -369,13 +105,6 @@ function LangMenu({ value, onPick }: { value?: MeetingLang; onPick: (l: MeetingL
       ))}
     </div>
   )
-}
-
-/** Untitled, in the picked language and on the mic last used for a meeting; named by its summary, sorted out in Meetings. */
-async function quickMeet(lang: MeetingLang) {
-  const mic = stored<string>('tg.meetMic')
-  const ok = mic && (await call('meetings:mics')).list.some((m) => m.uid === mic) ? mic : undefined
-  await startMeeting('', lang, ok)
 }
 
 /** Each account's models, then the picked one's effort. */
@@ -407,7 +136,7 @@ function ModelMenu({ value, onPick, fixed }: { value: ModelChoice; onPick: (m: M
   )
 }
 
-/* ---------- while a meeting records ---------- */
+/* ---------- while a meeting records: a pill that opens up ---------- */
 
 const SAID = /^\*\*([^*]+)\*\* \[[\d:]+\]: ([\s\S]*)$/ // Me, Them; in person, Room
 const clock = (ms: number) => {
@@ -416,42 +145,118 @@ const clock = (ms: number) => {
   const mm = String(Math.floor((s % 3600) / 60)).padStart(h ? 2 : 1, '0')
   return `${h ? `${h}:` : ''}${mm}:${String(s % 60).padStart(2, '0')}`
 }
+const speaker = (w: string) => (w === 'Me' ? t('Me') : w === 'Them' ? t('Them') : w)
+const OPEN_KEY = 'tg.meetBarOpen'
+
+/** The stop button: a red square and Stop. */
+const StopBtn = ({ disabled }: { disabled?: boolean }) => (
+  <button className="qstop" onClick={() => call('meetings:stop')} disabled={disabled}><span className="sq" />{t('Stop')}</button>
+)
+
+/** Its levels: Me, both, Them. */
+function Levels() {
+  const level = useApp((s) => s.meetLevel)
+  const bar = (v: number) => ({ height: `${Math.round(3 + Math.min(1, Math.sqrt(v)) * 11)}px` })
+  return <span className="lv" title={t('Me · both · Them')}><i style={bar(level.me)} /><i style={bar(Math.max(level.me, level.them))} /><i style={bar(level.them)} /></span>
+}
+
+/** It stops by itself soon (the call ended, or no one spoke for 10 minutes), or it's gone quiet: what the pill says instead, and in the card on top. */
+function Alert({ now }: { now: number }) {
+  const live = useApp((s) => s.meetLive)!
+  // Enter / Esc answer the countdown while the bar has the keyboard
+  useEffect(() => {
+    if (!live.ended) return
+    const key = (e: KeyboardEvent) => {
+      if ((e.key !== 'Enter' && e.key !== 'Escape') || (e.target as Element).closest?.('textarea, input, button')) return // a focused button answers for itself
+      e.preventDefault()
+      e.stopPropagation()
+      call(e.key === 'Enter' ? 'meetings:stop' : 'meetings:keep')
+    }
+    addEventListener('keydown', key, true)
+    return () => removeEventListener('keydown', key, true)
+  }, [live.ended])
+  if (live.ended) {
+    const left = Math.max(0, Math.ceil((live.ended - now) / 1000))
+    return (
+      <div className="qalert" role="alertdialog">
+        <span className="ring"><svg viewBox="0 0 36 36" aria-hidden><circle cx="18" cy="18" r="15" pathLength="100" /><circle cx="18" cy="18" r="15" pathLength="100" style={{ strokeDashoffset: 100 - (left / 30) * 100 }} /></svg><b>{left}</b></span>
+        <span className="msg">{live.endWhy === 'quiet' ? t('Quiet for 10 min. Stop?') : t('Call ended?')}</span>
+        <button className="qbtn" onClick={() => call('meetings:keep')}>{t('Keep')} <kbd>Esc</kbd></button>
+        <button className="qbtn pri" onClick={() => call('meetings:stop')}>{t('Stop')} <kbd>↩</kbd></button>
+      </div>
+    )
+  }
+  if (!live.quiet) return null
+  return (
+    <div className="qalert warn">
+      <span className="dot" />
+      <span className="msg">{t('Quiet for 5 min · stops at {time}', { time: hm(live.quiet) })}</span>
+      <button className="qbtn" onClick={() => call('meetings:keep')}>{t('Keep going')}</button>
+      <StopBtn />
+    </div>
+  )
+}
 
 function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice) => void }) {
+  const live = useApp((s) => s.meetLive)!
+  const [open, setOpenState] = useState(() => localStorage.getItem(OPEN_KEY) === '1')
+  const setOpen = (v: boolean) => (localStorage.setItem(OPEN_KEY, v ? '1' : ''), setOpenState(v))
+  const [meta, setMeta] = useState<Meeting | null>(null)
+  const draft = useState('') // the question being typed: here, so shrinking the card keeps it
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const i = setInterval(() => setNow(Date.now()), 500)
+    return () => clearInterval(i)
+  }, [])
+  useEffect(() => void call('meetings:get', live.id).then((d) => setMeta(d.meta)).catch(() => {}), [live.id])
+  const alert = live.status === 'recording' && (live.ended || live.quiet)
+  const status = live.status === 'starting' ? t('Starting…') : live.status === 'installing' ? t('Getting the speech model ready…') : live.status === 'stopping' ? t('Saving…') : null
+  const time = meta ? clock(now - meta.startedAt) : ''
+  return open
+    ? <MeetingCard model={model} pick={pick} meta={meta} now={now} draft={draft} close={() => setOpen(false)} />
+    : <Pill now={now} time={time} alert={!!alert} status={status} open={() => setOpen(true)} />
+}
+
+function Pill({ now, time, alert, status, open }: { now: number; time: string; alert: boolean; status: string | null; open: () => void }) {
+  const live = useApp((s) => s.meetLive)!
+  const ref = useRef<HTMLDivElement>(null)
+  useFit(ref, true)
+  return (
+    <div className="qpill" ref={ref} title={t('Click to open')} onClick={(e) => !(e.target as Element).closest('button') && open()}>
+      {alert ? <Alert now={now} /> : live.status === 'paused' ? <>
+        <span className="dot off" /><span className="msg">{t('Paused')} · {time}</span>
+        <button className="qbtn" onClick={() => call('meetings:pause', false)}>{PLAY}{t('Resume')}</button>
+        <StopBtn />
+      </> : <>
+        <span className={`dot${live.status === 'recording' ? '' : ' off'}`} />
+        {status ? <span className="msg">{status}</span> : <><span className="time">{time}</span><Levels /></>}
+        {live.status === 'recording' && <button className="qib" title={t('Pause')} aria-label={t('Pause')} onClick={() => call('meetings:pause', true)}>{PAUSE}</button>}
+        <StopBtn disabled={live.status === 'stopping'} />
+      </>}
+    </div>
+  )
+}
+
+function MeetingCard({ model, pick, meta, now, draft: [text, setText], close }: { model: ModelChoice; pick: (m: ModelChoice) => void; meta: Meeting | null; now: number; draft: [string, (s: string) => void]; close: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const ta = useRef<HTMLTextAreaElement>(null)
   useFit(ref)
   const live = useApp((s) => s.meetLive)!
-  const level = useApp((s) => s.meetLevel)
   const toast = useApp((s) => s.toast)
-  const [meta, setMeta] = useState<Meeting | null>(null)
   const [chatId, setChatId] = useState<string | null>(null)
   const chat = useApp((s) => (chatId ? s.chats[chatId] : undefined))
-  const [text, setText] = useState('')
   const [menu, setMenu] = useState<'model' | 'lang' | null>(null)
   const [lang, setLang] = useState<MeetingLang | null>(null) // switched here; else the meeting's
-  const [now, setNow] = useState(Date.now())
   useEffect(() => {
-    const i = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(i)
-  }, [])
+    const id = meta?.chatIds.live
+    if (id) void loadChat(id).then(() => setChatId(id))
+  }, [meta?.id])
   useEffect(() => {
-    void call('meetings:get', live.id).then((d) => {
-      setMeta(d.meta)
-      const id = d.meta.chatIds.live
-      if (id) void loadChat(id).then(() => setChatId(id))
-    }).catch(() => {})
-  }, [live.id])
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && (menu ? setMenu(null) : hide())
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && !live.ended && (menu ? setMenu(null) : close())
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
-  }, [menu])
-  useEffect(() => {
-    const focus = () => ta.current?.focus()
-    addEventListener('focus', focus)
-    return () => removeEventListener('focus', focus)
-  }, [])
+  }, [menu, live.ended])
+  useEffect(() => ta.current?.focus(), [])
 
   const ask = async () => {
     const q = text.trim()
@@ -475,51 +280,75 @@ function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice
     setMenu(null)
     if (chatId) void call('chats:model', chatId, lowest(m))
   }
-  const last = live.lines.at(-1)?.trim().match(SAID)
-  const said = live.vol.them ? [t('Them'), live.vol.them] : live.vol.me ? [t('Me'), live.vol.me] : last ? [last[1] === 'Me' ? t('Me') : last[1] === 'Them' ? t('Them') : '', last[2]] : null
-  const status = live.status === 'starting' ? t('Starting…') : live.status === 'installing' ? t('Getting the speech model ready…') : live.status === 'stopping' ? t('Saving the transcript…') : live.status === 'paused' ? t('Paused. Resume picks it up.') : live.warn
-  const bar = (v: number) => ({ height: `${Math.round(3 + Math.min(1, Math.sqrt(v)) * 11)}px` })
+  // the last two lines said; what's being said now in place of the older one
+  const said: [string, string, boolean][] = live.lines.slice(-2).flatMap((l) => {
+    const m = l.trim().match(SAID)
+    return m ? [[speaker(m[1]), m[2], false] as [string, string, boolean]] : []
+  })
+  const partial = live.vol.them ? [t('Them'), live.vol.them] : live.vol.me ? [t('Me'), live.vol.me] : null
+  if (partial) said.splice(0, Math.max(0, said.length - 1), [partial[0], partial[1], true])
+  const status = live.status === 'starting' ? t('Starting…') : live.status === 'installing' ? t('Getting the speech model ready…') : live.status === 'stopping' ? t('Saving the transcript…') : live.status === 'paused' ? t('Paused. Resume picks it up.') : null
   const q = lowest(chat?.meta.model ?? model)
   const talked = !!chat?.entries.some((e) => e.t === 'user')
+  const recording = live.status === 'recording'
 
   return (
     <div className="qb meet" ref={ref}>
       <header className="qh">
-        <span className={`qrec${live.status === 'recording' ? ' on' : ''}`} />
-        <b className="grip" data-tauri-drag-region>{shown(meta?.title ?? 'Untitled meeting')}</b>
-        <span className="qtime">{meta ? clock(now - meta.startedAt) : ''}</span>
-        <span className="lv" title={t('Me · both · Them')}><i style={bar(level.me)} /><i style={bar(Math.max(level.me, level.them))} /><i style={bar(level.them)} /></span>
+        <span className={`dot${recording ? '' : ' off'}`} />
+        <b className="grip" data-tauri-drag-region>{shown(meta?.title || t('Untitled meeting'))}</b>
+        <span className="time">{meta ? clock(now - meta.startedAt) : ''}</span>
         <button className="qib" title={t('Open the meeting in the app')} aria-label={t('Open the meeting in the app')} onClick={() => call('quick:app', 'meeting', live.id)}>{OUT}</button>
-        <span className="qsp" />
+        <button className="qib" title={t('Shrink to the pill (Esc)')} aria-label={t('Shrink')} onClick={close}>{CHEV}</button>
       </header>
-      {(status || said) && <p className="qsaid">{status ?? <><b>{said![0]}</b> {said![1]}</>}</p>}
+      {recording && (live.ended || live.quiet) && <div className="qstrip">{<Alert now={now} />}</div>}
+      {(status || said.length > 0) && (
+        <div className="qsaid">
+          {status ? <p>{status}</p> : said.map(([w, s, now], i) => <p key={i} className={now || i === said.length - 1 ? 'now' : ''}><b>{w}</b>{s}</p>)}
+        </div>
+      )}
+      {live.warn && <p className="qnote">{live.warn}</p>}
       {talked && <Transcript pid={QUICK} chatId={chatId!} entries={chat!.entries} busy={chat!.busy} model={chat!.meta.model} />}
       {menu === 'model' && <ModelMenu value={model} onPick={choose} fixed={t('Questions about a meeting use the lowest effort, so answers come fast.')} />}
       {menu === 'lang' && <LangMenu value={lang ?? live.lang ?? meta?.lang} onPick={(k) => (setLang(k), setMenu(null), void call('meetings:lang', k))} />}
       {toast && <p className="qnote">{toast}</p>}
-      <textarea {...noAutocorrect} ref={ta} rows={1} value={text} placeholder={t('Ask about this meeting…')} onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), void ask())} />
-      <div className="qtools">
-        <button className="qstop" onClick={() => call('meetings:stop')} disabled={live.status === 'stopping'}>{STOP}{t('Stop recording')}</button>
-        {(live.status === 'recording' || live.status === 'paused') && (
-          <button className="qchip" onClick={() => call('meetings:pause', live.status === 'recording')}>
-            {live.status === 'paused' ? <>{PLAY}{t('Resume')}</> : <>{PAUSE}{t('Pause')}</>}
-          </button>
-        )}
-        {meta && (
-          <button className={`qchip${menu === 'lang' ? ' on' : ''}`} title={t('Language')} onClick={() => setMenu(menu === 'lang' ? null : 'lang')} disabled={live.status === 'stopping'}>
-            {MEETING_LANGS[lang ?? meta.lang]}{CHEV}
-          </button>
-        )}
-        <span className="grow grip" />
-        <button className={`qchip fit${menu === 'model' ? ' on' : ''}`} onClick={() => setMenu(menu === 'model' ? null : 'model')}>
-          <span className="qmk">{acctIcon(q.accountId)}</span><span>{modelLabel(q)}</span>{CHEV}
-        </button>
+      <div className="qask">
+        <textarea {...noAutocorrect} ref={ta} rows={1} value={text} placeholder={t('Ask about this meeting…')} onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), void ask())} />
+        <button className={`qmodel${menu === 'model' ? ' on' : ''}`} onClick={() => setMenu(menu === 'model' ? null : 'model')}>{modelLabel(q)}{CHEV}</button>
         {chat?.busy
           ? <button className="qsend" title={t('Stop')} aria-label={t('Stop')} onClick={() => call('chats:interrupt', chatId!)}>{STOP}</button>
           : <button className={`qsend${text.trim() ? '' : ' off'}`} aria-label={t('Send')} onClick={ask}>{UP}</button>}
       </div>
-      <button className="qx" onClick={hide} title={isWin ? t('Hide (keeps recording)') : t('Hide (keeps recording; double-tap left ⌘ to bring it back)')} aria-label={t('Hide')}>{X}</button>
+      <div className="qtools">
+        {(recording || live.status === 'paused') && (
+          <button className="qib" title={live.status === 'paused' ? t('Resume') : t('Pause')} aria-label={live.status === 'paused' ? t('Resume') : t('Pause')} onClick={() => call('meetings:pause', recording)}>
+            {live.status === 'paused' ? PLAY : PAUSE}
+          </button>
+        )}
+        {meta && <button className={`qlang${menu === 'lang' ? ' on' : ''}`} onClick={() => setMenu(menu === 'lang' ? null : 'lang')} disabled={live.status === 'stopping'}>{MEETING_LANGS[lang ?? meta.lang]}{CHEV}</button>}
+        <span className="grow" />
+        <StopBtn disabled={live.status === 'stopping'} />
+      </div>
+    </div>
+  )
+}
+
+/* ---------- stopped: what happened, for a few seconds (main hides the bar after) ---------- */
+
+type Done = { id: string; why?: 'call' | 'quiet'; meta: Meeting | null; mic?: string }
+
+function Saved({ done }: { done: Done }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useFit(ref, true)
+  const m = done.meta
+  const mins = m?.endedAt ? Math.max(1, Math.round((m.endedAt - m.startedAt) / 60_000)) : null
+  const what = done.why === 'quiet' ? t('Stopped: no one spoke for 10 min') : done.why === 'call' ? t('Call ended · saved') : mins ? t('Saved · {n} min', { n: mins }) : t('Recording saved')
+  return (
+    <div className="qpill" ref={ref}>
+      <span className="ok">{CHECK}</span><span className="msg strong">{what}</span>
+      <button className="qbtn" onClick={() => void call('meetings:resume', done.id, done.mic).catch((x) => set({ toast: errText(x) }))}>{t('Resume')}</button>
+      <button className="qbtn pri" onClick={() => call('quick:app', 'meeting', done.id)}>{t('Open')}</button>
     </div>
   )
 }
@@ -562,9 +391,9 @@ function Nudge({ ev }: { ev: CalEvent }) {
         )}
         <div className="qna">
           {ev.meetUrl && <button className="qjoin" onClick={() => void recordEvent(ev, true)}>{VIDEO}{t('Join & record')}</button>}
-          <button className="qchip on" onClick={() => void recordEvent(ev)}><span className="recdot" />{t('Record')}</button>
+          <button className="qbtn" onClick={() => void recordEvent(ev)}><span className="recdot" />{t('Record')}</button>
           <span className="grow" />
-          <button className="qchip" onClick={no}>{t('Not this one')}</button>
+          <button className="qbtn ghost" onClick={no}>{t('Not this one')}</button>
         </div>
       </div>
       <button className="qx" onClick={no} title={t('Close')} aria-label={t('Close')}>{X}</button>
@@ -575,7 +404,7 @@ function Nudge({ ev }: { ev: CalEvent }) {
 /* ---------- boot: the parts of the app's state the bar shows ---------- */
 
 // what the bar listens to; the rest (reveals, workflows, sync…) is the app window's
-const EVENTS = new Set(['chat:entry', 'chat:workflow', 'chat:meta', 'chat:busy', 'chat:reload', 'chat:error', 'accounts:changed', 'limits', 'meeting:state', 'meeting:level', 'meeting:warn', 'meeting:segment', 'cal:nudge'])
+const EVENTS = new Set(['chat:entry', 'chat:workflow', 'chat:meta', 'chat:busy', 'chat:reload', 'chat:error', 'accounts:changed', 'limits', 'meeting:state', 'meeting:level', 'meeting:warn', 'meeting:ended', 'meeting:quiet', 'meeting:segment', 'cal:nudge'])
 
 async function look() {
   const prefs = await call('prefs:get')

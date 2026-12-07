@@ -83,11 +83,14 @@ export interface Calls {
   'git:fetch': (projectId: string) => string | null
   /** deletes local branches whose PR or remote branch is merged, closed or gone; the deleted names */
   'git:cleanBranches': (projectId: string) => string[]
-  'git:branchGroups': (projectId: string) => { local: string[]; remote: string[]; done: string[] }
+  /** `localOnly`: just the local branches, at once */
+  'git:branchGroups': (projectId: string, localOnly?: boolean) => { local: string[]; remote: string[]; done: string[] }
   /** null when it worked, else git's message */
   'git:switch': (projectId: string, name: string, create: boolean) => string | null
   'git:push': (projectId: string) => string | null
   'git:pull': (projectId: string) => string | null
+  /** updates a branch without switching to it (one only on the remote gets its local branch); null when it worked, else git's message */
+  'git:pullBranch': (projectId: string, name: string) => string | null
   /** origin's (else the first remote's) web page, undefined when there's none */
   'git:remote': (projectId: string) => string | undefined
   'git:changes': (projectId: string) => Changes | null
@@ -597,10 +600,9 @@ export interface Calls {
   'code:dirty': (paths: string[]) => void
   /** The renderer's answer to an MCP tool call that main forwarded as an `mcp:call` event. */
   'mcp:reply': (reqId: string, r: { value?: unknown; error?: string }) => void
-  /** The quick bar: its page's height, hiding it, a message for a project or session (the app's window sends it), and opening a chat or meeting in the app. */
-  'quick:size': (height: number) => void
+  /** The meeting bar (quick.ts): its page's size, hiding it, and opening a meeting in the app. */
+  'quick:size': (height: number, width?: number) => void
   'quick:hide': () => void
-  'quick:send': (p: QuickSend) => void
   'quick:app': (kind: 'chat' | 'meeting', id: string) => void
   /** macOS privacy: Screen Recording (agents' screenshots) and the mic (meetings); asking opens System Settings when the prompt can't. */
   'perms:get': () => { screen: string; mic: string }
@@ -657,10 +659,11 @@ export const ARGS: { [K in CallName]: string } = {
   'git:branches': 's',
   'git:fetch': 's',
   'git:cleanBranches': 's',
-  'git:branchGroups': 's',
+  'git:branchGroups': 's b?',
   'git:switch': 's s b',
   'git:push': 's',
   'git:pull': 's',
+  'git:pullBranch': 's s',
   'git:remote': 's',
   'git:changes': 's',
   'git:init': 's',
@@ -961,9 +964,8 @@ export const ARGS: { [K in CallName]: string } = {
   'code:dirty': 's[]',
   'mcp:reply': 's o',
   'chats:quick': '',
-  'quick:size': 'n',
+  'quick:size': 'n n?',
   'quick:hide': '',
-  'quick:send': 'o',
   'quick:app': 'chat|meeting s',
   'perms:get': '',
   'perms:ask': 'screen|mic',
@@ -1001,9 +1003,6 @@ export const ReviewLessonSchema = z.object({ kind: z.enum(['kept', 'dismissed', 
 export const ReviewMemorySchema = z.object({ on: z.boolean(), list: z.array(ReviewLessonSchema).max(500) }).strict()
 export const GuideInstructionsSchema = z.array(z.object({ text: z.string().trim().min(1).max(4000), on: z.boolean() })).max(100)
 export const ModelChoiceSchema = z.object({ accountId: z.string(), model: z.string(), effort: z.string(), ultracode: z.boolean().optional() })
-/** From the quick bar: into a running session (`chatId`), or a new session in project `pid` on `model`. */
-export const QuickSendSchema = z.object({ pid: z.string(), chatId: z.string().optional(), text: z.string(), images: z.array(z.string()), model: ModelChoiceSchema.optional() }).strict()
-export type QuickSend = z.infer<typeof QuickSendSchema>
 export const PlanReplySchema = z.union([
   z.object({ implement: z.literal(true), model: ModelChoiceSchema.optional(), team: z.string().optional() }),
   z.object({ feedback: z.string() }),
@@ -1034,6 +1033,7 @@ export const PrefsPatchSchema = z.object({
   worktreeDir: z.string().max(1000),
   reviewLang: z.enum(['app', 'en', 'pt-BR']),
   calNudge: z.boolean(),
+  calNudgeLead: z.number().int().min(0).max(30),
   calRail: z.boolean(),
   snapshots: z.boolean(),
   snapshotWindows: z.array(z.string().min(1).max(80)).max(20),

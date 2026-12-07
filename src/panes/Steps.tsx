@@ -17,7 +17,7 @@ const took = (s: { start?: number; end?: number }) => {
 }
 
 /**
- * The strip over a chat: which step of its plan the agent is on. Click or ⌘⇧W drops the steps down above the
+ * The strip over a chat: which step of its plan the agent is on. Click or ⌘⇧S drops the steps down above the
  * transcript; the size button gives them the whole chat.
  */
 export function StepsBar({ s, busy, size, setSize, color }: { s: Steps; busy: boolean; size: StepsSize; setSize: (v: StepsSize) => void; color: string }) {
@@ -45,13 +45,13 @@ export function StepsBar({ s, busy, size, setSize, color }: { s: Steps; busy: bo
   return (
     <>
       <div className={`stbar${finished ? ' fin' : ''}`} style={ac} role="button" tabIndex={0} aria-expanded={size > 0}
-        title={kbd(t('Steps: click to show or hide · ⌘⇧W opens, then full size, then closes'))}
+        title={kbd(t('Steps: click to show or hide · ⌘⇧S opens, then full size, then closes'))}
         onClick={() => setSize(size ? 0 : 1)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setSize(size ? 0 : 1))}>
         <span className="dot" />
         <span className="n">{finished ? t('{done} of {n} done', { done: doneN, n }) : t('Step {i} of {n}', { i: at >= 0 ? at + 1 : n, n })}</span>
         <b>{finished ? t('Finished') : label(now.text)}</b>
         <span className="ticks" aria-hidden>{s.steps.map((x, i) => <i key={i} className={x.status === 'done' ? 'd' : x.status === 'active' ? 'c' : ''} />)}</span>
-        <kbd>{kbd('⌘⇧W')}</kbd>
+        <kbd>{kbd('⌘⇧S')}</kbd>
         <button className="sz" title={size === 2 ? t('Back to half, the chat below') : t('Full size: take the whole chat')} aria-label={size === 2 ? t('Shrink') : t('Full size')}
           onClick={(e) => { e.stopPropagation(); setSize(size === 2 ? 1 : 2) }}><G d={size === 2 ? SHRINK : GROW} /></button>
         <svg className="chev" viewBox="0 0 24 24" aria-hidden><path d={CHEV} /></svg>

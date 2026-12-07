@@ -7,12 +7,12 @@ import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { CONSOLE, FILES, QUICK, isPrPid, treeOf, type Project } from '../shared/types'
-import { ARGS, badArgs, GuideInstructionsSchema, LoopPartsSchema, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, QuickSendSchema, ReviewMarkSchema, ReviewMemorySchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
+import { ARGS, badArgs, GuideInstructionsSchema, LoopPartsSchema, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, ReviewMarkSchema, ReviewMemorySchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
 import { load, save, withLock } from './store'
 import { host, onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
 import * as pty from './pty'
 import * as ports from './ports'
-import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitCleanBranches, gitBranchGroups, gitSwitch, gitPush, gitPull, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitStageContent, gitStash, gitStashPop, gitStashApply, gitStashDrop, gitStashList, gitLog, gitCommitFiles, gitClone, gitBase, isSha } from './git'
+import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitCleanBranches, gitBranchGroups, gitSwitch, gitPush, gitPull, gitPullBranch, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitStageContent, gitStash, gitStashPop, gitStashApply, gitStashDrop, gitStashList, gitLog, gitCommitFiles, gitClone, gitBase, isSha } from './git'
 import { inside, insideAny, listDir, createPath, renamePath, copyPath, trashPath, allFiles, search, replaceIn, headText, watchProject, viaProvider, pStat, pReaddir, pRead, pProbe, pWrite, pMkdir, pDelete, pRename } from './files'
 import * as lsp from './lsp'
 import { getPrefs, setPrefs, lookAssetPath, type Prefs } from './look'
@@ -233,7 +233,7 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
 const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:last', 'prs:state', 'prs:file', 'prs:context', 'prs:sourcesMissing', 'prs:copyScorecard', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'loops:state', 'loops:issues', 'loops:test', 'loops:memory', 'inbox:list', 'brain:get', 'brain:apps', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'meetings:windows', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:jiraFields', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename', 'history:sync', 'history:prompts', 'install:missing', 'chats:commands', 'chats:complete', 'worktree:stat', 'worktree:branches', 'worktree:list', 'agents:outdated', 'links:take', 'antigravity:noAuto'])
 // What the user typed stays out of the log.
-const PRIVATE = new Set<CallName>(['quick:send', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'slack:listen', 'slack:post', 'brain:tell', 'brain:edit', 'tasks:connect', 'chats:send', 'chats:edit', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build', 'loops:setMemory'])
+const PRIVATE = new Set<CallName>(['prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'slack:listen', 'slack:post', 'brain:tell', 'brain:edit', 'tasks:connect', 'chats:send', 'chats:edit', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build', 'loops:setMemory'])
 
 // Imports run one at a time, so two at once can't bring in the same session twice.
 let queue: Promise<unknown> = Promise.resolve()
@@ -277,10 +277,11 @@ function registerIpc() {
   fallback('git:branches', (_e, projectId) => gitBranches(projectPath(projectId)))
   fallback('git:fetch', (_e, projectId) => gitFetch(projectPath(projectId)))
   handle('git:cleanBranches', (_e, projectId) => gitCleanBranches(projectPath(projectId)))
-  handle('git:branchGroups', (_e, projectId) => gitBranchGroups(projectPath(projectId)))
+  handle('git:branchGroups', (_e, projectId, localOnly) => gitBranchGroups(projectPath(projectId), localOnly))
   fallback('git:switch', (_e, projectId, name, create) => gitSwitch(projectPath(projectId), name, create))
   fallback('git:push', (_e, projectId) => gitPush(projectPath(projectId)))
   fallback('git:pull', (_e, projectId) => gitPull(projectPath(projectId)))
+  handle('git:pullBranch', (_e, projectId, name) => gitPullBranch(projectPath(projectId), name))
   fallback('git:remote', (_e, projectId) => gitWebUrl(projectPath(projectId)))
   fallback('fs:list', (_e, projectId: string, dir?: string, all?: boolean) => listDir(projectPath(projectId), dir ?? projectPath(projectId), all))
   fallback('fs:create', (_e, projectId: string, path: string, dir: boolean) => createPath(projectPath(projectId), path, dir))
@@ -739,9 +740,8 @@ function registerIpc() {
   handle('prs:sourcesMissing', () => prs.reviewSourcesMissing())
 
   // the quick bar (quick.ts): its size, closing it, and what it hands to the app's window
-  handle('quick:size', (_e, h) => quick.fit(h))
+  handle('quick:size', (_e, h, w) => quick.fit(h, w))
   handle('quick:hide', () => quick.hide())
-  handle('quick:send', (_e, p) => void (chats.showApp() && chats.sendTo('app', 'quick:send', QuickSendSchema.parse(p))))
   handle('quick:app', (_e, kind, id) => {
     if (!chats.showApp()) return
     if (kind === 'meeting') chats.sendTo('app', 'meetings:open', { id })

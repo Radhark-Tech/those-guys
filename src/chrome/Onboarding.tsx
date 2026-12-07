@@ -743,7 +743,7 @@ function AppSettings() {
   return (
     <div className="tgls">
       <Toggle on={!!p.awake} set={(v) => setPref({ awake: v })} label={isWin ? t('Keep the PC awake') : isLinux ? t('Keep Linux awake') : t('Keep Mac awake')} hint={t('While the app is open. Closing the lid still sleeps unless an external display is connected.')} />
-      <Toggle on={p.steps !== false} set={(v) => setPref({ steps: v })} label={t('Show the agent’s steps in chats')} hint={kbd(t('A strip over each chat with the agent’s plan and what it’s doing now. Click it to see the steps; ⌘⇧W opens them, makes them full size, then closes them.'))} />
+      <Toggle on={p.steps !== false} set={(v) => setPref({ steps: v })} label={t('Show the agent’s steps in chats')} hint={kbd(t('A strip over each chat with the agent’s plan and what it’s doing now. Click it to see the steps; ⌘⇧S opens them, makes them full size, then closes them.'))} />
       <Toggle on={p.autocomplete !== false} set={(v) => setPref({ autocomplete: v })} label={t('Autocomplete prompts')} hint={t('Suggests how your prompt goes on as you type (Tab takes it), from Haiku or Codex Luna at their lowest effort. Not on Antigravity.')} />
       <Toggle on={p.recap !== false} set={(v) => setPref({ recap: v })} label={t('Recap when you come back to a chat')} hint={t('Back on a chat you left 3 minutes or more ago, a short reminder of what it’s about, what got done and what’s waiting, with the next step as ghost text. Written by the cheapest model.')} />
       {p.recap !== false && (
@@ -850,7 +850,17 @@ function CalendarPrefs() {
   return (
     <CalendarSettings>
       <div className="tgls">
-        {canRecordMeetings && <Toggle on={p.calNudge !== false} set={(v) => setPref({ calNudge: v })} label={t('Offer to record as a meeting starts')} hint={t('5 minutes before a meeting with a call link, the quick bar asks, with what was still open after the last related meeting. Nothing records without a click.')} />}
+        {canRecordMeetings && <Toggle on={p.calNudge !== false} set={(v) => setPref({ calNudge: v })} label={t('Remind me as a meeting starts')} hint={t('Before a meeting with a call link, the meeting bar offers to record it, with what was still open after the last related meeting. Nothing records without a click.')} />}
+        {canRecordMeetings && (
+          <div className={`tglsub${p.calNudge !== false ? '' : ' off'}`}>
+            <label className="tgl">
+              <span>{t('Remind me')}</span>
+              <select value={p.calNudgeLead ?? 2} onChange={(e) => setPref({ calNudgeLead: Number(e.target.value) })}>
+                {[0, 1, 2, 5, 10, 15].map((n) => <option key={n} value={n}>{n === 0 ? t('When it starts') : n === 1 ? t('1 minute before') : t('{n} minutes before', { n })}</option>)}
+              </select>
+            </label>
+          </div>
+        )}
         <Toggle on={p.calRail !== false} set={(v) => setPref({ calRail: v })} label={t('Show the next meeting in the rail')} />
       </div>
     </CalendarSettings>

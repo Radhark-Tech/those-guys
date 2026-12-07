@@ -50,12 +50,6 @@ Two projects at once, or one project twice. Each side is the whole app: its own 
 
 ![Split screen and meetings](src/renderer/src/assets/news/split-meetings.gif)
 
-### Quick bar
-
-Double-tap left ⌘ anywhere on your Mac. Ask a quick question, drop a screenshot, send it to a running session, or start recording a meeting.
-
-![Quick bar](src/renderer/src/assets/news/quick-bar.gif)
-
 ### Code
 
 A VS Code–grade editor (Monaco) per project: file tree, search, diffs, your VS Code theme.

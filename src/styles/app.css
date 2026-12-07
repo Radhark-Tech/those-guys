@@ -1371,6 +1371,10 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .brrow > button:first-child { flex:1; display:flex; align-items:center; gap:6px; padding:7px 10px; text-align:left; min-width:0 }
 .brrow b { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .brrow i { font-style:normal; margin-left:auto }
+.brpull { flex:none; display:grid; place-items:center; width:24px; height:24px; border-radius:5px; color:var(--faint); opacity:0 }
+.brrow:hover .brpull, .brpull:focus-visible, .brpull[aria-busy="true"] { opacity:1 }
+.brpull:hover:not(:disabled) { background:var(--pane); color:var(--text) }
+.brpull .g { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
 .brsec { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px; min-height:30px; padding:4px 4px 0 10px; border-top:1px solid var(--line); font-size:11px; color:var(--faint) }
 .brpop hr { border:0; border-top:1px solid var(--line); margin:2px 0 }
 .brnew { text-align:left; padding:7px 10px; border-radius:6px; color:var(--muted) }
@@ -2007,7 +2011,7 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mfindb .ico { width:12px; height:12px }
 /* the meeting's commands, in a footer under the notes and the transcript (Granola's way); the header keeps its name, label, date and event */
 .mpanes:has(+ .mfoot) { margin-bottom:-8px } .mpanes:has(+ .mfoot) > * { border-bottom-left-radius:0; border-bottom-right-radius:0 }
-.mfoot { position:relative; z-index:3; container-type:inline-size; display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,340px) auto; align-items:center; gap:10px; min-height:50px; padding:0 8px; border:1px solid var(--line); border-top-color:color-mix(in srgb, var(--line) 80%, var(--warm)); border-radius:0 0 9px 9px; background:color-mix(in srgb, var(--pane) 90%, var(--warm)) }
+.mfoot { position:relative; z-index:3; container-type:inline-size; display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,340px) minmax(max-content,1fr); align-items:center; gap:10px; min-height:50px; padding:0 8px; border:1px solid var(--line); border-top-color:color-mix(in srgb, var(--line) 80%, var(--warm)); border-radius:0 0 9px 9px; background:color-mix(in srgb, var(--pane) 90%, var(--warm)) }
 .mfoot .l, .mfoot .r { display:flex; align-items:center; gap:3px; min-width:0; overflow:hidden }
 .mfoot .r { justify-content:flex-end }
 .mfoot .hair { position:absolute; left:-1px; right:-1px; top:-1px; height:3px; background:color-mix(in srgb, var(--rec) 18%, transparent) }

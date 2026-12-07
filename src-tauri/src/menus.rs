@@ -67,7 +67,6 @@ fn append(app: &AppHandle, menu: &Submenu<Wry>, items: &[Value], checks: &Checks
                     builder = match role {
                         "reload" => builder.accelerator("CmdOrCtrl+R"),
                         "toggleDevTools" => builder.accelerator("Alt+CmdOrCtrl+I"),
-                        "resetZoom" => builder.accelerator("CmdOrCtrl+0"),
                         "zoomIn" => builder.accelerator("CmdOrCtrl+="),
                         "zoomOut" => builder.accelerator("CmdOrCtrl+-"),
                         _ => builder,

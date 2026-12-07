@@ -6,7 +6,6 @@ import { disposeTerm, getTerm } from '../panes/terms'
 import { closeProjectCode } from '../code/lifecycle'
 import { loadLook } from '../look'
 import { answerMcp } from './mcp'
-import type { QuickSend } from '../../shared/api'
 import { getLang, t } from '../../shared/i18n'
 
 const SHELL_COLORS = ['--new', '--dev', '--tunnel', '--db', '--shell']
@@ -1102,23 +1101,6 @@ export async function moveChat(chatId: string, pid: string, branch?: string) {
   }
 }
 
-/** From the quick bar: into a running session, or a fresh session in the project on the bar's model. */
-async function quickSend(p: QuickSend) {
-  if (p.chatId) {
-    await revealChat(p.pid, p.chatId)
-    return void (get().chats[p.chatId]?.busy ? steer(p.chatId, p.text, p.images) : send(p.chatId, p.text, p.images))
-  }
-  if (!get().projects.some((x) => x.id === p.pid)) return toast(t('That project is closed.'))
-  await openProject(p.pid)
-  set({ view: 'sessions' })
-  await newSession(p.pid) // a blank chat, or the one already blank
-  const w = get().ws[p.pid]
-  const chatId = curSession(w)?.panes.map((sid) => w.panes[sid]?.chatId).find(Boolean)
-  if (!chatId) return toast(t('Couldn’t open a chat there.'))
-  if (p.model) setChatModel(p.pid, chatId, p.model)
-  send(chatId, p.text, p.images)
-}
-
 /* ---------- events from main ---------- */
 
 const pendingChatEntries = new Map<string, LogEntry[]>()
@@ -1235,7 +1217,6 @@ export function onEvent(channel: string, payload: any) {
   else if (channel === 'quick:changed') void refreshQuick()
   else if (channel === 'phone:opened') void keepInSessions(payload) // a chat started from Phone access: in the sidebar, the window stays where it is
   else if (channel === 'phone:state') set({ phone: payload })
-  else if (channel === 'quick:send') void quickSend(payload)
   else if (channel === 'prs:changed') refreshPrs()
   else if (channel === 'meetings:open') openMeeting(payload.id)
   else if (channel === 'cal:record') void import('../meetings/Calendar').then((m) => m.record(payload)) // asks first when it isn't about to start
@@ -1250,10 +1231,11 @@ export function onEvent(channel: string, payload: any) {
       const cur = get().meetLive
       set({ meetLive: { vol: { me: '', them: '' }, lines: [], ...(cur?.id === s.id ? cur : {}), ...s } })
     }
-  } else if (channel === 'meeting:level' || channel === 'meeting:warn' || channel === 'meeting:ended') {
+  } else if (channel === 'meeting:level' || channel === 'meeting:warn' || channel === 'meeting:ended' || channel === 'meeting:quiet') {
     const cur = get().meetLive
     if (!cur || cur.id !== payload.id) return
-    if (channel === 'meeting:ended') set({ meetLive: { ...cur, ended: payload.until } })
+    if (channel === 'meeting:ended') set({ meetLive: { ...cur, ended: payload.until, endWhy: payload.why } })
+    else if (channel === 'meeting:quiet') set({ meetLive: { ...cur, quiet: payload.until } })
     else if (channel === 'meeting:warn') set({ meetLive: { ...cur, warn: payload.text, lang: payload.lang ?? cur.lang } }) // lang: it switched by itself
     else set({ meetLevel: { me: payload.me, them: payload.them } })
   } else if (channel === 'meeting:segment') {

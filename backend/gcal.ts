@@ -1,9 +1,9 @@
-import { desktop, notify, power, secrets } from '../sidecar/host'
+import { desktop, power, secrets } from '../sidecar/host'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createHash, randomBytes } from 'node:crypto'
 import { load, save } from './store'
-import { send, showApp } from './chats'
+import { send } from './chats'
 import { getPrefs, setPrefs } from './look'
 import { log } from './log'
 import * as meetings from './meetings'
@@ -241,7 +241,7 @@ export function refresh(): Promise<void> {
   })().finally(() => (reading = null)))
 }
 
-/* ---------- the nudge: 5 minutes before a meeting with a call link, time to read its brief ---------- */
+/* ---------- the nudge: a few minutes before a meeting with a call link (Settings, 2 by default), time to read its brief ---------- */
 
 let nudge: CalEvent | null = null
 const nudged = new Set<string>()
@@ -261,14 +261,13 @@ function check() {
   const recording = !!meetings.current()
   if (nudge && (now >= nudge.end || recording)) setNudge(null)
   if (nudge || recording || getPrefs().calNudge === false || process.platform === 'linux') return // it offers to record: Mac and Windows
-  const e = events.find((x) => x.meetUrl && !nudged.has(x.key) && x.start - 5 * 60_000 <= now && now < Math.min(x.end, x.start + 5 * 60_000))
+  const lead = (getPrefs().calNudgeLead ?? 2) * 60_000
+  const e = events.find((x) => x.meetUrl && !nudged.has(x.key) && x.start - lead <= now && now < Math.min(x.end, x.start + 5 * 60_000))
   if (!e) return
   nudged.add(e.key)
   if (meetings.listMeetings().some((m) => !m.prep && m.event?.key === e.key)) return // recorded already (a restart mid-meeting)
   const ev = eventFor(e.key)!
-  if (!quick.isOpen()) return setNudge(ev)
-  // the quick bar is in use: a notification instead, so what's typed there stays
-  notify({ title: t('{title} starts soon', { title: ev.title }), body: t('Click to see it in Meetings and record it.') }, () => showApp() && send('cal:home', null))
+  setNudge(ev) // over "saved", if the bar is still saying that of the meeting before
 }
 
 /* ---------- the summary on the event ---------- */

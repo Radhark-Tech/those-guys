@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, readFileSync, realpathSync, mkdirSync, rena
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, gitWebUrl, gitStatus, gitCleanBranches, gitBranchGroups } from './git'
+import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, gitWebUrl, gitStatus, gitCleanBranches, gitBranchGroups, gitPullBranch } from './git'
 import { headText } from './files'
 
 vi.mock('../sidecar/host', () => ({ desktop: {} }))
@@ -149,5 +149,35 @@ describe('clean up branches', () => {
     git(r, 'branch', '-q', '-D', 'theirs', 'theirs-merged')
     const g = await gitBranchGroups(r)
     expect([g.local.sort(), g.remote, g.done]).toEqual([['main', 'mine'], ['theirs'], ['done']])
+    expect((await gitBranchGroups(r, true)).local.sort()).toEqual(['done', 'main', 'mine'])
+    // pull without switching: a remote-only branch gets its local one, a local one behind its remote fast-forwards
+    expect(await gitPullBranch(r, 'theirs')).toBeNull()
+    expect(git(r, 'rev-parse', 'theirs')).toEqual(git(r, 'rev-parse', 'origin/theirs'))
+    git(r, 'branch', '-f', 'mine', 'origin/mine~1')
+    expect(await gitPullBranch(r, 'mine')).toBeNull()
+    expect(git(r, 'rev-parse', 'mine')).toEqual(git(r, 'rev-parse', 'origin/mine'))
+    expect(String(git(r, 'branch', '--show-current')).trim()).toBe('main')
+    git(r, 'branch', '-f', 'mine', 'main') // diverged: left alone, with git's reason
+    expect(await gitPullBranch(r, 'mine')).toContain('non-fast-forward')
+    // only ahead (a commit not pushed yet): up to date, and left where it is
+    git(r, 'branch', '-f', 'mine', 'origin/mine')
+    git(r, 'switch', '-q', 'mine')
+    commit('not pushed')
+    git(r, 'switch', '-q', 'main')
+    const ahead = git(r, 'rev-parse', 'mine')
+    expect(await gitPullBranch(r, 'mine')).toBeNull()
+    expect(git(r, 'rev-parse', 'mine')).toEqual(ahead)
+    // a fetch that never reached the remote says so: the FETCH_HEAD left by the one before isn't an answer
+    git(r, 'remote', 'set-url', 'origin', join(tmp, 'gone.git'))
+    expect(await gitPullBranch(r, 'mine')).toBeTruthy()
+    git(r, 'remote', 'set-url', 'origin', o)
+    // on two remotes: origin's, not the first by name
+    git(r, 'update-ref', 'refs/remotes/aaa/both', 'main')
+    git(r, 'update-ref', 'refs/remotes/origin/both', 'origin/mine')
+    expect(await gitPullBranch(r, 'both')).toBeNull()
+    expect(git(r, 'rev-parse', 'both')).toEqual(git(r, 'rev-parse', 'origin/mine'))
+    // a tag named like a branch: the branch keeps its name in the quick list
+    git(r, 'tag', 'mine')
+    expect((await gitBranchGroups(r, true)).local).toContain('mine')
   })
 })
