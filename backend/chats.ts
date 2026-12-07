@@ -3,12 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { desktop, dialog, notify, Window, type Page } from '../sidecar/host'
 import { AGENT_NAME, QUICK, REACTIONS, SHIP_TURN, SOUNDS, isStage, reactionOf, type Sound, MEETING_FILES, MEETINGS_INDEX } from '../shared/types'
 import type { Recap } from '../shared/contracts'
-import type { Account, AgentEvent, ChatMeta, DeskCollection, DeskSource, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
+import type { Account, AgentEvent, ChatMeta, ChromeStatus, DeskCollection, DeskSource, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
 import { load, save, appendLine, appendLineAsync, appending, flushAppends, readLines, dataDir, replaceFile } from './store'
 import { log } from './log'
 import { getAccount, listAccounts } from './accounts'
 import { packFor, toTurns } from './agents/handoff'
-import { claudeOnce, claudeUsage, type Live, type RunOptions } from './agents/claude'
+import { checkChrome, chromeEnabled, claudeOnce, claudeUsage, type Live, type RunOptions } from './agents/claude'
 import { codexOnce, codexUsage, expandCodexSkill } from './agents/codex'
 import { agyOnce } from './agents/antigravity'
 import { runAgent } from './agents/turn'
@@ -20,7 +20,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { getPrefs } from './look'
 import { commandsFor, expandCodexPrompt } from './agents/commands'
-import { execIn, freshPath, pathFor, which, wslOf } from './platform'
+import { execIn, freshPath, isWin, pathFor, which, wslOf } from './platform'
 import { dateLocale, t } from '../shared/i18n'
 import { brief, getBrain } from './brain'
 import { snapshot } from './deskVersions'
@@ -605,12 +605,9 @@ async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: str
   }
   if (cmd === 'chrome') {
     if (!claude) return say(t('/chrome is for Claude chats.'))
-    if (arg === 'off') return update(id, { chrome: false }), say(t('Chrome is off for this chat from the next message.'))
-    update(id, { chrome: true })
-    // what Claude Code's own /chrome does to reconnect: the extension picks this page up and dials back in
-    // ponytail: opens in the default browser; if that isn't Chrome the link has to be opened there by hand
-    void desktop.open('https://clau.de/chrome/reconnect')
-    return say(t('Chrome is on for this chat: the agent reconnects to the extension on your next message. Keep Chrome open with the Claude extension signed in to this account. /chrome off turns it off.'))
+    const status = await chrome(id, arg === 'off' ? 'off' : 'connect')
+    if (status === 'unavailable') return say(t('Claude in Chrome is unavailable for this chat.'))
+    return say(status === 'off' ? t('Chrome is off for this chat from the next message.') : t('Chrome is on for this chat. Finish connecting in Chrome, then return here.'))
   }
   // add-dir
   if (account.provider === 'codex') return say(t('Codex works in the project folder only; /add-dir is for the other agents.'))
@@ -619,6 +616,28 @@ async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: str
   if (!existsSync(dir) || !statSync(dir).isDirectory()) return say(t('No folder at {dir}.', { dir }))
   if (!meta.dirs?.includes(dir)) update(id, { dirs: [...(meta.dirs ?? []), dir] })
   say(t('Added {dir}. The agent can use it from the next message.', { dir }))
+}
+
+export async function chrome(id: string, action?: 'connect' | 'off'): Promise<ChromeStatus> {
+  const meta = all()[id]
+  const account = meta && getAccount(meta.model.accountId)
+  if (account?.provider !== 'claude') return 'unavailable'
+  if (action === 'off') {
+    update(id, { chrome: false })
+    return 'off'
+  }
+  const cwd = cwdOf(meta)
+  if (wslOf(cwd) || (process.platform !== 'darwin' && !isWin)) return 'unavailable'
+  if (action === 'connect') {
+    const url = 'https://clau.de/chrome/reconnect'
+    try {
+      if (isWin) await execIn('cmd.exe', ['/d', '/c', 'start', 'chrome.exe', url], { timeout: 8000 })
+      else await execIn('/usr/bin/open', ['-b', 'com.google.Chrome', url], { timeout: 8000 })
+    } catch { throw new Error(t('Could not open Google Chrome. Check that it is installed.')) }
+    update(id, { chrome: true })
+    return 'unknown' // the browser is now open for the user to connect
+  }
+  return chromeEnabled(account, meta.chrome) ? checkChrome(account, cwd, !!meta.ask) : 'off'
 }
 
 /** /mcp: the CLIs only run it in their terminal UI, so the chat shows a card of the servers to reconnect, sign in or switch. Never stops a running turn. */
@@ -992,6 +1011,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       meta.meetingsAsk ? meetingsNote(meta.meetingsAsk) : '',
       meta.pastTeam ? `Earlier in this chat you led the team "${meta.pastTeam.name}"; that is over. You now work alone: make the changes yourself.` : '',
       desk && meta.desk?.sources?.length ? sourcesNote(meta.desk.sources) : '',
+      opts.typed && !direct ? 'On longer interactive work, briefly tell the user what you are about to check, then share a concrete finding or change of direction as it happens. Keep quick replies and exact-format responses to the requested output.' : '',
       !meta.loop && !meta.lead ? `When a message of the user's needs no answer (an ok, a thanks, good news, a joke), react instead of answering: reply with exactly one of ${REACTIONS.join(' ')} and nothing else, and the app shows it under their message.${account.provider === 'claude' ? ' To react and also say something, call the mcp__loop__React tool, then write the reply.' : ''}` : '',
       meta.loop || meta.projectId === QUICK || getBrain().chats ? brief() : '', // what You knows: always for loops and Desk, for other chats when the user lets them
     ].filter(Boolean).join('\n'),
@@ -1006,6 +1026,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     dirs: desk ? [...new Set([...(meta.dirs ?? []), ...(meta.desk?.sources ?? []).flatMap((x) => x.dir && existsSync(x.dir) ? [x.dir] : [])])] : meta.dirs,
     signal: ctrl.signal,
     emit,
+    onTextDelta: (text) => { if (text && !ctrl.signal.aborted) sendTo('app', 'chat:delta', { chatId: id, text }) },
     onSession: (sid) => update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0 } } }),
     onRateLimit: saveLimit,
     onMcp: (servers) => void send('mcpsrv:status', { projectId: meta.cwd ? id : meta.projectId, accountId: account.id, servers }), // a chat in its own folder lists under its id
@@ -1021,7 +1042,9 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       if (live.mcp) mcps.set(id, { accountId: account.id, cwd, mcp: live.mcp })
       if (run) run.next = async (text, images) => {
         const current = all()[id]
-        if (direct || text.trimStart().startsWith('/') || current.mode !== o.mode || current.model.accountId !== account.id || current.model.model !== o.model || current.model.effort !== o.effort || codexFast(account, current.model.model) !== o.fast || !!current.model.ultracode !== !!o.ultracode) {
+        if (direct || text.trimStart().startsWith('/') || current.mode !== o.mode || current.chrome !== o.chrome ||
+          current.model.accountId !== account.id || current.model.model !== o.model || current.model.effort !== o.effort ||
+          codexFast(account, current.model.model) !== o.fast || !!current.model.ultracode !== !!o.ultracode) {
           ctrl.abort() // settings/commands need a fresh query, not a steer into the old one
           return false
         }

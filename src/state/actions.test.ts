@@ -26,7 +26,7 @@ vi.mock('../panes/terms', () => ({ disposeTerm: () => {} }))
 vi.mock('../look', () => ({ loadLook: async () => {} }))
 vi.mock('./mcp', () => ({ answerMcp: () => {} }))
 vi.mock('../panes/AgentMark', () => ({ AgentLogo: () => null, AgentMark: () => null }))
-import { addPane, boot, focusSide, loadWs, moveTab } from './actions'
+import { addPane, boot, focusSide, loadWs, moveTab, onEvent } from './actions'
 import { get, set, useApp, sideSid, isDraft, type AppState, type Workspace } from './store'
 
 const sess = (id: string) => ({ id, name: id, panes: [], tree: null, focus: null })
@@ -35,6 +35,27 @@ const tick = () => new Promise((r) => setTimeout(r, 0))
 
 beforeAll(async () => {
   await boot()
+})
+
+it('replaces the streamed reply with one complete entry and clears an interrupted preview', async () => {
+  const chatId = 'streaming'
+  set({ chats: { [chatId]: { meta: {} as any, entries: [], busy: true } } })
+  const chat = get().chats[chatId]
+  const delta = (text: string) => onEvent('chat:delta', { chatId, text })
+  delta('Looking')
+  delta(' now.')
+  await vi.waitFor(() => expect(get().liveText[chatId]).toBe('Looking now.'))
+  expect(get().chats[chatId]).toBe(chat)
+  expect(get().chats[chatId].entries).toEqual([])
+  const entry = { t: 'text', text: 'Looking now.', ts: 1 }
+  onEvent('chat:entry', { chatId, entry })
+  delta('The next message')
+  await vi.waitFor(() => expect(get().liveText[chatId]).toBe('The next message'))
+  expect(get().chats[chatId].entries).toEqual([entry])
+  delta(' was interrupted')
+  onEvent('chat:busy', { chatId, busy: false })
+  expect(get().liveText[chatId]).toBeUndefined()
+  expect(get().chats[chatId]).toMatchObject({ busy: false, entries: [entry] })
 })
 
 describe('bug: moveTab leaves old side on Welcome', () => {

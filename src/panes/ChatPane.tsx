@@ -12,8 +12,8 @@ import { FindingsCard, ShippedCard } from './FindingsCard'
 import { ShipDock } from './ShipDock'
 import { AgentPet } from './AgentMark'
 import { EDITS, toolDigest, turnStats } from './digest'
-import { AGENT_NAME, QUICK, SHIP_TURN } from '../../shared/types'
-import type { LogEntry, ModelChoice, PermissionDecision, PlanReply, Question, SlashCommand, Team, WorkflowView, BgTask } from '../../shared/types'
+import { AGENT_NAME, QUICK, SHIP_TURN, reactionOf } from '../../shared/types'
+import type { ChatMeta, ChromeStatus, LogEntry, ModelChoice, PermissionDecision, PlanReply, Question, SlashCommand, Team, WorkflowView, BgTask } from '../../shared/types'
 import type { PastPrompt, Recap } from '../../shared/contracts'
 import { envCmd, shq } from '../../shared/os'
 import { dateLocale, t } from '../../shared/i18n'
@@ -295,7 +295,8 @@ export const md = (text: string): ReactNode[] =>
 // memo: the composer re-renders its pane on every keystroke; the history only changes with its entries
 export const Transcript = memo(function Transcript({ pid, chatId, entries, busy, model, end }: { pid: string; chatId: string; entries: LogEntry[]; busy: boolean; model: ModelChoice; end?: ReactNode }) {
   const fast = useCodexFast(model)
-  const renderEntries = useDeferredValue(entries)
+  const deferredEntries = useDeferredValue(entries)
+  const renderEntries = busy ? entries : deferredEntries
   const cwd = useApp((s) => s.chats[chatId]?.meta.cwd) // where its relative file links point
   // your messages can be edited and resent, except in a worker (read only), a PR's read-only chat and an orchestrator (its workers would lose track)
   const editable = useApp((s) => { const m = s.chats[chatId]?.meta; return !!m && !m.lead && !m.team && m.mode !== 'review' })
@@ -556,11 +557,19 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         </div>
       )}
       {view}
+      {busy && <LiveReply chatId={chatId} follow={() => { if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight }} />}
       {end}
       <Jump scroller={ref} n={renderEntries.filter((e) => e.t === 'text' || e.t === 'tool_start').length} />
     </div>
   )
 })
+
+// Subscribe here so tokens redraw the reply without walking the transcript or the composer.
+function LiveReply({ chatId, follow }: { chatId: string; follow: () => void }) {
+  const text = useApp((s) => s.liveText[chatId] ?? '')
+  useLayoutEffect(() => { if (text) follow() }, [text, follow])
+  return text.trim() && !reactionOf(text) ? <div className="say live-reply" inert>{prose(text)}</div> : null
+}
 
 /** A turn's nodes, kept as they were while nothing it shows changed. ponytail: accounts or the language changing don't redraw ended turns until their next change */
 const Chunk = memo(({ nodes }: { nodes: ReactNode[]; sig: unknown[] }) => <>{nodes}</>, (a, b) => a.sig.length === b.sig.length && a.sig.every((x, i) => Object.is(x, b.sig[i])))
@@ -656,13 +665,14 @@ function Since({ from }: { from?: number }) {
  */
 function ToolRun({ calls, style, live }: { calls: ToolCall[]; style?: object; live: { on: boolean } }) {
   const [open, setOpen] = useState(false)
+  const running = calls.some((c) => !c.r)
   const failed = calls.filter((c) => c.r && !c.r.ok).length
   const head = <>{toolDigest(calls.map((c) => c.name))}{failed > 0 && <span className="er"> · {t('{n} failed', { n: failed })}</span>}</>
   if (live.on && !open)
     return (
       <div style={style} className="trun live">
         <button className="run" aria-expanded={false} onClick={() => setOpen(true)}>
-          <span className="sp" aria-hidden /> {head} <em><Since from={calls[0].ts} /></em>
+          {running ? <span className="sp" aria-hidden /> : <span className="bl">●</span>} {head} {running && <em><Since from={calls[0].ts} /></em>}
         </button>
         <div className="tail">
           {calls.slice(-3).map((c, i, a) => <div key={calls.length - a.length + i} className={c.r ? (c.r.ok ? 'was' : 'was er') : 'now'}>{c.name}({c.summary})</div>)}
@@ -692,20 +702,39 @@ function WorkFold({ names, style, children }: { names: string[]; style?: object;
   )
 }
 
-/** Over the composer while the agent works: the keys that steer, queue and stop it, and how long the turn has run. */
-function WorkKeys({ since }: { since?: number }) {
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    const i = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(i)
-  }, [])
+/** Over the composer while the agent works, even when you're reading farther up. */
+function WorkKeys({ chatId, entries, color, stopping }: { chatId: string; entries: LogEntry[]; color: string; stopping: boolean }) {
+  const writing = useApp((s) => !!s.liveText[chatId]?.trim())
+  const work = useMemo(() => currentWork(entries), [entries])
+  const label = stopping ? t('interrupting…')
+    : work.waiting ? t('Needs you')
+    : writing ? t('Writing…')
+    : work.tool ? toolActivity(work.tool) : t('Working…')
   return (
-    <div className="wkeys">
-      <span><kbd>↵</kbd>{t('steer')}</span><span><kbd>tab</kbd>{t('queue')}</span><span><kbd>esc</kbd>{t('interrupt')}</span>
+    <div className="wkeys" style={{ '--ac': `var(${color})` } as object}>
+      <span className="work-label" data-waiting={work.waiting || undefined} role="status" title={label}><i aria-hidden />{label}</span>
+      {work.since && <span className="el"><Since from={work.since} /></span>}
       <span className="grow" />
-      {since && <span className="el">{dur(now - since)}</span>}
+      <span className="work-key"><kbd>↵</kbd>{t('steer')}</span><span className="work-key"><kbd>tab</kbd>{t('queue')}</span><span className="work-key"><kbd>esc</kbd>{t('interrupt')}</span>
     </div>
   )
+}
+
+function currentWork(entries: LogEntry[]) {
+  const answered = new Set<string>()
+  const finished = new Set<string>()
+  let tool: string | undefined
+  let waiting = false
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i]
+    if (e.t === 'turn_start') return { since: e.ts, tool, waiting }
+    if (e.t === 'turn_end' || e.t === 'error') break
+    if (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done') answered.add(e.reqId)
+    else if (e.t === 'permission' || e.t === 'plan' || (e.t === 'question' && !e.blocked)) waiting ||= !answered.has(e.reqId)
+    else if (e.t === 'tool_result') finished.add(e.id)
+    else if (e.t === 'tool_start' && !finished.has(e.id)) tool ??= e.name
+  }
+  return { waiting }
 }
 
 /** Where the chat went on in a fresh session: open, the brief that session started from. */
@@ -1137,11 +1166,16 @@ const DOING: [RegExp, string][] = [
   [/^Bash$/, t('Running a command')], [/^(Read|NotebookRead)$/, t('Reading')], [/^(Grep|Glob|WebSearch|ToolSearch)$/, t('Searching')],
   [/^WebFetch$/, t('Reading the web')], [/^TodoWrite$/, t('Updating the plan')],
 ]
+const toolActivity = (name: string) => {
+  if (/claude[-_]in[-_]chrome|browser[_:]|playwright/i.test(name)) return t('Using the browser')
+  if (EDITS.has(name)) return t('Editing files')
+  return DOING.find(([r]) => r.test(name))?.[1] ?? name
+}
 const doing = (c: ChatState) => {
   const e = c.entries.findLast((x) => x.t === 'text' || x.t === 'tool_start')
   if (!e) return null
   if (e.t === 'text') return { label: e.text.trim().split('\n')[0], detail: '' }
-  return e.t === 'tool_start' ? { label: DOING.find(([r]) => r.test(e.name))?.[1] ?? e.name, detail: e.summary } : null
+  return e.t === 'tool_start' ? { label: toolActivity(e.name), detail: e.summary } : null
 }
 
 /**
@@ -1303,6 +1337,55 @@ function RecapCard({ r, since, line, onClose }: { r: Recap; since: number; line?
       </dl>
     </div>
   )
+}
+
+function ChromeControl({ meta, focused, busy }: { meta: ChatMeta; focused: boolean; busy: boolean }) {
+  const [status, setStatus] = useState<ChromeStatus>(meta.chrome ? 'unknown' : 'off')
+  const [checking, setChecking] = useState(false)
+  const [action, setAction] = useState(false)
+  const [revision, refresh] = useState(0)
+  useEffect(() => {
+    if (!focused || busy || action) return
+    let alive = true
+    let inFlight = false
+    const check = async () => {
+      if (inFlight) return
+      inFlight = true
+      setChecking(true)
+      try {
+        const result = await call('chats:chrome', meta.id)
+        if (alive) setStatus(result)
+      } catch {
+        if (alive) setStatus('unknown')
+      } finally {
+        inFlight = false
+        if (alive) setChecking(false)
+      }
+    }
+    void check()
+    window.addEventListener('focus', check)
+    return () => { alive = false; window.removeEventListener('focus', check) }
+  }, [meta.id, meta.model.accountId, meta.chrome, focused, busy, action, revision])
+
+  if (status === 'unavailable') return null
+  const change = async (next: 'connect' | 'off') => {
+    setAction(true)
+    try { setStatus(await call('chats:chrome', meta.id, next)) }
+    catch (err) { toast(errText(err)) }
+    finally { setAction(false) }
+  }
+  const label = (checking && focused && !busy) || action ? t('Checking…')
+    : status === 'off' ? t('Connect')
+    : status === 'ready' ? t('Ready')
+    : status === 'reconnect' ? t('Reconnect') : t('Check connection')
+  return <button className="chrome-ctl" data-status={status} disabled={busy || action} aria-haspopup={status === 'off' ? undefined : 'menu'}
+    onClick={(e) => status === 'off' ? void change('connect') : menuAt(e.currentTarget, [
+      { label: t('Check connection'), disabled: checking && focused, onClick: () => refresh((n) => n + 1) },
+      { label: t('Reconnect'), onClick: () => change('connect') },
+      { label: t('Turn off'), onClick: () => change('off') },
+    ], true)}>
+    <i aria-hidden />Chrome · {label}
+  </button>
 }
 
 export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: string; focused: boolean }) {
@@ -1670,7 +1753,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
       <WorkflowBars chatId={chatId} />
       <WorktreeStrip chatId={chatId} busy={busy} />
       <ShipDock chatId={chatId} busy={busy} />
-      {busy && <WorkKeys since={entries.findLast((e) => e.t === 'turn_start')?.ts} />}
+      {busy && <WorkKeys chatId={chatId} entries={entries} color={color} stopping={stopping} />}
       <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})`, ['--tah' as any]: localStorage.getItem(COMP_H) ?? undefined }}>
         <div className="grow" role="separator" title={t('Drag to resize · double-click to reset')}
           onDoubleClick={(e) => { localStorage.removeItem(COMP_H); e.currentTarget.parentElement!.style.removeProperty('--tah') }}
@@ -1817,6 +1900,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
           </button>
           <ModeSwitch stage={readOnly ? undefined : stage} onPick={setStage} agy={agy} />
           <BranchChip pid={pid} chatId={chatId} started={entries.some((e) => e.t === 'user')} />
+          {acct(meta.model.accountId)?.account.provider === 'claude' && <ChromeControl key={meta.model.accountId} meta={meta} focused={focused} busy={busy} />}
           <span className="grow" />
           {dict.bar}
           {busy

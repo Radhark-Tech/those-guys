@@ -479,6 +479,7 @@ function registerIpc() {
   handle('chats:model', (_e, id, model) => chats.setModel(id, ModelChoiceSchema.parse(model)))
   handle('chats:mode', (_e, id, mode) => chats.setMode(id, mode))
   handle('chats:work', (_e, id, mode) => chats.setWork(id, mode))
+  handle('chats:chrome', (_e, id, action) => chats.chrome(id, action))
   handle('chats:title', (_e, id, title) => chats.setTitle(id, title, true))
   handle('chats:interrupt', (_e, id) => chats.interrupt(id))
   handle('chats:stopTask', (_e, id, taskId) => chats.stopTask(id, taskId))

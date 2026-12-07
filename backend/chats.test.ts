@@ -17,7 +17,7 @@ const codexOnce = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ''))
 vi.mock('./agents/codex', () => ({ runCodex, expandCodexSkill, codexOnce }))
 const modelsFor = vi.hoisted(() => vi.fn((): { id: string; efforts: string[]; supportsFast?: boolean }[] => []))
 vi.mock('./agents/models', async (orig) => ({ ...(await orig<object>()), modelsFor }))
-import { answerPermission, artifactPath, attach, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
+import { answerPermission, artifactPath, attach, chrome, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
 import { MEETING_FILES } from '../shared/types'
 
 test('Codex skill commands reach the agent and keep the original command in chat history', async () => {
@@ -132,7 +132,7 @@ describe('chat finalization failures', () => {
   })
 })
 
-it('an idle Claude connection is not busy, reuses the next prompt, and restarts when the model changes', async () => {
+it.each(['model', 'Chrome'] as const)('an idle Claude connection reuses a prompt and restarts when %s changes', async (change) => {
   store.save.mockReset()
   store.appendLine.mockReset()
   const wc = { isDestroyed: () => false, send: vi.fn() }
@@ -167,13 +167,14 @@ it('an idle Claude connection is not busy, reuses the next prompt, and restarts 
     live.onBusy(false)
     expect(getChat(chat.id).busy).toBe(false)
     expect(getChat(chat.id).meta.sessions.a1.seenUpTo).toBe(getChat(chat.id).entries.length)
-    setModel(chat.id, { accountId: 'a1', model: 'other', effort: 'low' })
-    const restart = sendMessage(chat.id, 'new model')
+    if (change === 'model') setModel(chat.id, { accountId: 'a1', model: 'other', effort: 'low' })
+    else expect(await chrome(chat.id, 'off')).toBe('off')
+    const restart = sendMessage(chat.id, 'after changing settings')
     expect(getChat(chat.id).busy).toBe(true) // while the old connection exits, a wait must not see the last reply as this one's
     await restart
     expect(live.signal.aborted).toBe(true)
     expect(runClaude.mock.calls).toHaveLength(calls + 1)
-    expect(runClaude.mock.calls.at(-1)![0].model).toBe('other')
+    expect(runClaude.mock.calls.at(-1)![0]).toMatchObject(change === 'model' ? { model: 'other' } : { chrome: false })
     expect(getChat(chat.id).busy).toBe(false)
   } finally {
     interrupt(chat.id)

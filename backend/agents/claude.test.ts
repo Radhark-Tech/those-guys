@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: vi.fn() }))
-import { chromeByDefault, inbox, planOnly, runClaude, workflowOf, type Live, type RunOptions } from './claude'
+import { checkChrome, chromeByDefault, chromeEnabled, inbox, planOnly, runClaude, workflowOf, type Live, type RunOptions } from './claude'
 import type { AgentEvent } from '../../shared/types'
 
 const msg = (content: string) => ({ type: 'user' as const, message: { role: 'user' as const, content }, parent_tool_use_id: null, session_id: '' })
@@ -9,6 +9,25 @@ const options = (): RunOptions => ({
   account: { id: 'a', provider: 'claude' } as any, model: 'm', effort: 'low', mode: 'default', cwd: '/', prompt: 'hi',
   signal: new AbortController().signal, emit() {}, onSession() {}, onRateLimit() {},
   askPermission: async () => 'deny', askQuestions: async () => null, askPlan: async () => ({ feedback: '' }),
+})
+
+test('streams visible Claude text ahead of the full message and ignores other partial content', async () => {
+  const stream = (delta: object, parent_tool_use_id: string | null = null) => ({
+    type: 'stream_event', parent_tool_use_id, event: { type: 'content_block_delta', delta },
+  })
+  const deltas: string[] = []
+  vi.mocked(query).mockImplementation(((args: any) => (async function* () {
+    expect(args.options.includePartialMessages).toBe(true)
+    yield stream({ type: 'thinking_delta', thinking: 'private' })
+    yield stream({ type: 'text_delta', text: 'worker' }, 'task')
+    yield stream({ type: 'text_delta', text: 'Looking' })
+    yield stream({ type: 'text_delta', text: ' now.' })
+    expect(deltas).toEqual(['Looking', ' now.'])
+    yield { type: 'assistant', message: { content: [{ type: 'text', text: 'Looking now.' }] } }
+  })()) as any)
+  const events: AgentEvent[] = []
+  await runClaude({ ...options(), onTextDelta: (d) => deltas.push(d), emit: (e) => events.push(e) })
+  expect(events).toEqual([{ t: 'text', text: 'Looking now.' }])
 })
 
 test('inbox yields what was pushed, waits for more, and ends on close', async () => {
@@ -247,7 +266,7 @@ test('a command the turn waits for gets no background card; one that outlives it
   expect(bgs.map((b) => [b.id, b.status])).toEqual([['c2', 'running'], ['c2', 'completed']])
 })
 
-test('Claude in Chrome "Enabled by default" turns on CLAUDE_CODE_ENABLE_CFC, which an SDK session needs to connect Chrome', async () => {
+test('Claude in Chrome inherits the account default and honors an explicit per-chat off', async () => {
   const { mkdtempSync, writeFileSync } = await import('node:fs')
   const { join } = await import('node:path')
   const { tmpdir } = await import('node:os')
@@ -258,10 +277,28 @@ test('Claude in Chrome "Enabled by default" turns on CLAUDE_CODE_ENABLE_CFC, whi
   expect(chromeByDefault(account)).toBe(false)
   writeFileSync(join(dir, '.claude.json'), '{"claudeInChromeDefaultEnabled": true}')
   expect(chromeByDefault(account)).toBe(true)
-  let env: any
-  vi.mocked(query).mockImplementation(((args: any) => ((env = args.options.env), (async function* () {
+  let launch: any
+  vi.mocked(query).mockImplementation(((args: any) => ((launch = args.options), (async function* () {
     yield { type: 'result', subtype: 'success', total_cost_usd: 0 }
   })())) as any)
   await runClaude({ ...options(), account })
-  expect(env.CLAUDE_CODE_ENABLE_CFC).toBe('1')
+  expect(launch.env.CLAUDE_CODE_ENABLE_CFC).toBe('1')
+  expect(chromeEnabled(account, false)).toBe(false)
+  await runClaude({ ...options(), account, chrome: false })
+  expect(launch.extraArgs).toEqual({ 'no-chrome': null })
+  expect(launch.env.CLAUDE_CODE_ENABLE_CFC).toBe('0')
+})
+
+test('Chrome readiness requires a browser and a CLI that honors permission checks', async () => {
+  const capabilities = ['mcp_call_result_not_for_model_v1']
+  const request = vi.fn(async () => ({ response: { content: [{ type: 'text', text: '[]' }] } }))
+  vi.mocked(query).mockReturnValue({ initializationResult: async () => ({ capabilities }), request } as any)
+  const { account, cwd } = options()
+  expect(await checkChrome(account, cwd)).toBe('unknown')
+  expect(request).not.toHaveBeenCalled()
+  capabilities.push('mcp_call_check_permissions_v1')
+  expect(await checkChrome(account, cwd)).toBe('reconnect')
+  expect(request).toHaveBeenCalledWith({ subtype: 'mcp_call', tool: 'mcp__claude-in-chrome__list_connected_browsers', check_permissions: true, result_not_for_model: true })
+  request.mockResolvedValueOnce({ response: { content: [{ type: 'text', text: '[{"id":"browser"}]' }] } })
+  expect(await checkChrome(account, cwd)).toBe('ready')
 })

@@ -1103,20 +1103,41 @@ export async function moveChat(chatId: string, pid: string, branch?: string) {
 
 /* ---------- events from main ---------- */
 
-const pendingChatEntries = new Map<string, LogEntry[]>()
+type ChatUpdate = LogEntry | { t: 'text_delta'; text: string }
+const pendingChatEntries = new Map<string, ChatUpdate[]>()
 let chatEntryTimer: ReturnType<typeof setTimeout> | undefined
 function flushChatEntries() {
   if (chatEntryTimer) clearTimeout(chatEntryTimer)
   chatEntryTimer = undefined
   if (!pendingChatEntries.size) return
-  const chats = get().chats
-  const next = { ...chats }
-  for (const [chatId, entries] of pendingChatEntries) {
+  const { chats, liveText } = get()
+  let next = chats
+  const text = { ...liveText }
+  for (const [chatId, updates] of pendingChatEntries) {
     const c = next[chatId]
-    if (c) next[chatId] = { ...c, entries: [...c.entries, ...entries] }
+    if (!c) continue
+    const entries: LogEntry[] = []
+    for (const update of updates) {
+      if (update.t === 'text_delta') {
+        if (c.busy) text[chatId] = (text[chatId] ?? '') + update.text
+      } else {
+        entries.push(update)
+        if (['text', 'turn_start', 'turn_end', 'error', 'react'].includes(update.t)) delete text[chatId]
+      }
+    }
+    if (entries.length) {
+      if (next === chats) next = { ...chats }
+      next[chatId] = { ...c, entries: [...c.entries, ...entries] }
+    }
   }
   pendingChatEntries.clear()
-  if (next !== chats) set({ chats: next })
+  set({ chats: next, liveText: text })
+}
+
+function clearLiveText(chatId: string) {
+  if (!get().liveText[chatId]) return
+  const { [chatId]: _, ...liveText } = get().liveText
+  set({ liveText })
 }
 
 /** A workflow no longer running leaves the bar; a chat no longer busy has none running. */
@@ -1128,27 +1149,23 @@ function dropFlow(chatId: string, id?: string) {
 }
 
 export function onEvent(channel: string, payload: any) {
-  if (channel === 'chat:entry') {
-    if (payload.entry.t === 'user') steered(payload.chatId, payload.entry.text)
-    if (payload.entry.t === 'workflow') dropFlow(payload.chatId, payload.entry.wf.id) // ended: its card is in the chat now
-    if (payload.entry.t === 'bg') { // ended: the log has it now
-      const { [payload.entry.bg.id]: _, ...rest } = get().liveBgs[payload.chatId] ?? {}
-      set({ liveBgs: { ...get().liveBgs, [payload.chatId]: rest } })
+  if (channel === 'chat:entry' || channel === 'chat:delta') {
+    const { chatId } = payload
+    const update: ChatUpdate = channel === 'chat:delta' ? { t: 'text_delta', text: payload.text } : payload.entry
+    if (update.t === 'user') steered(chatId, update.text)
+    if (update.t === 'workflow') dropFlow(chatId, update.wf.id) // ended: its card is in the chat now
+    if (update.t === 'bg') { // ended: the log has it now
+      const { [update.bg.id]: _, ...rest } = get().liveBgs[chatId] ?? {}
+      set({ liveBgs: { ...get().liveBgs, [chatId]: rest } })
     }
-    const urgent = ['permission', 'question', 'plan', 'error', 'turn_end'].includes(payload.entry.t)
-    if (urgent) flushChatEntries()
-    if (!urgent) {
-      const entries = pendingChatEntries.get(payload.chatId) ?? []
-      entries.push(payload.entry as LogEntry)
-      pendingChatEntries.set(payload.chatId, entries)
-      chatEntryTimer ??= setTimeout(flushChatEntries, 16)
-      return
-    }
-    const chats = get().chats
-    const c = chats[payload.chatId]
-    if (c) set({ chats: { ...chats, [payload.chatId]: { ...c, entries: [...c.entries, payload.entry as LogEntry] } } })
+    const pending = pendingChatEntries.get(chatId) ?? []
+    pending.push(update)
+    pendingChatEntries.set(chatId, pending)
+    if (['permission', 'question', 'plan', 'error', 'turn_end'].includes(update.t)) flushChatEntries()
+    else chatEntryTimer ??= setTimeout(flushChatEntries, 16)
     return
   }
+  if (channel === 'chat:busy' && !payload.busy) flushChatEntries()
   const chats = get().chats
   if (channel === 'chat:meta') {
     const c = chats[payload.id]
@@ -1176,7 +1193,7 @@ export function onEvent(channel: string, payload: any) {
     const lf = get().liveFlows
     set({ liveFlows: { ...lf, [payload.chatId]: { ...lf[payload.chatId], [payload.wf.id]: payload.wf } } })
   } else if (channel === 'chat:busy') {
-    if (!payload.busy) dropFlow(payload.chatId), steered(payload.chatId)
+    if (!payload.busy) dropFlow(payload.chatId), steered(payload.chatId), clearLiveText(payload.chatId)
     const c = chats[payload.chatId]
     const pid = c?.meta.projectId
     if (!payload.busy && c?.busy && !c.meta.loop && pid && !get().sides.some((s) => s.pid === pid) && !get().doneTabs.includes(pid)) set({ doneTabs: [...get().doneTabs, pid] })
@@ -1189,7 +1206,7 @@ export function onEvent(channel: string, payload: any) {
   } else if (channel === 'chat:reload') {
     // another computer's longer copy of this chat (sync)
     flushChatEntries()
-    if (chats[payload.chatId]) void call('chats:get', payload.chatId).then((c) => c?.meta && (pendingChatEntries.delete(payload.chatId), set({ chats: { ...get().chats, [payload.chatId]: { ...get().chats[payload.chatId], ...c } } })))
+    if (chats[payload.chatId]) void call('chats:get', payload.chatId).then((c) => c?.meta && (pendingChatEntries.delete(payload.chatId), clearLiveText(payload.chatId), set({ chats: { ...get().chats, [payload.chatId]: { ...get().chats[payload.chatId], ...c } } })))
   } else if (channel === 'sync:arrived') {
     // chats from other computers: into the sidebars of the projects loaded here (the rest get them when opened)
     for (const pid of payload as string[]) if (get().ws[pid]) void syncHistory(pid)

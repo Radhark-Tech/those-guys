@@ -108,6 +108,7 @@ export interface AppState {
   /** Claude workflows still running, per chat by their Workflow call: a bar over the composer follows them (the log keeps only the end) */
   liveFlows: Record<string, Record<string, WorkflowView>>
   liveBgs: Record<string, Record<string, BgTask>> // by chat, then Bash call: background commands still running
+  liveText: Record<string, string> // unsaved assistant text, by chat
   workflows: Workflow[]
   /** The workflow open in its view ('new' = the empty form), and the run shown next to it. */
   wfSel: { id: string | 'new' | null; chatId?: string }
@@ -187,6 +188,7 @@ export const useApp = create<AppState>(() => ({
   phone: null,
   liveFlows: {},
   liveBgs: {},
+  liveText: {},
   workflows: [],
   wfSel: { id: null },
   wfTab: 'flows',

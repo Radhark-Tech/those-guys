@@ -244,6 +244,7 @@ export interface McpServer {
   fixed?: boolean
 }
 export type McpAction = 'reconnect' | 'login' | 'logout' | 'enable' | 'disable'
+export type ChromeStatus = 'off' | 'ready' | 'reconnect' | 'unknown' | 'unavailable'
 
 /** The answer to Claude's ExitPlanMode: implement in one of the Work modes (optionally on another model/account), or keep planning with feedback. */
 export type PlanReply = { implement: true; model?: ModelChoice; team?: string } | { feedback: string }
