@@ -404,7 +404,7 @@ function Nudge({ ev }: { ev: CalEvent }) {
 /* ---------- boot: the parts of the app's state the bar shows ---------- */
 
 // what the bar listens to; the rest (reveals, workflows, sync…) is the app window's
-const EVENTS = new Set(['chat:entry', 'chat:workflow', 'chat:meta', 'chat:busy', 'chat:reload', 'chat:error', 'accounts:changed', 'limits', 'meeting:state', 'meeting:level', 'meeting:warn', 'meeting:ended', 'meeting:quiet', 'meeting:segment', 'cal:nudge'])
+const EVENTS = new Set(['chat:entry', 'chat:delta', 'chat:workflow', 'chat:meta', 'chat:busy', 'chat:reload', 'chat:error', 'accounts:changed', 'limits', 'meeting:state', 'meeting:level', 'meeting:warn', 'meeting:ended', 'meeting:quiet', 'meeting:segment', 'cal:nudge'])
 
 async function look() {
   const prefs = await call('prefs:get')

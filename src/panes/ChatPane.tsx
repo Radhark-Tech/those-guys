@@ -1365,7 +1365,7 @@ function ChromeControl({ meta, focused, busy }: { meta: ChatMeta; focused: boole
     void check()
     window.addEventListener('focus', check)
     return () => { alive = false; window.removeEventListener('focus', check) }
-  }, [meta.id, meta.model.accountId, meta.chrome, focused, busy, action, revision])
+  }, [meta.id, meta.cwd, meta.chrome, focused, busy, action, revision])
 
   if (status === 'unavailable') return null
   const change = async (next: 'connect' | 'off') => {
@@ -1900,7 +1900,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
           </button>
           <ModeSwitch stage={readOnly ? undefined : stage} onPick={setStage} agy={agy} />
           <BranchChip pid={pid} chatId={chatId} started={entries.some((e) => e.t === 'user')} />
-          {acct(meta.model.accountId)?.account.provider === 'claude' && <ChromeControl key={meta.model.accountId} meta={meta} focused={focused} busy={busy} />}
+          {acct(meta.model.accountId)?.account.provider === 'claude' && <ChromeControl key={`${chatId}:${meta.model.accountId}`} meta={meta} focused={focused} busy={busy} />}
           <span className="grow" />
           {dict.bar}
           {busy

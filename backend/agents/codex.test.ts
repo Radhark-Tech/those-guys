@@ -129,6 +129,31 @@ function turnWith(over: Partial<RunOptions>) {
   return { child, requests, events, asked, done, say, started: () => vi.waitFor(() => expect(requests.filter((r) => r.method === 'turn/start')).not.toHaveLength(0)) }
 }
 
+test('Codex keeps completed messages but drops text that arrives after interrupting', async () => {
+  const ctrl = new AbortController()
+  const deltas: string[] = []
+  const { child, requests, events, done, say, started } = turnWith({ signal: ctrl.signal, onTextDelta: (text) => deltas.push(text) })
+  try {
+    await started()
+    const message = (id: string, text: string) => say({ method: 'item/completed', params: { item: { type: 'agentMessage', id, text } } })
+    const delta = (text: string) => say({ method: 'item/agentMessage/delta', params: { itemId: 'last', delta: text } })
+    message('first', 'Checking the results.')
+    delta('An unfinished')
+    await vi.waitFor(() => expect(deltas).toEqual(['An unfinished']))
+    ctrl.abort()
+    await vi.waitFor(() => expect(requests.some((r) => r.method === 'turn/interrupt')).toBe(true))
+    delta(' reply')
+    message('last', 'An unfinished reply')
+    say({ method: 'turn/completed', params: { turn: { status: 'interrupted' } } })
+    await done
+    expect(deltas).toEqual(['An unfinished'])
+    expect(events).toEqual([{ t: 'text', text: 'Checking the results.' }])
+  } finally {
+    if (child.exitCode == null) child.kill()
+    await done
+  }
+})
+
 test.each([[true, 'priority'], [false, 'default'], [undefined, undefined]] as const)('Codex fast=%s sends service tier %s', async (fast, tier) => {
   const { child, requests, done, started } = turnWith({ fast })
   try {

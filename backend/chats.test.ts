@@ -1,6 +1,7 @@
 import { describe, it, expect, test, vi } from 'vitest'
 
-vi.mock('../sidecar/host', () => ({ Window: { ofPage: () => null }, notify: () => {}, desktop: {} }))
+const openExternal = vi.hoisted(() => vi.fn(async (_url: string) => {}))
+vi.mock('../sidecar/host', () => ({ Window: { ofPage: () => null }, notify: () => {}, desktop: { open: openExternal } }))
 const store = vi.hoisted(() => ({ save: vi.fn(), appendLine: vi.fn(), appendLineAsync: vi.fn(async (_f: string, _e: unknown) => {}), flushAppends: vi.fn(async () => {}) }))
 vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: store.save, appendLine: store.appendLine, appendLineAsync: store.appendLineAsync, flushAppends: store.flushAppends, appending: () => false, readLines: () => [], dataDir: () => '/nonexistent-tg-test' }))
 const shipAndWatch = vi.hoisted(() => vi.fn(async () => {}))
@@ -17,8 +18,39 @@ const codexOnce = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ''))
 vi.mock('./agents/codex', () => ({ runCodex, expandCodexSkill, codexOnce }))
 const modelsFor = vi.hoisted(() => vi.fn((): { id: string; efforts: string[]; supportsFast?: boolean }[] => []))
 vi.mock('./agents/models', async (orig) => ({ ...(await orig<object>()), modelsFor }))
-import { answerPermission, artifactPath, attach, chrome, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
+import { answerPermission, artifactPath, attach, attachQuick, chrome, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, workingCount } from './chats'
 import { MEETING_FILES } from '../shared/types'
+
+test('live reply text reaches both desktop windows without entering the chat log', async () => {
+  const app = { destroyed: false, send: vi.fn() }
+  const quick = { destroyed: false, send: vi.fn() }
+  attach(app as any)
+  attachQuick(quick as any)
+  try {
+    setProjectResolver(() => '/p')
+    const chat = createChat('p', { accountId: 'a1', model: 'm', effort: 'low' })
+    runClaude.mockImplementationOnce(async (o: any) => {
+      o.onTextDelta('Streaming')
+      o.emit({ t: 'text', text: 'Streaming finished.' })
+      o.emit({ t: 'turn_end' })
+    })
+    await sendMessage(chat.id, 'Check')
+    for (const page of [app, quick]) expect(page.send).toHaveBeenCalledWith('chat:delta', { chatId: chat.id, text: 'Streaming' })
+    expect(getChat(chat.id).entries.filter((e) => e.t === 'text')).toEqual([{ t: 'text', text: 'Streaming finished.', ts: expect.any(Number) }])
+  } finally { attachQuick(null) }
+})
+
+test('the Claude /chrome command still opens the reconnect page on Linux', async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  Object.defineProperty(process, 'platform', { value: 'linux' })
+  try {
+    setProjectResolver(() => '/p')
+    const chat = createChat('p', { accountId: 'a1', model: 'm', effort: 'low' })
+    await sendMessage(chat.id, '/chrome')
+    expect(openExternal).toHaveBeenCalledWith('https://clau.de/chrome/reconnect')
+    expect(getChat(chat.id).meta.chrome).toBe(true)
+  } finally { Object.defineProperty(process, 'platform', platform) }
+})
 
 test('Codex skill commands reach the agent and keep the original command in chat history', async () => {
   store.save.mockReset()

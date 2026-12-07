@@ -383,7 +383,7 @@ export function runCodex(o: RunOptions): Promise<void> {
       summaries.set(it.id, tool.summary)
       o.emit({ t: 'tool_start', id: it.id, ...tool })
     } else if (method === 'item/completed' && it) {
-      if (it.type === 'agentMessage') { if (it.text?.trim()) o.emit({ t: 'text', text: it.text }) }
+      if (it.type === 'agentMessage') { if (!o.signal.aborted && it.text?.trim()) o.emit({ t: 'text', text: it.text }) }
       else if (it.type === 'plan') plan = it.text ?? ''
       else if (!SILENT.has(it.type)) {
         const out = String(it.aggregatedOutput ?? '').trim()
@@ -391,8 +391,9 @@ export function runCodex(o: RunOptions): Promise<void> {
         const summary = it.type === 'commandExecution' ? `exit ${it.exitCode ?? '?'}${out ? ' · ' + out.split('\n')[0].slice(0, 120) : ''}` : it.status ?? 'done'
         o.emit({ t: 'tool_result', id: it.id, ok, summary })
       }
-    } else if (method === 'item/agentMessage/delta' && typeof p?.delta === 'string') o.onTextDelta?.(p.delta)
-    else if (method === 'turn/plan/updated' && Array.isArray(p?.plan)) o.emit({ t: 'steps', items: p.plan.map((x: any) => planStep(String(x.step ?? ''), x.status)) })
+    } else if (method === 'item/agentMessage/delta') {
+      if (!o.signal.aborted && typeof p?.delta === 'string') o.onTextDelta?.(p.delta)
+    } else if (method === 'turn/plan/updated' && Array.isArray(p?.plan)) o.emit({ t: 'steps', items: p.plan.map((x: any) => planStep(String(x.step ?? ''), x.status)) })
     else if (method === 'thread/tokenUsage/updated') {
       lastInput = p.tokenUsage?.last?.inputTokens ?? lastInput
       window = p.tokenUsage?.modelContextWindow ?? window

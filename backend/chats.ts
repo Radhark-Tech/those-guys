@@ -20,7 +20,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { getPrefs } from './look'
 import { commandsFor, expandCodexPrompt } from './agents/commands'
-import { execIn, freshPath, isWin, pathFor, which, wslOf } from './platform'
+import { execIn, freshPath, pathFor, which, wslOf } from './platform'
 import { dateLocale, t } from '../shared/i18n'
 import { brief, getBrain } from './brain'
 import { snapshot } from './deskVersions'
@@ -627,12 +627,13 @@ export async function chrome(id: string, action?: 'connect' | 'off'): Promise<Ch
     return 'off'
   }
   const cwd = cwdOf(meta)
-  if (wslOf(cwd) || (process.platform !== 'darwin' && !isWin)) return 'unavailable'
+  if (wslOf(cwd)) return 'unavailable'
   if (action === 'connect') {
     const url = 'https://clau.de/chrome/reconnect'
     try {
-      if (isWin) await execIn('cmd.exe', ['/d', '/c', 'start', 'chrome.exe', url], { timeout: 8000 })
-      else await execIn('/usr/bin/open', ['-b', 'com.google.Chrome', url], { timeout: 8000 })
+      if (process.platform === 'win32') await execIn('cmd.exe', ['/d', '/c', 'start', 'chrome.exe', url], { timeout: 8000 })
+      else if (process.platform === 'darwin') await execIn('/usr/bin/open', ['-b', 'com.google.Chrome', url], { timeout: 8000 })
+      else await desktop.open(url)
     } catch { throw new Error(t('Could not open Google Chrome. Check that it is installed.')) }
     update(id, { chrome: true })
     return 'unknown' // the browser is now open for the user to connect
@@ -1026,7 +1027,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     dirs: desk ? [...new Set([...(meta.dirs ?? []), ...(meta.desk?.sources ?? []).flatMap((x) => x.dir && existsSync(x.dir) ? [x.dir] : [])])] : meta.dirs,
     signal: ctrl.signal,
     emit,
-    onTextDelta: (text) => { if (text && !ctrl.signal.aborted) sendTo('app', 'chat:delta', { chatId: id, text }) },
+    onTextDelta: (text) => { if (text && !ctrl.signal.aborted) send('chat:delta', { chatId: id, text }) },
     onSession: (sid) => update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0 } } }),
     onRateLimit: saveLimit,
     onMcp: (servers) => void send('mcpsrv:status', { projectId: meta.cwd ? id : meta.projectId, accountId: account.id, servers }), // a chat in its own folder lists under its id
