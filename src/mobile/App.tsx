@@ -6,7 +6,7 @@ import { AGENT_NAME, DARK_THEMES, LIGHT_THEMES, QUICK, type Surfaces } from '../
 import { computerLook, getSkin, setComputerLook, setSkin, type Look } from './skin'
 import { PAIR, type LinkState } from './link'
 import { ago, cached, canDictate, extOf, fetchBlob, imgUrl, isImage, keep, link, md, meetUrl, mimeOf, outUrl, size, upload, useBlobUrl, useDictation, useLive } from './data'
-import { dateLocale, t } from '../../shared/i18n'
+import { dateLocale, limitLabel, t } from '../../shared/i18n'
 import logo from './logo.png'
 
 type Project = { id: string; name: string; color: string }
@@ -846,13 +846,13 @@ function Usage() {
                 const v = l.utilization != null ? Math.round(l.utilization * 100) : null
                 return (
                   <span key={l.kind} className="bar">
-                    <span className="k">{l.kind.replace('five_hour', '5h').replace('seven_day', t('week'))}</span>
+                    <span className="k">{limitLabel(l.kind)}</span>
                     <span className="track"><i style={{ width: `${v ?? 0}%`, background: v != null && v >= 90 ? 'var(--err)' : v != null && v >= 70 ? 'var(--warn)' : 'var(--brand)' }} /></span>
                     <b>{v != null ? `${v}%` : l.status}</b>
                     {l.resetsAt && <span className="m">{t('resets {date}', { date: new Date(l.resetsAt * 1000).toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }) })}</span>}
                   </span>
                 )
-              }) : <span className="m">{a.provider === 'opencode' || a.provider === 'antigravity' ? t('No plan limits reported.') : t('Shows up after the first reply.')}</span>}
+              }) : <span className="m">{a.provider === 'opencode' ? t('No plan limits reported.') : t('Shows up after the first reply.')}</span>}
             </span>
           </div>
         )

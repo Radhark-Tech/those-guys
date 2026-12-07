@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { save } from '../store'
-import { agySweep, parseModels, runAntigravity, writeRules } from './antigravity'
+import { agySweep, parseModels, parseUsage, runAntigravity, writeRules } from './antigravity'
 import type { Live, RunOptions } from './claude'
 import type { AgentEvent } from '../../shared/types'
 
@@ -228,5 +228,39 @@ test('`agy models` groups each model\'s levels into its efforts', () => {
     { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', description: 'Gemini 3.8 Flash, 1M context.', efforts: ['low', 'high'], contextWindow: 1_000_000 },
     { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', description: 'Claude Opus 5.5, 1M context.', efforts: ['low'], contextWindow: 1_000_000 },
     { id: 'gpt-oss-120b', label: 'GPT-OSS 120B', description: 'GPT-OSS 120B, 200k context.', efforts: ['medium'], contextWindow: 200_000 },
+  ])
+})
+
+test('`agy usage --json` maps remaining_fraction to utilization, orders 5h before weekly, and drops epoch-0 resets', () => {
+  const raw = JSON.stringify({
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini Models',
+            buckets: [
+              { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.96, reset_time: '2026-12-14T15:46:54Z' },
+              { id: 'gemini-5h', window: '5h', remaining_fraction: 0.9, reset_time: '2026-12-07T20:46:54Z' },
+            ],
+          },
+          {
+            name: 'Claude and GPT models',
+            buckets: [
+              { id: '3p-weekly', window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+              { id: '3p-5h', window: '5h', remaining_fraction: 0, reset_time: '2026-12-07T21:00:00Z' },
+            ],
+          },
+        ],
+      },
+    },
+  })
+  const rows = parseUsage(raw, 'agy')
+  expect(rows.map((r) => [r.kind, Math.round(r.utilization! * 100), r.resetsAt, r.status])).toEqual([
+    ['gemini-5h', 10, Date.parse('2026-12-07T20:46:54Z') / 1000, 'allowed'],
+    ['gemini-weekly', 4, Date.parse('2026-12-14T15:46:54Z') / 1000, 'allowed'],
+    ['3p-5h', 100, Date.parse('2026-12-07T21:00:00Z') / 1000, 'rejected'],
+    ['3p-weekly', 0, undefined, 'allowed'],
   ])
 })

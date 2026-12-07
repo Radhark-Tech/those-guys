@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { setPref, useCodexFastPref } from '../chrome/Onboarding'
 import { AgentLogo } from './AgentMark'
-import { useApp, acct, acctName, acctLogo, acctColor, effortLabel, toast, get, pickedModels, setPickedModels, shownModels } from '../state/store'
+import { useApp, acct, acctName, acctLogo, acctColor, effortLabel, toast, get, pickedModels, setPickedModels, shownModels, limitsOf } from '../state/store'
 import { closePop, openMenu, confirmDlg } from '../ui'
 import { call } from '../api'
 import { addPane, refreshAccounts, updateAgent } from '../state/actions'
 import { AGENT_NAME, type ModelChoice, type ModelInfo, type PermissionMode, type Provider } from '../../shared/types'
-import { t } from '../../shared/i18n'
+import { limitLabel, t } from '../../shared/i18n'
 
 const SHIELD = 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z'
 /** Each mode: its label, a one-line hint under it, the full story on hover, its icon. */
@@ -46,14 +46,15 @@ const modelsOf = (a: Entry | undefined, latest?: boolean): ModelInfo[] => {
 }
 
 /** One column per choice (agent, model, effort, permissions); each click applies at once. Build/Plan/Review stays in the composer. */
-export function ModelPicker({ value, onPick, work, onWork, latest }: { value: ModelChoice | null; onPick: (m: ModelChoice) => void; work?: PermissionMode; onWork?: (m: PermissionMode) => void; latest?: boolean }) {
-  const accounts = useApp((s) => s.accounts)
+export function ModelPicker({ value, onPick, work, onWork, latest, exclude }: { value: ModelChoice | null; onPick: (m: ModelChoice) => void; work?: PermissionMode; onWork?: (m: PermissionMode) => void; latest?: boolean; exclude?: Provider[] }) {
+  const allAccounts = useApp((s) => s.accounts)
+  const accounts = exclude?.length ? allAccounts.filter((a) => !exclude.includes(a.account.provider)) : allAccounts
   const fast = useCodexFastPref()
   const limits = useApp((s) => s.limits)
   const outdated = useApp((s) => s.outdated)
   // the popover's props are a snapshot, so the picker tracks what's been chosen itself
   const [sel, setSel] = useState(value)
-  const [hi, setHi] = useState(value?.accountId ?? accounts[0]?.account.id)
+  const [hi, setHi] = useState(value?.accountId && accounts.some((a) => a.account.id === value.accountId) ? value.accountId : accounts[0]?.account.id)
   const [wk, setWk] = useState(work)
   const [older, setOlder] = useState(false)
   // a sheet over the Model, Effort and Permissions columns: adding an account, or models to an OpenCode one
@@ -146,20 +147,21 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
   }
   /** The fuller of an account's limits, for the ring by its name. */
   const usedOf = (id: string) => {
-    const u = Math.max(...(['five_hour', 'seven_day'] as const).map((k) => limits[`${id}:${k}`]?.utilization ?? -1))
-    return u < 0 ? null : Math.min(100, Math.round(u * 100))
+    const vals = limitsOf(limits, id).map((l) => l.utilization!)
+    return vals.length ? Math.min(100, Math.round(Math.max(...vals) * 100)) : null
   }
-  const bars = (id: string) =>
-    (['five_hour', 'seven_day'] as const).map((k) => {
-      const u = limits[`${id}:${k}`]?.utilization
-      if (u == null) return null
-      const used = Math.min(100, Math.round(u * 100)) // as used, like the status bar's
+  const barLabel = (k: string) =>
+    k === 'five_hour' ? t('5 hours') : k === 'seven_day' ? t('Weekly') : limitLabel(k)
+  const bars = (id: string) => {
+    return limitsOf(limits, id).map((l) => {
+      const used = Math.min(100, Math.round(l.utilization! * 100)) // as used, like the status bar's
       return (
-        <span key={k} className={`ubar${used > 70 ? ' hot' : ''}`} style={{ ['--v' as any]: `${used}%` }}>
-          <small>{k === 'five_hour' ? t('5 hours') : t('Weekly')}</small><small>{t('{n}% used', { n: used })}</small><em />
+        <span key={l.kind} className={`ubar${used > 70 ? ' hot' : ''}`} style={{ ['--v' as any]: `${used}%` }}>
+          <small>{barLabel(l.kind)}</small><small>{t('{n}% used', { n: used })}</small><em />
         </span>
       )
     })
+  }
 
   return (
     <div className="mpick" style={sel ? { ['--ac' as any]: `var(${acctColor(sel.accountId)})` } : undefined}>
@@ -170,7 +172,6 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
             const { account: a } = entry
             const models = listOf(entry)
             const on = sel?.accountId === a.id
-            const agy = a.provider === 'antigravity'
             return (
               <div key={a.id}>
                 <button className={`arow${a.id === hi ? ' hi' : ''}${on ? ' on' : ''}`} style={{ ['--c' as any]: `var(${acctColor(a.id)})` }}
@@ -193,7 +194,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
                   ) : <b className="agt">{acctName(a.id)}</b>}
                   {!on && usedOf(a.id) != null && <span className={`uring${usedOf(a.id)! > 70 ? ' hot' : ''}`} style={{ ['--v' as any]: usedOf(a.id) }} title={t('{n}% used', { n: usedOf(a.id)! })} />}
                 </button>
-                {on && (agy ? <span className="nobar">{t("No usage numbers: agy doesn't report limits or cost")}</span> : bars(a.id))}
+                {on && bars(a.id)}
               </div>
             )
           })}
@@ -205,7 +206,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest }: { value: Mo
           <div className="msheet">
             <div className="msh"><button className="mback" onClick={() => setSheet(null)} aria-label={t('Back')}><Ic d={BACK} /></button><b>{t('Add an account')}</b></div>
             <div className="maccts">
-              {PROVIDERS.map(([p, blurb]) => p === 'antigravity' && hasAgy ? ( // agy signs in one Google account per user
+              {PROVIDERS.filter(([p]) => !exclude?.includes(p)).map(([p, blurb]) => p === 'antigravity' && hasAgy ? ( // agy signs in one Google account per user
                 <div key={p} className="macct" role="button" tabIndex={0} onClick={() => void reconnectAgy()} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void reconnectAgy() } }} title={t('Log in')}>
                   <span className="mlogo"><AgentLogo provider={p} /></span>
                   <b>{AGENT_NAME[p]}</b>

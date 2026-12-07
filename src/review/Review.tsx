@@ -14,7 +14,7 @@ import { parseDiff, findFile, fileKey, reviewBody, withLines, excerpt, zoomAt, t
 import { Ask } from './Ask'
 import { ContextFrom, ContextPick, FromList, ITEM, ScoreRow, shareScorecard, useSourcesTip } from './Scorecard'
 import { itemKey, type CardItem, type ItemKind } from '../../shared/scorecard'
-import { prPid, searchWords, suggestionKey, type ContextSource, type Suggestion, type LineComment, type ModelChoice, type Pr, type PrDetail, type ReviewEvent, type ReviewGuide, type GuideInstruction, type ReviewLesson, type ReviewMemory, type ReviewState, type TestMode } from '../../shared/types'
+import { prPid, searchWords, suggestionKey, type ContextSource, type Suggestion, type LineComment, type ModelChoice, type Pr, type PrDetail, type Provider, type ReviewEvent, type ReviewGuide, type GuideInstruction, type ReviewLesson, type ReviewMemory, type ReviewState, type TestMode } from '../../shared/types'
 import { t, dateLocale, getLang, LANGS, type Lang } from '../../shared/i18n'
 
 type Tab = 'overview' | 'guide' | 'diff' | 'test'
@@ -104,10 +104,12 @@ function Md({ text }: { text: string }) {
   const html = useMemo(() => DOMPurify.sanitize(marked.parse(text, { gfm: true, async: false }) as string), [text])
   return <div className="mdbody" onClick={external} dangerouslySetInnerHTML={{ __html: html }} />
 }
+const NO_AGY: Provider[] = ['antigravity']
 /** The agent the guide and reviews run with: the one last picked in Review, else the default. */
 const savedModel = () => {
   const k = stored<ModelChoice>(MODEL_KEY)
-  return k && acct(k.accountId) ? k : defaultModel()
+  const a = k && acct(k.accountId)
+  return k && a && a.account.provider !== 'antigravity' ? k : defaultModel(NO_AGY)
 }
 const PEN = 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z'
 const prKey = (p: { repo: string; number: number }) => `${p.repo}#${p.number}`
@@ -543,7 +545,7 @@ function FilterMenu({ q, authors, set }: { q: string; authors: string[]; set: (q
 function ModelButton({ model, setModel }: { model: ModelChoice | null; setModel: (m: ModelChoice) => void }) {
   return (
     <button className="agent" title={t('The agent that writes the guide and tests the PR')}
-      onClick={(e) => popAt(e.currentTarget, <ModelPicker latest value={model} onPick={(x) => (setModel(x), keep(MODEL_KEY, x))} />)}>
+      onClick={(e) => popAt(e.currentTarget, <ModelPicker latest exclude={NO_AGY} value={model} onPick={(x) => (setModel(x), keep(MODEL_KEY, x))} />)}>
       <span className="ag">{model && acctLogo(model.accountId)}</span>
       <span className="agt"><small>{model ? `${modelLabel(model)} · ${effortLabel(model.effort).toLowerCase()}` : t('Pick an agent')}</small></span>
       <Ic d="M6 9l6 6 6-6" />
@@ -1023,20 +1025,56 @@ function FileRow({ f, done, on, onClick }: { f: DiffFile; done: boolean; on?: bo
   )
 }
 
+const DRAFT_KEY = 'tg.prInsDraft'
+type InsDraft = { note: string; save: boolean }
+const draftKey = (repo: string, n?: number) => (n === undefined ? repo : `${repo}#${n}`)
+const readDraft = (k: string): InsDraft => stored<Record<string, InsDraft>>(DRAFT_KEY)?.[k] ?? { note: '', save: false }
+const keepDraft = (k: string, d: InsDraft) => {
+  const all = { ...(stored<Record<string, InsDraft>>(DRAFT_KEY) ?? {}) }
+  if (d.note || d.save) all[k] = d
+  else delete all[k]
+  keep(DRAFT_KEY, all)
+}
+
 /**
  * Custom instructions for the agent that writes the guide: the repo's saved ones, each sent while ticked, and an optional
  * one for this run, saved for the repo when asked; for a review, the repo's memory too. `children` sit left of the run button.
  */
 function Instructions({ repo, n, label, icon, disabled, memory, run, children }: { repo: string; n?: number; label: string; icon: string; disabled?: boolean; memory?: boolean; run: (note: string) => void; children?: ReactNode }) {
+  const dk = draftKey(repo, n)
   const [list, setList] = useState<GuideInstruction[]>([])
-  const [note, setNote] = useState('')
-  const [save, setSave] = useState(false)
+  const [draft, setDraft] = useState<InsDraft>(() => readDraft(dk))
+  const [saving, setSaving] = useState(false)
+  useEffect(() => setDraft(readDraft(dk)), [dk])
   useEffect(() => void call('prs:instructions', repo).then(setList, () => {}), [repo])
-  const put = (l: GuideInstruction[]) => (setList(l), call('prs:setInstructions', repo, l))
+  const update = (patch: Partial<InsDraft>) => setDraft((cur) => {
+    const next = { ...cur, ...patch }
+    keepDraft(dk, next)
+    return next
+  })
+  const put = (l: GuideInstruction[]) => {
+    const prev = list
+    setList(l)
+    return call('prs:setInstructions', repo, l).catch((e) => (setList(prev), Promise.reject(e)))
+  }
   const go = async () => {
-    const v = note.trim()
-    if (v && save) await put([...list, { text: v, on: true }]).catch((e) => toast(errText(e))) // saved before the run reads it
-    run(save ? '' : v)
+    if (saving) return
+    const v = draft.note.trim()
+    let saved = false
+    if (v && draft.save) {
+      setSaving(true)
+      try {
+        await put([...list, { text: v, on: true }]) // saved before the run reads it
+        saved = true
+      } catch (e) {
+        toast(errText(e))
+        return
+      } finally {
+        setSaving(false)
+      }
+    }
+    update({ note: '', save: false })
+    run(saved ? '' : v)
   }
   return (
     <div className="rins">
@@ -1056,11 +1094,11 @@ function Instructions({ repo, n, label, icon, disabled, memory, run, children }:
       {n !== undefined && <ContextPick repo={repo} n={n} />}
       {memory && <Memory repo={repo} />}
       <div className="rinsbox">
-        <textarea value={note} rows={3} placeholder={t('Custom instructions (optional), like: focus on the migration, skip the generated client')} onChange={(e) => setNote(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !disabled && (e.preventDefault(), void go())} />
-        <label className="wchk"><input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />{t('Save for {repo}', { repo })}</label>
+        <textarea value={draft.note} rows={3} placeholder={t('Custom instructions (optional), like: focus on the migration, skip the generated client')} onChange={(e) => update({ note: e.target.value })}
+          onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !disabled && !saving && (e.preventDefault(), void go())} />
+        <label className="wchk"><input type="checkbox" checked={draft.save} onChange={(e) => update({ save: e.target.checked })} />{t('Save for {repo}', { repo })}</label>
       </div>
-      <div className="rrow">{children}<button className="ib go" style={{ ['--c' as any]: 'var(--text)' }} disabled={disabled} onClick={() => void go()}><Ic d={icon} />{label}</button></div>
+      <div className="rrow">{children}<button className="ib go" style={{ ['--c' as any]: 'var(--text)' }} disabled={disabled || saving} onClick={() => void go()}><Ic d={icon} />{label}</button></div>
     </div>
   )
 }

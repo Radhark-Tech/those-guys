@@ -1,3 +1,4 @@
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useApp, get, set, acctIcon, modelLabel, effortLabel, defaultModel, shown, effortsOf, lowest, shownModels } from '../state/store'
 import { onEvent, loadChat, send, steer, recordEvent, applyTheme, applyDark, applyLight } from '../state/actions'
@@ -221,17 +222,32 @@ function Pill({ now, time, alert, status, open }: { now: number; time: string; a
   const live = useApp((s) => s.meetLive)!
   const ref = useRef<HTMLDivElement>(null)
   useFit(ref, true)
+  // a press that moves drags the bar (the window moves, main keeps the spot); one that doesn't opens it
+  const press = useRef<{ x: number; y: number } | null>(null)
+  const dragged = useRef(false)
   return (
-    <div className="qpill" ref={ref} title={t('Click to open')} onClick={(e) => !(e.target as Element).closest('button') && open()}>
+    <div className="qpill" ref={ref} title={t('Click to open, drag to move')}
+      onPointerDown={(e) => { dragged.current = false; press.current = e.button === 0 && !(e.target as Element).closest('button') ? { x: e.screenX, y: e.screenY } : null }}
+      onPointerMove={(e) => {
+        const p = press.current
+        if (!p || !(e.buttons & 1) || Math.hypot(e.screenX - p.x, e.screenY - p.y) < 4) return
+        press.current = null
+        dragged.current = true
+        void getCurrentWindow().startDragging().catch(() => {})
+      }}
+      onPointerUp={() => (press.current = null)}
+      onClick={(e) => !dragged.current && !(e.target as Element).closest('button') && open()}>
       {alert ? <Alert now={now} /> : live.status === 'paused' ? <>
         <span className="dot off" /><span className="msg">{t('Paused')} · {time}</span>
         <button className="qbtn" onClick={() => call('meetings:pause', false)}>{PLAY}{t('Resume')}</button>
         <StopBtn />
+        <button className="qib" title={t('Hide the bar (it keeps recording)')} aria-label={t('Hide the bar')} onClick={hide}>{X}</button>
       </> : <>
         <span className={`dot${live.status === 'recording' ? '' : ' off'}`} />
         {status ? <span className="msg">{status}</span> : <><span className="time">{time}</span><Levels /></>}
         {live.status === 'recording' && <button className="qib" title={t('Pause')} aria-label={t('Pause')} onClick={() => call('meetings:pause', true)}>{PAUSE}</button>}
         <StopBtn disabled={live.status === 'stopping'} />
+        <button className="qib" title={t('Hide the bar (it keeps recording)')} aria-label={t('Hide the bar')} onClick={hide}>{X}</button>
       </>}
     </div>
   )
@@ -404,7 +420,7 @@ function Nudge({ ev }: { ev: CalEvent }) {
 /* ---------- boot: the parts of the app's state the bar shows ---------- */
 
 // what the bar listens to; the rest (reveals, workflows, sync…) is the app window's
-const EVENTS = new Set(['chat:entry', 'chat:workflow', 'chat:meta', 'chat:busy', 'chat:reload', 'chat:error', 'accounts:changed', 'limits', 'meeting:state', 'meeting:level', 'meeting:warn', 'meeting:ended', 'meeting:quiet', 'meeting:segment', 'cal:nudge'])
+const EVENTS = new Set(['chat:entry', 'chat:delta', 'chat:workflow', 'chat:meta', 'chat:busy', 'chat:reload', 'chat:error', 'accounts:changed', 'limits', 'meeting:state', 'meeting:level', 'meeting:warn', 'meeting:ended', 'meeting:quiet', 'meeting:segment', 'cal:nudge'])
 
 async function look() {
   const prefs = await call('prefs:get')

@@ -1,7 +1,7 @@
 import { createContext, createElement, useContext } from 'react'
 import { AgentLogo, AgentMark } from '../panes/AgentMark'
 import { create } from 'zustand'
-import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, RateLimit, Task, Team, Workflow, WorkflowView, BgTask, InboxItem, LoopState, Brain, DeskCollection } from '../../shared/types'
+import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meeting, MeetingLang, MeetingState, ModelChoice, ModelInfo, Outdated, Pr, Project, Provider, RateLimit, Task, Team, Workflow, WorkflowView, BgTask, InboxItem, LoopState, Brain, DeskCollection } from '../../shared/types'
 import { isNode, leaves, without, type Node } from '../panes/tree'
 import { AGENT_NAME, CONSOLE, prPid, treePid } from '../../shared/types'
 import { t } from '../../shared/i18n'
@@ -108,6 +108,7 @@ export interface AppState {
   /** Claude workflows still running, per chat by their Workflow call: a bar over the composer follows them (the log keeps only the end) */
   liveFlows: Record<string, Record<string, WorkflowView>>
   liveBgs: Record<string, Record<string, BgTask>> // by chat, then Bash call: background commands still running
+  liveText: Record<string, string> // unsaved assistant text, by chat
   workflows: Workflow[]
   /** The workflow open in its view ('new' = the empty form), and the run shown next to it. */
   wfSel: { id: string | 'new' | null; chatId?: string }
@@ -187,6 +188,7 @@ export const useApp = create<AppState>(() => ({
   phone: null,
   liveFlows: {},
   liveBgs: {},
+  liveText: {},
   workflows: [],
   wfSel: { id: null },
   wfTab: 'flows',
@@ -418,17 +420,23 @@ export function toast(msg: string, undo?: () => void, label?: string) {
 }
 
 const MODEL_KEY = 'tg.model'
-export function defaultModel(): ModelChoice | null {
+export function defaultModel(exclude?: Provider[]): ModelChoice | null {
   try {
     const m = JSON.parse(localStorage.getItem(MODEL_KEY) ?? 'null') as ModelChoice | null
-    if (m && acct(m.accountId)) return m
+    const a = m && acct(m.accountId)
+    if (m && a && !exclude?.includes(a.account.provider)) return m
   } catch {}
-  const first = get().accounts[0]
+  const first = get().accounts.find((a) => !exclude?.includes(a.account.provider))
   if (!first) return null
   const model = first.models[0]
   return { accountId: first.account.id, model: model.id, effort: model.efforts.includes('high') ? 'high' : model.efforts[0] ?? 'medium' }
 }
 /** Most capable first: Auto tries Claude's accounts, then Codex's, Antigravity's, OpenCode's. */
+/** The limits that say how full an account is: its 5-hour and weekly windows, or every one it reports when it has neither (agy's per-group buckets). */
+export function limitsOf(limits: Record<string, RateLimit>, id: string): RateLimit[] {
+  const std = ['five_hour', 'seven_day'].map((k) => limits[`${id}:${k}`]).filter((l) => l?.utilization != null)
+  return std.length ? std : Object.values(limits).filter((l) => l.accountId === id && l.utilization != null)
+}
 const RANK: Record<string, number> = { claude: 0, codex: 1, antigravity: 2, opencode: 3 }
 /**
  * Desk's Auto: the most capable agent with room left today, on its account that used the least (its 5-hour window, or its
@@ -438,8 +446,8 @@ const RANK: Record<string, number> = { claude: 0, codex: 1, antigravity: 2, open
 export function autoModel(): { model: ModelChoice; why: string } | null {
   const { accounts, limits } = get()
   const used = (id: string) => {
-    const r = ['five_hour', 'seven_day'].map((k) => limits[`${id}:${k}`]).filter((x) => x?.utilization != null && (!x.resetsAt || x.resetsAt * 1000 > Date.now()))
-    return r.length ? Math.max(...r.map((x) => x!.utilization!)) : 0 // no reading yet: nothing used
+    const r = limitsOf(limits, id).filter((x) => !x.resetsAt || x.resetsAt * 1000 > Date.now())
+    return r.length ? Math.max(...r.map((x) => x.utilization!)) : 0 // no reading yet: nothing used
   }
   const all = accounts.filter((e) => e.models.length && RANK[e.account.provider] != null)
   if (!all.length) return null

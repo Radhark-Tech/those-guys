@@ -3,14 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { desktop, dialog, notify, Window, type Page } from '../sidecar/host'
 import { AGENT_NAME, QUICK, REACTIONS, SHIP_TURN, SOUNDS, isStage, reactionOf, type Sound, MEETING_FILES, MEETINGS_INDEX } from '../shared/types'
 import type { Recap } from '../shared/contracts'
-import type { Account, AgentEvent, ChatMeta, DeskCollection, DeskSource, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
+import type { Account, AgentEvent, ChatMeta, ChromeStatus, DeskCollection, DeskSource, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
 import { load, save, appendLine, appendLineAsync, appending, flushAppends, readLines, dataDir, replaceFile } from './store'
 import { log } from './log'
 import { getAccount, listAccounts } from './accounts'
 import { packFor, toTurns } from './agents/handoff'
-import { claudeOnce, claudeUsage, type Live, type RunOptions } from './agents/claude'
+import { checkChrome, chromeEnabled, claudeOnce, claudeUsage, type Live, type RunOptions } from './agents/claude'
 import { codexOnce, codexUsage, expandCodexSkill } from './agents/codex'
-import { agyOnce } from './agents/antigravity'
+import { agyOnce, agyUsage } from './agents/antigravity'
 import { runAgent } from './agents/turn'
 import { codexHome, modelsFor } from './agents/models'
 import { outdated, outdatedNow } from './agents/versions'
@@ -21,7 +21,7 @@ import { execFile } from 'node:child_process'
 import { getPrefs } from './look'
 import { commandsFor, expandCodexPrompt } from './agents/commands'
 import { execIn, freshPath, pathFor, which, wslOf } from './platform'
-import { dateLocale, t } from '../shared/i18n'
+import { dateLocale, limitLabel, t } from '../shared/i18n'
 import { brief, getBrain } from './brain'
 import { snapshot } from './deskVersions'
 import * as outIndex from './outIndex'
@@ -534,12 +534,14 @@ function saveLimit(r: RateLimit) {
   fresh = Date.now()
 }
 
+const usageFor = (a: Account) => (a.provider === 'codex' ? codexUsage(a) : a.provider === 'antigravity' ? agyUsage(a) : claudeUsage(a))
+
 /** Every account's usage, asked of its CLI (no prompt is sent); a refresh already under way is shared. */
 let refreshing: Promise<void> | null = null
 let fresh = 0 // when usage last came in, from a chat turn or a refresh
 export function refreshLimits(): Promise<void> {
-  return (refreshing ??= Promise.all(listAccounts().filter((a) => a.provider !== 'opencode' && a.provider !== 'antigravity').map((a) => // OpenCode and agy report no plan limits
-    (a.provider === 'codex' ? codexUsage(a) : claudeUsage(a)).then((rows) => rows.forEach(saveLimit), (e) => log('limits', `${a.id}: ${e.message}`)),
+  return (refreshing ??= Promise.all(listAccounts().filter((a) => a.provider !== 'opencode').map((a) => // OpenCode reports no plan limits
+    usageFor(a).then((rows) => rows.forEach(saveLimit), (e) => log('limits', `${a.id}: ${e.message}`)),
   )).then(() => {
     fresh = Date.now()
     refreshing = null
@@ -552,10 +554,10 @@ setInterval(() => Date.now() - fresh >= 30 * 60_000 && void refreshLimits(), 60_
 async function status(id: string, account: Account) {
   const meta = all()[id]
   append(id, { t: 'user', text: '/status', ts: Date.now() })
-  const rows = await (account.provider === 'codex' ? codexUsage(account) : claudeUsage(account)).catch((e) => (log('limits', `${account.id}: ${e.message}`), []))
+  const rows = account.provider === 'opencode' ? [] : await usageFor(account).catch((e) => (log('limits', `${account.id}: ${e.message}`), []))
   rows.forEach(saveLimit)
   const at = (t?: number) => (t ? new Date(t * 1000).toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '?')
-  const text = rows.map((l) => t('{kind}: {pct}% used, resets {at}', { kind: l.kind.replace('five_hour', '5h').replace('seven_day', t('week')), pct: Math.round((l.utilization ?? 0) * 100), at: at(l.resetsAt) }))
+  const text = rows.map((l) => t('{kind}: {pct}% used, resets {at}', { kind: limitLabel(l.kind), pct: Math.round((l.utilization ?? 0) * 100), at: at(l.resetsAt) }))
   append(id, { t: 'notice', text: [`${account.label} · ${[meta.model.model, meta.model.effort, meta.mode].filter(Boolean).join(' · ')}`, ...(text.length ? text : [t('No plan usage reported.')])].join('\n'), ts: Date.now() })
 }
 
@@ -605,12 +607,9 @@ async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: str
   }
   if (cmd === 'chrome') {
     if (!claude) return say(t('/chrome is for Claude chats.'))
-    if (arg === 'off') return update(id, { chrome: false }), say(t('Chrome is off for this chat from the next message.'))
-    update(id, { chrome: true })
-    // what Claude Code's own /chrome does to reconnect: the extension picks this page up and dials back in
-    // ponytail: opens in the default browser; if that isn't Chrome the link has to be opened there by hand
-    void desktop.open('https://clau.de/chrome/reconnect')
-    return say(t('Chrome is on for this chat: the agent reconnects to the extension on your next message. Keep Chrome open with the Claude extension signed in to this account. /chrome off turns it off.'))
+    const status = await chrome(id, arg === 'off' ? 'off' : 'connect')
+    if (status === 'unavailable') return say(t('Claude in Chrome is unavailable for this chat.'))
+    return say(status === 'off' ? t('Chrome is off for this chat from the next message.') : t('Chrome is on for this chat. Finish connecting in Chrome, then return here.'))
   }
   // add-dir
   if (account.provider === 'codex') return say(t('Codex works in the project folder only; /add-dir is for the other agents.'))
@@ -619,6 +618,44 @@ async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: str
   if (!existsSync(dir) || !statSync(dir).isDirectory()) return say(t('No folder at {dir}.', { dir }))
   if (!meta.dirs?.includes(dir)) update(id, { dirs: [...(meta.dirs ?? []), dir] })
   say(t('Added {dir}. The agent can use it from the next message.', { dir }))
+}
+
+/** Each check starts a Claude CLI: a recent or running one answers again, per chat, unless it's asked for afresh. */
+const chromeChecks = new Map<string, { key: string; at: number; done: boolean; status: Promise<ChromeStatus> }>()
+const CHROME_CHECK_TTL = 60_000
+
+/** Claude in Chrome for a chat: connect (opens the extension's reconnect page), off, or its status (`check`: not a cached one). */
+export async function chrome(id: string, action?: 'connect' | 'off' | 'check'): Promise<ChromeStatus> {
+  const meta = all()[id]
+  const account = meta && getAccount(meta.model.accountId)
+  if (account?.provider !== 'claude') return 'unavailable'
+  if (action === 'off') {
+    chromeChecks.delete(id)
+    update(id, { chrome: false })
+    return 'off'
+  }
+  const cwd = cwdOf(meta)
+  if (wslOf(cwd)) return 'unavailable'
+  if (action === 'connect') {
+    chromeChecks.delete(id)
+    update(id, { chrome: true }) // on from the next message, whichever browser the extension lives in
+    const url = 'https://clau.de/chrome/reconnect'
+    // Google Chrome first: the extension picks this page up there. Another build or browser (Beta, Canary, Edge…): the default browser.
+    const chromeApp = process.platform === 'win32' ? execIn('cmd.exe', ['/d', '/c', 'start', 'chrome.exe', url], { timeout: 8000 })
+      : process.platform === 'darwin' ? execIn('/usr/bin/open', ['-b', 'com.google.Chrome', url], { timeout: 8000 })
+      : Promise.reject(new Error('no Chrome lookup here'))
+    const opened = await chromeApp.then(() => true, () => desktop.open(url).then(() => true, () => false))
+    if (!opened) throw new Error(t('Chrome is on for this chat, but no browser opened. Open {url} in the browser with the Claude extension.', { url }))
+    return 'unknown' // the browser is now open for the user to connect
+  }
+  if (!chromeEnabled(account, meta.chrome)) return 'off'
+  const key = `${account.id}\n${cwd}\n${!!meta.ask}`
+  const last = chromeChecks.get(id)
+  if (last?.key === key && (!last.done || (action !== 'check' && Date.now() - last.at < CHROME_CHECK_TTL))) return last.status
+  const check = { key, at: Date.now(), done: false, status: checkChrome(account, cwd, !!meta.ask) }
+  void check.status.finally(() => ((check.at = Date.now()), (check.done = true)))
+  chromeChecks.set(id, check)
+  return check.status
 }
 
 /** /mcp: the CLIs only run it in their terminal UI, so the chat shows a card of the servers to reconnect, sign in or switch. Never stops a running turn. */
@@ -844,6 +881,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
   if (!meta || !account) return send('chat:error', { chatId: id, text: t('That account no longer exists. Pick another model.') })
+  if (account.provider === 'antigravity' && (meta.pr || meta.ask)) return send('chat:error', { chatId: id, text: t("Antigravity isn't available in Review. Pick another agent.") }) // a Review chat switched to agy, or made on it before
   if (!opts.raw && (account.provider === 'claude' || account.provider === 'codex') && /^\/mcp\b/.test(text.trim())) return mcpCommand(id, account)
   // Claude Code's /autofix-pr is the app's /ship:steward
   if (!opts.raw && /^\/autofix-pr(?=\s|$)/.test(text.trim())) return sendMessage(id, text.trim().replace(/^\/autofix-pr/, '/ship:steward'), opts)
@@ -992,6 +1030,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       meta.meetingsAsk ? meetingsNote(meta.meetingsAsk) : '',
       meta.pastTeam ? `Earlier in this chat you led the team "${meta.pastTeam.name}"; that is over. You now work alone: make the changes yourself.` : '',
       desk && meta.desk?.sources?.length ? sourcesNote(meta.desk.sources) : '',
+      opts.typed && !direct ? 'On longer interactive work, briefly tell the user what you are about to check, then share a concrete finding or change of direction as it happens. Keep quick replies and exact-format responses to the requested output.' : '',
       !meta.loop && !meta.lead ? `When a message of the user's needs no answer (an ok, a thanks, good news, a joke), react instead of answering: reply with exactly one of ${REACTIONS.join(' ')} and nothing else, and the app shows it under their message.${account.provider === 'claude' ? ' To react and also say something, call the mcp__loop__React tool, then write the reply.' : ''}` : '',
       meta.loop || meta.projectId === QUICK || getBrain().chats ? brief() : '', // what You knows: always for loops and Desk, for other chats when the user lets them
     ].filter(Boolean).join('\n'),
@@ -1006,6 +1045,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     dirs: desk ? [...new Set([...(meta.dirs ?? []), ...(meta.desk?.sources ?? []).flatMap((x) => x.dir && existsSync(x.dir) ? [x.dir] : [])])] : meta.dirs,
     signal: ctrl.signal,
     emit,
+    onTextDelta: (text, reset) => { if ((text || reset) && !ctrl.signal.aborted) send('chat:delta', { chatId: id, text, ...(reset && { reset: true }) }) },
     onSession: (sid) => update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0 } } }),
     onRateLimit: saveLimit,
     onMcp: (servers) => void send('mcpsrv:status', { projectId: meta.cwd ? id : meta.projectId, accountId: account.id, servers }), // a chat in its own folder lists under its id
@@ -1021,7 +1061,9 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       if (live.mcp) mcps.set(id, { accountId: account.id, cwd, mcp: live.mcp })
       if (run) run.next = async (text, images) => {
         const current = all()[id]
-        if (direct || text.trimStart().startsWith('/') || current.mode !== o.mode || current.model.accountId !== account.id || current.model.model !== o.model || current.model.effort !== o.effort || codexFast(account, current.model.model) !== o.fast || !!current.model.ultracode !== !!o.ultracode) {
+        if (direct || text.trimStart().startsWith('/') || current.mode !== o.mode || current.chrome !== o.chrome ||
+          current.model.accountId !== account.id || current.model.model !== o.model || current.model.effort !== o.effort ||
+          codexFast(account, current.model.model) !== o.fast || !!current.model.ultracode !== !!o.ultracode) {
           ctrl.abort() // settings/commands need a fresh query, not a steer into the old one
           return false
         }
@@ -1294,12 +1336,13 @@ export async function complete(id: string, text: string): Promise<string> {
 }
 
 /** One answer from the cheapest model there is (Haiku, else Codex's Luna) at its lowest effort; '' with no account that can. */
-export async function cheapOnce(system: string, prompt: string): Promise<string> {
+export async function cheapOnce(system: string, prompt: string, opts?: { noAgy?: boolean }): Promise<string> {
   const claude = listAccounts().find((a) => a.provider === 'claude')
   const codex = claude ? undefined : listAccounts().find((a) => a.provider === 'codex')
   const luna = codex && modelsFor(codex).find((m) => /luna/i.test(m.id))
   if (claude) return claudeOnce(claude, system, prompt)
   if (luna) return codexOnce(codex!, luna.id, luna.efforts[0] ?? 'low', `${system}\n\n${prompt}`, AbortSignal.timeout(30_000))
+  if (opts?.noAgy) return ''
   // agy's fastest model: its Flash
   const agy = listAccounts().find((a) => a.provider === 'antigravity')
   const flash = agy && modelsFor(agy).find((m) => /flash/i.test(m.id))

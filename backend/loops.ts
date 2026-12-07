@@ -173,8 +173,9 @@ async function judge(w: Workflow, run: LoopRun, cwd: string, reply: string): Pro
     diff || '(no git here, or no changes)',
   ].join('\n')
   // a picked checker reads the folder itself (read-only); if it can't answer, the cheapest model does
-  const raw = (w.checker && (await oneTurn(w.checker, cwd, `${CHECK} You may read the files here and run read-only commands to verify.\n\n${prompt}`).catch((e) => (log('loops', `checker: ${e?.message ?? e}`), ''))))
-    || (await cheapOnce(CHECK, prompt).catch((e) => (log('loops', `check: ${e?.message ?? e}`), '')))
+  const checker = w.checker && getAccount(w.checker.accountId)?.provider !== 'antigravity' ? w.checker : undefined
+  const raw = (checker && (await oneTurn(checker, cwd, `${CHECK} You may read the files here and run read-only commands to verify.\n\n${prompt}`).catch((e) => (log('loops', `checker: ${e?.message ?? e}`), ''))))
+    || (await cheapOnce(CHECK, prompt, { noAgy: true }).catch((e) => (log('loops', `check: ${e?.message ?? e}`), '')))
   if (!raw) return { met: !!cmd?.ok && !checks.length, impossible: !cmd, reason: t('No Claude or Codex account to check with: add one, or use a check command only.'), checks: checks.map((text) => ({ text, ok: false })), did: '', flags: [], cmd }
   return parseVerdict(raw, checks, w.flagIf ?? [], cmd)
 }
@@ -229,6 +230,7 @@ const nextPrompt = (v: Verdict, turn: number) => [
 export async function startRun(w: Workflow, opts: { item?: Item; cwd?: string; extra?: string; text?: string } = {}): Promise<string> {
   const account = getAccount(w.model.accountId)
   if (!account) throw new Error(t("{workflow} can't run: its agent account was removed. Pick another agent.", { workflow: w.name }))
+  if (account.provider === 'antigravity') throw new Error(t("{workflow} can't run on Antigravity. Pick another agent.", { workflow: w.name }))
   const where = opts.cwd ?? folderFor(w, opts.item)
   if (!where) throw new Error(t('No project for {ref}: add its project key under Where.', { ref: opts.item?.ref ?? '' }))
   const projectId = projectIdFor(where) ?? ''
@@ -268,6 +270,7 @@ async function drive(chatId: string, prompt: string, force = false) {
       const w = loopOf(run.loopId)
       if (!w) return setRun(chatId, { status: 'stopped', why: t('Its loop was deleted.') })
       const acct = c.meta.model.accountId
+      if (getAccount(acct)?.provider === 'antigravity') return setRun(chatId, { status: 'stopped', why: t("Antigravity isn't available in loops. Pick another agent.") })
       const g = gate(w, run, acct, force)
       if (g) {
         setRun(chatId, { status: g.status, why: g.why, resumeAt: g.resumeAt })
@@ -373,6 +376,7 @@ async function finish(w: Workflow, chatId: string, cwd: string, v: Verdict | nul
         const meta = getChat(chatId).meta
         const acct = a.model && getAccount(a.model.accountId)
         if (a.model && !acct) throw new Error(t('That agent account is gone. Pick another.'))
+        if (acct?.provider === 'antigravity') throw new Error(t("Antigravity isn't available in loops. Pick another agent."))
         const on = a.model && acct ? createChat(meta.projectId, { ...a.model, model: resolveModel(acct, a.model.model).model }, w.mode, { title: `${who(run, w)} · ${t('step')}`, workflowId: w.id, cwd: meta.cwd, dirs: meta.dirs }).id : chatId
         const ask = fill2(a.text?.trim() || 'Wrap up.') + (on !== chatId ? `\n\nAnother agent just worked on this in this folder${pr ? ` and opened ${pr}` : ''}. What it said at the end:\n${(reply.trim() || v?.reason || '').slice(-3000)}` : '')
         const from = getChat(on).entries.length
@@ -467,6 +471,7 @@ export function stopRun(chatId: string) {
 export function followUpRuns(loopId: string, chatIds: string[], text: string, model: ModelChoice): ChatMeta {
   const w = loopOf(loopId)
   if (!w) throw new Error(t('That workflow is gone.'))
+  if (getAccount(model.accountId)?.provider === 'antigravity') throw new Error(t("Antigravity isn't available in loops. Pick another agent."))
   const runs = runsOf(loopId, 60).filter((r) => chatIds.includes(r.chatId))
   if (!runs.length || !text.trim()) throw new Error(t('Pick a run and say what to do.'))
   const pid = runs[0].projectId
@@ -568,7 +573,7 @@ export async function runLoop(id: string, ref?: string): Promise<string[]> {
 
 /** Whether a cheap model agrees `what` fits the loop's "only if" sentence (no model to ask: it does). */
 async function fits(sentence: string, what: string): Promise<boolean> {
-  const a = await cheapOnce('Answer yes or no, nothing else.', `Does this fit: "${sentence}"?\n\n${what.slice(0, 3500)}`).catch(() => '')
+  const a = await cheapOnce('Answer yes or no, nothing else.', `Does this fit: "${sentence}"?\n\n${what.slice(0, 3500)}`, { noAgy: true }).catch(() => '')
   return !a || /^\s*yes/i.test(a)
 }
 async function agrees(sentence: string, x: Hit): Promise<boolean> {

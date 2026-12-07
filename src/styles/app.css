@@ -759,7 +759,13 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .comp { margin:10px; border:1px solid var(--line2); border-radius:16px; background:var(--sunk); display:flex; flex-direction:column; transition:border-color .28s, box-shadow .28s; flex:none; box-shadow:0 6px 24px rgb(0 0 0 / .18) }
 .comp:focus-within { border-color:color-mix(in srgb, var(--ac) 45%, var(--line2)); box-shadow:0 6px 24px rgb(0 0 0 / .18), 0 0 0 3px color-mix(in srgb, var(--ac) 14%, transparent) }
 .wkeys { display:flex; align-items:center; gap:12px; padding:0 18px; margin:6px 0 -4px; color:var(--faint); font-size:11.5px; flex:none }
-.wkeys kbd { margin-right:4px } .wkeys .el { font-variant-numeric:tabular-nums }
+.wkeys kbd { margin-right:4px } .wkeys .el { flex:none; font-variant-numeric:tabular-nums }
+.work-label { color:var(--muted); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.work-label i { display:inline-block; width:8px; height:8px; margin-right:7px; border-radius:50%; border:1.5px solid color-mix(in srgb, var(--ac) 35%, transparent); border-top-color:var(--ac); animation:spin .8s linear infinite }
+.work-label[data-waiting] { color:var(--warn) }
+.work-label[data-waiting] i { background:var(--warn); border:0; animation:none }
+@media (prefers-reduced-motion: reduce) { .work-label i { animation:none } }
+@container pane (max-width:440px) { .wkeys .work-key { display:none } }
 .comp { position:relative; isolation:isolate } /* stars sit behind the text, above the fill */
 .slash { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:5; display:flex; flex-direction:column; padding:4px; border:1px solid var(--line2); border-radius:7px; background:var(--pane); box-shadow:0 8px 24px rgba(0,0,0,.25); max-height:260px; overflow:auto }
 .slash button { display:flex; gap:8px; align-items:baseline; text-align:left; padding:6px 8px; border:0; border-radius:4px; background:none; color:var(--text); font-size:13px; white-space:nowrap }
@@ -812,6 +818,12 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .agt small { color:var(--faint); font-size:12px; overflow:hidden; text-overflow:ellipsis }
 .agent .cv { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; opacity:.6; flex:none }
 .crow .agent { flex-shrink:0 }
+.chrome-ctl { display:inline-flex; align-items:center; gap:5px; min-height:28px; padding:0 7px; border-radius:7px; color:var(--muted); font-size:11px; white-space:nowrap }
+.chrome-ctl:hover:not(:disabled) { background:var(--raised); color:var(--text) }
+.chrome-ctl:disabled { opacity:.65 }
+.chrome-ctl i { width:6px; height:6px; border-radius:50%; background:var(--faint) }
+.chrome-ctl[data-status="ready"] i { background:var(--ok) }
+.chrome-ctl[data-status="reconnect"] i { background:var(--warn) }
 /* + : files from anywhere (a picker), like a drop or a paste */
 .attach { width:30px; height:30px; display:grid; place-items:center; border-radius:9px; color:var(--muted); flex:none }
 .attach:hover { background:var(--raised); color:var(--text) }

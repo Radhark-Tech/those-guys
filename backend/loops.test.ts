@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const fake = vi.hoisted(() => ({ limits: {} as Record<string, any>, prefs: {} as Record<string, any>, state: {} as Record<string, any>, workflows: [] as any[], tasks: [] as any[], chats: [] as any[], started: [] as string[], chat: null as any, runs: [] as any[], sent: [] as string[], created: null as any }))
 vi.mock('../sidecar/host', () => ({ notify: () => {} }))
-vi.mock('./accounts', () => ({ getAccount: () => ({ id: 'a', provider: 'claude' }) }))
+vi.mock('./accounts', () => ({ getAccount: (id: string) => ({ id, provider: id === 'agy' ? 'antigravity' : 'claude' }) }))
 vi.mock('./agents/models', () => ({ resolveModel: (_a: unknown, m: string) => ({ model: m }) }))
 vi.mock('./agents/turn', () => ({ oneTurn: async () => '' }))
 vi.mock('./chats', () => ({ getLimits: () => fake.limits, send: () => {}, allChats: () => fake.chats, getChat: () => fake.chat ?? { entries: [] }, update: () => {}, noteIn: () => {}, refreshLimits: async () => {}, cheapOnce: async () => '', createChat: (p: string, _m: unknown, _mode: unknown, o: any) => o.loop ? (fake.started.push(o.loop.item.ref), { id: o.loop.item.ref }) : ((fake.created = { projectId: p, ...o }), { id: 'fu' }), runsOf: () => fake.runs, sendSafe: (_id: string, text: string) => void fake.sent.push(text), titleOf: (x: string) => x.split('\n')[0], cwdOfChat: () => '/p/api', interrupt: () => {}, isBusy: () => false, sendMessage: async () => {}, showApp: () => false }))
@@ -18,7 +18,7 @@ vi.mock('./worktrees', () => ({ loopTree: async () => '/tree' }))
 vi.mock('./brain', () => ({ learn: () => {}, used: () => {} }))
 vi.mock('./slack', () => ({}))
 vi.mock('./sync', () => ({ gh: async (...args: string[]) => (((fake as any).ghArgs = args), JSON.stringify(fake.tasks)) }))
-import { followUpRuns, gate, parseVerdict, pollSources, rise, shareOf, slackMatches, takeOver } from './loops'
+import { followUpRuns, gate, parseVerdict, pollSources, rise, shareOf, slackMatches, startRun, takeOver } from './loops'
 import type { LoopRun, LoopSource, Workflow } from '../shared/types'
 
 const H = 3_600_000
@@ -204,5 +204,13 @@ describe('following up on runs', () => {
     expect(fake.sent[0]).toContain('API-2 "Typo" · done · PR https://gh/pr/2')
     expect(() => followUpRuns('bugs', ['r1', 'r3'], 'x', { accountId: 'a', model: 'm', effort: 'low' })).toThrow()
     expect(() => followUpRuns('bugs', ['r1'], ' ', { accountId: 'a', model: 'm', effort: 'low' })).toThrow()
+    expect(() => followUpRuns('bugs', ['r1'], 'Rebase', { accountId: 'agy', model: 'm', effort: 'low' })).toThrow(/Antigravity/)
+  })
+})
+
+describe('antigravity guard', () => {
+  it('refuses to start a loop on an Antigravity account', async () => {
+    const agyLoop = { id: 'bugs', name: 'Bugs', prompt: 'fix', model: { accountId: 'agy', model: 'default', effort: 'high' }, mode: 'auto', projects: ['/p/api'] } as Workflow
+    await expect(startRun(agyLoop)).rejects.toThrow(/Antigravity/)
   })
 })

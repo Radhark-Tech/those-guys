@@ -1,7 +1,7 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
 import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingImport, MeetingLang, MeetingState, MicList, StorageUsage, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, SessionLoop, Brain, YouApps, SlackState, DeskCollection, DeskSource, DeskVersion } from './types'
-import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme } from './types'
+import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme, type ChromeStatus } from './types'
 import { t, type Lang } from './i18n'
 import type { PhoneState } from '../backend/phone'
 import type { Detected, EditorTheme, Look, Prefs, FoundProject, PastPrompt, ProviderStat, SearchHit, SearchOpts, Changes, Change, Commit, Release, Recap, WorktreeBranches, WorktreeStat, WorktreeInfo } from './contracts'
@@ -244,6 +244,7 @@ export interface Calls {
   'chats:model': (id: string, model: ModelChoice) => void
   'chats:mode': (id: string, mode: PermissionMode) => void
   'chats:work': (id: string, mode: PermissionMode) => void
+  'chats:chrome': (id: string, action?: 'connect' | 'off' | 'check') => ChromeStatus
   'chats:title': (id: string, title: string) => void
   'chats:interrupt': (id: string) => void
   /** Stop one background task of a chat's running turn (a workflow), leaving the turn going. */
@@ -763,6 +764,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:model': 's o',
   'chats:mode': `s ${MODES.join('|')}`,
   'chats:work': 's default|acceptEdits|auto|dontAsk|bypassPermissions',
+  'chats:chrome': 's connect|off|check?',
   'chats:title': 's s',
   'chats:interrupt': 's',
   'chats:stopTask': 's s',

@@ -62,16 +62,22 @@ test('a Codex turn and a live steer send explicit skill inputs and keep images a
   const { child, requests } = server((r) => r.method === 'thread/start' ? { thread: { id: 'thread' } } : r.method === 'turn/start' ? { turn: { id: 'turn' } } : {})
   let live!: Live
   const events: AgentEvent[] = []
+  const deltas: string[] = []
   const options: RunOptions = {
     account: a, model: 'm', effort: 'low', mode: 'auto', cwd: '/repo', prompt: '$fix investigate',
     skill: { name: 'fix', path: '/repo/.agents/skills/fix/SKILL.md' }, images: ['/tmp/attached.png'],
-    signal: new AbortController().signal, emit: (e) => events.push(e), onSession() {}, onRateLimit() {},
+    signal: new AbortController().signal, emit: (e) => events.push(e), onTextDelta: (d) => deltas.push(d), onSession() {}, onRateLimit() {},
     askPermission: async () => 'deny', askQuestions: async () => null, askPlan: async () => ({ feedback: '' }),
     onLive: (value) => { live = value },
   }
   const done = runCodex(options)
   try {
     await vi.waitFor(() => expect(requests.some((r) => r.method === 'turn/start')).toBe(true))
+    child.stdout.write(JSON.stringify({ method: 'item/agentMessage/delta', params: { delta: 'Looking' } }) + '\n')
+    await vi.waitFor(() => expect(deltas).toEqual(['Looking']))
+    expect(events).toEqual([])
+    child.stdout.write(JSON.stringify({ method: 'item/completed', params: { item: { type: 'agentMessage', text: 'Looking now.' } } }) + '\n')
+    await vi.waitFor(() => expect(events).toEqual([{ t: 'text', text: 'Looking now.' }]))
     expect(requests.find((r) => r.method === 'turn/start').params.input).toEqual([
       { type: 'text', text: '$fix investigate', text_elements: [] },
       { type: 'localImage', path: '/tmp/attached.png' },
@@ -122,6 +128,31 @@ function turnWith(over: Partial<RunOptions>) {
   const say = (msg: object) => child.stdout.write(JSON.stringify(msg) + '\n')
   return { child, requests, events, asked, done, say, started: () => vi.waitFor(() => expect(requests.filter((r) => r.method === 'turn/start')).not.toHaveLength(0)) }
 }
+
+test('Codex keeps completed messages but drops text that arrives after interrupting', async () => {
+  const ctrl = new AbortController()
+  const deltas: string[] = []
+  const { child, requests, events, done, say, started } = turnWith({ signal: ctrl.signal, onTextDelta: (text) => deltas.push(text) })
+  try {
+    await started()
+    const message = (id: string, text: string) => say({ method: 'item/completed', params: { item: { type: 'agentMessage', id, text } } })
+    const delta = (text: string) => say({ method: 'item/agentMessage/delta', params: { itemId: 'last', delta: text } })
+    message('first', 'Checking the results.')
+    delta('An unfinished')
+    await vi.waitFor(() => expect(deltas).toEqual(['An unfinished']))
+    ctrl.abort()
+    await vi.waitFor(() => expect(requests.some((r) => r.method === 'turn/interrupt')).toBe(true))
+    delta(' reply')
+    message('last', 'An unfinished reply')
+    say({ method: 'turn/completed', params: { turn: { status: 'interrupted' } } })
+    await done
+    expect(deltas).toEqual(['An unfinished'])
+    expect(events).toEqual([{ t: 'text', text: 'Checking the results.' }])
+  } finally {
+    if (child.exitCode == null) child.kill()
+    await done
+  }
+})
 
 test.each([[true, 'priority'], [false, 'default'], [undefined, undefined]] as const)('Codex fast=%s sends service tier %s', async (fast, tier) => {
   const { child, requests, done, started } = turnWith({ fast })
