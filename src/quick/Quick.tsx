@@ -29,16 +29,16 @@ const STOP = <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="7" y="7
 const PAD = 14
 /**
  * The page's size as its content would have it: main sizes the window to it, anchored at the bottom right. A card's height
- * is its rows' (the conversation scrolls past what the window allows); a pill (`row`) is as wide as what it says.
+ * is its content's (the conversation scrolls past what the window allows); a pill (`row`) is as wide as what it says.
  */
 function useFit(ref: RefObject<HTMLDivElement | null>, row = false) {
   useEffect(() => {
     const el = ref.current!
     let last = ''
     const fit = () => {
-      let h = 0
-      if (row) h = el.offsetHeight
-      else for (const c of el.children as HTMLCollectionOf<HTMLElement>) h += c.matches('.tui') ? c.scrollHeight : c.offsetHeight
+      // a card: all of it, margins too, plus what its conversation is scrolling for want of room
+      const tui = row ? null : el.querySelector<HTMLElement>(':scope > .tui')
+      const h = row ? el.offsetHeight : el.scrollHeight + (tui ? tui.scrollHeight - tui.clientHeight : 0)
       const size = [Math.ceil(h) + 2 * PAD, Math.ceil(el.offsetWidth) + 2 * PAD]
       if (size.join() !== last) void call('quick:size', size[0], size[1]), (last = size.join())
     }

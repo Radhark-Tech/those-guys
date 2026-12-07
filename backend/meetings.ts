@@ -478,6 +478,7 @@ export function stopMeeting() {
 export function keepRecording() {
   if (!cur) return
   cur.kept = Date.now()
+  send('meeting:quiet', { id: cur.id }) // the warning goes now, not at the next look
   if (!cur.ending) return
   clearTimeout(cur.ending)
   cur.ending = undefined

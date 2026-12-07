@@ -1474,6 +1474,9 @@ function Detail({ m }: { m: Meeting }) {
         {m.event && <EventLine e={m.event} on={m.onEvent} />}
       </div>
       {live?.status === 'recording' && live.ended && <CallEnded until={live.ended} bar />}
+      {live?.status === 'recording' && live.quiet && !live.ended && (
+        <div className="wban warn"><span>{t('Quiet for 5 min · stops at {time}', { time: hm(live.quiet) })}</span> <button className="btn" onClick={() => call('meetings:keep')}>{t('Keep going')}</button></div>
+      )}
       {live && (live.warn || live.status === 'installing') && (
         <div className="wban warn">{live.warn ?? t('Getting the {lang} speech model ready. The first time downloads it, which can take a minute.', { lang: MEETING_LANGS[m.lang] })}</div>
       )}

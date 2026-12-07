@@ -1570,8 +1570,6 @@ export const PT: Record<string, string> = {
   'Google sign-in failed.': 'O login no Google falhou.',
   'Google sign-in timed out.': 'O login no Google demorou demais.',
   'Google didn’t give access to your calendars: connect again and tick both calendar boxes.': 'O Google não deu acesso às suas agendas: conecte de novo e marque as duas caixas de agenda.',
-  '{title} starts soon': '{title} começa em breve',
-  'Click to see it in Meetings and record it.': 'Clique para ver em Reuniões e gravar.',
   'This meeting isn’t from a calendar event.': 'Esta reunião não veio de um evento da agenda.',
   'Summarize it first.': 'Resuma primeiro.',
   'Connect {email} again to change its events.': 'Conecte {email} de novo para alterar os eventos dela.',

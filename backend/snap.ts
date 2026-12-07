@@ -64,7 +64,6 @@ async function shootWindow(dir: string, win: number) {
 
 async function snap(appId: string, win?: number) {
   const dir = await mkdtemp(join(tmpdir(), 'tg-snap-'))
-  const bar = quick.isOpen() // the meeting bar, left out of the shot, so it stays up
   const rec = current()?.status === 'recording'
   quick.cloak(true)
   try {
@@ -90,7 +89,7 @@ async function snap(appId: string, win?: number) {
     send('chat:error', { text: t('Couldn’t take the screenshot. Allow Those guys in System Settings › Privacy & Security › Screen Recording.') })
   } finally {
     quick.cloak(false)
-    if (!bar && !rec) showApp() // not mid-call
+    if (!rec) showApp() // not mid-call
     void rm(dir, { recursive: true, force: true })
   }
 }

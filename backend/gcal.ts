@@ -1,9 +1,9 @@
-import { desktop, notify, power, secrets } from '../sidecar/host'
+import { desktop, power, secrets } from '../sidecar/host'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createHash, randomBytes } from 'node:crypto'
 import { load, save } from './store'
-import { send, showApp } from './chats'
+import { send } from './chats'
 import { getPrefs, setPrefs } from './look'
 import { log } from './log'
 import * as meetings from './meetings'
@@ -267,9 +267,7 @@ function check() {
   nudged.add(e.key)
   if (meetings.listMeetings().some((m) => !m.prep && m.event?.key === e.key)) return // recorded already (a restart mid-meeting)
   const ev = eventFor(e.key)!
-  if (!quick.isOpen()) return setNudge(ev)
-  // the bar is still showing a recording that just stopped: a notification instead
-  notify({ title: t('{title} starts soon', { title: ev.title }), body: t('Click to see it in Meetings and record it.') }, () => showApp() && send('cal:home', null))
+  setNudge(ev) // over "saved", if the bar is still saying that of the meeting before
 }
 
 /* ---------- the summary on the event ---------- */
