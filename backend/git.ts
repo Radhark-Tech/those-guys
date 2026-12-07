@@ -190,8 +190,10 @@ export async function gitPullBranch(cwd: string, name: string): Promise<string |
   const [remote, ref] = up.split('\0')
   if (!remote || !ref) return tryGit(cwd, ['rev-parse', '--abbrev-ref', `${name}@{upstream}`]) // git's "no upstream configured"
   const err = await tryGit(cwd, ['fetch', remote, `${ref}:refs/heads/${name}`], 30_000)
-  // only ahead (its upstream is already in it): up to date, as pull --ff-only would say, not a rejected rewind
-  if (err && (await run('git', ['merge-base', '--is-ancestor', 'FETCH_HEAD', `refs/heads/${name}`], { cwd }).then(() => true, () => false))) return null
+  // only ahead (its upstream is already in it): up to date, as pull --ff-only would say, not a rejected rewind. Only when
+  // git says non-fast-forward: that fetch reached the remote and wrote FETCH_HEAD; any other failure (offline, checked out
+  // in a worktree) left an old one, which says nothing
+  if (err?.includes('non-fast-forward') && (await run('git', ['merge-base', '--is-ancestor', 'FETCH_HEAD', `refs/heads/${name}`], { cwd }).then(() => true, () => false))) return null
   return err && err.split('\n').at(-1)!.trim() // past the "From …" line: "! [rejected] x -> x (non-fast-forward)"
 }
 

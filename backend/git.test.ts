@@ -167,6 +167,10 @@ describe('clean up branches', () => {
     const ahead = git(r, 'rev-parse', 'mine')
     expect(await gitPullBranch(r, 'mine')).toBeNull()
     expect(git(r, 'rev-parse', 'mine')).toEqual(ahead)
+    // a fetch that never reached the remote says so: the FETCH_HEAD left by the one before isn't an answer
+    git(r, 'remote', 'set-url', 'origin', join(tmp, 'gone.git'))
+    expect(await gitPullBranch(r, 'mine')).toBeTruthy()
+    git(r, 'remote', 'set-url', 'origin', o)
     // on two remotes: origin's, not the first by name
     git(r, 'update-ref', 'refs/remotes/aaa/both', 'main')
     git(r, 'update-ref', 'refs/remotes/origin/both', 'origin/mine')
