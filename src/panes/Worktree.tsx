@@ -2,13 +2,14 @@
 // git worktree of its own on a branch, picked before the first message, so several chats work on different branches
 // at once. Once the chat starts, a worktree chat stays where it is, and a strip over the composer shows what its branch
 // changed, with Merge and Open PR. A shell pane's header has the same chip (`sid`): Worktree moves the shell there.
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useApp, get, set, toast, curSession, codeTrees } from '../state/store'
 import { codeTree, forkToWorktree, moveShell, newSession, refreshGit, revealChat } from '../state/actions'
 import { call, errText, OS } from '../api'
 import { closePop, confirmDlg, menuAt, popAt } from '../ui'
 import { BranchPop } from '../chrome/Chrome'
 import type { WorktreeBranches, WorktreeInfo, WorktreeStat } from '../../shared/contracts'
+import { agentTree, changesTrees } from './agentTree'
 import { t } from '../../shared/i18n'
 
 const G = ({ d, className }: { d: string; className?: string }) => <svg className={className ?? 'g'} viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>
@@ -31,6 +32,25 @@ export function BranchChip({ pid, chatId = '', sid, started }: { pid: string; ch
   const git = useApp((s) => s.git[pid])
   const tree = useApp((s) => (sid != null ? s.ws[pid]?.panes[sid]?.tree : s.chats[chatId]?.meta.worktree))
   const out = useApp((s) => sid != null && !!s.ws[pid]?.panes[sid]?.out)
+  // a chat in the project folder whose agent went into a worktree on its own: that worktree's branch instead
+  const entries = useApp((s) => (sid == null && !tree && own(pid, chatId) ? s.chats[chatId]?.entries : undefined))
+  const root = useApp((s) => s.projects.find((p) => p.id === pid)?.path ?? '')
+  const [trees, setTrees] = useState<WorktreeInfo[]>([])
+  // fetched once, then again after a call that adds, removes or enters one ran (its result, not its start)
+  const ran = useMemo(() => {
+    if (!entries) return -1
+    const ids = new Set(entries.flatMap((e) => (e.t === 'tool_start' && changesTrees(e) ? [e.id] : [])))
+    return entries.filter((e) => e.t === 'tool_result' && ids.has(e.id)).length
+  }, [entries])
+  useEffect(() => {
+    if (ran < 0) return
+    let live = true
+    call('worktree:list', pid).then((l) => live && setTrees(l), () => {})
+    const heard = (p: string, l: WorktreeInfo[]) => p === pid && setTrees(l)
+    treeListeners.add(heard)
+    return () => void ((live = false), treeListeners.delete(heard))
+  }, [pid, ran])
+  const went = useMemo(() => (entries && trees.length ? agentTree(entries, trees, root) : undefined), [entries, trees, root])
   if ((sid == null && !own(pid, chatId)) || out || (!git && !tree)) return null
   const lockedMenu = (el: HTMLElement) => {
     const dir = get().chats[chatId]?.meta.cwd ?? ''
@@ -48,9 +68,9 @@ export function BranchChip({ pid, chatId = '', sid, started }: { pid: string; ch
       </button>
     )
   return (
-    <button className="brc" title={[git?.branch, git?.dirty ? t('{n} uncommitted files in the project folder', { n: git.dirty }) : sid != null ? t('Where this shell is') : t('Where this chat works')].filter(Boolean).join(' · ')}
+    <button className={went?.branch ? 'brc wt' : 'brc'} title={went?.branch ? t('The agent is working on {branch} in a worktree', { branch: went.branch }) : [git?.branch, git?.dirty ? t('{n} uncommitted files in the project folder', { n: git.dirty }) : sid != null ? t('Where this shell is') : t('Where this chat works')].filter(Boolean).join(' · ')}
       onClick={(e) => { const el = e.currentTarget; popAt(el, started ? <BranchPop pid={pid} onTree={() => popAt(el, <BranchPicker pid={pid} chatId={chatId} fork />)} /> : sid != null ? <ShellWhere pid={pid} sid={sid} /> : <BranchPicker pid={pid} chatId={chatId} />) }}>
-      <G d={BRANCH} /><b>{git?.branch || t('detached')}</b>{!!git?.dirty && <span className="dirty" />}<G d={CHEV} className="g chev" />
+      <G d={BRANCH} /><b>{went?.branch || git?.branch || t('detached')}</b>{went?.branch ? <span className="wtb">{t('worktree')}</span> : !!git?.dirty && <span className="dirty" />}<G d={CHEV} className="g chev" />
     </button>
   )
 }
@@ -231,10 +251,11 @@ export async function chatInTree(pid: string, branch: string, create = false) {
   await call('worktree:open', chatId, branch, create)
 }
 
-/** The project's worktrees and how many, loaded when a branch popover opens. */
+/** The project's worktrees and how many, loaded when a branch popover opens; the chat chips hear of each reload (a removal). */
+const treeListeners = new Set<(pid: string, l: WorktreeInfo[]) => void>()
 export function useTrees(pid: string) {
   const [trees, setTrees] = useState<WorktreeInfo[] | null>(null)
-  const load = () => call('worktree:list', pid).then(setTrees, () => setTrees([]))
+  const load = () => call('worktree:list', pid).then((l) => (setTrees(l), treeListeners.forEach((f) => f(pid, l))), () => setTrees([]))
   useEffect(() => void load(), [pid])
   return { trees, load }
 }

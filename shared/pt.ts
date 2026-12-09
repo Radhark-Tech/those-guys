@@ -2450,6 +2450,7 @@ export const PT: Record<string, string> = {
   'away {time}': 'fora há {time}',
   'Done::recap': 'Feito',
   'This chat works in its own worktree': 'Esta conversa trabalha numa worktree própria',
+  'The agent is working on {branch} in a worktree': 'O agente está trabalhando em {branch} numa worktree',
   'Where this chat works': 'Onde esta conversa trabalha',
   'worktree': 'worktree',
   '{n} uncommitted files in the project folder': '{n} arquivos sem commit na pasta do projeto',
