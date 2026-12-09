@@ -27,7 +27,7 @@ import { dateLocale, t } from '../shared/i18n'
 
 type Item = NonNullable<LoopRun['item']>
 /** What a When found: the item, with its issue type and (GitHub) its text. */
-type Hit = Item & { kind?: string; text?: string }
+type Hit = Item & { kind?: string; text?: string; at?: string }
 const isPr = (x: Item) => x.source === 'github' && x.url.includes('/pull/')
 /** The open project cloned from a GitHub item's repo, if any (remotes are kept lowercase, GitHub keeps the name's case). */
 const repoPath = (x: Item) => pathOfRemote(`github.com/${x.ref.split('#')[0].toLowerCase()}`)
@@ -511,29 +511,32 @@ const GH: Record<GithubEvent, string[]> = {
   checks: ['prs', '--author=@me', '--checks=failure'],
   changes: ['prs', '--author=@me', '--review=changes_requested'],
   pr: ['prs'],
+  updated: ['prs'],
 }
 /** These stop matching once handled (reviewed, green again), so the next time one matches is a new run. */
-const AGAIN = new Set<GithubEvent>(['review', 'checks', 'changes'])
+const AGAIN = new Set<GithubEvent>(['review', 'checks', 'changes', 'updated'])
+/** What the loop remembers a hit by: for `updated`, the PR as of its last change, so each change is new. */
+const keyOf = (s: LoopSource, x: Hit) => (s.kind === 'github' && s.event === 'updated' ? `${x.ref}@${x.at ?? ''}` : x.ref)
 /** The open issues or PRs on GitHub a When matches now, newest first. ponytail: the newest 100; page it if a When ever matches more */
 export async function githubHits(s: LoopSource): Promise<Hit[]> {
   const event = s.event ?? 'issue'
   const repos = s.repos ?? []
-  if (event === 'pr' && !repos.length) throw new Error(t('Name the repos whose PRs start a run.'))
+  if ((event === 'pr' || event === 'updated') && !repos.length) throw new Error(t('Name the repos whose PRs start a run.'))
   // the free query goes after --, so GitHub's own -label:x isn't read as a flag; quoted parts stay whole
   const query = s.query?.match(/-?\w+:"[^"]*"|"[^"]*"|\S+/g) ?? []
-  const out = await gh('search', ...GH[event], '--state=open', '--sort=created', '--limit=100', ...repos.map((r) => `--repo=${r}`), '--json=number,title,url,body,repository,labels,author', ...(query.length ? ['--', ...query] : []))
+  const out = await gh('search', ...GH[event], '--state=open', `--sort=${event === 'updated' ? 'updated' : 'created'}`, '--limit=100', ...repos.map((r) => `--repo=${r}`), '--json=number,title,url,body,repository,labels,author,updatedAt', ...(query.length ? ['--', ...query] : []))
   // ponytail: labels and authors are any-of, checked here on the newest 100 (GitHub's search ANDs repeated flags)
   const labels = (s.labels ?? []).map((l) => l.toLowerCase())
   const login = (a: string) => a.toLowerCase().replace(/^app\//, '').replace(/\[bot\]$/, '') // a bot is app/x in the results, x[bot] on the site
   const want = (s.authors ?? []).filter((a) => !a.startsWith('-')).map(login)
   const skip = (s.authors ?? []).filter((a) => a.startsWith('-')).map((a) => login(a.slice(1)))
-  return (JSON.parse(out) as { number: number; title: string; url: string; body?: string; repository: { nameWithOwner: string }; labels?: { name: string }[]; author?: { login: string } }[])
+  return (JSON.parse(out) as { number: number; title: string; url: string; body?: string; repository: { nameWithOwner: string }; labels?: { name: string }[]; author?: { login: string }; updatedAt?: string }[])
     .filter((x) => !labels.length || (x.labels ?? []).some((l) => labels.includes(l.name.toLowerCase())))
     .filter((x) => {
       const who = login(x.author?.login ?? '')
       return (!want.length || want.includes(who)) && !skip.includes(who)
     })
-    .map((x) => ({ ref: `${x.repository.nameWithOwner}#${x.number}`, title: x.title, url: x.url, source: 'github', kind: event === 'issue' ? 'Issue' : 'PR', text: x.body ?? '' }))
+    .map((x) => ({ ref: `${x.repository.nameWithOwner}#${x.number}`, title: x.title, url: x.url, source: 'github', kind: event === 'issue' ? 'Issue' : 'PR', text: x.body ?? '', at: x.updatedAt }))
 }
 /** What a When matches now: GitHub's own search, or the trackers' tickets it fits. */
 async function hitsOf(s: LoopSource): Promise<{ found: Hit[]; error?: string }> {
@@ -611,21 +614,32 @@ export async function pollSources() {
       if (!w.backlog && st.backlogDone) putState(w.id, { backlogDone: false })
       if (!st.primed || (w.backlog && !st.backlogDone)) {
         const ran = allChats().filter((m) => m.loop?.loopId === w.id && m.loop.item).map((m) => m.loop!.item!.ref)
-        putState(w.id, { primed: true, backlogDone: !!w.backlog, seen: w.backlog ? ran : found.map((x) => x.ref) })
+        putState(w.id, { primed: true, backlogDone: !!w.backlog, seen: w.backlog ? ran : found.map((x) => keyOf(s, x)) })
         if (!w.backlog) continue
       }
       let seen = new Set(loopState(w.id).seen ?? [])
       if (s.kind === 'github' && AGAIN.has(s.event ?? 'issue')) {
-        seen = new Set(found.map((x) => x.ref).filter((r) => seen.has(r))) // what stopped matching is forgotten
+        seen = new Set(found.map((x) => keyOf(s, x)).filter((r) => seen.has(r))) // what stopped matching is forgotten
         putState(w.id, { seen: [...seen] })
       }
       // a PR one of its own runs opened never starts it again
       const own = new Set(s.kind === 'github' ? allChats().filter((m) => m.loop?.loopId === w.id && m.loop.pr).map((m) => m.loop!.pr) : [])
       // one still at work on the same thing isn't joined by a second (checks that fail again mid-run): it starts once that one ends
       const busy = new Set(s.kind === 'github' ? allChats().filter((m) => m.loop?.loopId === w.id && m.loop.item && (m.loop.status === 'running' || m.loop.status === 'waiting')).map((m) => m.loop!.item!.ref) : [])
+      // updated: what changes while its own run is at work, or by the time the next look finds it done, is the run's own doing (pushes, replies)
+      const upd = s.kind === 'github' && s.event === 'updated'
+      const quiet = upd ? new Set([...busy, ...(loopState(w.id).busy ?? [])]) : new Set<string>()
+      if (upd) putState(w.id, { busy: [...busy] })
       for (const x of found) {
-        if (seen.has(x.ref) || own.has(x.url) || busy.has(x.ref)) continue
-        seen.add(x.ref)
+        const key = keyOf(s, x)
+        if (seen.has(key) || own.has(x.url)) continue
+        if (quiet.has(x.ref)) {
+          seen.add(key)
+          putState(w.id, { seen: [...seen].slice(-500) })
+          continue
+        }
+        if (busy.has(x.ref)) continue
+        seen.add(key)
         putState(w.id, { seen: [...seen].slice(-500) })
         const skip = (why: string) => putState(w.id, { skipped: [{ ref: x.ref, why, at: Date.now() }, ...(loopState(w.id).skipped ?? [])].slice(0, 20) })
         if (w.onlyIf?.trim() && !(await agrees(w.onlyIf, x))) {

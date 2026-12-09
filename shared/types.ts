@@ -769,13 +769,16 @@ export interface LoopState {
   errors?: number
   paused?: string
   skipped?: { ref: string; why: string; at: number }[]
+  /** GitHub `updated`: the PRs its own runs were at work on at the last look. */
+  busy?: string[]
 }
 
 /**
  * A loop's When from an app: an issue assigned to you in Jira or Linear (`types`, project keys and, on Jira, `reporters` and `statuses` narrow it), or a
  * Slack message (`on`: you react with `emoji`, someone mentions the app, a new message, a DM to the app) in `channels`
  * ([] = any it's in), counting only your own reaction or message when `who` is 'me'. Or GitHub (`event`): an issue assigned to you, a PR
- * whose review is asked of you, a PR of yours whose checks fail or that got changes requested, or every PR opened in `repos`.
+ * whose review is asked of you, a PR of yours whose checks fail or that got changes requested, every PR opened in `repos`, or
+ * every change (commits, comments, reviews) to an open PR in `repos` (`updated`).
  */
 export interface LoopSource {
   kind: 'jira' | 'linear' | 'slack' | 'github'
@@ -790,7 +793,7 @@ export interface LoopSource {
   channels?: string[]
   who?: 'me' | 'anyone'
   event?: GithubEvent
-  /** GitHub: only in these repos (owner/name); [] = any, except `pr`, which needs them. */
+  /** GitHub: only in these repos (owner/name); [] = any, except `pr` and `updated`, which need them. */
   repos?: string[]
   /** GitHub: only issues or PRs with one of these labels (any case). */
   labels?: string[]
@@ -799,7 +802,7 @@ export interface LoopSource {
   /** GitHub: more of GitHub's own search, as typed there (base:main -label:wip). */
   query?: string
 }
-export type GithubEvent = 'issue' | 'review' | 'checks' | 'changes' | 'pr'
+export type GithubEvent = 'issue' | 'review' | 'checks' | 'changes' | 'pr' | 'updated'
 /**
  * One thing a loop does when it's met: open a draft PR, message Slack (`to`: 'me' or a #channel; `text` with {pr},
  * {summary}, {issue.key}, {issue.title} filled in, empty for its last reply), a further turn of its agent (`text`: what

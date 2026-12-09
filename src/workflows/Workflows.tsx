@@ -45,7 +45,7 @@ const tracker = (k: LoopSource['kind']) => (k === 'jira' ? 'Jira' : k === 'linea
 const ticketed = (s?: LoopSource | null): s is LoopSource & { kind: 'jira' | 'linear' } => !!s && (s.kind === 'jira' || s.kind === 'linear')
 /** A When the app looks for every 5 minutes: tickets, or GitHub's issues and PRs. */
 const polled = (s?: LoopSource | null): s is LoopSource => !!s && s.kind !== 'slack'
-const GH_ON = (): [GithubEvent, string][] => [['issue', t('An issue is assigned to me')], ['review', t('My review is asked on a PR')], ['checks', t('Checks fail on a PR of mine')], ['changes', t('Changes are asked on a PR of mine')], ['pr', t('Anyone opens a PR')]]
+const GH_ON = (): [GithubEvent, string][] => [['issue', t('An issue is assigned to me')], ['review', t('My review is asked on a PR')], ['checks', t('Checks fail on a PR of mine')], ['changes', t('Changes are asked on a PR of mine')], ['pr', t('Anyone opens a PR')], ['updated', t('A PR gets an update')]]
 /** A GitHub When, in words: "Anyone opens a PR in org/api". */
 const githubWhen = (s: LoopSource) => `${GH_ON().find(([k]) => k === (s.event ?? 'issue'))![1]}${s.repos?.length ? ` ${t('in {keys}', { keys: s.repos.join(', ') })}` : ''}${s.labels?.length ? ` ${t('labeled {labels}', { labels: s.labels.join(t(' or ')) })}` : ''}`
 /** A Slack When, in words: "I react with :robot_face: in #bugs". */
@@ -1241,9 +1241,9 @@ function GithubWhen({ f, upd }: { f: Workflow; upd: (p: Partial<Workflow>) => vo
       {login === null && <div className="lp-jit"><span className="yo-mark">{MARK.github}</span><div className="t">{t('GitHub isn’t connected yet')}<small>{t('It goes through the GitHub CLI: install gh and run gh auth login. The loop waits for it.')}</small></div><button className="lp-btn sm" onClick={() => set({ view: 'you', youPage: 'home' })}>{t('Open You')}</button></div>}
       <Fld label={t('Start when')} hint={f.backlog ? t('Checked every 5 minutes. The ones already there start a run too, then each new one.') : t('Checked every 5 minutes. Only ones new since you turned it on start a run.')}>
         <select value={event} onChange={(e) => put({ event: e.target.value as GithubEvent })}>{GH_ON().map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select>
-        {login && event !== 'pr' && <MeLine>{t('“Me” is {who} on {tracker}, from You', { who: login, tracker: 'GitHub' })}</MeLine>}
+        {login && event !== 'pr' && event !== 'updated' && <MeLine>{t('“Me” is {who} on {tracker}, from You', { who: login, tracker: 'GitHub' })}</MeLine>}
       </Fld>
-      <Fld label={t('In')} hint={event === 'pr' ? t('The repos to watch, as owner/name. Every PR opened there starts a run, in that repo’s project when it’s open here.') : t('Repos as owner/name; empty: any. A run works in that repo’s project when it’s open here.')}>
+      <Fld label={t('In')} hint={event === 'pr' ? t('The repos to watch, as owner/name. Every PR opened there starts a run, in that repo’s project when it’s open here.') : event === 'updated' ? t('The repos to watch, as owner/name. Each new commit, comment or review on an open PR there starts a run, in that repo’s project when it’s open here.') : t('Repos as owner/name; empty: any. A run works in that repo’s project when it’s open here.')}>
         <input className="mono" value={csv(s.repos)} placeholder="org/api, org/web" onChange={(e) => put({ repos: fromCsv(e.target.value) })} />
       </Fld>
       <Fld label={t('With a label')} hint={t('Any of these labels; empty: any.')}>

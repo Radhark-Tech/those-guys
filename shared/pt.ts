@@ -3487,6 +3487,8 @@ export const PT: Record<string, string> = {
   "Checks fail on a PR of mine": "As verificações falham em um PR meu",
   "Changes are asked on a PR of mine": "Pedem alterações em um PR meu",
   "Anyone opens a PR": "Alguém abre um PR",
+  "A PR gets an update": "Um PR recebe uma atualização",
+  "The repos to watch, as owner/name. Each new commit, comment or review on an open PR there starts a run, in that repo’s project when it’s open here.": "Os repositórios a observar, como dono/nome. Cada novo commit, comentário ou review em um PR aberto lá inicia uma execução, no projeto desse repositório quando ele está aberto aqui.",
   "Run on one…": "Executar em um…",
   "Run on one": "Executar em um",
   "Nothing open on GitHub matches its When.": "Nada aberto no GitHub corresponde ao Quando dele.",

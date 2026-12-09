@@ -79,7 +79,7 @@ function loopParts(f: Record<string, string | string[]>, str: (k: string) => str
   }
   if (kind === 'github') {
     const on = str('github-on')
-    o.source = { kind, types: [], projects: [], event: on === 'review' || on === 'checks' || on === 'changes' || on === 'pr' ? on : 'issue', repos: list('github-repos') }
+    o.source = { kind, types: [], projects: [], event: on === 'review' || on === 'checks' || on === 'changes' || on === 'pr' || on === 'updated' ? on : 'issue', repos: list('github-repos') }
   }
   if (str('only-if')) o.onlyIf = str('only-if')
   const map = list('project-map').map((x) => /^([^=]+?)\s*=\s*(.+)$/.exec(x)).filter((m): m is RegExpExecArray => !!m)

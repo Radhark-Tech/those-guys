@@ -166,6 +166,26 @@ describe('polling GitHub', () => {
     expect(touched()).toEqual(['Org/Repo#1'])
     expect((fake as any).remotes).toContain('github.com/org/repo')
   })
+  it('runs on each change to a PR, but not on changes its own run made', async () => {
+    const at = (number: number, updatedAt: string) => ({ ...pr(number), updatedAt })
+    fake.workflows = [loop('updated')]
+    fake.tasks = [at(1, 't1'), at(2, 't1')]
+    await pollSources() // the first look only marks
+    expect((fake as any).ghArgs).toContain('--sort=updated')
+    fake.tasks = [at(1, 't2'), at(2, 't1')]
+    await pollSources()
+    expect(touched()).toEqual(['o/r#1'])
+    fake.chats = [{ id: 'c', loop: { loopId: 'gh', status: 'running', item: { ref: 'o/r#1' } } }]
+    fake.tasks = [at(1, 't3'), at(2, 't1')] // the run pushes
+    await pollSources()
+    fake.chats = [{ id: 'c', loop: { loopId: 'gh', status: 'met', item: { ref: 'o/r#1' } } }]
+    fake.tasks = [at(1, 't4'), at(2, 't1')] // and replies as it ends
+    await pollSources()
+    expect(touched()).toEqual(['o/r#1'])
+    fake.tasks = [at(1, 't5'), at(2, 't2')] // someone else, later
+    await pollSources()
+    expect(touched().sort()).toEqual(['o/r#1', 'o/r#1', 'o/r#2'])
+  })
   it('keeps only the labels and authors asked for, and hands the free query to GitHub after --', async () => {
     const tagged = (number: number, label: string, login: string) => ({ ...pr(number), labels: [{ name: label }], author: { login } })
     fake.workflows = [{ ...loop('pr'), source: { ...loop('pr').source!, labels: ['Agent'], authors: ['-dependabot[bot]'], query: 'base:main -label:"do not merge"' } }]
