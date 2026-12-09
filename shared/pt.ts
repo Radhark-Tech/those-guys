@@ -3201,6 +3201,8 @@ export const PT: Record<string, string> = {
   "More actions": "Mais ações",
   "Collections and archive": "Coleções e arquivo",
   "Search {list}…": "Buscar em {list}…",
+  "Search skills…": "Buscar skills…",
+  "No skills match “{q}”.": "Nenhuma skill corresponde a “{q}”.",
   "Archived chats show here.": "Os chats arquivados aparecem aqui.",
   "No chats here yet.": "Nenhum chat aqui ainda.",
   "Self-paced": "No próprio ritmo",
