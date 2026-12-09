@@ -1381,7 +1381,8 @@ function ChromeControl({ meta, focused, busy }: { meta: ChatMeta; focused: boole
     return () => { alive = false; window.removeEventListener('focus', back) }
   }, [meta.id, meta.cwd, meta.chrome, focused, busy, action, revision])
 
-  if (status === 'unavailable') return null
+  // on and fine, or still finding out: nothing to show (/chrome off turns it off); only off or a lost extension asks for a click
+  if (status === 'unavailable' || ((status === 'ready' || status === 'unknown') && !action)) return null
   const change = async (next: 'connect' | 'off') => {
     setAction(true)
     connecting.current = next === 'connect'

@@ -293,9 +293,12 @@ test('Claude in Chrome inherits the account default and honors an explicit per-c
   const { tmpdir } = await import('node:os')
   const dir = mkdtempSync(join(tmpdir(), 'cfc-'))
   const account = { id: 'a', provider: 'claude', configDir: dir } as any
-  expect(chromeByDefault(account)).toBe(false) // no config yet
+  const home = join(mkdtempSync(join(tmpdir(), 'cfc-home-')), '.claude.json')
+  expect(chromeByDefault(account, home)).toBe(false) // no config yet
+  writeFileSync(home, '{"claudeInChromeDefaultEnabled": true}')
+  expect(chromeByDefault(account, home)).toBe(true) // the account never chose: the plain CLI's choice
   writeFileSync(join(dir, '.claude.json'), '{"claudeInChromeDefaultEnabled": false}')
-  expect(chromeByDefault(account)).toBe(false)
+  expect(chromeByDefault(account, home)).toBe(false) // its own choice wins
   writeFileSync(join(dir, '.claude.json'), '{"claudeInChromeDefaultEnabled": true}')
   expect(chromeByDefault(account)).toBe(true)
   let launch: any

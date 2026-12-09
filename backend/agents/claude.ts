@@ -185,14 +185,18 @@ const envOf = (a: Account) => ({ ...(process.env as Record<string, string>), ...
  * Claude in Chrome's "Enabled by default" (claudeInChromeDefaultEnabled in the account's config). An SDK session ignores it:
  * the CLI connects Chrome at start-up only with --chrome or CLAUDE_CODE_ENABLE_CFC=1, so the app passes the latter for it.
  */
-export function chromeByDefault(a: Account): boolean {
+export function chromeByDefault(a: Account, home = join(homedir(), '.claude.json')): boolean {
   // where the CLI keeps it: $CLAUDE_CONFIG_DIR/.claude.json, else ~/.claude.json (a stray ~/.claude/.claude.json isn't read)
-  const f = a.configDir ? join(a.configDir, '.claude.json') : join(homedir(), '.claude.json')
-  try {
-    return JSON.parse(readFileSync(f, 'utf8')).claudeInChromeDefaultEnabled === true
-  } catch {
-    return false
+  const read = (f: string): boolean | undefined => {
+    try {
+      const v = JSON.parse(readFileSync(f, 'utf8')).claudeInChromeDefaultEnabled
+      return typeof v === 'boolean' ? v : undefined
+    } catch {
+      return undefined
+    }
   }
+  // an app account (its own config dir) that never chose follows the plain CLI's choice, as Claude Code does on this Mac
+  return (a.configDir ? read(join(a.configDir, '.claude.json')) : undefined) ?? read(home) ?? false
 }
 
 export const chromeEnabled = (a: Account, override?: boolean) =>
