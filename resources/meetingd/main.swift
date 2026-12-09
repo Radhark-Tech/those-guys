@@ -49,6 +49,16 @@ func emit(_ d: [String: Any]) {
 }
 func fail(_ text: String) -> Never { emit(["t": "error", "text": text]); exit(1) }
 struct Failure: Error, CustomStringConvertible { let description: String }
+/** An error in a line: macOS's speech errors carry a whole stack trace ("Espresso V2 failure: … [stack trace: ] 0 …"). */
+func brief(_ e: Error) -> String {
+  let d = e.localizedDescription
+  let cut = d.range(of: "[stack trace")?.lowerBound ?? d.endIndex
+  let line = d[..<cut].split(separator: "\n").first.map(String.init) ?? ""
+  let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+  return t.count > 160 ? String(t.prefix(160)) + "…" : t
+}
+/** Set while recording a meeting: a transcriber whose results broke off (the model failed to load) goes here to be replaced. */
+nonisolated(unsafe) var onBroken: (@Sendable (Stream, String) -> Void)?
 func check(_ status: OSStatus, _ what: String) throws {
   if status != noErr { throw Failure(description: "Couldn't \(what) (OSStatus \(status)).") }
 }
@@ -56,6 +66,7 @@ func check(_ status: OSStatus, _ what: String) throws {
 /** One audio source → one transcriber. feed() is called from that source's audio thread only. */
 final class Stream: @unchecked Sendable {
   let who: String
+  let locale: Locale
   let lang: String
   let nl: NLLanguage
   let transcriber: SpeechTranscriber
@@ -75,6 +86,7 @@ final class Stream: @unchecked Sendable {
 
   init(_ who: String, _ locale: Locale) {
     self.who = who
+    self.locale = locale
     lang = locale.identifier(.bcp47)
     nl = NLLanguage(locale.language.languageCode?.identifier ?? lang)
     transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [.audioTimeRange, .transcriptionConfidence])
@@ -93,7 +105,9 @@ final class Stream: @unchecked Sendable {
           began = r.isFinal ? nil : at
           if !text.isEmpty || !r.isFinal { self.out(["t": "seg", "who": who, "text": text, "final": r.isFinal, "began": at.timeIntervalSince1970 * 1000], r.isFinal ? r.text : nil) }
         }
-      } catch { emit(["t": "warn", "text": "\(who): \(error.localizedDescription)"]) }
+      } catch {
+        if let broken = onBroken { broken(self, brief(error)) } else { emit(["t": "warn", "text": "\(who): \(brief(error))"]) }
+      }
     }
     try await analyzer.start(inputSequence: input)
   }
@@ -106,6 +120,12 @@ final class Stream: @unchecked Sendable {
       }
       if final != nil, held != nil { held!.append(seg) } else if !muted { emit(seg) }
     }
+  }
+  /** Taking over from `o` (broken): holding, muted and what it heard so far as `o` was. */
+  func adopt(_ o: Stream) {
+    let (h, m, sd, su) = o.gate.withLock { (o.held, o.muted, o.said, o.sure) }
+    gate.withLock { held = h; muted = m; said = sd; sure = su }
+    heard = o.heard
   }
   /** Everything it heard to the end so far, as one text. */
   var heardText: String { gate.withLock { said.trimmingCharacters(in: .whitespaces) } }
@@ -322,6 +342,27 @@ final class Ears: @unchecked Sendable {
   func swap(_ me: Stream, _ them: Stream) -> Pair {
     lock.withLock { defer { pair = (me, them) }; return pair }
   }
+  /** `old` broke: `new` takes its place, wherever it is. False when it's no longer here (settled or switched away). */
+  func replace(_ old: Stream, _ new: Stream) -> Bool {
+    lock.withLock {
+      if pair.me === old { pair.me = new } else if pair.them === old { pair.them = new }
+      else if other?.me === old { other!.me = new } else if other?.them === old { other!.them = new }
+      else { return false }
+      new.adopt(old)
+      return true
+    }
+  }
+  /** Whether `s` is what's being transcribed (not the other language, listening in). */
+  func current(_ s: Stream) -> Bool { lock.withLock { pair.me === s || pair.them === s } }
+  private var heals: [String: Int] = [:]
+  /** Counts a restart of `who` in `lang`; false past `max`, so a model that keeps breaking isn't restarted forever. */
+  func heal(_ s: Stream, max: Int) -> Bool {
+    lock.withLock {
+      let k = "\(s.who) \(s.lang)"
+      heals[k, default: 0] += 1
+      return heals[k]! <= max
+    }
+  }
   /** Before any audio: `o` listens too, and both hold their lines until settle. */
   func listen(_ o: Pair) {
     lock.withLock {
@@ -522,6 +563,26 @@ func relang(_ ears: Ears, _ lang: String) async {
   await old.them.finish()
 }
 
+/** A transcriber's results broke off (macOS's speech model failed to load or crashed): a fresh one takes its place,
+ *  after a short wait, a few times. Only one being transcribed says so when it can't come back; the other language's
+ *  listener just goes quiet. */
+func heal(_ ears: Ears, _ s: Stream, _ why: String) async {
+  for attempt in 1...3 {
+    guard ears.heal(s, max: 6) else { break }
+    try? await Task.sleep(for: .seconds(2 * attempt))
+    let n = Stream(s.who, s.locale)
+    do {
+      try await n.start()
+      if !ears.replace(s, n) { await n.finish() }
+      Task { await s.finish() }
+      return
+    } catch { continue }
+  }
+  if ears.current(s) {
+    emit(["t": "warn", "text": "macOS speech stopped transcribing \(s.who == "me" ? "you" : "the others") (\(why)). Stop and start the recording to try again."])
+  }
+}
+
 /** Resolves on "stop", stdin EOF, SIGTERM or SIGINT; "lang <code>" lines go to onLang, "pause"/"resume" to onPause. */
 func stopRequested(onLang: @escaping @Sendable (String) -> Void, onMic: @escaping @Sendable (String?) -> Void, onPause: @escaping @Sendable (Bool) -> Void, onAudio: @escaping @Sendable (String?) -> Void = { _ in }) async {
   let (stream, cont) = AsyncStream.makeStream(of: Void.self)
@@ -637,6 +698,7 @@ func keepAudio(_ ears: Ears, _ path: String?) {
 func record(_ lang: String, _ micUID: String?, audio: String? = nil) async {
   let loc = await locale(lang)
   let ears = Ears(Stream("me", loc), Stream("them", loc))
+  onBroken = { s, why in Task { await heal(ears, s, why) } }
   await ensureModel(ears.them, lang)
   do {
     try await ears.me.start()
