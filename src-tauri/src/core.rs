@@ -130,6 +130,23 @@ fn icon_source_path(data_dir: &Path, id: &str) -> Option<PathBuf> {
         .then(|| data_dir.join("project-icons").join(format!("{id}.txt")))
 }
 
+// projects.json selects one of two files. Keep its current file readable until the new settings commit.
+fn replace_icon_source(current: &Path, next: &Path, src: Option<&str>, commit: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let result = (|| {
+        if let Some(src) = src {
+            fs::create_dir_all(next.parent().unwrap()).map_err(|e| e.to_string())?;
+            fs::write(next, src).map_err(|e| e.to_string())?;
+        }
+        commit()
+    })();
+    if result.is_ok() {
+        let _ = fs::remove_file(current);
+    } else if src.is_some() {
+        let _ = fs::remove_file(next);
+    }
+    result
+}
+
 /// A theme color's variable, or a picked one riding as var()'s fallback: `var(--pick, #12ab34)` resolves to it wherever `var(${p.color})` is used.
 fn valid_project_color(color: &str) -> bool {
     const THEME: [&str; 6] = ["--claude", "--codex", "--gemini", "--dev", "--tunnel", "--db"];
@@ -2168,8 +2185,16 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
             Ok(json!(project_icons(&root, if first { 1 } else { 6 })))
         }
         "projects:iconSource" => {
-            let src = args.first().and_then(Value::as_str).and_then(|id| icon_source_path(data_dir, id)).and_then(|path| fs::read_to_string(path).ok());
-            Ok(json!(src.unwrap_or_default()))
+            with_projects_lock(data_dir, || {
+                let src = args.first().and_then(Value::as_str).and_then(|id| {
+                    let path = icon_source_path(data_dir, id)?;
+                    let project = load_projects(data_dir).into_iter().find(|p| p["id"] == id)?;
+                    project.get("iconEdit")?;
+                    let path = if project["iconSourceAlt"] == true { path.with_extension("alt.txt") } else { path };
+                    fs::read_to_string(path).ok()
+                });
+                Ok(json!(src.unwrap_or_default()))
+            })
         }
         "projects:style" => {
             let (Some(id), Some(color)) = (args.first().and_then(Value::as_str), args.get(1).and_then(Value::as_str)) else {
@@ -2204,12 +2229,12 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 else {
                     return Err("Unknown project".into());
                 };
-                // under the same lock as projects.json, once the project is known, so the two can't drift apart
-                match src {
-                    Some(src) => fs::create_dir_all(source.parent().unwrap()).and_then(|_| fs::write(&source, src)),
-                    None => fs::remove_file(&source).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
+                let alt = source.with_extension("alt.txt");
+                let was_alt = project.remove("iconSourceAlt") == Some(Value::Bool(true));
+                let (current, next) = if was_alt { (&alt, &source) } else { (&source, &alt) };
+                if src.is_some() && !was_alt {
+                    project.insert("iconSourceAlt".into(), Value::Bool(true));
                 }
-                .map_err(|error| error.to_string())?;
                 project.insert("color".into(), json!(color));
                 if icon.is_empty() {
                     project.remove("icon");
@@ -2218,7 +2243,8 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                     project.insert("icon".into(), json!(icon));
                     project.insert("iconEdit".into(), edit.clone());
                 }
-                save_json(data_dir, "projects.json", &json!(saved)).map(|_| visible_projects(saved))
+                replace_icon_source(current, next, src, || save_json(data_dir, "projects.json", &json!(saved)))
+                    .map(|_| visible_projects(saved))
             })
         }
         "projects:order" => {
@@ -3235,9 +3261,23 @@ mod tests {
         let source = |id: &str| super::call(&data, "projects:iconSource", &[json!(id)]).unwrap().unwrap();
         assert_eq!(source(&id), "data:image/png;base64,BB");
         assert_eq!(source("../secret"), "");
+        style(&[json!(id), json!("--dev"), json!("data:image/png;base64,AA"), json!({ "kind": "file", "src": "data:image/png;base64,CC" })]).unwrap();
+        assert_eq!(source(&id), "data:image/png;base64,CC");
+        let original = super::icon_source_path(&data, &id).unwrap(); // also the path used by older versions
+        assert_eq!(fs::read_to_string(&original).unwrap(), "data:image/png;base64,CC");
+        let alternate = original.with_extension("alt.txt");
+        for replacement in [None, Some("replacement")] {
+            let result = super::replace_icon_source(&original, &alternate, replacement, || {
+                Err("projects.json is full".to_string())
+            });
+            assert!(result.is_err());
+            assert_eq!(source(&id), "data:image/png;base64,CC");
+            assert!(!alternate.exists());
+        }
         let list = style(&[json!(id), json!("--dev"), json!("")]).unwrap();
         assert!(list[0].get("icon").is_none() && list[0].get("iconEdit").is_none());
         assert_eq!(source(&id), "");
+        assert!(!original.exists());
     }
 
     #[test]

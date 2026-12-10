@@ -120,11 +120,16 @@ export function IconEditor({ project: p, neighbors, onClose }: { project: Projec
   const [, redraw] = useState(0)
   const [busy, setBusy] = useState(false)
   const cv = useRef<HTMLCanvasElement>(null)
+  const uploaded = useRef<string | undefined>(undefined)
   const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null)
   const stage = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const kept = p.iconEdit && (p.iconEdit.kind === 'repo' || p.iconEdit.kind === 'file') ? call('projects:iconSource', p.id).catch(() => '') : Promise.resolve('')
-    void Promise.all([call('projects:icons', p.id).catch(() => []), kept]).then(([l, src]) => { setFound(l); setE(p.iconEdit ? { ...start(p, l), ...p.iconEdit, src: src || undefined } : start(p, l)) })
+    void Promise.all([call('projects:icons', p.id).catch(() => []), kept]).then(([l, src]) => {
+      uploaded.current = p.iconEdit?.kind === 'file' && src ? src : undefined
+      setFound(l)
+      setE(p.iconEdit ? { ...start(p, l), ...p.iconEdit, src: src || undefined } : start(p, l))
+    })
   }, [p.id])
   // the keyboard starts on the picture, so Esc closes and the arrows move it right away
   useEffect(() => stage.current?.focus(), [found])
@@ -135,18 +140,22 @@ export function IconEditor({ project: p, neighbors, onClose }: { project: Projec
   if (!e || !found) return null
   const edit = (patch: Partial<IconEdit>) => { setCleared(false); setE({ ...e, ...patch }) }
   const kind = (k: IconEdit['kind']) => {
+    if (k === e.kind) return
     const picture = k === 'repo' || k === 'file'
-    edit({ kind: k, zoom: 1, x: 0, y: 0, src: k === 'repo' ? found[0]?.src ?? e.src : e.src, path: k === 'repo' ? found[0]?.path : undefined, bg: picture ? (e.bg === 'project' ? 'none' : e.bg) : e.bg === 'none' ? 'project' : e.bg })
+    const src = k === 'repo' ? found[0]?.src : k === 'file' ? uploaded.current : undefined
+    edit({ kind: k, zoom: 1, x: 0, y: 0, src, path: k === 'repo' ? found[0]?.path : undefined, bg: picture ? (e.bg === 'project' ? 'none' : e.bg) : e.bg === 'none' ? 'project' : e.bg })
   }
   const file = async (f: File | undefined) => {
     if (!f) return
     try {
       const src = await shrink(await new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.onerror = no; r.readAsDataURL(f) }))
+      uploaded.current = src
       edit({ kind: 'file', src, path: undefined, zoom: 1, x: 0, y: 0, bg: e.bg === 'project' ? 'none' : e.bg })
     } catch { toast(t('That file isn’t an image this app can open.')) }
   }
   const png = (edit: IconEdit, cssBg = true) => { const c = document.createElement('canvas'); c.width = c.height = 64; drawIcon(c.getContext('2d')!, 64, edit, paint, () => {}, cssBg); return c.toDataURL('image/png') }
   const preview = cleared ? undefined : png(e)
+  const missingPicture = !cleared && (e.kind === 'repo' || e.kind === 'file') && !e.src
   const save = async () => {
     setBusy(true)
     try {
@@ -245,7 +254,7 @@ export function IconEditor({ project: p, neighbors, onClose }: { project: Projec
         <div className="acts">
           <button className="btn ghost" style={{ marginRight: 'auto' }} onClick={() => { setE(start(p, found)); setCleared(true) }}>{t('Restore default')}</button>
           <button className="btn ghost" onClick={onClose} disabled={busy}>{t('Cancel')}</button>
-          <button className="btn go" onClick={save} disabled={busy}>{t('Save')}</button>
+          <button className="btn go" onClick={save} disabled={busy || missingPicture}>{t('Save')}</button>
         </div>
       </div>
     </div>

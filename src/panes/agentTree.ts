@@ -7,11 +7,16 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // Linux paths for a WSL project the app reaches through \\wsl.localhost\<distro>
 const norm = (s: string) => s.replace(/\\/g, '/').replace(/\/\/wsl(?:\.localhost|\$)\/[^/\s]+/gi, '').replace(/\/private(?=\/(?:tmp|var|etc)\b)/g, '').toLowerCase()
 const isAbs = (p: string) => /^(?:[a-z]:)?[\\/]|^~/i.test(p) // shortcut: ~ stays unresolved, the home folder isn't known here
-/** A relative cd's target from the project folder, where the agent's shell starts. */
-const fromRoot = (p: string, root: string) => {
-  const out = norm(root).split('/')
-  for (const seg of p.replace(/\\/g, '/').split('/')) seg === '..' ? out.pop() : seg && seg !== '.' && out.push(seg)
-  return out.join('/')
+/** Resolve a cd from the preceding directory without letting ".." climb above the volume root. */
+const fromDir = (p: string, dir: string) => {
+  const path = norm(isAbs(p) ? p : `${dir.replace(/[\\/]+$/, '')}/${p}`)
+  const prefix = path.match(/^(?:[a-z]:\/|\/\/[^/]+\/[^/]+\/?|\/|~[^/]*\/?)/)?.[0] ?? ''
+  const parts: string[] = []
+  for (const seg of path.slice(prefix.length).split('/')) {
+    if (seg === '..') parts.pop()
+    else if (seg && seg !== '.') parts.push(seg)
+  }
+  return prefix + parts.join('/')
 }
 const CD = /(?:^|[;&|{])\s*(?:cd|pushd)\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|)}]+))/gm
 /** A shell call's command: Claude's input, or Codex's summary (it sends no input). */
@@ -20,15 +25,17 @@ const cmdOf = (e: ToolStart) => {
   return typeof c === 'string' ? c : e.name === 'Bash' && !e.input ? e.summary : undefined
 }
 /**
- * Where a call says the agent works: a shell command only through its cd's, anything else through its paths (not a file's
- * contents). `rel`: relative cd's, from the project folder: they only ever name a worktree, never the folder itself, since
- * the shell may be somewhere else in it (`cd src` after EnterWorktree is still in the worktree).
+ * Relative-only commands start from an assumed project folder. They can identify a worktree but cannot establish
+ * that the agent left it (`cd src` after EnterWorktree is still in the worktree).
  */
-const where = (e: ToolStart, root: string): { s: string; rel: string } => {
-  const cmd = cmdOf(e)
-  if (cmd == null) return { s: !e.input ? e.summary : Object.entries(e.input as Record<string, unknown>).flatMap(([k, v]) => (/path|dir|cwd/i.test(k) && typeof v === 'string' ? [v] : [])).join('\n'), rel: '' } // no input: Codex's edits, their paths
-  const to = [...cmd.matchAll(CD)].map((m) => m[1] ?? m[2] ?? m[3])
-  return { s: to.filter(isAbs).join('\n'), rel: root ? to.filter((p) => !isAbs(p)).map((p) => fromRoot(p, root)).join('\n') : '' }
+const finalDirectory = (cmd: string, root: string) => {
+  let path = '', relative = true
+  for (const m of cmd.matchAll(CD)) {
+    const target = m[1] ?? m[2] ?? m[3]
+    if (isAbs(target)) relative = false
+    if (!relative || path || root) path = fromDir(target, path || root)
+  }
+  return { path, relative }
 }
 
 /** A call that changes the project's worktrees: the list is fetched again once it ran. */
@@ -43,16 +50,24 @@ export function agentTree<W extends { dir: string; branch?: string }>(entries: L
   const re = (dir: string) => new RegExp(`${esc(norm(dir))}(?![\\w.-])`)
   const res = byLen.map((x) => ({ x, re: re(x.dir), dir: norm(x.dir) }))
   const rootRe = root ? re(root) : null
+  const succeeded = new Set<string>()
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i]
-    if (e.t !== 'tool_start' || READS.has(e.name)) continue
+    if (e.t === 'tool_result' && e.ok && !e.blocked) succeeded.add(e.id)
+    if (e.t !== 'tool_start' || !succeeded.delete(e.id) || READS.has(e.name)) continue
     if (e.name === 'ExitWorktree') return undefined
+    const cmd = cmdOf(e)
+    if (cmd != null) {
+      const { path, relative } = finalDirectory(cmd, root)
+      const tree = res.find((t) => path === t.dir || path.startsWith(t.dir + '/'))
+      if (tree || !relative) return tree?.x
+      continue
+    }
     const name = e.name === 'EnterWorktree' ? (e.input as { name?: unknown } | undefined)?.name : undefined
-    const { s, rel } = where(e, root)
-    if (!s && !rel && !name) continue
-    const all = norm(`${s}\n${rel}`)
-    const w = res.find((t) => t.re.test(all) || (typeof name === 'string' && !!name && t.dir.endsWith(`/${norm(name)}`)))
+    // Codex reports its edited paths in the summary. Structured tools can also carry file contents: only read path fields.
+    const location = norm(!e.input ? e.summary : Object.entries(e.input).flatMap(([k, v]) => /path|dir|cwd/i.test(k) && typeof v === 'string' ? [v] : []).join('\n'))
+    const w = res.find((t) => t.re.test(location) || (typeof name === 'string' && !!name && t.dir.endsWith(`/${norm(name)}`)))
     if (w) return w.x
-    if (rootRe?.test(norm(s))) return undefined
+    if (rootRe?.test(location)) return undefined
   }
 }

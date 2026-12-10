@@ -65,6 +65,7 @@ export function ProjectTabs({ i }: { i: number }) {
   const [iconFor, setIconFor] = useState<string | null>(null)
   const iconAt = mine.findIndex((p) => p.id === iconFor)
   const strip = useRef<HTMLDivElement>(null)
+  const spare = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState(false)
   // too many tabs for their names: just their letters (the name is in the tooltip), until the names fit again
   const [squeezed, setSqueezed] = useState(false)
@@ -79,7 +80,7 @@ export function ProjectTabs({ i }: { i: number }) {
         return b ? n + Math.max(0, Math.min(b.scrollWidth - b.clientWidth, (parseFloat(getComputedStyle(tab).maxWidth) || Infinity) - tab.offsetWidth)) : n
       }, 0)
       if (cut > 0 || el.scrollWidth > el.clientWidth + 1) { full.current = el.scrollWidth + cut; setSqueezed(true) }
-    } else if (el.clientWidth >= full.current) setSqueezed(false)
+    } else if (el.clientWidth + (spare.current?.clientWidth ?? 0) >= full.current) setSqueezed(false)
   }
   const names = mine.map((p) => p.name).join('\n')
   // a tab came, went or was renamed: measure again with the names showing (before paint, so nothing flickers)
@@ -115,6 +116,7 @@ export function ProjectTabs({ i }: { i: number }) {
     const check = measure
     const ro = new ResizeObserver(check)
     ro.observe(el)
+    if (spare.current) ro.observe(spare.current)
     check()
     // Vertical wheel scrolls the strip sideways; must be non-passive to preventDefault.
     const wheel = (e: WheelEvent) => {
@@ -255,6 +257,7 @@ export function ProjectTabs({ i }: { i: number }) {
       {!inQuick && <button className="padd" title={t('New project or open a folder')} aria-label={t('New project or open a folder')} onClick={async (e) => { const el = e.currentTarget; menuAt(el, await addItems()) }}>
         <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
       </button>}
+      {!inQuick && <div className="tabspace" ref={spare} data-tauri-drag-region />}
       {i === n - 1 && <><McpButton /><PortsButton /><BellButton /><SettingsButton /></>}
       {isWin && i === n - 1 && <WinControls />}
       {creating && <NewProject clone={creating === 'clone'} onClose={() => setCreating(null)} />}
