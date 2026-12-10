@@ -13,7 +13,7 @@ const fromRoot = (p: string, root: string) => {
   for (const seg of p.replace(/\\/g, '/').split('/')) seg === '..' ? out.pop() : seg && seg !== '.' && out.push(seg)
   return out.join('/')
 }
-const CD = /(?:^|[;&|({])\s*(?:cd|pushd)\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|)}]+))/gm
+const CD = /(?:^|[;&|{])\s*(?:cd|pushd)\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|)}]+))/gm
 /** A shell call's command: Claude's input, or Codex's summary (it sends no input). */
 const cmdOf = (e: ToolStart) => {
   const c = (e.input as { command?: unknown } | undefined)?.command

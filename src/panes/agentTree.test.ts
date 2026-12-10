@@ -49,6 +49,11 @@ describe('agentTree', () => {
     expect(agentTree([tool('Bash', { command: 'cd "/r/my app-feat" && ls' })], sp, root)?.branch).toBe('feat')
     expect(at(tool('Bash', { command: 'abcd /r/app-feat' }))).toBeUndefined()
   })
+  it('ignores a cd in a subshell, which leaves the agent where it was', () => {
+    expect(at(tool('Bash', { command: '(cd /r/app-feat && git log -1)' }))).toBeUndefined()
+    expect(at(tool('Bash', { command: 'echo $(cd /r/app-feat && git rev-parse HEAD)' }))).toBeUndefined()
+    expect(at(tool('Bash', { command: 'cd /r/app-feat' }), tool('Bash', { command: '(cd /r/app && git status)' }))).toBe('feat')
+  })
   it('matches a WSL project, whose folders the app sees through \\\\wsl.localhost', () => {
     const wsl = [{ dir: '//wsl.localhost/Ubuntu/home/me/app-feat', branch: 'feat' }]
     expect(agentTree([tool('Bash', { command: 'cd /home/me/app-feat' })], wsl, '\\\\wsl.localhost\\Ubuntu\\home\\me\\app')?.branch).toBe('feat')

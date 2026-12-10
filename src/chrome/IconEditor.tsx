@@ -19,11 +19,12 @@ export function findIcons(ids: string[], again = false) {
       .catch(() => { const { [id]: _, ...rest } = useFound.getState(); useFound.setState(rest, true) }) // not kept: asked again next time
   }
 }
-let lookedAt = 0
-/** Back in the app: ask the repos again (a favicon may have changed), at most every 30s. */
+const lookedAt = new Map<string, number>()
+/** Back in the app: ask the repos again (a favicon may have changed), at most every 30s for the same tabs (each side of a split asks for its own). */
 export function refindIcons(ids: string[]) {
-  if (Date.now() - lookedAt < 30_000) return
-  lookedAt = Date.now()
+  const k = ids.join()
+  if (Date.now() - (lookedAt.get(k) ?? 0) < 30_000) return
+  lookedAt.set(k, Date.now())
   findIcons(ids, true)
 }
 
@@ -98,8 +99,9 @@ export function drawIcon(ctx: CanvasRenderingContext2D, S: number, e: IconEdit, 
 /** A tab's picture: its icon (over the project's color when that's its background, so it follows the theme), else its letter. */
 export function TabIcon({ name, src, edit, color }: { name: string; src?: string; edit?: IconEdit; color?: string }) {
   const style = color ? { ['--c' as any]: `var(${color})` } : undefined // where no tab around it sets the color
-  return src
-    ? <i className="pic" style={style} data-shape={edit?.bg === 'project' ? edit.shape : undefined}><img src={src} alt="" draggable={false} /></i>
+  const [bad, setBad] = useState('') // a picture that won't load (a Git LFS pointer, an empty file): its letter instead
+  return src && src !== bad
+    ? <i className="pic" style={style} data-shape={edit?.bg === 'project' ? edit.shape : undefined}><img src={src} alt="" draggable={false} onError={() => setBad(src)} /></i>
     : <i style={style}>{(name.match(/[a-z0-9]/i)?.[0] ?? '?').toUpperCase()}</i>
 }
 
@@ -148,10 +150,13 @@ export function IconEditor({ project: p, neighbors, onClose }: { project: Projec
   const save = async () => {
     setBusy(true)
     try {
-      if (e.src && (e.kind === 'repo' || e.kind === 'file')) await loaded(e.src)
-      // keep a small copy of the picture, not the repo's file, so editing later doesn't depend on it
-      const kept = e.src && (e.kind === 'repo' || e.kind === 'file') ? { ...e, src: await shrink(e.src) } : { ...e, src: undefined }
-      set({ projects: await (cleared ? call('projects:style', p.id, color, '') : call('projects:style', p.id, color, png(e), kept)) })
+      if (cleared) set({ projects: await call('projects:style', p.id, color, '') }) // no icon kept: its picture isn't read, so one that won't decode can't stop a color change
+      else {
+        if (e.src && (e.kind === 'repo' || e.kind === 'file')) await loaded(e.src)
+        // keep a small copy of the picture, not the repo's file, so editing later doesn't depend on it
+        const kept = e.src && (e.kind === 'repo' || e.kind === 'file') ? { ...e, src: await shrink(e.src) } : { ...e, src: undefined }
+        set({ projects: await call('projects:style', p.id, color, png(e), kept) })
+      }
       onClose()
     } catch (x) { toast(errText(x)); setBusy(false) }
   }
