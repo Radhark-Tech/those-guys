@@ -7,6 +7,7 @@ import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../shared/types'
 import { call, errText, isWin, kbd, OS } from '../api'
 import { WinControls } from './WinControls'
+import { IconEditor, TabIcon, useFound, findIcons, refindIcons } from './IconEditor'
 import { openSettings, SettingsButton, Face, useMyName, setPref, pickPalette, useCalRail, useConsole, useHidden, useTaskBadge, useReviewBadge, usePrefsLoaded, useBarHidden, useDoneTab } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
 import { isFresh } from '../tasks/fresh'
@@ -44,12 +45,51 @@ export function ProjectTabs({ i }: { i: number }) {
   const split = n > 1
   // a project's tab: a pulsing dot while a chat in it works, a green one once a reply finished unseen (cleared on opening it)
   const flag = useDoneTab()
+  // the closed projects, for the Closed button: asked again whenever one opens or closes
+  const [closed, setClosed] = useState<Project[]>([])
+  const last = i === n - 1 // only the last side shows the Closed button
+  useEffect(() => void (last && call('projects:recent').then(setClosed).catch(() => setClosed([]))), [projects.length, last])
   const working = useApp((s) => Object.values(s.chats).filter((c) => c.busy && !c.meta.loop).map((c) => c.meta.projectId).join('\n')).split('\n')
   const doneTabs = useApp((s) => s.doneTabs)
   useEffect(() => { if (active && doneTabs.includes(active)) set({ doneTabs: doneTabs.filter((x) => x !== active) }) }, [active, doneTabs])
   const mine = ids.map((id) => projects.find((p) => p.id === id)!)
+  // a tab without a picked icon shows its repo's own, found once per project
+  const found = useFound()
+  const bare = mine.filter((p) => !p.icon).map((p) => p.id)
+  useEffect(() => findIcons(bare), [bare.join()]) // again when an icon goes (Restore default)
+  useEffect(() => {
+    const back = () => refindIcons(bare)
+    addEventListener('focus', back)
+    return () => removeEventListener('focus', back)
+  }, [bare.join()])
+  const [iconFor, setIconFor] = useState<string | null>(null)
+  const iconAt = mine.findIndex((p) => p.id === iconFor)
   const strip = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState(false)
+  // too many tabs for their names: just their letters (the name is in the tooltip), until the names fit again
+  const [squeezed, setSqueezed] = useState(false)
+  const full = useRef(0) // the strip's width with every name whole, measured as it squeezed
+  const fit = () => {
+    const el = strip.current
+    if (!el) return
+    if (!el.classList.contains('compact')) {
+      // only what flex took from a tab counts: a long name cut at the tab's max-width stays cut with room to spare, and would squeeze forever
+      const cut = [...el.querySelectorAll<HTMLElement>('.ptab')].reduce((n, tab) => {
+        const b = tab.querySelector('b')
+        return b ? n + Math.max(0, Math.min(b.scrollWidth - b.clientWidth, (parseFloat(getComputedStyle(tab).maxWidth) || Infinity) - tab.offsetWidth)) : n
+      }, 0)
+      if (cut > 0 || el.scrollWidth > el.clientWidth + 1) { full.current = el.scrollWidth + cut; setSqueezed(true) }
+    } else if (el.clientWidth >= full.current) setSqueezed(false)
+  }
+  const names = mine.map((p) => p.name).join('\n')
+  // a tab came, went or was renamed: measure again with the names showing (before paint, so nothing flickers)
+  useLayoutEffect(() => setSqueezed(false), [names])
+  const measure = () => {
+    fit()
+    const el = strip.current
+    if (el) setOverflow(el.scrollWidth > el.clientWidth + 1)
+  }
+  useLayoutEffect(measure, [names, squeezed])
   const [editing, setEditing] = useState<string | null>(null)
   const drag = useDrag()
   const dragging = drag.pid && drag.from === i ? drag.pid : null
@@ -72,7 +112,7 @@ export function ProjectTabs({ i }: { i: number }) {
   useEffect(() => {
     const el = strip.current
     if (!el) return // Desk has no tabs
-    const check = () => setOverflow(el.scrollWidth > el.clientWidth + 1)
+    const check = measure
     const ro = new ResizeObserver(check)
     ro.observe(el)
     check()
@@ -104,6 +144,7 @@ export function ProjectTabs({ i }: { i: number }) {
     if (get().sides.some((_, j) => j !== i && tabsOf(get(), j).includes(p.id))) return dropTab(p.id, i)
     confirmDlg({ title: t('Close {name}?', { name: p.name }), body: t('Its shells are killed. Chats and layout are kept for when you open it again.'), yes: t('Close project'), onYes: () => closeProject(p.id) })
   }
+  const reopen = (p: Project) => call('projects:reopen', p.path).then(showProject).catch((x) => toast(errText(x)))
   const other = i === 0 ? 'right' : 'left'
   const tab = (p: Project, sel: boolean, open: () => void) => (
     <button key={p.id} data-pid={p.id} className={`ptab${dragging === p.id ? ' drag' : ''}${!flag ? '' : working.includes(p.id) ? ' working' : doneTabs.includes(p.id) ? ' done' : ''}`} role="tab" aria-selected={sel} style={{ ['--c' as any]: `var(${p.color})` }} onClick={open} title={`${p.name} · ${p.path}`}
@@ -118,6 +159,9 @@ export function ProjectTabs({ i }: { i: number }) {
         { sep: true },
         { label: t('Rename'), onClick: () => setEditing(p.id) },
         { label: t('Reset name'), onClick: () => rename(p.id, '') },
+        { label: t('Icon and color…'), onClick: () => setIconFor(p.id) },
+        { sep: true },
+        { label: t('Close {name}', { name: p.name }), onClick: () => close(p) },
       ]) }}
       draggable={editing !== p.id} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); dragSrc = { pid: p.id, from: i }; setTimeout(() => dragSrc && useDrag.setState(dragSrc)) }} // the look changes after the drag image is taken
       onDragOver={(e) => {
@@ -133,7 +177,7 @@ export function ProjectTabs({ i }: { i: number }) {
       }}
       onDrop={(e) => e.preventDefault()}
       onDragEnd={() => { if (dragSrc && !split) call('projects:order', get().projects.map((x) => x.id)); endDrag() }}>
-      <i>{(p.name.match(/[a-z0-9]/i)?.[0] ?? '?').toUpperCase()}</i>
+      <TabIcon name={p.name} src={p.icon || found[p.id] || undefined} edit={p.iconEdit} />
       {editing === p.id ? (
         <input autoFocus defaultValue={p.name} aria-label={t('Project name')} onFocus={(e) => e.currentTarget.select()} onClick={(e) => e.stopPropagation()}
           onBlur={(e) => rename(p.id, e.currentTarget.value)}
@@ -152,7 +196,7 @@ export function ProjectTabs({ i }: { i: number }) {
         { icon: <Stroke d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" />, label: t('Open a folder…'), onClick: here(addProject) },
         ...(recent.length ? [{ icon: <Stroke d={CLOCK_D} />, label: t('Open recent'), onClick: (): MenuItem[] => [
           { heading: t('Recent') },
-          ...recent.map((p) => ({ icon: <i className="pdot" style={{ ['--c' as any]: `var(${p.color})` }} />, label: p.name, onClick: here(() => call('projects:reopen', p.path).then(showProject).catch((x) => toast(errText(x)))) })),
+          ...recent.slice(0, 10).map((p) => ({ icon: <i className="pdot" style={{ ['--c' as any]: `var(${p.color})` }} />, label: p.name, onClick: here(() => reopen(p)) })),
         ] }] : []),
     ]
   }
@@ -170,13 +214,13 @@ export function ProjectTabs({ i }: { i: number }) {
             ...(projects.length ? [{ heading: t('{n} projects', { n: projects.length }) }, ...projects.map((p) => ({ icon: <i className="pdot" style={{ ['--c' as any]: `var(${p.color})` }} />, label: p.name, onClick: here(() => (openProject(p.id), set({ view: 'sessions' }))) })), { sep: true }] : []),
             ...(await addItems()),
           ]) }}>
-            {mine.slice(0, 3).map((p) => <i key={p.id} style={{ ['--c' as any]: `var(${p.color})` }}>{p.name[0]}</i>)}
+            {mine.slice(0, 3).map((p) => <TabIcon key={p.id} name={p.name} color={p.color} src={p.icon || found[p.id] || undefined} edit={p.iconEdit} />)}
             {t('Projects')}
             <svg viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
           </button>
         </div>
       ) : (
-      <div className="ptabs" role="tablist" aria-label={t('Projects')} ref={strip}>
+      <div className={squeezed ? 'ptabs compact' : 'ptabs'} role="tablist" aria-label={t('Projects')} ref={strip}>
         {files && (
           <button className="ptab" role="tab" aria-selected={inFiles} style={{ ['--c' as any]: 'var(--dev)' }} onClick={here(() => set({ view: 'files' }))} title={t('Files opened from {files}', { files: OS.files })}>
             <i>{t('Files')[0]}</i>
@@ -199,12 +243,22 @@ export function ProjectTabs({ i }: { i: number }) {
           <small>{projects.length}</small>
         </button>
       )}
+      {!inQuick && last && closed.length > 0 && (
+        <button className="plist pclosed" title={t('Closed projects: their chats are kept')} aria-label={t('Closed projects')} onClick={(e) => menuAt(e.currentTarget, [
+          { heading: t('{n} closed · chats kept', { n: closed.length }) },
+          ...closed.map((p) => ({ icon: <i className="pdot" style={{ ['--c' as any]: `var(${p.color})` }} />, label: p.name, onClick: here(() => reopen(p)) })),
+        ])}>
+          <svg viewBox="0 0 24 24" aria-hidden><path d="M3 4h18v4H3zM5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4" /></svg>
+          <small>{closed.length}</small>
+        </button>
+      )}
       {!inQuick && <button className="padd" title={t('New project or open a folder')} aria-label={t('New project or open a folder')} onClick={async (e) => { const el = e.currentTarget; menuAt(el, await addItems()) }}>
         <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
       </button>}
       {i === n - 1 && <><McpButton /><PortsButton /><BellButton /><SettingsButton /></>}
       {isWin && i === n - 1 && <WinControls />}
       {creating && <NewProject clone={creating === 'clone'} onClose={() => setCreating(null)} />}
+      {iconAt >= 0 && <IconEditor project={mine[iconAt]} neighbors={[mine[iconAt - 1] ?? mine[iconAt + 2], mine[iconAt + 1] ?? mine[iconAt - 2]].filter(Boolean)} onClose={() => setIconFor(null)} />}
       {/* a tab dragged onto the window's left or right half opens there as a side; split, onto the other side it moves there */}
       {zones.length > 0 && (
         <div className={split ? 'tabdrop here' : 'tabdrop'}>
