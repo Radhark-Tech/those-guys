@@ -1,6 +1,6 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
-import type { Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingImport, MeetingLang, MeetingState, MicList, StorageUsage, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, SessionLoop, Brain, YouApps, SlackState, DeskCollection, DeskSource, DeskVersion } from './types'
+import type { IconEdit, Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingImport, MeetingLang, MeetingState, MicList, StorageUsage, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, SessionLoop, Brain, YouApps, SlackState, DeskCollection, DeskSource, DeskVersion } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme, type ChromeStatus } from './types'
 import { t, type Lang } from './i18n'
 import type { PhoneState } from '../backend/phone'
@@ -24,12 +24,18 @@ export interface Calls {
   /** git clone (gh repo clone for owner/repo) into parent, opened as a project */
   'projects:clone': (parent: string, url: string) => Project
   'projects:close': (id: string) => void
-  /** Closed projects whose folder is still there, last closed first. */
+  /** Closed projects whose folder is still there, last closed first: all of them (the + menu shows ten). */
   'projects:recent': () => Project[]
   /** Opens the folder at `path` again (no picker). */
   'projects:reopen': (path: string) => Project
   /** Display name only; the folder is untouched. Empty resets to the folder name. */
   'projects:rename': (id: string, name: string) => Project[]
+  /** The images the project's repo uses as its icon, best first (data URLs); `first`: just the best one, for its tab. */
+  'projects:icons': (id: string, first?: boolean) => { path: string; src: string }[]
+  /** The picture the icon editor kept for the project, to edit its icon again ('' for none). */
+  'projects:iconSource': (id: string) => string
+  /** Its color (a theme variable, or `--pick, #hex`) and tab icon; an empty icon goes back to the repo's or the letter. `edit.src` is kept beside projects.json. */
+  'projects:style': (id: string, color: string, icon: string, edit?: IconEdit) => Project[]
   /** Save the tab order; ids are the open projects left to right. */
   'projects:order': (ids: string[]) => void
   'log:renderer': (level: string, message: string) => void
@@ -629,6 +635,9 @@ export const ARGS: { [K in CallName]: string } = {
   'projects:recent': '',
   'projects:reopen': 's',
   'projects:rename': 's s',
+  'projects:icons': 's b?',
+  'projects:iconSource': 's',
+  'projects:style': 's s s o?',
   'projects:order': 's[]',
   'log:renderer': 's s',
   'ws:get': 's',

@@ -1667,7 +1667,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
       else toast(t('Nothing to copy yet.'))
     } else if (cmd === 'artifacts' || cmd === 'workflows') set({ view: cmd })
     else if (cmd === 'remote-control') openSettings('phone')
-    else if (cmd === 'skills') set({ view: 'you', youPage: 'skills', skillsTab: 'skills' })
+    else if (cmd === 'skills') set({ view: 'skills', skillsTab: 'skills' })
     else {
       // login: accounts live in the model picker, opened by this pane's agent button
       let el: HTMLElement | null = at

@@ -174,6 +174,28 @@ export interface Project {
   color: string
   closed?: boolean // closed projects keep their id, layout and chats for when they're reopened
   remote?: string // its git remote as a key (github.com/org/repo): the same repo on another computer, for sync
+  /** Its tab's picture as a PNG data URL, drawn in the icon editor; unset: the repo's own icon, else its letter. */
+  icon?: string
+  /** How `icon` was made, to edit it again. */
+  iconEdit?: IconEdit
+}
+
+/** The icon editor's settings: where the picture comes from and how it's framed. x/y move it by a share of the icon's side. */
+export interface IconEdit {
+  kind: 'repo' | 'emoji' | 'letter' | 'file'
+  /** the picture for repo and file, scaled down to 256px; saved beside projects.json (projects:iconSource), not in it */
+  src?: string
+  /** which of the repo's icons (projects:icons' path) */
+  path?: string
+  emoji: string
+  letter: string
+  zoom: number
+  x: number
+  y: number
+  /** 'none', 'project' (the project's color) or a #hex */
+  bg: string
+  shape: 'round' | 'circle' | 'square'
+  pad: number
 }
 
 /** 'agent' sets nothing, so the CLI's own configured default applies (e.g. Claude's auto mode). */

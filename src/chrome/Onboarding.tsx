@@ -568,7 +568,7 @@ export function Onboarding() {
   )
 }
 
-const SECTIONS: [RailSection, string][] = [['code', t('Code')], ['review', t('Review')], ['artifacts', t('Artifacts')], ['workflows', t('Loops')], ['meetings', t('Meetings')], ['tasks', t('Tasks')]]
+const SECTIONS: [RailSection, string][] = [['code', t('Code')], ['review', t('Review')], ['artifacts', t('Artifacts')], ['skills', t('Skills and teams')], ['workflows', t('Loops')], ['meetings', t('Meetings')], ['tasks', t('Tasks')]]
 
 /** Which sections the sidebar shows: all but Sessions can go, and the Console is off until turned on. */
 /** What the status bar at the bottom of the window shows. */

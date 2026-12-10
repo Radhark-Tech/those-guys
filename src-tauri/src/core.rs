@@ -91,6 +91,69 @@ fn visible_projects(projects: Vec<Value>) -> Value {
     json!(projects)
 }
 
+// Where a repo keeps its own icon, and the names it goes by, best first (a logo is often a wide wordmark: last).
+const ICON_DIRS: [&str; 13] = ["", "public", "static", "assets", "src", "src/assets", "app", "src/app", "resources", "ui/public", "web/public", "frontend/public", "client/public"];
+const ICON_FILES: [&str; 9] = ["icon.svg", "icon.png", "favicon.svg", "favicon.png", "apple-touch-icon.png", "favicon.ico", "icon.ico", "logo.svg", "logo.png"];
+
+/// The images a project's own repo uses as its icon, best first (a better name, then the shallower folder), as data URLs:
+/// up to `limit`, read only as they're taken. A tab asks for one; the editor lists six.
+fn project_icons(root: &Path, limit: usize) -> Vec<Value> {
+    let mut found = Vec::new();
+    let Ok(root) = fs::canonicalize(root) else { return found };
+    for file in ICON_FILES {
+        for dir in ICON_DIRS {
+            if found.len() == limit {
+                return found;
+            }
+            let rel = if dir.is_empty() { file.to_string() } else { format!("{dir}/{file}") };
+            // a symlink (the file or a folder on the way) could point anywhere on disk: a cloned repo's own files only
+            let Ok(full) = fs::canonicalize(root.join(&rel)) else { continue };
+            if !full.starts_with(&root) || !fs::metadata(&full).is_ok_and(|m| m.is_file() && m.len() <= 512 * 1024) {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&full) else { continue };
+            let mime = match file.rsplit('.').next() {
+                Some("svg") => "image/svg+xml",
+                Some("ico") => "image/x-icon",
+                _ => "image/png",
+            };
+            found.push(json!({ "path": rel, "src": format!("data:{mime};base64,{}", STANDARD.encode(bytes)) }));
+        }
+    }
+    found
+}
+
+/// Where the icon editor keeps a project's picture (scaled down) to edit it again: beside projects.json, not in it,
+/// since every project lookup reads that file whole. None for an id that isn't a plain name.
+fn icon_source_path(data_dir: &Path, id: &str) -> Option<PathBuf> {
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .then(|| data_dir.join("project-icons").join(format!("{id}.txt")))
+}
+
+// projects.json selects one of two files. Keep its current file readable until the new settings commit.
+fn replace_icon_source(current: &Path, next: &Path, src: Option<&str>, commit: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let result = (|| {
+        if let Some(src) = src {
+            fs::create_dir_all(next.parent().unwrap()).map_err(|e| e.to_string())?;
+            fs::write(next, src).map_err(|e| e.to_string())?;
+        }
+        commit()
+    })();
+    if result.is_ok() {
+        let _ = fs::remove_file(current);
+    } else if src.is_some() {
+        let _ = fs::remove_file(next);
+    }
+    result
+}
+
+/// A theme color's variable, or a picked one riding as var()'s fallback: `var(--pick, #12ab34)` resolves to it wherever `var(${p.color})` is used.
+fn valid_project_color(color: &str) -> bool {
+    const THEME: [&str; 6] = ["--claude", "--codex", "--gemini", "--dev", "--tunnel", "--db"];
+    THEME.contains(&color)
+        || color.strip_prefix("--pick, #").is_some_and(|hex| hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
 fn save_json(data_dir: &Path, name: &str, value: &Value) -> Result<(), String> {
     fs::create_dir_all(data_dir).map_err(|error| error.to_string())?;
     let file = data_dir.join(name);
@@ -2116,6 +2179,74 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 save_json(data_dir, "projects.json", &json!(saved)).map(|_| visible_projects(saved))
             })
         }
+        "projects:icons" => {
+            let Some(root) = project() else { return None };
+            let first = args.get(1).and_then(Value::as_bool).unwrap_or(false);
+            Ok(json!(project_icons(&root, if first { 1 } else { 6 })))
+        }
+        "projects:iconSource" => {
+            with_projects_lock(data_dir, || {
+                let src = args.first().and_then(Value::as_str).and_then(|id| {
+                    let path = icon_source_path(data_dir, id)?;
+                    let project = load_projects(data_dir).into_iter().find(|p| p["id"] == id)?;
+                    project.get("iconEdit")?;
+                    let path = if project["iconSourceAlt"] == true { path.with_extension("alt.txt") } else { path };
+                    fs::read_to_string(path).ok()
+                });
+                Ok(json!(src.unwrap_or_default()))
+            })
+        }
+        "projects:style" => {
+            let (Some(id), Some(color)) = (args.first().and_then(Value::as_str), args.get(1).and_then(Value::as_str)) else {
+                return Some(Err("projects:style: missing arguments".into()));
+            };
+            let icon = args.get(2).and_then(Value::as_str).unwrap_or("");
+            let mut edit = args.get(3).cloned().unwrap_or(Value::Null);
+            if !valid_project_color(color) {
+                return Some(Err("projects:style: unknown color".into()));
+            }
+            let Some(source) = icon_source_path(data_dir, id) else {
+                return Some(Err("Unknown project".into()));
+            };
+            // the tab's 64px picture stays in projects.json (small); the editor's settings without their picture, which goes beside it
+            if !icon.is_empty() && !(icon.starts_with("data:image/png;base64,") && icon.len() <= 32 * 1024) {
+                return Some(Err("projects:style: the icon must be a PNG under 32 KB".into()));
+            }
+            let src = edit.as_object_mut().and_then(|o| o.remove("src"));
+            let src = src.as_ref().and_then(Value::as_str).filter(|_| !icon.is_empty());
+            if src.is_some_and(|src| !(src.starts_with("data:image/png;base64,") && src.len() <= 512 * 1024)) {
+                return Some(Err("projects:style: the icon's picture must be a PNG under 512 KB".into()));
+            }
+            if edit.to_string().len() > 4 * 1024 {
+                return Some(Err("projects:style: the icon's settings are too big".into()));
+            }
+            with_projects_lock(data_dir, || {
+                let mut saved = load_projects(data_dir);
+                let Some(project) = saved
+                    .iter_mut()
+                    .find(|project| project.get("id").and_then(Value::as_str) == Some(id))
+                    .and_then(Value::as_object_mut)
+                else {
+                    return Err("Unknown project".into());
+                };
+                let alt = source.with_extension("alt.txt");
+                let was_alt = project.remove("iconSourceAlt") == Some(Value::Bool(true));
+                let (current, next) = if was_alt { (&alt, &source) } else { (&source, &alt) };
+                if src.is_some() && !was_alt {
+                    project.insert("iconSourceAlt".into(), Value::Bool(true));
+                }
+                project.insert("color".into(), json!(color));
+                if icon.is_empty() {
+                    project.remove("icon");
+                    project.remove("iconEdit");
+                } else {
+                    project.insert("icon".into(), json!(icon));
+                    project.insert("iconEdit".into(), edit.clone());
+                }
+                replace_icon_source(current, next, src, || save_json(data_dir, "projects.json", &json!(saved)))
+                    .map(|_| visible_projects(saved))
+            })
+        }
         "projects:order" => {
             let ids = args
                 .first()
@@ -2146,7 +2277,6 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 })
                 .collect();
             closed.sort_by_key(|p| std::cmp::Reverse(p.get("closedAt").and_then(Value::as_u64).unwrap_or(0)));
-            closed.truncate(10);
             Ok(visible_projects(closed))
         }
         "projects:reopen" => {
@@ -3091,6 +3221,63 @@ mod tests {
         let path = std::env::temp_dir().join(format!("those-guys-{name}-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn project_icons_best_first_and_style_checks_what_it_saves() {
+        use serde_json::json;
+        let data = temp_dir("core-icons");
+        let project = data.join("p");
+        fs::create_dir_all(project.join("public")).unwrap();
+        fs::write(project.join("public/favicon.ico"), b"ico").unwrap();
+        fs::write(project.join("logo.png"), b"png").unwrap();
+        fs::write(project.join("public/icon.svg"), b"<svg/>").unwrap();
+        fs::write(data.join("secret"), b"key").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(data.join("secret"), project.join("favicon.png")).unwrap();
+            fs::create_dir_all(data.join("elsewhere")).unwrap();
+            fs::write(data.join("elsewhere/icon.png"), b"key").unwrap();
+            std::os::unix::fs::symlink(data.join("elsewhere"), project.join("static")).unwrap();
+        }
+        let icons = super::project_icons(&project, 6);
+        let paths: Vec<_> = icons.iter().map(|i| i["path"].as_str().unwrap()).collect();
+        assert_eq!(paths, ["public/icon.svg", "public/favicon.ico", "logo.png"]); // the symlinked favicon.png and static/ are skipped
+        assert!(icons[0]["src"].as_str().unwrap().starts_with("data:image/svg+xml;base64,"));
+        assert_eq!(super::project_icons(&project, 1).len(), 1);
+
+        let id = super::open_project(&data, project.to_str().unwrap()).unwrap()["id"].as_str().unwrap().to_string();
+        let style = |args: &[serde_json::Value]| super::call(&data, "projects:style", args).unwrap();
+        assert!(style(&[json!(id), json!("red")]).is_err());
+        assert!(style(&[json!("nope"), json!("--dev"), json!("data:image/png;base64,AA"), json!({ "src": "data:image/png;base64,BB" })]).is_err());
+        assert!(!data.join("project-icons/nope.txt").exists());
+        assert!(style(&[json!(id), json!("--pick, #12ab3")]).is_err());
+        assert!(style(&[json!(id), json!("--dev"), json!("data:image/svg+xml;base64,AA")]).is_err());
+        let list = style(&[json!(id), json!("--pick, #12ab34"), json!("data:image/png;base64,AA"), json!({ "kind": "file", "src": "data:image/png;base64,BB" })]).unwrap();
+        assert_eq!(list[0]["color"], "--pick, #12ab34");
+        assert_eq!(list[0]["icon"], "data:image/png;base64,AA");
+        assert_eq!(list[0]["iconEdit"]["kind"], "file");
+        assert!(list[0]["iconEdit"].get("src").is_none()); // the picture lives beside projects.json
+        let source = |id: &str| super::call(&data, "projects:iconSource", &[json!(id)]).unwrap().unwrap();
+        assert_eq!(source(&id), "data:image/png;base64,BB");
+        assert_eq!(source("../secret"), "");
+        style(&[json!(id), json!("--dev"), json!("data:image/png;base64,AA"), json!({ "kind": "file", "src": "data:image/png;base64,CC" })]).unwrap();
+        assert_eq!(source(&id), "data:image/png;base64,CC");
+        let original = super::icon_source_path(&data, &id).unwrap(); // also the path used by older versions
+        assert_eq!(fs::read_to_string(&original).unwrap(), "data:image/png;base64,CC");
+        let alternate = original.with_extension("alt.txt");
+        for replacement in [None, Some("replacement")] {
+            let result = super::replace_icon_source(&original, &alternate, replacement, || {
+                Err("projects.json is full".to_string())
+            });
+            assert!(result.is_err());
+            assert_eq!(source(&id), "data:image/png;base64,CC");
+            assert!(!alternate.exists());
+        }
+        let list = style(&[json!(id), json!("--dev"), json!("")]).unwrap();
+        assert!(list[0].get("icon").is_none() && list[0].get("iconEdit").is_none());
+        assert_eq!(source(&id), "");
+        assert!(!original.exists());
     }
 
     #[test]

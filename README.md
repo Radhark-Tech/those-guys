@@ -15,7 +15,8 @@
 <p align="center">
   <a href="https://github.com/Radhark-Tech/those-guys/releases/latest"><b>Download for macOS</b></a> ·
   <a href="#features">Features</a> ·
-  <a href="#build-from-source">Build from source</a>
+  <a href="#build-from-source">Build from source</a> ·
+  <a href="#pull-requests">Pull requests</a>
 </p>
 
 ![Sessions with a chat and a shell tiled, a model switch mid-chat, Code opened beside](docs/media/hero.gif)
@@ -136,6 +137,18 @@ On first run the app offers your existing logins (`~/.claude`, `~/.codex`) as th
 Agents can drive the dev app: `bun run dev` always serves the app's MCP server, with `ui_*` tools (snapshot, click, type, key, file, eval) on top of the usual ones. Claude Code picks it up from `.mcp.json`; Codex needs `codex mcp add those-guys-dev -- nc -U "$HOME/Library/Application Support/those-guys-dev/mcp.sock"` once. See `AGENTS.md`.
 
 Google Calendar in Meetings needs a Google OAuth client (Desktop app, Calendar API on): put its id and secret in `.env.local` as in `.env.example` before building.
+
+## Pull requests
+
+**A pull request that changes the design or the UI shows it.** Attach images or GIFs of the new look to the pull request's description, so a reviewer sees what changed without checking out the branch:
+
+- A screenshot of each screen, dialog or menu that looks different; a before and an after when something that already existed changed.
+- A GIF or short video for anything that moves or takes steps: an animation, a drag, a flow through several screens.
+- Both themes (light and dark) when colors, borders or shadows changed.
+
+Drag the files into the description on GitHub; they don't go in the repo. Take them from `bun run dev`, with `TG_USER_DATA` on a throwaway folder so nothing private is in the picture. A pull request with no visible change needs none.
+
+Before opening one: `bun run typecheck` and `bun run test` pass.
 
 <details>
 <summary><b>How it works</b></summary>

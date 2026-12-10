@@ -78,7 +78,7 @@ function useShortcuts() {
       if (!mod(e)) return
       if (e.altKey && e.code === 'KeyT') { e.preventDefault(); toggleDark(); return } // e.code: ⌥ turns e.key into †
       const k = e.key.toLowerCase()
-      const views = { '1': 'sessions', '2': 'code', '3': 'review', '5': 'artifacts', '6': 'workflows', '7': 'meetings', '8': 'console', '9': 'tasks' } as const
+      const views = { '1': 'sessions', '2': 'code', '3': 'review', '4': 'skills', '5': 'artifacts', '6': 'workflows', '7': 'meetings', '8': 'console', '9': 'tasks' } as const
       if (k === '0') { e.preventDefault(); void openQuick(); return } // Desk
       if (k in views && (k !== '8' || consoleOn())) { e.preventDefault(); set({ view: views[k as keyof typeof views] }); return }
       if (k === ',') { e.preventDefault(); set({ view: 'settings' }); return }
@@ -161,6 +161,8 @@ function View({ side: { pid, view, pr, tree } }: { side: Side }) {
     <Settings />
   ) : view === 'you' ? (
     lazyView(<YouView />)
+  ) : view === 'skills' ? (
+    <SkillsView />
   ) : view === 'files' ? (
     <Code pid={FILES} />
   ) : view === 'quick' ? (
@@ -172,8 +174,6 @@ function View({ side: { pid, view, pr, tree } }: { side: Side }) {
         <Toolbar pid={pid} />
         <PaneTree pid={pid} />
       </div>
-    ) : view === 'skills' ? (
-      <SkillsView />
     ) : view === 'artifacts' ? (
       <ArtifactsView pid={pid} />
     ) : pr ? (
