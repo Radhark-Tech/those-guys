@@ -3605,12 +3605,6 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .yo-page { flex:1; overflow:auto; min-width:0 }
 .yo-hdr { display:flex; align-items:center; gap:14px; padding:18px 40px 0 }
 .yo-hdr .ttl { font-size:18px; font-weight:650; letter-spacing:-.01em }
-.yo-tabs { display:flex; gap:22px }
-.yo-tabs button { font-size:18px; font-weight:650; letter-spacing:-.01em; color:var(--faint) }
-.yo-tabs button[aria-selected="true"] { color:var(--text) }
-.view.yo.yo-sk { flex-direction:column }
-.yo-sk > .yo-hdr { padding-bottom:14px; border-bottom:1px solid var(--line) }
-.yo-sk > .view.skills { flex:1; min-height:0 }
 .yo-hdr .back { display:flex; align-items:center; gap:2px; color:var(--faint); font-size:13px }
 .yo-hdr .back:hover { color:var(--text) }
 .yo-fl { font-size:13px; color:var(--muted); font-weight:500; margin-bottom:8px }

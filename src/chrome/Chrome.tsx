@@ -389,6 +389,7 @@ export function Rail({ i }: { i: number }) {
       {nv('code', t('Code'), '--codex', '⌘2')}
       {nv('review', t('Review'), '--ok', '⌘3', unsent, t('Reviews not sent to GitHub yet: {n}', { n: unsent }), reviewBadge ? reviewMenu : undefined)}
       {nv('artifacts', t('Artifacts'), '--brand', '⌘5')}
+      {nv('skills', t('Skills and teams'), '--gemini', '⌘4')}
       {nv('workflows', t('Loops'), '--shell', '⌘6', loopsWaiting, t('Loops waiting on you: {n}', { n: loopsWaiting }))}
       {consoleOn && nv('console', t('Console'), '--dev', '⌘8')}
       <hr className="rsep" />

@@ -123,7 +123,7 @@ export interface AppState {
   /** You: what those guys knows about you (null until loaded). */
   brain: Brain | null
   /** You: the Slack page open instead of the overview. */
-  youPage: 'home' | 'slack' | 'skills'
+  youPage: 'home' | 'slack'
   /** The steps that connect Slack, or let it start loops, open over whatever is shown. */
   slackSheet: boolean
   teams: Team[]

@@ -3079,7 +3079,6 @@ export const PT: Record<string, string> = {
   "Not in a project": "Fora de projeto",
   "Move to Desk": "Mover para a Desk",
   "Work on it in Desk": "Trabalhar nisso na Desk",
-  "About you": "Sobre você",
   "Skills and teams": "Skills e times",
   "Pick a run and say what to do.": "Escolha uma execução e diga o que fazer.",
   "Pick runs from one project.": "Escolha execuções de um só projeto.",

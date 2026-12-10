@@ -310,7 +310,7 @@ export async function refreshTeams() {
 
 /** The Teams tab of the Workflows view, on a team ('new': an empty one). */
 export function openTeam(id: string | 'new' | null) {
-  set({ view: 'you', youPage: 'skills', skillsTab: 'teams', teamSel: id })
+  set({ view: 'skills', skillsTab: 'teams', teamSel: id })
 }
 
 /** Open a workflow in its view, with one of its runs beside it. */
