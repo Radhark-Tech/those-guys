@@ -30,6 +30,7 @@ export function SkillsView() {
   const [sel, setSel] = useState(kept.sel)
   const [text, setText] = useState(kept.text)
   const [saved, setSaved] = useState(kept.saved)
+  const [q, setQ] = useState('')
   kept = { sel, text, saved }
   const draft = useRef(kept.text !== kept.saved) // came back to unsaved edits: don't read over them
   const reload = () => Promise.all(accounts.map(async ({ account: a }) => [a.id, await call('skills:list', a.id)] as const)).then((e) => setLists(Object.fromEntries(e)))
@@ -79,6 +80,11 @@ export function SkillsView() {
     setSel({ accountId, name })
   }
 
+  const needle = q.trim().toLowerCase()
+  const shown = accounts
+    .map(({ account: a }) => ({ a, skills: (lists[a.id] ?? []).filter((k) => `${k.name} ${k.description ?? ''}`.toLowerCase().includes(needle)) }))
+    .filter(({ skills }) => !needle || skills.length) // while searching, drop accounts with no match
+
   if (tab === 'teams') return <TeamsView />
   return (
     <div className="view skills">
@@ -90,11 +96,12 @@ export function SkillsView() {
           <input ref={picker} type="file" accept=".tg" hidden onChange={(e) => { pick(e.target.files?.[0]); e.target.value = '' }} />
         </div>
         <SkillsTabs />
+        <input className="sfind" type="search" placeholder={t('Search skills…')} aria-label={t('Search skills…')} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />
         <div className="sscroll">
-          {accounts.map(({ account: a }) => (
+          {shown.map(({ a, skills }) => (
             <div key={a.id} className="sgroup">
               <div className="sh"><span style={{ color: `var(${acctColor(a.id)})` }}>{acctIcon(a.id)}</span> {acctName(a.id)}</div>
-              {(lists[a.id] ?? []).map((k) => (
+              {skills.map((k) => (
                 <button key={k.name} className="sess" aria-current={sel?.accountId === a.id && sel.name === k.name} onClick={() => open(a.id, k.name)} title={k.description}>
                   <span className="nm">{k.name}{k.description && <em>{k.description}</em>}</span>
                   <span className="x" role="button" aria-label={t('Delete {name}', { name: k.name })} onClick={(e) => { e.stopPropagation(); del(a.id, k.name) }}>×</span>
@@ -103,6 +110,7 @@ export function SkillsView() {
               {lists[a.id]?.length === 0 && <p className="sempty">{t('No skills.')}</p>}
             </div>
           ))}
+          {needle && !shown.length && <p className="sempty">{t('No skills match “{q}”.', { q: q.trim() })}</p>}
           {!accounts.length && <p className="sempty">{t('No accounts yet.')}</p>}
         </div>
       </nav>
