@@ -4,6 +4,8 @@
       "../resources/tray": "tray",
       "../out/tsc": "tsc",
       "../out/meetingd/meetingd": "meetingd",
+      "../out/meetingd/whisper-cli": "whisper-cli",
+      "../out/meetingd/whisper-LICENSE.txt": "whisper-LICENSE.txt",
       "../out/claude": "claude",
       "../out/widgets/libtgwidgets.dylib": "widgets/libtgwidgets.dylib"
     },

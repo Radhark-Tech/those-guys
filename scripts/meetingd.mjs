@@ -16,6 +16,7 @@ if (process.platform === 'win32') {
   copyFileSync('resources/meetingd-win/target/release/meetingd.exe', 'out/meetingd/meetingd.exe')
   process.exit(0)
 }
+if (process.platform === 'darwin' && !process.argv.includes('--windows')) run(process.execPath, ['scripts/bundle-whisper.mjs'])
 const src = 'resources/meetingd/main.swift'
 const out = 'out/meetingd/meetingd'
 if (process.platform !== 'darwin' || process.argv.includes('--windows') || (existsSync(out) && statSync(out).mtimeMs > statSync(src).mtimeMs)) process.exit(0)

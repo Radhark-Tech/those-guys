@@ -143,6 +143,25 @@ describe('a recording', () => {
     expect(d.transcript).toMatch(/^# Globex review\n\n_.*_\n\n\*\*Me\*\* \[00:00:02\]: Oi\.\n\n$/)
   })
 
+  it('keeps the speech fallback notice through mic warnings, pause and reload', async () => {
+    const m = startMeeting('Fallback', 'en-US')
+    const p = fake.procs[0]
+    say(p, { t: 'whisper', s: 'downloading' })
+    say(p, { t: 'status', s: 'recording' })
+    await tick()
+    expect(current()?.speechNotice).toContain('190 MB')
+    say(p, { t: 'whisper', s: 'ready' })
+    say(p, { t: 'warn', text: '' })
+    say(p, { t: 'status', s: 'paused' })
+    await tick()
+    expect(current()).toMatchObject({ id: m.id, status: 'paused', speechNotice: expect.stringContaining('Whisper is transcribing') })
+    say(p, { t: 'whisper', s: 'failed' })
+    await tick()
+    expect(current()?.speechNotice).toContain('could not transcribe')
+    p.emit('close', 0)
+    expect(current()).toBeNull()
+  })
+
   it('records from the picked mic and passes its levels and warnings on', async () => {
     const m = startMeeting('Mic', 'en-US', 'BuiltInMicrophoneDevice')
     expect(vi.mocked(spawn).mock.lastCall?.[1]).toEqual(['record', 'en-US', 'BuiltInMicrophoneDevice'])

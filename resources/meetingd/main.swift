@@ -16,7 +16,7 @@
 //                                     {"t":"redo","text"} (what was said so far, in it) and {"t":"lang","lang","auto":true}
 //   meetingd mics                     {"t":"mics","default":uid,"list":[{"uid","name"}]}: the microphones
 //   meetingd watch                    {"t":"mic","on":bool} when the default mic starts/stops being used
-//   meetingd file <locale> <path>     transcribe an audio file (self-check of the speech pipeline)
+//   meetingd file <locale> <path> [--whisper]  transcribe an audio file (self-check of the speech pipeline)
 //   meetingd tape <file.m4a>          two seconds of a tone through the meeting's audio file (self-check of keeping audio)
 //   meetingd dictate <locale> --file <path>   dictate an audio file instead of the mic (self-check of telling the language)
 //   meetingd keys                     {"t":"snap","app":bundleId,"win":id} when both ⌘ keys go down together (win: the
@@ -35,6 +35,7 @@
 import AppKit
 import AVFoundation
 import CoreAudio
+import CryptoKit
 import Foundation
 import NaturalLanguage
 import ScreenCaptureKit
@@ -63,12 +64,147 @@ func check(_ status: OSStatus, _ what: String) throws {
   if status != noErr { throw Failure(description: "Couldn't \(what) (OSStatus \(status)).") }
 }
 
+/** When Espresso fails even on a fresh analyzer, use the local whisper.cpp CLI without Metal.
+ *  Same multilingual weights as meetingd-win. Only the weights go to disk. */
+final class LocalSpeech: @unchecked Sendable {
+  static let executable = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("whisper-cli").path
+  private static let modelPath = ProcessInfo.processInfo.environment["TG_WHISPER_MODEL"]
+  static let available = FileManager.default.isExecutableFile(atPath: executable) && modelPath != nil
+  static let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false)!
+  private static let model = Task.detached { () throws -> String in
+    guard let modelPath else { throw Failure(description: "Missing local model path.") }
+    let file = URL(fileURLWithPath: modelPath)
+    let fm = FileManager.default
+    func verified(_ url: URL) throws -> Bool {
+      let digest = SHA256.hash(data: try Data(contentsOf: url, options: .mappedIfSafe))
+      return digest.map({ String(format: "%02x", $0) }).joined() == "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"
+    }
+    if (try? verified(file)) != true {
+      emit(["t": "whisper", "s": "downloading"])
+      let url = URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin")!
+      let (tmp, _) = try await URLSession.shared.download(from: url)
+      guard try verified(tmp) else {
+        throw Failure(description: "Whisper download failed verification.")
+      }
+      try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      if fm.fileExists(atPath: file.path) { _ = try fm.replaceItemAt(file, withItemAt: tmp) }
+      else { try fm.moveItem(at: tmp, to: file) }
+    }
+    emit(["t": "whisper", "s": "ready"])
+    return file.path
+  }
+
+  private struct Clip: Sendable {
+    let began: Double
+    let samples: [Int16]
+  }
+  private let clips: AsyncStream<Clip>.Continuation
+  private let worker: Task<Void, Never>
+  // One producer, the source's audio thread. The worker can lag during the first download.
+  private var samples = [Int16]()
+  private var voiced = 0, quiet = 0
+  private var began = 0.0
+  private var overflow = false
+
+  init(_ who: String, _ lang: String) {
+    let (stream, continuation) = AsyncStream.makeStream(of: Clip.self, bufferingPolicy: .bufferingNewest(12))
+    clips = continuation
+    worker = Task.detached {
+      do {
+        let path = try await LocalSpeech.model.value
+        for await clip in stream {
+          let text = try LocalSpeech.transcribe(clip.samples, path, lang)
+          if !text.isEmpty {
+            emit(["t": "seg", "who": who, "began": clip.began, "text": text, "final": true])
+          }
+        }
+      } catch {
+        continuation.finish()
+        emit(["t": "whisper", "s": "failed", "who": who, "error": brief(error)])
+      }
+    }
+  }
+
+  private let lock = NSLock()
+  func feed(_ buffer: AVAudioPCMBuffer, end: Double) {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let data = buffer.int16ChannelData?[0] else { return }
+    let n = Int(buffer.frameLength)
+    for i in 0..<n {
+      samples.append(data[i])
+      if samples.count % 480 != 0 { continue }
+      // 30 ms frames, 300 ms of pre-roll. Batch short pauses to amortize CPU inference.
+      let loud = samples.suffix(480).reduce(0.0) { $0 + Double($1) * Double($1) } > 480 * 130 * 130
+      if loud {
+        if voiced == 0 { began = end - Double(n - i - 1 + samples.count) / 16 }
+        voiced += 1
+        quiet = 0
+      } else if voiced == 0 {
+        if samples.count > 4800 { samples.removeFirst(480) }
+      } else { quiet += 1 }
+      if samples.count >= 240000 || quiet >= 50 || (quiet >= 20 && samples.count >= 80000) { cut() }
+    }
+  }
+
+  private func cut() {
+    if voiced >= 8, case .dropped = clips.yield(Clip(began: began, samples: samples)), !overflow {
+      overflow = true
+      emit(["t": "warn", "text": "Local transcription fell behind. Some speech was skipped."])
+    }
+    samples = []
+    voiced = 0
+    quiet = 0
+  }
+
+  func finish() async {
+    lock.withLock { cut(); clips.finish() }
+    await worker.value
+  }
+
+  private static func transcribe(_ samples: [Int16], _ path: String, _ lang: String) throws -> String {
+    // PCM WAV on stdin. An explicit output prefix keeps whisper-cli from suppressing stdout for "-".
+    var wav = Data("RIFF".utf8)
+    func word(_ value: Int) {
+      var v = UInt32(value).littleEndian
+      withUnsafeBytes(of: &v) { wav.append(contentsOf: $0) }
+    }
+    let size = max(samples.count, 17600) * 2
+    word(36 + size)
+    wav.append(contentsOf: "WAVEfmt ".utf8)
+    word(16); word(0x00010001); word(16000); word(32000); word(0x00100002)
+    wav.append(contentsOf: "data".utf8)
+    word(size)
+    samples.withUnsafeBytes { wav.append(contentsOf: $0) }
+    wav.append(Data(count: size - samples.count * 2))
+
+    let proc = Process(), input = Pipe(), output = Pipe()
+    proc.executableURL = URL(fileURLWithPath: executable)
+    proc.arguments = ["-ng", "-np", "-nt", "-l", String(lang.prefix(2)), "-m", path, "-of", "/dev/null", "-"]
+    proc.standardInput = input
+    proc.standardOutput = output
+    proc.standardError = FileHandle.nullDevice
+    // A failed child must not take the recorder down with SIGPIPE.
+    _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+    try proc.run()
+    do {
+      defer { try? input.fileHandleForWriting.close() }
+      try input.fileHandleForWriting.write(contentsOf: wav)
+    }
+    let result = output.fileHandleForReading.readDataToEndOfFile()
+    proc.waitUntilExit()
+    guard proc.terminationStatus == 0 else { throw Failure(description: "whisper-cli exited with \(proc.terminationStatus)") }
+    return String(decoding: result, as: UTF8.self).split(whereSeparator: { $0.isNewline }).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+  }
+}
+
 /** One audio source → one transcriber. feed() is called from that source's audio thread only. */
 final class Stream: @unchecked Sendable {
   let who: String
   let locale: Locale
   let lang: String
   let nl: NLLanguage
+  let local: LocalSpeech?
   let transcriber: SpeechTranscriber
   let analyzer: SpeechAnalyzer
   let (input, cont) = AsyncStream.makeStream(of: AnalyzerInput.self)
@@ -80,22 +216,30 @@ final class Stream: @unchecked Sendable {
   // While the meeting's language is being worked out: finished lines wait in `held` (nil: straight out), with their
   // text and summed word confidence; `muted` drops everything else.
   private let gate = NSLock()
+  // Retain only unfinalized speech, at most eight seconds per listener. These are our own
+  // converted buffers. The model's timeline excludes pauses, so count frames, not wall time.
+  private var pending: [(buffer: AVAudioPCMBuffer, end: Double, through: Int)]?
+  private var submitted = 0
   private var held: [[String: Any]]?
   private var muted = false
   private var said = "", sure = 0.0
 
-  init(_ who: String, _ locale: Locale) {
+  init(_ who: String, _ locale: Locale, fallback: Bool = false) {
     self.who = who
     self.locale = locale
     lang = locale.identifier(.bcp47)
     nl = NLLanguage(locale.language.languageCode?.identifier ?? lang)
+    local = fallback ? LocalSpeech(who, lang) : nil
+    if fallback { format = LocalSpeech.format }
     transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [.audioTimeRange, .transcriptionConfidence])
     analyzer = SpeechAnalyzer(modules: [transcriber])
   }
 
   func start() async throws {
+    if local != nil { return }
     guard let f = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { throw Failure(description: "No audio format for the speech model.") }
     format = f
+    if onBroken != nil && LocalSpeech.available { pending = [] }
     reader = Task { [who, transcriber] in
       var began: Date? // the utterance's first result
       do {
@@ -103,7 +247,7 @@ final class Stream: @unchecked Sendable {
           let text = String(r.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
           let at = began ?? Date()
           began = r.isFinal ? nil : at
-          if !text.isEmpty || !r.isFinal { self.out(["t": "seg", "who": who, "text": text, "final": r.isFinal, "began": at.timeIntervalSince1970 * 1000], r.isFinal ? r.text : nil) }
+          if !text.isEmpty || !r.isFinal { self.out(["t": "seg", "who": who, "text": text, "final": r.isFinal, "began": at.timeIntervalSince1970 * 1000], r.isFinal ? r.text : nil, through: r.range.end.seconds) }
         }
       } catch {
         if let broken = onBroken { broken(self, brief(error)) } else { emit(["t": "warn", "text": "\(who): \(brief(error))"]) }
@@ -112,9 +256,13 @@ final class Stream: @unchecked Sendable {
     try await analyzer.start(inputSequence: input)
   }
 
-  private func out(_ seg: [String: Any], _ final: AttributedString?) {
+  private func out(_ seg: [String: Any], _ final: AttributedString?, through: Double) {
     gate.withLock {
       if let final {
+        if let format, through.isFinite, pending != nil {
+          let frame = through * format.sampleRate
+          while let first = pending?.first, Double(first.through) <= frame { pending!.removeFirst() }
+        }
         said += String(final.characters) + " "
         sure += final.runs.reduce(0) { $0 + ($1.transcriptionConfidence ?? 0) }
       }
@@ -155,7 +303,16 @@ final class Stream: @unchecked Sendable {
     return peak
   }
 
-  func feed(_ input: AVAudioPCMBuffer) {
+  func replayPending(into next: Stream) {
+    let buffered = gate.withLock {
+      defer { pending = nil }
+      if pending != nil { muted = true }
+      return pending ?? []
+    }
+    for (buffer, end, _) in buffered { next.feed(buffer, at: end) }
+  }
+
+  func feed(_ input: AVAudioPCMBuffer, at end: Double = Date().timeIntervalSince1970 * 1000) {
     guard let format, input.frameLength > 0 else { return }
     // Several channels in (echo cancellation gives 3 on AirPods, 9 on the built-in mic): the converter's downmix to
     // the model's mono comes out silent, so keep channel 0, the voice, ourselves.
@@ -177,7 +334,17 @@ final class Stream: @unchecked Sendable {
       st.pointee = .haveData
       return buf
     }
-    if status != .error, out.frameLength > 0 { cont.yield(AnalyzerInput(buffer: out)) }
+    if status != .error, out.frameLength > 0 {
+      if let local { local.feed(out, end: end); return }
+      gate.withLock {
+        guard pending != nil else { return }
+        submitted += Int(out.frameLength)
+        pending!.append((out, end, submitted))
+        let cutoff = submitted - Int(format.sampleRate) * 8
+        while let first = pending?.first, first.through <= cutoff { pending!.removeFirst() }
+      }
+      cont.yield(AnalyzerInput(buffer: out))
+    }
   }
 
   var monoFormat: AVAudioFormat?
@@ -194,6 +361,7 @@ final class Stream: @unchecked Sendable {
   }
 
   func finish() async {
+    if let local { await local.finish(); return }
     cont.finish()
     try? await analyzer.finalizeAndFinishThroughEndOfInput()
     await reader?.value
@@ -325,19 +493,50 @@ final class Ears: @unchecked Sendable {
     get { lock.withLock { _paused } }
     set { lock.withLock { _paused = newValue } }
   }
+  // A handoff must wait for buffers already routed to the old streams before replaying
+  // their pending audio. The two device callbacks still run independently.
+  private let meLock = NSLock(), themLock = NSLock()
   func feedMe(_ b: AVAudioPCMBuffer) {
+    meLock.lock()
+    defer { meLock.unlock() }
     if paused { return }
     let (s, o, t) = lock.withLock { (pair.me, other?.me, _tape) }
     t?.add("me", b)
     s.feed(b); o?.feed(b)
   }
   func feedThem(_ b: AVAudioPCMBuffer) {
+    themLock.lock()
+    defer { themLock.unlock() }
     if paused { return }
     let (s, o, t) = lock.withLock { (pair.them, other?.them, _tape) }
     t?.add("them", b)
     s.feed(b); o?.feed(b)
   }
   var all: [Stream] { lock.withLock { [pair.me, pair.them] + (other.map { [$0.me, $0.them] } ?? []) } }
+  private var stopping = false
+  func stopHealing() { lock.withLock { stopping = true } }
+
+  // Only one listener should trigger the handoff, even when both languages fail together.
+  func fallback(_ broken: Stream) -> [Stream] {
+    meLock.lock()
+    themLock.lock()
+    defer { themLock.unlock(); meLock.unlock() }
+    return lock.withLock {
+      guard !stopping, pair.me.local == nil,
+            pair.me === broken || pair.them === broken || other?.me === broken || other?.them === broken else { return [] }
+      let old = [pair.me, pair.them] + (other.map { [$0.me, $0.them] } ?? [])
+      pair.me.settle(keep: true); pair.them.settle(keep: true)
+      other?.me.settle(keep: false); other?.them.settle(keep: false)
+      other = nil
+      let me = Stream("me", pair.me.locale, fallback: true)
+      me.heard = pair.me.heard
+      let them = Stream("them", pair.me.locale, fallback: true)
+      pair.me.replayPending(into: me)
+      pair.them.replayPending(into: them)
+      pair = (me, them)
+      return old
+    }
+  }
   /** In with the new pair; returns the old one, to finish. */
   func swap(_ me: Stream, _ them: Stream) -> Pair {
     lock.withLock { defer { pair = (me, them) }; return pair }
@@ -345,6 +544,7 @@ final class Ears: @unchecked Sendable {
   /** `old` broke: `new` takes its place, wherever it is. False when it's no longer here (settled or switched away). */
   func replace(_ old: Stream, _ new: Stream) -> Bool {
     lock.withLock {
+      guard !stopping else { return false }
       if pair.me === old { pair.me = new } else if pair.them === old { pair.them = new }
       else if other?.me === old { other!.me = new } else if other?.them === old { other!.them = new }
       else { return false }
@@ -358,6 +558,7 @@ final class Ears: @unchecked Sendable {
   /** Counts a restart of `who` in `lang`; false past `max`, so a model that keeps breaking isn't restarted forever. */
   func heal(_ s: Stream, max: Int) -> Bool {
     lock.withLock {
+      guard !stopping, pair.me === s || pair.them === s || other?.me === s || other?.them === s else { return false }
       let k = "\(s.who) \(s.lang)"
       heals[k, default: 0] += 1
       return heals[k]! <= max
@@ -366,6 +567,10 @@ final class Ears: @unchecked Sendable {
   /** Before any audio: `o` listens too, and both hold their lines until settle. */
   func listen(_ o: Pair) {
     lock.withLock {
+      guard pair.me.local == nil else {
+        Task { await o.me.finish(); await o.them.finish() }
+        return
+      }
       pair.me.hold(); pair.them.hold()
       o.me.hold(muted: true); o.them.hold(muted: true)
       other = o
@@ -546,9 +751,10 @@ func settle(_ ears: Ears, _ lang: String, auto: Bool) async -> Bool {
 func relang(_ ears: Ears, _ lang: String) async {
   if await settle(ears, lang, auto: false), ears.me.lang == Locale(identifier: lang).identifier(.bcp47) { return }
   guard let loc = await supported(lang) else { return emit(["t": "warn", "text": "macOS on-device speech doesn't support \(lang)."]) }
-  let me = Stream("me", loc), them = Stream("them", loc)
+  let fallback = ears.me.local != nil
+  let me = Stream("me", loc, fallback: fallback), them = Stream("them", loc, fallback: fallback)
   do {
-    try await install(them)
+    if !fallback { try await install(them) }
     try await me.start()
     try await them.start()
   } catch {
@@ -567,6 +773,10 @@ func relang(_ ears: Ears, _ lang: String) async {
  *  after a short wait, a few times. Only one being transcribed says so when it can't come back; the other language's
  *  listener just goes quiet. */
 func heal(_ ears: Ears, _ s: Stream, _ why: String) async {
+  if why.contains("IOSurfaceSharedEvent"), LocalSpeech.available {
+    for old in ears.fallback(s) { await old.finish() }
+    return
+  }
   for attempt in 1...3 {
     guard ears.heal(s, max: 6) else { break }
     try? await Task.sleep(for: .seconds(2 * attempt))
@@ -578,7 +788,9 @@ func heal(_ ears: Ears, _ s: Stream, _ why: String) async {
       return
     } catch { continue }
   }
-  if ears.current(s) {
+  if LocalSpeech.available, ears.current(s) {
+    for old in ears.fallback(s) { await old.finish() }
+  } else if ears.current(s) {
     emit(["t": "warn", "text": "macOS speech stopped transcribing \(s.who == "me" ? "you" : "the others") (\(why)). Stop and start the recording to try again."])
   }
 }
@@ -703,9 +915,13 @@ func record(_ lang: String, _ micUID: String?, audio: String? = nil) async {
   do {
     try await ears.me.start()
     try await ears.them.start()
-  } catch { fail("Couldn't start transcription: \(error)") }
+  } catch {
+    guard brief(error).contains("IOSurfaceSharedEvent"), LocalSpeech.available else { fail("Couldn't start transcription: \(error)") }
+    let old = ears.fallback(ears.me)
+    Task { for s in old { await s.finish() } }
+  }
   // A meeting picked in the wrong language would come out wrong, or (en-US hearing Portuguese) empty.
-  if let alt = LANGS.first(where: { $0 != lang }), let altLoc = await supported(alt) {
+  if ears.me.local == nil, let alt = LANGS.first(where: { $0 != lang }), let altLoc = await supported(alt) {
     let o = (me: Stream("me", altLoc), them: Stream("them", altLoc))
     do {
       try await install(o.them)
@@ -752,11 +968,13 @@ func record(_ lang: String, _ micUID: String?, audio: String? = nil) async {
     emit(["t": "status", "s": p ? "paused" : "recording"])
   }, onAudio: { path in DispatchQueue.main.async { keepAudio(ears, path) } })
 
+  ears.stopHealing()
   switcher.cancel()
   meter.cancel()
   sys.stop()
   mic.stop()
   if let t = ears.tape { ears.tape = nil; t.stop() } // closed first: finishing the transcript can take a while, and a quit doesn't wait
+  await switcher.value
   for s in ears.all { await s.finish() }
   // still working it out (a short meeting, or one long monologue): whichever it sounded more like, now that both heard it all
   if let l = ears.verdict(0) { _ = await settle(ears, l, auto: true) }
@@ -852,9 +1070,10 @@ func dictate(_ lang: String, file: String? = nil) async {
   exit(0)
 }
 
-func transcribeFile(_ lang: String, _ path: String) async {
-  let s = Stream("them", await locale(lang))
-  await ensureModel(s, lang)
+func transcribeFile(_ lang: String, _ path: String, whisper: Bool = false) async {
+  if whisper && !LocalSpeech.available { fail("Whisper needs the bundled helper and TG_WHISPER_MODEL.") }
+  let s = Stream("them", await locale(lang), fallback: whisper)
+  if !whisper { await ensureModel(s, lang) }
   do {
     try await s.start()
     let f = try AVAudioFile(forReading: URL(fileURLWithPath: path))
@@ -1206,6 +1425,7 @@ Task {
   case ("mics", _): listMics()
   case ("dictate", 3): await dictate(args[2])
   case ("dictate", 5) where args[3] == "--file": await dictate(args[2], file: args[4])
+  case ("file", 5) where args[4] == "--whisper": await transcribeFile(args[2], args[3], whisper: true)
   case ("file", 4): await transcribeFile(args[2], args[3])
   case ("tape", 3): await tapeCheck(args[2])
   case ("watch", _): watch()

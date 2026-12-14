@@ -197,13 +197,13 @@ export function snapshotPath(id: string, file: string): string | null {
 // gone: meetingd screens saw the call's window close; ending: the countdown to stopping by itself (why: the call ended, or
 // no one spoke); kept: "Keep going" was pressed then, which counts as someone speaking
 // audio: the file its audio is going into right now
-let cur: { id: string; proc: ChildProcess; shots?: ChildProcess; startedAt: number; status: MeetingState['status']; error?: string; mic?: string; gone?: boolean; ending?: NodeJS.Timeout; audio?: string; kept?: number; why?: 'call' | 'quiet' } | null = null
+let cur: { id: string; proc: ChildProcess; speechNotice?: string; shots?: ChildProcess; startedAt: number; status: MeetingState['status']; error?: string; mic?: string; gone?: boolean; ending?: NodeJS.Timeout; audio?: string; kept?: number; why?: 'call' | 'quiet' } | null = null
 /** The meeting being recorded, so a reloaded window picks it back up. */
-export const current = (): MeetingState | null => cur && { id: cur.id, status: cur.status, mic: cur.mic ?? '', audio: !!cur.audio }
+export const current = (): MeetingState | null => cur && { id: cur.id, status: cur.status, speechNotice: cur.speechNotice, mic: cur.mic ?? '', audio: !!cur.audio }
 
 function state(s: MeetingState) {
   if (cur?.id === s.id) cur.status = s.status
-  send('meeting:state', cur?.id === s.id ? { ...s, mic: cur.mic ?? '', audio: !!cur.audio } : s)
+  send('meeting:state', cur?.id === s.id ? { ...s, ...current() } : s)
   if (s.status === 'stopped' || s.status === 'error') quick.meetingOff()
   else quick.meetingOn()
   // a finished recording comes up in Meetings, ready for notes and the summary
@@ -403,6 +403,13 @@ function record(meta: Meeting, mic?: string, audio?: boolean) {
         if (Date.now() - loud >= 2000) sound = Date.now()
       } else loud = 0
       send('meeting:level', { id, me: Number(ev.me) || 0, them: Number(ev.them) || 0 })
+    }
+    else if (ev.t === 'whisper' && cur?.id === id) {
+      log('meetingd', `Whisper ${ev.s} ${ev.who ?? ''} ${ev.error ?? ''}`)
+      cur.speechNotice = ev.s === 'downloading' ? t('Apple Speech stopped. Downloading Whisper (190 MB) for on-device transcription.')
+        : ev.s === 'ready' ? t('Apple Speech stopped. Whisper is transcribing on this Mac in the selected language. Text appears after pauses.')
+        : t('Apple Speech stopped and Whisper could not transcribe some or all of this meeting. Check your connection and try again.')
+      state({ id, status: cur.status })
     }
     else if (ev.t === 'warn') {
       log('meetingd', String(ev.text))

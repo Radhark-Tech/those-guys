@@ -323,6 +323,7 @@ function MeetingCard({ model, pick, meta, now, draft: [text, setText], close }: 
           {status ? <p>{status}</p> : said.map(([w, s, now], i) => <p key={i} className={now || i === said.length - 1 ? 'now' : ''}><b>{w}</b>{s}</p>)}
         </div>
       )}
+      {live.speechNotice && <p className="qnote" role="status">{live.speechNotice}</p>}
       {live.warn && <p className="qnote">{live.warn}</p>}
       {talked && <Transcript pid={QUICK} chatId={chatId!} entries={chat!.entries} busy={chat!.busy} model={chat!.meta.model} />}
       {menu === 'model' && <ModelMenu value={model} onPick={choose} fixed={t('Questions about a meeting use the lowest effort, so answers come fast.')} />}
