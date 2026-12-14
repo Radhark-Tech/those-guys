@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 
@@ -45,12 +45,12 @@ vi.mock('./chats', () => ({
     fake.onSend?.()
   },
 }))
-vi.mock('./workflows', async () => ({
+vi.mock('./workflows', () => ({
   home: () => join(fake.home, 'those-guys'),
   slug: (s: string, f: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || f,
   fireMeeting: async (e: string, dir: string) => {
     fake.fired.push([e, dir])
-    fake.firedAs.push(JSON.parse((await import('node:fs')).readFileSync(join(dir, 'meeting.json'), 'utf8')).title) // the name workflows see
+    fake.firedAs.push(JSON.parse(readFileSync(join(dir, 'meeting.json'), 'utf8')).title) // the name workflows see
   },
 }))
 vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
@@ -64,11 +64,13 @@ import { spawn } from 'node:child_process'
 
 const model = { accountId: 'a1', model: 'm', effort: 'high' }
 const say = (p: any, ev: object) => p.stdout.write(JSON.stringify(ev) + '\n')
-const tick = () => new Promise((r) => setTimeout(r, 5))
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
 
 beforeEach(() => {
-  fake.home = mkdtempSync(join(tmpdir(), 'tg-meet-'))
+  const root = mkdtempSync(join(tmpdir(), 'tg-meet-'))
+  fake.home = root
   Object.assign(fake, { procs: [], sent: [], fired: [], created: [], messages: [], titles: [], firedAs: [], onSend: null, screen: 'denied', prefs: { meetAudio: false } }) // audio: its own tests turn it on
+  return () => rmSync(root, { recursive: true, force: true })
 })
 
 describe('transcript lines', () => {
@@ -150,11 +152,15 @@ describe('a recording', () => {
     say(p, { t: 'status', s: 'recording' })
     await tick()
     expect(current()?.speechNotice).toContain('190 MB')
+    expect(vi.mocked(spawn).mock.lastCall?.[2]?.env?.TG_WHISPER_MODEL).toBe(join('userData', 'whisper', 'ggml-small-q5_1.bin'))
     say(p, { t: 'whisper', s: 'ready' })
+    say(p, { t: 'seg', who: 'me', text: 'Back.', final: true, began: m.startedAt + 4000 })
     say(p, { t: 'warn', text: '' })
     say(p, { t: 'status', s: 'paused' })
     await tick()
     expect(current()).toMatchObject({ id: m.id, status: 'paused', speechNotice: expect.stringContaining('Whisper is transcribing') })
+    expect(fake.sent).toContainEqual(['meeting:state', current()])
+    expect(getMeeting(m.id).transcript).toContain('**Me** [00:00:04]: Back.')
     say(p, { t: 'whisper', s: 'failed' })
     await tick()
     expect(current()?.speechNotice).toContain('could not transcribe')
@@ -722,23 +728,26 @@ describe('summarized on its own once it stops', () => {
     expect(fake.messages).toEqual([])
   })
 
-  it('after the delay, with the picked agent; the wait clears once summary.md is written, and says why when it is not', async () => {
-    fake.prefs = { autoSummary: true, summaryMin: 0, summaryDelay: 0, summaryModel: { accountId: 'a1', model: 'm', effort: 'low' } }
+  it('after the delay, with the picked agent; the wait clears once summary.md is written, and says why when it is not', async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    fake.prefs = { autoSummary: true, summaryMin: 0, summaryDelay: 30, summaryModel: { accountId: 'a1', model: 'm', effort: 'low' } }
     const { m, p, dir } = await recorded('Plan')
     fake.onSend = () => writeFileSync(join(dir, 'summary.md'), '# Plan')
     p.emit('close', 0)
-    expect(getMeeting(m.id).meta.auto?.at).toBeGreaterThan(0)
-    await tick()
-    await tick()
+    expect(getMeeting(m.id).meta.auto?.at).toBe(Date.now() + 30_000)
+    await vi.advanceTimersByTimeAsync(29_999)
+    expect(fake.created).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fake.fired.map(([e]) => e)).toContain('meeting-summary')
     expect(fake.created.at(-1)).toMatchObject({ model: { effort: 'low' }, meetingId: m.id })
     expect(getMeeting(m.id).meta.auto).toBeUndefined()
-    expect(fake.fired.map(([e]) => e)).toContain('meeting-summary')
 
+    fake.prefs.summaryDelay = 0
     const again = await recorded('Nothing')
     fake.onSend = null // the agent writes nothing
     again.p.emit('close', 0)
-    await tick()
-    await tick()
+    await vi.advanceTimersByTimeAsync(0)
     expect(getMeeting(again.m.id).meta.auto?.error).toMatch(/without writing/)
   })
 
@@ -808,7 +817,6 @@ describe('in person: one microphone, the names put on afterwards', () => {
     await quit
     fake.onSend = () => writeFileSync(join(dir, fake.messages.length === 1 ? 'speakers.json' : 'summary.md'), fake.messages.length === 1 ? '{"lines":[{"at":"00:00:01","who":"Ana Souza"}]}' : '# Sync')
     summarize(m.id, model)
-    await tick()
     await tick()
     expect(fake.messages).toHaveLength(2)
     expect(fake.messages[1]).toMatch(/in person[\s\S]*In the room: .*Ana Souza/)

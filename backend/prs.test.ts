@@ -1,6 +1,6 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 const fake = vi.hoisted(() => ({ home: '/nowhere', prefs: {} as Record<string, unknown>, rule: '', chats: [] as { id: string; projectId: string; cwd?: string; pr?: { repo: string; number: number } }[], logs: {} as Record<string, { t: string; text?: string }[]> }))
@@ -21,6 +21,15 @@ import { parseDiff } from '../src/review/diff'
 import { askChat, base, buildGuide, buildReview, checkOf, discussion, checkout, cleanup, getDiff, getPr, getState, guidePrompt, setInstructions, getMemory, getRepoLang, setRepoLang, setMemory, reviewPrompt, againstRules, mark, mergePrs, withSizes, parseGuide, parseSuggestions, repoBatches, projectFor, setProjects, submitReview, sweep, testChat, testPrompt, passedSteps, testEnded, waiting } from './prs'
 
 const found = (repo: string, number: number, updatedAt: string) => ({ number, title: `t${number}`, repository: { nameWithOwner: repo }, author: { login: 'ana' }, updatedAt, url: '', isDraft: false })
+
+beforeEach(() => {
+  const root = mkdtempSync(join(tmpdir(), 'prs-'))
+  fake.home = root
+  return () => {
+    vi.unstubAllEnvs()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 describe('prs', () => {
   it('only takes owner/repo and a positive number for paths', () => {
@@ -71,7 +80,6 @@ describe('prs', () => {
   })
   it('drops an accepted or dismissed suggestion and remembers it', () => {
     const s = { sha: 'a'.repeat(40), at: 1, model: { accountId: 'x', model: 'm', effort: 'high' }, list: [{ path: 'a.ts', line: 4, title: 'A', body: 'b' }, { path: 'a.ts', line: 5, title: 'B', body: 'c' }] }
-    fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
     mkdirSync(join(fake.home, 'those-guys', 'reviews', 'acme', 'app'), { recursive: true })
     writeFileSync(base('acme/app', 77) + '.json', JSON.stringify({ done: {}, notes: {}, suggested: s }))
     const after = mark('acme/app', 77, { drop: ['a.ts — A'] })
@@ -79,7 +87,6 @@ describe('prs', () => {
     expect(after.dropped).toEqual(['a.ts — A'])
   })
   it('remembers only comments dismissed with a reason, per repo, and teaches its next review', () => {
-    fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
     mark('acme/app', 1, { learn: [{ kind: 'kept', title: 'Cap retries', body: 'b' }, { kind: 'dismissed', title: 'Rename x', body: 'c' }, { kind: 'dismissed', title: 'Validate id', body: 'd', why: 'the API does' }] })
     expect(getMemory('acme/app').list.map((x) => x.title)).toEqual(['Validate id'])
     expect(getMemory('acme/other')).toEqual({ on: true, list: [] })
@@ -90,7 +97,6 @@ describe('prs', () => {
     expect(reviewPrompt(d, '/x.diff', '/w', [], undefined, [], getMemory('acme/app').list)).toContain('R1. they dismissed "Validate id" (d). Their reason: the API does')
   })
   it('weighs a dismissal with a reason as a rule: gone against once, dismissed again it turns firm and never comes back', () => {
-    fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
     mark('acme/app', 1, { learn: [{ kind: 'dismissed', title: 'Use if over ternary', body: 'b', why: "ternaries don't matter" }, { kind: 'dismissed', title: 'Rename x', body: 'c' }] })
     const [rule] = getMemory('acme/app').list
     const hint = { kind: 'dismissed' as const, title: 'Rename x', body: 'c', at: 1 }
@@ -109,7 +115,6 @@ describe('prs', () => {
     expect(guidePrompt({ ...d, author: 'a', url: '', draft: false, createdAt: 0, additions: 0, deletions: 0, checks: [] }, '/x.diff', '/w', [], undefined, firm)).toContain(`- They dismissed "Use if over ternary" (b). Their reason: ternaries don't matter / still no`)
   })
   it('generalises a rule with the cheapest model, sends it with the reason and redoes it when the reason grows', async () => {
-    fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
     fake.rule = 'Never repeat a suggestion already made.'
     mark('acme/app', 1, { learn: [{ kind: 'dismissed', title: 'Validate expiry', body: 'b', why: 'already suggested' }] })
     await vi.waitFor(() => expect(getMemory('acme/app').list[0]!.rule).toBe('Never repeat a suggestion already made.'))
@@ -129,12 +134,9 @@ describe('prs', () => {
     expect(parseGuide('```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":[]}],"tests":{"manual":[]},"agent":"a"}}\n```', 's').tests.agent).toBe('a')
     expect(() => parseGuide('```json\n{"overview":"o","steps":[{"text":["x"],"files":[]}],"tests":{"manual":[],"agent":""}}\n```', 's')).toThrow()
   })
-  it('checks each PR out at its own commit, also two at once, from a remote not named origin', async () => {
-    const { dirs } = await fixture()
+  it('checks out each PR at its own commit concurrently and only cleans up idle, unchanged checkouts', async () => {
+    const { dirs } = await fixture([1, 2, 3, 4])
     expect(dirs.map((d) => readFileSync(join(d, 'f'), 'utf8'))).toEqual(['1', '2', '3', '4'])
-  }, 30_000)
-  it('keeps a checkout with uncommitted work, or with a test running in it', async () => {
-    const { dirs } = await fixture()
     writeFileSync(join(dirs[0], 'f'), 'my edit')
     await expect(cleanup('acme/app', 1)).rejects.toThrow()
     expect(readFileSync(join(dirs[0], 'f'), 'utf8')).toBe('my edit')
@@ -149,16 +151,15 @@ describe('prs', () => {
     expect(existsSync(dirs[3])).toBe(false)
   }, 30_000)
   it('sweeps the checkouts of merged or closed PRs, keeping open ones and any with work in it', async () => {
-    const { dirs } = await fixture()
+    const { dirs } = await fixture([1, 2, 3, 4])
     writeFileSync(join(dirs[2], 'f'), 'my edit')
     gh.mockReset()
-    gh.mockImplementation(async (...a: string[]) => JSON.stringify({ state: a[2] === '1' ? 'OPEN' : 'MERGED' }))
+    gh.mockImplementation(async (...a: string[]) => JSON.stringify({ state: a[2] === '1' ? 'OPEN' : a[2] === '4' ? 'CLOSED' : 'MERGED' }))
     await sweep()
     expect(dirs.map((d) => existsSync(d))).toEqual([true, false, true, false])
     gh.mockReset()
   }, 30_000)
   it("won't start a second test while the last one still runs", async () => {
-    fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
     setProjects(() => [{ id: 'p', path: fake.home, name: 'proj', color: '', remote: 'github.com/acme/app' }])
     mkdirSync(join(fake.home, 'those-guys', 'reviews', 'acme', 'app'), { recursive: true })
     fake.chats = [{ id: 'busy', projectId: 'p', cwd: base('acme/app', 7) }]
@@ -166,7 +167,7 @@ describe('prs', () => {
     fake.chats = []
   })
   it('says which commit is checked out, also when the PR has moved on', async () => {
-    const { dirs, push, git } = await fixture()
+    const { dirs, push, git } = await fixture([1])
     gh.mockReset()
     const was = git(dirs[0], 'rev-parse', 'HEAD')
     const now = push(1, 'newer')
@@ -177,7 +178,7 @@ describe('prs', () => {
     expect(d.comments).toEqual([{ id: 5, path: 'f', line: 2, side: 'LEFT', body: 'hm', author: 'bo', at: Date.parse('2026-10-01T00:00:00Z') }])
   }, 30_000)
   it("won't switch the project's branch under an agent working there (branch mode)", async () => {
-    const { proj, git } = await fixture()
+    const { proj, git } = await fixture([])
     const was = git(proj, 'rev-parse', 'HEAD')
     fake.prefs = { reviewCheckout: 'branch' }
     fake.chats = [{ id: 'busy', projectId: 'p' }]
@@ -190,7 +191,7 @@ describe('prs', () => {
     }
   }, 30_000)
   it('writes the guide for the commit it read, also when a push lands meanwhile', async () => {
-    const { dirs, push, git } = await fixture()
+    const { dirs, push, git } = await fixture([1])
     let head = git(dirs[0], 'rev-parse', 'HEAD')
     let pushed = false
     gh.mockReset()
@@ -257,7 +258,6 @@ describe('prs', () => {
     expect(passedSteps('PASSED: 1\nthen a note', 3)).toEqual([]) // not the last line
   })
   it('ticks the hand steps an alone test passed, on the plan it was given, from the turn that just ended', () => {
-    fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
     mkdirSync(join(fake.home, 'those-guys', 'reviews', 'acme', 'app'), { recursive: true })
     const manual = ['a', 'b', 'c']
     const put = (x: object) => writeFileSync(base('acme/app', 5) + '.json', JSON.stringify({ done: {}, notes: {}, guide: { headSha: 's', overview: 'o', steps: [], tests: { manual, agent: 'x' } }, testChatId: 'c1', ...x }))
@@ -278,7 +278,7 @@ describe('prs', () => {
     expect(getState('acme/app', 5).done).toEqual({})
   })
   it('gives a reply that is no guide one more turn in its session to fix it', async () => {
-    const { dirs, git } = await fixture()
+    const { dirs, git } = await fixture([1])
     const head = git(dirs[0], 'rev-parse', 'HEAD')
     gh.mockReset()
     gh.mockImplementation(async (...a: string[]) => (a[1] === 'diff' ? 'diff --git a/f b/f'
@@ -294,7 +294,6 @@ describe('prs', () => {
     expect(() => parseGuide('```json\n{"overview":"o","steps":[{"title":"A","text":["x"],"files":[]}],"tests":{"manual":[]}}\n```', 's')).toThrow(/at tests\.agent/)
   }, 30_000)
   it("pins the review to the commit you saw, and won't approve one that moved on", async () => {
-    fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
     const seen = 'a'.repeat(40)
     gh.mockReset()
     let sent: unknown
@@ -309,7 +308,6 @@ describe('prs', () => {
     expect(sent).toEqual(['repos/acme/app/pulls/1/reviews', { commit_id: seen, event: 'COMMENT', body: 'hm', comments: [] }])
   })
   it('sends the line comments drafted on that commit with the review, and clears the drafts', async () => {
-    fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
     const seen = 'a'.repeat(40)
     let sent: unknown
     gh.mockReset()
@@ -326,7 +324,6 @@ describe('prs', () => {
     expect(getMemory('acme/app').list).toEqual([]) // requested changes aren't learned
   })
   it('posts the comments drafted on another commit of the PR on that commit, then the review', async () => {
-    fake.home = mkdtempSync(join(tmpdir(), 'prs-'))
     const [head, one, lost] = ['a', 'b', 'c'].map((x) => x.repeat(40))
     const calls: string[][] = []
     gh.mockReset()
@@ -364,45 +361,42 @@ describe('prs', () => {
   })
 })
 
-/** A GitHub-like origin with PRs 1-4, a project cloned from it whose only remote is "upstream", and each PR checked out. */
-async function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'prs-'))
-  fake.home = root
+/** A project with only an "upstream" remote. Build just the PR refs each test checks out. */
+async function fixture(prs: number[]) {
+  const root = fake.home
   const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim()
   const src = join(root, 'src')
   mkdirSync(src)
   git(src, 'init', '-q', '-b', 'main')
   git(src, 'commit', '-q', '--allow-empty', '-m', 'base')
-  const origin = join(root, 'origin.git')
-  git(root, 'clone', '-q', '--bare', src, origin)
-  const push = (n: number, text: string) => {
-    git(src, 'checkout', '-q', '-B', `pr${n}`, n === 1 && text !== '1' ? 'pr1' : 'main')
+  const push = (n: number, text: string, from = `refs/pull/${n}/head`) => {
+    git(src, 'checkout', '-q', '--detach', from)
     writeFileSync(join(src, 'f'), text)
     git(src, 'add', 'f')
     git(src, 'commit', '-q', '-m', text)
-    git(src, 'push', '-q', '-f', origin, `pr${n}:refs/pull/${n}/head`)
+    git(src, 'update-ref', `refs/pull/${n}/head`, 'HEAD')
     return git(src, 'rev-parse', 'HEAD')
   }
-  for (const n of [1, 2, 3, 4]) push(n, String(n))
   const proj = join(root, 'proj')
-  git(root, 'clone', '-q', '-o', 'upstream', origin, proj)
+  git(root, 'clone', '-q', '-o', 'upstream', src, proj)
+  for (const n of prs) push(n, String(n), 'main')
   git(proj, 'remote', 'set-url', 'upstream', 'git@github.com:acme/app.git')
-  git(proj, 'config', `url.${origin}.insteadOf`, 'git@github.com:acme/app.git') // fetches go to the local origin
+  git(proj, 'config', `url.${src}.insteadOf`, 'git@github.com:acme/app.git') // fetches go to the local origin
   setProjects(() => [{ id: 'p', path: proj, name: 'proj', color: '', remote: 'github.com/acme/app' }])
-  const dirs = await Promise.all([1, 2, 3, 4].map((n) => checkout('acme/app', n)))
+  const dirs = await Promise.all(prs.map((n) => checkout('acme/app', n)))
   return { dirs, push, git, proj }
 }
 
 describe('repro: review bugs', () => {
   it('#8 branch mode: a local branch ahead of the PR head says so, and stays as it is (no "keeps changing")', async () => {
-    const { proj, git } = await fixture()
+    const { proj, git } = await fixture([])
     const remote = git(proj, 'rev-parse', 'upstream/main')
     gh.mockReset()
     // gh pr checkout leaves the local branch one unpushed commit ahead of the PR head
     const bin = join(fake.home, 'bin') // a gh that does nothing: `gh pr checkout` leaves the project's local branch as it is
     mkdirSync(bin)
     writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-    process.env.PATH = `${bin}:${process.env.PATH}`
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`)
     fake.prefs = { reviewCheckout: 'branch' }
     git(proj, 'checkout', '-q', '-b', 'pr9', remote)
     git(proj, 'commit', '-q', '--allow-empty', '-m', 'local only')
@@ -420,7 +414,7 @@ describe('repro: review bugs', () => {
     }
   }, 30_000)
   it('#9 a project whose origin is a fork still matches the upstream repo', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'prs-'))
+    const dir = fake.home
     execFileSync('git', ['init', '-q'], { cwd: dir })
     execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/me/app'], { cwd: dir })
     execFileSync('git', ['remote', 'add', 'upstream', 'https://github.com/acme/app'], { cwd: dir })
@@ -431,7 +425,6 @@ describe('repro: review bugs', () => {
 
 describe('a PR over 300 files', () => {
   it('gets its diff from the file list when GitHub won\'t send it whole', async () => {
-    fake.home = mkdtempSync(join(tmpdir(), 'tg-big-'))
     const files = [
       { filename: 'src/a.ts', status: 'modified', sha: 'abcdef1234', patch: '@@ -1,2 +1,2 @@\n-old\n+new\n same' },
       { filename: 'src/new.ts', status: 'added', sha: '1234567890', patch: '@@ -0,0 +1 @@\n+x' },
@@ -457,13 +450,13 @@ describe('a PR over 300 files', () => {
 
 describe('repro: PR checkout cleanup', () => {
   it('#3 keeps a checkout whose detached HEAD has commits the PR ref lacks (sweep runs cleanup on its own)', async () => {
-    const { dirs, git } = await fixture()
-    writeFileSync(join(dirs[3], 'f'), 'my fix')
-    git(dirs[3], 'commit', '-q', '-am', 'my fix') // clean tree, but a commit only this detached HEAD has
-    const mine = git(dirs[3], 'rev-parse', 'HEAD')
-    await cleanup('acme/app', 4).catch(() => {})
-    expect(existsSync(dirs[3])).toBe(true)
-    expect(git(dirs[3], 'rev-parse', 'HEAD')).toBe(mine)
+    const { dirs: [dir], git } = await fixture([4])
+    writeFileSync(join(dir, 'f'), 'my fix')
+    git(dir, 'commit', '-q', '-am', 'my fix') // clean tree, but a commit only this detached HEAD has
+    const mine = git(dir, 'rev-parse', 'HEAD')
+    await expect(cleanup('acme/app', 4)).rejects.toThrow(/commits the PR lacks/)
+    expect(existsSync(dir)).toBe(true)
+    expect(git(dir, 'rev-parse', 'HEAD')).toBe(mine)
   }, 30_000)
 })
 

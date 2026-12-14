@@ -25,18 +25,16 @@ describe('nested payloads', () => {
   })
 })
 
-const guide = (over: object = {}, step: object = {}, after: object = {}) => ({
-  overview: 'o',
-  steps: [{ title: 'A', text: ['x'], files: [], checks: [{ claim: 'c', file: 'a.ts', line: 3 }], ...step }],
-  flow: { title: 't', before: ['a'], after: [{ name: 'a', ...after }] },
-  tests: { manual: [], agent: 'a' },
-  ...over,
-})
-describe('bug: agent JSON uses null for "leave out" in a review guide', () => {
-  it('flow: null', () => expect(ReviewGuideSchema.safeParse(guide({ flow: null })).success).toBe(true))
-  it('check line: null', () => expect(ReviewGuideSchema.safeParse(guide({}, { checks: [{ claim: 'c', file: 'a.ts', line: null }] })).success).toBe(true))
-  it('after mark: null', () => expect(ReviewGuideSchema.safeParse(guide({}, {}, { mark: null })).success).toBe(true))
-  it('after step: null', () => expect(ReviewGuideSchema.safeParse(guide({}, {}, { step: null })).success).toBe(true))
+it('treats null optional fields in an agent’s review guide as omitted', () => {
+  const guide = {
+    overview: 'o',
+    steps: [{ title: 'A', text: ['x'], files: [], checks: [{ claim: 'c', file: 'a.ts', line: null }] }],
+    tests: { manual: [], agent: 'a' },
+  }
+  expect(ReviewGuideSchema.parse({ ...guide, flow: null }).flow).toBeUndefined()
+  const result = ReviewGuideSchema.parse({ ...guide, flow: { title: 't', before: ['a'], after: [{ name: 'a', mark: null, step: null }] } })
+  expect(result.steps[0].checks[0].line).toBeUndefined()
+  expect(result.flow?.after).toEqual([{ name: 'a' }])
 })
 
 describe('repro: work modes', () => {
