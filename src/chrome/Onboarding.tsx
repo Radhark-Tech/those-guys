@@ -704,7 +704,7 @@ function MeetingSettings() {
         )}
       </div>
       {canKeepAudio && <AudioSettings />}
-      {!isWin && <Toggle on={p.snapshots !== false} set={(v) => setPref({ snapshots: v })} label={t('Snapshot shared screens in meetings')} hint={t('While recording, a picture of each new screen someone shares in Gather, Meet, Teams or Zoom goes into the meeting and its summary. Change the manual capture keys in Keyboard shortcuts.')} />}
+      {!isWin && <Toggle on={p.snapshots !== false} set={(v) => setPref({ snapshots: v })} label={t('Snapshot shared screens in meetings')} hint={t('While recording, a picture of each new screen someone shares in Gather, Meet, Teams or Zoom goes into the meeting and its summary.')} />}
       {!isWin && p.snapshots !== false && <SnapshotWindows names={p.snapshotWindows ?? []} />}
     </div>
   )

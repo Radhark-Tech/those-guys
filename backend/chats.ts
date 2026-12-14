@@ -82,7 +82,7 @@ export const send = (ch: string, payload: unknown) => {
   live(quickWc)?.send(ch, payload)
   return live(wc)?.send(ch, payload)
 }
-/** To one window only: the both-⌘ shot lands in one place. */
+/** To one window only. */
 export const sendTo = (to: 'app' | 'quick', ch: string, payload: unknown) => live(to === 'app' ? wc : quickWc)?.send(ch, payload)
 /** The app's window (not the quick bar floating beside it). */
 export const appWindow = () => (wc && !wc.destroyed ? Window.ofPage(wc) : null)

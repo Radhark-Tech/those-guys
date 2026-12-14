@@ -19,8 +19,6 @@
 //   meetingd file <locale> <path> [--whisper]  transcribe an audio file (self-check of the speech pipeline)
 //   meetingd tape <file.m4a>          two seconds of a tone through the meeting's audio file (self-check of keeping audio)
 //   meetingd dictate <locale> --file <path>   dictate an audio file instead of the mic (self-check of telling the language)
-//   meetingd keys [modifier]          {"t":"snap","app":bundleId,"win":id} when both selected keys go down together (win: the
-//                                     front app's front window, when it has one; needs Input Monitoring)
 //   meetingd windows                  {"t":"windows","list":[{"title","app"}]}: the windows on screen, to pick ones to snapshot
 //   meetingd screens <dir> <started-ms> [--debug] [window-name…]
 //                                     until stdin EOF: every 3s, the call windows (Gather, Meet, Teams, Zoom); one showing
@@ -1131,47 +1129,6 @@ func watch() -> Never {
   }
 }
 
-// Device-dependent bits of the flags: left ⌘ 0x08, right ⌘ 0x10.
-var bothHeld = false
-var keyTap: CFMachPort?
-/// The app's frontmost window on the normal layer (not its menus or panels): what the both-⌘ shot takes.
-func frontWindow(_ pid: pid_t) -> Int? {
-  let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-  return list.first { ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }?[kCGWindowNumber as String] as? Int
-}
-func keys() -> Never {
-  Thread { while readLine() != nil {}; exit(0) }.start() // the app went away
-  if !CGPreflightListenEventAccess() { CGRequestListenEventAccess() }
-  let mask = CGEventMask(1 << CGEventType.flagsChanged.rawValue)
-  keyTap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
-                             eventsOfInterest: mask, callback: { _, type, ev, _ in
-    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput, let t = keyTap { CGEvent.tapEnable(tap: t, enable: true) }
-    if type == .flagsChanged {
-      let f = ev.flags.rawValue
-      // Left and right device flags for the chosen modifier (IOLLEvent.h).
-      let mask: UInt64 = switch CommandLine.arguments.dropFirst(2).first {
-      case "shift": 0x06
-      case "option": 0x60
-      case "control": 0x2001
-      default: 0x18
-      }
-      let now = f & mask == mask
-      if now && !bothHeld {
-        let app = NSWorkspace.shared.frontmostApplication
-        var snap: [String: Any] = ["t": "snap", "app": app?.bundleIdentifier ?? ""]
-        if let pid = app?.processIdentifier, let win = frontWindow(pid) { snap["win"] = win }
-        emit(snap)
-      }
-      bothHeld = now
-    }
-    return Unmanaged.passUnretained(ev)
-  }, userInfo: nil)
-  guard let tap = keyTap else { fail("Input Monitoring isn't allowed.") }
-  CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
-  CFRunLoopRun()
-  exit(0)
-}
-
 /* ---------- screens: a picture of each new screen someone else shares in a call ---------- */
 
 /// Gather, Zoom and Teams by app; Meet, Teams and Gather in a browser by the window's title (its front tab's).
@@ -1425,7 +1382,6 @@ if let i = args.firstIndex(of: "--audio"), i + 1 < args.count, args.count > 1, a
   audioPath = args[i + 1]
   args.removeSubrange(i...i + 1)
 }
-if args.count > 1, args[1] == "keys" { keys() } // a run loop on the main thread, not a Task
 Task {
   switch (args.count > 1 ? args[1] : "", args.count) {
   case ("record", 3), ("record", 4): await record(args[2], args.count > 3 ? args[3] : nil, audio: audioPath)
@@ -1440,7 +1396,7 @@ Task {
     let rest = args.dropFirst(4)
     await screens(args[2], Double(args[3]) ?? 0, rest.first == "--debug", rest.filter { $0 != "--debug" }.map(fold))
   case ("windows", _): await listWindows()
-  default: fail("usage: meetingd record <pt-BR|en-US> [mic-uid] [--audio <file.m4a>] | tape <file.m4a> | dictate <pt-BR|en-US> | mics | watch | keys | file <locale> <path> | screens <dir> <started-ms> [--debug] [window-name…] | windows")
+  default: fail("usage: meetingd record <pt-BR|en-US> [mic-uid] [--audio <file.m4a>] | tape <file.m4a> | dictate <pt-BR|en-US> | mics | watch | file <locale> <path> | screens <dir> <started-ms> [--debug] [window-name…] | windows")
   }
 }
 dispatchMain()

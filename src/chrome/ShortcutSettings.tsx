@@ -46,16 +46,15 @@ export function ShortcutSettings({ value, save, editor }: { value: Record<string
     const [group, label] = shortcuts[id]
     return (!changed || id in value) && [t(group), t(label), keysFor(binding(value, id), isWin)].some(matches)
   })
-  const snap = canDictate && (!changed || 'snapshot' in value) && matches(t('Capture a screenshot'))
   return <div className="shortcuts">
     <div className="keytools">
       <input className="onbin" type="search" aria-label={t('Search shortcuts')} placeholder={t('Search shortcuts')} value={query} onChange={e => search(e.target.value)} />
       <button className="btn" aria-pressed={changed} onClick={() => filter(!changed)}>{t('Modified')}</button>
-      <button className="btn ghost" disabled={!Object.keys(value).length} onBlur={() => confirm(false)} onClick={() => reset ? (filter(false), update({})) : confirm(true)}>{reset ? t('Confirm reset') : t('Reset all')}</button>
+      <button className="btn ghost" disabled={!ids.some(id => id in value)} onBlur={() => confirm(false)} onClick={() => reset ? (filter(false), update({})) : confirm(true)}>{reset ? t('Confirm reset') : t('Reset all')}</button>
     </div>
     <p>{t('Select a shortcut and press new keys. Esc cancels.')} <button className="link" onClick={editor}>{t('Editor keybindings')}</button></p>
     {error && <div className="wban warn" role="alert">{error}</div>}
-    {!rows.length && !snap && <p>{t('No matching shortcuts')}</p>}
+    {!rows.length && <p>{t('No matching shortcuts')}</p>}
     {groups.map(group => {
       const list = rows.filter(id => shortcuts[id][0] === group)
       return list.length > 0 && <section key={group}>
@@ -75,16 +74,5 @@ export function ShortcutSettings({ value, save, editor }: { value: Record<string
         })}
       </section>
     })}
-    {snap && <section><h4>{t('Global')}</h4>
-      <label className="keyrow"><span>{t('Capture a screenshot')}</span>
-        <select value={value.snapshot ?? 'command'} onChange={e => {
-          const next = { ...value, snapshot: e.target.value }
-          if (next.snapshot === 'command') Reflect.deleteProperty(next, 'snapshot')
-          update(next)
-        }}>
-          <option value="command">{t('Both Command keys')}</option><option value="option">{t('Both Option keys')}</option>
-          <option value="shift">{t('Both Shift keys')}</option><option value="control">{t('Both Control keys')}</option><option value="">{t('Off')}</option>
-        </select>
-      </label></section>}
   </div>
 }

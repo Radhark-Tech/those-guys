@@ -40,7 +40,6 @@ import * as tasks from './tasks'
 import * as prs from './prs'
 import * as worktrees from './worktrees'
 import { accelerator, binding, type Shortcut } from '../shared/shortcuts'
-import { watchSnapKeys } from './snap'
 import * as quick from './quick'
 import * as slack from './slack'
 import * as gcal from './gcal'
@@ -926,7 +925,6 @@ function prefsChanged(p: Partial<Prefs>) {
   if (p.mcp !== undefined) setAgentControl(p.mcp)
   if (p.lang !== undefined) applyLang()
   else if (p.shortcuts) setMenu()
-  if (p.shortcuts) watchSnapKeys(p.shortcuts.snapshot)
 }
 
 /** The UI language from the pref (or the OS's), for main's own texts and the menu. */
@@ -993,7 +991,6 @@ app.ready().then(() => {
   setInterval(meetings.sweepAudio, 6 * 3600_000).unref()
   gcal.start()
   widgets.start()
-  watchSnapKeys(getPrefs().shortcuts?.snapshot)
   agySweep()
   // Fresh model lists from the CLIs, then say which workflows lost their model; again daily, with whether the CLIs are behind.
   accounts.onAccountsChanged(() => chats.send('accounts:changed', null))

@@ -1,4 +1,4 @@
-import { app, desktop, image, notify as systemNotify, permissions } from '../sidecar/host'
+import { app, desktop, notify as systemNotify, permissions } from '../sidecar/host'
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { release, tmpdir, userInfo } from 'node:os'
@@ -470,17 +470,6 @@ function watchScreens(id: string, startedAt: number) {
   p.stderr!.on('data', (d) => log('meetingd', `screens: ${String(d).trim()}`))
   p.on('error', (err) => log('meetingd', `screens: ${err.message}`))
   return p
-}
-
-/** Both ⌘ while recording: the shot goes into the meeting, as if it were shared. */
-export async function saveSnapshot(png: Uint8Array) {
-  if (!cur) return
-  // the meeting it was taken in, even if that one stops (or another starts) while the shell converts it
-  const id = cur.id
-  const file = `${meetingClock(Date.now() - cur.startedAt).replace(/:/g, '-')}.jpg`
-  mkdirSync(join(dirOf(id), 'snapshots'), { recursive: true })
-  writeFileSync(join(dirOf(id), 'snapshots', file), await image.jpeg(Buffer.from(png), 80))
-  send('meeting:snapshot', { id, file, manual: true })
 }
 
 /** Ask the recorder to finish: it flushes what it was still hearing, then exits. */

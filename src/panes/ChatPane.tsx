@@ -28,27 +28,6 @@ import { useDictation } from './Dictate'
 import { BranchChip, WorktreeStrip } from './Worktree'
 import { ChatStarters, themeMenu } from '../chrome/Chrome'
 
-/** How long the running prompt has been going, in minutes; ticks while shown. */
-/** Screen shots taken `y` CSS px apart, `vh` tall, into one page cut in slices: Claude shrinks very tall images past reading. */
-export async function stitch(tiles: { png: Uint8Array; y: number }[], vh: number, put: (blob: Blob) => Promise<void>): Promise<void> {
-  if (!tiles.length || vh <= 0) return
-  const first = await createImageBitmap(new Blob([tiles[0].png as BlobPart], { type: 'image/png' }))
-  const width = first.width
-  const k = first.height / vh // pixels per CSS px (2 on Retina)
-  first.close()
-  const H = Math.round((tiles[tiles.length - 1].y + vh) * k)
-  const SLICE = 4000
-  for (let top = 0; top < H; top += SLICE) {
-    const c = new OffscreenCanvas(width, Math.min(SLICE, H - top))
-    const g = c.getContext('2d')!
-    for (const x of tiles) {
-      const bit = await createImageBitmap(new Blob([x.png as BlobPart], { type: 'image/png' }))
-      g.drawImage(bit, 0, Math.round(x.y * k) - top)
-      bit.close()
-    }
-    await put(await c.convertToBlob({ type: 'image/png' }))
-  }
-}
 const MAX_DROP = 50 * 1024 * 1024 // bytes go over IPC into the project
 const hello = (h =new Date().getHours()) => (h < 5 ? t('Up late?') : h < 12 ? t('Good morning') : h < 18 ? t('Good afternoon') : t('Good evening'))
 
@@ -1464,20 +1443,6 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
   }, [focused, hasSteps])
-  // Both ⌘ keys (main/snap.ts): the shot lands in the focused chat of the project on screen.
-  const onScreen = useApp((s) => s.active === pid)
-  useEffect(() => {
-    if (!focused || !onScreen) return
-    return window.tg.on((ch, p) => {
-      if (ch !== 'snap') return
-      if (p.hint) toast(p.hint)
-      const projectId = get().chats[chatId]?.meta.projectId
-      const names: string[] = []
-      void stitch(p.tiles, p.vh, async (b) => {
-        names.push(await call('chats:image', projectId, new Uint8Array(await b.arrayBuffer()), 'png'))
-      }).then(() => { setImgs((x) => [...x, ...names]); ta.current?.focus() })
-    })
-  }, [focused, onScreen, chatId])
   const endFind = () => { setFind(0); ta.current?.focus() }
   /**
    * Images become attachments; any other file goes into the draft as its path from the project root, for the agent to read.

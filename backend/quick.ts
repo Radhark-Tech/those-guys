@@ -55,8 +55,6 @@ function create() {
 
 export const contents = () => (win && !win.destroyed ? win.page : null)
 export const isOpen = () => !!win && !win.destroyed && win.visible
-/** Left out of screenshots only while the both-⌘ shot runs: it sees what's behind the bar, which never hides (and flickers). */
-export const cloak = (on: boolean) => win?.hideFromCapture(on)
 
 /** `focus`: false for the calendar's nudge and a recording, which show over what you're doing without taking the keyboard. */
 export function show(focus = true) {

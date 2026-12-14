@@ -58,7 +58,7 @@ vi.mock('./accounts', () => ({ accountsWithModels: () => [{ account: { id: 'a1' 
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn(), show: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
 import { audioDelete, audioKeep, audioLive, sweepAudio, exportMeeting, importInfo, importMeeting, writeIndex, joinWav } from './meetings'
-import { setSpeaker, resumeAutos, askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, setGone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, saveSnapshot, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
+import { setSpeaker, resumeAutos, askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, setGone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
 import { actionItems, transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
 
@@ -302,7 +302,7 @@ describe('snapshots', () => {
     expect(vi.mocked(spawn).mock.lastCall?.[1]).toEqual(['screens', join(fake.home, 'those-guys', 'meetings', m.id, 'snapshots'), String(m.startedAt), 'ginecoacademy'])
     fake.procs[0].emit('close', 0)
   })
-  it('watch the call while recording: its shots and both ⌘ ones are passed on, listed and served by name only', async () => {
+  it('watch the call while recording: its shots are passed on, listed and served by name only', async () => {
     fake.screen = 'granted'
     const m = startMeeting('Demo', 'en-US')
     const dir = join(fake.home, 'those-guys', 'meetings', m.id, 'snapshots')
@@ -313,10 +313,9 @@ describe('snapshots', () => {
     say(shots, { t: 'shot', file: '00-01-05.jpg' })
     say(shots, { t: 'shot', file: '../meeting.json' })
     await tick()
-    await saveSnapshot(new Uint8Array([1]))
     const sent = fake.sent.filter(([c]) => c === 'meeting:snapshot').map(([, s]) => s)
-    expect(sent).toEqual([{ id: m.id, file: '00-01-05.jpg' }, { id: m.id, file: expect.stringMatching(/^00-00-0\d\.jpg$/), manual: true }])
-    expect(getMeeting(m.id).snapshots).toEqual([sent[1].file, '00-01-05.jpg'])
+    expect(sent).toEqual([{ id: m.id, file: '00-01-05.jpg' }])
+    expect(getMeeting(m.id).snapshots).toEqual(['00-01-05.jpg'])
     expect(snapshotPath(m.id, '00-01-05.jpg')).toBe(join(dir, '00-01-05.jpg'))
     expect(snapshotPath(m.id, '../meeting.json')).toBeNull()
     expect(snapshotPath('../x', '00-01-05.jpg')).toBeNull()

@@ -67,8 +67,6 @@ export function QuickBar() {
   useEffect(() => window.tg.on((ch) => ch === 'quick:shown' && pick(null)), [])
   const base = defaultModel()
   const model = picked ?? (base && lowest(base))
-  // both ⌘ while recording: the shot went into the meeting instead
-  useEffect(() => window.tg.on((ch, p) => void (ch === 'meeting:snapshot' && p.manual && set({ toast: t('Snapshot saved to the meeting') }))), [])
   // stopped: "saved" for as long as main keeps the bar up; a new recording or the nudge takes its place
   const [done, setDone] = useState<Done | null>(null)
   const mic = useRef<string | undefined>(undefined) // the one it recorded on: Resume goes on with it
