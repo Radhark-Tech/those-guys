@@ -3924,3 +3924,19 @@ table.dt tr.cmt td { font:13px/1.5 var(--sans); color:var(--text); white-space:n
 .aclean input[type=checkbox] { accent-color:var(--icon); margin:0 }
 .k.lnk { cursor:pointer }
 .k.lnk:hover { text-decoration:underline }
+
+/* Settings › Keyboard shortcuts */
+.shortcuts .keytools, .shortcuts .keyrow { display:flex; align-items:center; gap:8px }
+.shortcuts .keytools { flex-wrap:wrap }
+.shortcuts .keytools input { flex:1; min-width:135px }
+.shortcuts p { color:var(--muted); font-size:12px; margin:12px 0 }
+.shortcuts .link { color:var(--brand) }
+.shortcuts h4 { font-size:12px; font-weight:600; color:var(--muted); margin:21px 0 6px }
+.shortcuts .keyrow { min-height:41px; border-top:1px solid var(--line); font-size:13px }
+.shortcuts .keyrow span { flex:1 }
+.shortcuts .keycap { border-radius:6px; padding:4px 10px; min-width:74px; background:var(--raised); border:1px solid var(--line2); font-size:12px }
+.shortcuts .keycap:hover,.shortcuts [aria-pressed=true] { border-color:var(--brand); color:var(--brand) }
+.shortcuts .keyedit { font-size:17px; color:var(--muted); width:24px; height:26px; border-radius:5px }
+.shortcuts .keyedit:disabled { opacity:.24 }
+.shortcuts .keyedit:enabled:hover { background:var(--raised); color:var(--text) }
+.shortcuts .wban { position:sticky; top:0; background:var(--raised); margin:0; z-index:1 }

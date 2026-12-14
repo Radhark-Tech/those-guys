@@ -9,6 +9,8 @@ import type { Detected } from '../look'
 import { AGENT_NAME, SOUNDS, type Sound, type ModelChoice, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../shared/types'
 import { LANGS, dateLocale, notesIn, t, type Lang, type LangPref } from '../../shared/i18n'
 import { AgentMark } from '../panes/AgentMark'
+import { setBindings } from '../shortcuts'
+import { ShortcutSettings } from './ShortcutSettings'
 import { SettingIcon } from './RailIcons'
 import { popAt, reloadApp } from '../ui'
 import { ModelPicker } from '../panes/ModelPicker'
@@ -37,6 +39,8 @@ const ROLES: [Role, string, RailSection[]][] = [
 // wslPending: the WSL offer may still come (Windows), so other offers wait for it
 const useProfile = create<{ prefs: Prefs | null; importing: boolean; wslPending: boolean; tab: SettingsTab }>(() => ({ prefs: null, importing: false, wslPending: isWin, tab: 'profile' }))
 
+useProfile.subscribe(s => setBindings(s.prefs?.shortcuts))
+
 export async function loadProfile() {
   useProfile.setState({ prefs: await window.tg.call('prefs:get') })
   // settings changed on another computer (sync): the look shows now, a language after a reload
@@ -54,6 +58,7 @@ export async function loadProfile() {
 }
 /** The next calendar meeting at the rail's bottom; on unless turned off. */
 /** The Console in the rail and on ⌘8; off until turned on in Settings. */
+export const useShortcutPrefs = () => useProfile(s => s.prefs?.shortcuts)
 export const useConsole = () => useProfile((s) => s.prefs?.console) === true
 export const useCodexFastPref = () => useProfile((s) => s.prefs?.codexFast)
 export function useCodexFast(model?: ModelChoice | null) {
@@ -102,8 +107,13 @@ export const useRecapPref = () => useProfile((s) => (s.prefs?.recap === false ? 
 const usePrefs = () => useProfile((s) => s.prefs) ?? {}
 
 export function setPref(patch: Partial<Prefs>) {
+  const previous = useProfile.getState().prefs?.shortcuts
   useProfile.setState((s) => ({ prefs: { ...s.prefs, ...patch } }))
-  return window.tg.call('prefs:set', patch)
+  return window.tg.call('prefs:set', patch).catch(error => {
+    if (patch.shortcuts && useProfile.getState().prefs?.shortcuts === patch.shortcuts)
+      useProfile.setState(s => ({ prefs: { ...s.prefs, shortcuts: previous } }))
+    throw error
+  })
 }
 
 export function Toggle({ on, set, label, hint }: { on: boolean; set: (v: boolean) => void; label: ReactNode; hint?: string }) {
@@ -694,7 +704,7 @@ function MeetingSettings() {
         )}
       </div>
       {canKeepAudio && <AudioSettings />}
-      {!isWin && <Toggle on={p.snapshots !== false} set={(v) => setPref({ snapshots: v })} label={t('Snapshot shared screens in meetings')} hint={t('While recording, a picture of each new screen someone shares in Gather, Meet, Teams or Zoom goes into the meeting and its summary. Both ⌘ adds one by hand.')} />}
+      {!isWin && <Toggle on={p.snapshots !== false} set={(v) => setPref({ snapshots: v })} label={t('Snapshot shared screens in meetings')} hint={t('While recording, a picture of each new screen someone shares in Gather, Meet, Teams or Zoom goes into the meeting and its summary. Change the manual capture keys in Keyboard shortcuts.')} />}
       {!isWin && p.snapshots !== false && <SnapshotWindows names={p.snapshotWindows ?? []} />}
     </div>
   )
@@ -1169,7 +1179,7 @@ function EditorSettings() {
   )
 }
 
-type SettingsTab = 'profile' | 'notify' | 'theme' | 'code' | 'sidebar' | 'bar' | 'app' | 'cli' | 'review' | 'meetings' | 'calendar' | 'storage' | 'sync' | 'phone' | 'history'
+type SettingsTab = 'keys' | 'profile' | 'notify' | 'theme' | 'code' | 'sidebar' | 'bar' | 'app' | 'cli' | 'review' | 'meetings' | 'calendar' | 'storage' | 'sync' | 'phone' | 'history'
 
 /** Settings, at a tab (the What's new panel opens the command line's). */
 export function openSettings(tab: SettingsTab) {
@@ -1181,6 +1191,7 @@ export function openSettings(tab: SettingsTab) {
 export function Settings() {
   const name = useProfile((s) => s.prefs?.name) ?? ''
   const tab = useProfile((s) => s.tab)
+  const shortcuts = useProfile((s) => s.prefs?.shortcuts)
   const photo = useProfile((s) => s.prefs?.photo)
   const [draft, setDraft] = useState(name)
   const agy = useApp((s) => s.accounts.some((a) => a.account.provider === 'antigravity'))
@@ -1205,6 +1216,7 @@ export function Settings() {
       </div>
     </>],
     ['theme', '--dev', t('Appearance'), () => <><ThemePick /><LangPick /><FontPick /><AccountColors /></>],
+    ['keys', '--brand', t('Keyboard shortcuts'), () => <ShortcutSettings value={shortcuts ?? {}} save={keys => setPref({ shortcuts: keys })} editor={() => openSettings('code')} />],
     ['code', '--claude', t('Editor'), () => <EditorSettings />],
     ['sidebar', '--codex', t('Sidebar'), () => <SidebarSettings />],
     ['bar', '--tunnel', t('Status bar'), () => <BarSettings />],

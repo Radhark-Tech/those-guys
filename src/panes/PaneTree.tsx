@@ -200,7 +200,7 @@ function PaneBox({ pid, sid, style }: { pid: string; sid: number; style?: CSSPro
             { icon: SPLIT_RIGHT, label: t('Split right'), onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },
             { icon: SPLIT_DOWN, label: t('Split down'), kbd: '⌘⇧D', onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'col' }) },
           ])}>{CARET}</button>
-          {!solo && <button className="pa full" title={kbd(zoomed ? t('Back to the layout ⌘⇧↩') : t('Full size ⌘⇧↩'))} aria-label={t('Full size')} aria-pressed={zoomed} onClick={() => toggleZoom(pid, sid)}>{zoomed ? UNFULL : FULL}</button>}
+          {!solo && <button className="pa full" title={kbd(zoomed ? t('Back to the layout ⌘⇧↩') : t('Full size ⌘⇧↩'), 'zoom')} aria-label={t('Full size')} aria-pressed={zoomed} onClick={() => toggleZoom(pid, sid)}>{zoomed ? UNFULL : FULL}</button>}
           <button className="pa fin" title={kbd(t('Close pane ⌘W'))} aria-label={t('Close pane')} onClick={() => closePane(pid, sid)}>{CLOSE}</button>
         </span>
       </header>

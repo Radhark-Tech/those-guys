@@ -1,8 +1,9 @@
+import { hot } from '../shortcuts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp, set, acctIcon, acctLogo, modelLabel, defaultModel, effortLabel, toast } from '../state/store'
 import { openTeam, refreshTeams } from '../state/actions'
 import { popAt, menuAt, confirmDlg, NewButton } from '../ui'
-import { call, errText, mod, kbd } from '../api'
+import { call, errText, kbd } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { TEAM_ICON, teamLine } from '../panes/ChatPane'
 import { TEMPLATES, fromTemplate } from './teamTemplates'
@@ -158,7 +159,7 @@ function Editor({ initial }: { initial: Team }) {
   }
 
   return (
-    <div className="wmain" onKeyDown={(e) => { if (mod(e) && e.key.toLowerCase() === 's') { e.preventDefault(); if (dirty || isNew) save() } }}>
+    <div className="wmain" onKeyDown={(e) => { if (hot(e, 'save')) { e.preventDefault(); if (dirty || isNew) save() } }}>
       <div className="tbar">
         <b>{isNew ? t('New team') : initial.name}</b>
         <small>{isNew ? t('not saved yet') : `${initial.id}.md${dirty ? ` · ${t('edited')}` : ''}`}</small>
@@ -291,7 +292,7 @@ function Builder({ k, f, onDraft }: { k: string; f: Team; onDraft: (d: TeamDraft
       <div className="wbt"><G><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /></G>{t('Edit team with a prompt')}</div>
       <textarea value={text} rows={2} disabled={busy} aria-label={t('Describe the team')}
         placeholder={fresh ? t('Describe it: “Codex leads and checks every step, Opus builds, a GPT reviewer reads each diff”') : t('Ask for a change: “add a tester on Sonnet”, “reviewer on Opus”, “no tester”')}
-        onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && mod(e)) { e.preventDefault(); build() } }} />
+        onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (hot(e, 'confirm')) { e.preventDefault(); build() } }} />
       <div className="wbrow">
         <button className="agent" title={t('The model that drafts the team')} onClick={(e) => popAt(e.currentTarget, <ModelPicker value={model} onPick={setModel} />)}>
           <span className="ag">{model && acctLogo(model.accountId)}</span>

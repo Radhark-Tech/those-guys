@@ -1,5 +1,6 @@
 import { Component, Fragment, lazy, Suspense, useEffect, useRef, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
-import { mod, call, isWin } from './api'
+import { hot } from './shortcuts'
+import { call, isWin } from './api'
 import { useApp, set, get, curSession, tabsOf, codePid, SideCtx, VisibleCtx, type Side } from './state/store'
 import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide, refreshMeetings, refreshTasks, prFilter, openQuick } from './state/actions'
 import { ProjectTabs, Rail, SessionList, Toolbar, StatusBar, toggleDark, askDone } from './chrome/Chrome'
@@ -12,7 +13,7 @@ import { SkillsView } from './chrome/Skills'
 import { ArtifactsView } from './chrome/Artifacts'
 import { PortAsk, loadPorts } from './chrome/Ports'
 import { McpAsk } from './chrome/Mcp'
-import { Onboarding, Settings, loadProfile, WslPrompt, InstallPrompt, consoleOn, useConsole, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
+import { Onboarding, Settings, useShortcutPrefs, loadProfile, WslPrompt, InstallPrompt, consoleOn, useConsole, UpdatePrompt, WhatsNew } from './chrome/Onboarding'
 import { CONSOLE, FILES, prPid, treePid } from '../shared/types'
 import { t } from '../shared/i18n'
 
@@ -75,13 +76,12 @@ const focusLane = () => requestAnimationFrame(() => {
 function useShortcuts() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!mod(e)) return
-      if (e.altKey && e.code === 'KeyT') { e.preventDefault(); toggleDark(); return } // e.code: ⌥ turns e.key into †
-      const k = e.key.toLowerCase()
-      const views = { '1': 'sessions', '2': 'code', '3': 'review', '4': 'skills', '5': 'artifacts', '6': 'workflows', '7': 'meetings', '8': 'console', '9': 'tasks' } as const
-      if (k === '0') { e.preventDefault(); void openQuick(); return } // Desk
-      if (k in views && (k !== '8' || consoleOn())) { e.preventDefault(); set({ view: views[k as keyof typeof views] }); return }
-      if (k === ',') { e.preventDefault(); set({ view: 'settings' }); return }
+      if (e.defaultPrevented || e.isComposing) return
+      if (hot(e, 'theme')) { e.preventDefault(); toggleDark(); return }
+      if (hot(e, 'desk')) { e.preventDefault(); void openQuick(); return }
+      const views = ['sessions', 'code', 'review', 'skills', 'artifacts', 'workflows', 'meetings', 'console', 'tasks', 'settings'] as const
+      const view = views.find(v => hot(e, v))
+      if (view && (view !== 'console' || consoleOn())) { e.preventDefault(); set({ view }); return }
       const inConsole = get().view === 'console' // the Console's panes answer the same keys, in its own workspace
       const pid = inConsole ? CONSOLE : get().active
       if (!pid) return
@@ -89,18 +89,18 @@ function useShortcuts() {
       if (!w) return
       const focus = curSession(w)?.focus ?? null
       if (get().view !== 'sessions' && !inConsole) return
-      else if (k === 't' && !e.shiftKey) { e.preventDefault(); addPane(pid, 'shell') } // a shell right away; chats and teams from the + menu
-      else if (k === 'n') { e.preventDefault(); newSession(pid, inConsole ? 'shell' : 'chat', inConsole) }
-      else if (k === 'd' && e.shiftKey && focus != null) { e.preventDefault(); addPane(pid, w.panes[focus].kind, { nextTo: focus, dir: 'col' }) }
-      else if (k === 'enter' && e.shiftKey && focus != null) { e.preventDefault(); toggleZoom(pid, focus) }
-      else if (k === 'w' && !e.shiftKey && focus != null) { e.preventDefault(); closePane(pid, focus) }
-      else if (k === 'd' && !e.shiftKey && !inConsole && !curSession(w)?.done) { e.preventDefault(); askDone(pid) } // Done, like the toolbar's ✓
+      if (hot(e, 'shell')) { e.preventDefault(); addPane(pid, 'shell') } // a shell right away; chats and teams from the + menu
+      else if (hot(e, 'session')) { e.preventDefault(); newSession(pid, inConsole ? 'shell' : 'chat', inConsole) }
+      else if (hot(e, 'down') && focus != null) { e.preventDefault(); addPane(pid, w.panes[focus].kind, { nextTo: focus, dir: 'col' }) }
+      else if (hot(e, 'zoom') && focus != null) { e.preventDefault(); toggleZoom(pid, focus) }
+      else if (hot(e, 'close') && focus != null) { e.preventDefault(); closePane(pid, focus) }
+      else if (hot(e, 'done') && !inConsole && !curSession(w)?.done) { e.preventDefault(); askDone(pid) } // Done, like the toolbar's ✓
     }
     // Ctrl+Tab / Ctrl+Shift+Tab cycle project tabs, like Chrome. Capture phase so terminals and the editor don't eat it.
     const cycle = (e: KeyboardEvent) => {
       const { sides, focus, active } = get()
       // ⌘\ splits the project: its Code beside its Sessions (Sessions beside the rest); again, back to one side
-      if (mod(e) && e.key === '\\' && !document.activeElement?.closest('.cterms')) { // in Code's panel terminal it splits that terminal
+      if (hot(e, 'split') && !document.activeElement?.closest('.cterms')) { // in Code's panel terminal it splits that terminal
         e.preventDefault()
         e.stopImmediatePropagation()
         if (sides.length > 1) set({ sides: [{ ...sides[focus], tabs: undefined }], focus: 0 })
@@ -108,25 +108,25 @@ function useShortcuts() {
         return
       }
       // ⌘⌥← / ⌘⌥→ move between sides (with one side, Code's editor tabs have them)
-      if (mod(e) && e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && sides.length > 1) {
+      if ((hot(e, 'left') || hot(e, 'right')) && sides.length > 1) {
         e.preventDefault()
         e.stopImmediatePropagation()
-        const i = Math.min(sides.length - 1, Math.max(0, focus + (e.key === 'ArrowRight' ? 1 : -1)))
+        const i = Math.min(sides.length - 1, Math.max(0, focus + (hot(e, 'right') ? 1 : -1)))
         focusSide(i)
         focusLane()
         return
       }
       // ⌘⇧[ / ⌘⇧] do the same, like Chrome, Safari and iTerm
       // (not in the editor on Windows, where Ctrl+Shift+[ and ] fold and unfold; nor with one tab, which has nowhere to go)
-      const bracket = mod(e) && e.shiftKey && !e.altKey && (e.code === 'BracketLeft' || e.code === 'BracketRight')
+      const bracket = (hot(e, 'prevAlt') || hot(e, 'nextAlt'))
         && !(isWin && (e.target as Element | null)?.closest?.('.monaco-editor')) && tabsOf(get(), focus).length > 1
-      if (!bracket && (!e.ctrlKey || e.key !== 'Tab')) return
+      if (!bracket && !hot(e, 'prev') && !hot(e, 'next')) return
       e.preventDefault()
       e.stopPropagation()
       const ids = tabsOf(get(), focus) // the focused side's strip
       if (ids.length < 2) return
       const i = ids.indexOf(active ?? '')
-      const back = bracket ? e.code === 'BracketLeft' : e.shiftKey
+      const back = bracket ? hot(e, 'prevAlt') : hot(e, 'prev')
       openProject(ids[(i + (back ? -1 : 1) + ids.length) % ids.length])
     }
     addEventListener('keydown', key)
@@ -236,6 +236,7 @@ function resizeSides(e: PointerEvent<HTMLDivElement>) {
 }
 
 export function App() {
+  useShortcutPrefs() // refresh key hints when a binding changes
   const ready = useApp((s) => s.ready)
   const slackSheet = useApp((s) => s.slackSheet)
   const sides = useApp((s) => s.sides)

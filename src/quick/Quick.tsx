@@ -1,3 +1,4 @@
+import { hot, setBindings } from '../shortcuts'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useApp, get, set, acctIcon, modelLabel, effortLabel, defaultModel, shown, effortsOf, lowest, shownModels } from '../state/store'
@@ -331,7 +332,7 @@ function MeetingCard({ model, pick, meta, now, draft: [text, setText], close }: 
       {toast && <p className="qnote">{toast}</p>}
       <div className="qask">
         <textarea {...noAutocorrect} ref={ta} rows={1} value={text} placeholder={t('Ask about this meeting…')} onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), void ask())} />
+          onKeyDown={(e) => hot(e, 'send') && (e.preventDefault(), void ask())} />
         <button className={`qmodel${menu === 'model' ? ' on' : ''}`} onClick={() => setMenu(menu === 'model' ? null : 'model')}>{modelLabel(q)}{CHEV}</button>
         {chat?.busy
           ? <button className="qsend" title={t('Stop')} aria-label={t('Stop')} onClick={() => call('chats:interrupt', chatId!)}>{STOP}</button>
@@ -425,6 +426,7 @@ const EVENTS = new Set(['chat:entry', 'chat:delta', 'chat:workflow', 'chat:meta'
 
 async function look() {
   const prefs = await call('prefs:get')
+  setBindings(prefs.shortcuts)
   applyTheme(prefs.theme)
   applyDark(prefs.darkTheme)
   applyLight(prefs.lightTheme)

@@ -1,3 +1,4 @@
+import { hot } from '../shortcuts'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
@@ -177,10 +178,11 @@ export function getTerm(ptyId: string): Entry {
   // Terminal and iTerm send (xterm's ESC[1;3D etc. are unbound in zsh/bash and print as letters).
   else
     term.attachCustomKeyEventHandler((ev) => {
-      if (ev.type !== 'keydown' || ev.ctrlKey || ev.shiftKey) return true
+      if (ev.type !== 'keydown') return true
+      if (hot(ev, 'clear')) { ev.preventDefault(); term.clear(); return false }
+      if (ev.ctrlKey || ev.shiftKey) return true
       const seq = ev.metaKey && !ev.altKey ? macCmdKeys[ev.key] : ev.altKey && !ev.metaKey ? macOptKeys[ev.key] : undefined
-      if (ev.metaKey && !ev.altKey && ev.key.toLowerCase() === 'k') term.clear()
-      else if (seq) term.input(seq)
+      if (seq) term.input(seq)
       else return true
       ev.preventDefault()
       return false

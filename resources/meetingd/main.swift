@@ -19,7 +19,7 @@
 //   meetingd file <locale> <path> [--whisper]  transcribe an audio file (self-check of the speech pipeline)
 //   meetingd tape <file.m4a>          two seconds of a tone through the meeting's audio file (self-check of keeping audio)
 //   meetingd dictate <locale> --file <path>   dictate an audio file instead of the mic (self-check of telling the language)
-//   meetingd keys                     {"t":"snap","app":bundleId,"win":id} when both ⌘ keys go down together (win: the
+//   meetingd keys [modifier]          {"t":"snap","app":bundleId,"win":id} when both selected keys go down together (win: the
 //                                     front app's front window, when it has one; needs Input Monitoring)
 //   meetingd windows                  {"t":"windows","list":[{"title","app"}]}: the windows on screen, to pick ones to snapshot
 //   meetingd screens <dir> <started-ms> [--debug] [window-name…]
@@ -1132,7 +1132,7 @@ func watch() -> Never {
 }
 
 // Device-dependent bits of the flags: left ⌘ 0x08, right ⌘ 0x10.
-var bothCmd = false
+var bothHeld = false
 var keyTap: CFMachPort?
 /// The app's frontmost window on the normal layer (not its menus or panels): what the both-⌘ shot takes.
 func frontWindow(_ pid: pid_t) -> Int? {
@@ -1148,14 +1148,21 @@ func keys() -> Never {
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput, let t = keyTap { CGEvent.tapEnable(tap: t, enable: true) }
     if type == .flagsChanged {
       let f = ev.flags.rawValue
-      let now = f & 0x18 == 0x18
-      if now && !bothCmd {
+      // Left and right device flags for the chosen modifier (IOLLEvent.h).
+      let mask: UInt64 = switch CommandLine.arguments.dropFirst(2).first {
+      case "shift": 0x06
+      case "option": 0x60
+      case "control": 0x2001
+      default: 0x18
+      }
+      let now = f & mask == mask
+      if now && !bothHeld {
         let app = NSWorkspace.shared.frontmostApplication
         var snap: [String: Any] = ["t": "snap", "app": app?.bundleIdentifier ?? ""]
         if let pid = app?.processIdentifier, let win = frontWindow(pid) { snap["win"] = win }
         emit(snap)
       }
-      bothCmd = now
+      bothHeld = now
     }
     return Unmanaged.passUnretained(ev)
   }, userInfo: nil)

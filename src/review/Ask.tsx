@@ -1,10 +1,11 @@
+import { hot } from '../shortcuts'
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useApp, get, useVisible, acctLogo, modelLabel, effortLabel, shown, lowest, toast, ago } from '../state/store'
 import { loadChat, send, steer, keepInSessions, finishChat, revealChat, setChatModel } from '../state/actions'
 import { Transcript } from '../panes/ChatPane'
 import { ModelPicker } from '../panes/ModelPicker'
 import { noAutocorrect, popAt } from '../ui'
-import { call, errText, kbd, mod } from '../api'
+import { call, errText, kbd } from '../api'
 import { stored, keep } from '../meetings/Meetings'
 import { askText, citedLine, findFile, type DiffFile, type Quote } from './diff'
 import { QUICK, type ModelChoice, type PrDetail, type ReviewState } from '../../shared/types'
@@ -87,7 +88,7 @@ export function Ask({ repo, n, d, st, files, model, tab, open, setOpen, quote, s
   useEffect(() => {
     if (shut) return
     const key = (e: KeyboardEvent) => {
-      if (!mod(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'j') return
+      if (!hot(e, 'ask')) return
       e.preventDefault()
       const q = selectedQuote()
       if (q) return (setQuote(q), setOpen(true))

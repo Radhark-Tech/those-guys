@@ -1,5 +1,6 @@
+import { hot } from '../shortcuts'
 import { memo, useEffect, useRef, useState } from 'react'
-import { call, errText, mod, kbd } from '../api'
+import { call, errText, kbd } from '../api'
 import { toast } from '../state/store'
 import { openFile, abs, dragFiles } from './codeStore'
 import { FileIcon } from '../look'
@@ -126,7 +127,7 @@ function SearchPanelView({ pid }: { pid: string }) {
           {s.showRepl && (
             <div className="sbox">
               <input value={s.repl} onChange={(e) => set({ repl: e.target.value })} placeholder={t('Replace')} aria-label={t('Replace')}
-                onKeyDown={(e) => e.key === 'Enter' && mod(e) && groups.size && replace([...groups.keys()])} />
+                onKeyDown={(e) => hot(e, 'confirm') && groups.size && replace([...groups.keys()])} />
               <button title={kbd(t('Replace all ⌘↵'))} disabled={!groups.size} onClick={() => replace([...groups.keys()])}>{t('All')}</button>
             </div>
           )}

@@ -1,9 +1,10 @@
+import { hot, hint } from '../shortcuts'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
 import { useApp, set, acct, acctLogo, effortLabel, modelLabel, defaultModel, shown, toast, useVisible } from '../state/store'
 import { openMeeting, refreshMeetings, startMeeting, resumeMeeting, meetingChat, loadChat, askMeetings, send, steer, TEMPLATE_KEY } from '../state/actions'
 import { popAt, closePop, confirmDlg, menuAt, NewButton, viewImages, CallEnded, useUi } from '../ui'
 import { useShallow } from 'zustand/react/shallow'
-import { call, canKeepAudio, canRecordMeetings, errText, isWin, OS } from '../api'
+import { call, canKeepAudio, canRecordMeetings, errText, isWin, kbd, OS } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane, copyRich, md } from '../panes/ChatPane'
 import DOMPurify from 'dompurify'
@@ -435,7 +436,7 @@ export function MeetingsView() {
   }, [q, list])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!(isWin ? e.ctrlKey : e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f' || useApp.getState().view !== 'meetings') return
+      if (!hot(e, 'find') || useApp.getState().view !== 'meetings') return
       if ((e.target as Element).closest?.('.pane')) return // the chat's own find bar
       e.preventDefault()
       e.stopPropagation() // in capture: the chat pane listening on the window doesn't open its bar too
@@ -730,7 +731,7 @@ function Start({ title: initial }: { title?: string }) {
               <input ref={line} autoFocus value={title} placeholder={t('Name it, or just press Enter')} onChange={(e) => ((dirty.current = true), setTitle(e.target.value))}
                 onKeyDown={(e) => {
                   const at = e.currentTarget.selectionStart ?? 0
-                  if (e.key === 'Enter' && e.metaKey) return later[0] && (e.preventDefault(), void pick(later[0]))
+                  if (hot(e, 'confirm')) return later[0] && (e.preventDefault(), void pick(later[0]))
                   if (e.key === 'Enter') return void go() // empty: "Untitled meeting", the summary names it
                   if (e.key === 'Escape') return used ? notThis() : e.currentTarget.blur() // never records
                   // # and / open the chips' pickers where a word would start; the name stays plain text
@@ -806,7 +807,7 @@ function Start({ title: initial }: { title?: string }) {
             <div className="mltwo">
               {later.length > 0 && (
                 <div className="mlcard">
-                  <div className="sh">{CAL}{t('Next on your calendar')}<small>{t('⌘↵ the first · opens its Prep')}</small></div>
+                  <div className="sh">{CAL}{t('Next on your calendar')}<small>{kbd(t('⌘↵ the first · opens its Prep'))}</small></div>
                   {later.slice(0, 4).map((e) => (
                     <button key={e.key} className="mlev" style={{ ['--cc' as any]: e.color }} onClick={() => void pick(e)}>
                       <span className="t"><b>{e.title}</b><small className={e.start - now < 15 * 60_000 ? 'soon' : ''}>{nm(e)}</small></span>
@@ -1031,7 +1032,7 @@ function NotesPad({ id, text, live, onSaved, onDone }: { id: string | (() => Pro
   }, [text])
   return (
     <textarea ref={el} autoFocus={live || !!onDone} defaultValue={body} placeholder={onDone ? undefined : t('Write notes…')} aria-label={onDone ? t('Summary') : t('My notes')} onBlur={save}
-      onKeyDown={(e) => (onDone && (e.key === 'Escape' || (e.key === 'Enter' && e.metaKey)) ? (e.preventDefault(), e.stopPropagation(), onDone()) : bullet(e))}
+      onKeyDown={(e) => (onDone && (e.key === 'Escape' || (hot(e, 'confirm'))) ? (e.preventDefault(), e.stopPropagation(), onDone()) : bullet(e))}
       onChange={(e) => { unsaved.current = e.target.value; clearTimeout(timer.current); timer.current = setTimeout(save, 400) }} />
   )
 }
@@ -1424,7 +1425,7 @@ function Detail({ m }: { m: Meeting }) {
   })
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!e.metaKey || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'j' || useApp.getState().view !== 'meetings') return
+      if (!hot(e, 'ask') || useApp.getState().view !== 'meetings') return
       e.preventDefault()
       askRef.current?.focus()
     }
@@ -1582,7 +1583,7 @@ function Detail({ m }: { m: Meeting }) {
               <button className="mdl" title={t('The agent for this meeting’s chats')} onClick={(e) => pick(e.currentTarget)}>
                 {model && acctLogo(model.accountId)}{model ? modelLabel(model) : t('Pick an agent')}
               </button>
-              <kbd>⌘J</kbd>
+              <kbd>{hint('ask')}</kbd>
               <button className="go" title={live ? t('Ask about what was said so far; the recording keeps going') : t('Ask about this meeting')} aria-label={t('Ask')} onClick={() => ask(q)}><Icon d="M12 19V5M6 11l6-6 6 6" /></button>
             </label>
             <div className="r">

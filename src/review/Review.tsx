@@ -1,10 +1,11 @@
+import { hot, hint } from '../shortcuts'
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { useApp, get, set, acct, acctLogo, modelLabel, defaultModel, effortLabel, toast, ago, SideCtx, useVisible, type Side as WinSide } from '../state/store'
 import { refreshPrs, openPr, loadChat, addProject, prFilter, setPrFilter, followUpPr, splitSide, closeSide, type PrFilter } from '../state/actions'
 import { popAt, closePop, menuAt, confirmDlg } from '../ui'
-import { call, errText, isLinux, isWin, mod, kbd } from '../api'
+import { call, errText, isLinux, isWin, kbd } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane, FindBar } from '../panes/ChatPane'
 import { Loader } from '../panes/AgentMark'
@@ -239,8 +240,8 @@ export function ReviewView() {
   useEffect(() => {
     if (!visible) return
     const key = (e: KeyboardEvent) => {
-      const all = ({ BracketLeft: true, BracketRight: false } as Record<string, boolean>)[e.code]
-      if (!mod(e) || !e.altKey || e.shiftKey || all === undefined) return
+      const all = hot(e, 'fold')
+      if (!all && !hot(e, 'expand')) return
       e.preventDefault()
       fold(all ? Object.fromEntries(groups.map(([r]) => [r, true])) : {})
     }
@@ -356,7 +357,7 @@ export function ReviewView() {
   }, [sel, visible])
   // j/k (or the arrows) walk the table's rows; Enter opens the focused one
   const walk = (e: ReactKeyboardEvent<HTMLElement>) => {
-    const step = ({ j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 } as Record<string, number>)[e.key]
+    const step = hot(e, 'nextRow') || e.key === 'ArrowDown' ? 1 : hot(e, 'prevRow') || e.key === 'ArrowUp' ? -1 : 0
     if (!step || (e.target as Element).closest('input')) return
     e.preventDefault()
     const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('.rtrow, .rli')]
@@ -580,7 +581,7 @@ function Detail({ repo, number, first }: { repo: string; number: number; first?:
     if (!shownHere) return
     const key = (e: KeyboardEvent) => {
       const a = document.activeElement, root = body.current?.parentElement
-      if (!mod(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f' || !root?.offsetParent || (a && a !== document.body && !root.contains(a))) return
+      if (!hot(e, 'find') || !root?.offsetParent || (a && a !== document.body && !root.contains(a))) return
       e.preventDefault()
       setFind((n) => n + 1)
     }
@@ -1326,9 +1327,9 @@ function Board({ children, wheelPans }: { children: ReactNode; wheelPans: boolea
     el.onpointerup = () => ((el.onpointermove = el.onpointerup = null), setGrab(false))
   }
   const key = (e: ReactKeyboardEvent) => {
-    if (e.key === '+' || e.key === '=') zoom(1.25)
-    else if (e.key === '-') zoom(1 / 1.25)
-    else if (e.key === '0') reset()
+    if (hot(e, 'boardIn') || hot(e, 'boardPlus')) zoom(1.25)
+    else if (hot(e, 'boardOut')) zoom(1 / 1.25)
+    else if (hot(e, 'boardReset')) reset()
     else return
     e.preventDefault()
   }
@@ -1638,7 +1639,7 @@ function CommentForm({ start, label, onCancel, onDraft, onSend }: { start: strin
   return (
     <div className="cform">
       <textarea autoFocus value={text} placeholder={t('Leave a comment. Markdown works.')} onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => (e.key === 'Escape' ? onCancel() : e.key === 'Enter' && (e.metaKey || e.ctrlKey) && body && onDraft(body))} />
+        onKeyDown={(e) => (e.key === 'Escape' ? onCancel() : hot(e, 'confirm') && body && onDraft(body))} />
       <div className="racts">
         <button className="btn ghost" onClick={onCancel}>{t('Cancel')}</button>
         <span className="grow" />
@@ -1683,11 +1684,11 @@ function DiffTab({ repo, n, commits, files: all, st, tick, go, jump }: { repo: s
   useEffect(() => {
     if (!sg || sha || !visible) return
     const key = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, textarea, [contenteditable]')) return
-      if (e.key === 'n' || e.key === 'N') step(e.key === 'n' ? 1 : -1)
-      else if (now && !sg.outdated && accepts.includes(now) && e.key === 'a') (sg.accept([now]), after(now))
-      else if (now && !sg.outdated && accepts.includes(now) && e.key === 'e') sg.edit(now.key)
-      else if (now && e.key === 'd') sg.ask(now.key)
+      if ((e.target as HTMLElement).closest('input, textarea, [contenteditable]')) return
+      if (hot(e, 'nextSuggestion') || hot(e, 'prevSuggestion')) step(hot(e, 'nextSuggestion') ? 1 : -1)
+      else if (now && !sg.outdated && accepts.includes(now) && hot(e, 'accept')) (sg.accept([now]), after(now))
+      else if (now && !sg.outdated && accepts.includes(now) && hot(e, 'edit')) sg.edit(now.key)
+      else if (now && hot(e, 'discuss')) sg.ask(now.key)
       else return
       e.preventDefault()
     }
@@ -1733,8 +1734,8 @@ function DiffTab({ repo, n, commits, files: all, st, tick, go, jump }: { repo: s
             <small>{sg.running ? t('{n} found so far', { n: list.length }) : sg.outdated ? t('New commits since this review') : list.length ? t('n and N go through them') : t('All handled')}</small>
             <span className="grow" />
             {list.length > 0 && <>
-              <button className="btn ghost sm" title={t('Previous (N)')} aria-label={t('Previous (N)')} onClick={() => step(-1)}><Ic d="M18 15l-6-6-6 6" /></button>
-              <button className="btn ghost sm" title={t('Next (n)')} aria-label={t('Next (n)')} onClick={() => step(1)}><Ic d="M6 9l6 6 6-6" /></button>
+              <button className="btn ghost sm" title={t('Previous ({key})', { key: hint('prevSuggestion') || '—' })} aria-label={t('Previous ({key})', { key: hint('prevSuggestion') || '—' })} onClick={() => step(-1)}><Ic d="M18 15l-6-6-6 6" /></button>
+              <button className="btn ghost sm" title={t('Next ({key})', { key: hint('nextSuggestion') || '—' })} aria-label={t('Next ({key})', { key: hint('nextSuggestion') || '—' })} onClick={() => step(1)}><Ic d="M6 9l6 6 6-6" /></button>
               <button className="btn sm" onClick={() => sg.dismiss(list)}><Ic d={CLOSE} />{t('Dismiss all')}</button>
               {!sg.outdated && accepts.length > 0 && <button className="btn sm ok" onClick={() => sg.accept(accepts)}><Ic d={CHECK} />{t('Accept all')}</button>}
             </>}

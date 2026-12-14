@@ -1,5 +1,6 @@
+import { hot } from '../shortcuts'
 import { memo, useEffect, useRef, useState } from 'react'
-import { call, errText, mod, kbd } from '../api'
+import { call, errText, kbd } from '../api'
 import { ago, toast } from '../state/store'
 import { refreshGit } from '../state/actions'
 import { confirmDlg, menuAt } from '../ui'
@@ -148,7 +149,7 @@ function ScmPanelView({ pid }: { pid: string }) {
         <Ib icon="ellipsis" title={t('Pull, push, stash…')} onClick={moreMenu} />
       </>)}
       <textarea className="scmsg" value={msg} rows={Math.min(8, Math.max(3, msg.split('\n').length))} placeholder={t('Message ({keys} to commit on "{branch}")', { keys: kbd('⌘Enter'), branch: ch.branch })}
-        onChange={(e) => setMsg(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && mod(e) && (e.preventDefault(), commit())} />
+        onChange={(e) => setMsg(e.target.value)} onKeyDown={(e) => hot(e, 'confirm') && (e.preventDefault(), commit())} />
       <div className="scmrow">
         {all > 0 || !sync ? (
           <button className="scmbtn" disabled={!msg.trim() || !all || !!busy} onClick={() => commit()} title={ch.staged.length ? t('Commit the staged changes') : t('Stage everything and commit')}>

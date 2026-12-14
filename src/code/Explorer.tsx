@@ -1,3 +1,4 @@
+import { hot } from '../shortcuts'
 import { memo, useEffect, useRef, useState, type RefObject } from 'react'
 import { call, OS, isWin, kbd, mod } from '../api'
 import { useApp, toast, ago } from '../state/store'
@@ -367,14 +368,14 @@ function ExplorerView({ pid, problems }: { pid: string; problems: monaco.editor.
       setSel(new Set([r.dataset.path!]))
     }
     const stop = () => e.preventDefault()
-    if (e.key === 'ArrowDown' && !e.metaKey) { stop(); go(rs[i + 1]) }
+    if (path && hot(e, 'openFile')) { stop(); isDir ? toggle() : openFile(pid, path) }
+    else if (path && hot(e, 'trash')) { stop(); trash(pid, sel.has(path) ? [...sel] : [path], () => setSel(new Set())) }
+    else if (e.key === 'ArrowDown' && !e.metaKey) { stop(); go(rs[i + 1]) }
     else if (e.key === 'ArrowUp') { stop(); go(rs[Math.max(i - 1, 0)]) }
     else if (!path) return
     else if (e.key === 'ArrowRight') { stop(); if (isDir) open ? go(rs[i + 1]) : toggle() }
     else if (e.key === 'ArrowLeft') { stop(); if (isDir && open) toggle(); else go(rs.find((r) => r.dataset.path === path.slice(0, path.lastIndexOf('/')))) }
-    else if (e.key === 'Enter' || e.key === 'F2') { stop(); setEdit({ kind: 'rename', path }) }
-    else if (e.key === 'ArrowDown' && e.metaKey) { stop(); isDir ? toggle() : openFile(pid, path) }
-    else if (e.key === 'Backspace' && e.metaKey) { stop(); trash(pid, sel.has(path) ? [...sel] : [path], () => setSel(new Set())) }
+    else if (e.key === 'Enter' || hot(e, 'rename')) { stop(); setEdit({ kind: 'rename', path }) }
     else if (mod(e) && !e.shiftKey && !e.altKey && (e.key === 'c' || e.key === 'x')) { stop(); clip(sel.has(path) ? [...sel] : [path], e.key === 'x') }
     else if (mod(e) && !e.shiftKey && !e.altKey && e.key === 'v') { stop(); paste(isDir ? path : path.slice(0, path.lastIndexOf('/'))) }
     else if (e.key.length === 1 && e.key !== ' ' && !e.metaKey && !e.ctrlKey && !e.altKey) {

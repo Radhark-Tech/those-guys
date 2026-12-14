@@ -1055,6 +1055,7 @@ export const PrefsPatchSchema = z.object({
   summaryDelay: z.number().int().min(0).max(600),
   summaryMin: z.number().int().min(0).max(60),
   summarySkip: z.array(z.string().max(80)).max(100),
+  shortcuts: z.record(z.string().max(64), z.string().max(32)),
   console: z.boolean(),
   hidden: z.array(z.enum(['code', 'review', 'skills', 'artifacts', 'workflows', 'meetings', 'tasks'])),
   startIn: z.enum(['desk', 'sessions']),

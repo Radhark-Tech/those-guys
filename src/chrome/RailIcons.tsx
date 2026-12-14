@@ -26,6 +26,7 @@ export function RailIcon({ name }: { name: RailIconName }) {
 
 // Settings' sections, drawn the same way
 const SETTINGS = {
+  keys: <><rect x="2" y="5" width="20" height="14" rx="3" /><path d="M6 9h.4m3.6 0h.4m3.6 0h.4M18 9h.4M6 12h.4m3.6 0h.4m3.6 0h.4M18 12h.4M8 15h8" /></>,
   bar: <><rect x="2.5" y="4" width="19" height="16" rx="3" /><path className="f" d="M2.5 15h19v2a3 3 0 0 1-3 3h-13a3 3 0 0 1-3-3z" /></>,
   notify: <><path className="f" d="M6 9.5a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15.5 6 9.5z" /><path d="M10 20.5a2.2 2.2 0 0 0 4 0" /></>,
   sidebar: <><rect x="2.5" y="4" width="19" height="16" rx="3" /><path className="f" d="M5.5 4h4v16h-4a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z" /></>,

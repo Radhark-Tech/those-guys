@@ -1,3 +1,4 @@
+import { hot } from '../shortcuts'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { call, errText, OS } from '../api'
 import { toast, useVisible } from '../state/store'
@@ -206,7 +207,7 @@ export function useAudio(m: Meeting, live: boolean, picks: Cut[] = []): { has: (
   useEffect(() => {
     if (!ready || !visible) return
     const key = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.metaKey || e.ctrlKey || e.altKey || (e.target as Element).closest?.('input, textarea, select, button, [contenteditable]:not([contenteditable="false"])')) return
+      if (!hot(e, 'play') || (e.target as Element).closest?.('input, textarea, select, button, [contenteditable]:not([contenteditable="false"])')) return
       e.preventDefault()
       toggle()
     }

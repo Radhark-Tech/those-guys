@@ -1,7 +1,8 @@
+import { hot, hint } from '../shortcuts'
 import { Fragment, memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useApp, get, set, useVisible, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, effortsOf, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
 import { addPane, forkChat, moveChat, switchSession, enqueue, sendToShell, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
-import { call, errText, isWin, slash, kbd, mod, OS } from '../api'
+import { call, errText, isWin, slash, kbd, OS } from '../api'
 import { popAt, closePop, menuAt, openMenu, noAutocorrect, type MenuItem } from '../ui'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
@@ -83,7 +84,7 @@ function ModeSwitch({ stage, onPick, agy }: { stage?: Stage; onPick: (s: Stage) 
   return (
     <div className="modes" role="radiogroup" aria-label={t('Mode')} data-stage={stage}>
       <span className="pill" />
-      {STAGES.map(([s, label, title]) => <button key={s} role="radio" aria-checked={stage === s} title={agy && s === 'plan' ? t("Antigravity's plan is a request, not a lock: it may still run what you allowed with 'always'.") : title} onClick={() => onPick(s)}>{label}</button>)}
+      {STAGES.map(([s, label, title]) => <button key={s} role="radio" aria-checked={stage === s} title={agy && s === 'plan' ? t("Antigravity's plan is a request, not a lock: it may still run what you allowed with 'always'.") : kbd(title)} onClick={() => onPick(s)}>{label}</button>)}
     </div>
   )
 }
@@ -552,7 +553,7 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
           <span className="pet" style={{ color: `var(${acctColor(model.accountId)})` }}><AgentPet provider={acct(model.accountId)?.account.provider} /></span>
           <b>{hello()}</b>
           <span>{t('{model} is here and ready when you are.', { model: modelLabel(model) })}</span>
-          <span className="keys"><span><kbd>/</kbd> {t('commands')}</span><span><kbd>↑</kbd> {t('past prompts')}</span><span><kbd>⇧Tab</kbd> {t('plan')}</span><span><kbd>⌘↑↓</kbd> {t('effort')}</span></span>
+          <span className="keys"><span><kbd>/</kbd> {t('commands')}</span>{hint('older') && <span><kbd>{hint('older')}</kbd> {t('past prompts')}</span>}{hint('stage') && <span><kbd>{hint('stage')}</kbd> {t('plan')}</span>}{(hint('more') || hint('less')) && <span><kbd>{[hint('more'), hint('less')].filter(Boolean).join(' / ')}</kbd> {t('effort')}</span>}</span>
           <ChatStarters pid={pid} chatId={chatId} />
         </div>
       )}
@@ -1440,7 +1441,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
   useEffect(() => {
     if (!focused) return
     const key = (e: globalThis.KeyboardEvent) => {
-      if (!mod(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f' || !(ta.current ?? ro.current)?.offsetParent) return
+      if (!hot(e, 'find') || !(ta.current ?? ro.current)?.offsetParent) return
       e.preventDefault()
       setFind((n) => n + 1)
     }
@@ -1455,7 +1456,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
   useEffect(() => {
     if (!focused || !hasSteps) return
     const key = (e: globalThis.KeyboardEvent) => {
-      if (!mod(e) || !e.shiftKey || e.altKey || e.key.toLowerCase() !== 's') return
+      if (!hot(e, 'steps')) return
       if ((ta.current ?? ro.current)?.closest('.lane')?.classList.contains('focus') === false) return // Code on the focused side: ⌘⇧S is its save
       e.preventDefault()
       setStepsSize((v) => ((v + 1) % 3) as StepsSize)
@@ -1787,7 +1788,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
               onChange={(e) => setSearch({ ...search, q: e.target.value, i: 0 })}
               onBlur={() => setSearch(null)}
               onKeyDown={(e) => {
-                const older = e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'r')
+                const older = e.key === 'ArrowUp' || (hot(e, 'prompts'))
                 if (older || e.key === 'ArrowDown') { e.preventDefault(); setSearch({ ...search, i: Math.max(0, Math.min(hits.length - 1, hit + (older ? 1 : -1))) }) }
                 if (e.key === 'Enter') { e.preventDefault(); endSearch(hits[hit]) }
                 if (e.key === 'Escape' || (e.ctrlKey && (e.key === 'c' || e.key === 'g'))) { e.preventDefault(); endSearch() }
@@ -1822,7 +1823,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
         {armed != null && (
           <div className="sched">
             <G><path d={CLOCK} /></G>
-            <span>{t('Enter schedules it for {when}', { when: whenText(armed) })}</span>
+            <span>{t('{key} schedules it for {when}', { key: hint('send') || t('Send'), when: whenText(armed) })}</span>
             <button onClick={later}>{t('Change')}</button>
             <button className="x" title={t('Cancel')} aria-label={t('Cancel')} onClick={() => setArmed(null)}>×</button>
           </div>
@@ -1874,31 +1875,33 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
             void addFiles([...e.clipboardData.files])
           }}
           onKeyDown={(e) => {
-            if (dict.onKeyDown(e)) return
-            if (e.ctrlKey && e.key === 'c' && busy) { e.preventDefault(); stop(); return }
-            if (e.ctrlKey && e.key === 'r') { e.preventDefault(); setSearch({ q: '', i: 0, list: [] }); pastPrompts().then((list) => setSearch((s) => s && { ...s, list })); return }
-            if (e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-              // ⌘↑ / ⌘↓: this chat's effort one step up or down
+            if (e.nativeEvent.isComposing || dict.onKeyDown(e)) return
+            if (hot(e, 'interrupt') && busy) { e.preventDefault(); stop(); return }
+            if (hot(e, 'prompts')) { e.preventDefault(); setSearch({ q: '', i: 0, list: [] }); pastPrompts().then((list) => setSearch((s) => s && { ...s, list })); return }
+            const delta = hot(e, 'more') ? 1 : hot(e, 'less') ? -1 : 0
+            if (delta) {
+              e.preventDefault()
               const es = effortsOf(meta.model)
-              const next = es[es.indexOf(meta.model.effort) + (e.key === 'ArrowUp' ? 1 : -1)]
-              if (next) { e.preventDefault(); const m = { ...meta.model, effort: next }; rememberModel(m); setChatModel(pid, chatId, m) }
+              const next = es[es.indexOf(meta.model.effort) + delta]
+              if (next) { const m = { ...meta.model, effort: next }; rememberModel(m); setChatModel(pid, chatId, m) }
               return
             }
-            if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); setStage(STAGES[(STAGES.findIndex(([s]) => s === stage) + 1) % STAGES.length][0]); return }
-            if (menu.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setPick((sel + (e.key === 'ArrowDown' ? 1 : menu.length - 1)) % menu.length); return }
-            if (menu.length && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey))) { e.preventDefault(); choose(menu[sel], e.key === 'Enter'); return }
+            if (hot(e, 'stage')) { e.preventDefault(); setStage(STAGES[(STAGES.findIndex(([s]) => s === stage) + 1) % STAGES.length][0]); return }
+            if (hot(e, 'later')) { e.preventDefault(); e.stopPropagation(); later(); return }
+            const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey
+            if (plain && menu.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setPick((sel + (e.key === 'ArrowDown' ? 1 : menu.length - 1)) % menu.length); return }
+            if (plain && menu.length && (e.key === 'Tab' || e.key === 'Enter')) { e.preventDefault(); choose(menu[sel], e.key === 'Enter'); return }
             if (e.key === 'Escape' && menu.length) { setText(''); return }
-            if (e.key === 'Tab' && rest && e.currentTarget.selectionStart === text.length) { e.preventDefault(); setText(text + rest); return }
-            if (e.key === 'Tab' && text.trim()) { e.preventDefault(); queue(); return }
-            if (e.key === 'Enter' && e.shiftKey && e.metaKey) { e.preventDefault(); e.stopPropagation(); later(); return } // not also the app's pane full size
-            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() }
+            if (plain && e.key === 'Tab' && rest && e.currentTarget.selectionStart === text.length) { e.preventDefault(); setText(text + rest); return }
+            if (hot(e, 'queue') && text.trim()) { e.preventDefault(); queue(); return }
+            if (hot(e, 'send')) { e.preventDefault(); submit(); return }
             if (e.key === 'Escape' && armed != null) { setArmed(null); return }
             if (e.key === 'Escape' && busy) stop()
             const caret = e.currentTarget.selectionStart
-            if (!menu.length && !e.shiftKey && !e.altKey && !e.metaKey && e.currentTarget.selectionEnd === caret) {
+            if (!menu.length && e.currentTarget.selectionEnd === caret) {
               // only from the first / last line, so arrows still move through a multi-line draft
-              if (e.key === 'ArrowUp' && !text.slice(0, caret).includes('\n')) { e.preventDefault(); recall(1) }
-              if (e.key === 'ArrowDown' && walk.current && !text.slice(caret).includes('\n')) { e.preventDefault(); recall(-1) }
+              if (hot(e, 'older') && !text.slice(0, caret).includes('\n')) { e.preventDefault(); recall(1) }
+              if (hot(e, 'newer') && walk.current && !text.slice(caret).includes('\n')) { e.preventDefault(); recall(-1) }
             }
           }}
           onSelect={(e) => e.currentTarget.selectionEnd < text.length && guess && setGuess(null)}
@@ -1920,13 +1923,13 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
           <span className="grow" />
           {dict.bar}
           {busy
-            ? <button className={`interrupt${stopping ? ' stopping' : ''}`} onClick={stop} disabled={stopping} title={t('Stop (esc or ⌃C)')}>
+            ? <button className={`interrupt${stopping ? ' stopping' : ''}`} onClick={stop} disabled={stopping} title={kbd(t('Stop (esc or ⌃C)'))}>
                 <svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" /></svg>
                 {stopping ? t('interrupting…') : <span><b>esc</b> {t('to interrupt')}</span>}
               </button>
             : <span className={`sendpair${text.trim() || imgs.length ? ' ready' : ''}`}>
                 <button className="sendb" onClick={() => submit()} onContextMenu={(e) => { e.preventDefault(); later() }} aria-label={armed != null ? t('Schedule') : t('Send')} title={armed != null ? t('Schedule') : t('Send')}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d={armed != null ? CLOCK : 'M12 19V5M6 11l6-6 6 6'} /></svg></button>
-                <button className="later" ref={laterBtn} onClick={later} aria-label={t('Send later')} title={kbd(t('Send later ⇧⌘↩'))}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg></button>
+                <button className="later" ref={laterBtn} onClick={later} aria-label={t('Send later')} title={kbd(t('Send later ⇧⌘↩'), 'later')}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg></button>
               </span>}
         </div>
       </div>

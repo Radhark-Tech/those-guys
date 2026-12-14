@@ -62,7 +62,7 @@ fn append(app: &AppHandle, menu: &Submenu<Wry>, items: &[Value], checks: &Checks
                 };
                 let mut builder = MenuItemBuilder::with_id(format!("role:{role}"), title);
                 if let Some(keys) = item.get("accelerator").and_then(Value::as_str) {
-                    builder = builder.accelerator(accelerator(keys));
+                    if !keys.is_empty() { builder = builder.accelerator(accelerator(keys)); }
                 } else {
                     builder = match role {
                         "reload" => builder.accelerator("CmdOrCtrl+R"),

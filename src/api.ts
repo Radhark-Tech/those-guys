@@ -1,5 +1,5 @@
 import type { Calls, CallName } from '../shared/api'
-import { keysFor, slashPath } from '../shared/os'
+import { slashPath } from '../shared/os'
 import { t, type Lang } from '../shared/i18n'
 
 declare global {
@@ -47,7 +47,7 @@ export const OS = isWin
     ? { name: 'Linux', files: t('File manager'), machine: t('this computer'), viewer: t('Image viewer') }
     : { name: 'macOS', files: 'Finder', machine: t('this Mac'), viewer: t('Preview') }
 /** Shortcut labels in this OS's spelling: ⌘W, or Ctrl+W on Windows. */
-export const kbd = (s: string) => keysFor(s, isWin)
+export { shortcutText as kbd } from './shortcuts'
 /**
  * The app's shortcut modifier: ⌘, or Ctrl on Windows. There a terminal keeps Ctrl+letter (Ctrl+W, Ctrl+D, ...)
  * for its shell; Ctrl+digit and the rest still reach the app.

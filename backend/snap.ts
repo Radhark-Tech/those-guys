@@ -95,9 +95,15 @@ async function snap(appId: string, win?: number) {
 }
 
 let busy = false
-export function watchSnapKeys() {
+let watcher: ReturnType<typeof spawn> | undefined
+let gesture: string | undefined
+export function watchSnapKeys(keys = 'command') {
   if (process.platform !== 'darwin' || !hasHelper()) return
-  const p = spawn(helper(), ['keys'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+  if (keys === gesture) return
+  gesture = keys
+  watcher?.stdin?.end()
+  if (!keys) return
+  const p = watcher = spawn(helper(), ['keys', keys], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
   createInterface({ input: p.stdout! }).on('line', (l) => {
     try {
       const ev = JSON.parse(l)

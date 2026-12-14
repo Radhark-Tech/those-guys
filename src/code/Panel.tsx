@@ -60,7 +60,7 @@ function PanelView({ pid, c, problems }: { pid: string; c: ProjectCode; problems
         {c.panel === 'output' && <Ib icon="clear-all" title={t('Clear output')} onClick={() => useLspLog.setState({ lines: [] })} />}
         <span className="vsep" />
         <Ib icon={c.panelMax ? 'chevron-down' : 'chevron-up'} title={c.panelMax ? t('Restore panel size') : t('Maximize panel')} onClick={() => upd(pid, (p) => ({ ...p, panelMax: !p.panelMax }))} />
-        <Ib icon="close" title={kbd(t('Hide panel ⌘J'))} onClick={() => upd(pid, (p) => ({ ...p, termOpen: false }))} />
+        <Ib icon="close" title={kbd(t('Hide panel ⌘J'), 'panel')} onClick={() => upd(pid, (p) => ({ ...p, termOpen: false }))} />
       </div>
       <div className="cpbody" hidden={c.panel !== 'term'}><Terminals pid={pid} c={c} /></div>
       {c.panel === 'problems' && <Problems pid={pid} list={shown} empty={problems.length ? t('No problems match the filter') : t('No problems in the workspace')} folded={folded} fold={(p) => setFolded((s) => ({ ...s, [p]: !s[p] }))} />}

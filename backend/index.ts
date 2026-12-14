@@ -39,6 +39,7 @@ import { startDictation, stopDictation } from './dictate'
 import * as tasks from './tasks'
 import * as prs from './prs'
 import * as worktrees from './worktrees'
+import { accelerator, binding, type Shortcut } from '../shared/shortcuts'
 import { watchSnapKeys } from './snap'
 import * as quick from './quick'
 import * as slack from './slack'
@@ -875,9 +876,11 @@ function setMenu() {
   // Windows shows no menu bar (the top bar is the title bar), only its shortcuts work, and Ctrl+C/Ctrl+R there
   // belong to terminals and the composer: no Edit menu or reload; the Agents and Help items are in Profile too.
   const mac: MenuItem[] = [{ role: 'appMenu' }, { label: t('Edit'), submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }]
+  const keys = getPrefs().shortcuts ?? {}
+  const item = (role: string, id: Shortcut) => ({ role, accelerator: accelerator(binding(keys, id)) })
   menu.set([
     ...(isWin ? [] : mac),
-    { label: t('View'), submenu: [...(isWin ? [] : [{ role: 'reload' }]), { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+    { label: t('View'), submenu: [...(isWin ? [] : [item('reload', 'reload')]), item('toggleDevTools', 'devtools'), { type: 'separator' }, item('resetZoom', 'actual'), item('zoomIn', 'zoomIn'), item('zoomOut', 'zoomOut'), { type: 'separator' }, { role: 'togglefullscreen' }] },
     {
       label: t('Agents'),
       submenu: [
@@ -922,6 +925,8 @@ function prefsChanged(p: Partial<Prefs>) {
   if (p.phone !== undefined || p.phoneRelay !== undefined) phone.configure(phonePrefs())
   if (p.mcp !== undefined) setAgentControl(p.mcp)
   if (p.lang !== undefined) applyLang()
+  else if (p.shortcuts) setMenu()
+  if (p.shortcuts) watchSnapKeys(p.shortcuts.snapshot)
 }
 
 /** The UI language from the pref (or the OS's), for main's own texts and the menu. */
@@ -988,7 +993,7 @@ app.ready().then(() => {
   setInterval(meetings.sweepAudio, 6 * 3600_000).unref()
   gcal.start()
   widgets.start()
-  watchSnapKeys()
+  watchSnapKeys(getPrefs().shortcuts?.snapshot)
   agySweep()
   // Fresh model lists from the CLIs, then say which workflows lost their model; again daily, with whether the CLIs are behind.
   accounts.onAccountsChanged(() => chats.send('accounts:changed', null))

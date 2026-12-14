@@ -1,3 +1,4 @@
+import { hot } from '../shortcuts'
 import { Fragment, useContext, useEffect, useRef, useState } from 'react'
 import { useApp, toast, SideCtx, useVisible } from '../state/store'
 import { call, mod, kbd, OS } from '../api'
@@ -27,7 +28,7 @@ import { FILES, treeOf } from '../../shared/types'
 import { t } from '../../shared/i18n'
 import { openSettings } from '../chrome/Onboarding'
 
-const SIDES = { files: kbd(t('Explorer ⌘⇧E')), search: kbd(t('Search ⌘⇧F')), git: kbd(t('Source Control ⌘⇧G')), outline: t('Outline') } // Outline is a section of the Explorer
+const SIDES = { files: t('Explorer ⌘⇧E'), search: t('Search ⌘⇧F'), git: t('Source Control ⌘⇧G'), outline: t('Outline') } // Outline is a section of the Explorer
 const ACTS: [keyof typeof SIDES, CiName][] = [['files', 'files'], ['search', 'search'], ['git', 'source-control'], ['outline', 'list-tree']]
 const openEditorSettings = () => openSettings('code')
 
@@ -305,35 +306,34 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
       // macOS types Ω for ⌥Z, so go by the key's place
       // not while typing in a box (the commit message, a terminal): there ⌥Z types Ω
       const typing = (e.target as Element | null)?.closest?.('input, textarea, [contenteditable="true"]') && !(e.target as Element).closest('.monaco-editor')
-      if (e.code === 'KeyZ' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && !typing && useApp.getState().view === (loose ? 'files' : 'code') && useApp.getState().focus === side) return e.preventDefault(), e.stopPropagation(), toggleWordWrap()
-      if (!mod(e) || useApp.getState().view !== (loose ? 'files' : 'code') || useApp.getState().focus !== side) return // the focused side's Code only
-      const k = e.key.toLowerCase()
+      if (useApp.getState().view !== (loose ? 'files' : 'code') || useApp.getState().focus !== side) return
+      if (hot(e, 'wrap') && !typing) return e.preventDefault(), e.stopPropagation(), toggleWordWrap()
       const cur = pc(pid)
       const act = cur.tabs.find((t) => t.key === cur.active)
       const stop = () => { e.preventDefault(); e.stopPropagation() }
-      if (loose && (k === 'p' || k === 'b' || k === 'm' || (e.shiftKey && 'feg'.includes(k)))) return
-      if (k === 'p') { stop(); toggleQuickOpen(e.shiftKey ? '>' : undefined) }
-      else if (k === 'm' && e.shiftKey) { stop(); togglePanel(pid, 'problems') }
-      else if (k === 'f' && e.shiftKey) { // already open: back into its box
+      if (loose && (['file', 'commands', 'sidebar', 'problems', 'search', 'explorer', 'scm'] as const).some(id => hot(e, id))) return
+      if (hot(e, 'file') || hot(e, 'commands')) { stop(); toggleQuickOpen(hot(e, 'commands') ? '>' : undefined) }
+      else if (hot(e, 'problems')) { stop(); togglePanel(pid, 'problems') }
+      else if (hot(e, 'search')) { // already open: back into its box
         stop()
         const box = cur.side === 'search' && groups.current?.parentElement?.parentElement?.querySelector<HTMLInputElement>(':scope > aside.side input')
         if (box) (box.focus(), box.select())
         else upd(pid, (p) => ({ ...p, side: 'search' }))
       }
-      else if (k === 'e' && e.shiftKey) { stop(); upd(pid, (p) => ({ ...p, side: 'files' })) }
-      else if (k === 'g' && e.shiftKey) { stop(); upd(pid, (p) => ({ ...p, side: 'git' })) }
-      else if (k === 'v' && e.shiftKey && act && isMd(act.path)) { stop(); openFile(pid, act.path, { kind: act.kind === 'md' ? 'file' : 'md' }) }
-      else if (k === 'b') { stop(); upd(pid, (p) => ({ ...p, side: p.side ? null : 'files' })) }
-      else if (k === 'j') { stop(); togglePanel(pid, 'term') }
-      else if (k === '\\' && document.activeElement?.closest('.cterms')) { stop(); void splitTerm(pid) } // App's ⌘\ leaves this one to us
-      else if (k === 's' && e.altKey) { stop(); saveAll(pid) }
-      else if (k === 's' && act) { stop(); save(act.path).then((ok) => ok && toast(t('Saved {name}', { name: act.path.split('/').pop()! }))) }
-      else if (k === 'w' && !e.shiftKey && act) { stop(); closeTab(pid, act.key) }
-      else if (k === 't' && e.shiftKey) { stop(); reopenClosed(pid) }
-      else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && e.altKey && cur.tabs.length && useApp.getState().sides.length < 2) { // in a split they move between sides
+      else if (hot(e, 'explorer')) { stop(); upd(pid, (p) => ({ ...p, side: 'files' })) }
+      else if (hot(e, 'scm')) { stop(); upd(pid, (p) => ({ ...p, side: 'git' })) }
+      else if (hot(e, 'markdown') && act && isMd(act.path)) { stop(); openFile(pid, act.path, { kind: act.kind === 'md' ? 'file' : 'md' }) }
+      else if (hot(e, 'sidebar')) { stop(); upd(pid, (p) => ({ ...p, side: p.side ? null : 'files' })) }
+      else if (hot(e, 'panel')) { stop(); togglePanel(pid, 'term') }
+      else if (hot(e, 'split') && document.activeElement?.closest('.cterms')) { stop(); void splitTerm(pid) } // App's ⌘\ leaves this one to us
+      else if (hot(e, 'saveAll')) { stop(); saveAll(pid) }
+      else if (hot(e, 'save') && act) { stop(); save(act.path).then((ok) => ok && toast(t('Saved {name}', { name: act.path.split('/').pop()! }))) }
+      else if (hot(e, 'close') && act) { stop(); closeTab(pid, act.key) }
+      else if (hot(e, 'reopen')) { stop(); reopenClosed(pid) }
+      else if ((hot(e, 'left') || hot(e, 'right')) && cur.tabs.length && useApp.getState().sides.length < 2) { // in a split they move between sides
         stop()
         const i = cur.tabs.findIndex((t) => t.key === cur.active)
-        const n = cur.tabs[(i + (e.key === 'ArrowRight' ? 1 : -1) + cur.tabs.length) % cur.tabs.length]
+        const n = cur.tabs[(i + (hot(e, 'right') ? 1 : -1) + cur.tabs.length) % cur.tabs.length]
         upd(pid, (p) => ({ ...p, active: n.key }))
       }
     }
@@ -385,7 +385,7 @@ function CodeLayout({ pid, c: saved, quick }: { pid: string; c: ReturnType<typeo
     <div ref={root} className="view code" style={{ ...vars, gridTemplateColumns: c.side || sideOut ? `44px ${c.sideW}px 4px minmax(0,1fr)` : '44px minmax(0,1fr)' }}>
       <div className="acts">
         {!loose && ACTS.map(([v, icon]) => (
-          <button key={v} className="act" aria-pressed={c.side === v} title={SIDES[v]} aria-label={SIDES[v]} onClick={() => v === 'outline' ? showOutline(pid) : upd(pid, (p) => ({ ...p, side: p.side === v ? null : v }))}>
+          <button key={v} className="act" aria-pressed={c.side === v} title={kbd(SIDES[v])} aria-label={kbd(SIDES[v])} onClick={() => v === 'outline' ? showOutline(pid) : upd(pid, (p) => ({ ...p, side: p.side === v ? null : v }))}>
             <Ci name={icon} />{v === 'git' && gitCount > 0 && <span className="badge">{gitCount}</span>}
           </button>
         ))}

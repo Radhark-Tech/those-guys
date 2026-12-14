@@ -1,5 +1,6 @@
+import { hot, bound } from '../shortcuts'
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { call, canDictate, errText } from '../api'
+import { call, canDictate, errText, kbd } from '../api'
 import { toast } from '../state/store'
 import { stored, keep } from '../meetings/Meetings'
 import { getLang, t } from '../../shared/i18n'
@@ -92,18 +93,25 @@ export function useDictation(text: string, setText: (s: string) => void, onSend:
   }
 
   /** The composer's keys; true when dictation took it. */
+  const heldKey = useRef('')
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.code === 'Space' && e.altKey && !e.metaKey && !e.ctrlKey && canDictate) {
+    if (canDictate && hot(e, 'dictate')) {
       e.preventDefault()
-      if (!e.repeat) press()
+      if (!e.repeat) { heldKey.current = e.code || e.key; press() }
       return true
     }
     if (phase === 'off') return false
     if (e.key === 'Escape') { e.preventDefault(); stop(r.downAt > 0); return true }
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); r.send = true; stop(); return true }
+    if (hot(e, 'send')) { e.preventDefault(); r.send = true; stop(); return true }
     return false
   }
-  const onKeyUp = (e: KeyboardEvent) => (e.code === 'Space' || e.key === 'Alt') && release()
+  const onKeyUp = (e: KeyboardEvent) => {
+    const mod = ({ Alt: '⌥', Meta: '⌘', Shift: '⇧', Control: '⌃' } as Record<string, string>)[e.key]
+    if (heldKey.current && (heldKey.current === (e.code || e.key) || (mod && bound('dictate').includes(mod)))) {
+      heldKey.current = ''
+      release()
+    }
+  }
 
   const bar = canDictate && (
     <span className="dict">
@@ -112,7 +120,7 @@ export function useDictation(text: string, setText: (s: string) => void, onSend:
           {phase === 'on' ? <><Meter /><b>{t('Listening')}</b> <small>{t('↩ sends · esc stops')}</small></> : phase === 'installing' ? t('Getting the speech model ready…') : t('Starting…')}
         </span>
       )}
-      <button className={phase === 'off' ? 'dmic' : 'dmic on'} aria-label={phase === 'off' ? t('Dictate') : t('Send')} title={phase === 'off' ? t('Dictate: hold ⌥Space to talk, or tap it') : t('Send')}
+      <button className={phase === 'off' ? 'dmic' : 'dmic on'} aria-label={phase === 'off' ? t('Dictate') : t('Send')} title={phase === 'off' ? bound('dictate') ? kbd(t('Dictate: hold ⌥Space to talk, or tap it')) : t('Dictate') : t('Send')}
         onPointerDown={(e: PointerEvent) => { e.preventDefault(); press(true) }} onPointerUp={release}>
         <svg className="g" viewBox="0 0 24 24" aria-hidden><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
       </button>

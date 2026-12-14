@@ -1,8 +1,10 @@
+import { bound, hot, hint } from '../shortcuts'
+import { chord, type Shortcut } from '../../shared/shortcuts'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp, set, get, acct, shown, toast, defaultModel } from '../state/store'
 import { chatWithDraft, newDeskChat, openMeeting, openProject, refreshMeetings, refreshTasks, revealChat } from '../state/actions'
 import { menuAt, openMenu, popAt, closePop, confirmDlg, NewButton, useUi, type MenuItem } from '../ui'
-import { call, errText, kbd } from '../api'
+import { call, errText, kbd, isWin } from '../api'
 import { Icon, CHECK, dueGroup, dueText, stored, keep, focusSoon } from '../meetings/Meetings'
 import { tint, hm } from '../meetings/Calendar'
 import { bubbles, lineAt, type Bubble } from '../meetings/bubbles'
@@ -45,7 +47,13 @@ const JiraLogo = () => (
 
 const today = () => new Date().toDateString()
 const initials = (s: string) => s.split(/[\s,]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('')
-const Kbd = ({ k }: { k: string }) => <kbd>{k}</kbd>
+const taskKeys: Record<string, Shortcut> = {
+  '⌘K': 'taskCommands', '⌘9': 'tasks', j: 'taskNext', k: 'taskPrev', 'g t': 'taskToday', 'g a': 'taskAll', 'g o': 'taskOver', 'g g': 'taskAgent',
+  '/': 'taskFilter', c: 'taskAdd', '?': 'taskHelp', u: 'taskUndo', x: 'taskDone', e: 'taskEdit', a: 'taskClaude', '⇧A': 'taskCodex',
+  s: 'taskStart', t: 'taskKeep', z: 'taskSnooze', '⇧Z': 'taskDate', d: 'taskDismiss', o: 'taskOpen', '↵': 'taskSession',
+}
+const taskHint = (k: string) => taskKeys[k] ? hint(taskKeys[k]) : k
+const Kbd = ({ k }: { k: string }) => taskHint(k) ? <kbd>{taskHint(k)}</kbd> : null
 const at = (d: Date | number, h: number, m = 0) => new Date(new Date(d).setHours(h, m, 0, 0))
 const plus = (days: number) => new Date(new Date().setDate(new Date().getDate() + days))
 const whenOf = (ms: number) => new Date(ms).toLocaleDateString(dateLocale(), { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + hm(ms)
@@ -188,7 +196,7 @@ function Palette({ items }: { items: MenuItem[] }) {
           if (e.key === 'Escape') closePop()
         }} />
       <div className="mlrows">
-        {hits.map((x, i) => <button key={i} className={`mlrow${x.danger ? ' bad' : ''}`} aria-selected={i === hi} onMouseEnter={() => setHi(i)} onClick={() => run(x)}><span>{x.label}</span>{x.kbd && <Kbd k={x.kbd} />}</button>)}
+        {hits.map((x, i) => <button key={i} className={`mlrow${x.danger ? ' bad' : ''}`} aria-selected={i === hi} onMouseEnter={() => setHi(i)} onClick={() => run(x)}><span>{x.label}</span>{x.kbd && <kbd>{x.kbd}</kbd>}</button>)}
         {!hits.length && <p className="sempty">{t('No command matches.')}</p>}
       </div>
     </div>
@@ -204,11 +212,11 @@ const keyList = (): [string, [string, string][]][] => [
 function KeySheet({ onClose }: { onClose: () => void }) {
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dlg tksheet" role="dialog" aria-label={t('Keys in Tasks')} tabIndex={-1} ref={(el) => el?.focus()} onKeyDown={(e) => (e.key === 'Escape' || e.key === '?') && (e.stopPropagation(), onClose())}>
-        <h3>{t('Keys in Tasks')} <small>{t('press ? anytime · esc closes')}</small></h3>
+      <div className="dlg tksheet" role="dialog" aria-label={t('Keys in Tasks')} tabIndex={-1} ref={(el) => el?.focus()} onKeyDown={(e) => (e.key === 'Escape' || hot(e, 'taskHelp')) && (e.stopPropagation(), onClose())}>
+        <h3>{t('Keys in Tasks')} <small>{t('press {key} anytime · esc closes', { key: hint('taskHelp') })}</small></h3>
         <div className="tkcols">
           {keyList().map(([h, ks]) => (
-            <div key={h}><b>{h}</b>{ks.map(([k, what]) => <p key={k}><span>{k.split(' ').map((x, i) => <Kbd key={i} k={x} />)}</span>{what}</p>)}</div>
+            <div key={h}><b>{h}</b>{ks.map(([k, what]) => <p key={k}><span>{(k === 'j k' ? ['j', 'k'] : [k]).map(x => <Kbd key={x} k={x} />)}</span>{what}</p>)}</div>
           ))}
         </div>
         <pre className="tkcli"><span># {t('your open tasks from a shell or another agent')}</span>{'\n'}$ tg tasks --mine{'\n'}$ tg tasks --json</pre>
@@ -414,18 +422,18 @@ export function TasksView() {
   const openAt = (x: Task) => x.id && openMeeting(x.id, undefined, x.at ? { at: x.at } : undefined)
   const openSession = (x: Task) => x.pid && x.chatId && void revealChat(x.pid, x.chatId)
   const commands = (x: Task): MenuItem[] => [
-    { label: t('Hand to Claude'), kbd: 'a', onClick: () => start(x, 'claude') },
-    { label: t('Hand to Codex'), kbd: '⇧A', onClick: () => start(x, 'codex') },
-    { label: t('Start without an agent'), kbd: 's', onClick: () => start(x) },
+    { label: t('Hand to Claude'), kbd: taskHint('a'), onClick: () => start(x, 'claude') },
+    { label: t('Hand to Codex'), kbd: taskHint('⇧A'), onClick: () => start(x, 'codex') },
+    { label: t('Start without an agent'), kbd: taskHint('s'), onClick: () => start(x) },
     { label: t('Work on it in Desk'), onClick: () => toDesk(x) },
-    ...(x.chatId ? [{ label: t('Open its session'), kbd: '↵', onClick: () => openSession(x) }] : []),
+    ...(x.chatId ? [{ label: t('Open its session'), kbd: taskHint('↵'), onClick: () => openSession(x) }] : []),
     { sep: true },
-    ...(x.id ? [{ label: x.at ? t('Open the meeting at {time}', { time: x.at.replace(/^00:/, '') }) : t('Open the meeting'), kbd: 'o', onClick: () => openAt(x) }] : []),
+    ...(x.id ? [{ label: x.at ? t('Open the meeting at {time}', { time: x.at.replace(/^00:/, '') }) : t('Open the meeting'), kbd: taskHint('o'), onClick: () => openAt(x) }] : []),
     ...(x.url ? [{ label: t('Open in {tracker}', { tracker: TRACKER[x.source as 'jira'] }), onClick: () => void window.open(x.url) }] : []),
-    { label: x.done ? t('Mark as not done') : t('Mark as done'), kbd: 'x', onClick: () => tick(x) },
-    { label: t('Snooze till the next call'), kbd: 'z', onClick: () => snooze(x) },
-    { label: t('Snooze till…'), kbd: '⇧Z', onClick: () => snoozeAt(x) },
-    { label: t('Dismiss'), kbd: 'd', danger: true, onClick: () => dismiss(x) },
+    { label: x.done ? t('Mark as not done') : t('Mark as done'), kbd: taskHint('x'), onClick: () => tick(x) },
+    { label: t('Snooze till the next call'), kbd: taskHint('z'), onClick: () => snooze(x) },
+    { label: t('Snooze till…'), kbd: taskHint('⇧Z'), onClick: () => snoozeAt(x) },
+    { label: t('Dismiss'), kbd: taskHint('d'), danger: true, onClick: () => dismiss(x) },
   ]
   const editRef = useRef<HTMLInputElement>(null)
   const snoozeRow = cur && (
@@ -443,21 +451,22 @@ export function TasksView() {
     if (useApp.getState().view !== 'tasks' || sheet) return
     const el = e.target as HTMLElement
     if (el.closest?.('input, textarea, select, [contenteditable], .pane') || useUi.getState().menu || useUi.getState().pop || useUi.getState().confirm) return
-    const k = e.key
-    if (e.metaKey && k.toLowerCase() === 'k') return (e.preventDefault(), popAt(document.querySelector('.tkdet h2') ?? el, <Palette items={cur ? commands(cur) : []} />))
-    if (e.metaKey || e.ctrlKey || e.altKey) return
-    if (Date.now() - g.current < 800) {
-      g.current = 0
-      const v = ({ t: 'today', a: 'all', o: 'over', g: 'agent' } as const)[k as 't']
-      if (v) return (e.preventDefault(), setScope({ view: v }))
+    if (hot(e, 'taskCommands')) return (e.preventDefault(), popAt(document.querySelector('.tkdet h2') ?? el, <Palette items={cur ? commands(cur) : []} />))
+    const key = chord(e, isWin)
+    if (!key) return
+    const second = Date.now() - g.current < 800
+    g.current = 0
+    const scopes = { taskToday: 'today', taskAll: 'all', taskOver: 'over', taskAgent: 'agent' } as const
+    for (const id of Object.keys(scopes) as (keyof typeof scopes)[]) {
+      if (hot(e, id) || (second && bound(id) === 'G ' + key)) return (e.preventDefault(), setScope({ view: scopes[id] }))
     }
+    if (key === 'G') { e.preventDefault(); g.current = Date.now(); return }
+    const k = key === '↓' ? 'j' : key === '↑' ? 'k' : Object.keys(taskKeys).find(k => hot(e, taskKeys[k]))
+    if (!k) return
     const i = cur ? rows.indexOf(cur) : -1
     const act: Record<string, () => unknown> = {
       j: () => pick(rows[Math.min(rows.length - 1, i + 1)]),
       k: () => pick(rows[Math.max(0, i - 1)]),
-      ArrowDown: () => pick(rows[Math.min(rows.length - 1, i + 1)]),
-      ArrowUp: () => pick(rows[Math.max(0, i - 1)]),
-      g: () => (g.current = Date.now()),
       '/': () => qRef.current?.focus(),
       c: () => setAdding(true),
       '?': () => setSheet(true),
@@ -466,14 +475,14 @@ export function TasksView() {
         x: () => tick(cur),
         e: () => (cur.source === 'local' ? editRef.current?.focus() : toast(t('Only tasks made here can be edited here.'))),
         a: () => start(cur, 'claude'),
-        A: () => start(cur, 'codex'),
+        '⇧A': () => start(cur, 'codex'),
         s: () => start(cur),
         t: () => keepIt(cur),
         z: () => snooze(cur),
-        Z: () => snoozeAt(cur),
+        '⇧Z': () => snoozeAt(cur),
         d: () => dismiss(cur),
         o: () => openAt(cur),
-        Enter: () => openSession(cur),
+        '↵': () => openSession(cur),
       }),
     }
     if (!act[k]) return
@@ -658,7 +667,7 @@ export function TasksView() {
                 : cur.ref ? <><code>{cur.ref}</code><button className="mlink" onClick={() => window.open(cur.url)}>{t('Open in {tracker}', { tracker: TRACKER[cur.source as 'jira'] })}</button></>
                   : <span>{t('Your own')}</span>}
               <span className="grow" />
-              <button className="cb ic" title={kbd(t('Every command (⌘K)'))} aria-label={kbd(t('Every command (⌘K)'))} onClick={(e) => menuAt(e.currentTarget, commands(cur))}><Icon d="M5.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM12 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM18.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2z" /></button>
+              <button className="cb ic" title={kbd(t('Every command (⌘K)'), 'taskCommands')} aria-label={kbd(t('Every command (⌘K)'), 'taskCommands')} onClick={(e) => menuAt(e.currentTarget, commands(cur))}><Icon d="M5.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM12 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM18.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2z" /></button>
             </div>
             {cur.source === 'local' ? (
               <h2><input key={cur.key} ref={editRef} defaultValue={cur.text} aria-label={t('Task')} onKeyDown={(e) => { if (e.key === 'Escape') e.currentTarget.value = cur.text; if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur() }}

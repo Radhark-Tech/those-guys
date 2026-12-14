@@ -1,8 +1,9 @@
+import { hot } from '../shortcuts'
 import { useEffect, useRef, useState } from 'react'
 import { useApp, acctColor, acctIcon, acctName, toast } from '../state/store'
 import { TeamsView, SkillsTabs } from '../workflows/Teams'
 import { confirmDlg } from '../ui'
-import { call, mod, kbd } from '../api'
+import { call, kbd } from '../api'
 import { AGENT_NAME, type Provider, type Skill } from '../../shared/types'
 import { t, dateLocale } from '../../shared/i18n'
 
@@ -124,7 +125,7 @@ export function SkillsView() {
             <button className="tb" disabled={!dirty} onClick={save}>{t('Save')} <kbd>{kbd('⌘S')}</kbd></button>
           </div>
           <textarea value={text} spellCheck={false} aria-label="SKILL.md" onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (mod(e) && e.key.toLowerCase() === 's') { e.preventDefault(); save() } }} />
+            onKeyDown={(e) => { if (hot(e, 'save')) { e.preventDefault(); save() } }} />
         </div>
       ) : <div className="welcome"><p>{t('Pick a skill to edit it.')}</p></div>}
       {incoming && <ImportDlg {...incoming} lists={lists} onClose={() => setIncoming(null)}

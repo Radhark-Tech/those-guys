@@ -1,3 +1,4 @@
+import { hot } from '../shortcuts'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { call, kbd } from '../api'
 import { toast } from '../state/store'
@@ -83,7 +84,7 @@ export function QuickOpen({ pid }: { pid: string }) {
     if (mode === 'cmd') {
       const cmd = (key: string, label: string, icon: ReactNode, keys: string | undefined, run: () => void): Row => ({ key, icon, label, at: term ? hits(term, label) : undefined, keys, run: () => (close(), ran(key), run()) })
       const all: Row[] = [
-        ...appCommands(pid).map((c) => cmd('app:' + c.id, c.label, <Ci name={c.icon} />, c.kbd && kbd(c.kbd), c.run)),
+        ...appCommands(pid).map((c) => cmd('app:' + c.id, c.label, <Ci name={c.icon} />, c.kbd && kbd(c.kbd, c.id === 'terminal' ? 'panel' : undefined), c.run)),
         ...actions.map((a) => cmd(a.id, a.label, <span className="cdi" />, keys[a.id], () => (editor!.focus(), a.run()))),
       ]
       const found = term ? all.map((r) => [r, fuzzy(term, r.label)] as const).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1]).map(([r]) => r) : all
@@ -127,7 +128,7 @@ export function QuickOpen({ pid }: { pid: string }) {
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(rows.length - 1, s + 1)) }
             if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => Math.max(0, s - 1)) }
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && rows[sel]?.side) rows[sel].side!()
+            if (hot(e, 'confirm') && rows[sel]?.side) rows[sel].side!()
             else if (e.key === 'Enter') mode === 'file' && !term && line ? jump() : rows[sel]?.run()
             if (e.key === 'Escape') toggleQuickOpen(false)
           }} />

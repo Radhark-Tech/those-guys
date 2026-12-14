@@ -169,7 +169,7 @@ export function EditorHost({ pid, tab, live, onStatus, diffRef, inline }: { pid:
             <span><kbd>{kbd('⌘P')}</kbd> {t('go to file')}</span>
             <span><kbd>{kbd('⌘⇧F')}</kbd> {t('search in files')}</span>
             <span><kbd>F12</kbd> {t('go to definition')} · <kbd>⇧F12</kbd> {t('references')} · <kbd>F2</kbd> {t('rename')}</span>
-            <span><kbd>{kbd('⌘B')}</kbd> {t('sidebar')} · <kbd>{kbd('⌘J')}</kbd> terminal · <kbd>F1</kbd> {t('all editor commands')}</span>
+            <span><kbd>{kbd('⌘B')}</kbd> {t('sidebar')} · <kbd>{kbd('⌘J', 'panel')}</kbd> terminal · <kbd>F1</kbd> {t('all editor commands')}</span>
             <span><kbd>{kbd('⌘S')}</kbd> {t('save')} · <kbd>{kbd('⌘⌥S')}</kbd> {t('save all')} · <kbd>{kbd('⌘W')}</kbd> {t('close tab')} · <kbd>{kbd('⌘⇧T')}</kbd> {t('reopen')}</span>
           </div>
         </div>

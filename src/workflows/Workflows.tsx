@@ -1,8 +1,9 @@
+import { hot } from '../shortcuts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp, set, get, acctLogo, acctName, modelLabel, defaultModel, effortLabel, toast } from '../state/store'
 import { openWorkflow, runWorkflow, loadChat, refreshWorkflows, keepInSessions, switchSession, openProject, revealChat } from '../state/actions'
 import { popAt, closePop, confirmDlg } from '../ui'
-import { call, errText, mod, kbd } from '../api'
+import { call, errText, kbd } from '../api'
 import { ModelPicker } from '../panes/ModelPicker'
 import { ChatPane } from '../panes/ChatPane'
 import { keepFor, peek, take, useKept } from './kept'
@@ -456,7 +457,7 @@ function LoopPage({ initial: raw, isNew, ask, onLeave }: { initial: Workflow; is
   const paused = useApp((s) => s.loopStates[initial.id]?.paused)
   const waiting = loopRuns(initial).filter(needsYou).length
   return (
-    <div className="view lp" onKeyDown={(e) => { if (mod(e) && e.key.toLowerCase() === 's') { e.preventDefault(); if (dirty) save() } }}>
+    <div className="view lp" onKeyDown={(e) => { if (hot(e, 'save')) { e.preventDefault(); if (dirty) save() } }}>
       <div className="lp-page">
         <div className="lp-hdr">
           <button className="back" onClick={leave}><G d={I.back} />{t('Loops')}</button>
@@ -1454,7 +1455,7 @@ function FollowUp({ w, runs, ticked, project, close }: { w: Workflow; runs: Work
         ))}
       </div>
       <textarea autoFocus rows={3} value={text} placeholder={t('What should it do with them? e.g. rebase the failed ones on main and fix what’s left')} onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && (e.preventDefault(), void go())} />
+        onKeyDown={(e) => hot(e, 'confirm') && (e.preventDefault(), void go())} />
       <div className="lp-acts">
         <AgentPick value={model} none={t('Pick an agent')} set={(m) => m && setModel(m)} noReset />
         <span className="grow" />
@@ -1550,7 +1551,7 @@ function QuickFix({ chatId }: { chatId: string }) {
   return (
     <div className="lp-fix">
       <textarea rows={2} value={note} placeholder={t('What should it do? e.g. the skipped test was already skipped on main, ignore it')} onChange={(e) => setNote(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && (e.preventDefault(), send())} />
+        onKeyDown={(e) => hot(e, 'confirm') && (e.preventDefault(), send())} />
       <div className="acts">
         <button className="lp-btn pri" disabled={!note.trim()} onClick={send}><G d={I.play} />{t('Fix it with this')}</button>
         <button className="lp-btn lp-out" title={t('Another go from where it stood, checked again after.')} onClick={() => void call('loops:keep', chatId)}><G d={I.loop} />{t('Try again')}</button>

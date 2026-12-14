@@ -263,6 +263,9 @@ fn valid_pref(key: &str, value: &Value) -> bool {
         "worktreeAt" => matches!(value.as_str(), Some("app" | "beside" | "custom")),
         "worktreeDir" => value.as_str().is_some_and(|dir| dir.len() <= 1000),
         "phoneRelay" => value.as_str().is_some_and(valid_relay),
+        "shortcuts" => value.as_object().is_some_and(|map| {
+            map.iter().all(|(k, v)| k.len() <= 64 && v.as_str().is_some_and(|s| s.len() <= 64))
+        }),
         "editor" => value.is_object(),
         "termFont" => value.as_u64().is_some_and(|size| size <= 40),
         "summaryModel" => value.as_object().is_some_and(|model| {
@@ -4009,7 +4012,7 @@ mod tests {
         super::call(
             &data,
             "prefs:set",
-            &[serde_json::json!({ "awake": true, "console": false, "portSuggest": false, "autocomplete": false, "taskBadge": false, "hidden": ["tasks"], "lang": "pt-BR" })],
+            &[serde_json::json!({ "awake": true, "console": false, "portSuggest": false, "autocomplete": false, "taskBadge": false, "hidden": ["tasks"], "lang": "pt-BR", "shortcuts": { "more": "⇧⌘U", "less": "" } })],
         )
         .unwrap()
         .unwrap();
@@ -4017,6 +4020,7 @@ mod tests {
             super::call(&data, "prefs:get", &[]).unwrap().unwrap()["lang"],
             "pt-BR"
         );
+        assert_eq!(super::call(&data, "prefs:get", &[]).unwrap().unwrap()["shortcuts"], serde_json::json!({ "more": "⇧⌘U", "less": "" }));
         assert_eq!(super::call(&data, "prefs:get", &[]).unwrap().unwrap()["console"], false);
         assert_eq!(super::call(&data, "prefs:get", &[]).unwrap().unwrap()["portSuggest"], false);
         assert_eq!(super::call(&data, "prefs:get", &[]).unwrap().unwrap()["autocomplete"], false);
