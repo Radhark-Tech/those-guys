@@ -51,7 +51,7 @@ function readAudio(id: string): Pick<Meeting, 'audio' | 'audioKeep' | 'audioOff'
 }
 const readMeta = (id: string): Meeting => {
   const { audio: _a, audioKeep: _k, audioOff: _o, ...m } = JSON.parse(readFileSync(join(dirOf(id), 'meeting.json'), 'utf8'))
-  return { ...m, ...readAudio(id), id } // the folder is the id: a copied folder's stale one must not write over the original
+  return { ...m, chatIds: m.chatIds ?? {}, ...readAudio(id), id } // the folder is the id: a copied folder's stale one must not write over the original
 }
 function writeMeta({ audio, audioKeep, audioOff, ...m }: Meeting) {
   const f = join(dirOf(m.id), 'meeting.json')

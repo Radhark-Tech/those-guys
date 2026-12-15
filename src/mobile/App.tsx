@@ -367,7 +367,7 @@ function Home({ data, open, openMeeting, start, go, openProject, settings }: { d
             {shownMeetings.map((m) => (
               <button key={m.id} className="r" onClick={() => openMeeting(m.id)}>
                 <span className="ico"><I n="meet" s /></span>
-                <span className="t"><b>{m.title || t('Untitled meeting')}</b><span className="m">{[todays.length ? new Date(m.startedAt).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' }) : when(m.startedAt), mins(m), m.chatIds.summary ? t('summarized') : ''].filter(Boolean).join(' · ')}</span></span>
+                <span className="t"><b>{m.title || t('Untitled meeting')}</b><span className="m">{[todays.length ? new Date(m.startedAt).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' }) : when(m.startedAt), mins(m), m.chatIds?.summary ? t('summarized') : ''].filter(Boolean).join(' · ')}</span></span>
                 <I n="next" s />
               </button>
             ))}
@@ -958,7 +958,7 @@ function Meetings({ open }: { open: (id: string) => void }) {
         {past.map((m) => (
           <button key={m.id} className="r" onClick={() => open(m.id)}>
             <span className="dot" />
-            <span className="t"><b>{m.title || t('Untitled meeting')}</b><span className="m">{[m.label, mins(m), m.chatIds.summary ? t('summarized') : ''].filter(Boolean).join(' · ')}</span></span>
+            <span className="t"><b>{m.title || t('Untitled meeting')}</b><span className="m">{[m.label, mins(m), m.chatIds?.summary ? t('summarized') : ''].filter(Boolean).join(' · ')}</span></span>
             <time>{ago(m.startedAt)}</time>
           </button>
         ))}

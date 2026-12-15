@@ -568,6 +568,17 @@ function put(id: string, meta: object, files: Record<string, string> = {}) {
 }
 const ev = (key: string, emails: string[] = [], label?: string) => ({ key, account: 'me@x.com', calendarId: 'c', id: 'e', title: 'Weekly', start: 1000, end: 2000, color: '', attendees: emails.map((email) => ({ email })), editable: false, label })
 
+it('opens meetings with missing or null chat IDs without losing existing chat links', () => {
+  put('missing', { chatIds: undefined }, { 'summary.md': 'Existing summary' })
+  put('empty', { chatIds: null })
+  put('linked', { chatIds: { summary: 'chat-1' } })
+  const meetings = listMeetings()
+  expect(meetings.find(m => m.id === 'missing')?.chatIds).toEqual({})
+  expect(meetings.find(m => m.id === 'empty')?.chatIds).toEqual({})
+  expect(getMeeting('missing')).toMatchObject({ meta: { chatIds: {} }, summary: 'Existing summary' })
+  expect(getMeeting('linked').meta.chatIds.summary).toBe('chat-1')
+})
+
 describe('search', () => {
   it('finds meetings with every word, accents aside, and shows the best line and where it is', () => {
     put('a', { title: 'Pricing review', label: 'Acme', startedAt: 2 }, {
