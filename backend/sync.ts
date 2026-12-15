@@ -267,8 +267,8 @@ async function ensureRepo(url: string) {
   const lines = had.split('\n')
   const missing = ['workspaces/', 'reviews/', 'worktrees/', 'meetings/*/audio*', 'meetings/INDEX.md', '*.tmp', '.DS_Store', 'Thumbs.db'].filter((l) => !lines.includes(l))
   if (missing.length) appendFileSync(ignore, `${had && !had.endsWith('\n') ? '\n' : ''}${missing.join('\n')}\n`)
-  // committed before they were ignored (as gitlinks): out of the index, left on disk
-  if ((await git('ls-files', '--', 'worktrees', 'reviews', 'workspaces')).trim()) await git('rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', 'worktrees', 'reviews', 'workspaces')
+  // Older versions committed gitlinks. --force skips checking broken .git pointers, --cached leaves checkouts on disk.
+  if ((await git('ls-files', '--', 'worktrees', 'reviews', 'workspaces')).trim()) await git('rm', '-r', '-q', '--force', '--cached', '--ignore-unmatch', '--', 'worktrees', 'reviews', 'workspaces')
 }
 
 async function commit(msg: string) {

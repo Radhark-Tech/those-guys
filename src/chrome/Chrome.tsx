@@ -8,7 +8,7 @@ import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow }
 import { call, errText, isWin, kbd, OS } from '../api'
 import { WinControls } from './WinControls'
 import { IconEditor, TabIcon, useFound, findIcons, refindIcons } from './IconEditor'
-import { openSettings, SettingsButton, Face, useMyName, setPref, pickPalette, useCalRail, useConsole, useHidden, useTaskBadge, useReviewBadge, usePrefsLoaded, useBarHidden, useDoneTab } from './Onboarding'
+import { openSettings, SettingsButton, Face, useMyName, setPref, pickPalette, useCalRail, useConsole, useHidden, useTaskBadge, useReviewBadge, usePrefsLoaded, useBarHidden, useDoneTab, useScrollProjectTabs } from './Onboarding'
 import { NextMeeting } from '../meetings/Calendar'
 import { isFresh } from '../tasks/fresh'
 import { PortsButton } from './Ports'
@@ -45,6 +45,7 @@ export function ProjectTabs({ i }: { i: number }) {
   const split = n > 1
   // a project's tab: a pulsing dot while a chat in it works, a green one once a reply finished unseen (cleared on opening it)
   const flag = useDoneTab()
+  const scroll = useScrollProjectTabs()
   // the closed projects, for the Closed button: asked again whenever one opens or closes
   const [closed, setClosed] = useState<Project[]>([])
   const last = i === n - 1 // only the last side shows the Closed button
@@ -72,7 +73,7 @@ export function ProjectTabs({ i }: { i: number }) {
   const full = useRef(0) // the strip's width with every name whole, measured as it squeezed
   const fit = () => {
     const el = strip.current
-    if (!el) return
+    if (!el || scroll) return
     if (!el.classList.contains('compact')) {
       // only what flex took from a tab counts: a long name cut at the tab's max-width stays cut with room to spare, and would squeeze forever
       const cut = [...el.querySelectorAll<HTMLElement>('.ptab')].reduce((n, tab) => {
@@ -84,13 +85,13 @@ export function ProjectTabs({ i }: { i: number }) {
   }
   const names = mine.map((p) => p.name).join('\n')
   // a tab came, went or was renamed: measure again with the names showing (before paint, so nothing flickers)
-  useLayoutEffect(() => setSqueezed(false), [names])
+  useLayoutEffect(() => setSqueezed(false), [names, scroll])
   const measure = () => {
     fit()
     const el = strip.current
     if (el) setOverflow(el.scrollWidth > el.clientWidth + 1)
   }
-  useLayoutEffect(measure, [names, squeezed])
+  useLayoutEffect(measure, [names, squeezed, scroll])
   const [editing, setEditing] = useState<string | null>(null)
   const drag = useDrag()
   const dragging = drag.pid && drag.from === i ? drag.pid : null
@@ -126,12 +127,12 @@ export function ProjectTabs({ i }: { i: number }) {
     }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => { ro.disconnect(); el.removeEventListener('wheel', wheel) }
-  }, [inQuick])
+  }, [inQuick, scroll])
   useEffect(() => {
     strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
     const el = strip.current
     if (el) setOverflow(el.scrollWidth > el.clientWidth + 1)
-  }, [active, inFiles, inQuick, ids.length])
+  }, [active, inFiles, inQuick, ids.length, scroll])
   /** Whatever a tab does, it does in this side. */
   const here = (f: () => unknown) => () => (focusSide(i), void f())
   // in a split the strip is the side's own; with one side it's the projects' order
@@ -222,7 +223,7 @@ export function ProjectTabs({ i }: { i: number }) {
           </button>
         </div>
       ) : (
-      <div className={squeezed ? 'ptabs compact' : 'ptabs'} role="tablist" aria-label={t('Projects')} ref={strip}>
+      <div className={scroll ? 'ptabs scroll' : squeezed ? 'ptabs compact' : 'ptabs'} role="tablist" aria-label={t('Projects')} ref={strip}>
         {files && (
           <button className="ptab" role="tab" aria-selected={inFiles} style={{ ['--c' as any]: 'var(--dev)' }} onClick={here(() => set({ view: 'files' }))} title={t('Files opened from {files}', { files: OS.files })}>
             <i>{t('Files')[0]}</i>

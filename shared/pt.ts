@@ -1,5 +1,7 @@
 /** Brazilian Portuguese for every UI text, keyed by its English (see i18n.ts; i18n.test.ts keeps both sides in step). */
 export const PT: Record<string, string> = {
+  'Keep project tabs at full width': 'Manter a largura das abas dos projetos',
+  'Scroll horizontally when the tabs don’t fit.': 'Role na horizontal quando as abas não couberem.',
   'Could not save shortcuts.': 'Não foi possível salvar os atalhos.',
   'Already assigned to {action}. Clear that shortcut first.': 'Já atribuído a {action}. Remova esse atalho primeiro.',
   'Include a modifier or use a function key.': 'Inclua uma tecla modificadora ou use uma tecla de função.',

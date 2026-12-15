@@ -52,6 +52,7 @@ export interface Prefs {
   notify?: boolean
   /** a project's tab shows a dot while its chats work and once a reply is ready (on unless false) */
   doneTab?: boolean
+  scrollProjectTabs?: boolean
   /** a macOS notification when a reply is ready (off unless true) */
   notifyDone?: boolean
   soundDecision?: boolean

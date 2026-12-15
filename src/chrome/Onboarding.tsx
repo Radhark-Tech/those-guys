@@ -81,6 +81,7 @@ export const deskModel = () => (useProfile.getState().prefs?.deskAuto !== false 
 const SHOWN: RailSection[] = []
 /** The sidebar sections turned off in Settings. */
 export const useHidden = () => useProfile((s) => s.prefs?.hidden) ?? SHOWN
+export const useScrollProjectTabs = () => useProfile(s => s.prefs?.scrollProjectTabs) === true
 export const useDoneTab = () => useProfile((s) => s.prefs?.doneTab) !== false
 export const useTaskBadge = () => useProfile((s) => s.prefs?.taskBadge) !== false
 /** The count of unsent reviews on Review; on unless turned off. */
@@ -1191,6 +1192,7 @@ export function openSettings(tab: SettingsTab) {
 export function Settings() {
   const name = useProfile((s) => s.prefs?.name) ?? ''
   const tab = useProfile((s) => s.tab)
+  const scrollProjectTabs = useScrollProjectTabs()
   const shortcuts = useProfile((s) => s.prefs?.shortcuts)
   const photo = useProfile((s) => s.prefs?.photo)
   const [draft, setDraft] = useState(name)
@@ -1215,7 +1217,11 @@ export function Settings() {
         <button className="btn ghost" onClick={() => window.tg.call('notify:settings')}>{t('Open notification settings ↗')}</button>
       </div>
     </>],
-    ['theme', '--dev', t('Appearance'), () => <><ThemePick /><LangPick /><FontPick /><AccountColors /></>],
+    ['theme', '--dev', t('Appearance'), () => <>
+      <ThemePick />
+      <Toggle on={scrollProjectTabs} set={v => setPref({ scrollProjectTabs: v })} label={t('Keep project tabs at full width')} hint={t('Scroll horizontally when the tabs don’t fit.')} />
+      <LangPick /><FontPick /><AccountColors />
+    </>],
     ['keys', '--brand', t('Keyboard shortcuts'), () => <ShortcutSettings value={shortcuts ?? {}} save={keys => setPref({ shortcuts: keys })} editor={() => openSettings('code')} />],
     ['code', '--claude', t('Editor'), () => <EditorSettings />],
     ['sidebar', '--codex', t('Sidebar'), () => <SidebarSettings />],

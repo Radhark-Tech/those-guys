@@ -251,7 +251,7 @@ fn valid_relay(url: &str) -> bool {
 
 fn valid_pref(key: &str, value: &Value) -> bool {
     match key {
-        "mcp" | "awake" | "phone" | "notify" | "doneTab" | "notifyDone" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
+        "mcp" | "awake" | "phone" | "notify" | "doneTab" | "scrollProjectTabs" | "notifyDone" | "soundDecision" | "wslAsked" | "calNudge" | "calRail"
         | "snapshots" | "console" | "portSuggest" | "autocomplete" | "taskBadge" | "reviewBadge" | "autoSummary" | "meetAudio"
         | "steps" | "linear" | "recap" | "autoHandoff" | "handoffTip" | "deskAuto" | "codexFast" => value.is_boolean(),
         "name" | "onboard" | "theme" | "darkTheme" | "lightTheme" | "monoFont" | "sound"

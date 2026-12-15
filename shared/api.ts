@@ -1032,6 +1032,7 @@ export const PrefsPatchSchema = z.object({
   monoFont: z.enum(['jetbrains', 'fira']),
   notify: z.boolean(),
   doneTab: z.boolean(),
+  scrollProjectTabs: z.boolean(),
   notifyDone: z.boolean(),
   soundDecision: z.boolean(),
   sound: z.enum(Object.keys(SOUNDS) as [Sound, ...Sound[]]),
