@@ -463,7 +463,7 @@ export function MeetingsView() {
   const sub = (m: Meeting) => (liveId === m.id ? t('Recording') : m.prep && m.event ? (m.event.end < Date.now() ? t('Not recorded') : t('Notes · starts {time}', { time: hm(m.event.start) })) : `${when(m.startedAt)}${length(m)}${m.from ? ` · ${t('from {name}', { name: m.from.name })}` : ''}`)
   const row = (m: Meeting) => (
     <button key={m.id} className="sess" aria-current={open?.id === m.id} onClick={() => openMeeting(open?.id === m.id ? null : m.id)}>
-      <span className={`led ${liveId === m.id ? 'busy' : m.chatIds.summary || m.from ? 'on' : 'off'}`} style={{ ['--sc' as any]: `var(${liveId === m.id ? '--err' : '--db'})` }} />
+      <span className={`led ${liveId === m.id ? 'busy' : m.chatIds?.summary || m.from ? 'on' : 'off'}`} style={{ ['--sc' as any]: `var(${liveId === m.id ? '--err' : '--db'})` }} />
       <span className="nm">{shown(m.title)}<em>{sub(m)}</em></span>
       {m.label && !byLabel && <span className="chip" style={tint(m.label)}>{shown(m.label)}</span>}
     </button>
@@ -473,7 +473,7 @@ export function MeetingsView() {
     return m && (
       <button key={h.id} className="sess mhit" aria-current={sel.id === h.id} onClick={() => (sel.id === h.id ? openMeeting(null) : openMeeting(h.id, undefined, { find: q, at: h.at }))}>
         <span className="mhtop">
-          <span className={`led ${m.chatIds.summary ? 'on' : 'off'}`} style={{ ['--sc' as any]: 'var(--db)' }} />
+          <span className={`led ${m.chatIds?.summary ? 'on' : 'off'}`} style={{ ['--sc' as any]: 'var(--db)' }} />
           <span className="nm">{shown(m.title)}<em>{sub(m)}</em></span>
           {m.label && <span className="chip" style={tint(m.label)}>{shown(m.label)}</span>}
         </span>
@@ -1154,11 +1154,11 @@ function Detail({ m }: { m: Meeting }) {
   const busy = useApp((s) => !!s.meetLive) // another one recording
   const sel = useApp((s) => s.meetSel)
   const chat = useApp((s) => (sel.chatId ? s.chats[sel.chatId] : undefined))
-  const summaryBusy = useApp((s) => !!(m.chatIds.summary && s.chats[m.chatIds.summary]?.busy)) || !!m.auto?.running // the automatic one's chat isn't loaded here
-  const askBusy = useApp((s) => !!(m.chatIds.live && s.chats[m.chatIds.live]?.busy)) // its Ask chat may edit notes.md
+  const summaryBusy = useApp((s) => !!(m.chatIds?.summary && s.chats[m.chatIds.summary]?.busy)) || !!m.auto?.running // the automatic one's chat isn't loaded here
+  const askBusy = useApp((s) => !!(m.chatIds?.live && s.chats[m.chatIds.live]?.busy)) // its Ask chat may edit notes.md
   const [doc, setDoc] = useState<{ transcript: string; notes: string; summary: string; snapshots: string[]; actions: StoredItem[] | null; who?: { people: string[]; why: Record<string, { why?: string; or?: string }> } } | null>(null)
   // Granola's way: your notes (or the summary that enhanced them) in front, the transcript beside when asked for
-  const [tab, setTab] = useState<'notes' | 'summary'>(() => (m.chatIds.summary && !live ? 'summary' : 'notes'))
+  const [tab, setTab] = useState<'notes' | 'summary'>(() => (m.chatIds?.summary && !live ? 'summary' : 'notes'))
   const [tx, setTx] = useState(() => !!sel.at || stored<boolean>(TX_KEY) === true)
   const showTx = (v: boolean) => { setTx(v); keep(TX_KEY, v) }
   const [editing, setEditing] = useState(false) // the summary, as Markdown
@@ -1173,7 +1173,7 @@ function Detail({ m }: { m: Meeting }) {
       if (!opened.current && !live && d.summary) setTab('summary')
       opened.current = true
     }).catch((err) => toast(errText(err)))
-  }, [m.id, m.title, live?.status, summaryBusy, askBusy, m.chatIds.summary, editing, m.named]) // a rename rewrites the transcript's heading; an edit may rewrite actions.json; names go on an in-person one's lines
+  }, [m.id, m.title, live?.status, summaryBusy, askBusy, m.chatIds?.summary, editing, m.named]) // a rename rewrites the transcript's heading; an edit may rewrite actions.json; names go on an in-person one's lines
   // in person: who said a line, set by hand (the name on the line)
   const setWho = (at: string, name: string) => void call('meetings:who', m.id, at, name).then(() => call('meetings:get', m.id)).then(setDoc).catch((err) => toast(errText(err)))
   const whoMenu = (el: Element, at: string) => menuAt(el, [...(doc?.who?.people ?? []).map((p) => ({ label: p, onClick: () => setWho(at, p) })), { label: t('Nobody in particular'), onClick: () => setWho(at, '') }])
@@ -1335,7 +1335,7 @@ function Detail({ m }: { m: Meeting }) {
   ] : [
     { label: t('Rename'), icon: <Icon d={RENAME} />, onClick: rename },
     ...(hasSummary ? [{ label: t('Edit summary'), icon: <Icon d={PENCIL} />, onClick: () => { setTab('summary'); setEditing(true) } }] : []),
-    ...(m.chatIds.summary && hasSummary && !summaryBusy ? [{ label: t('Summary chat'), icon: <Icon d={BUBBLE} />, onClick: () => withModel((x) => meetingChat(m.id, x, 'summary')) }] : []),
+    ...(m.chatIds?.summary && hasSummary && !summaryBusy ? [{ label: t('Summary chat'), icon: <Icon d={BUBBLE} />, onClick: () => withModel((x) => meetingChat(m.id, x, 'summary')) }] : []),
     ...(hasSummary && !summaryBusy ? [{ label: t('Regenerate…'), icon: <Icon d={REDO} />, onClick: () => regenerate(el) }] : []),
     { sep: true },
     { label: t('Resume recording'), icon: <Icon d={PLAY} />, disabled: busy, onClick: () => void resumeMeeting(m.id) },
@@ -1594,7 +1594,7 @@ function Detail({ m }: { m: Meeting }) {
                 </button>
               )}
               {!live && (summaryBusy
-                ? m.chatIds.summary && <button className="cb" title={t('The chat that wrote the summary: ask it for changes')} onClick={() => withModel((x) => meetingChat(m.id, x, 'summary'))}><TgSpin />{m.named === 'running' ? t('Putting names on…') : hasSummary || !hasNotes ? t('Summarizing…') : t('Enhancing…')}</button>
+                ? m.chatIds?.summary && <button className="cb" title={t('The chat that wrote the summary: ask it for changes')} onClick={() => withModel((x) => meetingChat(m.id, x, 'summary'))}><TgSpin />{m.named === 'running' ? t('Putting names on…') : hasSummary || !hasNotes ? t('Summarizing…') : t('Enhancing…')}</button>
                 : (
                   <>
                     {(hasSummary || hasNotes) && tplButton}
