@@ -5,6 +5,7 @@
  * A paired phone can prompt agents and answer their permission prompts: that is running code as the user. The list
  * below narrows what a phone reaches (no shells, files, git, settings), it is not a sandbox.
  */
+import { getCACertificates, rootCertificates } from 'node:tls'
 import { Inbox, PAIR_MS, b64, desktopHandshake, deviceIdOf, exportIdentity, importIdentity, newIdentity, phoneIdOf, randomBytes, relayProof, type Channel, type Identity } from '../shared/phone'
 import { ARGS, badArgs, type CallName } from '../shared/api'
 import { fromWire, toWire } from '../shared/wire'
@@ -76,6 +77,9 @@ const LOUD: LogEntry['t'][] = ['permission', 'question', 'plan', 'permission_don
 
 /** A relay address the app connects to: HTTPS, or plain HTTP on this computer (a relay run locally to try it). */
 export const validRelay = (u: string) => /^(https:\/\/[^\s/#?@]+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)\/?$/.test(u)
+/** Bun trusts only its bundled CAs: add the system's (Keychain), so a relay behind a locally trusted certificate (mkcert, a company CA) connects. */
+let cas: string[] | undefined
+const trusted = () => (cas ??= [...rootCertificates, ...getCACertificates('system')])
 const wsUrl = (relay: string) => relay.replace(/\/$/, '').replace(/^http/, 'ws') + '/d'
 
 interface Session { sid: string; inbox: Inbox; ch?: Channel; phone?: string; watch?: string; inq: Promise<unknown>; outq: Promise<unknown> }
@@ -140,7 +144,7 @@ export function createPhone(deps: PhoneDeps) {
     }
     if (!on) return
     setStatus('connecting')
-    const sock = (ws = deps.socket ? deps.socket(wsUrl(relay)) : new WebSocket(wsUrl(relay)))
+    const sock = (ws = deps.socket ? deps.socket(wsUrl(relay)) : new WebSocket(wsUrl(relay), { tls: { ca: trusted() } } as never))
     sock.binaryType = 'arraybuffer'
     // A relay that went away without closing (its revision deleted, this Mac asleep, a new network) leaves the socket
     // open and silent: ping it, and start over when nothing has come back for a while.
