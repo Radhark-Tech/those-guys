@@ -1269,6 +1269,15 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .btn.go { background:var(--text); color:var(--pane); border-color:var(--text); font-weight:600 }
 .btn.danger { background:var(--err); border-color:var(--err); color:#fff; font-weight:650 }
 .btn.trash { color:var(--err); padding:5px 7px }
+.mic-controls { display:inline-flex; align-items:center; gap:4px; min-width:0; max-width:100% }
+.mic-toggle { display:inline-flex; align-items:center; justify-content:center; gap:5px; flex:none; min-width:30px; min-height:30px; padding:3px 7px; border-radius:8px; background:var(--raised); color:var(--text); font-size:11.5px; font-weight:500; line-height:1.1 }
+.mic-toggle svg { flex:none; width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.mic-toggle[aria-pressed=false] { color:var(--warn); background:color-mix(in srgb, var(--warn) 12%, var(--pane)) }
+.mic-toggle span { max-width:9em; text-wrap:balance; white-space:normal }
+.mic-toggle:hover:not(:disabled) { box-shadow:inset 0 0 0 1px currentColor }
+.mic-toggle:focus-visible, .mic-controls:focus-within .mlck.mic:has(select:focus-visible) { outline:2px solid var(--brand); outline-offset:-2px }
+.mic-toggle:disabled { opacity:.55 }
+.mic-controls .mmic, .mic-controls .mlck.mic, .mic-controls select { min-width:0; flex-shrink:1 }
 .mmic { max-width:180px; padding:5px 8px; border:1px solid var(--line2); border-radius:6px; background:var(--pane); text-overflow:ellipsis }
 .mmic:hover { border-color:var(--muted) }
 .btn.trash .ico { color:inherit; width:15px; height:15px }
@@ -2110,6 +2119,12 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 /* a narrow doc (the Ask chat beside, a small window): the sides take what they need, as icons, and Ask the rest */
 .mdoc { container:mdoc / inline-size }
 @container mdoc (max-width:860px) { .mfoot { grid-template-columns:auto minmax(140px,1fr) auto } .mfoot .cb > span:not(.nw), .mfoot .tplb em { display:none } }
+.mfoot:has(.mic-controls) { grid-template-columns:auto minmax(140px,1fr) auto }
+.mfoot .l:has(.mic-controls) { flex-wrap:wrap; overflow:visible; padding:5px 0 }
+@container mdoc (max-width:800px) {
+  .mfoot:has(.mic-controls) { grid-template-columns:minmax(0,1fr) auto; row-gap:0; padding-bottom:6px }
+  .mfoot .l:has(.mic-controls) { grid-column:1 / -1 }
+}
 .achips { position:absolute; z-index:4; bottom:calc(100% + 8px); left:50%; translate:-50% 0; display:flex; gap:6px }
 .qp { height:26px; padding:0 10px 0 8px; border-radius:13px; border:1px solid var(--line2); background:var(--pane); font-size:12px; color:var(--text); white-space:nowrap; display:inline-flex; align-items:center; gap:6px; box-shadow:var(--shadow) }
 .qp:hover { border-color:color-mix(in srgb, var(--tunnel) 60%, var(--line2)); background:color-mix(in srgb, var(--tunnel) 10%, var(--pane)) }

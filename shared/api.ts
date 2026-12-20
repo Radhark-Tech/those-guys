@@ -437,7 +437,7 @@ export interface Calls {
   /** Start recording system audio and the mic; the transcript streams as `meeting:segment` events. `event`: a calendar event's key. */
   /** `room`: in person, through one microphone: the others in the room. */
   /** `audio`: keep its audio or not; none follows Settings → Meetings. */
-  'meetings:start': (title: string, lang: MeetingLang, mic?: string, label?: string, event?: string, template?: string, room?: string[], audio?: boolean) => Meeting
+  'meetings:start': (title: string, lang: MeetingLang, mic?: string, label?: string, event?: string, template?: string, room?: string[], audio?: boolean, micMuted?: boolean) => Meeting
   /** While recording: keep the audio from now on, or stop and throw away what this recording kept. */
   'meetings:audioLive': (on: boolean) => void
   /** A meeting's audio stays until deleted by hand, or goes with the others again. */
@@ -520,6 +520,8 @@ export interface Calls {
   'meetings:lang': (lang: MeetingLang) => void
   /** Record "me" from another mic (none: the system default), without stopping. */
   'meetings:mic': (uid?: string) => void
+  /** Omit muted to toggle the latest intent across both windows. */
+  'meetings:micMuted': (muted?: boolean) => void
   /** Dictate into a composer from the default mic: `dictate:text` / `dictate:level` / `dictate:state` events. */
   'dictate:start': (lang: MeetingLang) => void
   /** Stop dictating (what's still being heard comes out first); `cancel` drops it. */
@@ -882,7 +884,7 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:gone': 's n b',
   'meetings:actions': '',
   'meetings:current': '',
-  'meetings:start': 's pt-BR|en-US s? s? s? s? s[]? b?',
+  'meetings:start': 's pt-BR|en-US s? s? s? s? s[]? b? b?',
   'meetings:audioLive': 'b',
   'meetings:audioKeep': 's b',
   'meetings:audioDelete': 's',
@@ -928,6 +930,7 @@ export const ARGS: { [K in CallName]: string } = {
   'meetings:pause': 'b',
   'meetings:lang': 'pt-BR|en-US',
   'meetings:mic': 's?',
+  'meetings:micMuted': 'b?',
   'dictate:start': 'pt-BR|en-US',
   'dictate:stop': 'b?',
   'meetings:chat': 's o live|summary',
