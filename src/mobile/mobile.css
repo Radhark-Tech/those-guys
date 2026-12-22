@@ -133,6 +133,12 @@ code, pre, .mono { font-family:var(--mono) }
 .btn.pri { background:var(--text); color:var(--bg); border-color:var(--text) }
 .btn.dng { color:var(--err) }
 .ask { display:grid; gap:5px }
+.tl.answered-question { flex:none; align-items:flex-start; white-space:pre-wrap; overflow-wrap:anywhere }
+.tl.answered-question span { min-width:0 }
+.tr > .ask { flex:none; padding:10px; border:1px solid var(--warn); border-radius:12px; overflow-wrap:anywhere }
+.tr > .ask .q { font-weight:600 }
+.tr > .ask .opt { min-height:40px; text-align:left; overflow-wrap:anywhere }
+.tr > .ask input { width:100%; min-width:0; font-size:16px; color:var(--text) }
 .opts { display:flex; flex-wrap:wrap; gap:5px }
 .opt { border:1px solid var(--line2); border-radius:8px; padding:5px 10px; font-size:12.5px; background:var(--pane) }
 .opt.on { border-color:var(--text); background:var(--raised) }

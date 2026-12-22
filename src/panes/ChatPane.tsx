@@ -1,5 +1,6 @@
 import { hot, hint } from '../shortcuts'
 import { Fragment, memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { answerArgs, AsyncQuestion, useQuestionDrafts } from '../AsyncQuestion'
 import { useApp, get, set, useVisible, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, effortsOf, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
 import { addPane, forkChat, moveChat, switchSession, enqueue, sendToShell, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
 import { call, errText, isWin, slash, kbd, OS } from '../api'
@@ -13,7 +14,7 @@ import { FindingsCard, ShippedCard } from './FindingsCard'
 import { ShipDock } from './ShipDock'
 import { AgentPet } from './AgentMark'
 import { EDITS, toolDigest, turnStats } from './digest'
-import { AGENT_NAME, QUICK, SHIP_TURN, reactionOf } from '../../shared/types'
+import { closeOrphanQuestions, AGENT_NAME, QUICK, SHIP_TURN, reactionOf } from '../../shared/types'
 import type { ChatMeta, ChromeStatus, LogEntry, ModelChoice, PermissionDecision, PlanReply, Question, SlashCommand, Team, WorkflowView, BgTask } from '../../shared/types'
 import type { PastPrompt, Recap } from '../../shared/contracts'
 import { envCmd, shq } from '../../shared/os'
@@ -453,6 +454,10 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         break
       case 'question': {
         if (e.blocked) break // an old Antigravity end-of-turn card: its tool lines say what was skipped
+        if (e.questionItemId && !replies.has(e.reqId) && busy) {
+          out.push(<AsyncQuestion key={e.reqId} card={e} send={(answers) => call('chats:answer', ...answerArgs(e.reqId, answers))} />)
+          break
+        }
         if (!replies.has(e.reqId) && busy) { out.push(<Questions key={k} reqId={e.reqId} questions={e.questions} ship={e.ship} />); break }
         const a = replies.get(e.reqId)
         out.push(
@@ -714,7 +719,7 @@ function currentWork(entries: LogEntry[]) {
     if (e.t === 'turn_start') return { since: e.ts, tool, waiting }
     if (e.t === 'turn_end' || e.t === 'error') break
     if (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done') answered.add(e.reqId)
-    else if (e.t === 'permission' || e.t === 'plan' || (e.t === 'question' && !e.blocked)) waiting ||= !answered.has(e.reqId)
+    else if (e.t === 'permission' || e.t === 'plan' || (e.t === 'question' && !e.blocked && !e.questionItemId)) waiting ||= !answered.has(e.reqId)
     else if (e.t === 'tool_result') finished.add(e.id)
     else if (e.t === 'tool_start' && !finished.has(e.id)) tool ??= e.name
   }
@@ -788,7 +793,7 @@ function UserMsg({ chatId, index, e, sub, edit, reacts }: { chatId: string; inde
     try {
       await call('chats:edit', chatId, index)
       const c = get().chats[chatId]
-      if (c) set({ chats: { ...get().chats, [chatId]: { ...c, entries: c.entries.slice(0, index) } } })
+      if (c) set({ chats: { ...get().chats, [chatId]: { ...c, entries: closeOrphanQuestions(c.entries.slice(0, index)) } } })
       send(chatId, draft, e.images ?? [])
     } catch (err) {
       toast(errText(err))
@@ -1399,6 +1404,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
     setImgs(d?.imgs ?? [])
     return () => { drafts.set(chatId, draft.current) }
   }, [chatId])
+  useQuestionDrafts(chat?.entries, setText)
   // Desk's Files panel hands a passage to edit: added to the draft, never over it
   useEffect(() => {
     const take = (e: Event) => {
@@ -1606,7 +1612,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
         try {
           await call('chats:edit', chatId, i)
           const c = get().chats[chatId]
-          if (c) set({ chats: { ...get().chats, [chatId]: { ...c, entries: c.entries.slice(0, i) } } })
+          if (c) set({ chats: { ...get().chats, [chatId]: { ...c, entries: closeOrphanQuestions(c.entries.slice(0, i)) } } })
           setText(e.text)
           setImgs(e.images ?? [])
           ta.current?.focus()

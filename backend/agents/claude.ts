@@ -44,6 +44,7 @@ export interface RunOptions {
   /** Reports activity independently of background shells. Return true to keep their connection alive while idle. */
   onBusy?: (busy: boolean) => boolean
   askPermission: (tool: string, summary: string) => Promise<PermissionDecision>
+  onAsyncQuestion?: (question: Question, itemId: string, send: import('./asyncQuestions').SendAnswer) => () => void
   askQuestions: (questions: Question[]) => Promise<Record<string, string> | null>
   /** on approval, the mode the chat builds in afterwards */
   askPlan: (plan: string) => Promise<{ mode: PermissionMode; model?: ModelChoice; team?: string } | { feedback: string }>

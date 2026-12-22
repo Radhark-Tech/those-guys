@@ -1,5 +1,6 @@
 import { hot } from '../shortcuts'
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useQuestionDrafts } from '../AsyncQuestion'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useApp, get, useVisible, acctLogo, modelLabel, effortLabel, shown, lowest, toast, ago } from '../state/store'
 import { loadChat, send, steer, keepInSessions, finishChat, revealChat, setChatModel } from '../state/actions'
 import { Transcript } from '../panes/ChatPane'
@@ -62,7 +63,14 @@ export function Ask({ repo, n, d, st, files, model, tab, open, setOpen, quote, s
   const [pick, setPick] = useState<ModelChoice | null>(null)
   const m = chat?.meta.model ?? pick ?? (model && lowest(model))
   const busy = !!live?.busy
-  const [text, setText] = useState('')
+  // Earlier chats can be opened while the current chat still has a draft.
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const draftKey = id ?? `new:${repo}#${n}`
+  const text = drafts[draftKey] ?? ''
+  const setText = useCallback((value: React.SetStateAction<string>) => {
+    setDrafts((d) => ({ ...d, [draftKey]: typeof value === 'function' ? value(d[draftKey] ?? '') : value }))
+  }, [draftKey])
+  useQuestionDrafts(chat?.entries, setText)
   const [sending, setSending] = useState(false)
   const ta = useRef<HTMLTextAreaElement>(null)
   const card = useRef<HTMLElement>(null)

@@ -492,7 +492,7 @@ function registerIpc() {
   handle('chats:find', (_e, query, sessions) => chats.findSessions(query, sessions))
   handle('chats:permission', (_e, reqId, decision) => chats.answerPermission(reqId, decision))
   handle('chats:answer', (_e, reqId, answers) => chats.answerAsk(reqId, answers ?? null))
-  handle('chats:plan', (_e, reqId, reply) => chats.answerAsk(reqId, PlanReplySchema.parse(reply)))
+  handle('chats:plan', (_e, reqId, reply) => { chats.answerAsk(reqId, PlanReplySchema.parse(reply)) })
   handle('chats:team', (_e, projectId, teamId, from) => teams.startTeam(projectId, teamId, from))
   handle('chats:pause', (_e, id, on) => chats.pauseTeam(id, on))
   handle('chats:leaveTeam', (_e, id) => chats.leaveTeam(id))

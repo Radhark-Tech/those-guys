@@ -269,7 +269,7 @@ export interface Calls {
   'chats:find': (query: string, sessions: { id: string; name: string; chats: string[] }[]) => { id: string; why: string }[]
   /** Three follow-up prompts from the agent behind the project's latest reply; [] when there's none yet. */
   'chats:permission': (reqId: string, decision: PermissionDecision) => void
-  'chats:answer': (reqId: string, answers?: Record<string, string>) => void
+  'chats:answer': (reqId: string, answers?: Record<string, string>) => boolean
   'chats:plan': (reqId: string, reply: PlanReply) => void
   /** An orchestrator chat for this team in a project; `from` is the chat whose approved plan it takes. */
   'chats:team': (projectId: string, teamId: string, from?: string) => ChatMeta

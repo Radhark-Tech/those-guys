@@ -1,5 +1,7 @@
 // The phone page: Home (what needs you, what's working, today's meetings, open tasks), then Chats, Files, Meetings and
 // Tasks; one chat at a time. Dense on purpose: a phone shows a lot at once (design/phone.html).
+import { remainingText, remainingImages } from './draft'
+import { answerArgs, AsyncQuestion, useQuestionDrafts } from '../AsyncQuestion'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { ChatMeta, LogEntry, Meeting, ModelChoice, RateLimit, PermissionDecision, Provider, Question, StoredItem, Task } from '../../shared/types'
 import { AGENT_NAME, DARK_THEMES, LIGHT_THEMES, QUICK, type Surfaces } from '../../shared/types'
@@ -483,7 +485,7 @@ function Swipe({ right, left, onRight, onLeft, children }: { right: string; left
 /** What a log entry answers: the prompts still open are the ones without their _done. */
 function openPrompt(entries: LogEntry[]) {
   const done = new Set(entries.flatMap((e) => (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done' ? [e.reqId] : [])))
-  return entries.findLast((e) => (e.t === 'permission' || (e.t === 'question' && !e.blocked) || e.t === 'plan') && !done.has(e.reqId)) as Extract<LogEntry, { t: 'permission' | 'question' | 'plan' }> | undefined
+  return entries.findLast((e) => (e.t === 'permission' || (e.t === 'question' && !e.blocked && !e.questionItemId) || e.t === 'plan') && !done.has(e.reqId)) as Extract<LogEntry, { t: 'permission' | 'question' | 'plan' }> | undefined
 }
 
 function ChatView({ id, close, openFile }: { id: string; close: () => void; openFile: (f: RemoteFile) => void }) {
@@ -531,18 +533,19 @@ function ChatView({ id, close, openFile }: { id: string; close: () => void; open
         <button className={c.meta.done ? 'ib ok' : 'ib'} onClick={() => link.call('remote:done', id, !c.meta.done).then(() => !c.meta.done && close(), err)} aria-label={c.meta.done ? t('Mark as not done') : t('Mark as done')} aria-pressed={!!c.meta.done}><I n="check" /></button>
       </Top>
       <main className="body tr" ref={ref} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }}>
-        <Entries entries={c.entries} pid={c.meta.projectId} openFile={openFile} />
+        <Entries busy={c.busy} entries={c.entries} pid={c.meta.projectId} openFile={openFile} />
       </main>
       {c.busy && !prompt && <div className="doing"><span className="spin" />{c.meta.doing ?? t('Working…')}</div>}
       {prompt && <Dock e={prompt} />}
-      <Composer key={id} pid={c.meta.projectId} busy={c.busy} id={id} model={c.meta.model} />
+      <Composer entries={c.entries} key={id} pid={c.meta.projectId} busy={c.busy} id={id} model={c.meta.model} />
     </>
   )
 }
 
 type Group = { k: 'tools'; items: Extract<LogEntry, { t: 'tool_start' }>[]; failed: number } | { k: 'one'; e: LogEntry; i: number }
-function Entries({ entries, pid, openFile }: { entries: LogEntry[]; pid: string; openFile: (f: RemoteFile) => void }) {
+function Entries({ entries, pid, openFile, busy }: { busy: boolean; entries: LogEntry[]; pid: string; openFile: (f: RemoteFile) => void }) {
   const results = useMemo(() => new Map(entries.flatMap((e) => (e.t === 'tool_result' ? [[e.id, e] as const] : []))), [entries])
+  const replies = new Map(entries.flatMap((e) => e.t === 'question_done' ? [[e.reqId, e.answers] as const] : []))
   const groups: Group[] = []
   entries.forEach((e, i) => {
     if (e.t === 'tool_start') {
@@ -570,7 +573,14 @@ function Entries({ entries, pid, openFile }: { entries: LogEntry[]; pid: string;
           case 'handoff': return <div key={gi} className="note">{t('Continued in a fresh session.')}</div>
           case 'plan': return <details key={gi} className="plan"><summary><I n="plan" s />{t('Plan')}</summary><div className="md" dangerouslySetInnerHTML={{ __html: md(e.plan) }} /></details>
           case 'permission': return <div key={gi} className="tl"><I n="term" s />{e.summary}</div>
-          case 'question': return e.blocked ? null : <div key={gi} className="tl"><I n="ask" s />{e.questions[0]?.question}</div>
+          case 'question': {
+            if (e.questionItemId && !e.blocked) {
+              if (busy && !replies.has(e.reqId)) return <AsyncQuestion mobile key={e.reqId} card={e} send={(a) => link.call<boolean>('chats:answer', ...answerArgs(e.reqId, a))} />
+              const title = e.questions[0].question
+              return <div key={gi} className="tl answered-question"><I n="ask" s /><span>{title} · {replies.get(e.reqId)?.[title] ?? t('Dismissed')}</span></div>
+            }
+            return e.blocked ? null : <div key={gi} className="tl"><I n="ask" s />{e.questions[0]?.question}</div>
+          }
         }
         return null
       })())}
@@ -658,14 +668,20 @@ function Ask({ e }: { e: Extract<LogEntry, { t: 'question' }> }) {
 }
 
 /** Text, images and the mic; while the agent works, what you send steers it, and the stop button interrupts. */
-function Composer({ pid, busy, id, model, onSend }: { pid: string; busy?: boolean; id?: string; model?: ModelChoice; onSend?: (text: string, images: string[]) => Promise<unknown> }) {
+function Composer({ pid, busy, id, model, onSend, entries }: { entries?: LogEntry[]; pid: string; busy?: boolean; id?: string; model?: ModelChoice; onSend?: (text: string, images: string[]) => Promise<unknown> }) {
   // a draft per chat (and per project for a new one), kept on this phone until it's sent
   const key = `tg-draft:${id ?? `new:${pid}`}`
-  const draft = useMemo(() => { try { return JSON.parse(localStorage.getItem(key) ?? '') as { text: string; imgs: string[] } } catch { return null } }, [key])
+  const readDraft = () => { try { return JSON.parse(localStorage.getItem(key) ?? '') as { text: string; imgs: string[] } } catch { return null } }
+  const saveDraft = (text: string, imgs: string[]) => {
+    if (text || imgs.length) localStorage.setItem(key, JSON.stringify({ text, imgs }))
+    else localStorage.removeItem(key)
+  }
+  const draft = useMemo(readDraft, [key])
   const [text, setText] = useState(draft?.text ?? '')
+  useQuestionDrafts(entries, setText)
   const [picking, setPicking] = useState(false)
   const [imgs, setImgs] = useState<string[]>(draft?.imgs ?? [])
-  useEffect(() => { if (text || imgs.length) localStorage.setItem(key, JSON.stringify({ text, imgs })); else localStorage.removeItem(key) }, [key, text, imgs])
+  useEffect(() => saveDraft(text, imgs), [key, text, imgs])
   const [sending, setSending] = useState(false)
   const dict = useDictation(setText)
   const file = useRef<HTMLInputElement>(null)
@@ -680,10 +696,11 @@ function Composer({ pid, busy, id, model, onSend }: { pid: string; busy?: boolea
       if (onSend) await onSend(body, imgs)
       else if (busy && (await link.call<boolean>('chats:steer', id, body, imgs))) {}
       else await link.call('chats:send', id, body, imgs)
-      // a new chat opens (and unmounts this) before the state clears, so drop the draft here
-      localStorage.removeItem(key)
-      setText('')
-      setImgs([])
+      // Navigation can unmount the composer before the state updates reach storage.
+      const saved = readDraft()
+      if (saved) saveDraft(remainingText(saved.text, text), remainingImages(saved.imgs, imgs))
+      setText((current) => remainingText(current, text))
+      setImgs((current) => remainingImages(current, imgs))
     } catch (e) {
       err(e)
     } finally {

@@ -1,8 +1,9 @@
 import { codexFast } from './agents/fast'
 import { randomUUID } from 'node:crypto'
 import { desktop, dialog, notify, Window, type Page } from '../sidecar/host'
-import { AGENT_NAME, QUICK, REACTIONS, SHIP_TURN, SOUNDS, isStage, reactionOf, type Sound, MEETING_FILES, MEETINGS_INDEX } from '../shared/types'
+import { closeOrphanQuestions, AGENT_NAME, QUICK, REACTIONS, SHIP_TURN, SOUNDS, isStage, reactionOf, type Sound, MEETING_FILES, MEETINGS_INDEX } from '../shared/types'
 import type { Recap } from '../shared/contracts'
+import { answerAsync, openAsync } from './agents/asyncQuestions'
 import type { Account, AgentEvent, ChatMeta, ChromeStatus, DeskCollection, DeskSource, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
 import { load, save, appendLine, appendLineAsync, appending, flushAppends, readLines, dataDir, replaceFile } from './store'
 import { log } from './log'
@@ -105,7 +106,7 @@ export function logOf(id: string): LogEntry[] {
     logs.set(id, cached)
     return cached
   }
-  const entries = readLines<LogEntry>(`chats/${id}.jsonl`)
+  const entries = closeOrphanQuestions(readLines<LogEntry>(`chats/${id}.jsonl`))
   logs.set(id, entries)
   for (const old of logs.keys()) {
     if (logs.size <= MAX_LOG_CACHE) break
@@ -399,7 +400,7 @@ export async function editMessage(id: string, index: number) {
   const log = logOf(id)
   if (log[index]?.t !== 'user') throw new Error(t('That message is no longer in the chat.'))
   await flushAppends()
-  const kept = log.slice(0, index)
+  const kept = closeOrphanQuestions(log.slice(0, index))
   const took = new Set(log.slice(index).flatMap((e) => (e.t === 'turn_start' ? [e.accountId] : [])))
   mkdirSync(join(dataDir(), 'chats'), { recursive: true })
   writeFileSync(chatLogFile(id) + '.tmp', kept.map((e) => JSON.stringify(e) + '\n').join(''))
@@ -841,7 +842,10 @@ export function answerPermission(reqId: string, decision: PermissionDecision) {
   pendingPerms.get(reqId)?.(decision)
 }
 export function answerAsk(reqId: string, reply: unknown) {
-  asks.get(reqId)?.(reply)
+  const ask = asks.get(reqId)
+  if (!ask) return answerAsync(reqId, reply)
+  ask(reply)
+  return true
 }
 
 export function interrupt(id: string) {
@@ -1100,6 +1104,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
         // an MCP tool asked about in chat after chat: Claude can allow it for good (its user settings), so the prompt offers that
         append(where, { t: 'permission', reqId, tool, summary, ...(where !== id ? { role: meta.lead!.role } : account.provider === 'claude' && tool.startsWith('mcp__') && { forever: true as const }), ts: Date.now() })
       }),
+    onAsyncQuestion: (q, itemId, send) => openAsync(emit, q, itemId, send),
     askQuestions: (questions) =>
       ask((reqId) => ({ t: 'question', reqId, questions }), (reqId, answers) => ({ t: 'question_done', reqId, answers }), null),
     askPlan: (plan) =>

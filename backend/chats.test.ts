@@ -3,7 +3,7 @@ import { describe, it, expect, test, vi } from 'vitest'
 const openExternal = vi.hoisted(() => vi.fn(async (_url: string) => {}))
 vi.mock('../sidecar/host', () => ({ Window: { ofPage: () => null }, notify: () => {}, desktop: { open: openExternal } }))
 const store = vi.hoisted(() => ({ save: vi.fn(), appendLine: vi.fn(), appendLineAsync: vi.fn(async (_f: string, _e: unknown) => {}), flushAppends: vi.fn(async () => {}) }))
-vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: store.save, appendLine: store.appendLine, appendLineAsync: store.appendLineAsync, flushAppends: store.flushAppends, appending: () => false, readLines: () => [], dataDir: () => '/nonexistent-tg-test' }))
+vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: store.save, appendLine: store.appendLine, appendLineAsync: store.appendLineAsync, flushAppends: store.flushAppends, appending: () => false, readLines: vi.fn(() => []), dataDir: vi.fn(() => '/nonexistent-tg-test'), replaceFile: vi.fn() }))
 const shipAndWatch = vi.hoisted(() => vi.fn(async () => {}))
 vi.mock('./ship', async (orig) => ({ ...(await orig<typeof import('./ship')>()), shipAndWatch }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => ({ id, provider: id === 'codex' ? 'codex' : 'claude', label: 'a' }) }))
@@ -25,7 +25,7 @@ const codexOnce = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ''))
 vi.mock('./agents/codex', () => ({ runCodex, expandCodexSkill, codexOnce }))
 const modelsFor = vi.hoisted(() => vi.fn((): { id: string; efforts: string[]; supportsFast?: boolean }[] => []))
 vi.mock('./agents/models', async (orig) => ({ ...(await orig<object>()), modelsFor }))
-import { answerPermission, artifactPath, attach, attachQuick, chrome, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, update, workingCount } from './chats'
+import { editMessage, answerAsk, answerPermission, artifactPath, attach, attachQuick, chrome, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, update, workingCount } from './chats'
 import { MEETING_FILES } from '../shared/types'
 
 test('live reply text reaches both desktop windows without entering the chat log', async () => {
@@ -638,4 +638,76 @@ test('a run that fails in a folder that is gone names the folder, not the CLI’
   runClaude.mockRejectedValueOnce(new ReferenceError('Claude Code native binary at /x exists but failed to launch.'))
   await sendMessage(chat.id, 'hi')
   expect(getChat(chat.id).entries.find((e: any) => e.t === 'error')).toMatchObject({ text: 'Its folder is gone: /gone/worktree' })
+})
+
+test('reopening a running chat keeps one live question and logging its answer never queues a user message', async () => {
+  attach({ isDestroyed: () => false, send: vi.fn() } as any)
+  setProjectResolver(() => '/repo')
+  const chat = createChat('p', { accountId: 'codex', model: 'm', effort: 'low' })
+  const q = { header: 'Codex', question: 'Which?', options: [], multiSelect: false }
+  let ack!: (ok: boolean) => void
+  let finish!: () => void
+  runCodex.mockImplementationOnce(async (o) => {
+    const close = o.onAsyncQuestion(q, 'item', (_answer: string, respond: typeof ack) => { ack = respond })
+    await new Promise<void>((resolve) => { finish = resolve })
+    close()
+    o.emit({ t: 'turn_end' })
+  })
+  const run = sendMessage(chat.id, 'go')
+  try {
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    const card = getChat(chat.id).entries.find((e) => e.t === 'question')!
+    const answer = answerAsk(card.reqId, { 'Which?': 'custom' })
+    expect(getChat(chat.id).entries.at(-1)).toEqual(card)
+    ack(true)
+    expect(await answer).toBe(true)
+    expect(getChat(chat.id).entries.at(-1)).toMatchObject({ t: 'question_done', answers: { 'Which?': 'custom' } })
+    expect(await answerAsk(card.reqId, null)).toBe(false)
+  } finally {
+    finish?.()
+    await run
+  }
+  expect(getChat(chat.id).entries.filter((e) => e.t === 'user')).toHaveLength(1)
+})
+
+test('disk replay expires orphaned async cards only, preserving legacy questions', async () => {
+  const { readLines } = await import('./store')
+  const legacy = { t: 'question', reqId: 'old', questions: [], ts: 1 }
+  const card = { ...legacy, reqId: 'expired', questionItemId: 'item' }
+  vi.mocked(readLines).mockReturnValueOnce([legacy, card])
+  const entries = getChat('crashed-async').entries
+  expect(entries).toEqual([legacy, card, { t: 'question_done', reqId: 'expired', answers: null, ts: 1 }])
+  expect(getChat('crashed-async').entries).toHaveLength(3)
+  expect(await answerAsk('expired', { Q: 'late' })).toBe(false)
+})
+
+test('edit and rewind close questions cut off from their reply in memory and on disk', async () => {
+  const { dataDir, replaceFile } = await import('./store')
+  const { mkdtempSync, readFileSync, renameSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { closeOrphanQuestions } = await import('../shared/types')
+  const dir = mkdtempSync(join(tmpdir(), 'tg-cut-'))
+  const chat = createChat('p', { accountId: 'codex', model: 'm', effort: 'low' })
+  const entries = getChat(chat.id).entries
+  const card = { t: 'question' as const, reqId: 'open', questions: [], questionItemId: 'item', ts: 3 }
+  entries.push(
+    { ...card, reqId: 'answered', questionItemId: 'old', ts: 1 },
+    { t: 'question_done', reqId: 'answered', answers: { Q: 'yes' }, ts: 2 },
+    card,
+    { t: 'user', text: 'steer', ts: 4 },
+    { t: 'question_done', reqId: 'open', answers: { Q: 'later' }, ts: 5 },
+  )
+  const index = entries.findIndex((e) => e.t === 'user')
+  const desktop = closeOrphanQuestions(entries.slice(0, index))
+  expect(desktop).toEqual([...entries.slice(0, index), { t: 'question_done', reqId: 'open', answers: null, ts: 3 }])
+  vi.mocked(dataDir).mockReturnValue(dir)
+  vi.mocked(replaceFile).mockImplementationOnce(renameSync)
+  try {
+    await editMessage(chat.id, index)
+    expect(getChat(chat.id).entries).toEqual(desktop)
+    const saved = readFileSync(join(dir, 'chats', chat.id + '.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+    expect(saved).toEqual(desktop)
+    expect(closeOrphanQuestions(saved)).toEqual(desktop)
+  } finally { vi.mocked(dataDir).mockReset() }
 })

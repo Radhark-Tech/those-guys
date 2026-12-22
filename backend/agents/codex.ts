@@ -3,6 +3,7 @@ import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync } f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { questionReply } from './asyncQuestions'
 import type { RunOptions } from './claude'
 import { codexHome, codexModels, contextWindowOf, defaultModelOf, offersFast } from './models'
 import type { Account, ModelInfo, PermissionMode, RateLimit } from '../../shared/types'
@@ -250,12 +251,13 @@ export function runCodex(o: RunOptions): Promise<void> {
   let nextId = 0
   const waiting = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>()
   const write = (msg: object) => child.stdin.writable && child.stdin.write(JSON.stringify(msg) + '\n')
+  const request = (method: string, params: object, resolve: (v: any) => void, reject: (e: Error) => void) => {
+    const id = ++nextId
+    waiting.set(id, { resolve, reject })
+    write({ id, method, params })
+  }
   const call = (method: string, params: object) =>
-    new Promise<any>((resolve, reject) => {
-      const id = ++nextId
-      waiting.set(id, { resolve, reject })
-      write({ id, method, params })
-    })
+    new Promise<any>((resolve, reject) => request(method, params, resolve, reject))
 
   let thread = o.resume
   let turnId: string | undefined
@@ -266,15 +268,49 @@ export function runCodex(o: RunOptions): Promise<void> {
   const summaries = new Map<string, string>() // item id → what it does, for its approval prompt
   const overrides = new Set<Promise<boolean>>() // actions the auto-reviewer blocked, asked to the user; true = allowed once the turn was over
   let turnOver = false
+  const structured = new Set<string>()
+  const seen = new Set<string>()
+  const cards = new Set<() => void>()
+  let streaming: string | undefined
+  const closeCards = () => {
+    for (const close of cards) close()
+    cards.clear()
+  }
+  const questions = (it: any, itemTurn?: string) => {
+    if (typeof it.id !== 'string' || !it.id || it.delivery !== 'async' || !Array.isArray(it.questions)) return false
+    const expectedTurnId = turnId
+    let valid = false
+    for (const [index, q] of it.questions.entries()) {
+      if (typeof q?.title !== 'string' || !q.title.trim()) continue
+      // A question flushes queued UI events immediately. Clear only its own preview first.
+      if (!valid && streaming === it.id) o.onTextDelta?.('', true)
+      valid = true
+      const id = JSON.stringify(['request_user_input_async', it.id, index])
+      if (!expectedTurnId || !thread || turnOver || over || o.signal.aborted || (itemTurn && itemTurn !== expectedTurnId) ||
+          !o.onAsyncQuestion || o.disallow?.includes('AskUserQuestion') || seen.has(id)) continue
+      seen.add(id)
+      const options = (Array.isArray(q.options) ? q.options : []).flatMap((label: unknown) =>
+        typeof label === 'string' && label.trim() ? [{ label, description: '' }] : [])
+      cards.add(o.onAsyncQuestion({ question: q.title, header: 'Codex', options, multiSelect: false }, id, (answer, ack) => {
+        if (turnOver || over || o.signal.aborted || turnId !== expectedTurnId || !child.stdin.writable) return ack(false)
+        // Commit in wire order, even when the ACK and turn/completed share a stdout chunk.
+        request('turn/steer', { threadId: thread, expectedTurnId, input: input(questionReply(id, q.title, answer)) },
+          (result) => ack(result?.turnId === expectedTurnId), () => ack(false))
+      }))
+    }
+    return valid
+  }
   /** the turn is over: let the server exit (EOF), and make sure it does */
   const finish = () => {
     if (over) return
     over = true
+    closeCards()
     child.stdin.end()
     setTimeout(() => child.exitCode == null && killTree(child), 3000).unref()
   }
 
   o.signal.addEventListener('abort', () => {
+    closeCards()
     if (turnId && thread) call('turn/interrupt', { threadId: thread, turnId }).catch(() => {})
     else killTree(child)
     setTimeout(() => child.exitCode == null && killTree(child), 3000).unref()
@@ -296,6 +332,7 @@ export function runCodex(o: RunOptions): Promise<void> {
   const turn = async (text: string, images?: string[], skill?: RunOptions['skill']) => {
     const collaborationMode = { mode: o.mode === 'plan' ? 'plan' : 'default', settings: { model, reasoning_effort: o.effort || null, developer_instructions: null } }
     turnOver = false
+    turnId = undefined
     turnId = (await call('turn/start', { threadId: thread, input: input(text, images, skill), effort: o.effort, serviceTier: o.fast === undefined ? undefined : o.fast ? 'priority' : 'default', collaborationMode })).turn.id
   }
   const fail = (err: Error) => {
@@ -365,6 +402,7 @@ export function runCodex(o: RunOptions): Promise<void> {
   /** The turn is over: an action allowed only now gets one more turn to run in; a plan is offered; else the chat's turn ends. */
   const completed = async (done: any, proposed: string) => {
     turnOver = true
+    closeCards()
     const late = (await Promise.all(overrides)).some(Boolean)
     overrides.clear()
     if (o.signal.aborted) return finish()
@@ -377,14 +415,20 @@ export function runCodex(o: RunOptions): Promise<void> {
 
   const notify = (method: string, p: any) => {
     const it = p?.item
-    if (method === 'turn/started') turnId = p.turn.id
+    if (method === 'turn/started') {
+      if (turnId && turnId !== p.turn.id) closeCards()
+      turnId = p.turn.id
+    } else if (method === 'item/started' && it?.type === 'agentMessage' && it.delivery === 'async' && it.id && it.questions?.length) structured.add(it.id)
     else if (method === 'item/started' && it && !SILENT.has(it.type)) {
       const tool = itemTool(it)
       summaries.set(it.id, tool.summary)
       o.emit({ t: 'tool_start', id: it.id, ...tool })
     } else if (method === 'item/completed' && it) {
-      if (it.type === 'agentMessage') { if (!o.signal.aborted && it.text?.trim()) o.emit({ t: 'text', text: it.text }) }
-      else if (it.type === 'plan') plan = it.text ?? ''
+      if (it.type === 'agentMessage') {
+        if (questions(it, p.turnId)) structured.add(it.id)
+        else if (!o.signal.aborted && it.text?.trim()) o.emit({ t: 'text', text: it.text })
+        if (streaming === it.id) streaming = undefined
+      } else if (it.type === 'plan') plan = it.text ?? ''
       else if (!SILENT.has(it.type)) {
         const out = String(it.aggregatedOutput ?? '').trim()
         const ok = (it.status !== 'failed' && it.status !== 'declined' && (it.exitCode == null || it.exitCode === 0)) || (it.type === 'commandExecution' && lookupMiss(shell(it.command), it.exitCode))
@@ -392,7 +436,10 @@ export function runCodex(o: RunOptions): Promise<void> {
         o.emit({ t: 'tool_result', id: it.id, ok, summary })
       }
     } else if (method === 'item/agentMessage/delta') {
-      if (!o.signal.aborted && typeof p?.delta === 'string') o.onTextDelta?.(p.delta)
+      if (!o.signal.aborted && !structured.has(p.itemId) && typeof p?.delta === 'string') {
+        streaming = p.itemId
+        o.onTextDelta?.(p.delta)
+      }
     } else if (method === 'turn/plan/updated' && Array.isArray(p?.plan)) o.emit({ t: 'steps', items: p.plan.map((x: any) => planStep(String(x.step ?? ''), x.status)) })
     else if (method === 'thread/tokenUsage/updated') {
       lastInput = p.tokenUsage?.last?.inputTokens ?? lastInput
@@ -401,6 +448,7 @@ export function runCodex(o: RunOptions): Promise<void> {
     else if (method === 'item/autoApprovalReview/completed' && (p?.review?.status === 'denied' || p?.review?.status === 'timedOut')) denied(p)
     else if (method === 'guardianWarning' && p?.message && !NOISE.test(p.message)) o.emit({ t: 'notice', text: p.message })
     else if (method === 'turn/completed') {
+      if (turnOver || (p.turn.id && turnId && p.turn.id !== turnId)) return
       const proposed = plan
       plan = ''
       void completed(p.turn, proposed)
@@ -443,11 +491,13 @@ export function runCodex(o: RunOptions): Promise<void> {
   return new Promise((resolve) => {
     start().catch(fail)
     child.on('error', (err) => {
+      closeCards()
       over = true
       o.emit({ t: 'error', text: t('Could not start codex: {error}. Is it installed and on PATH?', { error: err.message }) })
       resolve()
     })
     child.on('close', () => {
+      closeCards()
       waiting.forEach((w) => w.reject(new Error('codex exited')))
       // read after exit so Codex has flushed its log
       for (const w of (thread && readLimits(codexHome(o.account), thread)) || [])

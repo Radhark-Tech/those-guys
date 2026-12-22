@@ -3,13 +3,14 @@ import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { codexSkills, expandCodexSkill, runCodex } from './codex'
+import { answerAsync, openAsync, questionReply } from './asyncQuestions'
 import type { Live, RunOptions } from './claude'
 import type { AgentEvent } from '../../shared/types'
 
 vi.mock('../../sidecar/host', () => ({ app: { path: () => '/nonexistent/tg-codex-test' } })) // no data folder: every store.load is a missing file
 vi.mock('node:child_process', async (original) => ({ ...await original<typeof import('node:child_process')>(), spawn: vi.fn() }))
 
-function server(result: (request: any) => unknown) {
+function server(result: (request: any) => unknown, manualSteer = false) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null as number | null, kill: vi.fn() })
   const requests: any[] = []
   child.kill.mockImplementation(() => {
@@ -23,6 +24,7 @@ function server(result: (request: any) => unknown) {
   child.stdin.on('data', (data) => {
     const request = JSON.parse(data.toString())
     requests.push(request)
+    if (manualSteer && request.method === 'turn/steer') return
     if (request.id != null) queueMicrotask(() => child.stdout.write(JSON.stringify({ id: request.id, result: result(request) }) + '\n'))
   })
   vi.mocked(spawn).mockReturnValue(child as any)
@@ -115,8 +117,8 @@ test('a Codex turn and a live steer send explicit skill inputs and keep images a
 })
 
 /** a Codex turn against the fake server; `say` writes a server message, `asked` are the chat's permission prompts */
-function turnWith(over: Partial<RunOptions>) {
-  const { child, requests } = server((r) => r.method === 'thread/start' ? { thread: { id: 'thread' } } : r.method === 'turn/start' ? { turn: { id: 'turn' } } : {})
+function turnWith(over: Partial<RunOptions>, manualSteer = false) {
+  const { child, requests } = server((r) => r.method === 'thread/start' ? { thread: { id: 'thread' } } : r.method === 'turn/start' ? { turn: { id: 'turn' } } : {}, manualSteer)
   const events: AgentEvent[] = []
   const asked: string[] = []
   const done = runCodex({
@@ -199,6 +201,140 @@ test('Codex asking for more permissions or passing on an MCP approval asks in th
     expect((await reply(92)).result).toEqual({ action: 'decline', content: null, _meta: null })
     expect(asked).toEqual(['Install deps · network access', 'Allow create_issue?'])
     expect(events).toContainEqual({ t: 'notice', text: "linear asked for input this app can't show yet, so it was declined: Which team?" })
+  } finally {
+    child.kill()
+    await done
+  }
+})
+
+// Anonymized 2026-12-22 rollouts 10-25-35:125 and 07-11-19:1471 in app-server casing.
+const examples = [
+  { title: 'Se o plano terminar com a pergunta aberta, como proceder?', options: ['Aguardar a resposta ou descarte', 'Mostrar o plano imediatamente'] },
+  { title: 'Qual formato você prefere para o backend?', options: ['Reusar o canal com dois jobs', 'Separar o agendador com dois jobs', 'Manter os cinco comandos'] },
+]
+function interactive(over: Partial<RunOptions> = {}, observe?: (e: AgentEvent) => void) {
+  const log: AgentEvent[] = []
+  const emit = (e: AgentEvent) => { observe?.(e); log.push(e) }
+  const turn = turnWith({ emit, onAsyncQuestion: (...args) => openAsync(emit, ...args), ...over }, true)
+  return { ...turn, log, cards: () => log.filter((e) => e.t === 'question'), steers: () => turn.requests.filter((r) => r.method === 'turn/steer') }
+}
+
+test.each(['plan', 'auto'] as const)('structured questions in %s are independent, replay-safe, and committed only after ACK', async (mode) => {
+  const deltas: string[] = []
+  const { started, say, log, cards, steers, child, done } = interactive({ mode, onTextDelta: (text, reset) => deltas.push(reset ? 'reset' : text) })
+  try {
+    await started()
+    const example = examples[mode === 'plan' ? 0 : 1]
+    const text = [example.title, ...example.options.map((o) => '- ' + o)].join('\n')
+    const item = { type: 'agentMessage', id: 'call_demo', phase: 'final_answer', delivery: 'async', questions: [example], text }
+    const complete = (item: object) => say({ method: 'item/completed', params: { turnId: 'turn', item } })
+    if (mode === 'plan') say({ method: 'item/started', params: { item } })
+    say({ method: 'item/agentMessage/delta', params: { itemId: item.id, delta: text } })
+    complete(item)
+    complete(item)
+    complete({ ...item, id: 'mixed', questions: [null, { title: ' ' }, { title: example.title, options: null }, example] })
+    complete({ type: 'agentMessage', id: 'markdown', text })
+    await vi.waitFor(() => expect(cards()).toHaveLength(3))
+    expect(deltas).toEqual(mode === 'plan' ? [] : [text, 'reset'])
+    expect(log.filter((e) => e.t === 'text')).toEqual([{ t: 'text', text }])
+    const [a, b, c] = cards()
+    expect(a.questions[0].options.map((o) => o.label)).toEqual(example.options)
+    expect(b.questions[0].options).toEqual([])
+    expect(b.questionItemId).toBe('["request_user_input_async","mixed",2]')
+    expect(c.questionItemId).toBe('["request_user_input_async","mixed",3]')
+    const reply = { [example.title]: example.options[1] }
+    const first = answerAsync(a.reqId, reply)
+    const other = answerAsync(b.reqId, { [example.title]: '/custom' })
+    expect(await answerAsync(a.reqId, reply)).toBe(false)
+    expect(steers()).toHaveLength(2)
+    expect(log.some((e) => e.t === 'question_done')).toBe(false)
+    expect(steers()[0].params).toEqual({ threadId: 'thread', expectedTurnId: 'turn', input: [{ type: 'text', text_elements: [], text:
+      '<send_user_message_question_reply>\n' + JSON.stringify([{ answer: example.options[1], question: example.title, questionItemId: '["request_user_input_async","call_demo",0]' }]) + '\n</send_user_message_question_reply>' }] })
+    say({ id: steers()[1].id, result: { turnId: 'turn' } })
+    say({ id: steers()[0].id, error: { message: 'declined' } })
+    expect(await first).toBe(false)
+    expect(await other).toBe(true)
+    expect(log.filter((e) => e.t === 'question_done')).toEqual([{ t: 'question_done', reqId: b.reqId, answers: { [example.title]: '/custom' } }])
+    expect(await answerAsync(c.reqId, null)).toBe(true)
+    const retry = answerAsync(a.reqId, reply)
+    say({ id: steers()[2].id, result: { turnId: 'turn' } })
+    say({ method: 'turn/completed', params: { turn: { status: 'completed' } } })
+    expect(await retry).toBe(true)
+    await done
+    expect(log).toContainEqual({ t: 'question_done', reqId: a.reqId, answers: reply })
+    expect(log).toContainEqual({ t: 'question_done', reqId: c.reqId, answers: null, discarded: true })
+    expect(JSON.stringify(log)).not.toContain('send_user_message_question_reply')
+    expect(await answerAsync(a.reqId, reply)).toBe(false)
+  } finally {
+    if (child.exitCode == null) child.kill()
+    await done
+  }
+})
+
+test.each(['plan', 'abort', 'disconnect'])('pending answers expire on %s without delivery or blocking approval', async (end) => {
+  const ctrl = new AbortController()
+  const askPlan = vi.fn(async () => ({ mode: 'auto' as const }))
+  const { started, say, cards, child, done, log } = interactive({ signal: ctrl.signal, mode: 'plan', askPlan })
+  try {
+    await started()
+    say({ method: 'item/completed', params: { item: { type: 'agentMessage', id: 'x', delivery: 'async', questions: [{ title: 'Q' }] } } })
+    await vi.waitFor(() => expect(cards()).toHaveLength(1))
+    const { reqId } = cards()[0]
+    const pending = answerAsync(reqId, { Q: 'answer' })
+    if (end === 'abort') ctrl.abort()
+    if (end === 'disconnect') child.kill()
+    else {
+      say({ method: 'item/completed', params: { item: { type: 'plan', text: 'proposal' } } })
+      say({ method: 'turn/completed', params: { turn: { status: 'completed' } } })
+    }
+    await done
+    expect(await pending).toBe(false)
+    expect(await answerAsync(reqId, { Q: 'late' })).toBe(false)
+    expect(log[1]).toEqual({ t: 'question_done', reqId, answers: null })
+    expect(askPlan).toHaveBeenCalledTimes(end === 'plan' ? 1 : 0)
+  } finally {
+    if (child.exitCode == null) child.kill()
+    await done
+  }
+})
+
+test('Codex native reply limits use UTF-8 and keep the answer unchanged', () => {
+  expect(questionReply('é'.repeat(257), 'A\r\nB', 'x\ny')).toBe('> A  B\n\nx\ny')
+  const payload = JSON.parse(questionReply('é'.repeat(256), 'a' + 'é'.repeat(256), 'answer').split('\n')[1])
+  expect(payload[0].question).toBe('a' + 'é'.repeat(255))
+})
+
+test('sync requests still respond by tool id, while stale structured events cannot open a card', async () => {
+  const askQuestions = vi.fn(async () => ({ Q: 'yes' }))
+  const { say, started, child, done, requests, log } = interactive({ askQuestions })
+  try {
+    await started()
+    const item = { type: 'agentMessage', id: 'old', text: 'Q\n- yes', questions: [{ title: 'Q', options: ['yes'] }] }
+    say({ method: 'item/completed', params: { turnId: 'previous', item: { ...item, delivery: 'async' } } })
+    say({ method: 'item/completed', params: { turnId: 'turn', item } })
+    say({ id: 901, method: 'item/tool/requestUserInput', params: { questions: [{ id: 'sync', question: 'Q', header: 'H' }] } })
+    await vi.waitFor(() => expect(requests).toContainEqual({ id: 901, result: { answers: { sync: { answers: ['yes'] } } } }))
+    expect(log).toEqual([{ t: 'text', text: item.text }])
+    expect(askQuestions).toHaveBeenCalledOnce()
+  } finally {
+    child.kill()
+    await done
+  }
+})
+
+test('reset the matching preview before flushing a card and leave other streams alone', async () => {
+  const order: string[] = []
+  const { started, say, child, done } = interactive({ onTextDelta: (s, reset) => order.push(reset ? 'reset' : s) },
+    (e) => { if (e.t === 'question') order.push(e.questions[0].question) })
+  try {
+    await started()
+    const delta = (id: string) => say({ method: 'item/agentMessage/delta', params: { itemId: id, delta: id } })
+    const question = (id: string) => say({ method: 'item/completed', params: { item: { type: 'agentMessage', id, delivery: 'async', questions: [{ title: id + '?' }] } } })
+    delta('first')
+    question('first')
+    delta('ordinary')
+    question('second')
+    await vi.waitFor(() => expect(order).toEqual(['first', 'reset', 'first?', 'ordinary', 'second?']))
   } finally {
     child.kill()
     await done

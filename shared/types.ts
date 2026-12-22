@@ -233,8 +233,8 @@ export type AgentEvent =
   | { t: 'tool_result'; id: string; ok: boolean; summary: string; blocked?: true } // blocked: old Antigravity runs, skipped for want of an OK
   | { t: 'permission'; reqId: string; tool: string; summary: string; role?: string; forever?: true } // role: a team worker's, asked in its orchestrator's chat
   | { t: 'permission_done'; reqId: string; decision: PermissionDecision }
-  | { t: 'question'; reqId: string; questions: Question[]; ship?: boolean; blocked?: unknown } // blocked: an old Antigravity end-of-turn card, not shown
-  | { t: 'question_done'; reqId: string; answers: Record<string, string> | null } // null = dismissed
+  | { t: 'question'; reqId: string; questions: Question[]; questionItemId?: string; ship?: boolean; blocked?: unknown } // blocked: an old Antigravity end-of-turn card, not shown
+  | { t: 'question_done'; reqId: string; discarded?: boolean; answers: Record<string, string> | null } // null = dismissed
   | { t: 'plan'; reqId: string; plan: string }
   | { t: 'steps'; items: PlanStep[] } // the agent's own plan, whole, each time it changes: Claude's todos, Codex's and OpenCode's plan
   | { t: 'plan_done'; reqId: string; reply: PlanReply }
@@ -293,6 +293,17 @@ export type LogEntry =
   /** The chat went on in a fresh session, briefed: from here the model knows only `brief` and what follows. `ctx`: how full it was; `auto`: at the threshold set in Settings; `from`: the chat it was handed from, when this one started from another's brief. */
   | { t: 'handoff'; brief: string; ctx: number; auto?: true; from?: string; ts: number }
   | ({ ts: number } & AgentEvent)
+
+/** A replayed or truncated log has no live turn to answer its orphaned async questions. */
+export function closeOrphanQuestions(entries: LogEntry[]) {
+  const done = new Set(entries.flatMap((e) => e.t === 'question_done' ? [e.reqId] : []))
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i]
+    if (e.t === 'question' && e.questionItemId && !done.has(e.reqId))
+      entries.splice(i + 1, 0, { t: 'question_done', reqId: e.reqId, answers: null, ts: e.ts })
+  }
+  return entries
+}
 
 export interface ChatMeta {
   id: string

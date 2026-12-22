@@ -5,6 +5,7 @@ import { useApp, get, set, acctIcon, modelLabel, effortLabel, defaultModel, show
 import { MicToggle } from '../meetings/MicToggle'
 import { hydrateMeeting, onEvent, loadChat, send, steer, recordEvent, applyTheme, applyDark, applyLight } from '../state/actions'
 import { CAL, VIDEO, hm, who } from '../meetings/Calendar'
+import { useQuestionDrafts } from '../AsyncQuestion'
 import { Transcript } from '../panes/ChatPane'
 import { call, errText } from '../api'
 import { noAutocorrect } from '../ui'
@@ -197,6 +198,7 @@ function MeetingBar({ model, pick }: { model: ModelChoice | null; pick: (m: Mode
   const [open, setOpenState] = useState(() => localStorage.getItem(OPEN_KEY) === '1')
   const setOpen = (v: boolean) => (localStorage.setItem(OPEN_KEY, v ? '1' : ''), setOpenState(v))
   const [meta, setMeta] = useState<Meeting | null>(null)
+  const liveChat = useState<string | null>(null)
   const draft = useState('') // the question being typed: here, so shrinking the card keeps it
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
@@ -208,7 +210,7 @@ function MeetingBar({ model, pick }: { model: ModelChoice | null; pick: (m: Mode
   const status = live.status === 'starting' ? t('Starting…') : live.status === 'installing' ? t('Getting the speech model ready…') : live.status === 'stopping' ? t('Saving…') : null
   const time = meta ? clock(now - meta.startedAt) : ''
   return open
-    ? <MeetingCard model={model} pick={pick} meta={meta} now={now} draft={draft} close={() => setOpen(false)} />
+    ? <MeetingCard model={model} pick={pick} meta={meta} now={now} liveChat={liveChat} draft={draft} close={() => setOpen(false)} />
     : <Pill now={now} time={time} alert={!!alert} status={status} open={() => setOpen(true)} />
 }
 
@@ -249,14 +251,14 @@ function Pill({ now, time, alert, status, open }: { now: number; time: string; a
   )
 }
 
-function MeetingCard({ model, pick, meta, now, draft: [text, setText], close }: { model: ModelChoice | null; pick: (m: ModelChoice) => void; meta: Meeting | null; now: number; draft: [string, (s: string) => void]; close: () => void }) {
+function MeetingCard({ model, pick, meta, now, liveChat: [chatId, setChatId], draft: [text, setText], close }: { model: ModelChoice | null; pick: (m: ModelChoice) => void; meta: Meeting | null; now: number; liveChat: [string | null, (id: string) => void]; draft: [string, React.Dispatch<React.SetStateAction<string>>]; close: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const ta = useRef<HTMLTextAreaElement>(null)
   useFit(ref)
   const live = useApp((s) => s.meetLive)!
   const toast = useApp((s) => s.toast)
-  const [chatId, setChatId] = useState<string | null>(null)
   const chat = useApp((s) => (chatId ? s.chats[chatId] : undefined))
+  useQuestionDrafts(chat?.entries, setText)
   const [menu, setMenu] = useState<'model' | 'lang' | null>(null)
   const [lang, setLang] = useState<MeetingLang | null>(null) // switched here; else the meeting's
   useEffect(() => {

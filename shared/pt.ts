@@ -2425,6 +2425,7 @@ export const PT: Record<string, string> = {
   'Summarize now': 'Resumir agora',
   'The summary didn’t come out: {error}': 'O resumo não saiu: {error}',
   'Other agent…': 'Outro agente…',
+  'Answer not sent.': 'Resposta não enviada.',
   'Try again': 'Tentar de novo',
   'Not summarized on its own: {label} is summarized by hand.': 'Não resumida sozinha: {label} é resumida no manual.',
   'Not summarized on its own: it was short.': 'Não resumida sozinha: foi curta.',
