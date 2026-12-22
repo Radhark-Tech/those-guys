@@ -6,8 +6,9 @@ import { load, save } from '../store'
 
 /** Until the SDK has reported an account's models (first launch, offline): these, and their context windows after. */
 export const CLAUDE: ModelInfo[] = [
-  { id: 'claude-opus-5-5', label: 'Opus 5.5', description: 'Most capable. Big refactors, hard bugs', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
-  { id: 'claude-opus-5', label: 'Opus 5', description: 'Previous Opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
+  { id: 'claude-opus-5-6', label: 'Opus 5.6', description: 'Most capable. Big refactors, hard bugs', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5', description: 'Previous Opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
+  { id: 'claude-opus-5', label: 'Opus 5', description: 'Older Opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
   { id: 'claude-opus-4-8', label: 'Opus 4.8', description: 'Older Opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
   { id: 'claude-opus-4-7', label: 'Opus 4.7', description: 'Older Opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
   { id: 'claude-opus-4-6', label: 'Opus 4.6', description: 'Older Opus', efforts: ['low', 'medium', 'high', 'max'], contextWindow: 1_000_000 },

@@ -1,6 +1,6 @@
 {
   "name": "those-guys",
-  "version": "0.97.2",
+  "version": "0.97.3",
   "private": true,
   "description": "A developer super app: terminal-native chats across your Claude and Codex accounts, your own shells, and the code, in one window.",
   "type": "module",
@@ -23,7 +23,7 @@
     "sync-version": "bun scripts/sync-version.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.330",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.355",
     "@codingame/monaco-vscode-api": "37.1.0",
     "@codingame/monaco-vscode-bat-default-extension": "37.1.0",
     "@codingame/monaco-vscode-clojure-default-extension": "37.1.0",

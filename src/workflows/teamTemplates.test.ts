@@ -9,6 +9,10 @@ const [review, , bugs] = TEMPLATES
 const seats = (x: ReturnType<typeof fromTemplate>) => [x.model, ...x.workers.map((w) => w.model)].map((m) => `${m.accountId} ${m.model} ${m.effort}`)
 
 describe('team templates', () => {
+  it('prefers Opus 5.6 when the account also offers 5.5', () => {
+    const updated = { ...claude, models: [...claude.models, { ...claude.models[0], id: 'claude-opus-5-6' }] }
+    expect(fromTemplate(review, [updated]).model.model).toBe('claude-opus-5-6')
+  })
   it('send review to the other provider when both are there', () => {
     expect(seats(fromTemplate(review, [claude, codex]))).toEqual(['c1 claude-opus-5-5 high', 'c1 claude-opus-5-5 high', 'x1 default xhigh'])
   })

@@ -11,7 +11,7 @@ export interface Template { name: string; blurb: string; lead: Seat; workers: (O
 
 /** The first id the account offers wins, else its default. ponytail: pinned ids, add the new ones as models ship. */
 const MODELS: Record<string, string[]> = {
-  opus: ['claude-opus-5-5', 'claude-opus-5'],
+  opus: ['claude-opus-5-6', 'claude-opus-5-5', 'claude-opus-5'],
   fable: ['claude-fable-5-1', 'claude-fable-5'],
   sonnet: ['claude-sonnet-5-5', 'claude-sonnet-5'],
   astra: ['gpt-6-astra'],
