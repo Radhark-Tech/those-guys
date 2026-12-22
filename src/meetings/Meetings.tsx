@@ -1,6 +1,7 @@
 import { hot, hint } from '../shortcuts'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
 import { useApp, set, acct, acctLogo, effortLabel, modelLabel, defaultModel, shown, toast, useVisible } from '../state/store'
+import { MicToggle } from './MicToggle'
 import { openMeeting, refreshMeetings, startMeeting, resumeMeeting, meetingChat, loadChat, askMeetings, send, steer, TEMPLATE_KEY } from '../state/actions'
 import { popAt, closePop, confirmDlg, menuAt, NewButton, viewImages, CallEnded, useUi } from '../ui'
 import { useShallow } from 'zustand/react/shallow'
@@ -11,7 +12,7 @@ import DOMPurify from 'dompurify'
 import { marked as mdHtml } from 'marked'
 import { bubbles, fromNotes, lineAt } from './bubbles'
 import { lineCuts, useAudio, WAVE, type Cut } from './Audio'
-import { again, labelStats } from './launcher'
+import { again, labelStats, recordingSetup, type RecordingMode } from './launcher'
 import { tint, TINTS, labelColor, setLabelColor, ComingUp, CalendarSettings, EventLine, EventNotes, useNow, record, hm, pick, CAL, VIDEO, MIC } from './Calendar'
 import { Home, AskIcon, allMeetings, type Scope } from './Ask'
 import { ShareMeeting, ImportButton, useImportDrop, SHARE } from './Share'
@@ -53,9 +54,9 @@ const Meter = ({ me, v, room }: { me?: boolean; v: number; room?: boolean }) => 
   </span>
 )
 /** `room`: in person, the microphone is the whole meeting. */
-const Meters = ({ room }: { room?: boolean }) => {
+const Meters = ({ room, muted }: { room?: boolean; muted?: boolean }) => {
   const l = useApp((s) => s.meetLevel)
-  return <span className="meters"><Meter me room={room} v={l.me} />{!room && <Meter v={l.them} />}</span>
+  return <span className="meters">{!muted && <Meter me room={room} v={l.me} />}{!room && <Meter v={l.them} />}</span>
 }
 /* ---------- labels: who a meeting is for ---------- */
 
@@ -568,15 +569,19 @@ export function MeetingsView() {
 }
 
 /** The meeting being recorded: which mic is "me", switchable without stopping. */
-function LiveMic({ mic }: { mic: string }) {
+function LiveMic({ mic, muted }: { mic: string; muted: boolean }) {
   const [mics, setMics] = useState<MicList | null>(null)
   // asked again on focus: headsets and iPhones come and go
   const loadMics = () => void call('meetings:mics').then(setMics).catch(() => {})
   useEffect(loadMics, [])
   const fallback = mics?.list.find((m) => m.uid === mics.default)?.name
   return (
-    <select className="mmic" title={t('Your microphone: switch it without stopping')} value={mic} onFocus={loadMics} onChange={(e) => void call('meetings:mic', e.target.value || undefined)}>
+    <select className="mmic" aria-label={t('Microphone input')} title={muted ? t('Choose a microphone for when you turn it on') : t('Your microphone: switch it without stopping')} value={mic} onFocus={loadMics} onChange={(e) => {
+      const uid = e.target.value
+      void call('meetings:mic', uid || undefined).then(() => keep(MIC_KEY, uid)).catch((err) => toast(errText(err)))
+    }}>
       <option value="">{fallback ?? t('System default')}</option>
+      {mic && !mics?.list.some((m) => m.uid === mic) && <option disabled value={mic}>{mic}</option>}
       {mics?.list.map((m) => <option key={m.uid} value={m.uid}>{m.name}</option>)}
     </select>
   )
@@ -619,12 +624,14 @@ function Start({ title: initial }: { title?: string }) {
   const [lang, setLang] = useState<MeetingLang | null>(null) // null: the label's last, else the last used
   const [busy, setBusy] = useState(false)
   const [mics, setMics] = useState<MicList | null>(null)
+  const [mode, setMode] = useState<RecordingMode | null>(null)
+  const setup = useApp((s) => s.meetSel)
   const [mic, setMic] = useState(() => stored<string>(MIC_KEY) ?? '')
   const [label, setLabel] = useState('')
   const labels = useLabels()
   const tpls = useTemplates()
   const [tpl, setTpl] = useState<string | null>(null) // null: the label's default
-  const [room, setRoom] = useState<boolean | null>(null) // null: an event with guests and no call link looks in person
+  useEffect(() => setMode(null), [setup])
   const [people, setPeople] = useState<string[] | null>(null) // the others in the room; null: the event's guests
   const [adding, setAdding] = useState('')
   const line = useRef<HTMLInputElement>(null)
@@ -665,6 +672,7 @@ function Start({ title: initial }: { title?: string }) {
   const runsOn = new Set(runs.map((m) => m.title.trim().toLowerCase()))
   const soon = new Set(next.map((e) => e.title.trim().toLowerCase()))
   const fill = (m: Meeting) => {
+    setMode(null)
     dirty.current = true
     setFilled(null)
     setTitle(m.title), setLabel(m.label ?? ''), setTpl(m.template ?? 'auto'), setLang(m.lang)
@@ -673,7 +681,7 @@ function Start({ title: initial }: { title?: string }) {
   // asked again on focus: headsets and iPhones come and go
   const loadMics = () => void call('meetings:mics').then(setMics).catch(() => {})
   useEffect(loadMics, [])
-  const picked = mics?.list.some((m) => m.uid === mic) ? mic : '' // a mic that's gone falls back to the default
+  const { picked, inRoom, micMuted } = recordingSetup(mode, used, mic, mics)
   const fallback = mics?.list.find((m) => m.uid === mics.default)?.name
   // its audio: kept unless Settings → Meetings says otherwise, or this one does
   const audioPref = useMeetAudio()
@@ -686,7 +694,7 @@ function Start({ title: initial }: { title?: string }) {
     keep(LANG_KEY, langNow)
     keep(MIC_KEY, picked)
     if (tplNow) keepTemplate(lab, tplNow.id)
-    await startMeeting(title, langNow, picked || undefined, lab || undefined, used?.key, undefined, tplNow?.id, inRoom ? [...inIt, ...(typed ? [typed] : [])] : undefined, canKeepAudio ? audioOn : undefined) // an event's prepped notes take the recording (main)
+    await startMeeting(title, langNow, picked || undefined, lab || undefined, used?.key, undefined, tplNow?.id, inRoom ? [...inIt, ...(typed ? [typed] : [])] : undefined, canKeepAudio ? audioOn : undefined, !inRoom && micMuted) // an event's prepped notes take the recording (main)
     setBusy(false)
   }
   const back = () => (closePop(), line.current?.focus())
@@ -696,7 +704,6 @@ function Start({ title: initial }: { title?: string }) {
   // named guests; a nameless one by their email, unless it looks like a group or list
   const guests = (e?: CalEvent) => e?.attendees.filter((a) => a.name?.trim() || !GROUP.test(a.email.split('@')[0])).map(personName) ?? []
   const names = guests(used ?? last?.event)
-  const inRoom = room ?? !!(used && !used.meetUrl && used.attendees.length)
   const inIt = people ?? guests(used)
   const known = useMemo(() => [...new Set(ms.flatMap((m) => [...(m.room ?? []), ...guests(m.event)]))].slice(0, 80), [ms]) // offered while typing a name
   const add = () => {
@@ -752,8 +759,8 @@ function Start({ title: initial }: { title?: string }) {
                 onClick={() => setLang(langNow === 'pt-BR' ? 'en-US' : 'pt-BR')}>
                 <Icon d={GLOBE} />{MEETING_LANGS[langNow]}
               </button>
-              <button className="mlck" aria-pressed={inRoom} title={inRoom ? t('In person: one microphone hears everyone, and the names go on the transcript afterwards, from what was said. Click if it’s a call.') : t('A call: the others are what this computer plays, you are your microphone. Click if everyone is in the room.')}
-                onClick={() => setRoom(!inRoom)}>
+              <button className="mlck" aria-pressed={inRoom} title={inRoom ? t('In person: one microphone hears everyone, and the names go on the transcript afterwards, from what was said. Click if it’s a call.') : micMuted ? t('A call: only system audio is recorded. Click if everyone is in the room.') : t('A call: the others are what this computer plays, you are your microphone. Click if everyone is in the room.')}
+                onClick={() => setMode(inRoom ? 'call' : 'room')}>
                 <Icon d={inRoom ? USERS : ONCALL} />{inRoom ? t('In the room') : t('On a call')}
               </button>
               {canKeepAudio && (
@@ -763,15 +770,19 @@ function Start({ title: initial }: { title?: string }) {
                 </button>
               )}
               {/* ponytail: no level meter, meetingd only hears a mic while recording; add a monitor mode to it for a live meter */}
-              <label className="mlck mic" title={picked ? t('Read straight from this mic, without echo cancellation: wear headphones if the others come out of the speakers.') : isWin ? t('Follows the Windows input setting, without echo cancellation: wear headphones if the others come out of the speakers.') : t('Follows the Mac’s input setting, with echo cancellation.')}>
-                {MIC}
-                <select value={picked} onFocus={loadMics} onChange={(e) => setMic(e.target.value)}>
-                  <option value="">{t('System default')}{fallback ? ` · ${fallback}` : ''}</option>
-                  {mics?.list.map((m) => <option key={m.uid} value={m.uid}>{m.name}</option>)}
-                </select>
-              </label>
+              <div className="mic-controls">
+                {!inRoom && <MicToggle muted={micMuted} disabled={busy || !!liveId} change={(muted) => setMode(muted ? 'muted' : 'call')} />}
+                <label className="mlck mic" title={!inRoom && micMuted ? t('Choose a microphone for when you turn it on') : picked ? t('Read straight from this mic, without echo cancellation: wear headphones if the others come out of the speakers.') : isWin ? t('Follows the Windows input setting, without echo cancellation: wear headphones if the others come out of the speakers.') : t('Follows the Mac’s input setting, with echo cancellation.')}>
+                  {inRoom && MIC}
+                  <select aria-label={t('Microphone input')} value={picked} onFocus={loadMics} onChange={(e) => setMic(e.target.value)}>
+                    {!mics && mic && <option value={mic}>{mic}</option>}
+                    <option value="">{t('System default')}{fallback ? ` · ${fallback}` : ''}</option>
+                    {mics?.list.map((m) => <option key={m.uid} value={m.uid}>{m.name}</option>)}
+                  </select>
+                </label>
+              </div>
               <span className="grow" />
-              <button className="btn crec" disabled={busy || !!liveId || !canRecordMeetings} title={!canRecordMeetings ? t('Recording needs the Mac app for now') : audioOn ? (inRoom ? t('Records the room through your microphone. The audio stays on this Mac.') : t('Records what this Mac plays (the others) and your microphone (you). Nothing joins the call, and the audio stays on this Mac.')) : inRoom ? t('Records the room through your microphone. The audio isn’t kept.') : isWin ? t('Records what this PC plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.') : t('Records what this Mac plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.')} onClick={() => void go()}>
+              <button className="btn crec" disabled={busy || !!liveId || !canRecordMeetings} title={!canRecordMeetings ? t('Recording needs the Mac app for now') : !inRoom && micMuted ? (audioOn ? t('Records only system audio. The audio stays on this Mac.') : t('Records only system audio. The audio isn’t kept.')) : audioOn ? (inRoom ? t('Records the room through your microphone. The audio stays on this Mac.') : t('Records what this Mac plays (the others) and your microphone (you). Nothing joins the call, and the audio stays on this Mac.')) : inRoom ? t('Records the room through your microphone. The audio isn’t kept.') : isWin ? t('Records what this PC plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.') : t('Records what this Mac plays (the others) and your microphone (you). Nothing joins the call, and the audio isn’t kept.')} onClick={() => void go()}>
                 {prep ? t('Record into Prep notes') : t('Start recording')}<kbd><Icon d={ENTER} /></kbd>
               </button>
             </div>
@@ -1470,7 +1481,7 @@ function Detail({ m }: { m: Meeting }) {
           }}>{shown(m.title)}</b>
         <button className="mchip" style={tint(m.label)} title={t('Who this meeting is for')} onClick={(e) => popAt(e.currentTarget, <LabelEdit m={m} />)}>{m.label ? shown(m.label) : t('Add label')}</button>
         <small className={live ? 'mrec' : ''}>{live && <span className="led busy" style={{ ['--sc' as any]: 'var(--err)' }} />}{status}{live?.status === 'recording' && <Elapsed from={m.startedAt} />}</small>
-        {live?.status === 'recording' && <Meters room={!!m.room} />}
+        {live?.status === 'recording' && <Meters room={!!m.room} muted={!m.room && live.micMuted} />}
         <span className="grow" />
         {m.event && <EventLine e={m.event} on={m.onEvent} />}
       </div>
@@ -1480,7 +1491,7 @@ function Detail({ m }: { m: Meeting }) {
       )}
       {live?.speechNotice && <div className="wban info" role="status">{live.speechNotice}</div>}
       {live && (live.warn || live.status === 'installing') && (
-        <div className="wban warn">{live.warn ?? t('Getting the {lang} speech model ready. The first time downloads it, which can take a minute.', { lang: MEETING_LANGS[m.lang] })}</div>
+        <div className="wban warn">{live.warn || t('Getting the {lang} speech model ready. The first time downloads it, which can take a minute.', { lang: MEETING_LANGS[m.lang] })}</div>
       )}
       {!live && <AutoBan m={m} model={model} has={hasSummary} summarize={summarize} pick={pick} />}
       <div className={`wbody mbody${side ? '' : ' solo'}`}>
@@ -1557,7 +1568,10 @@ function Detail({ m }: { m: Meeting }) {
                   {recording && (live.status === 'paused'
                     ? <button className="cb resume" onClick={() => call('meetings:pause', false)}><Icon d={PLAY} />{t('Resume')}</button>
                     : <button className="cb ic mpause" title={t('Pause')} aria-label={t('Pause')} onClick={() => call('meetings:pause', true)}><Icon d={PAUSE} /></button>)}
-                  {recording && <LiveMic mic={live.mic ?? ''} />}
+                  <div className="mic-controls">
+                    {!m.room && <MicToggle live={live} />}
+                    {recording && <LiveMic mic={live.mic ?? ''} muted={!!live.micMuted && !live.room} />}
+                  </div>
                   {recording && canKeepAudio && (
                     <button className={`cb maudl${live.audio ? '' : ' off'}`} aria-pressed={!!live.audio} title={live.audio ? t('The audio is being kept, to hear any line later. Click to stop and throw away what this recording kept.') : t('Only the transcript is kept. Click to keep the audio from here on.')}
                       onClick={() => call('meetings:audioLive', !live.audio).catch((err) => toast(errText(err)))}>

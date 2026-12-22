@@ -493,7 +493,7 @@ export const MEETING_LANGS: Record<MeetingLang, string> = { 'pt-BR': 'Português
 export type MeetingEvent = 'meeting-transcript' | 'meeting-summary'
 /** Input devices by Core Audio uid; `default` is the system default input's uid. */
 export type MicList = { default: string | null; list: { uid: string; name: string }[] }
-export type MeetingState = { id: string; speechNotice?: string; status: 'starting' | 'installing' | 'recording' | 'paused' | 'stopping' | 'stopped' | 'error'; error?: string; /** stopped by itself: the call ended, or no one spoke */ why?: 'call' | 'quiet'; /** the mic picked; '' the system default */ mic?: string; /** its audio is being kept */ audio?: boolean }
+export type MeetingState = { id: string; warn?: string; micMuted?: boolean; room?: boolean; speechNotice?: string; status: 'starting' | 'installing' | 'recording' | 'paused' | 'stopping' | 'stopped' | 'error'; error?: string; /** stopped by itself: the call ended, or no one spoke */ why?: 'call' | 'quiet'; /** the mic picked; '' the system default */ mic?: string; /** its audio is being kept */ audio?: boolean }
 
 /** An open GitHub PR where the user is asked to review or is assigned (main/prs.ts, through gh). */
 export interface Pr {

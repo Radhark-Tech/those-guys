@@ -34,6 +34,10 @@ html.quick .ok { color:var(--ok); display:inline-flex }
 /* the pill: the meeting while you talk; a click opens it up */
 .qpill { display:inline-flex; align-items:center; gap:10px; flex:none; width:max-content; height:40px; padding:0 6px 0 14px; border-radius:20px;
   background:var(--pane); box-shadow:0 1px 4px rgb(0 0 0 / .12), 0 0 0 1px var(--line); font-size:13px; cursor:pointer; user-select:none }
+.qpill:has(.mic-toggle) { padding-left:6px; gap:7px }
+.qpill .mic-toggle { border-radius:15px }
+.qtools .mic-toggle span, .qpill .mic-toggle span { max-width:8em; font-size:11px }
+.qpill .qmic-warn { color:var(--warn); font-weight:700 }
 .qalert { display:contents }
 .qalert.warn .msg { color:var(--warn) }
 .qalert.warn .dot { background:var(--warn); box-shadow:0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent) }

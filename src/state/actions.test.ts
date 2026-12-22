@@ -26,7 +26,7 @@ vi.mock('../panes/terms', () => ({ disposeTerm: () => {} }))
 vi.mock('../look', () => ({ loadLook: async () => {} }))
 vi.mock('./mcp', () => ({ answerMcp: () => {} }))
 vi.mock('../panes/AgentMark', () => ({ AgentLogo: () => null, AgentMark: () => null }))
-import { addPane, boot, focusSide, loadWs, moveTab, onEvent } from './actions'
+import { addPane, boot, focusSide, hydrateMeeting, loadWs, moveTab, onEvent, startMeeting } from './actions'
 import { get, set, useApp, sideSid, isDraft, type AppState, type Workspace } from './store'
 
 const sess = (id: string) => ({ id, name: id, panes: [], tree: null, focus: null })
@@ -146,5 +146,83 @@ describe('bug: events sent while boot loads the workspace are dropped', () => {
     await Promise.all([loadWs('twice'), loadWs('twice')])
     expect(call.mock.calls.filter((c) => c[0] === 'ws:get')).toHaveLength(1)
     expect(get().ws.twice.sessions).toHaveLength(1)
+  })
+})
+
+describe('recording microphone', () => {
+  const id = 'meeting'
+  const status = (status: string, fields = {}) => onEvent('meeting:state', { id, status, ...fields })
+
+  beforeEach(() => {
+    set({ meetLive: null, meetSel: { id: null } })
+    return () => set({ meetLive: null, meetSel: { id: null } })
+  })
+
+  it('sends the setup choice independently of retention and resets on start and append', async () => {
+    call.mockResolvedValueOnce({ id })
+    await startMeeting('Call', 'en-US', 'usb', undefined, 'calendar', undefined, 'tpl', undefined, true, true)
+    expect(call).toHaveBeenLastCalledWith('meetings:start', 'Call', 'en-US', 'usb', undefined, 'calendar', 'tpl', undefined, true, true)
+    expect(get().meetLive).toMatchObject({ micMuted: true, mic: 'usb', status: 'starting' })
+    status('stopped')
+    call.mockResolvedValueOnce({ id })
+    await startMeeting('', 'en-US', 'usb', undefined, undefined, id)
+    expect(call).toHaveBeenLastCalledWith('meetings:resume', id, 'usb')
+    expect(get().meetLive?.micMuted).toBe(false)
+    status('stopped')
+    call.mockResolvedValueOnce({ id })
+    await startMeeting('Fresh', 'en-US')
+    expect(call.mock.lastCall?.at(-1)).toBe(false)
+    expect(get().meetLive?.micMuted).toBe(false)
+    status('stopped')
+    call.mockResolvedValueOnce({ id, room: [] })
+    await startMeeting('Room', 'en-US', undefined, undefined, undefined, undefined, undefined, [], false, true)
+    expect(call.mock.lastCall?.slice(-3)).toEqual([[], false, false])
+    expect(get().meetLive).toMatchObject({ room: true, micMuted: false })
+  })
+
+  it('keeps confirmed capture, partial state and warnings received before the start reply', async () => {
+    call.mockResolvedValueOnce({ id })
+    const start = startMeeting('Call', 'pt-BR')
+    status('recording', { mic: 'usb', micMuted: true, audio: true, room: false })
+    onEvent('meeting:warn', { id, text: 'denied' })
+    onEvent('meeting:segment', { id, who: 'them', text: 'Olá', final: false })
+    status('paused')
+    await start
+    expect(get().meetSel.id).toBe(id)
+    expect(get().meetLive).toMatchObject({ status: 'paused', mic: 'usb', micMuted: true, audio: true, warn: 'denied', vol: { them: 'Olá' } })
+    status('paused', { mic: 'headset', audio: false })
+    status('recording')
+    expect(get().meetLive).toMatchObject({ micMuted: true, mic: 'headset', audio: false })
+    status('recording', { micMuted: false })
+    onEvent('meeting:level', { id, me: 1, them: 0.5 })
+    status('recording', { micMuted: true })
+    expect(get().meetLevel).toEqual({ me: 0, them: 0.5 })
+  })
+
+  it('hydrates a paused room and ignores stale snapshots after a change or stop', async () => {
+    const snapshot = { id, status: 'paused', room: true, micMuted: true, mic: 'usb', warn: 'Missing input' }
+    call.mockResolvedValueOnce(snapshot)
+    await hydrateMeeting()
+    expect(get().meetLive).toMatchObject(snapshot)
+    status('paused', { micMuted: false, warn: '' })
+    expect(get().meetLive?.warn).toBe('')
+    call.mockResolvedValueOnce(snapshot)
+    const reload = hydrateMeeting()
+    status('recording', { room: false, micMuted: true })
+    await reload
+    expect(get().meetLive).toMatchObject({ status: 'recording', room: false, micMuted: true, warn: '' })
+    call.mockResolvedValueOnce(snapshot)
+    const late = hydrateMeeting()
+    status('stopped')
+    await late
+    expect(get().meetLive).toBeNull()
+  })
+
+  it('does not resurrect a recording stopped before start resolves', async () => {
+    call.mockResolvedValueOnce({ id })
+    const start = startMeeting('Call', 'en-US')
+    status('stopped')
+    await start
+    expect(get().meetLive).toBeNull()
   })
 })

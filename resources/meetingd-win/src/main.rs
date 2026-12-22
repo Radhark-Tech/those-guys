@@ -7,7 +7,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -34,6 +34,7 @@ fn now_ms() -> u64 {
 
 /// One utterance: when it was first heard (epoch ms) and its 16 kHz mono audio.
 type Utterance = (u64, Vec<f32>);
+type Queued = (&'static str, u64, Utterance); // speaker, source opening, speech
 
 const FRAME: usize = 480; // 30 ms
 const PRE: usize = 10 * FRAME; // kept before speech starts, so its first syllable isn't cut
@@ -152,6 +153,8 @@ impl Down {
 
 /// What a source's audio thread shares with the main one.
 struct Ear {
+    opening: u64,
+    retired: bool,
     chunker: Chunker,
     peak: f32,
 }
@@ -168,7 +171,7 @@ impl Source {
         dev: &cpal::Device,
         loopback: bool,
         who: &'static str,
-        tx: Sender<(&'static str, Utterance)>,
+        tx: Sender<Queued>,
         paused: Arc<AtomicBool>,
     ) -> Result<Source, cpal::Error> {
         let cfg = if loopback {
@@ -176,7 +179,10 @@ impl Source {
         } else {
             dev.default_input_config()?
         };
+        static NEXT_OPENING: AtomicU64 = AtomicU64::new(0);
         let ear = Arc::new(Mutex::new(Ear {
+            opening: NEXT_OPENING.fetch_add(1, Relaxed),
+            retired: false,
             chunker: Chunker::new(),
             peak: 0.0,
         }));
@@ -211,11 +217,12 @@ impl Source {
     }
 
     /// Sends the utterance under way, if any (`idle`: only when the device went quiet, as a loopback does when nothing plays).
-    fn flush(&self, tx: &Sender<(&'static str, Utterance)>, idle: bool) {
+    fn flush(&self, tx: &Sender<Queued>, idle: bool) {
         let mut e = self.ear.lock().unwrap();
+        if !idle { e.peak = 0.0; }
         if (!idle || e.chunker.last.elapsed() > Duration::from_millis(800)) && e.chunker.voiced > 0 {
             if let Some(u) = e.chunker.cut() {
-                let _ = tx.send((self.who, u));
+                let _ = tx.send((self.who, e.opening, u));
             }
         }
     }
@@ -227,37 +234,44 @@ fn listen<T: cpal::SizedSample>(
     mut down: Down,
     ear: Arc<Mutex<Ear>>,
     who: &'static str,
-    tx: Sender<(&'static str, Utterance)>,
+    tx: Sender<Queued>,
     paused: Arc<AtomicBool>,
 ) -> Result<cpal::Stream, cpal::Error>
 where
     f32: cpal::FromSample<T>,
 {
+    let failed = ear.clone();
     let mut mono = vec![];
     dev.build_input_stream::<T, _, _>(
         cfg,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
-            if paused.load(Relaxed) {
+            let mut e = ear.lock().unwrap();
+            if e.retired || paused.load(Relaxed) {
                 return;
             }
             mono.clear();
             down.feed(data.iter().map(|s| <f32 as cpal::FromSample<T>>::from_sample_(*s)), &mut mono);
-            let mut e = ear.lock().unwrap();
             e.peak = mono.iter().fold(e.peak, |p, s| p.max(s.abs()));
             for u in e.chunker.push(&mono, now_ms()) {
-                let _ = tx.send((who, u));
+                let _ = tx.send((who, e.opening, u));
             }
         },
-        move |err| eprintln!("{who}: {err}"),
+        move |err| {
+            if who == "me" {
+                failed.lock().unwrap().retired = true;
+            }
+            eprintln!("{who}: {err}");
+        },
         None,
     )
 }
 
-/// The mic with this uid (a cpal device id), else the system default.
+/// Use the default only when explicitly selected.
 fn mic(host: &cpal::Host, uid: Option<&str>) -> Option<cpal::Device> {
-    uid.and_then(|u| u.parse().ok())
-        .and_then(|id| host.device_by_id(&id))
-        .or_else(|| host.default_input_device())
+    match uid {
+        Some(u) => host.device_by_id(&u.parse().ok()?),
+        None => host.default_input_device(),
+    }
 }
 
 fn uid(d: &cpal::Device) -> Option<String> {
@@ -274,7 +288,7 @@ fn mics() {
 }
 
 /// Downloads the model if it isn't there yet (with curl.exe, part of Windows); "stop" meanwhile ends the run.
-fn ensure_model(path: &str, cmds: &Receiver<String>) {
+fn ensure_model(path: &str, cmds: &Receiver<String>, mic: &mut MicOptions) {
     if std::fs::metadata(path).is_ok_and(|m| m.len() == MODEL_SIZE) {
         return;
     }
@@ -291,7 +305,7 @@ fn ensure_model(path: &str, cmds: &Receiver<String>) {
         .unwrap_or_else(|e| fail(format!("Couldn't download the speech model: {e}")));
     let ok = loop {
         match cmds.recv_timeout(Duration::from_millis(200)) {
-            Ok(c) if c.trim() != "stop" => continue,
+            Ok(c) if c.trim() != "stop" => { mic.command(c.trim()); }
             Err(RecvTimeoutError::Timeout) => {}
             _ => {
                 let _ = curl.kill();
@@ -310,23 +324,28 @@ fn ensure_model(path: &str, cmds: &Receiver<String>) {
     }
 }
 
+// Catch up on queued speech from one opening only. Reopening even the same device starts a new timeline.
+fn next_batch(rx: &Receiver<Queued>, next: &mut Option<Queued>) -> Option<Queued> {
+    let (who, opening, (began, mut pcm)) = next.take().or_else(|| rx.recv().ok())?;
+    while let Ok((w, source, (b, more))) = rx.try_recv() {
+        if source != opening || w != who || pcm.len() + more.len() > MERGED {
+            *next = Some((w, source, (b, more)));
+            break;
+        }
+        pcm.extend(std::iter::repeat(0.0).take(RATE as usize / 4));
+        pcm.extend(more);
+    }
+    Some((who, opening, (began, pcm)))
+}
+
 /// Transcribes utterances in order as they come, until every sender is gone.
-fn transcribe(ctx: WhisperContext, rx: Receiver<(&'static str, Utterance)>, lang: Arc<Mutex<String>>) {
+fn transcribe(ctx: WhisperContext, rx: Receiver<Queued>, lang: Arc<Mutex<String>>) {
     let mut state = ctx
         .create_state()
         .unwrap_or_else(|e| fail(format!("Couldn't start the speech model: {e}")));
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as i32;
     let mut next = None;
-    while let Some((who, (began, mut pcm))) = next.take().or_else(|| rx.recv().ok()) {
-        // whisper encodes 30 s whatever it's given: behind, the same speaker's queued utterances go in one call to catch up
-        while let Ok((w, (b, more))) = rx.try_recv() {
-            if w != who || pcm.len() + more.len() > MERGED {
-                next = Some((w, (b, more)));
-                break;
-            }
-            pcm.extend(std::iter::repeat(0.0).take(RATE as usize / 4));
-            pcm.extend(more);
-        }
+    while let Some((who, _, (began, mut pcm))) = next_batch(&rx, &mut next) {
         pcm.resize(pcm.len().max(RATE as usize * 11 / 10), 0.0); // whisper skips anything under a second
         let code = lang.lock().unwrap()[..2].to_string();
         let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
@@ -355,7 +374,44 @@ fn transcribe(ctx: WhisperContext, rx: Receiver<(&'static str, Utterance)>, lang
     }
 }
 
-fn record(lang: String, mic_uid: Option<String>) {
+#[derive(Default)]
+struct MicOptions {
+    sequence: u64,
+    room: bool,
+    uid: Option<String>,
+    muted: bool,
+}
+
+impl MicOptions {
+    fn parse(args: &[String]) -> Self {
+        let mut mic = Self::default();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--room" => mic.room = true,
+                "--mic-muted" => mic.muted = true,
+                "--audio" => { args.next(); }
+                _ => mic.uid = Some(arg.clone()),
+            }
+        }
+        if mic.room { mic.muted = false; }
+        mic
+    }
+
+    fn command(&mut self, line: &str) {
+        if matches!(line, "micMuted 1" | "micMuted 0") { self.sequence += 1; }
+        match line {
+            "micMuted 1" if !self.room => self.muted = true,
+            "micMuted 0" => self.muted = false,
+            _ => if let Some(uid) = line.strip_prefix("mic ") {
+                if self.room { self.muted = false; }
+                self.uid = (uid != "default").then(|| uid.to_owned());
+            },
+        }
+    }
+}
+
+fn record(lang: String, mut options: MicOptions) {
     if !LANGS.contains(&lang.as_str()) {
         fail(format!("Unknown language {lang}."));
     }
@@ -369,7 +425,7 @@ fn record(lang: String, mic_uid: Option<String>) {
         }
     }); // EOF drops cmd_tx: the same as "stop"
     let model = std::env::var("TG_WHISPER_MODEL").unwrap_or_else(|_| fail("No path for the speech model (TG_WHISPER_MODEL)."));
-    ensure_model(&model, &cmds);
+    ensure_model(&model, &cmds, &mut options);
     whisper_rs::install_logging_hooks(); // whisper.cpp's chatter stays out of stderr
     let ctx = WhisperContext::new_with_params(&model, WhisperContextParameters::default()).unwrap_or_else(|e| {
         let _ = std::fs::remove_file(&model); // downloaded again next time
@@ -396,7 +452,25 @@ fn record(lang: String, mic_uid: Option<String>) {
             Source::open(&dev, false, "me", tx.clone(), paused.clone()).map_err(|e| format!("Couldn't open the microphone: {e}"))
         }
     };
-    let mut me = open_mic(mic_uid.as_deref()).unwrap_or_else(|e| fail(e));
+    let mut me: Option<Source> = None;
+    let apply = |me: &mut Option<Source>, options: &mut MicOptions| {
+        if let Some(old) = me.take() {
+            // Drain only speech received before retirement, then release the device before acknowledging.
+            old.ear.lock().unwrap().retired = true;
+            old.flush(&tx, false);
+        }
+        if !options.muted {
+            match open_mic(options.uid.as_deref()) {
+                Ok(source) => *me = Some(source),
+                Err(text) => {
+                    options.muted = true;
+                    emit(json!({ "t": "warn", "source": "mic", "text": text }));
+                }
+            }
+        }
+        emit(json!({ "t": "micMuted", "muted": options.muted, "seq": options.sequence }));
+    };
+    apply(&mut me, &mut options);
     emit(json!({ "t": "status", "s": "recording" }));
 
     let mut tick = Instant::now();
@@ -407,7 +481,7 @@ fn record(lang: String, mic_uid: Option<String>) {
                 ("pause", _) => {
                     paused.store(true, Relaxed);
                     them.flush(&tx, false);
-                    me.flush(&tx, false);
+                    if let Some(m) = &me { m.flush(&tx, false); }
                     emit(json!({ "t": "status", "s": "paused" }));
                 }
                 ("resume", _) => {
@@ -418,11 +492,13 @@ fn record(lang: String, mic_uid: Option<String>) {
                     *lang.lock().unwrap() = l.to_string();
                     emit(json!({ "t": "lang", "lang": l }));
                 }
-                ("mic", uid) => {
-                    me.flush(&tx, false);
-                    match open_mic(Some(uid).filter(|u| *u != "default")) {
-                        Ok(m) => me = m,
-                        Err(e) => emit(json!({ "t": "warn", "text": e })),
+                ("mic", _) | ("micMuted", "1" | "0") => {
+                    let previous = options.muted;
+                    options.command(line.trim());
+                    if previous != options.muted || (!options.muted && line.starts_with("mic ")) {
+                        apply(&mut me, &mut options);
+                    } else {
+                        emit(json!({ "t": "micMuted", "muted": options.muted, "seq": options.sequence }));
                     }
                 }
                 _ => {}
@@ -432,14 +508,19 @@ fn record(lang: String, mic_uid: Option<String>) {
         }
         if tick.elapsed() >= Duration::from_millis(250) {
             tick = Instant::now();
-            emit(json!({ "t": "level", "me": me.peak(), "them": them.peak() }));
+            if me.as_ref().is_some_and(|m| m.ear.lock().unwrap().retired) {
+                options.muted = true;
+                emit(json!({ "t": "warn", "source": "mic", "text": "Microphone disconnected. Select another microphone." }));
+                apply(&mut me, &mut options);
+            }
+            emit(json!({ "t": "level", "me": me.as_ref().map_or(0.0, Source::peak), "them": them.peak() }));
             them.flush(&tx, true);
-            me.flush(&tx, true);
+            if let Some(m) = &me { m.flush(&tx, true); }
         }
     }
     paused.store(true, Relaxed);
     them.flush(&tx, false);
-    me.flush(&tx, false);
+    if let Some(m) = &me { m.flush(&tx, false); }
     drop((them, me, tx, open_mic)); // every sender gone: the worker finishes what's queued, then returns
     let _ = worker.join();
     emit(json!({ "t": "status", "s": "stopped" }));
@@ -449,14 +530,57 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("mics") => mics(),
-        Some("record") => record(args.get(1).cloned().unwrap_or_default(), args.get(2).cloned()),
-        _ => fail("usage: meetingd record <pt-BR|en-US> [mic-uid] | meetingd mics"),
+        Some("record") => record(args.get(1).cloned().unwrap_or_default(), MicOptions::parse(args.get(2..).unwrap_or_default())),
+        _ => fail("usage: meetingd record <pt-BR|en-US> [mic-uid] [--mic-muted | --room] | meetingd mics"),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queued_speech_keeps_the_timestamp_after_reopening_the_mic() {
+        let (tx, rx) = mpsc::channel();
+        for (opening, began) in [(1, 1000), (1, 2000), (2, 31000), (3, 32000)] {
+            tx.send(("me", opening, (began, vec![0.5; FRAME]))).unwrap();
+        }
+        drop(tx);
+        let mut next = None;
+        let times: Vec<_> = std::iter::from_fn(|| next_batch(&rx, &mut next)).map(|(_, _, (began, _))| began).collect();
+        assert_eq!(times, [1000, 31000, 32000]);
+    }
+
+    #[test]
+    fn mic_flags_and_selection_are_independent() {
+        let mut mic = MicOptions::parse(&["--audio".into(), "a".into(), "--mic-muted".into(), "usb".into()]);
+        assert!(mic.muted);
+        assert_eq!(mic.uid.as_deref(), Some("usb"));
+        mic.command("mic default");
+        assert!(mic.muted && mic.uid.is_none());
+        mic.command("mic headset");
+        assert_eq!(mic.sequence, 0);
+        mic.command("micMuted 0");
+        assert!(!mic.muted);
+        assert_eq!(mic.uid.as_deref(), Some("headset"));
+        mic.command("micMuted 1");
+        assert_eq!(mic.sequence, 2);
+        assert!(mic.muted);
+        assert!(MicOptions::parse(&["--mic-muted".into()]).uid.is_none());
+    }
+
+    #[test]
+    fn selection_retries_a_failed_room_input_but_preserves_muted_calls() {
+        for room in [true, false] {
+            let mut mic = if room { MicOptions::parse(&["--room".into()]) } else { MicOptions::default() };
+            mic.command("micMuted 1");
+            assert_eq!(mic.muted, !room);
+            mic.muted = true; // failed open or disconnect
+            mic.command("mic usb");
+            assert_eq!(mic.muted, !room);
+            assert_eq!(mic.uid.as_deref(), Some("usb"));
+        }
+    }
 
     #[test]
     fn cuts_speech_at_a_pause_and_skips_clicks() {

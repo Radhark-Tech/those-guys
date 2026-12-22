@@ -42,9 +42,17 @@ const paletteCss = (mode: 'light' | 'dark', list: Record<string, Surfaces>) =>
     `@media (prefers-color-scheme: ${mode}) { :root[data-${mode}="${n}"]:not([data-theme="${mode === 'dark' ? 'light' : 'dark'}"]) { ${surfaceVars(p)} } }\n:root[data-${mode}="${n}"][data-theme="${mode}"] { ${surfaceVars(p)} }`)
 document.head.append(Object.assign(document.createElement('style'), { textContent: [...paletteCss('light', LIGHT_THEMES), ...paletteCss('dark', DARK_THEMES)].join('\n') }))
 
+// State events (including Stop) supersede any outstanding snapshot or start reply.
+let meetingRevision = 0
+export async function hydrateMeeting() {
+  const revision = meetingRevision
+  const live = await call('meetings:current')
+  if (live && revision === meetingRevision) onEvent('meeting:state', live)
+}
+
 export async function boot() {
-  const [projects, accounts, limits, , prefs, workflows, live, teams] = await Promise.all([call('projects:list'), call('accounts:list'), call('limits:get'), loadLook(), window.tg.call('prefs:get'), call('workflows:list'), call('meetings:current'), call('teams:list')])
-  if (live) set({ meetLive: { ...live, vol: { me: '', them: '' }, lines: [] } }) // a reloaded window picks the recording back up
+  const offMeeting = window.tg.on((ch, p) => { if (ch.startsWith('meeting:')) onEvent(ch, p) })
+  const [projects, accounts, limits, , prefs, workflows, , teams] = await Promise.all([call('projects:list'), call('accounts:list'), call('limits:get'), loadLook(), window.tg.call('prefs:get'), call('workflows:list'), hydrateMeeting(), call('teams:list')])
   void refreshInbox().catch(() => {})
   void call('brain:get').then((brain) => set({ brain }), () => {})
   void call('loops:state').then((loopStates) => set({ loopStates }), () => {})
@@ -64,6 +72,7 @@ export async function boot() {
   if (!projects.find((p) => p.id === active)) active = projects[0]?.id ?? null
   set({ projects, accounts, limits, active, workflows, teams, ready: true, ...(sides.length > 1 ? { sides, focus } : {}) })
   // before the workspaces load: a running chat's busy, entries and MCP calls sent meanwhile aren't lost (chats not loaded yet get them in their snapshot)
+  offMeeting()
   window.tg.on(onEvent)
   if (sides.length > 1) {
     await Promise.all([...new Set(sides.map((s) => s.pid!))].map(loadWs))
@@ -395,10 +404,12 @@ const stored = <T,>(k: string): T | null => {
 /** `resume`: a finished meeting's id, recorded into again; `template`: its summary's, else the label's last one. */
 /** `room`: in person, the others in the room. */
 /** `audio`: keep its audio or not; none follows Settings → Meetings. */
-export async function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: string, resume?: string, template?: string, room?: string[], audio?: boolean) {
+export async function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: string, resume?: string, template?: string, room?: string[], audio?: boolean, micMuted = false) {
+  const revision = meetingRevision
   try {
-    const m = await (resume ? call('meetings:resume', resume, mic) : call('meetings:start', title, lang, mic, label, event, template ?? stored<Record<string, string>>(TEMPLATE_KEY)?.[label ?? ''], room, audio))
-    set({ meetLive: { id: m.id, status: 'starting', vol: { me: '', them: '' }, lines: [] }, meetLevel: { me: 0, them: 0 }, meetSel: { id: m.id } })
+    const m = await (resume ? call('meetings:resume', resume, mic) : call('meetings:start', title, lang, mic, label, event, template ?? stored<Record<string, string>>(TEMPLATE_KEY)?.[label ?? ''], room, audio, !room && micMuted))
+    if (revision === meetingRevision) onEvent('meeting:state', { id: m.id, status: 'starting', room: !!(m.room ?? room), mic: mic ?? '', micMuted: !resume && !room && micMuted })
+    if (get().meetLive?.id === m.id) set({ meetSel: { id: m.id } })
   } catch (err) {
     toast(errText(err))
   }
@@ -1242,13 +1253,15 @@ export function onEvent(channel: string, payload: any) {
   else if (channel === 'prs:open') payload.repo ? openPr(payload.repo, payload.number) : set({ view: 'review' })
   else if (channel === 'meetings:prompt') set({ view: 'meetings', meetSel: { id: 'new', title: payload.title || undefined } })
   else if (channel === 'meeting:state') {
+    meetingRevision++
     const s = payload as MeetingState
     if (s.status === 'stopped' || s.status === 'error') {
       set({ meetLive: null })
       if (s.error) toast(s.error)
     } else {
       const cur = get().meetLive
-      set({ meetLive: { vol: { me: '', them: '' }, lines: [], ...(cur?.id === s.id ? cur : {}), ...s } })
+      const level = cur?.id !== s.id || s.status === 'paused' ? { me: 0, them: 0 } : s.micMuted ? { ...get().meetLevel, me: 0 } : get().meetLevel
+      set({ meetLevel: level, meetLive: { vol: { me: '', them: '' }, lines: [], ...(cur?.id === s.id ? cur : {}), ...s } })
     }
   } else if (channel === 'meeting:level' || channel === 'meeting:warn' || channel === 'meeting:ended' || channel === 'meeting:quiet') {
     const cur = get().meetLive

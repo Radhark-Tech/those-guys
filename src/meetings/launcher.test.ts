@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { Meeting } from '../../shared/types'
-import { again, labelStats } from './launcher'
+import { again, labelStats, recordingSetup } from './launcher'
 
 const m = (id: string, title: string, startedAt: number, x: Partial<Meeting> = {}): Meeting => ({ id, title, lang: 'pt-BR', startedAt, chatIds: {}, ...x })
 const list = [
@@ -19,4 +19,19 @@ describe('New meeting launcher', () => {
   it('offers again only names run twice, the latest of each, never prepped or untitled ones', () => {
     expect(again(list).map((x) => x.id)).toEqual(['e'])
   })
+})
+
+it('keeps a muted call when calendar refresh adds a room event or drops it', () => {
+  const event = { attendees: [{ email: 'guest@example.com' }] }
+  expect(recordingSetup(null, event, '', null).inRoom).toBe(true)
+  for (const used of [undefined, event, { ...event, meetUrl: 'https://example.com' }, undefined]) {
+    expect(recordingSetup('muted', used, '', null)).toMatchObject({ micMuted: true, inRoom: false })
+  }
+  expect(recordingSetup('room', event, '', null)).toMatchObject({ micMuted: false, inRoom: true })
+  expect(recordingSetup('call', event, '', null)).toMatchObject({ micMuted: false, inRoom: false })
+})
+
+it('keeps the saved UID until enumeration confirms that the device is missing', () => {
+  expect(recordingSetup('muted', undefined, 'usb', null).picked).toBe('usb')
+  expect(recordingSetup(null, undefined, 'usb', { default: null, list: [] }).picked).toBe('')
 })

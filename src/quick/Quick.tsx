@@ -2,7 +2,8 @@ import { hot, setBindings } from '../shortcuts'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useApp, get, set, acctIcon, modelLabel, effortLabel, defaultModel, shown, effortsOf, lowest, shownModels } from '../state/store'
-import { onEvent, loadChat, send, steer, recordEvent, applyTheme, applyDark, applyLight } from '../state/actions'
+import { MicToggle } from '../meetings/MicToggle'
+import { hydrateMeeting, onEvent, loadChat, send, steer, recordEvent, applyTheme, applyDark, applyLight } from '../state/actions'
 import { CAL, VIDEO, hm, who } from '../meetings/Calendar'
 import { Transcript } from '../panes/ChatPane'
 import { call, errText } from '../api'
@@ -70,6 +71,7 @@ export function QuickBar() {
   // stopped: "saved" for as long as main keeps the bar up; a new recording or the nudge takes its place
   const [done, setDone] = useState<Done | null>(null)
   const mic = useRef<string | undefined>(undefined) // the one it recorded on: Resume goes on with it
+  useEffect(() => { if (meeting) mic.current = meeting.mic || undefined }, [meeting?.id, meeting?.mic])
   useEffect(() => window.tg.on((ch, p) => {
     if (ch !== 'meeting:state') return
     const s = p as MeetingState
@@ -82,14 +84,7 @@ export function QuickBar() {
   if (!ready) return null
   if (nudge && !meeting) return <Nudge ev={nudge} /> // recording needs no model
   if (!meeting) return done ? <Saved done={done} /> : null // the bar is only a meeting's
-  if (!model) return <Note text={t('Add an agent account first: open the model picker in any chat.')} />
-  return <MeetingBar model={model} pick={pick} />
-}
-
-function Note({ text }: { text: string }) {
-  const ref = useRef<HTMLDivElement>(null)
-  useFit(ref)
-  return <div className="qb" ref={ref}><p className="qnote">{text}</p><button className="qx" onClick={hide} title={t('Close')} aria-label={t('Close')}>{X}</button></div>
+  return <MeetingBar key={meeting.id} model={model} pick={pick} />
 }
 
 const LANG_KEY = 'tg.meetLang'
@@ -154,10 +149,10 @@ const StopBtn = ({ disabled }: { disabled?: boolean }) => (
 )
 
 /** Its levels: Me, both, Them. */
-function Levels() {
+function Levels({ muted }: { muted: boolean }) {
   const level = useApp((s) => s.meetLevel)
   const bar = (v: number) => ({ height: `${Math.round(3 + Math.min(1, Math.sqrt(v)) * 11)}px` })
-  return <span className="lv" title={t('Me · both · Them')}><i style={bar(level.me)} /><i style={bar(Math.max(level.me, level.them))} /><i style={bar(level.them)} /></span>
+  return <span className="lv" title={muted ? t('System audio only') : t('Me · both · Them')}><i style={bar(level.me)} /><i style={bar(Math.max(level.me, level.them))} /><i style={bar(level.them)} /></span>
 }
 
 /** It stops by itself soon (the call ended, or no one spoke for 10 minutes), or it's gone quiet: what the pill says instead, and in the card on top. */
@@ -197,7 +192,7 @@ function Alert({ now }: { now: number }) {
   )
 }
 
-function MeetingBar({ model, pick }: { model: ModelChoice; pick: (m: ModelChoice) => void }) {
+function MeetingBar({ model, pick }: { model: ModelChoice | null; pick: (m: ModelChoice) => void }) {
   const live = useApp((s) => s.meetLive)!
   const [open, setOpenState] = useState(() => localStorage.getItem(OPEN_KEY) === '1')
   const setOpen = (v: boolean) => (localStorage.setItem(OPEN_KEY, v ? '1' : ''), setOpenState(v))
@@ -236,6 +231,8 @@ function Pill({ now, time, alert, status, open }: { now: number; time: string; a
       }}
       onPointerUp={() => (press.current = null)}
       onClick={(e) => !dragged.current && !(e.target as Element).closest('button') && open()}>
+      <MicToggle live={live} />
+      {live.micMuted && live.warn && <span className="qmic-warn" role="status" title={live.warn} aria-label={live.warn}>!</span>}
       {alert ? <Alert now={now} /> : live.status === 'paused' ? <>
         <span className="dot off" /><span className="msg">{t('Paused')} · {time}</span>
         <button className="qbtn" onClick={() => call('meetings:pause', false)}>{PLAY}{t('Resume')}</button>
@@ -243,7 +240,7 @@ function Pill({ now, time, alert, status, open }: { now: number; time: string; a
         <button className="qib" title={t('Hide the bar (it keeps recording)')} aria-label={t('Hide the bar')} onClick={hide}>{X}</button>
       </> : <>
         <span className={`dot${live.status === 'recording' ? '' : ' off'}`} />
-        {status ? <span className="msg">{status}</span> : <><span className="time">{time}</span><Levels /></>}
+        {status ? <span className="msg">{status}</span> : <><span className="time">{time}</span><Levels muted={!!live.micMuted && !live.room} /></>}
         {live.status === 'recording' && <button className="qib" title={t('Pause')} aria-label={t('Pause')} onClick={() => call('meetings:pause', true)}>{PAUSE}</button>}
         <StopBtn disabled={live.status === 'stopping'} />
         <button className="qib" title={t('Hide the bar (it keeps recording)')} aria-label={t('Hide the bar')} onClick={hide}>{X}</button>
@@ -252,7 +249,7 @@ function Pill({ now, time, alert, status, open }: { now: number; time: string; a
   )
 }
 
-function MeetingCard({ model, pick, meta, now, draft: [text, setText], close }: { model: ModelChoice; pick: (m: ModelChoice) => void; meta: Meeting | null; now: number; draft: [string, (s: string) => void]; close: () => void }) {
+function MeetingCard({ model, pick, meta, now, draft: [text, setText], close }: { model: ModelChoice | null; pick: (m: ModelChoice) => void; meta: Meeting | null; now: number; draft: [string, (s: string) => void]; close: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const ta = useRef<HTMLTextAreaElement>(null)
   useFit(ref)
@@ -263,9 +260,9 @@ function MeetingCard({ model, pick, meta, now, draft: [text, setText], close }: 
   const [menu, setMenu] = useState<'model' | 'lang' | null>(null)
   const [lang, setLang] = useState<MeetingLang | null>(null) // switched here; else the meeting's
   useEffect(() => {
-    const id = meta?.chatIds.live
+    const id = model && meta?.chatIds.live
     if (id) void loadChat(id).then(() => setChatId(id))
-  }, [meta?.id])
+  }, [meta?.id, !!model])
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === 'Escape' && !live.ended && (menu ? setMenu(null) : close())
     addEventListener('keydown', key)
@@ -275,7 +272,7 @@ function MeetingCard({ model, pick, meta, now, draft: [text, setText], close }: 
 
   const ask = async () => {
     const q = text.trim()
-    if (!q) return
+    if (!q || !model) return
     setText('')
     try {
       let id = chatId
@@ -303,7 +300,7 @@ function MeetingCard({ model, pick, meta, now, draft: [text, setText], close }: 
   const partial = live.vol.them ? [t('Them'), live.vol.them] : live.vol.me ? [t('Me'), live.vol.me] : null
   if (partial) said.splice(0, Math.max(0, said.length - 1), [partial[0], partial[1], true])
   const status = live.status === 'starting' ? t('Starting…') : live.status === 'installing' ? t('Getting the speech model ready…') : live.status === 'stopping' ? t('Saving the transcript…') : live.status === 'paused' ? t('Paused. Resume picks it up.') : null
-  const q = lowest(chat?.meta.model ?? model)
+  const q = model && lowest(chat?.meta.model ?? model)
   const talked = !!chat?.entries.some((e) => e.t === 'user')
   const recording = live.status === 'recording'
 
@@ -325,18 +322,19 @@ function MeetingCard({ model, pick, meta, now, draft: [text, setText], close }: 
       {live.speechNotice && <p className="qnote" role="status">{live.speechNotice}</p>}
       {live.warn && <p className="qnote">{live.warn}</p>}
       {talked && <Transcript pid={QUICK} chatId={chatId!} entries={chat!.entries} busy={chat!.busy} model={chat!.meta.model} />}
-      {menu === 'model' && <ModelMenu value={model} onPick={choose} fixed={t('Questions about a meeting use the lowest effort, so answers come fast.')} />}
+      {model && menu === 'model' && <ModelMenu value={model} onPick={choose} fixed={t('Questions about a meeting use the lowest effort, so answers come fast.')} />}
       {menu === 'lang' && <LangMenu value={lang ?? live.lang ?? meta?.lang} onPick={(k) => (setLang(k), setMenu(null), void call('meetings:lang', k))} />}
       {toast && <p className="qnote">{toast}</p>}
-      <div className="qask">
+      {q ? <div className="qask">
         <textarea {...noAutocorrect} ref={ta} rows={1} value={text} placeholder={t('Ask about this meeting…')} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => hot(e, 'send') && (e.preventDefault(), void ask())} />
         <button className={`qmodel${menu === 'model' ? ' on' : ''}`} onClick={() => setMenu(menu === 'model' ? null : 'model')}>{modelLabel(q)}{CHEV}</button>
         {chat?.busy
           ? <button className="qsend" title={t('Stop')} aria-label={t('Stop')} onClick={() => call('chats:interrupt', chatId!)}>{STOP}</button>
           : <button className={`qsend${text.trim() ? '' : ' off'}`} aria-label={t('Send')} onClick={ask}>{UP}</button>}
-      </div>
+      </div> : <p className="qnote">{t('Add an agent account first: open the model picker in any chat.')}</p>}
       <div className="qtools">
+        <MicToggle live={live} />
         {(recording || live.status === 'paused') && (
           <button className="qib" title={live.status === 'paused' ? t('Resume') : t('Pause')} aria-label={live.status === 'paused' ? t('Resume') : t('Pause')} onClick={() => call('meetings:pause', recording)}>
             {live.status === 'paused' ? PLAY : PAUSE}
@@ -432,10 +430,10 @@ async function look() {
 
 export async function bootQuick() {
   document.documentElement.classList.add('quick')
-  const [accounts, projects, live, , calNudge] = await Promise.all([call('accounts:list'), call('projects:list'), call('meetings:current'), look(), call('cal:nudged')])
-  if (live) set({ meetLive: { ...live, vol: { me: '', them: '' }, lines: [] } })
-  set({ calNudge })
-  set({ accounts, projects, ready: true })
+  const offMeeting = window.tg.on((ch, p) => { if (ch.startsWith('meeting:')) onEvent(ch, p) })
+  const [accounts, projects, , , calNudge] = await Promise.all([call('accounts:list'), call('projects:list'), hydrateMeeting(), look(), call('cal:nudged')])
+  set({ accounts, projects, calNudge, ready: true })
+  offMeeting()
   window.tg.on((ch, p) => {
     if (EVENTS.has(ch)) onEvent(ch, p)
     if (ch === 'quick:shown') void look() // the theme may have changed in the app meanwhile

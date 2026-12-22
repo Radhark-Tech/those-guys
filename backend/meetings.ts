@@ -28,7 +28,18 @@ export const helper = () => (app.packaged ? join(app.resources, `meetingd${exe}`
 /** The app asks for the mic itself first: meetingd, a helper with no window, can't show the system's question, and on a Mac
  *  that was never asked it waited on it forever ("Starting…"). Once the app has it, meetingd has it too (same app in TCC). */
 export async function askMic() {
-  if (process.platform === 'darwin' && permissions.status('microphone') !== 'granted') await permissions.ask('microphone')
+  return process.platform !== 'darwin' || permissions.status('microphone') === 'granted' || await permissions.ask('microphone')
+}
+
+const micDenied = 'Microphone access is off for Those guys (System Settings → Privacy & Security → Microphone).'
+export async function withMeetingMic(room: boolean, muted: boolean | undefined, start: (muted: boolean) => Meeting) {
+  const off = !room && !!muted
+  const denied = !off && !await askMic().catch(() => false)
+  if (room && denied) throw new Error(micDenied)
+  const meeting = start(off || denied)
+  // The renderer initializes its live view on the IPC return. Warn after the first status.
+  if (denied && cur?.id === meeting.id) cur.micWarning = micDenied
+  return meeting
 }
 /** meetingd uses macOS 26's on-device speech (Darwin 25): on an older Mac it can't run, though the app does. */
 export const oldMac = () => process.platform === 'darwin' && Number(release().split('.')[0]) < 25
@@ -197,9 +208,18 @@ export function snapshotPath(id: string, file: string): string | null {
 // gone: meetingd screens saw the call's window close; ending: the countdown to stopping by itself (why: the call ended, or
 // no one spoke); kept: "Keep going" was pressed then, which counts as someone speaking
 // audio: the file its audio is going into right now
-let cur: { id: string; proc: ChildProcess; speechNotice?: string; shots?: ChildProcess; startedAt: number; status: MeetingState['status']; error?: string; mic?: string; gone?: boolean; ending?: NodeJS.Timeout; audio?: string; kept?: number; why?: 'call' | 'quiet' } | null = null
+type MicIntent = { muted: boolean; seq?: number }
+let cur: { id: string; proc: ChildProcess; room: boolean; micMuted: boolean; micIntent?: MicIntent; micSeq: number; micAck: number; micDeniedSeq?: number; micWarning?: string; otherWarning?: string; permission?: Promise<boolean>; speechNotice?: string; shots?: ChildProcess; startedAt: number; status: MeetingState['status']; error?: string; mic?: string; gone?: boolean; ending?: NodeJS.Timeout; audio?: string; kept?: number; why?: 'call' | 'quiet' } | null = null
 /** The meeting being recorded, so a reloaded window picks it back up. */
-export const current = (): MeetingState | null => cur && { id: cur.id, status: cur.status, speechNotice: cur.speechNotice, mic: cur.mic ?? '', audio: !!cur.audio }
+export const current = (): MeetingState | null => cur && { id: cur.id, status: cur.status, warn: cur.micWarning || cur.otherWarning || '', speechNotice: cur.speechNotice, mic: cur.mic ?? '', micMuted: cur.micMuted, room: cur.room, audio: !!cur.audio }
+
+// The windows show one warning. Keep the independent notice underneath a mic failure.
+function warning(c: NonNullable<typeof cur>, mic: boolean, text: string, lang?: MeetingLang) {
+  if (mic) c.micWarning = text
+  else c.otherWarning = text
+  state({ id: c.id, status: c.status }) // a window hydrating during this change also gets the warning
+  send('meeting:warn', { id: c.id, text: c.micWarning || c.otherWarning || '', ...(lang && { lang }) })
+}
 
 function state(s: MeetingState) {
   if (cur?.id === s.id) cur.status = s.status
@@ -270,11 +290,11 @@ const canRecord = () => {
 /** `event`: the calendar event it's for, kept in meeting.json (who was invited, its call link, where its summary can go). */
 /** `room`: in person, through one microphone: the others in the room (the transcript's lines aren't Me and Them then, see nameSpeakers). */
 /** `audio`: keep its audio or not; none follows Settings → Meetings. */
-export function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: CalEvent, template?: string, room?: string[], audio?: boolean): Meeting {
+export function startMeeting(title: string, lang: MeetingLang, mic?: string, label?: string, event?: CalEvent, template?: string, room?: string[], audio?: boolean, micMuted = false): Meeting {
   canRecord()
   const meta = create(title, lang, new Date(), label, event, template, false, room)
   writeFileSync(join(dirOf(meta.id), 'transcript.md'), heading(meta))
-  record(meta, mic, audio)
+  record(meta, mic, audio, micMuted)
   return meta
 }
 
@@ -287,8 +307,12 @@ export function prepMeeting(lang: MeetingLang, event: CalEvent, label?: string, 
 /** The meeting prepped for an event and not recorded yet. */
 export const prepped = (key: string) => listMeetings().find((m) => m.prep && m.event?.key === key)
 
+export function appendWithMic(id: string, mic?: string) {
+  return withMeetingMic(!!readMeta(known(id)).room, false, (muted) => resumeMeeting(id, mic, undefined, undefined, muted))
+}
+
 /** Record into a finished meeting again: its transcript goes on after a "Resumed" line, its clock from where it started. A prepped one starts its transcript (and clock) now. */
-export function resumeMeeting(id: string, mic?: string, room?: string[], audio?: boolean): Meeting {
+export function resumeMeeting(id: string, mic?: string, room?: string[], audio?: boolean, micMuted = false): Meeting {
   canRecord()
   const old = readMeta(known(id))
   clearTimeout(autoTimers.get(id)) // summarized once this recording stops instead
@@ -299,7 +323,7 @@ export function resumeMeeting(id: string, mic?: string, room?: string[], audio?:
     writeFileSync(join(dirOf(id), 'transcript.md'), heading(meta))
     changed()
   } else appendFileSync(join(dirOf(id), 'transcript.md'), `_${t('Resumed')} ${new Date().toLocaleTimeString()}_\n\n`)
-  record(meta, mic, audio)
+  record(meta, mic, audio, micMuted)
   return meta
 }
 
@@ -315,16 +339,17 @@ function nextAudio(id: string) {
 }
 
 /** `audio`: said for this recording; else as the meeting was last recorded (one made without audio stays without), else Settings → Meetings. */
-function record(meta: Meeting, mic?: string, audio?: boolean) {
+function record(meta: Meeting, mic: string | undefined, audio: boolean | undefined, micMuted: boolean) {
+  if (meta.room) micMuted = false
   quitting = false // recording again: whatever quit stopped is over
   const { id, title, lang } = meta
   const transcript = join(dirOf(id), 'transcript.md')
   const keep = canKeepAudio() && (audio ?? (meta.audioOff ? false : getPrefs().meetAudio !== false))
   if (canKeepAudio()) update(id, { audioOff: keep ? undefined : true })
-  const proc = spawn(helper(), ['record', lang, ...(mic ? [mic] : []), ...(keep ? ['--audio', join(dirOf(id), nextAudio(id))] : [])], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, TG_WHISPER_MODEL: join(app.path('userData'), 'whisper', 'ggml-small-q5_1.bin') }, windowsHide: true })
+  const proc = spawn(helper(), ['record', lang, ...(mic ? [mic] : []), ...(meta.room ? ['--room'] : micMuted ? ['--mic-muted'] : []), ...(keep ? ['--audio', join(dirOf(id), nextAudio(id))] : [])], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, TG_WHISPER_MODEL: join(app.path('userData'), 'whisper', 'ggml-small-q5_1.bin') }, windowsHide: true })
   const shots = getPrefs().snapshots !== false && screenOk() ? watchScreens(id, meta.startedAt) : undefined
-  cur = { id, proc, shots, startedAt: meta.startedAt, status: 'starting', mic } // 'installing' only once meetingd says it's downloading a model
-  quick.meetingOn() // now rather than on its first status: a calendar nudge hands its corner straight over
+  cur = { id, proc, shots, startedAt: meta.startedAt, status: 'starting', mic, micMuted, room: !!meta.room, micSeq: 0, micAck: 0 } // 'installing' only once meetingd says it's downloading a model
+  state({ id, status: 'starting' }) // now rather than on its first status: a calendar nudge hands its corner straight over
   let lines = 0
   // Quiet: no one spoke and the call made no sound. 5 minutes warn (in the bar too), 10 count down 30 seconds and stop.
   // The call's window gone (a hang-up, or only another tab in its Chrome window) asks after a quiet minute, not at once.
@@ -375,7 +400,20 @@ function record(meta: Meeting, mic?: string, audio?: boolean) {
     } catch {
       return log('meetingd', l)
     }
-    if (ev.t === 'seg') {
+    if (cur?.proc !== proc) return
+    if (ev.t === 'micMuted' && typeof ev.muted === 'boolean') {
+      if (cur.status === 'stopping' || !Number.isInteger(ev.seq) || ev.seq < cur.micAck || ev.seq > cur.micSeq) return
+      // Device events share the latest command number. Earlier confirmations can update
+      // the meter, but only the matching command settles the pending toggle (even on failure).
+      cur.micAck = ev.seq
+      cur.micMuted = ev.muted
+      if (cur.micIntent?.seq === ev.seq) cur.micIntent = undefined
+      // Helper warnings and confirmations arrive in order. Only a backend denial can
+      // already be newer than the successful open, until its forced mute is acknowledged.
+      if (cur.micDeniedSeq !== undefined && ev.seq >= cur.micDeniedSeq) cur.micDeniedSeq = undefined
+      if (!ev.muted && cur.micDeniedSeq === undefined && cur.micWarning) warning(cur, true, '')
+      else state({ id, status: cur.status })
+    } else if (ev.t === 'seg') {
       const who: 'me' | 'them' = ev.who === 'me' ? 'me' : 'them'
       if (String(ev.text ?? '').trim()) { // an empty partial isn't anyone speaking
         heard = Date.now()
@@ -389,11 +427,13 @@ function record(meta: Meeting, mic?: string, audio?: boolean) {
       }
       send('meeting:segment', { id, who, text: line, final: true })
     } else if (ev.t === 'status' && (ev.s === 'installing' || ev.s === 'recording' || ev.s === 'paused')) {
-      const was = cur?.id === id ? cur.status : undefined
+      if (cur.status === 'stopping') return
+      const was = cur.status
       if (ev.s !== 'installing') heard = Date.now() // a pause doesn't count toward the quiet stop
       state({ id, status: ev.s })
       // once the speech model's banner is gone, so this one shows
-      if (ev.s === 'recording' && was !== 'paused' && process.platform === 'darwin' && getPrefs().snapshots !== false && !screenOk()) send('meeting:warn', { id, text: t('Snapshots of shared screens need Screen Recording: allow Those guys in System Settings › Privacy & Security › Screen Recording, or turn them off in Settings.') })
+      if (ev.s === 'recording' && was !== 'paused' && process.platform === 'darwin' && getPrefs().snapshots !== false && !screenOk()) warning(cur, false, t('Snapshots of shared screens need Screen Recording: allow Those guys in System Settings › Privacy & Security › Screen Recording, or turn them off in Settings.'))
+      else if (ev.s === 'recording' && cur.micWarning) warning(cur, true, cur.micWarning)
     }
     else if (ev.t === 'level') {
       // ponytail: fixed floor for the call's audio; tune if a silent call reads above it. Two seconds of it, so a
@@ -402,7 +442,7 @@ function record(meta: Meeting, mic?: string, audio?: boolean) {
         loud ||= Date.now()
         if (Date.now() - loud >= 2000) sound = Date.now()
       } else loud = 0
-      send('meeting:level', { id, me: Number(ev.me) || 0, them: Number(ev.them) || 0 })
+      send('meeting:level', { id, me: cur.micMuted || cur.status === 'paused' ? 0 : Number(ev.me) || 0, them: Number(ev.them) || 0 })
     }
     else if (ev.t === 'whisper' && cur?.id === id) {
       log('meetingd', `Whisper ${ev.s} ${ev.who ?? ''} ${ev.error ?? ''}`)
@@ -413,12 +453,13 @@ function record(meta: Meeting, mic?: string, audio?: boolean) {
     }
     else if (ev.t === 'warn') {
       log('meetingd', String(ev.text))
-      send('meeting:warn', { id, text: String(ev.text) })
+      if (ev.source === 'mic' && cur.micDeniedSeq !== undefined) return
+      warning(cur, ev.source === 'mic', String(ev.text))
     }
     else if (ev.t === 'lang' && ev.lang in MEETING_LANGS) {
       update(id, { lang: ev.lang })
       changed()
-      if (ev.auto) send('meeting:warn', { id, lang: ev.lang, text: t('This meeting sounds like {lang}, so it switched to transcribing in it.', { lang: MEETING_LANGS[ev.lang as MeetingLang] }) })
+      if (ev.auto) warning(cur, false, t('This meeting sounds like {lang}, so it switched to transcribing in it.', { lang: MEETING_LANGS[ev.lang as MeetingLang] }), ev.lang)
     }
     else if (ev.t === 'audio' && AUDIO_FILE.test(ev.file) && cur?.id === id) {
       // its file is being written from `began` on; "off" closed it (audioLive already took it out of meeting.json)
@@ -476,6 +517,7 @@ function watchScreens(id: string, startedAt: number) {
 export function stopMeeting() {
   const c = cur
   if (!c || c.status === 'stopping') return
+  c.micIntent = undefined
   state({ id: c.id, status: 'stopping' })
   c.proc.stdin?.write('stop\n')
   setTimeout(() => c.proc.exitCode === null && c.proc.kill('SIGKILL'), 90_000).unref() // Windows transcribes what's still queued first
@@ -507,6 +549,32 @@ export function pauseMeeting(paused: boolean) {
 /** Mid-meeting: the recorder carries on in the new language, no gap (meeting.json follows once it has switched). */
 export function setMeetingLang(lang: MeetingLang) {
   if (cur && cur.status !== 'stopping') cur.proc.stdin?.write(`lang ${lang}\n`)
+}
+
+// The helper serializes commands and reports effective changes in stdout order.
+// A mute or Stop must supersede an outstanding permission request immediately.
+export async function setMeetingMicMuted(muted?: boolean) {
+  const c = cur
+  if (!c || c.room || c.status === 'stopping' || quitting) return
+  if (c.status !== 'recording' && c.status !== 'paused') throw new Error('Wait for recording to start before changing microphone capture.')
+  const intent: MicIntent = { muted: muted ?? !(c.micIntent?.muted ?? c.micMuted) }
+  c.micIntent = intent
+  if (!intent.muted) {
+    c.permission ??= askMic().catch(() => false).finally(() => { c.permission = undefined })
+    const granted = await c.permission
+    if (cur !== c || intent !== c.micIntent) return
+    if (quitting || !['recording', 'paused'].includes(cur.status)) {
+      c.micIntent = undefined
+      return
+    }
+    if (!granted) {
+      intent.muted = true
+      c.micDeniedSeq = c.micSeq + 1
+      warning(c, true, micDenied)
+    }
+  }
+  intent.seq = ++c.micSeq
+  c.proc.stdin?.write(`micMuted ${intent.muted ? 1 : 0}\n`)
 }
 
 /** Mid-meeting: "me" comes from another mic (none: the system default) from now on. */

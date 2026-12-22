@@ -5,12 +5,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, statSync, wri
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 
-const fake = vi.hoisted(() => ({ home: '', procs: [] as any[], sent: [] as [string, any][], fired: [] as [string, string][], created: [] as any[], messages: [] as string[], titles: [] as [string, string][], firedAs: [] as string[], onSend: null as null | (() => void), screen: 'denied', prefs: {} as Record<string, any> }))
+const fake = vi.hoisted(() => ({ home: '', ask: vi.fn(async () => true), procs: [] as any[], sent: [] as [string, any][], fired: [] as [string, string][], created: [] as any[], messages: [] as string[], titles: [] as [string, string][], firedAs: [] as string[], onSend: null as null | (() => void), screen: 'denied', prefs: {} as Record<string, any> }))
 // macOS 26 (Darwin 25) is what recording needs: CI's runner is older
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), release: () => '25.0.0' }))
 vi.mock('../sidecar/host', () => ({
   app: { packaged: false, resources: '', path: (name: string) => name }, desktop: { trash: vi.fn() }, notify: () => {}, Window: { all: () => [] },
-  permissions: { status: () => fake.screen }, // Screen Recording: not allowed unless a test says so
+  permissions: { ask: fake.ask, status: () => fake.screen }, // Screen Recording: not allowed unless a test says so
   image: { jpeg: async (b: Buffer) => Buffer.concat([Buffer.from('jpg:'), b]) },
 }))
 vi.mock('node:fs', async (orig) => {
@@ -58,7 +58,8 @@ vi.mock('./accounts', () => ({ accountsWithModels: () => [{ account: { id: 'a1' 
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn(), show: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
 import { audioDelete, audioKeep, audioLive, sweepAudio, exportMeeting, importInfo, importMeeting, writeIndex, joinWav } from './meetings'
-import { setSpeaker, resumeAutos, askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, setGone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, searchMeetings, setLabel, setMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
+import { appendWithMic, setSpeaker, resumeAutos, askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, setGone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, searchMeetings, setLabel, setMeetingMic, setMeetingMicMuted, withMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
+import { ARGS, badArgs } from '../shared/api'
 import { actionItems, transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
 
@@ -68,6 +69,7 @@ const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
 
 beforeEach(() => {
   const root = mkdtempSync(join(tmpdir(), 'tg-meet-'))
+  fake.ask.mockClear()
   fake.home = root
   Object.assign(fake, { procs: [], sent: [], fired: [], created: [], messages: [], titles: [], firedAs: [], onSend: null, screen: 'denied', prefs: { meetAudio: false } }) // audio: its own tests turn it on
   return () => rmSync(root, { recursive: true, force: true })
@@ -93,7 +95,7 @@ describe('a recording', () => {
     say(p, { t: 'seg', who: 'them', text: 'Bom dia.', final: true, began: m.startedAt + 2000 })
     say(p, { t: 'seg', who: 'me', text: '', final: true, began: m.startedAt + 3000 })
     await tick()
-    expect(current()).toEqual({ id: m.id, status: 'recording', mic: '', audio: false })
+    expect(current()).toEqual({ id: m.id, status: 'recording', mic: '', micMuted: false, room: false, audio: false, warn: expect.stringContaining('Screen Recording') })
     const { transcript } = getMeeting(m.id)
     expect(transcript).toMatch(/^# Weekly Sync\n\n_.* · Português_\n\n\*\*Them\*\* \[00:00:02\]: Bom dia\.\n\n$/)
     expect(fake.sent.filter(([c]) => c === 'meeting:segment').map(([, s]) => [s.final, s.text.trim()])).toEqual([[false, 'Bom'], [true, expect.stringMatching(/Bom dia/)], [true, '']])
@@ -166,6 +168,255 @@ describe('a recording', () => {
     expect(current()?.speechNotice).toContain('could not transcribe')
     p.emit('close', 0)
     expect(current()).toBeNull()
+  })
+
+  it('starts prepared notes muted, keeps the UID, audio and pause independent, and resets on append', async () => {
+    const prep = prepMeeting('en-US', { key: 'mic', title: 'Notes', start: Date.now(), attendees: [] } as any)
+    await withMeetingMic(false, true, (off) => resumeMeeting(prep.id, 'usb', undefined, true, off))
+    expect(fake.ask).not.toHaveBeenCalled()
+    expect(vi.mocked(spawn).mock.lastCall![1]).toEqual(['record', 'en-US', 'usb', '--mic-muted', '--audio', join(fake.home, 'those-guys', 'meetings', prep.id, 'audio.m4a')])
+    const p = fake.procs[0]
+    say(p, { t: 'status', s: 'recording' })
+    say(p, { t: 'audio', file: 'audio.m4a', began: Date.now() })
+    say(p, { t: 'level', me: 1, them: 0.5 })
+    say(p, { t: 'seg', who: 'them', text: 'System', final: true, began: Date.now() })
+    await tick()
+    expect(getMeeting(prep.id).transcript).toContain('System')
+    expect(fake.sent).toContainEqual(['meeting:level', { id: prep.id, me: 0, them: 0.5 }])
+    pauseMeeting(true)
+    say(p, { t: 'status', s: 'paused' })
+    await tick()
+    setMeetingMic('headset')
+    await setMeetingMicMuted(false)
+    expect(current()).toMatchObject({ micMuted: true, room: false, mic: 'headset', audio: true, status: 'paused' })
+    say(p, { t: 'micMuted', seq: 1, muted: false })
+    await tick()
+    expect(current()).toMatchObject({ micMuted: false, status: 'paused' })
+    expect(fake.sent.at(-1)).toEqual(['meeting:state', current()])
+    await setMeetingMicMuted(true)
+    say(p, { t: 'micMuted', seq: 2, muted: true })
+    say(p, { t: 'audio', file: 'audio.m4a', off: true })
+    say(p, { t: 'whisper', s: 'ready' })
+    await tick()
+    pauseMeeting(false)
+    say(p, { t: 'status', s: 'recording' })
+    await tick()
+    expect(current()).toMatchObject({ micMuted: true, mic: 'headset', audio: false, status: 'recording' })
+    expect(fake.sent.filter(([ch]) => ch === 'meeting:state').at(-1)).toEqual(['meeting:state', current()])
+    expect(p.stdin.write.mock.calls.flat()).toEqual(['pause\n', 'mic headset\n', 'micMuted 0\n', 'micMuted 1\n', 'resume\n'])
+    p.emit('close', 0)
+    await appendWithMic(prep.id)
+    say(p, { t: 'micMuted', seq: 2, muted: true })
+    await tick()
+    expect(current()?.micMuted).toBe(false)
+    fake.procs[1].emit('close', 0)
+  })
+
+  it('survives denial and failed opens, then retries only on explicit activation', async () => {
+    fake.ask.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('unavailable'))
+    const m = await withMeetingMic(false, undefined, (off) => startMeeting('Denied', 'en-US', undefined, undefined, undefined, undefined, undefined, false, off))
+    const p = fake.procs[0]
+    expect(vi.mocked(spawn).mock.lastCall![1]).toEqual(['record', 'en-US', '--mic-muted'])
+    say(p, { t: 'status', s: 'recording' })
+    await tick()
+    expect(fake.sent.at(-1)).toEqual(['meeting:warn', { id: m.id, text: expect.stringContaining('Microphone') }])
+    await setMeetingMicMuted(false)
+    expect(p.stdin.write).not.toHaveBeenCalledWith('micMuted 0\n')
+    expect(fake.sent).toContainEqual(['meeting:warn', { id: m.id, text: expect.stringContaining('Microphone') }])
+    await setMeetingMicMuted(false)
+    say(p, { t: 'micMuted', seq: 2, muted: true })
+    await tick()
+    expect(current()?.micMuted).toBe(true)
+    setMeetingMic()
+    await setMeetingMicMuted(false)
+    say(p, { t: 'micMuted', seq: 3, muted: false })
+    await tick()
+    expect(current()?.micMuted).toBe(false)
+    expect(fake.procs).toHaveLength(1)
+    p.emit('close', 0)
+  })
+
+  it('toggles across windows before confirmation and ignores late acknowledgements', async () => {
+    for (const args of [[], [true], [false]]) expect(badArgs(ARGS['meetings:micMuted'], args)).toBeNull()
+    expect(badArgs(ARGS['meetings:micMuted'], ['off'])).not.toBeNull()
+    startMeeting('Windows', 'en-US')
+    const p = fake.procs[0]
+    say(p, { t: 'status', s: 'recording' })
+    await tick()
+    await setMeetingMicMuted() // main window
+    expect(current()?.micMuted).toBe(false)
+    await setMeetingMicMuted() // Quick still shows the same confirmed state
+    expect(p.stdin.write.mock.calls.flat()).toEqual(['micMuted 1\n', 'micMuted 0\n'])
+    say(p, { t: 'micMuted', seq: 1, muted: true })
+    await tick()
+    await setMeetingMicMuted()
+    expect(p.stdin.write).toHaveBeenLastCalledWith('micMuted 1\n')
+    say(p, { t: 'micMuted', seq: 3, muted: true })
+    say(p, { t: 'micMuted', seq: 2, muted: false })
+    await tick()
+    expect(current()?.micMuted).toBe(true)
+    await setMeetingMicMuted()
+    await setMeetingMicMuted()
+    expect(p.stdin.write.mock.calls.flat().slice(-2)).toEqual(['micMuted 0\n', 'micMuted 1\n'])
+    p.emit('close', 0)
+  })
+
+  it('cancels permission on a second toggle and retries after denial and failed open', async () => {
+    fake.prefs.snapshots = false
+    startMeeting('Permissions', 'en-US', undefined, undefined, undefined, undefined, undefined, false, true)
+    const p = fake.procs[0]
+    say(p, { t: 'status', s: 'paused' })
+    await tick()
+    let grant!: (ok: boolean) => void
+    fake.ask.mockImplementationOnce(() => new Promise<boolean>((resolve) => { grant = resolve }))
+    const first = setMeetingMicMuted()
+    await setMeetingMicMuted()
+    grant(true)
+    await first
+    expect(p.stdin.write.mock.calls.flat()).toEqual(['micMuted 1\n'])
+    fake.ask.mockResolvedValueOnce(false)
+    await setMeetingMicMuted()
+    expect(current()?.warn).toContain('Microphone')
+    await setMeetingMicMuted()
+    expect(p.stdin.write).toHaveBeenLastCalledWith('micMuted 0\n')
+    say(p, { t: 'warn', source: 'mic', text: 'Failed to open' })
+    say(p, { t: 'micMuted', seq: 3, muted: true })
+    await tick()
+    await setMeetingMicMuted()
+    expect(p.stdin.write).toHaveBeenLastCalledWith('micMuted 0\n')
+    say(p, { t: 'micMuted', seq: 4, muted: false })
+    await tick()
+    expect(current()).toMatchObject({ micMuted: false, warn: '', status: 'paused' })
+    expect(fake.sent.at(-1)).toEqual(['meeting:warn', { id: current()?.id, text: '' }])
+    p.emit('close', 0)
+  })
+
+  it('supersedes back-to-back enables and ignores grants after stop even for the same id', async () => {
+    const m = startMeeting('Race', 'en-US', undefined, undefined, undefined, undefined, undefined, false, true)
+    const p = fake.procs[0]
+    await expect(setMeetingMicMuted(false)).rejects.toThrow('Wait for recording')
+    say(p, { t: 'status', s: 'installing' })
+    await tick()
+    await expect(setMeetingMicMuted(true)).rejects.toThrow('Wait for recording')
+    expect(fake.ask).not.toHaveBeenCalled()
+    expect(p.stdin.write).not.toHaveBeenCalled()
+    say(p, { t: 'status', s: 'recording' })
+    await tick()
+    const first = setMeetingMicMuted(false)
+    await setMeetingMicMuted(true)
+    await first
+    expect(p.stdin.write.mock.calls.flat()).toEqual(['micMuted 1\n'])
+    await Promise.all([setMeetingMicMuted(false), setMeetingMicMuted(false)])
+    expect(p.stdin.write.mock.calls.flat()).toEqual(['micMuted 1\n', 'micMuted 0\n'])
+    let grant!: (ok: boolean) => void
+    fake.ask.mockImplementationOnce(() => new Promise<boolean>((resolve) => { grant = resolve }))
+    const pending = setMeetingMicMuted(false)
+    stopMeeting()
+    say(p, { t: 'status', s: 'recording' })
+    await tick()
+    expect(current()?.status).toBe('stopping')
+    p.emit('close', 0)
+    resumeMeeting(m.id)
+    grant(true)
+    await pending
+    expect(p.stdin.write).toHaveBeenLastCalledWith('stop\n')
+    expect(fake.procs[1].stdin.write).not.toHaveBeenCalled()
+    fake.procs[1].emit('close', 0)
+  })
+
+  it('always requires the mic in a room, including an empty roster', async () => {
+    await withMeetingMic(true, true, (off) => startMeeting('Room', 'en-US', undefined, undefined, undefined, undefined, [], false, off))
+    expect(fake.ask).toHaveBeenCalledOnce()
+    expect(vi.mocked(spawn).mock.lastCall![1]).toEqual(['record', 'en-US', '--room'])
+    const p = fake.procs[0]
+    say(p, { t: 'status', s: 'recording' })
+    await tick()
+    await setMeetingMicMuted(true)
+    expect(current()).toMatchObject({ room: true, micMuted: false })
+    expect(p.stdin.write).not.toHaveBeenCalled()
+    say(p, { t: 'warn', source: 'mic', text: 'Missing input' })
+    say(p, { t: 'micMuted', seq: 0, muted: true })
+    await tick()
+    expect(current()).toMatchObject({ room: true, micMuted: true, warn: 'Missing input' })
+    setMeetingMic('usb')
+    expect(p.stdin.write).toHaveBeenCalledWith('mic usb\n')
+    say(p, { t: 'micMuted', seq: 0, muted: false })
+    await tick()
+    expect(current()).toMatchObject({ room: true, micMuted: false, mic: 'usb' })
+    expect(fake.sent.filter(([ch]) => ch === 'meeting:warn').at(-1)?.[1].text).not.toBe('Missing input')
+    p.emit('close', 0)
+    fake.ask.mockResolvedValueOnce(false)
+    await expect(withMeetingMic(true, true, vi.fn())).rejects.toThrow('Microphone')
+  })
+
+  it('restores the independent warning when a successful reopen is immediately muted again', async () => {
+    fake.prefs.snapshots = false
+    const { id } = startMeeting('Recovery', 'en-US')
+    const p = fake.procs[0]
+    say(p, { t: 'status', s: 'recording' })
+    say(p, { t: 'warn', text: 'Audio file error' })
+    say(p, { t: 'warn', source: 'mic', text: 'Disconnected' })
+    say(p, { t: 'micMuted', seq: 0, muted: true })
+    await tick()
+    await setMeetingMicMuted()
+    await setMeetingMicMuted()
+    expect(current()?.warn).toBe('Disconnected')
+    say(p, { t: 'micMuted', seq: 1, muted: false })
+    await tick()
+    expect(current()).toMatchObject({ micMuted: false, warn: 'Audio file error' })
+    expect(fake.sent.at(-1)).toEqual(['meeting:warn', { id, text: 'Audio file error' }])
+    say(p, { t: 'micMuted', seq: 2, muted: true })
+    await tick()
+    expect(current()).toMatchObject({ micMuted: true, warn: 'Audio file error' })
+    expect(fake.sent.at(-1)).toEqual(['meeting:state', current()])
+    p.emit('close', 0)
+  })
+
+  it('keeps a newer permission denial through earlier helper replies until the next successful retry', async () => {
+    fake.prefs.snapshots = false
+    startMeeting('Permission', 'en-US', undefined, undefined, undefined, undefined, undefined, false, true)
+    const p = fake.procs[0]
+    say(p, { t: 'status', s: 'recording' })
+    await tick()
+    await setMeetingMicMuted(false)
+    fake.ask.mockResolvedValueOnce(false)
+    await setMeetingMicMuted(false)
+    const denied = current()?.warn
+    expect(denied).toContain('Microphone access')
+    say(p, { t: 'micMuted', seq: 1, muted: false })
+    say(p, { t: 'warn', source: 'mic', text: '' })
+    await tick()
+    expect(current()).toMatchObject({ micMuted: false, warn: denied })
+    say(p, { t: 'micMuted', seq: 2, muted: true })
+    await tick()
+    expect(current()).toMatchObject({ micMuted: true, warn: denied })
+    await setMeetingMicMuted()
+    say(p, { t: 'micMuted', seq: 3, muted: false })
+    await tick()
+    expect(current()).toMatchObject({ micMuted: false, warn: '' })
+    p.emit('close', 0)
+  })
+
+  it('clears only the recovered microphone warning, including silence after reopening', async () => {
+    fake.prefs.snapshots = false
+    startMeeting('Warnings', 'en-US')
+    const p = fake.procs[0]
+    const warnings = () => fake.sent.filter(([ch]) => ch === 'meeting:warn').map(([, w]) => w.text)
+    say(p, { t: 'warn', source: 'mic', text: 'Missing input' })
+    say(p, { t: 'micMuted', seq: 0, muted: true })
+    say(p, { t: 'status', s: 'recording' })
+    await tick()
+    expect(warnings().at(-1)).toBe('Missing input')
+    await setMeetingMicMuted(false)
+    say(p, { t: 'micMuted', seq: 1, muted: false })
+    await tick()
+    expect(warnings().at(-1)).toBe('')
+    say(p, { t: 'warn', text: 'Audio file error' })
+    say(p, { t: 'warn', source: 'mic', text: 'Silence' })
+    say(p, { t: 'warn', source: 'mic', text: '' })
+    await tick()
+    expect(warnings().slice(-3)).toEqual(['Audio file error', 'Silence', 'Audio file error'])
+    p.emit('close', 0)
   })
 
   it('records from the picked mic and passes its levels and warnings on', async () => {
@@ -334,7 +585,7 @@ describe('snapshots', () => {
     expect(shots.stdin.end).toHaveBeenCalled()
     say(rec, { t: 'status', s: 'paused' })
     await tick()
-    expect(current()).toEqual({ id: m.id, status: 'paused', mic: '', audio: false })
+    expect(current()).toEqual({ id: m.id, status: 'paused', mic: '', micMuted: false, room: false, audio: false, warn: '' })
     pauseMeeting(true)
     expect(rec.stdin.write).toHaveBeenCalledTimes(1)
     pauseMeeting(false)

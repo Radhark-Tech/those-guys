@@ -626,15 +626,15 @@ function registerIpc() {
   handle('meetings:current', () => meetings.current())
   handle('meetings:who', (_e, id, at, name) => meetings.setSpeaker(id, at, name))
   handle('meetings:names', (_e, id, model) => void meetings.nameSpeakers(id, ModelChoiceSchema.parse(model)))
-  handle('meetings:start', async (_e, title, lang, mic, label, key, template, room, audio) => {
-    await meetings.askMic()
+  handle('meetings:start', async (_e, title, lang, mic, label, key, template, room, audio, micMuted) => {
     const event = key ? gcal.eventFor(key) : undefined
-    const prep = key && meetings.prepped(key) // its prepped notes become the recording's
-    const m = prep ? meetings.resumeMeeting(prep.id, mic, room, audio) : meetings.startMeeting(title, lang, mic, label ?? event?.label, event, template, room, audio)
+    const prep = key ? meetings.prepped(key) : undefined // its prepped notes become the recording's
+    const m = await meetings.withMeetingMic(!!(room ?? prep?.room), micMuted, (muted) =>
+      prep ? meetings.resumeMeeting(prep.id, mic, room, audio, muted) : meetings.startMeeting(title, lang, mic, label ?? event?.label, event, template, room, audio, muted))
     gcal.dismiss()
     return m
   })
-  handle('meetings:resume', async (_e, id, mic) => (await meetings.askMic(), meetings.resumeMeeting(id, mic)))
+  handle('meetings:resume', (_e, id, mic) => meetings.appendWithMic(id, mic))
   handle('meetings:prep', (_e, key, lang, template) => {
     const event = gcal.eventFor(key)
     if (!event) throw new Error(t('That event isn’t on your calendars anymore.'))
@@ -683,6 +683,7 @@ function registerIpc() {
   handle('meetings:keep', () => meetings.keepRecording())
   handle('meetings:pause', (_e, paused) => meetings.pauseMeeting(paused))
   handle('meetings:lang', (_e, lang) => meetings.setMeetingLang(lang))
+  handle('meetings:micMuted', (_e, muted) => meetings.setMeetingMicMuted(muted))
   handle('meetings:mic', (_e, uid) => meetings.setMeetingMic(uid))
   handle('dictate:start', (_e, lang) => startDictation(lang))
   handle('dictate:stop', (_e, cancel) => stopDictation(cancel))
