@@ -1,0 +1,35 @@
+name: UI screenshots
+# Apart from ci.yml so that editing a description or a label doesn't rebuild the app.
+# No `paths` filter: a required check that never runs blocks the merge.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+permissions:
+  pull-requests: read
+jobs:
+  ui-screenshots:
+    runs-on: ubuntu-latest
+    steps:
+      - name: A UI change shows itself in the description
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: repos/${{ github.repository }}/pulls/${{ github.event.number }}
+        run: |
+          # read live, not from the event, so a re-run sees the current description and labels
+          labels=$(gh api "$PR" --jq '.labels[].name')
+          if grep -qx 'no-visual-change' <<< "$labels"; then echo "Labeled no-visual-change."; exit 0; fi
+
+          files=$(gh api --paginate "$PR/files?per_page=100" --jq '.[].filename')
+          ui=$(grep -E '^src/.*\.(tsx|css)$' <<< "$files" | grep -vE '\.test\.tsx$' || true)
+          if [ -z "$ui" ]; then echo "No UI files changed."; exit 0; fi
+
+          # an uploaded video is a bare user-attachments link; the template's comments don't count
+          body=$(gh api "$PR" --jq '.body // ""' | perl -0pe 's/<!--.*?-->//gs')
+          if grep -qiE '!\[[^]]*\]\([^)]+\)|<(img|video)[^>]+src=|https://github\.com/user-attachments/assets/' <<< "$body"; then
+            echo "The description has an image or video."; exit 0
+          fi
+
+          echo "UI files changed:"; echo "$ui"
+          echo "::error::This changes UI files, but the description has no image or video. Add screenshots or a GIF (CONTRIBUTING.md, 'Show UI changes'). If nothing looks different, say so and a maintainer will add the no-visual-change label."
+          exit 1
