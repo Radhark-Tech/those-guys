@@ -75,8 +75,10 @@ const focusLane = () => requestAnimationFrame(() => {
 /** App-wide shortcuts. Pane shortcuts act on the focused pane of the current session. */
 function useShortcuts() {
   useEffect(() => {
+    // Navigation would unmount the one-time webhook key dialog, including while IPC is pending.
+    const webhookModalOpen = () => document.querySelector('dialog.wh-modal[open]')
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing) return
+      if (e.defaultPrevented || e.isComposing || webhookModalOpen()) return
       if (hot(e, 'theme')) { e.preventDefault(); toggleDark(); return }
       if (hot(e, 'desk')) { e.preventDefault(); void openQuick(); return }
       const views = ['sessions', 'code', 'review', 'skills', 'artifacts', 'workflows', 'meetings', 'console', 'tasks', 'settings'] as const
@@ -98,6 +100,7 @@ function useShortcuts() {
     }
     // Ctrl+Tab / Ctrl+Shift+Tab cycle project tabs, like Chrome. Capture phase so terminals and the editor don't eat it.
     const cycle = (e: KeyboardEvent) => {
+      if (webhookModalOpen()) return
       const { sides, focus, active } = get()
       // ⌘\ splits the project: its Code beside its Sessions (Sessions beside the rest); again, back to one side
       if (hot(e, 'split') && !document.activeElement?.closest('.cterms')) { // in Code's panel terminal it splits that terminal

@@ -414,11 +414,14 @@ export function runCodex(o: RunOptions): Promise<void> {
   /** The turn is over: an action allowed only now gets one more turn to run in; a plan is offered; else the chat's turn ends. */
   const completed = async (done: any, proposed: string) => {
     turnOver = true
+    // Failure is final even if the user aborts while deciding an override.
+    if (done.status === 'failed') o.onFailure?.()
     closeCards()
     const late = (await Promise.all(overrides)).some(Boolean)
     overrides.clear()
     if (o.signal.aborted) return finish()
     if (late && done.status !== 'failed') return turn('I allowed the action the reviewer blocked. Go ahead with it.').catch(fail)
+    if (done.status === 'interrupted') o.onInterrupted?.('interrupted')
     if (done.status === 'completed' && proposed.trim()) return offer(proposed)
     if (done.status === 'failed') o.emit({ t: 'error', text: withHint(done.error?.message ?? t('Codex failed'), o.cwd) })
     else if (done.status === 'completed') end()
@@ -511,7 +514,8 @@ export function runCodex(o: RunOptions): Promise<void> {
       o.emit({ t: 'error', text: t('Could not start codex: {error}. Is it installed and on PATH?', { error: err.message }) })
       resolve()
     })
-    child.on('close', () => {
+    child.on('close', (_code, signal) => {
+      if (!over && !o.signal.aborted) o.onInterrupted?.(signal ? 'signal' : 'premature_exit')
       closeCards()
       waiting.forEach((w) => w.reject(new Error('codex exited')))
       // read after exit so Codex has flushed its log

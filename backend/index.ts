@@ -54,6 +54,7 @@ import { checkForUpdate, whatsNew } from './update'
 import { startLog, log, brief, logFile } from './log'
 import { freshPath, isWin, opensAsDocument, samePath, slash, wslOf } from './platform'
 import { getLang, langFor, setLang, t } from '../shared/i18n'
+import { registerWebhooks, startWebhooks, stopWebhooks } from './webhookIpc'
 import { fromWire, toWire } from '../shared/wire'
 
 /** Folders chats work in outside their project (worktrees, PR checkouts, /add-dir): files there open like a project's. PR and WSL paths still need the Bun runtime; normal project calls never reach these fallbacks. */
@@ -266,6 +267,7 @@ async function importFound(f: history.FoundProject) {
 }
 
 function registerIpc() {
+  registerWebhooks(backend, () => mainWin?.page, PRIVATE)
   // Local projects, files, Git, PTYs, the file provider, LSP and look import are handled in Tauri/Rust.
 
   // PR checkouts and WSL paths are not native filesystem roots, so retain an internal Bun fallback.
@@ -947,7 +949,7 @@ function applyLang() {
 // The page asks, before its modules load, which language to show (they translate as they are evaluated): see src/bridge.
 serve('boot', () => ({ lang: getLang() }))
 
-app.ready().then(() => {
+app.ready().then(async () => {
   startLog()
   applyLang()
   // meetings, chats and recipes are this user's: macOS makes folders others on the same computer can read
@@ -976,6 +978,7 @@ app.ready().then(() => {
   sync.onSettings((p) => (prefsChanged(p), chats.send('prefs:changed', p))) // another computer's
   chats.onTurnEnd((id) => (sync.syncLater(), prs.testEnded(id)))
   chats.retryDeletedLogs()
+  if (!await startWebhooks()) log('error', 'Webhook unavailable')
   chats.armSchedules()
   registerIpc()
   if (getPrefs().mcp || mcp.devBuild) mcp.startMcp(mcpDeps)
@@ -1060,14 +1063,16 @@ function stopWork() {
   crew.stopAll()
   const meeting = meetings.stopAll()
   quick.destroy()
-  chats.stopAll()
+  const turns = chats.stopAll()
   lsp.stopAllServers()
   mcp.stopMcp()
   ports.stopPorts()
-  return meeting // the recorder's last lines, before the sidecar goes
+  return Promise.all([meeting, turns]) // recorder and turn endings before draining events
 }
 // the shell going away without asking (a crash, a kill, a dev restart) is a quit nobody can be asked about; its shells hang up with it
-onShellGone(stopWork)
+onShellGone(() => {
+  void Promise.resolve(stopWork()).finally(stopWebhooks)
+})
 
 let quitting = false
 let asking = false // a second ⌘Q while saving must not open another dialog
@@ -1088,7 +1093,7 @@ app.onQuit(async () => {
     await Promise.race([sync.syncNow(), new Promise((r) => setTimeout(r, 5000))]) // the last turns, to the other computers; best effort
     quitting = true
     await Promise.all([stopWork(), pty.killAll()])
-    await chats.flushLogs().catch(() => {}) // the denials of prompts the stop just answered, before the sidecar goes
+    await Promise.all([stopWebhooks(), chats.flushLogs().catch(() => {})]) // the denials of prompts the stop just answered, before the sidecar goes
   } finally {
     asking = false
   }

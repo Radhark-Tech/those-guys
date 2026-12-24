@@ -142,6 +142,7 @@ export function runAcp(o: RunOptions, a: AcpAgent): Promise<void> {
     }
     if (--prompts > 0 || over) return
     flush()
+    if (r?.stopReason === 'cancelled') o.onInterrupted?.('interrupted')
     if (o.signal.aborted || r?.stopReason === 'cancelled') return finish()
     if (r?.stopReason === 'refusal') o.emit({ t: 'error', text: a.refused })
     const reply = clean(last)
@@ -264,7 +265,8 @@ export function runAcp(o: RunOptions, a: AcpAgent): Promise<void> {
       o.emit({ t: 'error', text: a.startFailed(err.message) })
       resolve()
     })
-    child.on('close', () => {
+    child.on('close', (_code, signal) => {
+      if (!over && !o.signal.aborted) o.onInterrupted?.(signal ? 'signal' : 'premature_exit')
       if (!over && !o.signal.aborted) o.emit({ t: 'error', text: `${a.exited} ${stderr.split('\n').filter(Boolean).slice(-3).join(' ')}` })
       over = true // the rejections below reach fail(), which must not report the exit twice
       waiting.forEach((w) => w.reject(new Error(`${a.name} exited`)))

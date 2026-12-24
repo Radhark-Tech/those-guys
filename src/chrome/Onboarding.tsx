@@ -21,6 +21,7 @@ import { addPane, applyDark, applyLight, applyTheme, importHistory, openQuick, r
 import { acctLogo, acctName, autoModel, defaultModel, effortLabel, modelLabel, set, toast, useApp } from '../state/store'
 import { importEditorLook } from './LookPrompt'
 import { KnowStep } from '../you/You'
+import { WebhookSettings } from './Webhooks'
 import { PhoneSettings } from './PhoneSettings'
 
 /* First run: who you are and what you use the app for (it picks the sidebar; engineers are offered sync with GitHub, which brings the rest from another computer), notifications and the app's look, the apps it gets to know you from; then your CLI projects. Each step is saved, so a restart resumes it. */
@@ -1180,7 +1181,7 @@ function EditorSettings() {
   )
 }
 
-type SettingsTab = 'keys' | 'profile' | 'notify' | 'theme' | 'code' | 'sidebar' | 'bar' | 'app' | 'cli' | 'review' | 'meetings' | 'calendar' | 'storage' | 'sync' | 'phone' | 'history'
+type SettingsTab = 'keys' | 'profile' | 'notify' | 'theme' | 'code' | 'sidebar' | 'bar' | 'app' | 'cli' | 'review' | 'meetings' | 'calendar' | 'storage' | 'sync' | 'phone' | 'webhooks' | 'history'
 
 /** Settings, at a tab (the What's new panel opens the command line's). */
 export function openSettings(tab: SettingsTab) {
@@ -1234,6 +1235,7 @@ export function Settings() {
     ['storage', '--codex', t('Storage'), () => <StorageSettings />],
     ['sync', '--gemini', t('Sync'), () => <SyncSettings />],
     ['phone', '--tunnel', t('Phone access'), () => <PhoneSettings usePrefs={usePrefs} setPref={setPref} />],
+    ['webhooks', '--gemini', t('Events & Webhooks'), () => <WebhookSettings />],
     ['history', '--tunnel', t('Your CLI history'), () => <>
       <p>{agy ? t("Bring in projects and sessions from Claude Code, Codex and OpenCode. Antigravity's stay in agy for now.") : t('Bring in projects and sessions from Claude Code, Codex and OpenCode.')}</p>
       <div className="onbrow"><button className="btn" onClick={() => useProfile.setState({ importing: true })}>{t('Import sessions…')}</button></div>

@@ -1,0 +1,11 @@
+{
+  "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "headers": {
+    "X-Those-Guys-Event": "state.snapshot",
+    "X-Those-Guys-Event-Id": "evt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "X-Those-Guys-Timestamp": "1800000000",
+    "X-Those-Guys-Delivery-Id": "dlv_11111111-1111-4111-8111-111111111111",
+    "X-Those-Guys-Signature": "sha256=4035d2afdd4d5154ddfb7ca33935c9cf57edc59bfcdde023c7378f36c4d3aa84"
+  },
+  "body": "{\"id\":\"evt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"version\":1,\"timestamp\":\"2027-01-15T08:00:00.000Z\",\"source\":{\"application\":\"those-guys\",\"instance_id\":\"ins_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"seq\":42,\"test\":false,\"event\":\"state.snapshot\",\"data\":{\"active_runs\":3,\"waiting_for_input\":1,\"waiting_for_approval\":1,\"pending_async_questions\":2,\"runs_needing_attention\":2,\"active_workflows\":2,\"meeting_active\":true,\"meeting_paused\":false}}"
+}

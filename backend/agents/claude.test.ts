@@ -328,3 +328,12 @@ test('Chrome readiness requires a browser and a CLI that honors permission check
   request.mockResolvedValueOnce({ response: { content: [{ type: 'text', text: '[{"id":"browser"}]' }] } })
   expect(await checkChrome(account, cwd)).toBe('ready')
 })
+
+test('reports an SDK error even when the result also ends the turn', async () => {
+  const order: string[] = []
+  vi.mocked(query).mockImplementation((() => (async function* () {
+    yield { type: 'result', subtype: 'success', is_error: true, total_cost_usd: 0 }
+  })()) as any)
+  await runClaude({ ...options(), onFailure: () => order.push('failed'), emit: (e) => order.push(e.t) })
+  expect(order).toEqual(['failed', 'turn_end'])
+})

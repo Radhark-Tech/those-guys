@@ -1,3 +1,5 @@
+import { events } from './events'
+import type { PublicEvent } from '../shared/events'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -5,7 +7,7 @@ import { join } from 'node:path'
 
 const fake = vi.hoisted(() => ({ home: '', runs: [] as any[], created: [] as any[], sent: [] as string[], remotes: {} as Record<string, string>, told: [] as string[], saved: {} as Record<string, unknown> }))
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), homedir: () => fake.home }))
-vi.mock('../sidecar/host', () => ({ Window: { all: () => [] }, notify: (n: { body: string }) => void fake.told.push(n.body), desktop: {} }))
+vi.mock('../sidecar/host', () => ({ app: { path: () => fake.home }, Window: { all: () => [] }, notify: (n: { body: string }) => void fake.told.push(n.body), desktop: {} }))
 vi.mock('./store', async (orig) => ({ ...(await orig<typeof import('./store')>()), load: (n: string, d: unknown) => fake.saved[n] ?? d, save: (n: string, d: unknown) => void (fake.saved[n] = d) }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => (id === 'gone' ? undefined : { id, provider: 'claude', label: 'a' }), localAccountId: (id: string) => id }))
 vi.mock('./look', () => ({ getPrefs: () => ({}) }))
@@ -21,7 +23,10 @@ vi.mock('./chats', () => ({
   getChat: () => ({ entries: [] }),
   runsOf: () => fake.runs,
   followUpsOf: () => [],
-  sendMessage: async (_id: string, text: string) => void fake.sent.push(text),
+  sendMessage: async (_id: string, text: string, opts?: { workflow?: { finish: (status: 'success') => void } }) => {
+    fake.sent.push(text)
+    opts?.workflow?.finish('success')
+  },
   createChat: (projectId: string, model: unknown, mode: string, extra: any) => {
     const meta = { id: `c${fake.created.length}`, projectId, model, mode, ...extra }
     fake.created.push(meta)
@@ -195,6 +200,21 @@ describe('runs', () => {
     expect([a.id, b.id]).toEqual(['release-notes-weekly', 'release-notes-weekly-2'])
     expect(runWorkflow(a.id)).toHaveLength(2)
     expect(fake.created.map((c) => [c.cwd, c.model.model, c.workflowId])).toEqual([[one, 'm-new', a.id], [two, 'm-new', a.id]])
+  })
+  it('publishes a distinct execution per started target and skips missing folders', async () => {
+    const projects = ['one', 'two', 'missing'].map((name) => join(fake.home, name))
+    projects.slice(0, 2).forEach((dir) => mkdirSync(dir))
+    const w = await saveWorkflow({ ...wf, id: '', projects })
+    const seen: PublicEvent[] = []
+    await events.start()
+    events.subscribe((e) => { seen.push(e) })
+    runWorkflow(w.id)
+    await events.stop()
+    expect(seen.map((e) => e.event)).toEqual(['workflow.started', 'workflow.completed', 'workflow.started', 'workflow.completed'])
+    const starts = seen.filter((e) => e.event === 'workflow.started')
+    expect(starts[0].data.workflow_id).toBe(starts[1].data.workflow_id)
+    expect(starts[0].data.workflow_run_id).not.toBe(starts[1].data.workflow_run_id)
+    expect(JSON.stringify(seen)).not.toContain(w.id)
   })
   it('runs a global one in its workspace, skips a folder still running, and falls back from a gone model', async () => {
     const g = await saveWorkflow({ ...wf, id: '', name: 'global', projects: [], model: { ...wf.model, model: 'm-old' } })

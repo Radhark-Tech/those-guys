@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { langFor, limitLabel, notesIn, setLang, t } from './i18n'
+import { eventCatalog } from './events'
 import { shortcuts } from './shortcuts'
 import { PT } from './pt'
 
@@ -14,6 +15,7 @@ const code = (readdirSync(src, { recursive: true }) as string[])
 const unescape = (s: string) => s.replace(/\\(.)/g, (_, c: string) => (c === 'n' ? '\n' : c))
 const texts = new Set(code.flatMap((s) => [...s.matchAll(/(?<![\w.$])t\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((m) => unescape(m[2]))))
 for (const [group, label] of Object.values(shortcuts)) { texts.add(group); texts.add(label) }
+for (const { group, description } of Object.values(eventCatalog)) { texts.add(group); texts.add(description) }
 const vars = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join()
 
 describe('i18n', () => {

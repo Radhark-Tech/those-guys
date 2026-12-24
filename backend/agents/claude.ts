@@ -43,6 +43,8 @@ export interface RunOptions {
   onRateLimit: (r: RateLimit) => void
   /** Reports activity independently of background shells. Return true to keep their connection alive while idle. */
   onBusy?: (busy: boolean) => boolean
+  onInterrupted?: (reason: 'signal' | 'premature_exit' | 'interrupted') => void
+  onFailure?: () => void
   askPermission: (tool: string, summary: string) => Promise<PermissionDecision>
   onAsyncQuestion?: (question: Question, itemId: string, send: import('./asyncQuestions').SendAnswer) => () => void
   askQuestions: (questions: Question[]) => Promise<Record<string, string> | null>
@@ -351,7 +353,17 @@ export async function runClaude(o: RunOptions): Promise<void> {
       forkSession: o.fork,
       additionalDirectories: o.dirs?.map((d) => pathFor(o.cwd, d)),
       ...(o.chrome != null && { extraArgs: { [o.chrome ? 'chrome' : 'no-chrome']: null } }),
-      ...(wslOf(o.cwd) ? { spawnClaudeCodeProcess: inWsl(o.cwd) } : {}),
+      spawnClaudeCodeProcess: !o.onInterrupted ? (wslOf(o.cwd) ? inWsl(o.cwd) : undefined) : (s) => {
+        const child = wslOf(o.cwd) ? inWsl(o.cwd)(s) : spawn(s.command, s.args, {
+          cwd: s.cwd, env: s.env, stdio: ['pipe', 'pipe', 'pipe'], signal: s.signal, windowsHide: true,
+        })
+        // Custom spawns bypass the SDK's local stderr reader. Never stall on a full pipe.
+        child.stderr.resume()
+        child.once('exit', (code, signal) => {
+          if (signal || code !== 0) o.onInterrupted?.(signal ? 'signal' : 'premature_exit')
+        })
+        return child
+      },
       abortController,
       // a PR's checkout or a synced folder: its .claude settings (hooks, allow rules) aren't the user's
       settingSources: o.untrusted ? ['user'] : ['user', 'project', 'local'],
@@ -578,6 +590,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
         // ponytail: a CLI without either UUID echo counts everything as answered, so a late steer is dropped.
         const took = m.user_message_uuids ?? (m.user_message_uuid ? [m.user_message_uuid] : [...pending])
         for (const u of took) pending.delete(u)
+        if (m.is_error) o.onFailure?.()
         if (m.subtype !== 'success') o.emit({ t: 'error', text: t('Claude stopped: {reason}', { reason: m.subtype.replace(/_/g, ' ') }) })
         if (pending.size) continue
         // The CLI's own "needs auth" hint only shows in its terminal UI, and a skill whose server isn't signed in just fails.

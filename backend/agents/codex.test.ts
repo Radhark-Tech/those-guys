@@ -178,12 +178,13 @@ test.each([[true, 'priority'], [false, 'default'], [undefined, undefined]] as co
   }
 })
 
-test("an action Codex's auto-reviewer blocked is offered to the user; allowed after the turn ended, Codex is told and gets a turn to run it", async () => {
-  const { child, requests, events, asked, done, say, started } = turnWith({})
+test.each(['completed', 'interrupted'])('a late approval after %s continues the same run to success', async (status) => {
+  const onInterrupted = vi.fn()
+  const { child, requests, events, asked, done, say, started } = turnWith({ onInterrupted })
   try {
     await started()
     say({ method: 'item/autoApprovalReview/completed', params: { threadId: 'thread', turnId: 'turn', reviewId: 'rev', targetItemId: 'i', review: { status: 'denied', rationale: 'Pushes to a shared branch.' }, action: { type: 'command', source: 'unifiedExec', command: 'git push', cwd: '/repo' } } })
-    say({ method: 'turn/completed', params: { turn: { status: 'completed' } } })
+    say({ method: 'turn/completed', params: { turn: { status } } })
     await vi.waitFor(() => expect(requests.filter((r) => r.method === 'turn/start')).toHaveLength(2))
     expect(asked).toEqual(["Codex's auto-reviewer blocked this. Allow it anyway?\nPushes to a shared branch.\ngit push"])
     expect(requests.find((r) => r.method === 'thread/approveGuardianDeniedAction').params).toEqual({
@@ -191,11 +192,48 @@ test("an action Codex's auto-reviewer blocked is offered to the user; allowed af
     })
     expect(events.some((e) => e.t === 'turn_end')).toBe(false) // the chat's turn goes on into the retry
     say({ method: 'turn/completed', params: { turn: { status: 'completed' } } })
-    await vi.waitFor(() => expect(events.some((e) => e.t === 'turn_end')).toBe(true))
+    await done
+    expect(events.filter((e) => e.t === 'turn_end')).toHaveLength(1)
+    expect(onInterrupted).not.toHaveBeenCalled()
   } finally {
     child.kill()
     await done
   }
+})
+
+test('a confirmed failure survives abort while the reviewer override is pending', async () => {
+  const ctrl = new AbortController()
+  const onFailure = vi.fn()
+  let deny!: () => void
+  const { child, started, say, done, requests } = turnWith({
+    signal: ctrl.signal, onFailure,
+    askPermission: () => new Promise((resolve) => { deny = () => resolve('deny') }),
+  })
+  try {
+    await started()
+    say({ method: 'item/autoApprovalReview/completed', params: { review: { status: 'denied' } } })
+    say({ method: 'turn/completed', params: { turn: { status: 'failed' } } })
+    await vi.waitFor(() => expect(onFailure).toHaveBeenCalledOnce())
+    ctrl.abort()
+    deny()
+    await done
+    expect(onFailure).toHaveBeenCalledOnce()
+    expect(requests.filter((r) => r.method === 'turn/start')).toHaveLength(1)
+  } finally {
+    if (child.exitCode == null) child.kill()
+    await done
+  }
+})
+
+test('an interrupted turn without a continuation reports one interruption', async () => {
+  const onInterrupted = vi.fn()
+  const { started, say, done, events } = turnWith({ onInterrupted, askPermission: async () => 'deny' })
+  await started()
+  say({ method: 'item/autoApprovalReview/completed', params: { review: { status: 'denied' } } })
+  say({ method: 'turn/completed', params: { turn: { status: 'interrupted' } } })
+  await done
+  expect(onInterrupted.mock.calls).toEqual([['interrupted']])
+  expect(events.some((e) => e.t === 'turn_end')).toBe(false)
 })
 
 test('Codex asking for more permissions or passing on an MCP approval asks in the chat; added folders are workspace roots', async () => {
@@ -350,4 +388,13 @@ test('reset the matching preview before flushing a card and leave other streams 
     child.kill()
     await done
   }
+})
+
+test.each([['SIGTERM', 'signal'], [null, 'premature_exit']])('reports an early close (%s) before rendering its error', async (signal, reason) => {
+  const order: string[] = []
+  const { child, started, done } = turnWith({ onInterrupted: (value) => order.push(value), emit: (e) => order.push(e.t) })
+  await started()
+  child.emit('close', null, signal)
+  await done
+  expect(order.slice(-2)).toEqual([reason, 'error'])
 })

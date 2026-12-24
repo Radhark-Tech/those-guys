@@ -6,6 +6,7 @@ const store = vi.hoisted(() => ({ save: vi.fn(), appendLine: vi.fn(), appendLine
 vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: store.save, appendLine: store.appendLine, appendLineAsync: store.appendLineAsync, flushAppends: store.flushAppends, appending: () => false, readLines: vi.fn(() => []), dataDir: vi.fn(() => '/nonexistent-tg-test'), replaceFile: vi.fn() }))
 const shipAndWatch = vi.hoisted(() => vi.fn(async () => {}))
 vi.mock('./ship', async (orig) => ({ ...(await orig<typeof import('./ship')>()), shipAndWatch }))
+vi.mock('./agents/versions', () => ({ outdated: vi.fn(), outdatedNow: vi.fn() }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => ({ id, provider: id === 'codex' ? 'codex' : 'claude', label: 'a' }) }))
 const prefs = vi.hoisted(() => ({} as { codexFast?: boolean }))
 vi.mock('./look', () => ({ getPrefs: () => prefs }))
@@ -25,7 +26,9 @@ const codexOnce = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ''))
 vi.mock('./agents/codex', () => ({ runCodex, expandCodexSkill, codexOnce }))
 const modelsFor = vi.hoisted(() => vi.fn((): { id: string; efforts: string[]; supportsFast?: boolean }[] => []))
 vi.mock('./agents/models', async (orig) => ({ ...(await orig<object>()), modelsFor }))
-import { editMessage, answerAsk, answerPermission, artifactPath, attach, attachQuick, chrome, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, update, workingCount } from './chats'
+import { editMessage, answerAsk, answerPermission, artifactPath, attach, attachQuick, chrome, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, stopAll, update, workingCount } from './chats'
+import { events } from './events'
+import { workflowFacts } from './eventRuns'
 import { MEETING_FILES } from '../shared/types'
 
 test('live reply text reaches both desktop windows without entering the chat log', async () => {
@@ -710,4 +713,43 @@ test('edit and rewind close questions cut off from their reply in memory and on 
     expect(saved).toEqual(desktop)
     expect(closeOrphanQuestions(saved)).toEqual(desktop)
   } finally { vi.mocked(dataDir).mockReset() }
+})
+
+it.each([false, true])('quit waits for Codex terminal facts up to a shared deadline (stalled: %s)', async (stalled) => {
+  setProjectResolver(() => '/p')
+  const chat = createChat('p', { accountId: 'codex', model: 'm', effort: '' }, 'auto', { title: 'Workflow', workflowId: 'wf' })
+  const active = vi.spyOn(events, 'active', 'get').mockReturnValue(true)
+  const publish = vi.spyOn(events, 'publish')
+  let release!: () => void
+  let started!: () => void
+  const ready = new Promise<void>((resolve) => { started = resolve })
+  const aborted = vi.fn()
+  runCodex.mockImplementationOnce((o) => new Promise<void>((resolve) => {
+    o.signal.addEventListener('abort', aborted)
+    release = resolve
+    started()
+  }))
+  const turn = sendMessage(chat.id, 'run', { workflow: workflowFacts(chat, 'codex') })
+  try {
+    await ready
+    vi.useFakeTimers()
+    const drained = vi.fn()
+    const shutdown = stopAll().then(drained)
+    expect(aborted).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(749)
+    expect(drained).not.toHaveBeenCalled()
+    if (stalled) await vi.advanceTimersByTimeAsync(1)
+    else release()
+    await shutdown
+    expect(drained).toHaveBeenCalledOnce()
+    if (!stalled) expect(publish.mock.calls.map(([name]) => name)).toEqual([
+      'workflow.started', 'agent.started', 'agent.interrupted', 'workflow.interrupted',
+    ])
+  } finally {
+    vi.useRealTimers()
+    release?.()
+    await turn
+    active.mockRestore()
+    publish.mockRestore()
+  }
 })
