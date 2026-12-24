@@ -58,6 +58,8 @@ it('honors retry dates and times out a stalled connection', async () => {
   const now = Date.now()
   expect((await post(input)).retryAt).toBeGreaterThanOrEqual(now + 60000)
   expect(retryAfter('Thu, 01 Jan 1970 00:01:00 GMT', 0)).toBe(60000)
+  expect(retryAfter('99999999999', 0)).toBe(3600000)
+  expect(retryAfter('Fri, 01 Jan 2100 00:00:00 GMT', 0)).toBe(3600000)
   expect((await post(request(input.url + '/stall'), { timeout: 60 })).reason).toBe('timeout')
 })
 

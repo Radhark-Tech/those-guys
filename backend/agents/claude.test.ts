@@ -337,3 +337,16 @@ test('reports an SDK error even when the result also ends the turn', async () =>
   await runClaude({ ...options(), onFailure: () => order.push('failed'), emit: (e) => order.push(e.t) })
   expect(order).toEqual(['failed', 'turn_end'])
 })
+
+test.each([
+  ['exited with code 1. stderr: log in first', 'premature_exit'],
+  ['terminated by signal SIGKILL', 'signal'],
+])('a Claude that %s keeps the reason in its error and tells how it ended', async (how, reason) => {
+  vi.mocked(query).mockImplementation(((args: any) => (async function* () {
+    expect(args.options.spawnClaudeCodeProcess).toBeUndefined() // the SDK's own keeps stderr for the error
+    throw new Error(`Claude Code process ${how}`)
+  })()) as any)
+  const onInterrupted = vi.fn()
+  await expect(runClaude({ ...options(), onInterrupted })).rejects.toThrow(how)
+  expect(onInterrupted.mock.calls).toEqual([[reason]])
+})

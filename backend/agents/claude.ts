@@ -184,7 +184,9 @@ export function claudeBin(): string {
 const inWsl = (cwd: string) => (s: SpawnOptions) => {
   const h = inHost('claude', s.args, cwd, true)
   const names = Object.keys(s.env).filter((k) => /^(CLAUDE|ANTHROPIC)_/.test(k))
-  return spawn(h.cmd, h.args, { env: { ...s.env, WSLENV: wslEnv(s.env, names, ['CLAUDE_CONFIG_DIR']) }, stdio: ['pipe', 'pipe', 'pipe'], signal: s.signal, windowsHide: true })
+  const child = spawn(h.cmd, h.args, { env: { ...s.env, WSLENV: wslEnv(s.env, names, ['CLAUDE_CONFIG_DIR']) }, stdio: ['pipe', 'pipe', 'pipe'], signal: s.signal, windowsHide: true })
+  child.stderr.resume() // the SDK doesn't read a custom spawn's: never stall on a full pipe
+  return child
 }
 
 const envOf = (a: Account) => ({ ...(process.env as Record<string, string>), ...(a.configDir ? { CLAUDE_CONFIG_DIR: a.configDir } : {}) })
@@ -353,17 +355,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
       forkSession: o.fork,
       additionalDirectories: o.dirs?.map((d) => pathFor(o.cwd, d)),
       ...(o.chrome != null && { extraArgs: { [o.chrome ? 'chrome' : 'no-chrome']: null } }),
-      spawnClaudeCodeProcess: !o.onInterrupted ? (wslOf(o.cwd) ? inWsl(o.cwd) : undefined) : (s) => {
-        const child = wslOf(o.cwd) ? inWsl(o.cwd)(s) : spawn(s.command, s.args, {
-          cwd: s.cwd, env: s.env, stdio: ['pipe', 'pipe', 'pipe'], signal: s.signal, windowsHide: true,
-        })
-        // Custom spawns bypass the SDK's local stderr reader. Never stall on a full pipe.
-        child.stderr.resume()
-        child.once('exit', (code, signal) => {
-          if (signal || code !== 0) o.onInterrupted?.(signal ? 'signal' : 'premature_exit')
-        })
-        return child
-      },
+      ...(wslOf(o.cwd) ? { spawnClaudeCodeProcess: inWsl(o.cwd) } : {}),
       abortController,
       // a PR's checkout or a synced folder: its .claude settings (hooks, allow rules) aren't the user's
       settingSources: o.untrusted ? ['user'] : ['user', 'project', 'local'],
@@ -606,6 +598,11 @@ export async function runClaude(o: RunOptions): Promise<void> {
         o.emit({ t: 'turn_end', ctx, costUsd: m.total_cost_usd, ...((m as any).usage?.output_tokens && { tokens: (m as any).usage.output_tokens }) })
       }
     }
+  } catch (err: any) {
+    // Read from the SDK's own error, not a custom spawn: that would lose the stderr the SDK puts in it.
+    const died = /^Claude Code process (exited with code|terminated by signal)/.exec(err?.message)
+    if (died && !o.signal.aborted) o.onInterrupted?.(died[1] === 'terminated by signal' ? 'signal' : 'premature_exit')
+    throw err
   } finally {
     for (const id of [...bgs.keys()]) endBg(id, 'stopped') // the CLI went away, and they with it
     if (poll) clearInterval(poll)
