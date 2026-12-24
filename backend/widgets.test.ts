@@ -31,7 +31,7 @@ describe('widget links', () => {
     expect(open('thoseguys://record/uid%401').told).toEqual([['cal:record', expect.objectContaining({ key: 'uid@1' })]])
     expect(open('thoseguys://record/far%401').told).toEqual([['cal:record', expect.objectContaining({ key: 'far@1' })]]) // the page asks first
     expect(open('thoseguys://record/old%401').told).toEqual([['cal:home', null]]) // ended
-    expect(open('thoseguys://review/radhark/api/142').told).toEqual([['prs:open', { repo: 'radhark/api', number: 142 }]])
+    expect(open('thoseguys://review/acme/api/142').told).toEqual([['prs:open', { repo: 'acme/api', number: 142 }]])
     expect(open('thoseguys://review').told).toEqual([['prs:open', {}]])
     expect(open('thoseguys://meetings').told).toEqual([['cal:home', null]])
   })

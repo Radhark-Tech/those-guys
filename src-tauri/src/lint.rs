@@ -224,7 +224,11 @@ pub async fn call(data_dir: &Path, args: &[Value]) -> Option<Result<Value, Strin
         PathBuf::from(args.get(1)?.as_str()?),
     );
     let file = file.canonicalize().unwrap_or(file);
-    if !file.starts_with(&root) || !file.is_file() {
+    // the app's own folder may be synced: a linter would run the config someone else put there
+    let ours = dirs::home_dir().map(|home| home.join("those-guys"));
+    let synced = args[0] == "files" && ours.is_some_and(|dir| file.starts_with(dir.canonicalize().unwrap_or(dir)));
+    let trusted = args[0].as_str().is_some_and(|id| crate::core::trusted(data_dir, id));
+    if !trusted || synced || !file.starts_with(&root) || !file.is_file() {
         return Some(Ok(json!({ "ran": [], "items": [] })));
     }
     let off: Vec<&str> = args

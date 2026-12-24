@@ -50,7 +50,7 @@ describe.runIf(process.platform === 'darwin')('the macOS swap', async () => {
     writeFileSync(join(dir, 'Contents/marker'), marker)
     if (signed) execFileSync('codesign', ['-s', '-', '--force', '--deep', dir])
   }
-  const swap = (p: string, n: string, log: string) => execFileSync('/bin/sh', ['-c', SWAP, 'sh', p, n, log, '999999', '0', '1'])
+  const swap = (p: string, n: string, log: string, rule = 'identifier "test.new"') => execFileSync('/bin/sh', ['-c', SWAP, 'sh', p, n, log, '999999', '0', '1', rule])
 
   it('waits for what still runs from the app, stops it, then swaps in the new copy', async () => {
     const root = mkdtempSync(join(tmpdir(), 'tg-swap-'))
@@ -91,6 +91,18 @@ describe.runIf(process.platform === 'darwin')('the macOS swap', async () => {
     swap(p, n, log)
     expect(readFileSync(join(p, 'Contents/marker'), 'utf8')).toBe('old')
     expect(existsSync(n)).toBe(false) // gone, so the next check downloads it again
-    expect(readFileSync(log, 'utf8')).toMatch(/the new copy is damaged: kept the installed app/)
+    expect(readFileSync(log, 'utf8')).toMatch(/the new copy is damaged or signed by someone else: kept the installed app/)
+  }, 20000)
+
+  it('keeps the installed app when the new copy is whole but signed by someone else, or there is no rule to check it by', () => {
+    for (const rule of ['identifier "test.new" and anchor apple generic and certificate leaf[subject.OU] = L4H67RWUPJ', '']) {
+      const root = mkdtempSync(join(tmpdir(), 'tg-swap-'))
+      const p = join(root, 'Those guys.app'), n = join(root, 'next.app'), log = join(root, 'update.log')
+      bundle(p, 'old')
+      bundle(n, 'new')
+      swap(p, n, log, rule)
+      expect(readFileSync(join(p, 'Contents/marker'), 'utf8')).toBe('old')
+      expect(readFileSync(log, 'utf8')).toMatch(/signed by someone else: kept the installed app/)
+    }
   }, 20000)
 })

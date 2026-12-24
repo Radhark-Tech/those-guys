@@ -1,0 +1,23 @@
+those guys
+Copyright 2026 Radhark Desenvolvimento e Consultoria em Tecnologia Ltda and contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party material in this repository, under its own license:
+
+- Fira Code (src/assets/FiraCode.woff2), SIL Open Font License 1.1: src/assets/FiraCode-LICENSE.txt
+- JetBrains Mono (src/assets/JetBrainsMono.woff2), SIL Open Font License 1.1: src/assets/JetBrainsMono-LICENSE.txt
+- Terraform and HCL grammars from github.com/hashicorp/syntax (src/code/grammars/terraform.tmGrammar.json,
+  hcl.tmGrammar.json), Mozilla Public License 2.0, unmodified: src/code/grammars/HASHICORP-LICENSE
+- TOML grammar from github.com/tamasfe/taplo (src/code/grammars/toml.tmLanguage.json), MIT, unmodified:
+  src/code/grammars/TAPLO-LICENSE.md
+
+Third-party software not in this repository that builds of the app include, among other dependencies
+(package.json and src-tauri/Cargo.toml list them all; each build carries their license texts in THIRD-PARTY-LICENSES.txt,
+in the app's Resources):
+
+- whisper.cpp (macOS builds), MIT: github.com/ggml-org/whisper.cpp
+- TypeScript, Apache License 2.0, Copyright Microsoft Corporation: github.com/microsoft/TypeScript
+- jschardet, GNU Lesser General Public License 2.1 or later, through the editor: github.com/aadsm/jschardet
+- Claude Agent SDK, Copyright Anthropic PBC, all rights reserved, under Anthropic's Commercial Terms of Service
+  (https://www.anthropic.com/legal/commercial-terms). The Apache License does not cover it.

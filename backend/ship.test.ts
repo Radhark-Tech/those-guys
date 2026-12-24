@@ -25,6 +25,8 @@ vi.mock('./platform', async (orig) => {
     which: () => '/bin/gh',
     execIn: (cmd: string, args: string[], o: any) => {
       if (cmd !== 'gh') return real.execIn(cmd, args, o)
+      const field = args[0] === 'repo' && args[args.indexOf('--json') + 1]
+      if (field === 'isFork' || field === 'visibility') return Promise.resolve({ stdout: field === 'isFork' ? 'false\n' : 'PRIVATE\n', stderr: '' })
       fake.gh.push(args)
       if (args[1] === 'create') return Promise.resolve({ stdout: 'https://github.com/o/r/pull/7\n', stderr: '' })
       if (args[1] === 'view' && fake.was && String(args.at(-1)).includes('headRefOid')) return Promise.resolve({ stdout: JSON.stringify({ number: 5, state: 'MERGED', headRefOid: fake.was }), stderr: '' })
@@ -34,7 +36,7 @@ vi.mock('./platform', async (orig) => {
   }
 })
 vi.mock('./sessionLoops', async (orig) => ({ ...(await orig<typeof import('./sessionLoops')>()), watch: () => {} }))
-vi.mock('./chats', () => ({
+vi.mock('./chats', () => ({ untrustedIn: () => false,
   chatTask: async (_id: string, f: (k: Task) => Promise<void>) =>
     f({
       cwd: fake.cwd,

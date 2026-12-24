@@ -90,6 +90,9 @@ describe("/ship's watch", () => {
     const talk = pr({ comments: [bot('coderabbitai'), bot('github-actions'), { author: { __typename: 'User', login: 'ana' } }], reviews: [{ state: 'COMMENTED', ...bot('coderabbitai') }] })
     expect(snapOf(talk).notes).toBe(1)
     expect(snapOf(talk, ['coderabbitai']).notes).toBe(3)
+    // anybody can comment on a public repo: only people who can push to it wake the chat
+    const by = (authorAssociation: string) => ({ authorAssociation, author: { __typename: 'User', login: 'x' } })
+    expect(snapOf(pr({ comments: [by('NONE'), by('CONTRIBUTOR'), by('MEMBER')], reviews: [{ state: 'COMMENTED', ...by('FIRST_TIME_CONTRIBUTOR') }, { state: 'COMMENTED', ...by('OWNER') }] })).notes).toBe(2)
   })
 
   it('wakes for what changed, not for what its own turn did', () => {

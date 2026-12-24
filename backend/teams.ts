@@ -8,7 +8,7 @@ import { TeamDraftSchema, TeamSchema } from '../shared/api'
 import { accountsWithModels, getAccount, localAccountId } from './accounts'
 import { resolveModel } from './agents/models'
 import { oneTurn } from './agents/turn'
-import { createChat, getChat, send } from './chats'
+import { createChat, getChat, send, untrustedIn } from './chats'
 import { replaceFile } from './store'
 import { home, parseHeader, slug } from './workflows'
 import { t } from '../shared/i18n'
@@ -128,8 +128,9 @@ export function startTeam(projectId: string, teamId: string, from?: string): Cha
   const account = getAccount(team.model.accountId)
   if (!account) throw new Error(t("The team's orchestrator account is gone. Pick another model for it in Workflows → Teams."))
   const model = { ...team.model, model: resolveModel(account, team.model.model).model }
-  const cwd = from && getChat(from).meta?.cwd // the planner's folder, when it isn't the project's
-  return createChat(projectId, model, team.mode, { title: team.name, ...(cwd && { cwd }), team: { id: team.id, name: team.name, instructions: team.instructions, workers: team.workers, chats: {}, ...(from ? { from } : {}) } })
+  const source = from ? getChat(from).meta : undefined
+  const cwd = source?.cwd // the planner's folder, when it isn't the project's
+  return createChat(projectId, model, team.mode, { title: team.name, ...(cwd && { cwd }), ...(cwd && untrustedIn(source) && { untrusted: true as const }), team: { id: team.id, name: team.name, instructions: team.instructions, workers: team.workers, chats: {}, ...(from ? { from } : {}) } })
 }
 
 /* ---------- the builder: the picked agent turns a sentence into a team ---------- */
@@ -179,7 +180,7 @@ export function parseTeamDraft(reply: string): TeamDraft {
 export async function buildTeam(text: string, model: ModelChoice, draft?: TeamDraft): Promise<TeamDraft> {
   const account = getAccount(model.accountId)
   if (!account) throw new Error(t('That agent account is gone. Pick another.'))
-  const reply = await oneTurn(model, home(), builderPrompt(text, draft))
+  const reply = await oneTurn(model, home(), builderPrompt(text, draft), undefined, undefined, true)
   const d = parseTeamDraft(reply)
   const known = (m: ModelChoice): ModelChoice => {
     const a = getAccount(m.accountId) ?? account

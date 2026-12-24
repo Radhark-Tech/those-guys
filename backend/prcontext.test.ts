@@ -14,7 +14,7 @@ const diff = [
   '@@ -10,2 +10,4 @@ def refund():',
   ' a = 1',
   '+    print(invoice)',
-  '+    key = "sk_' + 'live_abcdefghijklmnopqrstuvwx"',
+  '+    key = "sk_' + 'live_abcdefghijklmnopqrstuvwx"', // split so secret scanners don't flag this file
   '+    # TODO: split per niche',
   'diff --git a/tests/test_refunds.py b/tests/test_refunds.py',
   '--- a/tests/test_refunds.py',

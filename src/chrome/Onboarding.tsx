@@ -6,7 +6,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import type { BarItem, Prefs, FoundProject, RailSection } from '../../shared/contracts'
 import type { Detected } from '../look'
-import { AGENT_NAME, SOUNDS, type Sound, type ModelChoice, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../shared/types'
+import { AGENT_NAME, CLI_NAME, SOUNDS, type Sound, type ModelChoice, type LightTheme, type DarkTheme, type Provider, type SyncStatus } from '../../shared/types'
 import { LANGS, dateLocale, notesIn, t, type Lang, type LangPref } from '../../shared/i18n'
 import { AgentMark } from '../panes/AgentMark'
 import { setBindings } from '../shortcuts'
@@ -759,10 +759,10 @@ function AppSettings() {
       <Toggle on={p.recap !== false} set={(v) => setPref({ recap: v })} label={t('Recap when you come back to a chat')} hint={t('Back on a chat you left 3 minutes or more ago, a short reminder of what it’s about, what got done and what’s waiting, with the next step as ghost text. Written by the cheapest model.')} />
       {p.recap !== false && (
         <label className="tgl">
-          <span>{t('Recap style')}<small>{t('A card over the composer, or one line in the chat like Claude Code’s.')}</small></span>
+          <span>{t('Recap style')}<small>{t('A card over the composer, or one line in the chat.')}</small></span>
           <select value={p.recapStyle ?? 'card'} onChange={(e) => setPref({ recapStyle: e.target.value as 'card' | 'line' })}>
-            <option value="card">those guys</option>
-            <option value="line">Claude Code</option>
+            <option value="card">{t('Card')}</option>
+            <option value="line">{t('One line')}</option>
           </select>
         </label>
       )}
@@ -965,7 +965,7 @@ export function InstallPrompt() {
   }, [])
   const m = missing.find((x) => !asked.includes(x.provider))
   if (!m || !pid || !ready) return null
-  const name = AGENT_NAME[m.provider]
+  const name = CLI_NAME[m.provider]
   const later = () => setPref({ installAsked: [...asked, m.provider] })
   const install = async () => {
     later()
@@ -992,7 +992,7 @@ export function UpdatePrompt() {
   const asked = useProfile((s) => s.prefs?.updateAsked) ?? {}
   const o = useApp((s) => s.outdated).find((x) => asked[x.provider] !== x.latest)
   if (!o || !pid || !ready) return null
-  const name = AGENT_NAME[o.provider]
+  const name = CLI_NAME[o.provider]
   const later = () => setPref({ updateAsked: { ...asked, [o.provider]: o.latest } })
   const update = () => {
     later()

@@ -19,7 +19,7 @@ import { allChats, cheapOnce, createChat, isBusy, logOf, outDirMade, send, sendS
 import { gitStatus, remoteKey } from './git'
 import { log } from './log'
 import { getPrefs } from './look'
-import { execIn, freshPath, pathFor, samePath, which, wslOf } from './platform'
+import { execIn, freshPath, NO_HOOKS, pathFor, samePath, which, wslOf } from './platform'
 import { replaceFile } from './store'
 import { gh, ghRaw } from './sync'
 import { home } from './workflows'
@@ -410,9 +410,11 @@ export function lastSnapshot(repo: string, n: number): (PrDetail & { diff: strin
 /** gh in a project folder (a WSL project uses its own), also when installed after the app started. */
 const ghIn = (cwd: string, ...args: string[]) => {
   if (!which('gh')) freshPath()
-  return execIn('gh', args, { cwd, timeout: 120_000 })
+  const hooks = ['GIT_CONFIG_COUNT=1', 'GIT_CONFIG_KEY_0=core.hooksPath', 'GIT_CONFIG_VALUE_0=/dev/null'] // as NO_HOOKS, for the git that gh runs
+  if (wslOf(cwd)) return execIn('env', [...hooks, 'gh', ...args], { cwd, timeout: 120_000 })
+  return execIn('gh', args, { cwd, timeout: 120_000, env: { ...process.env, ...Object.fromEntries(hooks.map((x) => x.split('='))) } })
 }
-const gitIn = (cwd: string, ...args: string[]) => execIn('git', args, { cwd, timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+const gitIn = (cwd: string, ...args: string[]) => execIn('git', [...NO_HOOKS, ...args], { cwd, timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
 
 let queue: Promise<unknown> = Promise.resolve()
 /** One checkout or cleanup at a time: two at once race over the repo's refs and worktree list. */
@@ -979,7 +981,7 @@ export const followUp = (repo: string, n: number): Promise<{ meta: ChatMeta; img
   const report = logOf(test.id).findLast((e) => e.t === 'text')
   if (report?.t === 'text') writeFileSync(join(dir, 'report.md'), report.text)
   const imgs = readdirSync(dir).filter((f) => /\.(png|jpe?g|gif|webp)$/i.test(f)).map((f) => `${p.id}/out/${ev}/${f}`)
-  const meta = createChat(p.id, test.model, 'auto', { title: `PR #${n}`, cwd })
+  const meta = createChat(p.id, test.model, 'auto', { title: `PR #${n}`, cwd, untrusted: true })
   return { meta, imgs, dir }
 })
 

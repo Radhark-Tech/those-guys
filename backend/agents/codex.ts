@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs'
+import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -9,6 +9,7 @@ import { codexHome, codexModels, contextWindowOf, defaultModelOf, offersFast } f
 import type { Account, ModelInfo, PermissionMode, RateLimit } from '../../shared/types'
 import { planStep } from '../../shared/types'
 import { inHost, isWin, killTree, pathFor, wslEnv } from '../platform'
+import { upToRepo } from '../trust'
 import { lookupMiss, shell } from './shell'
 import { updateCmd } from './versions'
 import { t } from '../../shared/i18n'
@@ -41,6 +42,9 @@ const POLICY: Record<PermissionMode, object> = {
   plan: { sandbox: 'read-only', approvalPolicy: 'never' },
   review: { sandbox: 'read-only', approvalPolicy: 'never' },
 }
+
+/** Codex keeps a folder's trust by its real path. */
+const real = (p: string) => { try { return realpathSync(p) } catch { return p } }
 
 const inputOf = (text: string, images: string[] = [], skill?: RunOptions['skill']) => [
   ...(text ? [{ type: 'text', text, text_elements: [] }] : []),
@@ -159,8 +163,8 @@ export async function expandCodexSkill(a: Account, cwd: string, text: string): P
  * One JSON-RPC request to a short-lived `codex app-server`. With `until`, it hands the result to `until.result` and
  * resolves with the params of the `until.method` notification instead (a sign-in finishing).
  */
-export function appServerCall(a: Account, method: string, cwd?: string, params: object = {}, until?: { method: string; result: (r: any) => void; ms: number }): Promise<any> {
-  const child = spawnCodex(a, ['app-server'], cwd)
+export function appServerCall(a: Account, method: string, cwd?: string, params: object = {}, until?: { method: string; result: (r: any) => void; ms: number }, flags: string[] = []): Promise<any> {
+  const child = spawnCodex(a, [...flags, 'app-server'], cwd)
   child.stderr.resume() // unread, it would fill and stall the server
   child.stdin.on('error', () => {})
   const done = new Promise<any>((resolve, reject) => {
@@ -178,6 +182,14 @@ export function appServerCall(a: Account, method: string, cwd?: string, params: 
     child.stdin.write(JSON.stringify(msg) + '\n')
   return done.finally(() => killTree(child))
 }
+
+/** The folders whose trust decides whether Codex loads `cwd`'s own .codex settings (it and its parents up to the repo), as Codex names them. */
+const trustDirs = (cwd: string) => upToRepo(real(cwd)).map((d) => pathFor(cwd, d))
+/**
+ * Flags before a codex command run in someone else's code: its .codex settings (MCP servers, which start outside the sandbox) aren't
+ * loaded, whatever the user's config says of the project it's a worktree of. A turn says the same in its thread's config.
+ */
+export const distrust = (cwd: string) => ['-c', `projects={${trustDirs(cwd).map((d) => `${d.includes("'") ? JSON.stringify(d) : `'${d}'`}={trust_level='untrusted'}`).join(',')}}`]
 
 /** `codex <args>`'s output; fails with its last error line. */
 export function codexCli(a: Account, args: string[], cwd?: string): Promise<string> {
@@ -478,7 +490,10 @@ export function runCodex(o: RunOptions): Promise<void> {
 
   // folders added to the chat are writable like its own (runtimeWorkspaceRoots adds to the sandbox; a config override would replace the user's roots)
   const roots = o.dirs?.length ? { runtimeWorkspaceRoots: [o.cwd, ...o.dirs].map((d) => pathFor(o.cwd, d)) } : {}
-  const settings = { model, cwd: pathFor(o.cwd, o.cwd), developerInstructions: o.instructions ?? null, ...POLICY[o.mode], ...roots, ...(noEdits && { sandbox: 'read-only' }) }
+  // someone else's code: its .codex settings start programs (MCP servers) outside the sandbox, and a worktree has its project's trust
+  const policy: { config?: object } = POLICY[o.mode]
+  const config = { ...policy.config, ...(o.untrusted && { projects: Object.fromEntries(trustDirs(o.cwd).map((d) => [d, { trust_level: 'untrusted' }])) }) }
+  const settings = { model, cwd: pathFor(o.cwd, o.cwd), developerInstructions: o.instructions ?? null, ...policy, ...(Object.keys(config).length && { config }), ...roots, ...(noEdits && { sandbox: 'read-only' }) }
   const start = async () => {
     // plan mode (collaborationMode) is experimental API
     await call('initialize', { clientInfo: { name: 'those-guys', title: null, version: '1' }, capabilities: { experimentalApi: true, requestAttestation: false } })

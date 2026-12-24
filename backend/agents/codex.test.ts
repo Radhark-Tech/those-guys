@@ -77,6 +77,7 @@ test('a Codex turn and a live steer send explicit skill inputs and keep images a
     await vi.waitFor(() => expect(requests.some((r) => r.method === 'turn/start')).toBe(true))
     child.stdout.write(JSON.stringify({ method: 'item/agentMessage/delta', params: { delta: 'Looking' } }) + '\n')
     await vi.waitFor(() => expect(deltas).toEqual(['Looking']))
+    expect(requests.find((r) => r.method === 'thread/start').params.config).toEqual({ 'sandbox_workspace_write.network_access': true }) // your own project: its settings load
     expect(events).toEqual([])
     child.stdout.write(JSON.stringify({ method: 'item/completed', params: { item: { type: 'agentMessage', text: 'Looking now.' } } }) + '\n')
     await vi.waitFor(() => expect(events).toEqual([{ t: 'text', text: 'Looking now.' }]))
@@ -114,6 +115,16 @@ test('a Codex turn and a live steer send explicit skill inputs and keep images a
     child.kill()
     await done
   }
+})
+
+test("in a PR's checkout, Codex doesn't take the folder's own settings (they start programs outside its sandbox)", async () => {
+  const { requests } = server((r) => r.method === 'thread/start' ? { thread: { id: 'thread' } } : {})
+  const ctrl = new AbortController()
+  const done = runCodex({ account: { id: 'codex', provider: 'codex', label: 'default', configDir: '/account' } as any, model: 'm', effort: 'low', mode: 'review', cwd: '/reviews/pr-1', untrusted: true, prompt: 'x', signal: ctrl.signal, emit() {}, onSession() {}, onRateLimit() {}, askPermission: async () => 'deny', askQuestions: async () => null, askPlan: async () => ({ feedback: '' }) })
+  await vi.waitFor(() => expect(requests.some((r) => r.method === 'thread/start')).toBe(true))
+  expect(requests.find((r) => r.method === 'thread/start').params.config).toEqual({ projects: { '/reviews/pr-1': { trust_level: 'untrusted' } } })
+  ctrl.abort()
+  await done
 })
 
 /** a Codex turn against the fake server; `say` writes a server message, `asked` are the chat's permission prompts */

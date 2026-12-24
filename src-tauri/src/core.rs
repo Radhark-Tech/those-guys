@@ -46,6 +46,16 @@ pub fn project_root(data_dir: &Path, id: &str) -> Option<PathBuf> {
     }
 }
 
+/// Whether the project's own code may run by itself (its linters, language servers): not a pull request's checkout, Desk's
+/// synced folder, or a project you haven't said you trust. A worktree (`wt:<project>:<folder>`) is as its project.
+pub fn trusted(data_dir: &Path, id: &str) -> bool {
+    let id = id.strip_prefix("wt:").and_then(|rest| rest.split(':').next()).unwrap_or(id);
+    if id.starts_with("pr:") || id == "quick" {
+        return false;
+    }
+    !load_projects(data_dir).iter().any(|p| p["id"] == id && !p["trust"].is_null())
+}
+
 fn projects(data_dir: &Path) -> Value {
     visible_projects(load_projects(data_dir))
 }
@@ -381,6 +391,7 @@ pub fn open_project(data_dir: &Path, path: &str) -> Result<Value, String> {
             "path": slash(&path),
             "name": project_name(&path),
             "color": color,
+            "trust": "ask",
         });
         saved.push(project.clone());
         save_json(data_dir, "projects.json", &json!(saved))?;
@@ -987,6 +998,26 @@ fn description_of(text: &str) -> String {
         .to_string()
 }
 
+fn extension(path: &Path) -> String {
+    path.extension().and_then(|ext| ext.to_str()).unwrap_or("").to_ascii_lowercase()
+}
+
+/// What Open may hand to the system: a repo can hold an artifact that opening would run (a .command, a program), and those
+/// are shown in their folder instead. As backend/platform.ts opensAsDocument.
+fn opens_as_document(path: &Path) -> bool {
+    let ext = extension(path);
+    if path.is_dir() {
+        return ext.is_empty();
+    }
+    matches!(
+        ext.as_str(),
+        "html" | "htm" | "pdf" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "tif" | "tiff" | "heic" | "avif" | "ico"
+            | "md" | "markdown" | "txt" | "log" | "csv" | "tsv" | "json" | "jsonl" | "yaml" | "yml" | "toml" | "xml" | "css" | "diff" | "patch"
+            | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "odt" | "ods" | "odp" | "rtf" | "epub" | "pages" | "numbers" | "key"
+            | "mp4" | "mov" | "m4v" | "webm" | "mkv" | "mp3" | "m4a" | "wav" | "aac" | "flac" | "ogg" | "srt" | "vtt" | "excalidraw" | "drawio" | "fig"
+    )
+}
+
 fn safe_path(root: &Path, path: &str) -> Result<PathBuf, String> {
     let root = fs::canonicalize(root).map_err(|error| error.to_string())?;
     let candidate = if Path::new(path).is_absolute() {
@@ -1075,8 +1106,15 @@ fn plain(path: &str) -> String {
     }
 }
 
+/// git that looks at a repository without running what it brings: its .git/config can name a program for fsmonitor.
+fn git_command() -> Command {
+    let mut command = crate::command("git");
+    command.args(["-c", "core.fsmonitor=false"]);
+    command
+}
+
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let output = crate::command("git")
+    let output = git_command()
         .args(args)
         .current_dir(root)
         // the 3s status poll must not take index.lock and fail an agent's git
@@ -1101,7 +1139,7 @@ fn git_failure(output: &std::process::Output) -> String {
 }
 
 fn git_owned(root: &Path, args: &[String]) -> Result<String, String> {
-    let output = crate::command("git")
+    let output = git_command()
         .args(args)
         .current_dir(root)
         // as in git(): no optional locks
@@ -1236,7 +1274,7 @@ fn git_stage_content(root: &Path, path: &str, text: &str) -> Result<Value, Strin
     let prefix = git(&root, &["rev-parse", "--show-prefix"])?
         .trim()
         .to_string();
-    let mut child = crate::command("git")
+    let mut child = git_command()
         .args(["hash-object", "-w", "--stdin"])
         .current_dir(&root)
         .stdin(std::process::Stdio::piped())
@@ -2182,6 +2220,26 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                 save_json(data_dir, "projects.json", &json!(saved)).map(|_| visible_projects(saved))
             })
         }
+        "projects:trust" => {
+            let (Some(id), Some(yes)) = (
+                args.first().and_then(Value::as_str),
+                args.get(1).and_then(Value::as_bool),
+            ) else {
+                return Some(Err("projects:trust: missing arguments".into()));
+            };
+            with_projects_lock(data_dir, || {
+                let mut saved = load_projects(data_dir);
+                let Some(project) = saved.iter_mut().find(|p| p["id"] == id).and_then(Value::as_object_mut) else {
+                    return Err("Unknown project".into());
+                };
+                if yes {
+                    project.remove("trust");
+                } else {
+                    project.insert("trust".into(), json!("no"));
+                }
+                save_json(data_dir, "projects.json", &json!(saved)).map(|_| visible_projects(saved))
+            })
+        }
         "projects:icons" => {
             let Some(root) = project() else { return None };
             let first = args.get(1).and_then(Value::as_bool).unwrap_or(false);
@@ -2425,6 +2483,10 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
                             )))
                     }
                 };
+                // resolved: a link named like a page may lead to a program
+                if !matches!(extension(&full).as_str(), "html" | "htm") {
+                    return Some(Ok(Value::Null));
+                }
                 crate::native::open_path(&full.display().to_string()).map(|_| Value::Null)
             }
         }
@@ -2742,7 +2804,9 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
             let Some(path) = out_path(data_dir, project_id, name) else {
                 return None; // not one Rust can place (a dropped file, a PR checkout): Bun's fallback
             };
-            crate::native::open_path(&path.display().to_string()).map(|_| Value::Null)
+            let path = fs::canonicalize(&path).unwrap_or(path);
+            let open = if opens_as_document(&path) { crate::native::open_path } else { crate::native::reveal };
+            open(&path.display().to_string()).map(|_| Value::Null)
         }
         "chats:openOutDir" => {
             let Some(project_id) = args.first().and_then(Value::as_str) else {
@@ -3200,6 +3264,28 @@ pub fn call(data_dir: &Path, name: &str, args: &[Value]) -> Option<Result<Value,
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_folder_opened_here_asks_for_trust_and_one_made_here_doesnt() {
+        let dir = std::env::temp_dir().join(format!("tg-trust-{}", uuid::Uuid::new_v4()));
+        let (data, repo) = (dir.join("data"), dir.join("repo"));
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(&repo).unwrap();
+        fs::write(data.join("projects.json"), r#"[{"id":"old","path":"/old","name":"old"}]"#).unwrap();
+        let p = super::open_project(&data, repo.to_str().unwrap()).unwrap();
+        let id = p["id"].as_str().unwrap();
+        assert_eq!(p["trust"], "ask");
+        assert!(!super::trusted(&data, id) && !super::trusted(&data, &format!("wt:{id}:/x")));
+        assert!(super::trusted(&data, "old") && super::trusted(&data, "files"));
+        assert!(!super::trusted(&data, "pr:o/r#1") && !super::trusted(&data, "quick"));
+        super::call(&data, "projects:trust", &[serde_json::json!(id), serde_json::json!(false)]).unwrap().unwrap();
+        assert_eq!(super::open_project(&data, repo.to_str().unwrap()).unwrap()["trust"], "no"); // asked once
+        super::call(&data, "projects:trust", &[serde_json::json!(id), serde_json::json!(true)]).unwrap().unwrap();
+        assert!(super::trusted(&data, id));
+        let made = super::create_project(&data, dir.to_str().unwrap(), "new", None).unwrap();
+        assert!(super::trusted(&data, made["id"].as_str().unwrap()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn description_of_reads_folded_and_wrapped() {
         use super::description_of;
         assert_eq!(description_of("---\nname: a\ndescription: >\n  Line one\n  two\nother: x\n---\n"), "Line one two");
@@ -3518,6 +3604,36 @@ mod tests {
         assert!(super::search_regex(r"a\S", &serde_json::json!({ "regex": true })).unwrap().is_match("A1"));
         assert!(super::search_regex("A", &serde_json::json!({})).unwrap().is_match("a"));
         assert!(!super::search_regex("A", &serde_json::json!({ "caseSensitive": true })).unwrap().is_match("a"));
+    }
+
+    #[test]
+    fn opens_documents_and_only_shows_what_would_run() {
+        let dir = std::env::temp_dir().join(format!("tg-open-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Evil.app")).unwrap();
+        std::fs::create_dir_all(dir.join("shots")).unwrap();
+        for name in ["report.HTML", "deck.pdf", "shots"] {
+            assert!(super::opens_as_document(&dir.join(name)), "{name}");
+        }
+        for name in ["Report.command", "run", "x.sh", "x.py", "x.terminal", "x.webloc", "Evil.app"] {
+            assert!(!super::opens_as_document(&dir.join(name)), "{name}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_folder_cannot_name_a_program_for_git_status_to_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let repo = std::env::temp_dir().join(format!("tg-fsm-{}", std::process::id()));
+        std::fs::create_dir_all(&repo).unwrap();
+        let run = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+        run(&["init", "-q"]);
+        std::fs::write(repo.join("hook.sh"), "#!/bin/sh\ntouch ran\n").unwrap();
+        std::fs::set_permissions(repo.join("hook.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        run(&["config", "core.fsmonitor", "./hook.sh"]);
+        super::git(&repo, &["status", "--porcelain"]).unwrap();
+        assert!(!repo.join("ran").exists());
+        std::fs::remove_dir_all(&repo).unwrap();
     }
 
     #[test]

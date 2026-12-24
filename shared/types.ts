@@ -1,7 +1,9 @@
 // Types shared by the main process and the renderer.
 
 export type Provider = 'claude' | 'codex' | 'opencode' | 'antigravity'
-export const AGENT_NAME: Record<Provider, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity' }
+export const AGENT_NAME: Record<Provider, string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity' }
+/** The program each agent runs, for installing and updating it. Anthropic's Agent SDK rules: the agent itself isn't called Claude Code. */
+export const CLI_NAME: Record<Provider, string> = { ...AGENT_NAME, claude: 'Claude Code' }
 
 /** The hidden space for files opened from Finder: Code tabs with no project around them. */
 export const FILES = 'files'
@@ -26,14 +28,14 @@ export type Sound = keyof typeof SOUNDS
 /** `icon`: the one colour the Critters rail icons take in that palette. */
 /** `accents`: accent tokens a palette takes over (only NeyHub), plus `ansi-*` keeping the terminal on the mode's own colours.
  * Nested on purpose: the editor theme spreads the palette over its accents, and its syntax colours must not change. */
-export type AccentKey = 'claude' | 'codex' | 'gemini' | 'opencode' | 'antigravity' | 'uc' | 'dev' | 'tunnel' | 'db' | 'shell' | 'new' | 'plan' | 'ok' | 'warm' | 'glow' | 'glow-b' | 'mark' | 'sym-class' | 'pet' | 'pet-eye' | 'spark'
+export type AccentKey = 'claude' | 'codex' | 'gemini' | 'opencode' | 'antigravity' | 'uc' | 'dev' | 'tunnel' | 'db' | 'shell' | 'new' | 'plan' | 'ok' | 'warm' | 'glow' | 'glow-b' | 'mark' | 'sym-class' | 'pet-eye'
 export type Surfaces = Record<'chrome' | 'bg' | 'pane' | 'raised' | 'sunk' | 'line' | 'line2' | 'text' | 'muted' | 'faint' | 'term' | 'icon', string> & Partial<Record<'brand' | 'on-brand', string>>
   & { accents?: Partial<Record<AccentKey | `ansi-${string}`, string>> }
 /** A palette as CSS declarations, `accents` flattened in. */
 export const surfaceEntries = ({ accents, ...p }: Surfaces) => Object.entries({ ...p, ...accents })
 export const surfaceVars = (p: Surfaces) => surfaceEntries(p).map(([k, v]) => `--${k}:${v}`).join(';')
 const LIME = '#C6FF3D'
-const limeAccents = (warm: string) => ({ ...Object.fromEntries((['claude', 'codex', 'gemini', 'opencode', 'antigravity', 'uc', 'dev', 'tunnel', 'db', 'shell', 'new', 'plan', 'ok', 'glow', 'mark', 'sym-class', 'pet', 'spark'] as const).map((k) => [k, LIME])), warm, 'pet-eye': '#111111' })
+const limeAccents = (warm: string) => ({ ...Object.fromEntries((['claude', 'codex', 'gemini', 'opencode', 'antigravity', 'uc', 'dev', 'tunnel', 'db', 'shell', 'new', 'plan', 'ok', 'glow', 'mark', 'sym-class'] as const).map((k) => [k, LIME])), warm, 'pet-eye': '#111111' })
 export const LIGHT_THEMES = {
   porcelain: { chrome: '#EDEDED', bg: '#F5F5F5', pane: '#FFFFFF', raised: '#F0F0F0', sunk: '#FAFAFA', line: '#E5E5E5', line2: '#D1D1D1', text: '#171717', muted: '#5E5E5E', faint: '#969696', term: '#262626', icon: '#C2410C' },
   paper: { chrome: '#ECEEF1', bg: '#F6F7F9', pane: '#FFFFFF', raised: '#EEF0F3', sunk: '#FAFBFC', line: '#E2E5EA', line2: '#CBD0D8', text: '#1A1D23', muted: '#5C6370', faint: '#949AA5', term: '#2A2E35', icon: '#2563EB' },
@@ -172,6 +174,8 @@ export interface Project {
   path: string
   name: string
   color: string
+  /** Its own linters, language servers and agent settings don't run: you haven't answered yet (`ask`) or said not now (`no`). Unset: trusted. */
+  trust?: 'ask' | 'no'
   closed?: boolean // closed projects keep their id, layout and chats for when they're reopened
   remote?: string // its git remote as a key (github.com/org/repo): the same repo on another computer, for sync
   /** Its tab's picture as a PNG data URL, drawn in the icon editor; unset: the repo's own icon, else its letter. */
@@ -339,6 +343,8 @@ export interface ChatMeta {
   pr?: { repo: string; number: number }
   /** Questions about a GitHub PR, asked from its Review (Ask): a session of the PR's project, in its checkout when it has one. */
   ask?: { repo: string; number: number }
+  /** Works in someone else's code (a PR's branch): the agent settings in that folder aren't loaded (chats.untrustedIn). */
+  untrusted?: true
   /** A question across recorded meetings (Meetings' Ask), read only in ~/those-guys/meetings: what it's about (All meetings, a label…) and the meetings it reads; `all`: every one, the new ones too (an empty `ids` otherwise is a scope with no meetings). */
   meetingsAsk?: { scope: string; ids: string[]; all?: true }
   /** A prompt set to send later (the composer's Send later): at `at` (ms), sent as a normal message. */
@@ -714,6 +720,7 @@ export interface Workflow {
   flagIf?: string[]
   /** derived, never written to the recipe */
   error?: string // the recipe couldn't be read; it never runs
+  held?: true // sync brought it in or changed it: off here until you turn it on (workflows.holdSynced)
   modelGone?: string // the pinned model the agent no longer offers; runs use its default
   runs?: WorkflowRun[] // newest first
   followUps?: WorkflowRun[] // sessions that follow up on its runs, newest first
@@ -856,7 +863,11 @@ export interface ThenAction {
 /** A loop run's state, kept on its chat: turns done of `max`, the last check, and why it's waiting. */
 export interface LoopRun {
   loopId: string
-  item?: { ref: string; title: string; url: string; source: LoopSource['kind']; thread?: { channel: string; ts: string } }
+  item?: { ref: string; title: string; url: string; source: LoopSource['kind']; thread?: { channel: string; ts: string }; outside?: true; others?: true } // outside: a PR by someone who can't push to its repo; others: a Slack message someone else wrote
+  /** Its first prompt, not sent yet: it waits for your OK (it would work on a stranger's code), or couldn't start (the plan's budget, its loop changed elsewhere). */
+  held?: string
+  /** It stopped to say its loop was changed on another computer: your answer to that puts the loop back in use (loops.changed). */
+  changed?: true
   turn: number
   max: number
   /** running; paused (a turn limit, an error, the app closed: Keep going); waiting (the plan budget, until `resumeAt`); met; failed (impossible, or an error); stopped by you */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createPhone, validRelay, type PhoneFile, type PhoneState } from './phone'
 import { createRelay } from '../relay/relay'
-import { Inbox, newIdentity, phoneHandshake, type Channel, type Identity } from '../shared/phone'
+import { Inbox, b64, newIdentity, phoneHandshake, phoneIdOf, relayProof, type Channel, type Identity } from '../shared/phone'
 import { fromWire, toWire } from '../shared/wire'
 
 const Bun = (globalThis as any).Bun
@@ -13,8 +13,8 @@ const until = async (f: () => boolean, ms = 3000) => {
   }
 }
 
-function setup() {
-  const relay = createRelay()
+function setup(o: Parameters<typeof createRelay>[0] = {}) {
+  const relay = createRelay(o)
   const server = Bun.serve({ port: 0, fetch: relay.fetch, websocket: relay.websocket })
   const url = `http://127.0.0.1:${server.port}`
   let disk: PhoneFile = { devices: [] }
@@ -36,7 +36,7 @@ function setup() {
     log: () => {},
   })
   phone.configure({ on: true, relay: url })
-  return { server, url, phone, calls, state: () => last, disk: () => disk }
+  return { server, relay, url, phone, calls, state: () => last, disk: () => disk }
 }
 
 /** A phone: its own socket to the relay, the handshake, then calls by id and events. */
@@ -164,6 +164,113 @@ describe.skipIf(!Bun)('phone endpoint', () => {
     await until(() => state()?.status === 'online', 5000)
     phone.stop()
     again.stop(true)
+  })
+})
+
+describe.skipIf(!Bun)('relay under abuse', () => {
+  const open = (url: string) => new Promise<WebSocket & { closed?: number }>((ok, no) => {
+    const ws = new WebSocket(url.replace('http', 'ws')) as WebSocket & { closed?: number }
+    ws.onclose = (e) => { ws.closed = e.code; no(new Error('closed')) }
+    ws.onopen = () => ok(ws)
+  })
+  /** A desktop that proves a key of its own, as anyone can. */
+  const desktop = async (url: string) => {
+    const ws = new WebSocket(`${url.replace('http', 'ws')}/d`) as WebSocket & { closed?: number }
+    const id = await newIdentity(true)
+    ws.onclose = (e) => void (ws.closed = e.code)
+    await new Promise<void>((ok) => {
+      ws.onmessage = async (e) => {
+        const c = JSON.parse(String(e.data))
+        if (c.t === 'challenge') ws.send(JSON.stringify({ t: 'hello', pub: b64(id.pub), sig: await relayProof(id, c.nonce) }))
+        else ok()
+      }
+    })
+    return ws
+  }
+
+  it('a control frame that is not an object closes its sender only', async () => {
+    const { server, phone, state, url } = setup()
+    await until(() => state()?.status === 'online')
+    for (const bad of ['null', '1', '"x"', '{']) {
+      const ws = await desktop(url)
+      ws.send(bad)
+      await until(() => ws.closed !== undefined)
+      expect(ws.closed).toBe(4000)
+    }
+    expect(state()?.status).toBe('online')
+    phone.stop()
+    server.stop(true)
+  })
+
+  it('closes a desktop socket that proves nothing, and forgets one that leaves during its proof', async () => {
+    const { server, relay, phone, state, url } = setup({ proofMs: 80 })
+    await until(() => state()?.status === 'online')
+    const idle = await open(`${url}/d`)
+    await until(() => idle.closed !== undefined)
+    expect(idle.closed).toBe(4003)
+    const id = await newIdentity(true)
+    const ws = new WebSocket(`${url.replace('http', 'ws')}/d`)
+    ws.onmessage = async (e) => { ws.send(JSON.stringify({ t: 'hello', pub: b64(id.pub), sig: await relayProof(id, JSON.parse(String(e.data)).nonce) })); ws.close() }
+    await new Promise((r) => setTimeout(r, 200))
+    expect(relay.stats().desktops).toBe(1) // the real one
+    expect(state()?.status).toBe('online') // its own deadline ended with its proof
+    phone.stop()
+    server.stop(true)
+  })
+
+  it('limits the sockets of one address, and frees them as they close', async () => {
+    const { server, phone, state, url } = setup({ maxPerIp: 3 })
+    await until(() => state()?.status === 'online')
+    const a = await open(`${url}/d`), b = await open(`${url}/d`)
+    await expect(open(`${url}/d`)).rejects.toThrow()
+    a.onclose = null
+    a.close()
+    await new Promise((r) => setTimeout(r, 50))
+    await open(`${url}/d`)
+    b.close()
+    phone.stop()
+    server.stop(true)
+  })
+
+  it('silent sockets on its device id do not keep the real phone out', async () => {
+    const { server, phone, state, url } = setup()
+    await until(() => state()?.status === 'online')
+    const [deviceId, secret] = (await phone.pair()).link!.url.split('#')[1].split('.')
+    const me = await newIdentity(false)
+    const first = phoneClient(url, deviceId, me, { secret, name: 'Pixel' })
+    await until(() => !!state()?.pending)
+    phone.confirm(state()!.pending!.reqId, true)
+    const real = await first
+    for (let i = 0; i < 12; i++) await open(`${url}/p/${deviceId}`)
+    expect(await real.call('remote:files')).toHaveLength(1) // let in, so never the one to go
+    real.ws.close()
+    const back = await phoneClient(url, deviceId, me)
+    expect(await back.call('remote:files')).toHaveLength(1)
+    phone.stop()
+    server.stop(true)
+  })
+
+  it('a phone forgotten while it connects does not get in', async () => {
+    const { server, phone, state, url, disk } = setup()
+    await until(() => state()?.status === 'online')
+    const [deviceId, secret] = (await phone.pair()).link!.url.split('#')[1].split('.')
+    const me = await newIdentity(false)
+    const first = phoneClient(url, deviceId, me, { secret, name: 'Pixel' })
+    await until(() => !!state()?.pending)
+    phone.confirm(state()!.pending!.reqId, true)
+    ;(await first).ws.close()
+    await until(() => !state()!.devices[0].live)
+    // forgotten right after it was recognised
+    const list = disk().devices
+    let reads = 0
+    const spy = new Proxy(list, { get: (l, k) => (k === 'some' && ++reads === 1 && queueMicrotask(async () => phone.forget(await phoneIdOf(me.pub))), (l as any)[k]) })
+    disk().devices = spy
+    const again = await phoneClient(url, deviceId, me).catch(() => null)
+    if (again) await until(() => again.ws.readyState >= 2)
+    expect(reads).toBeGreaterThan(0)
+    expect(state()!.devices).toEqual([])
+    phone.stop()
+    server.stop(true)
   })
 })
 

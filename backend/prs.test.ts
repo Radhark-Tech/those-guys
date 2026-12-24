@@ -15,6 +15,7 @@ vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
 const gh = vi.hoisted(() => vi.fn())
 vi.mock('./sync', () => ({ gh, ghRaw: gh }))
 vi.mock('./log', () => ({ log: () => {} }))
+import { execIn } from './platform'
 import { runClaude } from './agents/claude'
 import { searchWords } from '../shared/types'
 import { parseDiff } from '../src/review/diff'
@@ -176,6 +177,25 @@ describe('prs', () => {
     const d = await getPr('acme/app', 1)
     expect([d.checkout, d.checkoutSha, d.headSha]).toEqual([dirs[0], was, now])
     expect(d.comments).toEqual([{ id: 5, path: 'f', line: 2, side: 'LEFT', body: 'hm', author: 'bo', at: Date.parse('2026-10-01T00:00:00Z') }])
+  }, 30_000)
+  it("checks a PR out without running its hooks, or a program its config names", async () => {
+    const { push, proj, git } = await fixture([])
+    const src = proj.replace(/proj$/, 'src')
+    push(3, 'three', 'main')
+    const ran = join(proj, '..', 'ran')
+    mkdirSync(join(src, '.githooks'), { recursive: true })
+    for (const h of ['post-checkout', 'post-index-change']) writeFileSync(join(src, '.githooks', h), `#!/bin/sh\necho ${h} >> ${ran}\n`, { mode: 0o755 })
+    git(src, 'add', '-A'); git(src, 'commit', '-qm', 'hooks'); git(src, 'update-ref', 'refs/pull/3/head', 'HEAD')
+    git(proj, 'config', 'core.hooksPath', '.githooks') // husky's way: hooks kept in the repo
+    writeFileSync(join(proj, '..', 'fsm'), `#!/bin/sh\necho fsmonitor >> ${ran}\n`, { mode: 0o755 })
+    git(proj, 'config', 'core.fsmonitor', join(proj, '..', 'fsm'))
+    rmSync(ran, { force: true })
+    const dir = await checkout('acme/app', 3)
+    push(3, 'three again')
+    await checkout('acme/app', 3)
+    await execIn('git', ['status', '--porcelain'], { cwd: dir })
+    expect(existsSync(join(dir, '.githooks/post-checkout'))).toBe(true)
+    expect(existsSync(ran)).toBe(false)
   }, 30_000)
   it("won't switch the project's branch under an agent working there (branch mode)", async () => {
     const { proj, git } = await fixture([])

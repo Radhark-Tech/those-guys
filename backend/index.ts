@@ -3,12 +3,12 @@ import { pathToFileURL } from 'node:url'
 import { join, basename, dirname, normalize, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, statSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, realpathSync, statSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { CONSOLE, FILES, QUICK, isPrPid, treeOf, type Project } from '../shared/types'
 import { ARGS, badArgs, GuideInstructionsSchema, LoopPartsSchema, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, ReviewMarkSchema, ReviewMemorySchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
-import { load, save, withLock } from './store'
+import { dataDir, load, save, withLock } from './store'
 import { host, onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
 import * as pty from './pty'
 import * as ports from './ports'
@@ -45,13 +45,14 @@ import * as slack from './slack'
 import * as gcal from './gcal'
 import * as widgets from './widgets'
 import * as sync from './sync'
+import * as trust from './trust'
 import * as wsl from './wsl'
 import { modelsFor } from './agents/models'
 import * as versions from './agents/versions'
 import { agySweep, autoOff } from './agents/antigravity'
 import { checkForUpdate, whatsNew } from './update'
 import { startLog, log, brief, logFile } from './log'
-import { freshPath, isWin, samePath, slash, wslOf } from './platform'
+import { freshPath, isWin, opensAsDocument, samePath, slash, wslOf } from './platform'
 import { getLang, langFor, setLang, t } from '../shared/i18n'
 import { fromWire, toWire } from '../shared/wire'
 
@@ -102,28 +103,31 @@ const projectPath = (id: string) => {
   return p.path
 }
 
-/** Open a folder as a project: a known folder keeps its id (and reopens if closed), a new one gets an id. */
-function openPath(path: string): Project {
+/**
+ * Open a folder as a project: a known folder keeps its id (and reopens if closed), a new one gets an id, and asks whether you trust it.
+ * `cloned`: just cloned there, so it asks even where a project was before (the folder was removed, and this may be someone else's repo).
+ */
+function openPath(path: string, trusted = false, cloned = false): Project {
   path = slash(path)
   let opened: Project
   let newProject = false
   withLock('projects.json', () => {
     projects = diskProjects()
     const existing = projects.find((p) => samePath(p.path, path))
-    if (existing?.closed) {
-      projects = projects.map((p) => (p === existing ? { ...p, closed: false } : p))
-      save('projects.json', projects)
-    }
     if (existing) {
-      opened = { ...existing, closed: false }
+      opened = { ...existing, closed: false, ...(cloned && { trust: 'ask' as const }) }
+      if (existing.closed || cloned) {
+        projects = projects.map((p) => (p === existing ? opened : p))
+        save('projects.json', projects)
+      }
       return
     }
-    opened = { id: randomUUID().slice(0, 8), path, name: basename(path), color: COLORS[projects.length % COLORS.length] }
+    opened = { id: randomUUID().slice(0, 8), path, name: basename(path), color: COLORS[projects.length % COLORS.length], ...(!trusted && { trust: 'ask' as const }) }
     projects = [...projects, opened]
     save('projects.json', projects)
     newProject = true
   })
-  if (newProject) void readRemote(opened!).then((changed) => void (changed && sync.syncNow())) // its chats from other computers
+  if (newProject || cloned) void readRemote(opened!).then((changed) => void (changed && sync.syncNow())) // its chats from other computers
   return opened!
 }
 
@@ -233,7 +237,7 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
 const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:last', 'prs:state', 'prs:file', 'prs:context', 'prs:sourcesMissing', 'prs:copyScorecard', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'loops:state', 'loops:issues', 'loops:test', 'loops:memory', 'inbox:list', 'brain:get', 'brain:apps', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'meetings:windows', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:jiraFields', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename', 'history:sync', 'history:prompts', 'install:missing', 'chats:commands', 'chats:complete', 'worktree:stat', 'worktree:branches', 'worktree:list', 'agents:outdated', 'links:take', 'antigravity:noAuto'])
 // What the user typed stays out of the log.
-const PRIVATE = new Set<CallName>(['prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'slack:listen', 'slack:post', 'brain:tell', 'brain:edit', 'tasks:connect', 'chats:send', 'chats:edit', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build', 'loops:setMemory'])
+const PRIVATE = new Set<CallName>(['sync:set', 'projects:clone', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'slack:listen', 'slack:post', 'brain:tell', 'brain:edit', 'tasks:connect', 'chats:send', 'chats:edit', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build', 'loops:setMemory'])
 
 // Imports run one at a time, so two at once can't bring in the same session twice.
 let queue: Promise<unknown> = Promise.resolve()
@@ -245,7 +249,7 @@ const serial = <T,>(f: () => Promise<T>): Promise<T> => {
 
 async function importFound(f: history.FoundProject) {
   const known = chats.knownSessions()
-  const project = openPath(f.path)
+  const project = openPath(f.path, true) // agents ran here already
   const imported = []
   for (const s of f.sessions) {
     if (known.has(s.sessionId)) continue // imported already
@@ -309,7 +313,7 @@ function registerIpc() {
   // a chat in its own folder lists that folder's servers, under its chatId
   handle('mcpsrv:list', (_e, projectId, accountId, chatId) => mcpServers.list(chatId ?? projectId, chatId ? chats.cwdOfChat(chatId) : projectPath(projectId), accountId))
   handle('mcpsrv:act', (_e, projectId, accountId, name, action, chatId) => mcpServers.act(chatId ?? projectId, chatId ? chats.cwdOfChat(chatId) : projectPath(projectId), accountId, name, action))
-  handle('projects:clone', async (_e, parent: string, url: string) => openPath(await gitClone(parent, url)))
+  handle('projects:clone', async (_e, parent: string, url: string) => openPath(await gitClone(parent, url), false, true))
   handle('ports:openFolder', (_e, port) => {
     const f = ports.folderOf(port)
     if (!f) throw new Error(t('That server isn’t running anymore.'))
@@ -322,6 +326,7 @@ function registerIpc() {
     let file = await insideAny([root, ...checkouts()], path)
     if (!existsSync(file)) file = await inside(root, join(root, '.those-guys', 'out', relative(root, file)))
     if (!existsSync(file)) throw new Error(errorMessage ?? t('{name} doesn\'t exist yet', { name: basename(file) }))
+    if (!/\.html?$/i.test(realpathSync(file))) return // a link named like a page
     const err = await desktop.openPath(file)
     if (err) throw new Error(err)
   })
@@ -374,7 +379,7 @@ function registerIpc() {
   fallback('fsp:delete', (_e, path: string) => viaProvider(() => pDelete(roots(), path)))
   fallback('fsp:rename', (_e, from: string, to: string) => viaProvider(() => pRename(roots(), from, to)))
 
-  fallback('lsp:start', (e, projectId: string, serverId: string) => lsp.startServer(e, projectId, projectPath(projectId), serverId))
+  fallback('lsp:start', (e, projectId: string, serverId: string) => lsp.startServer(e, projectId, projectPath(projectId), serverId, !isPrPid(projectId) && !trust.distrusted(treeOf(projectId)?.[0] ?? projectId)))
   fallback('lsp:send', (_e, key, msg) => lsp.sendToServer(key, msg as Parameters<typeof lsp.sendToServer>[1]))
   fallback('lsp:stop', (_e, key: string) => lsp.stopServer(key))
   // ponytail: PR checkouts and WSL projects go unlinted; port src-tauri/src/lint.rs here if they need it
@@ -392,7 +397,7 @@ function registerIpc() {
   fallback('chats:out', (_e, projectId) => chats.outFiles(projectId))
   fallback('chats:openOut', (_e, projectId, name) => {
     const path = chats.outPath(projectId, name)
-    if (path) void desktop.openPath(path)
+    if (path) opensAsDocument(path) ? void desktop.openPath(path) : desktop.reveal(path)
   })
   handle('desk:dir', () => projectPath(QUICK))
   handle('desk:collections', () => chats.collections())
@@ -945,6 +950,10 @@ serve('boot', () => ({ lang: getLang() }))
 app.ready().then(() => {
   startLog()
   applyLang()
+  // meetings, chats and recipes are this user's: macOS makes folders others on the same computer can read
+  if (process.platform !== 'win32') for (const dir of [workflows.home(), dataDir()]) {
+    try { mkdirSync(dir, { recursive: true }); chmodSync(dir, 0o700) } catch (e) { log('app', `${dir}: ${e}`) }
+  }
   // tg-asset://look/<file> serves the imported theme and icon files, tg-asset://img/<name> pasted images, tg-asset://out/<pid>/<name> agent output, tg-asset://meet/<id>/<file> meeting snapshots and audio (read-only, those folders only).
   assets.serve((u) => {
     const file = assetFile(u)
@@ -961,6 +970,7 @@ app.ready().then(() => {
     toPath: (key) => (projects.find((p) => p.remote === key && !p.closed) ?? projects.find((p) => p.remote === key))?.path,
   })
   sync.setProjects(() => projects)
+  trust.setProjects(() => projects)
   prs.setProjects(() => projects)
   worktrees.setProjectLookup((id) => projects.find((p) => p.id === id))
   sync.onSettings((p) => (prefsChanged(p), chats.send('prefs:changed', p))) // another computer's

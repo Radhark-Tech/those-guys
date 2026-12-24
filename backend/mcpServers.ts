@@ -4,30 +4,34 @@ import { desktop } from '../sidecar/host'
 import type { Account, McpAction, McpServer } from '../shared/types'
 import { getAccount } from './accounts'
 import { claudeServer, controlQuery, toldAuth } from './agents/claude'
-import { appServerCall, codexCli } from './agents/codex'
-import { liveMcp, send } from './chats'
+import { appServerCall, codexCli, distrust } from './agents/codex'
+import { strange } from './trust'
+import { allChats, cwdOfChat, liveMcp, send, untrustedIn } from './chats'
 import { t } from '../shared/i18n'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 // ponytail: one idle Claude CLI per account and folder, closed after a minute unused; settings edited meanwhile show once it closes.
 const probes = new Map<string, { q: Query; close: () => void; timer?: ReturnType<typeof setTimeout> }>()
-function probe(a: Account, cwd: string) {
-  const key = `${a.id}:${cwd}`
+function probe(a: Account, cwd: string, untrusted: boolean) {
+  const key = `${a.id}:${cwd}:${untrusted}`
   let p = probes.get(key)
-  if (!p) probes.set(key, (p = controlQuery(a, cwd)))
+  if (!p) probes.set(key, (p = controlQuery(a, cwd, untrusted)))
   clearTimeout(p.timer)
   const it = p
   p.timer = setTimeout(() => (probes.delete(key), it.close()), 60_000)
   return p
 }
+/** Someone else's code is in this folder (a PR's checkout, a project not trusted yet): the servers it sets up itself aren't started for a look at the list. */
+const untrustedAt = (cwd: string) => strange(cwd) || allChats().some((m) => untrustedIn(m) && cwdOfChat(m.id) === cwd)
 /** A probe whose request failed is dropped (only that one, if a newer one replaced it), so the next call starts a fresh CLI. */
 async function claude<T>(a: Account, cwd: string, f: (q: Query) => Promise<T>): Promise<T> {
-  const p = probe(a, cwd)
+  const untrusted = untrustedAt(cwd)
+  const p = probe(a, cwd, untrusted)
   try {
     return await f(p.q)
   } catch (err) {
-    const key = `${a.id}:${cwd}`
+    const key = `${a.id}:${cwd}:${untrusted}`
     if (probes.get(key) === p) (clearTimeout(p.timer), p.close(), probes.delete(key))
     throw err
   }
@@ -72,10 +76,13 @@ async function claudeAct(a: Account, cwd: string, name: string, action: McpActio
 const RUNTIME: Record<string, McpServer['status']> = { connected: 'connected', authenticationRequired: 'needs-auth', failed: 'failed', cancelled: 'failed', starting: 'pending', notStarted: 'pending', disabled: 'disabled' }
 type CodexConfig = { name: string; enabled: boolean }
 
+/** Flags for every codex command the panel runs in `cwd`: none, or the ones that keep an untrusted folder's own settings out. */
+const codexFlags = (cwd: string) => (untrustedAt(cwd) ? distrust(cwd) : [])
+
 async function codexList(a: Account, cwd: string): Promise<McpServer[]> {
   // each call starts a fresh app-server, which connects every server: that's Codex's reconnect
   const [r, config] = await Promise.all([
-    appServerCall(a, 'mcpServerStatus/list', cwd, { detail: 'toolsAndAuthOnly' }),
+    appServerCall(a, 'mcpServerStatus/list', cwd, { detail: 'toolsAndAuthOnly' }, undefined, codexFlags(cwd)),
     codexConfig(a, cwd),
   ])
   const out: McpServer[] = r.data.map((s: any): McpServer => {
@@ -93,17 +100,17 @@ async function codexList(a: Account, cwd: string): Promise<McpServer[]> {
   return [...out, ...config.filter((c) => !c.enabled && !out.some((s) => s.name === c.name)).map((c): McpServer => ({ name: c.name, status: 'disabled', scope: 'config.toml', tools: [] }))]
 }
 /** The servers config.toml and plugins set up, with whether each is on. */
-const codexConfig = (a: Account, cwd: string): Promise<CodexConfig[]> => codexCli(a, ['mcp', 'list', '--json'], cwd).then((o) => JSON.parse(o)).catch(() => [])
+const codexConfig = (a: Account, cwd: string): Promise<CodexConfig[]> => codexCli(a, [...codexFlags(cwd), 'mcp', 'list', '--json'], cwd).then((o) => JSON.parse(o)).catch(() => [])
 
 async function codexAct(a: Account, cwd: string, name: string, action: McpAction) {
   if (action === 'enable' || action === 'disable') {
     // only config.toml's own servers: a plugin's or ChatGPT's has no entry there, and writing one would leave a broken server
-    if (!(await appServerCall(a, 'config/read', cwd, { cwd })).config?.mcp_servers?.[name]) throw new Error(t('{server} comes with a Codex plugin or app; turn it on or off there.', { server: name }))
-    await appServerCall(a, 'config/value/write', cwd, { keyPath: `mcp_servers.${name}.enabled`, value: action === 'enable', mergeStrategy: 'replace' })
+    if (!(await appServerCall(a, 'config/read', cwd, { cwd }, undefined, codexFlags(cwd))).config?.mcp_servers?.[name]) throw new Error(t('{server} comes with a Codex plugin or app; turn it on or off there.', { server: name }))
+    await appServerCall(a, 'config/value/write', cwd, { keyPath: `mcp_servers.${name}.enabled`, value: action === 'enable', mergeStrategy: 'replace' }, undefined, codexFlags(cwd))
   }
-  if (action === 'logout') await codexCli(a, ['mcp', 'logout', name], cwd)
+  if (action === 'logout') await codexCli(a, [...codexFlags(cwd), 'mcp', 'logout', name], cwd)
   if (action === 'login') {
-    const done = await appServerCall(a, 'mcpServer/oauth/login', cwd, { name }, { method: 'mcpServer/oauthLogin/completed', result: (r) => void desktop.open(r.authorizationUrl), ms: 5 * 60_000 })
+    const done = await appServerCall(a, 'mcpServer/oauth/login', cwd, { name }, { method: 'mcpServer/oauthLogin/completed', result: (r) => void desktop.open(r.authorizationUrl), ms: 5 * 60_000 }, codexFlags(cwd))
     if (!done.success) throw new Error(t('Sign-in to {server} failed: {error}', { server: name, error: done.error ?? '' }))
   }
 }

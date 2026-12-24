@@ -1,7 +1,7 @@
 import { codexFast } from './agents/fast'
 import { randomUUID } from 'node:crypto'
 import { desktop, dialog, notify, Window, type Page } from '../sidecar/host'
-import { closeOrphanQuestions, AGENT_NAME, QUICK, REACTIONS, SHIP_TURN, SOUNDS, isStage, reactionOf, type Sound, MEETING_FILES, MEETINGS_INDEX } from '../shared/types'
+import { closeOrphanQuestions, CLI_NAME, QUICK, REACTIONS, SHIP_TURN, SOUNDS, isStage, reactionOf, type Sound, MEETING_FILES, MEETINGS_INDEX } from '../shared/types'
 import type { Recap } from '../shared/contracts'
 import { answerAsync, openAsync } from './agents/asyncQuestions'
 import type { Account, AgentEvent, ChatMeta, ChromeStatus, DeskCollection, DeskSource, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
@@ -21,6 +21,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { basename, dirname, join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { getPrefs } from './look'
+import { distrusted, strange } from './trust'
 import { commandsFor, expandCodexPrompt } from './agents/commands'
 import { execIn, freshPath, pathFor, which, wslOf } from './platform'
 import { dateLocale, limitLabel, t } from '../shared/i18n'
@@ -349,7 +350,10 @@ export const update = (id: string, patch: Partial<ChatMeta>) => {
   send('chat:meta', all()[id])
 }
 
-export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId' | 'team' | 'lead' | 'pr' | 'ask' | 'dirs' | 'meetingsAsk' | 'loop' | 'followUp'> = { title: 'New chat' }): ChatMeta {
+/** A chat in files someone else may have written (a PR's checkout, a synced meeting, Desk's folder, which may be synced, a project you don't trust): agent settings found there aren't loaded, whatever its mode. */
+export const untrustedIn = (m: ChatMeta) => !!(m.untrusted || m.ask || m.pr || m.meetingId || m.meetingsAsk || m.projectId === QUICK || distrusted(m.projectId) || (m.cwd && strange(m.cwd)))
+
+export function createChat(projectId: string, model: ModelChoice, mode: PermissionMode = 'auto', extra: Pick<ChatMeta, 'title' | 'workflowId' | 'cwd' | 'meetingId' | 'team' | 'lead' | 'pr' | 'ask' | 'dirs' | 'meetingsAsk' | 'loop' | 'followUp' | 'untrusted'> = { title: 'New chat' }): ChatMeta {
   const meta: ChatMeta = { id: randomUUID(), projectId, model, mode, ctx: 0, sessions: {}, ...extra }
   all()[meta.id] = meta
   persist()
@@ -575,7 +579,7 @@ async function appCommand(id: string, meta: ChatMeta, account: Account, cwd: str
   const say = (text: string) => append(id, { t: 'notice', text, ts: Date.now() })
   const claude = account.provider === 'claude'
   if (cmd === 'help') {
-    const cs = await commandsFor(account, cwd)
+    const cs = await commandsFor(account, cwd, untrustedIn(meta))
     return say(`${cs.map((c) => `/${c.name}${c.argumentHint ? ' ' + c.argumentHint : ''}  ${c.description.split('\n')[0].slice(0, 90)}`).join('\n')}\n\n${t('Commands only the terminal runs (/permissions, /hooks, /plugin…) offer to open in a shell pane.')}`)
   }
   if (cmd === 'memory') {
@@ -657,10 +661,10 @@ export async function chrome(id: string, action?: 'connect' | 'off' | 'check'): 
     return 'unknown' // the browser is now open for the user to connect
   }
   if (!chromeEnabled(account, meta.chrome)) return 'off'
-  const key = `${account.id}\n${cwd}\n${!!meta.ask}`
+  const key = `${account.id}\n${cwd}\n${untrustedIn(meta)}`
   const last = chromeChecks.get(id)
   if (last?.key === key && (!last.done || (action !== 'check' && Date.now() - last.at < CHROME_CHECK_TTL))) return last.status
-  const check = { key, at: Date.now(), done: false, status: checkChrome(account, cwd, !!meta.ask) }
+  const check = { key, at: Date.now(), done: false, status: checkChrome(account, cwd, untrustedIn(meta)) }
   void check.status.finally(() => ((check.at = Date.now()), (check.done = true)))
   chromeChecks.set(id, check)
   return check.status
@@ -943,7 +947,7 @@ function tellOutdated(id: string, account: Account, cwd: string) {
   const o = outdatedNow(account.provider, cwd)
   if (!o || toldOutdated.has(`${id}:${o.latest}`)) return
   toldOutdated.add(`${id}:${o.latest}`)
-  const agent = AGENT_NAME[o.provider]
+  const agent = CLI_NAME[o.provider]
   append(id, { t: 'notice', text: t('{agent} {latest} is out; this chat runs {have}. Newer models need the update.', { agent, latest: o.latest, have: o.have }), update: o.provider, ts: Date.now() })
 }
 
@@ -1087,7 +1091,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     ultracode: account.provider === 'claude' && !!meta.model.ultracode,
     mode: meta.mode,
     cwd,
-    untrusted: !!meta.ask, // an Ask about a PR runs in its checkout, whatever mode it was switched to
+    untrusted: untrustedIn(meta),
     prompt,
     skill,
     instructions: [
@@ -1107,7 +1111,8 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       desk && meta.desk?.sources?.length ? sourcesNote(meta.desk.sources) : '',
       opts.typed && !direct ? 'On longer interactive work, briefly tell the user what you are about to check, then share a concrete finding or change of direction as it happens. Keep quick replies and exact-format responses to the requested output.' : '',
       !meta.loop && !meta.lead ? `When a message of the user's needs no answer (an ok, a thanks, good news, a joke), react instead of answering: reply with exactly one of ${REACTIONS.join(' ')} and nothing else, and the app shows it under their message.${account.provider === 'claude' ? ' To react and also say something, call the mcp__loop__React tool, then write the reply.' : ''}` : '',
-      meta.loop || meta.projectId === QUICK || getBrain().chats ? brief() : '', // what You knows: always for loops and Desk, for other chats when the user lets them
+      !meta.loop?.item?.others && (meta.loop || meta.projectId === QUICK || getBrain().chats) ? brief() : '', // not when the reply goes to whoever wrote on Slack
+      // what You knows: always for loops and Desk, for other chats when the user lets them
     ].filter(Boolean).join('\n'),
     // an orchestrator gets its team's tools and never edits; a worker can't ask the user anything
     ...(meta.team ? { mcp: crew.serve(id), disallow: ['Edit', 'Write', 'NotebookEdit'] } : meta.lead ? { disallow: ['AskUserQuestion'] } : {}),
@@ -1377,7 +1382,7 @@ export async function compact(id: string) {
 export function commands(id: string) {
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
-  return account ? commandsFor(account, cwdOf(meta)) : []
+  return account ? commandsFor(account, cwdOf(meta), untrustedIn(meta)) : []
 }
 
 const COMPLETE = "You autocomplete a developer's prompt to a coding agent while they type it, like a code editor's ghost text. " +

@@ -1,7 +1,7 @@
 import { describe, it, expect, test, vi } from 'vitest'
 
 const openExternal = vi.hoisted(() => vi.fn(async (_url: string) => {}))
-vi.mock('../sidecar/host', () => ({ Window: { ofPage: () => null }, notify: () => {}, desktop: { open: openExternal } }))
+vi.mock('../sidecar/host', () => ({ app: { packaged: false }, Window: { ofPage: () => null }, notify: () => {}, desktop: { open: openExternal } }))
 const store = vi.hoisted(() => ({ save: vi.fn(), appendLine: vi.fn(), appendLineAsync: vi.fn(async (_f: string, _e: unknown) => {}), flushAppends: vi.fn(async () => {}) }))
 vi.mock('./store', () => ({ load: (_n: string, f: unknown) => f, save: store.save, appendLine: store.appendLine, appendLineAsync: store.appendLineAsync, flushAppends: store.flushAppends, appending: () => false, readLines: vi.fn(() => []), dataDir: vi.fn(() => '/nonexistent-tg-test'), replaceFile: vi.fn() }))
 const shipAndWatch = vi.hoisted(() => vi.fn(async () => {}))

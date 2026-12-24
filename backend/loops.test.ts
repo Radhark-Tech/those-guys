@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { tmpdir } from 'node:os'
 
-const fake = vi.hoisted(() => ({ limits: {} as Record<string, any>, prefs: {} as Record<string, any>, state: {} as Record<string, any>, workflows: [] as any[], tasks: [] as any[], chats: [] as any[], started: [] as string[], chat: null as any, runs: [] as any[], sent: [] as string[], created: null as any }))
+const fake = vi.hoisted(() => ({ accounts: [] as any[], limits: {} as Record<string, any>, prefs: {} as Record<string, any>, state: {} as Record<string, any>, workflows: [] as any[], tasks: [] as any[], chats: [] as any[], started: [] as string[], chat: null as any, runs: [] as any[], sent: [] as string[], created: null as any, live: false, cheap: '' as string | Error, runPatches: [] as any[], sentTo: [] as string[] }))
 vi.mock('../sidecar/host', () => ({ notify: () => {} }))
-vi.mock('./accounts', () => ({ getAccount: (id: string) => ({ id, provider: id === 'agy' ? 'antigravity' : 'claude' }) }))
+vi.mock('./accounts', () => ({ getAccount: (id: string) => ({ id, provider: id === 'agy' ? 'antigravity' : 'claude' }), listAccounts: () => fake.accounts }))
 vi.mock('./agents/models', () => ({ resolveModel: (_a: unknown, m: string) => ({ model: m }) }))
 vi.mock('./agents/turn', () => ({ oneTurn: async () => '' }))
-vi.mock('./chats', () => ({ getLimits: () => fake.limits, send: () => {}, allChats: () => fake.chats, getChat: () => fake.chat ?? { entries: [] }, update: () => {}, noteIn: () => {}, refreshLimits: async () => {}, cheapOnce: async () => '', createChat: (p: string, _m: unknown, _mode: unknown, o: any) => o.loop ? (fake.started.push(o.loop.item.ref), { id: o.loop.item.ref }) : ((fake.created = { projectId: p, ...o }), { id: 'fu' }), runsOf: () => fake.runs, sendSafe: (_id: string, text: string) => void fake.sent.push(text), titleOf: (x: string) => x.split('\n')[0], cwdOfChat: () => '/p/api', interrupt: () => {}, isBusy: () => false, sendMessage: async () => {}, showApp: () => false }))
+vi.mock('./chats', () => ({ getLimits: () => fake.limits, send: () => {}, allChats: () => fake.chats, getChat: () => fake.chat ?? { entries: [] }, update: (_id: string, p: any) => { fake.runPatches.push(p.loop); if (fake.chat?.meta) fake.chat.meta.loop = p.loop }, noteIn: () => {}, refreshLimits: async () => {}, cheapOnce: async () => { if (fake.cheap instanceof Error) throw fake.cheap; return fake.cheap }, createChat: (p: string, _m: unknown, _mode: unknown, o: any) => o.loop ? (fake.started.push(o.loop.item.ref), fake.live && (fake.chat = { meta: { ...o, model: { accountId: 'a' } }, entries: [] }), { id: o.loop.item.ref }) : ((fake.created = { projectId: p, ...o }), { id: 'fu' }), runsOf: () => fake.runs, sendSafe: (_id: string, text: string) => void fake.sent.push(text), titleOf: (x: string) => x.split('\n')[0], cwdOfChat: () => '/p/api', interrupt: () => {}, isBusy: () => false, sendMessage: async (_id: string, text: string) => void fake.sentTo.push(text), showApp: () => false }))
 vi.mock('./inbox', () => ({ addInbox: () => {}, clearRun: () => {} }))
 vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
 vi.mock('./log', () => ({ log: () => {} }))
@@ -13,12 +14,12 @@ vi.mock('./platform', () => ({ execIn: async () => ({ stdout: '', stderr: '' }) 
 vi.mock('./ship', () => ({ openDraftPr: async () => '' }))
 vi.mock('./store', () => ({ load: () => fake.state, save: (_n: string, d: any) => void (fake.state = d) }))
 vi.mock('./tasks', () => ({ trackerIssue: async () => null, trackerIssues: async () => ({ tasks: fake.tasks, errors: {} }) }))
-vi.mock('./workflows', () => ({ home: () => '/h', listWorkflows: () => fake.workflows, projectIdFor: () => undefined, slug: (s: string) => s, UNATTENDED: () => '', workspaceOf: (id: string) => `/h/w/${id}`, pathOfRemote: (k: string) => void ((fake as any).remotes ??= []).push(k) }))
+vi.mock('./workflows', () => ({ releaseWorkflow: (id: string) => void fake.workflows.forEach((w) => w.id === id && delete w.held), home: () => (fake.live ? process.env.TMPDIR ?? '/tmp' : '/h'), listWorkflows: () => fake.workflows, projectIdFor: () => undefined, slug: (s: string) => s, UNATTENDED: () => '', workspaceOf: (id: string) => `/h/w/${id}`, pathOfRemote: (k: string) => void ((fake as any).remotes ??= []).push(k) }))
 vi.mock('./worktrees', () => ({ loopTree: async () => '/tree' }))
 vi.mock('./brain', () => ({ learn: () => {}, used: () => {} }))
-vi.mock('./slack', () => ({}))
+vi.mock('./slack', () => ({ noPing: (s: string) => s }))
 vi.mock('./sync', () => ({ gh: async (...args: string[]) => (((fake as any).ghArgs = args), JSON.stringify(fake.tasks)) }))
-import { followUpRuns, gate, parseVerdict, pollSources, rise, shareOf, slackMatches, startRun, takeOver } from './loops'
+import { followUpRuns, gate, keepGoing, parseVerdict, pollSources, rise, runLoop, shareOf, slackMatches, startNow, startRun, takeOver } from './loops'
 import type { LoopRun, LoopSource, Workflow } from '../shared/types'
 
 const H = 3_600_000
@@ -93,7 +94,7 @@ describe('a Slack message starting a run', () => {
     expect(slackMatches({ ...react, who: 'anyone', channels: [] }, { ...r, user: 'U2' }, 'eng', 'U1')).toBe(true)
   })
   it('tells mentions, new messages and DMs apart, and skips bots, edits and thread replies', () => {
-    const msg: LoopSource = { kind: 'slack', types: [], projects: [], on: 'message', channels: [] }
+    const msg: LoopSource = { kind: 'slack', types: [], projects: [], on: 'message', channels: [], who: 'anyone' }
     const m = { type: 'message', user: 'U2', text: 'it broke', channel: 'C1', ts: '2.2' }
     expect(slackMatches(msg, m, 'bugs')).toBe(true)
     expect(slackMatches(msg, { ...m, bot_id: 'B1' }, 'bugs')).toBe(false)
@@ -103,6 +104,8 @@ describe('a Slack message starting a run', () => {
     expect(slackMatches({ ...msg, on: 'dm' }, { ...m, channel: 'D1', channel_type: 'im' }, '')).toBe(true)
     expect(slackMatches({ ...msg, on: 'mention' }, { ...m, type: 'app_mention' }, 'bugs')).toBe(true)
     expect(slackMatches({ kind: 'jira', types: [], projects: [] }, m, 'bugs')).toBe(false)
+    // unless it says anyone, only you start it
+    for (const on of ['message', 'mention'] as const) expect(slackMatches({ ...msg, on, who: undefined }, { ...m, type: on === 'mention' ? 'app_mention' : 'message' }, 'bugs', 'U1')).toBe(false)
   })
 })
 
@@ -146,6 +149,80 @@ describe('polling GitHub', () => {
     await pollSources()
     await pollSources()
     expect(touched()).toEqual(['o/r#2'])
+  })
+  it("holds a stranger's PR for your OK, and starts it with its own prompt once you give it", async () => {
+    const by = (n: number, authorAssociation: string, type = 'User', login = `u${n}`) => ({ ...pr(n), authorAssociation, author: { login, type } })
+    fake.live = true
+    try {
+      const go = async (x: object, source = {}) => {
+        fake.chat = null; fake.runPatches = []; fake.sentTo = []; fake.state = { gh: { primed: true, seen: [] } }; fake.chats = []
+        const w = loop('pr'); fake.workflows = [{ ...w, projects: [tmpdir()], prompt: 'Review it', source: { ...w.source, ...source } }]
+        fake.tasks = [x]
+        await pollSources()
+        await new Promise((r) => setTimeout(r, 5))
+        return { sent: fake.sentTo.length, held: !!fake.chat?.meta?.loop?.held, untrusted: !!fake.chat?.meta?.untrusted }
+      }
+      expect(await go(by(1, 'MEMBER'))).toEqual({ sent: 1, held: false, untrusted: false })
+      expect(await go(by(2, 'CONTRIBUTOR', 'Bot', 'dependabot[bot]'))).toEqual({ sent: 1, held: false, untrusted: false })
+      expect(await go(by(3, 'NONE'), { authors: ['u3'] })).toEqual({ sent: 1, held: false, untrusted: false }) // you named them
+      expect(await go(by(4, 'NONE'))).toEqual({ sent: 0, held: true, untrusted: true })
+      expect(fake.chat.meta.loop.status).toBe('paused')
+      fake.prefs = {}
+      reading(85, 20) // your OK comes while the account is past the room kept for you: the prompt waits with the run
+      keepGoing('o/r#4')
+      await new Promise((r) => setTimeout(r, 5))
+      expect(fake.sentTo).toEqual([])
+      expect(fake.chat.meta.loop).toMatchObject({ status: 'waiting', held: expect.stringMatching(/^Review it/) })
+      startNow('o/r#4')
+      await new Promise((r) => setTimeout(r, 5))
+      expect(fake.sentTo).toHaveLength(1)
+      expect(fake.sentTo[0]).toMatch(/^Review it/)
+      expect(fake.chat.meta.loop.held).toBeUndefined()
+    } finally {
+      fake.live = false
+      fake.chat = null
+      fake.limits = {}
+    }
+  })
+  it("starts no second run on a stranger's PR that changes while the first waits for your OK", async () => {
+    const at = (updatedAt: string) => ({ ...pr(1), updatedAt, authorAssociation: 'NONE', author: { login: 'u1', type: 'User' } })
+    fake.workflows = [loop('updated')]
+    fake.state = { gh: { primed: true, seen: [] } }
+    fake.tasks = [at('t1')]
+    await pollSources()
+    expect(touched()).toEqual(['o/r#1'])
+    fake.chats = [{ id: 'c', loop: { loopId: 'gh', status: 'paused', held: 'Review it', item: { ref: 'o/r#1' } } }]
+    fake.tasks = [at('t2')]
+    await pollSources()
+    expect(touched()).toEqual(['o/r#1'])
+  })
+  it('run by hand, a loop changed on another computer is in use again and starts with its prompt', async () => {
+    fake.live = true
+    try {
+      const w = { ...loop('pr'), projects: [tmpdir()], prompt: 'Review it', held: true as true | undefined }
+      fake.workflows = [w]; fake.tasks = [pr(1)]; fake.sentTo = []; fake.chat = null; fake.limits = {}
+      await runLoop('gh', 'o/r#1')
+      await new Promise((r) => setTimeout(r, 5))
+      expect(w.held).toBeUndefined()
+      expect(fake.sentTo[0]).toMatch(/^Review it/)
+    } finally {
+      fake.live = false
+      fake.chat = null
+    }
+  })
+  it('skips an item when the model that judges "only if" fails', async () => {
+    fake.state = { gh: { primed: true, seen: [] } }
+    fake.workflows = [{ ...loop('checks'), onlyIf: 'small' }]
+    fake.tasks = [pr(9)]
+    fake.cheap = new Error('overloaded')
+    try { await pollSources() } finally { fake.cheap = '' }
+    expect(fake.started).toEqual([])
+    expect(fake.state.gh.skipped).toHaveLength(1)
+    fake.state = { gh: { primed: true, seen: [] } }
+    fake.accounts = [{ provider: 'claude' }] // Claude was asked, and its call ended with no answer
+    try { await pollSources() } finally { fake.accounts = [] }
+    expect(fake.started).toEqual([])
+    expect(fake.state.gh.skipped).toHaveLength(1)
   })
   it('runs again when checks fail again after passing', async () => {
     fake.workflows = [loop('checks')]
@@ -205,6 +282,22 @@ describe('writing in a run\'s chat', () => {
     fake.chat = { entries: [], meta: {} }
     expect(takeOver('c', 'hi')).toBe(false)
     fake.chat = null
+  })
+  it('stops to say its loop was changed on another computer, and only your answer to that puts the loop back in use', async () => {
+    const w = { id: 'gh', name: 'GH', held: true as boolean | undefined, model: { accountId: 'a' } }
+    fake.workflows = [w]; fake.sentTo = []; fake.state = {}
+    fake.chat = { entries: [], meta: { model: { accountId: 'a' }, loop: { loopId: 'gh', turn: 12, max: 12, status: 'paused', why: 'Reached its 12-turn limit.' } } }
+    try {
+      expect(takeOver('c', 'go on')).toBe(false) // it was paused for its turn limit: no OK for commands you haven't seen
+      expect(fake.chat.meta.loop).toMatchObject({ status: 'paused', changed: true })
+      expect(w.held).toBe(true)
+      keepGoing('c')
+      await new Promise((r) => setTimeout(r, 5))
+      expect(w.held).toBeUndefined()
+      expect(fake.sentTo).toHaveLength(1)
+    } finally {
+      fake.chat = null
+    }
   })
 })
 

@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { useApp, set, get, curSession, isDraft, acctColor, acctLogo, acctName, shown, toast, tabsOf, limitsOf, sideSid, sideSession, SideCtx, type ChatState } from '../state/store'
-import { addProject, showProject, closeProject, openProject, splitProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, toggleFavorite, deleteSession, duplicateSession, renameSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick, send, deskArchived, inList, organizeDesk, saveCollections, deleteDeskChat } from '../state/actions'
+import { addProject, showProject, closeProject, openProject, splitProject, trustProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, toggleFavorite, deleteSession, duplicateSession, renameSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick, send, deskArchived, inList, organizeDesk, saveCollections, deleteDeskChat } from '../state/actions'
 import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, noAutocorrect, type MenuItem } from '../ui'
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../shared/types'
 import { call, errText, isWin, kbd, OS } from '../api'
@@ -337,6 +337,34 @@ function NewProject({ clone, onClose }: { clone?: boolean; onClose: () => void }
           <button className="btn go" disabled={!folder || !dir || busy}>{clone ? (busy ? t('Cloning…') : t('Clone')) : t('Create')}</button>
         </div>
       </form>
+    </div>
+  )
+}
+
+/** Asks once about a project opened or cloned here, when it's first on screen. Leaving it any way is "Not now". */
+export function TrustPrompt() {
+  const p = useApp((s) => s.projects.find((x) => x.id === s.sides[s.focus]?.pid && x.trust === 'ask'))
+  const dlg = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!p) return
+    // the chat opening behind it takes the keyboard: it stays here until answered
+    const stay = (e: FocusEvent) => !dlg.current?.contains(e.target as Node) && dlg.current?.querySelector('button')?.focus()
+    document.addEventListener('focusin', stay)
+    dlg.current?.querySelector('button')?.focus()
+    return () => document.removeEventListener('focusin', stay)
+  }, [p?.id])
+  if (!p) return null
+  const answer = (yes: boolean) => void trustProject(p.id, yes).catch((x) => toast(errText(x)))
+  return (
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && answer(false)}>
+      <div className="dlg" ref={dlg} role="dialog" aria-modal="true" aria-label={t('Do you trust {name}?', { name: p.name })} onKeyDown={(e) => e.key === 'Escape' && answer(false)}>
+        <h3>{t('Do you trust {name}?', { name: p.name })}</h3>
+        <p>{t('A project can bring code that runs by itself: linters, agent hooks and MCP servers. Trust it if you know who wrote it.')}</p>
+        <div className="acts">
+          <button className="btn ghost" onClick={() => answer(false)}>{t('Not now')}</button>
+          <button className="btn go" onClick={() => answer(true)}>{t('Trust it')}</button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -1055,6 +1083,7 @@ const GLOBE = 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3.6 9h16.8M3.6 15h16.8M12 3
 const KEY = 'M8 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM10.8 12.2L19 4M16 7l2 2M14 9l2 2'
 const PLAY = 'M7 5l12 7-12 7z'
 const GITHUB = 'M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4M9 18c-4.51 2-5-2-7-2'
+const SHIELD = 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z'
 const RECAP = 'M12 8v4l3 2M3.05 11a9 9 0 1 1 .5 4M3 4v7h7'
 
 /** The project's workflows as one chip: Run the first (or the one last run), ▾ for the rest and a new one. A spinner while one runs, a red dot when its last run failed (it opens the run). */
@@ -1140,12 +1169,14 @@ export function StatusBar({ i }: { i: number }) {
   const off = useBarHidden()
   const info = useBarInfo(pid)
   const used = useApp(useShallow((s) => [...new Set(Object.values(s.chats).filter((c) => c.meta.projectId === pid && !c.meta.done).map((c) => c.meta.model.accountId))]))
-  if (BAR_ITEMS.every((k) => off.includes(k))) return null
+  const limited = useApp((s) => !!s.projects.find((p) => p.id === pid)?.trust)
+  if (!limited && BAR_ITEMS.every((k) => off.includes(k))) return null
   return (
     <div className="bar">
       {pid && info?.url && !off.includes('repo') && <RepoChip url={info.url} />}
       {pid && info?.env && !off.includes('env') && <button className="bchip" title={t('Open the project’s .env in Code')} onClick={(e) => openEnv(pid, e.currentTarget)}><BarIcon d={KEY} />{t('Edit .env')}</button>}
       {pid && !off.includes('workflows') && <WorkflowChip pid={pid} />}
+      {pid && limited && <button className="bchip limited" title={t('Its linters, language servers, agent hooks and MCP servers are off.')} onClick={() => void trustProject(pid, true).catch((x) => toast(errText(x)))}><BarIcon d={SHIELD} />{t('Limited: trust this project')}</button>}
       <div className="right">
         {last && <PhoneChip />}
         {last && <button className="btheme" title={kbd(t('Theme · ⌥⌘T flips light/dark'))} aria-label={t('Theme')} onClick={(e) => menuAt(e.currentTarget, themeMenu(), true)}><RailIcon name="theme" /></button>}

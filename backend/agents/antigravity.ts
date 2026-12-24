@@ -1,6 +1,6 @@
 import { agyBin } from './agyCommand'
 import { spawn } from 'node:child_process'
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
@@ -8,6 +8,7 @@ import type { RunOptions } from './claude'
 import type { Account, ModelInfo, RateLimit } from '../../shared/types'
 import { AGY_HOME, CLAUDE, contextWindowOf, defaultModelOf } from './models'
 import { killTree, slash } from '../platform'
+import { upToRepo } from '../trust'
 import { load, replaceFile, save } from '../store'
 import { t } from '../../shared/i18n'
 import { runAcp } from './acp'
@@ -174,6 +175,19 @@ export function writeRules(): string[] {
   return (Array.isArray(allow) ? allow : []).filter((r): r is string => typeof r === 'string' && /^(?!read_file\(|read_url\()\w+\(.*\*.*\)$/s.test(r))
 }
 
+/**
+ * What a folder brings that agy would run by itself (hooks, MCP servers, plugins). agy 1.6.4 loads these from the folder
+ * it's in and its repo's root, trusted or not, and has no switch to leave them out. Skills, rules and notes are only text.
+ */
+export function agySettingsIn(cwd: string): string[] {
+  if (!existsSync(cwd)) return []
+  return readdirSync(cwd).filter((d) => /^[._]agents?$/i.test(d)).flatMap((d) => {
+    const at = lstatSync(join(cwd, d))
+    if (at.isSymbolicLink()) return [d]
+    return at.isDirectory() ? readdirSync(join(cwd, d)).filter((f) => !/^(skills|rules|workflows|\.ds_store|.*\.md)$/i.test(f)).map((f) => `${d}/${f}`) : []
+  })
+}
+
 const READ_ONLY = 'This run is read-only. Never create, edit or delete files and never run shell commands: read, list and search files only. Anything else is refused and ends your turn.'
 const MODE: Partial<Record<RunOptions['mode'], string>> = { acceptEdits: 'accept-edits', auto: 'auto', plan: 'plan' }
 
@@ -183,6 +197,15 @@ const MODE: Partial<Record<RunOptions['mode'], string>> = { acceptEdits: 'accept
  */
 export function runAntigravity(o: RunOptions): Promise<void> {
   const dirs = o.dirs ?? []
+  if (o.untrusted) {
+    let files: string[]
+    try {
+      files = [...upToRepo(o.cwd), ...dirs].flatMap(agySettingsIn)
+    } catch (e: any) {
+      return Promise.resolve(o.emit({ t: 'error', text: e.message }))
+    }
+    if (files.length) return Promise.resolve(o.emit({ t: 'error', text: t("Antigravity can't work here safely: it would run what someone else put in {files}. Pick another agent.", { files: files.join(', ') }) }))
+  }
   if (o.mode === 'review') {
     const rules = writeRules()
     if (rules.length) return Promise.resolve(o.emit({ t: 'error', text: t("Antigravity can't do read-only work here: agy's settings allow {rules} without asking. Remove them with /permissions in agy, or pick another agent.", { rules: rules.join(', ') }) }))

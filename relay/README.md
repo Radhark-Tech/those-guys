@@ -20,13 +20,15 @@ docker build -f relay/Dockerfile -t tg-relay .
 docker run -p 8787:8787 tg-relay
 ```
 
-Put it behind a proxy that gives HTTPS (Caddy, a load balancer).
+Put it behind a proxy that gives HTTPS (Caddy, a load balancer), and don't leave its own port open to the internet: the limit per address trusts the `X-Forwarded-For` that proxy sets.
 
 On Google Cloud Run:
 
 ```sh
 PROJECT=my-project REGION=us-central1 relay/deploy.sh
 ```
+
+One address can hold 200 connections. If your proxy hides the visitors' addresses, they all count as one: raise `MAX_PER_IP`, or set it to 0 for no limit.
 
 It must run as a single instance: the pairing of a computer with its phones is held in memory. The script sets that.
 

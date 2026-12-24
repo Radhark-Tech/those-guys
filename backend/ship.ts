@@ -7,10 +7,10 @@ import { AGENT_NAME } from '../shared/types'
 import { accountsWithModels, getAccount } from './accounts'
 import { modelsFor, resolveModel } from './agents/models'
 import { oneTurn } from './agents/turn'
-import { allChats, chatTask, findingsIn, noteIn, sendSafe, update } from './chats'
+import { allChats, chatTask, findingsIn, noteIn, sendSafe, untrustedIn, update } from './chats'
 import * as sessionLoops from './sessionLoops'
 import { gitChanges, gitCommit, gitPush, gitSwitch } from './git'
-import { execIn, freshPath, which } from './platform'
+import { execIn, freshPath, NO_HOOKS, which } from './platform'
 import { home, slug } from './workflows'
 import { t } from '../shared/i18n'
 
@@ -170,12 +170,20 @@ export const TERMS = () => [
   t('· The agent is told never to merge the pull request, never to force-push and never to push to the default branch. /ship stop ends the watch.'),
 ].join('\n')
 
+/** A branch name that is safe in a command, also one the agent types. */
+const plain = (branch: string) => /^[A-Za-z0-9/._+@][A-Za-z0-9/._+@-]*$/.test(branch)
+/** What GitHub says about the repository a push to origin goes to (its push URL; gh by itself may answer for another remote, like upstream); '' when it can't say. */
+const ofOrigin = async (cwd: string, field: 'isFork' | 'visibility') =>
+  (await quiet(gh(cwd, 'repo', 'view', await quiet(git(cwd, 'remote', 'get-url', '--push', 'origin')), '--json', field, '-q', `.${field}`))) || (await quiet(gh(cwd, 'repo', 'view', '--json', field, '-q', `.${field}`)))
+
 /** Why this checkout can't be pushed as it stands, if it can't: the branch's name, where it tracks, origin a fork, GitHub ahead of it. */
 async function unsafe(cwd: string, branch: string): Promise<string | undefined> {
   const upstream = await quiet(git(cwd, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'))
-  if (!/^[A-Za-z0-9/._+@-]+$/.test(branch) || /^\d+$/.test(branch)) return t('/ship only pushes a branch whose name is plain (letters, digits and - / . _ + @) and isn’t only a number. Rename {branch}, then run /ship again.', { branch })
+  if (!plain(branch) || /^\d+$/.test(branch)) return t('/ship only pushes a branch whose name is plain (letters, digits and - / . _ + @) and isn’t only a number. Rename {branch}, then run /ship again.', { branch })
   if (upstream && upstream !== `origin/${branch}`) return t('{branch} tracks {upstream}, and /ship only pushes a branch to origin under its own name. Push it yourself, or point it at origin/{branch}, then run /ship again.', { branch, upstream })
-  if ((await quiet(gh(cwd, 'repo', 'view', '--json', 'isFork', '-q', '.isFork'))) === 'true') return t('origin is a fork, so /ship can’t tell which repository the pull request should go to. Push and open it yourself, then /ship <its URL> watches it.')
+  const fork = await ofOrigin(cwd, 'isFork')
+  if (!fork) return t('GitHub didn’t say which repository origin is, so /ship can’t tell where the pull request would go. Check gh auth status and try again.')
+  if (fork === 'true') return t('origin is a fork, so /ship can’t tell which repository the pull request should go to. Push and open it yourself, then /ship <its URL> watches it.')
   await quiet(git(cwd, 'fetch', '-q', 'origin', branch))
   const behind = Number(await quiet(git(cwd, 'rev-list', '--count', `HEAD..refs/remotes/origin/${branch}`))) || 0
   if (behind) return t('GitHub has {n} commit(s) on {branch} that your branch doesn’t, and /ship never forces a push. Pull, then run /ship again.', { n: behind, branch })
@@ -194,14 +202,14 @@ export const goHome = (chatId: string, base: string) => chatTask(chatId, async (
 /** A reviewer named after /ship's `+`: one of your agent accounts, by its agent (codex) or its label, on its default model; undefined for a GitHub bot. */
 export function reviewerOf(name: string, level = ''): ModelChoice | undefined {
   const n = name.toLowerCase()
-  const a = accountsWithModels().find((x) => x.account.provider === n || x.account.label.toLowerCase() === n || AGENT_NAME[x.account.provider].toLowerCase().split(' ')[0] === n)
+  const a = accountsWithModels().find((x) => x.account.provider === n || x.account.label.toLowerCase() === n || AGENT_NAME[x.account.provider].toLowerCase() === n)
   const m = a && (a.models.find((x) => x.id === a.default) ?? a.models[0])
   return a && m ? { accountId: a.account.id, model: m.id, effort: m.efforts.includes(level) ? level : m.efforts.includes('high') ? 'high' : m.efforts.at(-1) ?? 'high' } : undefined
 }
 
 /** Each reviewer's name on the card: its agent, with the model too when two share an agent. */
 export function reviewerNames(ms: ModelChoice[]): string[] {
-  const agent = (m: ModelChoice) => AGENT_NAME[getAccount(m.accountId)?.provider ?? 'claude'].replace(' Code', '')
+  const agent = (m: ModelChoice) => AGENT_NAME[getAccount(m.accountId)?.provider ?? 'claude']
   return ms.map((m) => (ms.filter((x) => agent(x) === agent(m)).length > 1 ? `${agent(m)} ${infoOf(m).info?.label ?? m.model}` : agent(m)))
 }
 
@@ -276,7 +284,7 @@ export async function reviewAgain(chatId: string, reviewers: ModelChoice[], leve
     const pr = { number: w.pr, url: w.url }
     const prompt = READ(pr, level, all, !!w.readOnly, diff.length > 120_000 ? diff.slice(0, 120_000) + '\n…(cut: read the rest from the files)' : diff)
     const got = await Promise.all(reviewers.map((m, i) =>
-      k.run(t('{who} reviews #{n}', { who: names[i], n: w.pr }), () => oneTurn(m, cwd, prompt, k.signal, 20 * 60_000).then(parseFindings))
+      k.run(t('{who} reviews #{n}', { who: names[i], n: w.pr }), () => oneTurn(m, cwd, prompt, k.signal, 20 * 60_000, !!w.tree || untrustedIn(k.meta)).then(parseFindings))
         .then((findings) => ({ by: names[i], findings }), () => null)))
     if (k.signal.aborted) return
     const done = got.filter((x): x is { by: string; findings: ReviewFinding[] } => !!x)
@@ -334,10 +342,11 @@ export async function shipAndWatch(chatId: string, a: Partial<ShipArgs> = {}, st
       const mine = !pr.isCrossRepository && sameRepo(await quiet(git(cwd, 'remote', 'get-url', 'origin')), repo)
       const here = mine && (await quiet(git(cwd, 'symbolic-ref', '--short', '-q', 'HEAD'))) === pr.headRefName
       let tree: PrTree | undefined
+      if (mine && !plain(pr.headRefName)) return k.say(t('/ship only works on a branch whose name is plain (letters, digits and - / . _ + @): {branch} isn’t.', { branch: pr.headRefName }))
       if (mine && !here) {
         const dir = join(home(), 'worktrees', repo.split('/')[1], `pr-${pr.number}`)
-        await git(cwd, 'fetch', '-q', 'origin', pr.headRefName)
-        if (!existsSync(dir)) await git(cwd, 'worktree', 'add', '-q', '--detach', dir, 'FETCH_HEAD')
+        await git(cwd, 'fetch', '-q', 'origin', `refs/heads/${pr.headRefName}`)
+        if (!existsSync(dir)) await git(cwd, ...NO_HOOKS, 'worktree', 'add', '-q', '--detach', dir, 'FETCH_HEAD')
         tree = { dir, branch: pr.headRefName }
         if (!k.meta.dirs?.includes(dir)) update(chatId, { dirs: [...(k.meta.dirs ?? []), dir] }) // the agent may edit there
       }
@@ -380,7 +389,7 @@ export async function shipAndWatch(chatId: string, a: Partial<ShipArgs> = {}, st
     if (was && !dirty && !ahead) return k.say(t('#{n}, this branch’s pull request, is merged already, and nothing here came after it. Make a change, then run /ship again.', { n: was.number }))
     if (direct && !dirty && !unpushed) return k.say(t('Nothing to ship: no changes, and nothing {base} hasn’t pushed.', { base }))
     if (!direct && !pr && !dirty && !ahead) return k.say(t('This branch has no open pull request, and there is nothing here to open one for: nothing uncommitted, and no commit that {base} lacks. Make a change, then run /ship again.', { base }))
-    if (dirty && (await quiet(gh(cwd, 'repo', 'view', '--json', 'visibility', '-q', '.visibility'))) === 'PUBLIC')
+    if (dirty && !/^(PRIVATE|INTERNAL)$/.test(await ofOrigin(cwd, 'visibility')))
       return k.say(t("Your change isn't committed, and for a public repository /ship doesn't commit anything for you. Commit your work, then run /ship again."))
     if (was) {
       const yes = t('New branch and pull request')
@@ -397,7 +406,7 @@ export async function shipAndWatch(chatId: string, a: Partial<ShipArgs> = {}, st
         ...fields.map((f) => `- ${ABOUT[f]}`),
         "Match the style and language of the base branch's recent commit subjects (e.g. conventional commits).",
         await context(cwd, ref, mb, st.unstaged.filter((c) => c.code === 'U').map((c) => c.path)),
-      ].join('\n\n'), k.signal))
+      ].join('\n\n'), k.signal, undefined, true)) // its folder is synced
       if (k.signal.aborted) return
       if ((onBase && !direct) || was) {
         // the work leaves the default branch for one named after its pull request

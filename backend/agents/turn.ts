@@ -1,5 +1,6 @@
 import { codexFast } from './fast'
 import { mkdirSync } from 'node:fs'
+import { strange } from '../trust'
 import type { ModelChoice } from '../../shared/types'
 import { getAccount } from '../accounts'
 import { resolveModel } from './models'
@@ -15,9 +16,9 @@ export const runAgent = (o: RunOptions) => RUN[o.account.provider](o)
 
 /**
  * One read-only turn on the picked agent, nothing saved: it may look around `cwd` but can't change it, and every
- * question or permission it asks for is declined. Its reply's text; stopped by `signal` or after 5 minutes.
+ * question or permission it asks for is declined. `untrusted`: the folder's own agent settings aren't the user's, so they're left out. Its reply's text; stopped by `signal` or after 5 minutes.
  */
-export async function oneTurn(model: ModelChoice, cwd: string, prompt: string, signal?: AbortSignal, ms = 5 * 60_000): Promise<string> {
+export async function oneTurn(model: ModelChoice, cwd: string, prompt: string, signal?: AbortSignal, ms = 5 * 60_000, untrusted = false): Promise<string> {
   const account = getAccount(model.accountId)
   if (!account) throw new Error(t('That agent account is gone. Pick another.'))
   const timeout = AbortSignal.timeout(ms)
@@ -30,6 +31,7 @@ export async function oneTurn(model: ModelChoice, cwd: string, prompt: string, s
     fast: codexFast(account, model.model),
     mode: 'review',
     cwd,
+    untrusted: untrusted || strange(cwd),
     prompt,
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     emit: (e) => {

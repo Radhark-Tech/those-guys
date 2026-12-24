@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 vi.hoisted(() => Object.assign(globalThis, { addEventListener: () => {} })) // ChatPane listens on window at import
 vi.mock('../state/store', () => ({}))
 vi.mock('../state/actions', () => ({}))
-vi.mock('dompurify', () => ({ default: { sanitize: (s: string) => s } })) // needs a DOM; marked's output is what's checked
+vi.mock('../html', () => ({ sanitize: (s: string) => s })) // needs a DOM; marked's output is what's checked
 vi.mock('../api', () => ({ kbd: (s: string) => s, isWin: false }))
 vi.mock('../ui', () => ({}))
 vi.mock('./ModelPicker', () => ({}))

@@ -10,7 +10,7 @@ import { oneTurn } from './agents/turn'
 import { createChat, followUpsOf, getChat, runsOf, send, sendMessage, showApp } from './chats'
 import { getPrefs } from './look'
 import { log } from './log'
-import { replaceFile } from './store'
+import { load, replaceFile, save } from './store'
 import { gitRemote } from './git'
 import { dateLocale, t } from '../shared/i18n'
 import { brief } from './brain'
@@ -75,11 +75,12 @@ function loopParts(f: Record<string, string | string[]>, str: (k: string) => str
   if (kind === 'jira' || kind === 'linear') o.source = { kind, types: list('issue-types'), projects: list('issue-projects'), ...(list('issue-reporters').length ? { reporters: list('issue-reporters') } : {}), ...(list('issue-statuses').length ? { statuses: list('issue-statuses') } : {}) }
   if (kind === 'slack') {
     const on = str('slack-on')
-    o.source = { kind, types: [], projects: [], on: on === 'mention' || on === 'message' || on === 'dm' ? on : 'react', channels: list('slack-channels'), who: str('slack-who') === 'me' ? 'me' : 'anyone', ...(str('slack-emoji') ? { emoji: str('slack-emoji') } : {}) }
+    o.source = { kind, types: [], projects: [], on: on === 'mention' || on === 'message' || on === 'dm' ? on : 'react', channels: list('slack-channels'), who: str('slack-who') === 'anyone' ? 'anyone' : 'me', ...(str('slack-emoji') ? { emoji: str('slack-emoji') } : {}) }
   }
   if (kind === 'github') {
     const on = str('github-on')
-    o.source = { kind, types: [], projects: [], event: on === 'review' || on === 'checks' || on === 'changes' || on === 'pr' || on === 'updated' ? on : 'issue', repos: list('github-repos') }
+    o.source = { kind, types: [], projects: [], event: on === 'review' || on === 'checks' || on === 'changes' || on === 'pr' || on === 'updated' ? on : 'issue', repos: list('github-repos'),
+      ...(list('github-labels').length ? { labels: list('github-labels') } : {}), ...(list('github-authors').length ? { authors: list('github-authors') } : {}), ...(str('github-query') ? { query: str('github-query') } : {}) }
   }
   if (str('only-if')) o.onlyIf = str('only-if')
   const map = list('project-map').map((x) => /^([^=]+?)\s*=\s*(.+)$/.exec(x)).filter((m): m is RegExpExecArray => !!m)
@@ -132,10 +133,13 @@ function loopLines(w: Workflow, one: (v: string) => string): string[] {
     out.push('source: slack', `slack-on: ${w.source.on ?? 'react'}`)
     if (w.source.emoji?.trim()) out.push(`slack-emoji: ${one(w.source.emoji.replace(/:/g, ''))}`)
     list('slack-channels', w.source.channels?.map((c) => c.replace(/^#/, ''))) // # starts a comment in the header
-    out.push(`slack-who: ${w.source.who ?? 'anyone'}`)
+    out.push(`slack-who: ${w.source.who ?? 'me'}`)
   } else if (w.source?.kind === 'github') {
     out.push('source: github', `github-on: ${w.source.event ?? 'issue'}`)
     list('github-repos', w.source.repos)
+    list('github-labels', w.source.labels)
+    list('github-authors', w.source.authors)
+    if (w.source.query?.trim()) out.push(`github-query: '${one(w.source.query)}'`) // it may start and end with quotes of its own: unquote takes this pair
   } else if (w.source) {
     out.push(`source: ${w.source.kind}`)
     list('issue-types', w.source.types)
@@ -246,13 +250,14 @@ export function listWorkflows(): Workflow[] {
     const id = f.slice(0, -3)
     const runs = runsOf(id, 60)
     try {
-      const r = parseRecipe(id, readFileSync(join(recipesDir(), f), 'utf8'))
+      const text = readFileSync(join(recipesDir(), f), 'utf8')
+      const r = parseRecipe(id, text)
       const local = (x: string) => (isKey(x) && remotes.toPath(x)) || x
       const w = { ...r, model: { ...r.model, accountId: localAccountId(r.model.accountId) }, projects: r.projects.map(local), ...(r.projectMap ? { projectMap: Object.fromEntries(Object.entries(r.projectMap).map(([k, v]) => [k, local(v)])) } : {}) }
       const a = getAccount(w.model.accountId)
       const gone = a && resolveModel(a, w.model.model).gone
       const followUps = followUpsOf(id)
-      return { ...w, runs, ...(followUps.length ? { followUps } : {}), ...(gone ? { modelGone: w.model.model } : {}) }
+      return { ...w, ...(isHeld(id, text) ? { enabled: false, held: true as const } : {}), runs, ...(followUps.length ? { followUps } : {}), ...(gone ? { modelGone: w.model.model } : {}) }
     } catch (err) {
       const error = err instanceof Error ? (err.name === 'ZodError' ? zodText(err) : err.message) : String(err)
       return { id, name: id, prompt: '', schedule: null, on: null, model: { accountId: '', model: 'default', effort: 'high' }, mode: 'auto', enabled: false, projects: [], error, runs }
@@ -277,8 +282,69 @@ export async function saveWorkflow(input: Workflow): Promise<Workflow> {
   const projectMap = saved.projectMap && Object.fromEntries(await Promise.all(Object.entries(saved.projectMap).map(async ([k, v]) => [k, await keyOf(v)] as const)))
   writeFileSync(recipeFile(id) + '.tmp', serializeRecipe({ ...saved, projects: await Promise.all(saved.projects.map(keyOf)), ...(projectMap ? { projectMap } : {}) }))
   replaceFile(recipeFile(id) + '.tmp', recipeFile(id))
+  releaseWorkflow(id)
   changed()
   return saved
+}
+
+/* ---------- recipes from another computer: off here until you turn them on ---------- */
+
+// A recipe runs an agent and shell commands by itself, so one that sync brought in or changed (whoever can push to that
+// repo could) waits here for you: turning it on, saving it, running it by hand or keeping a run of it going says it's fine.
+const held = () => load<Record<string, true>>('heldRecipes.json', {})
+// The recipes as they were before the merge going on (or cut short by a quit), saved: what it brings is off from the
+// moment it's on disk, not only once the merge is done.
+const before = () => load<Record<string, string> | null>('recipesBefore.json', null)
+const isHeld = (id: string, text: string) => {
+  const was = before()
+  return !!held()[id] || (!!was && doesOf(id, text) !== doesOf(id, was[id]))
+}
+export function releaseWorkflow(id: string) {
+  const was0 = before()
+  if (was0 && existsSync(recipeFile(id))) save('recipesBefore.json', { ...was0, [id]: readFileSync(recipeFile(id), 'utf8') })
+  const { [id]: was, ...rest } = held()
+  if (was) (save('heldRecipes.json', rest), changed())
+}
+/** What a recipe does when it runs (its agent reads its name too); its layout and whether it's on aren't part of that. */
+function doesOf(id: string, text: string | undefined): string | null {
+  if (text == null) return null
+  try {
+    const { layout: _l, enabled: _e, ...rest } = parseRecipe(id, text)
+    return JSON.stringify(rest)
+  } catch {
+    return text
+  }
+}
+/** The recipes' files by id. One that can't be read (a folder named like one) is left out by itself: the others are still compared. */
+function recipeTexts(): Record<string, string> {
+  let files: string[] = []
+  try {
+    files = readdirSync(recipesDir()).filter((f) => f.endsWith('.md'))
+  } catch {}
+  return Object.fromEntries(files.flatMap((f) => {
+    try {
+      return [[f.slice(0, -3), readFileSync(join(recipesDir(), f), 'utf8')]]
+    } catch {
+      return []
+    }
+  }))
+}
+/** Called before a sync's merge, and holdSynced after it. */
+export function beforeMerge() {
+  holdSynced() // a merge the app was quit in
+  save('recipesBefore.json', recipeTexts())
+}
+/** Hold the recipes a merge added, or changed in what they do. */
+export function holdSynced() {
+  if (!before()) return
+  const now = held()
+  const fresh = Object.entries(recipeTexts()).filter(([id, text]) => !now[id] && isHeld(id, text)).map(([id]) => id)
+  if (fresh.length) save('heldRecipes.json', { ...now, ...Object.fromEntries(fresh.map((id) => [id, true as const])) })
+  save('recipesBefore.json', null)
+  if (!fresh.length) return
+  changed()
+  const names = listWorkflows().filter((w) => fresh.includes(w.id)).map((w) => w.name)
+  notify(t('Workflows changed on another computer'), t('{names}: off on this computer until you turn them on.', { names: names.join(', ') }), fresh[0])
 }
 
 /** Only ids of recipes that are there: the id comes from the renderer and becomes a path. */
@@ -325,6 +391,7 @@ export function runWorkflow(id: string, only?: string, extra = ''): string[] {
   const w = listWorkflows().find((x) => x.id === id)
   if (!w) throw new Error(t('That workflow is gone.'))
   if (w.error) throw new Error(t("{workflow} can't run: {error}", { workflow: w.name, error: w.error }))
+  releaseWorkflow(id) // held ones are never due by themselves: this is you running it
   const account = getAccount(w.model.accountId)
   if (!account) throw new Error(t("{workflow} can't run: its agent account was removed. Pick another agent.", { workflow: w.name }))
   if (account.provider === 'antigravity') throw new Error(t("{workflow} can't run on Antigravity. Pick another agent.", { workflow: w.name }))
@@ -510,5 +577,5 @@ export function parseDraft(reply: string): WorkflowDraft {
  */
 export async function buildWorkflow(text: string, model: ModelChoice, projectPath?: string, draft?: WorkflowDraft): Promise<WorkflowDraft> {
   if (getAccount(model.accountId)?.provider === 'antigravity') throw new Error(t("Antigravity isn't available in loops. Pick another agent."))
-  return parseDraft(await oneTurn(model, projectPath ?? home(), builderPrompt(text, projectPath, draft)))
+  return parseDraft(await oneTurn(model, projectPath ?? home(), builderPrompt(text, projectPath, draft), undefined, undefined, !projectPath))
 }

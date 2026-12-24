@@ -14,8 +14,8 @@ declare global {
   }
 }
 
-/** Answers to an agent's prompts: only the user gives them, never a ui_* MCP tool clicking for another agent. */
-const HUMAN_ONLY = new Set<string>(['chats:permission', 'chats:plan', 'chats:answer'])
+/** Answers to an agent's prompts, and trusting a project: only the user gives them, never a ui_* MCP tool clicking for another agent. */
+const HUMAN_ONLY = new Set<string>(['chats:permission', 'chats:plan', 'chats:answer', 'projects:trust'])
 let driving: { blocked: boolean } | null = null
 /** Runs a ui_* tool's click or keypress; true if it tried to answer a prompt (refused). */
 export const asAgent = (act: () => void) => {

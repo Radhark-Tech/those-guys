@@ -4,7 +4,7 @@ import type { CalEvent } from './types'
 
 const at = Date.parse('2026-11-26T13:00:00Z')
 const m = {
-  id: '2026-11-26-1000-retro', title: 'Retro: sprint 42', start: at, end: at + 52 * 60_000, lang: 'pt-BR' as const, by: 'Gabriel *Panza*',
+  id: '2026-11-26-1000-retro', title: 'Retro: sprint 42', start: at, end: at + 52 * 60_000, lang: 'pt-BR' as const, by: 'Bruno *Lima*',
   summary: '# Old name\n\nThe deploy slipped.\n\n![Board](snapshots/00-01-02.jpg)\n\n## Action items\n\n- Pedro: pipeline',
   transcript: '# Retro\n\n_date_\n\n**Me** [00:00:03]: Bora começar.\n\n**Them** [00:00:07]: A entrega saiu.\n\n_Resumed 10:30_\n\n**Ana** [00:00:12]: Sim.\n',
 }
@@ -14,9 +14,9 @@ test('a meeting goes out as Markdown and comes back the same, "Me" as who shared
   expect(file).toContain('# Retro: sprint 42')
   expect(file).not.toContain('snapshots/')
   const back = parseMeetingFile(file)!
-  expect(back).toMatchObject({ id: m.id, title: m.title, start: m.start, end: m.end, lang: 'pt-BR', by: 'Gabriel Panza' })
+  expect(back).toMatchObject({ id: m.id, title: m.title, start: m.start, end: m.end, lang: 'pt-BR', by: 'Bruno Lima' })
   expect(back.summary).toBe('The deploy slipped.\n\n## Action items\n\n- Pedro: pipeline')
-  expect(back.transcript).toBe('**Gabriel Panza** [00:00:03]: Bora começar.\n\n**Them** [00:00:07]: A entrega saiu.\n\n**Ana** [00:00:12]: Sim.')
+  expect(back.transcript).toBe('**Bruno Lima** [00:00:03]: Bora começar.\n\n**Them** [00:00:07]: A entrega saiu.\n\n**Ana** [00:00:12]: Sim.')
   expect(parseMeetingFile(file.replace(/\n/g, '\r\n'))).toEqual(back) // saved on Windows
 })
 
@@ -28,7 +28,7 @@ test('what is not a shared meeting is refused, and a file takes nothing in but s
   expect(parseMeetingFile(file.slice(0, file.indexOf('# Retro')))).toBeNull() // cut short after its header
   expect(parseMeetingFile(file.slice(0, file.indexOf('<!-- those-guys:transcript')))).toBeNull() // or before its transcript
   expect(parseMeetingFile(meetingFile({ ...m, summary: '', transcript: '' }))).toBeNull() // nothing in it
-  const odd = parseMeetingFile(meetingFile({ ...m, transcript: '**Me** [00:00:01]: hi' }).replace('**Gabriel Panza** [00:00:01]: hi', '**Me** [00:00:01]: hi\n\n<script>x</script>\n\n![x](snapshots/00-00-01.jpg)'))!
+  const odd = parseMeetingFile(meetingFile({ ...m, transcript: '**Me** [00:00:01]: hi' }).replace('**Bruno Lima** [00:00:01]: hi', '**Me** [00:00:01]: hi\n\n<script>x</script>\n\n![x](snapshots/00-00-01.jpg)'))!
   expect(odd.transcript).toBe('**Them** [00:00:01]: hi')
 })
 

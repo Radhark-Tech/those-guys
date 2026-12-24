@@ -186,6 +186,7 @@ export function createPhone(deps: PhoneDeps) {
   async function control(sock: WebSocket, id: Identity, text: string) {
     let c: { t?: string; nonce?: string; sid?: string }
     try { c = JSON.parse(text) } catch { return }
+    if (!c || typeof c !== 'object') return
     if (c.t === 'challenge' && c.nonce) sock.send(JSON.stringify({ t: 'hello', pub: b64(id.pub), sig: await relayProof(id, c.nonce) }))
     else if (c.t === 'ready') ((tries = 0), setStatus('online'))
     else if (c.t === 'open' && c.sid) open(c.sid, id)
@@ -214,9 +215,14 @@ export function createPhone(deps: PhoneDeps) {
     desktopHandshake({ inbox: s.inbox, send: (b) => frame(sid, b) }, id, { known: (pub) => file().devices.some((d) => d.pub === b64(pub)), pair: askToPair })
       .then(async ({ channel, phone }) => {
         if (sessions.get(sid) !== s) return
-        s.ch = channel
-        s.phone = await phoneIdOf(phone)
+        const phoneId = await phoneIdOf(phone)
+        if (sessions.get(sid) !== s) return
         const f = file()
+        // forgotten while it was connecting: forget() found no session of its to drop
+        if (!f.devices.some((d) => d.id === phoneId)) return drop(sid, true)
+        s.ch = channel
+        s.phone = phoneId
+        ws?.send(JSON.stringify({ t: 'ok', sid })) // the relay keeps its place when others crowd in
         deps.write({ ...f, devices: f.devices.map((d) => (d.id === s.phone ? { ...d, seen: Date.now() } : d)) })
         changed()
       })

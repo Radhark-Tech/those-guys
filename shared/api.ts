@@ -23,6 +23,8 @@ export interface Calls {
   'projects:create': (parent: string, name: string, errorMessage?: string) => Project
   /** git clone (gh repo clone for owner/repo) into parent, opened as a project */
   'projects:clone': (parent: string, url: string) => Project
+  /** Whether the project's own linters, language servers and agent settings may run. */
+  'projects:trust': (id: string, yes: boolean) => Project[]
   'projects:close': (id: string) => void
   /** Closed projects whose folder is still there, last closed first: all of them (the + menu shows ten). */
   'projects:recent': () => Project[]
@@ -637,6 +639,7 @@ export const ARGS: { [K in CallName]: string } = {
   'projects:pickDir': 's s?',
   'projects:create': 's s s?',
   'projects:clone': 's s',
+  'projects:trust': 's b',
   'projects:close': 's',
   'projects:recent': '',
   'projects:reopen': 's',

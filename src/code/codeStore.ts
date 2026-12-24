@@ -374,6 +374,17 @@ export const saveAll = (pid: string) => {
 /** Every unsaved file in every project, for quitting. */
 export const saveDirty = () => saveMany([...refs.keys()].filter(isDirty))
 
+// a project you just said you trust: the servers and linters left out until now start for its open files
+globalThis.addEventListener?.('tg-trusted', (e) => {
+  for (const [pid, p] of Object.entries(get().byProject)) {
+    if (pid !== (e as CustomEvent<string>).detail && treeOf(pid)?.[0] !== (e as CustomEvent<string>).detail) continue
+    for (const { path } of allTabs(p)) {
+      const lang = refs.get(path)?.object.textEditorModel?.getLanguageId()
+      if (lang) (ensureLanguageClient(pid, lang).catch(() => {}), lintFile(path, pid))
+    }
+  }
+})
+
 /** Save and release a project's renderer-only editor state when the project leaves the workspace. */
 export function disposeProjectCode(pid: string) {
   const project = get().byProject[pid]

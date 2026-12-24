@@ -92,9 +92,12 @@ export function md(text: string): string {
   }
   return html
 }
+// in the sanitizer, not on its output: text replaced afterwards could end an attribute and turn into markup
+DOMPurify.addHook('afterSanitizeAttributes', (n) => {
+  if (n.tagName === 'A') (n.setAttribute('target', '_blank'), n.setAttribute('rel', 'noopener noreferrer'))
+})
 function render(text: string): string {
-  const html = DOMPurify.sanitize(marked.parse(text, { async: false }) as string, { FORBID_TAGS: ['style', 'iframe', 'form', 'input'], FORBID_ATTR: ['style'] })
-  return html.replace(/<a /g, '<a target="_blank" rel="noopener noreferrer" ')
+  return DOMPurify.sanitize(marked.parse(text, { async: false }) as string, { FORBID_TAGS: ['style', 'iframe', 'form', 'input'], FORBID_ATTR: ['style'] })
 }
 
 export function ago(ms: number): string {

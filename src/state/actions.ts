@@ -1,7 +1,7 @@
 import { call, errText } from '../api'
 import { useApp, get, set, drafts, leftAt, recaps, updWs, updSession, curSession, isDraft, shown, toast, defaultModel, acctColor, parseWs, tabsOf, codePid, codeTrees, type AppState, type Workspace, type Pane, type Session, type Side as WinSide } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, mapLeaves, type Node, type Side } from '../panes/tree'
-import { AGENT_NAME, CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, surfaceVars, type CalEvent, type Provider, type MeetingLang, type MeetingState, type ChatMeta, type DeskCollection, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
+import { CLI_NAME, CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, surfaceVars, type CalEvent, type Provider, type MeetingLang, type MeetingState, type ChatMeta, type DeskCollection, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
 import { clearQuestionDrafts } from '../AsyncQuestion'
 import { disposeTerm, getTerm } from '../panes/terms'
 import { closeProjectCode } from '../code/lifecycle'
@@ -298,6 +298,12 @@ export async function showProject(p: Project) {
   await openProject(p.id)
 }
 
+/** Lets a project's own linters, language servers and agent settings run, or not for now. */
+export async function trustProject(pid: string, yes: boolean) {
+  set({ projects: await call('projects:trust', pid, yes) })
+  if (yes) dispatchEvent(new CustomEvent('tg-trusted', { detail: pid })) // Code starts what it left out
+}
+
 /** Main stops the project's shells and agents; its layout and chats stay on disk for when it's reopened. */
 export async function closeProject(pid: string) {
   const w = get().ws[pid]
@@ -327,7 +333,7 @@ export async function refreshAccounts() {
  * chats run (a chat's offer), else the one the user's agents run (the model picker's).
  */
 export async function updateAgent(pid: string, provider: Provider, here = false) {
-  const agent = AGENT_NAME[provider]
+  const agent = CLI_NAME[provider]
   await addPane(pid, 'shell', { cmd: await call('agents:update', provider, pid, here), name: t('Update {agent}', { agent }) })
   toast(t('Updating {agent} in the new pane. Its new models show up once it’s done.', { agent }))
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
+import { sanitize } from '../html'
 import { monaco, fenceLanguage } from './vscode'
 import { refs, openFile, abs, rel } from './codeStore'
 import { t } from '../../shared/i18n'
@@ -69,7 +70,7 @@ export function MdView({ pid, path }: { pid: string; path: string }) {
     const urls: string[] = []
     const render = async () => {
       const n = ++seq
-      const html = DOMPurify.sanitize(await marked.parse(model.getValue(), { gfm: true }))
+      const html = sanitize(await marked.parse(model.getValue(), { gfm: true }), true)
       const el = host.current
       if (!el || n !== seq) return
       el.innerHTML = html

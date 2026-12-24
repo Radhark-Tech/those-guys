@@ -2,6 +2,7 @@
 // the socket to the relay that served this page, the encrypted channel (shared/phone.ts), calls by id and events.
 import { Inbox, newIdentity, phoneHandshake, type Channel, type Identity } from '../../shared/phone'
 import { fromWire, toWire } from '../../shared/wire'
+import { t } from '../../shared/i18n'
 
 export type LinkState =
   | { s: 'unpaired' }
@@ -80,6 +81,8 @@ export function createLink() {
     const m = location.hash.match(PAIR)
     if (m) {
       history.replaceState(null, '', location.pathname)
+      // any page can hold a link like this: one that would leave the computer this phone is paired with asks first
+      if (me.deviceId && me.deviceId !== m[1] && !confirm(t('This link pairs the phone with a different computer. Continue only if you just scanned the code on that computer’s screen.'))) return connect()
       if (me.deviceId !== m[1]) {
         me = { ...me, deviceId: m[1] }
         await store(me)

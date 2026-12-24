@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import type { Account, Provider } from '../shared/types'
 import { load, save, dataDir } from './store'
 import { AGY_HOME, OPENCODE_DATA, defaultModelOf, modelsFor, setLiveModels } from './agents/models'
-import { claudeBin, claudeModels } from './agents/claude'
+import { claudeModels } from './agents/claude'
 import { codexModelList } from './agents/codex'
 import { opencodeModelList } from './agents/opencode'
 import { agyLoginCmd } from './agents/agyCommand'
@@ -47,7 +47,7 @@ export const localAccountId = (id: string) => (getAccount(id) ?? listAccounts().
 
 /**
  * Installs an agent's CLI and logs in, typed into a shell pane in `cwd`: inside WSL when that's where the user's
- * projects live. Windows logs in with the app's own claude: the one just installed isn't on that shell's PATH yet.
+ * projects live. Windows logs in with claude by its path: the one just installed isn't on that shell's PATH yet.
  */
 export function installCmd(provider: Provider, cwd: string): string {
   if (provider === 'antigravity' && !wslOf(cwd)) return agyLoginCmd()
@@ -60,7 +60,7 @@ export function installCmd(provider: Provider, cwd: string): string {
   const w = getPrefs().wsl
   if (wslOf(cwd)) return unix // the pane is already a shell in that Linux
   if (isWin && w) return `wsl.exe -d ${w.distro} --exec bash -lc ${shq(unix, true)}`
-  if (isWin) return provider === 'claude' ? `irm https://claude.ai/install.ps1 | iex; & ${shq(claudeBin ?? 'claude', true)} auth login` : provider === 'codex' ? 'npm i -g @openai/codex; codex login' : unix
+  if (isWin) return provider === 'claude' ? `irm https://claude.ai/install.ps1 | iex; & ${shq(join(homedir(), '.local', 'bin', 'claude.exe'), true)} auth login` : provider === 'codex' ? 'npm i -g @openai/codex; codex login' : unix
   return unix
 }
 

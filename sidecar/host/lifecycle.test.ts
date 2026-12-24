@@ -2,7 +2,7 @@
 // The REAL sidecar (sidecar/main.ts → rpc, host/*, backend/index.ts, store, log, look, update) runs here; only the far edges are
 // faked: the shell on the other end of stdin/stdout (`startShell`), the child processes / OS, and the heavy modules of backend/ that
 // are not under test (chats, pty, mcp, workflows…). Everything lives in os.tmpdir(); nothing touches the user's real data folder.
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -394,7 +394,11 @@ describe('dialogs', () => {
 describe('updates', () => {
   const arch = process.arch === 'arm64' ? 'aarch64' : 'x64'
   const APP = '/Applications/Those guys.app'
+  const RULE = 'identifier "com.thoseguys.app" and anchor apple generic and certificate leaf[subject.OU] = L4H67RWUPJ'
+  let signed = `designated => ${RULE}\n` // what codesign says of the running app
+  beforeEach(() => void (signed = `designated => ${RULE}\n`))
   const gh = (assets: string) => async (cmd: string, args: string[]) => {
+    if (cmd === 'codesign' && args[0] === '-d') return { stdout: signed, stderr: '' }
     if (cmd === 'gh' && args[0] === 'api') return { stdout: `v9.9.9\thttps://github.com/r/releases/v9.9.9\t${assets}\n`, stderr: '' }
     return { stdout: '', stderr: '' }
   }
@@ -427,7 +431,7 @@ describe('updates', () => {
     const { c, update } = await bootUpdate({ answers: [2], seen })
     await update.checkForUpdate()
     expect(seen[0].options).toMatchObject({ message: 'Those guys 9.9.9 is available', buttons: ['Install and restart', 'Open on GitHub', 'Later'], cancelId: 2 })
-    expect(h.run.mock.calls.map(([cmd]) => cmd)).toEqual(['gh', 'gh', 'hdiutil', 'ditto', 'hdiutil', 'codesign']) // downloaded, copied out and checked whole before asking
+    expect(h.run.mock.calls.map(([cmd]) => cmd)).toEqual(['gh', 'codesign', 'gh', 'hdiutil', 'ditto', 'hdiutil', 'codesign']) // downloaded, copied out and checked whole before asking
     expect(h.spawn).not.toHaveBeenCalled()
     expect(c.sent('app.requestQuit')).toHaveLength(0)
     // the same release is offered once per run
@@ -454,17 +458,17 @@ describe('updates', () => {
     await update.checkForUpdate()
     await vi.waitFor(() => expect(c.sent('app.requestQuit')).toHaveLength(1))
     const cmds = h.run.mock.calls.map(([cmd]) => cmd)
-    expect(cmds).toEqual(['gh', 'gh', 'hdiutil', 'ditto', 'hdiutil', 'codesign'])
-    expect(h.run.mock.calls[5][1]).toEqual(['--verify', '--deep', '--strict', expect.stringMatching(/next\.app\.part$/)]) // a damaged copy is never staged
-    expect(h.run.mock.calls[1][1]).toEqual(expect.arrayContaining(['release', 'download', 'v9.9.9', '-p', `*_${arch}.dmg`]))
+    expect(cmds).toEqual(['gh', 'codesign', 'gh', 'hdiutil', 'ditto', 'hdiutil', 'codesign'])
+    expect(h.run.mock.calls[6][1]).toEqual(['--verify', '--deep', '--strict', `-R=${RULE}`, expect.stringMatching(/next\.app\.part$/)]) // neither a damaged copy nor another developer's is staged
+    expect(h.run.mock.calls[2][1]).toEqual(expect.arrayContaining(['release', 'download', 'v9.9.9', '-p', `*_${arch}.dmg`]))
     expect(h.spawn).toHaveBeenCalledTimes(1)
     const [sh, args, opts] = h.spawn.mock.calls[0] as [string, string[], any]
     expect(sh).toBe('/bin/sh')
     expect(opts).toMatchObject({ detached: true, stdio: 'ignore' })
     expect(args[0]).toBe('-c')
     expect(args[3]).toBe(APP) // the running bundle, three levels above the executable
-    expect(args[1]).toMatch(/codesign --verify --deep --strict "\$N"[\s\S]*mv "\$P" "\$N\.old"[\s\S]*open "\$P"/) // only a whole, signed copy goes in
-    expect(args.slice(5)).toEqual([expect.stringMatching(/update\.log$/), String(process.ppid), '1'])
+    expect(args[1]).toMatch(/codesign --verify --deep --strict "-R=\$7" "\$N"[\s\S]*mv "\$P" "\$N\.old"[\s\S]*open "\$P"/) // only a whole, signed copy goes in
+    expect(args.slice(5)).toEqual([expect.stringMatching(/update\.log$/), String(process.ppid), '1', '30', RULE])
     expect(c.sent('app.exit')).toHaveLength(0) // never a forced exit: a cancelled quit keeps the app
   })
 
@@ -492,21 +496,26 @@ describe('updates', () => {
     expect(h.spawn).toHaveBeenCalledTimes(1)
   })
 
-  it('Windows: downloads the installer, has the shell run it once the app has quit, THEN asks to quit', async () => {
-    const exe = 'Those guys_9.9.9_x64-setup.exe'
-    const dir = join(tmpdir(), 'those-guys-update-win')
-    h.fakeDirs.set(dir, [exe])
-    h.fakeDirs.set(tmpdir(), ['those-guys-update-old']) // an earlier update's download, removed first (and no real folder is)
+  it('an app signed ad hoc, and Windows, download nothing: the release page opens instead', async () => {
+    signed = '# designated => cdhash H"7b80137e"\n'
+    const seen: any[] = []
+    const mac = await bootUpdate({ answers: [0], seen })
+    await mac.update.checkForUpdate()
+    expect(seen[0].options).toMatchObject({ buttons: ['Open on GitHub', 'Later'], cancelId: 1 })
+    expect(mac.opened).toEqual(['https://github.com/r/releases/v9.9.9'])
+    expect(h.run.mock.calls.filter(([cmd, args]) => cmd === 'gh' && args[0] === 'release')).toHaveLength(0)
+    expect(mac.c.sent('app.requestQuit')).toHaveLength(0)
+
+    const exe = 'Those guys_9.9.9_x64-setup.exe', opened: string[] = []
+    h.run.mockClear()
     h.run.mockImplementation(gh(exe))
-    const c = await boot({ platform: 'win32', env: { TG_PACKAGED: '1', TG_VERSION: '0.1.0' }, responders: dialogQueue([0]) })
+    const c = await boot({ platform: 'win32', env: { TG_PACKAGED: '1', TG_VERSION: '0.1.0' }, responders: { ...dialogQueue([0]), 'shell.openExternal': (p) => void opened.push(p.url) } })
     h.run.mockImplementation(gh(exe))
     const update = await import('../../backend/update')
     await update.checkForUpdate()
-    await vi.waitFor(() => expect(c.sent('app.requestQuit')).toHaveLength(1))
-    expect(h.run.mock.calls[1][1]).toEqual(expect.arrayContaining(['release', 'download', 'v9.9.9', '-p', '*_x64-setup.exe', '-D', dir]))
-    expect(c.sent('app.installOnExit').map((m) => m.params)).toEqual([{ path: join(dir, exe) }])
-    expect(h.order.indexOf('shell:app.installOnExit')).toBeLessThan(h.order.indexOf('shell:app.requestQuit'))
-    expect(h.spawn).not.toHaveBeenCalled() // nothing of ours has to outlive the app
+    expect(opened).toEqual(['https://github.com/r/releases/v9.9.9'])
+    expect(h.run.mock.calls.map(([cmd, args]) => `${cmd} ${args[0]}`)).toEqual(['gh api'])
+    expect(c.sent('app.installOnExit')).toHaveLength(0)
   })
 
   it('a failed download in the background asks nothing (the next check tries again)', async () => {

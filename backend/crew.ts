@@ -16,6 +16,7 @@ import { getAccount, localAccountId } from './accounts'
 import { resolveModel } from './agents/models'
 import { dataDir } from './store'
 import { isWin } from './platform'
+import { sandboxed } from './peer'
 
 type Lead = ChatMeta & { team: NonNullable<ChatMeta['team']> }
 export type WorkerStatus = 'idle' | 'working' | 'blocked' | 'done' | 'failed' | 'stopped'
@@ -118,6 +119,7 @@ export function sendTo(leadId: string, name: string, text: string) {
   const meta = chats.createChat(m.projectId, { ...w.model, accountId: account.id, model: resolveModel(account, w.model.model).model }, mode, {
     title: `${key} · ${m.team.name}`,
     ...(m.cwd ? { cwd: m.cwd } : {}),
+    ...(chats.untrustedIn(m) ? { untrusted: true as const } : {}),
     lead: { chatId: leadId, role: key },
   })
   chats.update(leadId, { team: { ...m.team, chats: { ...m.team.chats, [key]: meta.id } } })
@@ -201,6 +203,7 @@ export function serve(leadId: string) {
     if (!isWin) rmSync(path, { force: true }) // left over from a crash
     const socks = new Set<Socket>()
     const server = createServer((sock) => {
+      if (sandboxed(sock)) return void sock.destroy()
       socks.add(sock)
       const mcp = build(leadId)
       mcp.connect(new StdioServerTransport(sock, sock)).catch(() => sock.destroy())

@@ -6,7 +6,7 @@
     "resources": {
       "../resources/tray": "tray",
       "../out/tsc": "tsc",
-      "../out/claude": "claude"
+      "../out/THIRD-PARTY-LICENSES.txt": "THIRD-PARTY-LICENSES.txt"
     }
   }
 }

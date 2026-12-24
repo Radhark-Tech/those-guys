@@ -3,7 +3,7 @@ import { hot } from './shortcuts'
 import { call, isWin } from './api'
 import { useApp, set, get, curSession, tabsOf, codePid, SideCtx, VisibleCtx, type Side } from './state/store'
 import { addPane, addProject, closePane, newSession, openProject, toggleZoom, splitProject, focusSide, refreshMeetings, refreshTasks, prFilter, openQuick } from './state/actions'
-import { ProjectTabs, Rail, SessionList, Toolbar, StatusBar, toggleDark, askDone } from './chrome/Chrome'
+import { ProjectTabs, Rail, SessionList, Toolbar, StatusBar, toggleDark, askDone, TrustPrompt } from './chrome/Chrome'
 import { PaneTree } from './panes/PaneTree'
 import { DeskView } from './desk/Desk'
 import { Overlays } from './ui'
@@ -271,6 +271,7 @@ export function App() {
       <Overlays />
       {slackSheet && <Suspense fallback={null}><SlackSheet /></Suspense>}
       <LookPrompt />
+      <TrustPrompt />
       <WslPrompt />
       <InstallPrompt />
       <UpdatePrompt />

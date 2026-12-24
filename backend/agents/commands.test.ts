@@ -8,7 +8,8 @@ vi.mock('node:os', async (orig) => {
   const os = await orig<typeof import('node:os')>()
   return { ...os, homedir: () => fake.home || os.homedir() } // Bun's homedir ignores a stubbed HOME
 })
-vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: () => {} }))
+const query = vi.hoisted(() => vi.fn((_: any) => ({ supportedCommands: async () => [], close: () => {} })))
+vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query }))
 const codexSkills = vi.hoisted(() => vi.fn(async (_a: unknown, _cwd: string) => [] as { name: string; description: string; path: string }[]))
 vi.mock('./codex', () => ({ codexSkills }))
 const { commandsFor, expandCodexPrompt } = await import('./commands')
@@ -44,6 +45,14 @@ describe('codex prompts', () => {
       expect.objectContaining({ name: 'status' }), expect.objectContaining({ name: 'prompts:fix' }),
     ]))
   })
+})
+
+it('lists Claude’s commands without the folder’s own settings when it holds someone else’s code', async () => {
+  const a = { id: 'c', provider: 'claude' as const, label: 'c' }
+  await commandsFor(a, '/pr', true)
+  expect(query.mock.lastCall![0].options.settingSources).toEqual(['user'])
+  await commandsFor(a, '/pr')
+  expect(query.mock.lastCall![0].options.settingSources).toEqual(['user', 'project', 'local'])
 })
 
 describe('antigravity skills', () => {

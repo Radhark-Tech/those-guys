@@ -3,12 +3,12 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import type { Account, AgentEvent, ChromeStatus, McpServer, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit, WorkflowView, BgTask } from '../../shared/types'
 import { planStep, type PlanStep } from '../../shared/types'
-import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { CLAUDE, contextWindowOf } from './models'
-import { inHost, pathFor, wslEnv, wslOf } from '../platform'
+import { inHost, isWin, pathFor, which, wslEnv, wslOf } from '../platform'
 import { lookupMiss } from './shell'
 import { t } from '../../shared/i18n'
 import { app } from '../../sidecar/host'
@@ -165,13 +165,18 @@ export function inbox() {
   }
 }
 
-// The SDK's native `claude`. Packaged, the sidecar is one compiled executable with no node_modules to resolve it from:
-// scripts/bundle-claude.mjs put it in the app's Resources/claude.
-export const claudeBin = (() => {
-  const exe = process.platform === 'win32' ? 'claude.exe' : 'claude'
-  if (app.packaged) return join(app.resources, 'claude', exe)
-  try { return createRequire(import.meta.url).resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/${exe}`) } catch { return undefined }
-})()
+// The `claude` the Agent SDK runs. From source it's the SDK's own (a platform package in node_modules). The packaged app
+// ships none and runs the user's installed Claude Code: the native installer's ~/.local/bin first (found even when it was
+// installed after the app took its PATH), else the one on PATH. Not found: the error says how to install it.
+// ponytail: an npm install on Windows is a .cmd shim the SDK can't spawn; the native installer (what the app offers) isn't.
+export function claudeBin(): string {
+  const exe = isWin ? 'claude.exe' : 'claude'
+  if (!app.packaged) try { return createRequire(import.meta.url).resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/${exe}`) } catch {}
+  const local = join(homedir(), '.local', 'bin', exe)
+  const found = existsSync(local) ? local : which('claude')
+  if (!found) throw new Error(t('Claude Code is not installed. Install it from a terminal: {cmd}', { cmd: isWin ? 'irm https://claude.ai/install.ps1 | iex' : 'curl -fsSL https://claude.ai/install.sh | bash' }))
+  return found
+}
 
 /** A project inside WSL runs that Linux's own claude (its login, its tools) in the project's Linux folder. */
 const inWsl = (cwd: string) => (s: SpawnOptions) => {
@@ -210,7 +215,7 @@ export const chromeEnabled = (a: Account, override?: boolean) =>
 export async function claudeModels(account: Account): Promise<{ models: ModelInfo[]; default: string; known: string[] }> {
   const abortController = new AbortController()
   const input = inbox() // held open and never written: only the control channel is used
-  const q = query({ prompt: input, options: { cwd: tmpdir(), pathToClaudeCodeExecutable: claudeBin, abortController, env: envOf(account) } })
+  const q = query({ prompt: input, options: { cwd: tmpdir(), pathToClaudeCodeExecutable: claudeBin(), abortController, env: envOf(account) } })
   try {
     const rows = await q.supportedModels()
     const plain = (id: string) => id.replace(/-\d{8}$/, '') // claude-haiku-4-5-20251001 → claude-haiku-4-5
@@ -237,7 +242,7 @@ export async function claudeModels(account: Account): Promise<{ models: ModelInf
 export async function claudeUsage(account: Account): Promise<RateLimit[]> {
   const abortController = new AbortController()
   const input = inbox()
-  const q = query({ prompt: input, options: { cwd: tmpdir(), pathToClaudeCodeExecutable: claudeBin, abortController, env: envOf(account) } })
+  const q = query({ prompt: input, options: { cwd: tmpdir(), pathToClaudeCodeExecutable: claudeBin(), abortController, env: envOf(account) } })
   try {
     const u = await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })
     return Object.entries(u.rate_limits ?? {})
@@ -254,7 +259,7 @@ export async function claudeOnce(account: Account, system: string, prompt: strin
   let out = ''
   const abortController = new AbortController()
   signal?.addEventListener('abort', () => abortController.abort(), { once: true })
-  const q = query({ prompt, options: { cwd: tmpdir(), pathToClaudeCodeExecutable: claudeBin, abortController, model: model.model, effort: model.effort as 'low', systemPrompt: system, tools: [], settingSources: [], strictMcpConfig: true, thinking: { type: 'disabled' }, maxTurns: 1, persistSession: false, env: envOf(account) } })
+  const q = query({ prompt, options: { cwd: tmpdir(), pathToClaudeCodeExecutable: claudeBin(), abortController, model: model.model, effort: model.effort as 'low', systemPrompt: system, tools: [], settingSources: [], strictMcpConfig: true, thinking: { type: 'disabled' }, maxTurns: 1, persistSession: false, env: envOf(account) } })
   for await (const m of q) if (m.type === 'result' && m.subtype === 'success') out = m.result
   return out.trim()
 }
@@ -263,10 +268,10 @@ export async function claudeOnce(account: Account, system: string, prompt: strin
 export const toldAuth = new Set<string>()
 
 /** A CLI for this folder that runs no prompt: only its control channel (MCP status and actions) is used. */
-export function controlQuery(account: Account, cwd: string) {
+export function controlQuery(account: Account, cwd: string, untrusted = false) {
   const abortController = new AbortController()
   const input = inbox() // held open and never written
-  const q = query({ prompt: input, options: { cwd, pathToClaudeCodeExecutable: claudeBin, abortController, settingSources: ['user', 'project', 'local'], env: envOf(account) } })
+  const q = query({ prompt: input, options: { cwd, pathToClaudeCodeExecutable: claudeBin(), abortController, settingSources: untrusted ? ['user'] : ['user', 'project', 'local'], env: envOf(account) } })
   return { q, close: () => (input.close(), abortController.abort()) }
 }
 
@@ -280,7 +285,7 @@ export async function checkChrome(account: Account, cwd: string, untrusted?: boo
   const input = inbox()
   try {
     const q = query({ prompt: input, options: {
-      cwd, pathToClaudeCodeExecutable: claudeBin, abortController, env: { ...envOf(account), CLAUDE_CODE_ENABLE_CFC: '1' },
+      cwd, pathToClaudeCodeExecutable: claudeBin(), abortController, env: { ...envOf(account), CLAUDE_CODE_ENABLE_CFC: '1' },
       extraArgs: { chrome: null }, strictMcpConfig: true, persistSession: false,
       // dontAsk refuses anything that would ask: allow just this read-only status call (a deny rule of the user's still wins)
       settingSources: untrusted ? ['user'] : ['user', 'project', 'local'], permissionMode: 'dontAsk', allowedTools: [CHROME_BROWSERS],
@@ -335,7 +340,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
     prompt: input,
     options: {
       cwd: o.cwd,
-      pathToClaudeCodeExecutable: claudeBin,
+      pathToClaudeCodeExecutable: wslOf(o.cwd) ? 'claude' : claudeBin(), // in WSL that Linux's own runs (inWsl): this machine needs none
       model: o.model,
       effort: o.effort as any,
       includePartialMessages: !!o.onTextDelta,
@@ -348,7 +353,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
       ...(o.chrome != null && { extraArgs: { [o.chrome ? 'chrome' : 'no-chrome']: null } }),
       ...(wslOf(o.cwd) ? { spawnClaudeCodeProcess: inWsl(o.cwd) } : {}),
       abortController,
-      // a PR's checkout: its .claude settings (hooks, allow rules) are the PR author's, not the user's
+      // a PR's checkout or a synced folder: its .claude settings (hooks, allow rules) aren't the user's
       settingSources: o.untrusted ? ['user'] : ['user', 'project', 'local'],
       ...(o.ultracode ? { settings: { ultracode: true } } : {}),
       ...(o.instructions ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: o.instructions } } : {}),

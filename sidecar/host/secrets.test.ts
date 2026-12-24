@@ -192,13 +192,13 @@ function fakeSlack(answers: Record<string, any> = {}) {
 
 describe('slack tokens', () => {
   it('connect seals the token on disk (no plaintext), status survives a restart, calls carry the real token', async () => {
-    const calls = fakeSlack({ 'auth.test': { ok: true, team: 'Radhark' }, 'conversations.list': { ok: true, channels: [{ id: 'C1', name: 'general' }] } })
+    const calls = fakeSlack({ 'auth.test': { ok: true, team: 'Initech' }, 'conversations.list': { ok: true, channels: [{ id: 'C1', name: 'general' }] } })
     const a = await fresh()
-    expect(await a.slack.connectSlack(' xoxb-123 ')).toEqual({ team: 'Radhark' })
+    expect(await a.slack.connectSlack(' xoxb-123 ')).toEqual({ team: 'Initech' })
     expect(read(slackFile())).not.toContain('xoxb-123')
     expect(calls[0].auth).toBe('Bearer xoxb-123')
     const b = await fresh() // app restarted
-    expect(await b.slack.slackStatus()).toMatchObject({ team: 'Radhark', listening: false })
+    expect(await b.slack.slackStatus()).toMatchObject({ team: 'Initech', listening: false })
     expect(await b.slack.slackChannels()).toEqual([{ id: 'C1', name: 'general', private: false, member: false }])
     expect(calls.at(-1)!.auth).toBe('Bearer xoxb-123')
   })

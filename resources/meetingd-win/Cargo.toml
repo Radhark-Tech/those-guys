@@ -3,7 +3,7 @@ name = "meetingd"
 version = "0.1.0"
 edition = "2021"
 
-# nests inside the hostapp Cargo workspace like src-tauri: the empty table keeps cargo from adopting it
+# its own workspace: the empty table keeps a Cargo workspace above this repo from adopting it
 [workspace]
 
 [dependencies]

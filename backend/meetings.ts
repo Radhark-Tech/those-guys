@@ -13,7 +13,7 @@ import { getPrefs } from './look'
 import { log } from './log'
 import { accountsWithModels } from './accounts'
 import { dictating } from './dictate'
-import { replaceFile } from './store'
+import { load, replaceFile, save as saveLocal } from './store'
 import { dateLocale, t } from '../shared/i18n'
 import { PUBLIC } from '../shared/cal'
 import { meetingFile, parseMeetingFile } from '../shared/meetingFile'
@@ -1144,7 +1144,7 @@ export function setDone(id: string, i: number, done: boolean, key: 'done' | 'gon
 }
 /** Deletes (or brings back) actions.json's `i`th item, here and where later meetings carried it on: kept in the file as `gone`, so the places ticks point at don't move. */
 export const setGone = (id: string, i: number, gone: boolean) => setDone(id, i, gone, 'gone')
-/** "Gabriel Panza", "Gabriel" or "Ana, Gabriel" is the user's (`me`: their names, folded). */
+/** "Bruno Lima", "Bruno" or "Ana, Bruno" is the user's (`me`: their names, folded). */
 const isMine = (owner: string | undefined, me: string[]) => !!owner && fold(owner).split(/\s*(?:[,;/&+]|\be\b|\band\b)\s*/).some((p) => me.some((n) => p === n || p === n.split(' ')[0]))
 /** Every item still open, for Meetings' home (and Tasks, with those ticked since `doneSince`): each meeting's actions.json, except a meeting whose items a later related one's summary carried on. */
 export function openActions(doneSince?: number): OpenItem[] {
@@ -1224,6 +1224,8 @@ let quitting = false
 /* ---------- summarized on its own once the recording stops (Settings → Meetings), in meeting.json's `auto` so a quit doesn't lose it ---------- */
 
 const autoTimers = new Map<string, NodeJS.Timeout>()
+/** Its automatic summary is over (written, failed, skipped): a meeting.json that says it waits again (sync brought an older one back) starts no agent here. */
+const autoOver = (id: string) => saveLocal('autoSummaries.json', load<string[]>('autoSummaries.json', []).filter((x) => x !== id))
 
 /** The recording `id` just stopped: left out, or summarized after the delay (on the next launch, when the app is quitting). */
 function autoSummary(id: string) {
@@ -1233,6 +1235,7 @@ function autoSummary(id: string) {
   const skipped = m.label && p.summarySkip?.includes(m.label) ? 'label' : (m.endedAt ?? Date.now()) - m.startedAt < (p.summaryMin ?? 2) * 60_000 ? 'short' : undefined
   const at = Date.now() + (quitting ? 0 : (p.summaryDelay ?? 30) * 1000)
   update(id, { auto: skipped ? { skipped } : { at } })
+  if (!skipped) saveLocal('autoSummaries.json', [...new Set([...load<string[]>('autoSummaries.json', []), id])].slice(-50))
   changed()
   if (!skipped && !quitting) autoTimers.set(id, setTimeout(() => runAuto(id), at - Date.now()))
 }
@@ -1254,6 +1257,7 @@ export function runAuto(id: string) {
   const model = summaryModel()
   const open = () => showApp() && send('meetings:open', { id })
   const failed = (error: string) => {
+    autoOver(id)
     if (existsSync(dirOf(id))) update(id, { auto: { error } })
     changed()
     notify(t('No summary for {title}', { title: readMeta(id).title }), error, open)
@@ -1261,6 +1265,7 @@ export function runAuto(id: string) {
   if (!model) return failed(t('No agent to write it: add an account first.'))
   summarize(id, model, undefined, undefined, (error) => {
     if (error) return failed(error)
+    autoOver(id)
     const m = readMeta(id)
     const n = actionItems(read(id, 'summary.md')).length
     notify(t('Summary ready · {title}', { title: m.title }), n ? t('{n} action items. Click to open.', { n }) : t('Click to open.'), open)
@@ -1273,13 +1278,16 @@ export function skipAuto(id: string) {
   clearTimeout(autoTimers.get(id))
   autoTimers.delete(id)
   update(known(id), { auto: undefined })
+  autoOver(id)
   changed()
 }
 
 /** On launch: the ones a quit (or crash) left waiting run now. */
 export function resumeAutos() {
   for (const m of listMeetings()) if (m.named === 'running') update(m.id, { named: undefined }) // cut off by a quit: asked again with the summary
-  for (const m of listMeetings()) if (m.auto?.at || m.auto?.running) {
+  // only this computer's own: a synced meeting.json that says so doesn't start an agent here
+  const mine = new Set(load<string[]>('autoSummaries.json', []))
+  for (const m of listMeetings()) if (mine.has(m.id) && (m.auto?.at || m.auto?.running)) {
     if (m.auto.running) update(m.id, { auto: { at: Date.now() } }) // it was cut off midway
     runAuto(m.id)
   }

@@ -5,7 +5,7 @@ import { useApp, acct, acctName, acctLogo, acctColor, effortLabel, toast, get, p
 import { closePop, openMenu, confirmDlg } from '../ui'
 import { call } from '../api'
 import { addPane, refreshAccounts, updateAgent } from '../state/actions'
-import { AGENT_NAME, type ModelChoice, type ModelInfo, type PermissionMode, type Provider } from '../../shared/types'
+import { AGENT_NAME, CLI_NAME, type ModelChoice, type ModelInfo, type PermissionMode, type Provider } from '../../shared/types'
 import { limitLabel, t } from '../../shared/i18n'
 
 const SHIELD = 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z'
@@ -283,7 +283,7 @@ export function ModelPicker({ value, onPick, work, onWork, latest, exclude }: { 
           {cur && !cur.models.length && <span className="mnone">{t('No models yet. Log in first.')}</span>}
           {behind && (
             <div className="mold">
-              {t('{agent} {latest} is out, you have {have}. Newer models need it.', { agent: AGENT_NAME[behind.provider], latest: behind.latest, have: behind.have })}
+              {t('{agent} {latest} is out, you have {have}. Newer models need it.', { agent: CLI_NAME[behind.provider], latest: behind.latest, have: behind.have })}
               <button className="mlink" onClick={() => { const pid = get().active; if (pid) { closePop(); void updateAgent(pid, behind.provider) } else toast(t('Open a project first: the update runs in one of its shell panes.')) }}>{t('Update now')}</button>
             </div>
           )}

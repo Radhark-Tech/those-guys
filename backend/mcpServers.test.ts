@@ -6,8 +6,9 @@ import { desktop } from '../sidecar/host'
 
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: vi.fn() }))
 vi.mock('../sidecar/host', () => ({ app: { packaged: false }, desktop: { open: vi.fn() } }))
-vi.mock('./agents/codex', () => ({ appServerCall: vi.fn(), codexCli: vi.fn() }))
-vi.mock('./chats', () => ({ liveMcp: vi.fn(() => []), send: vi.fn() }))
+vi.mock('./agents/codex', () => ({ appServerCall: vi.fn(), codexCli: vi.fn(), distrust: (cwd: string) => ['-c', `distrust ${cwd}`] }))
+const fake = vi.hoisted(() => ({ chats: [] as { id: string; cwd: string; ask?: object }[] }))
+vi.mock('./chats', () => ({ liveMcp: vi.fn(() => []), send: vi.fn(), allChats: () => fake.chats, cwdOfChat: (id: string) => fake.chats.find((c) => c.id === id)!.cwd, untrustedIn: (m: { ask?: object }) => !!m.ask }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => ({ id, provider: id.split('-')[0] }) }))
 const { act, list } = await import('./mcpServers')
 
@@ -33,6 +34,15 @@ test('Claude: lists the servers, and an action hits the probe and the running tu
   expect(send).toHaveBeenLastCalledWith('mcpsrv:status', { projectId: 'p', accountId: 'claude-a', servers: [{ name: 'figma', status: 'connected', scope: 'project', tools: [] }] })
 })
 
+test('Claude: in a PR checkout, only the user settings are loaded (its .mcp.json and hooks are its author\'s)', async () => {
+  vi.mocked(query).mockReturnValue({ mcpServerStatus: async () => [] } as any)
+  fake.chats = [{ id: 'c', cwd: '/reviews/pr-1', ask: {} }]
+  await list('p', '/reviews/pr-1', 'claude-a')
+  expect(vi.mocked(query).mock.lastCall![0].options!.settingSources).toEqual(['user'])
+  await list('p', '/mine', 'claude-a')
+  expect(vi.mocked(query).mock.lastCall![0].options!.settingSources).toEqual(['user', 'project', 'local'])
+})
+
 const STATUS = { data: [
   { name: 'atlassian', runtimeStatus: null, tools: { search: {} }, toolsError: null, authStatus: 'oAuth', pluginId: null },
   { name: 'linear', runtimeStatus: null, tools: {}, toolsError: null, authStatus: 'notLoggedIn', pluginId: null },
@@ -53,6 +63,17 @@ test('Codex: maps sign-in, tool discovery and config.toml into statuses', async 
   ])
 })
 
+test("Codex: in a PR checkout, every command is told the folder isn't trusted (its .codex servers aren't started)", async () => {
+  vi.mocked(appServerCall).mockResolvedValue(STATUS)
+  vi.mocked(codexCli).mockResolvedValue(JSON.stringify(CONFIG))
+  fake.chats = [{ id: 'c', cwd: '/reviews/pr-1', ask: {} }]
+  await list('p', '/reviews/pr-1', 'codex-a')
+  expect(appServerCall).toHaveBeenLastCalledWith(expect.anything(), 'mcpServerStatus/list', '/reviews/pr-1', expect.anything(), undefined, ['-c', 'distrust /reviews/pr-1'])
+  expect(codexCli).toHaveBeenLastCalledWith(expect.anything(), ['-c', 'distrust /reviews/pr-1', 'mcp', 'list', '--json'], '/reviews/pr-1')
+  await list('p', '/mine', 'codex-a')
+  expect(appServerCall).toHaveBeenLastCalledWith(expect.anything(), 'mcpServerStatus/list', '/mine', expect.anything(), undefined, [])
+})
+
 test('Codex: disable writes config.toml, only for its own servers; sign-in waits for the browser; sign-out runs the CLI', async () => {
   vi.mocked(codexCli).mockResolvedValue(JSON.stringify(CONFIG))
   vi.mocked(appServerCall).mockImplementation(async (_a, method, _cwd, _p, until) => {
@@ -61,7 +82,7 @@ test('Codex: disable writes config.toml, only for its own servers; sign-in waits
     return STATUS
   })
   await act('p', '/repo', 'codex-a', 'atlassian', 'disable')
-  expect(appServerCall).toHaveBeenCalledWith(expect.anything(), 'config/value/write', '/repo', { keyPath: 'mcp_servers.atlassian.enabled', value: false, mergeStrategy: 'replace' })
+  expect(appServerCall).toHaveBeenCalledWith(expect.anything(), 'config/value/write', '/repo', { keyPath: 'mcp_servers.atlassian.enabled', value: false, mergeStrategy: 'replace' }, undefined, [])
   await expect(act('p', '/repo', 'codex-a', 'code-review', 'enable')).rejects.toThrow(/plugin/)
   await act('p', '/repo', 'codex-a', 'linear', 'login')
   expect(desktop.open).toHaveBeenCalledWith('https://auth')

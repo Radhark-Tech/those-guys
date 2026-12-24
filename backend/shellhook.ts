@@ -4,6 +4,10 @@
 // The hook lives in the app's data folder and sources the user's own startup files: their config is never written.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { randomBytes } from 'node:crypto'
+
+// Said with each command, so what a program prints (a server's log, a file) can't pass for something you typed.
+export const SECRET = randomBytes(12).toString('hex')
 
 // Each wrapper file sources the user's own (from the folder ZDOTDIR pointed to before), then points ZDOTDIR back
 // here so zsh reads the next wrapper. .zshrc adds the hook and hands ZDOTDIR back for good: .zlogin and any
@@ -17,7 +21,7 @@ ZDOTDIR="$TG_ZDOTDIR"
 `
 // /etc/zshrc set HISTFILE while ZDOTDIR was ours: point it back at the user's, so the pane shares Terminal's history.
 const ZSHRC = `[[ "$HISTFILE" == "$TG_ZDOTDIR"/* ]] && HISTFILE="\${TG_USER_ZDOTDIR:-$HOME}/.zsh_history"
-${zsource('.zshrc')}__tg_preexec() { builtin printf '\\e]633;E;%s\\a' "\${1//[[:cntrl:]]/ }"; }
+${zsource('.zshrc')}__tg_preexec() { builtin printf '\\e]633;E;${SECRET};%s\\a' "\${1//[[:cntrl:]]/ }"; }
 __tg_precmd() { builtin printf '\\e]633;P;Cwd=%s\\a' "\${PWD//[[:cntrl:]]/ }"; }
 autoload -Uz add-zsh-hook && add-zsh-hook preexec __tg_preexec && add-zsh-hook precmd __tg_precmd
 ZDOTDIR="\${TG_USER_ZDOTDIR:-$HOME}"
@@ -32,7 +36,7 @@ __tg_preexec() {
   [ "$__tg_ready" = 1 ] || return
   __tg_ready=0
   local c; c=$(HISTTIMEFORMAT= builtin history 1); c="\${c#*[0-9] }"; c="\${c#"\${c%%[! ]*}"}"
-  builtin printf '\\e]633;E;%s\\a' "\${c//[[:cntrl:]]/ }"
+  builtin printf '\\e]633;E;${SECRET};%s\\a' "\${c//[[:cntrl:]]/ }"
 }
 trap '__tg_preexec' DEBUG
 __tg_cwd() { builtin printf '\\e]633;P;Cwd=%s\\a' "\${PWD//[[:cntrl:]]/ }"; }
@@ -45,8 +49,8 @@ export function writeHooks(dir: string) {
   mkdirSync(z, { recursive: true })
   writeFileSync(join(z, '.zshenv'), zsource('.zshenv'))
   writeFileSync(join(z, '.zprofile'), zsource('.zprofile'))
-  writeFileSync(join(z, '.zshrc'), ZSHRC)
-  writeFileSync(join(dir, 'bashrc'), BASHRC)
+  writeFileSync(join(z, '.zshrc'), ZSHRC, { mode: 0o600 })
+  writeFileSync(join(dir, 'bashrc'), BASHRC, { mode: 0o600 })
   return { zdotdir: z, bashrc: join(dir, 'bashrc') }
 }
 
@@ -54,9 +58,9 @@ export function writeHooks(dir: string) {
  * The commands typed in a stretch of output, the folder its last prompt was in, and what to keep for the next one (a
  * sequence split across chunks).
  */
-export function typedCommands(pend: string, data: string): { cmds: string[]; cwd?: string; pend: string } {
+export function typedCommands(pend: string, data: string, secret = SECRET): { cmds: string[]; cwd?: string; pend: string } {
   const s = pend + data
-  const cmds = [...s.matchAll(/\x1b\]633;E;([^\x07]*)\x07/g)].map((m) => m[1])
+  const cmds = [...s.matchAll(/\x1b\]633;E;(\w+);([^\x07]*)\x07/g)].filter((m) => m[1] === secret).map((m) => m[2])
   const cwd = [...s.matchAll(/\x1b\]633;P;Cwd=([^\x07]*)\x07/g)].at(-1)?.[1]
   const cut = s.lastIndexOf('\x1b]633;')
   return { cmds, ...(cwd && { cwd }), pend: cut >= 0 && !s.includes('\x07', cut) ? s.slice(cut, cut + 4096) : '' }

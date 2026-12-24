@@ -55,13 +55,13 @@ const HIDDEN = new Set(['compact', 'plan', 'model', 'effort', 'clear', 'fork', '
   'fast', 'focus', 'agents', 'heapdump', 'color', 'workflow-launch-exec'])
 
 /** Claude reports its own list (built-ins it runs headless, project/user commands, skills) for this folder. */
-async function claudeCommands(a: Account, cwd: string): Promise<SlashCommand[]> {
+async function claudeCommands(a: Account, cwd: string, untrusted?: boolean): Promise<SlashCommand[]> {
   const q = query({
     prompt: (async function* (): AsyncGenerator<SDKUserMessage> {})(), // no turn, just the session's metadata
     options: {
       cwd,
-      pathToClaudeCodeExecutable: claudeBin,
-      settingSources: ['user', 'project', 'local'],
+      pathToClaudeCodeExecutable: claudeBin(),
+      settingSources: untrusted ? ['user'] : ['user', 'project', 'local'],
       env: { ...(process.env as Record<string, string>), ...(a.configDir ? { CLAUDE_CONFIG_DIR: a.configDir } : {}) },
     },
   })
@@ -111,7 +111,7 @@ function agySkills(): SlashCommand[] {
 
 // ponytail: listing Claude's commands spawns the CLI, so a folder's list is reused for a minute.
 const cache = new Map<string, { at: number; p: Promise<SlashCommand[]> }>()
-export function commandsFor(a: Account, cwd: string): Promise<SlashCommand[]> {
+export function commandsFor(a: Account, cwd: string, untrusted?: boolean): Promise<SlashCommand[]> {
   if (a.provider === 'codex') {
     const base = [...app(), status(), codexMcp(), ...codexOwn(), ...codexPrompts(a).map(({ body, ...c }) => c)]
     return codexSkills(a, cwd)
@@ -129,10 +129,10 @@ export function commandsFor(a: Account, cwd: string): Promise<SlashCommand[]> {
     const said = acpCommands(a)
     return Promise.resolve([...base, ...(said.length ? said : agySkills()).filter((c) => !HIDDEN.has(c.name) && !base.some((b) => b.name === c.name))])
   }
-  const key = `${a.id}:${cwd}`
+  const key = `${a.id}:${cwd}:${!!untrusted}`
   const hit = cache.get(key)
   if (hit && Date.now() - hit.at < 60_000) return hit.p
-  const p = claudeCommands(a, cwd)
+  const p = claudeCommands(a, cwd, untrusted)
     .then((cs) => [...app(), addDir(), chrome(), status(), ...cs.filter((c) => c.name !== 'chrome' && c.name !== 'status')])
     // a failed listing (CLI slow to start, plugins syncing) isn't kept: the next ask tries again
     .catch(() => (cache.delete(key), [...app(), addDir(), chrome(), status()]))

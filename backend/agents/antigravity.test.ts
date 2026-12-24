@@ -2,9 +2,11 @@ import { expect, test, vi } from 'vitest'
 import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { save } from '../store'
-import { agySweep, parseModels, parseUsage, runAntigravity, writeRules } from './antigravity'
+import { agySettingsIn, agySweep, parseModels, parseUsage, runAntigravity, writeRules } from './antigravity'
 import type { Live, RunOptions } from './claude'
 import type { AgentEvent } from '../../shared/types'
 
@@ -263,4 +265,19 @@ test('`agy usage --json` maps remaining_fraction to utilization, orders 5h befor
     ['3p-5h', 100, Date.parse('2026-12-07T21:00:00Z') / 1000, 'rejected'],
     ['3p-weekly', 0, undefined, 'allowed'],
   ])
+})
+
+test('in someone else’s code, Antigravity refuses a folder with hooks or MCP servers of its own', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tg-agy-'))
+  mkdirSync(join(dir, '.agents', 'skills', 'x'), { recursive: true })
+  expect(agySettingsIn(dir)).toEqual([]) // skills are text
+  expect(agySettingsIn(join(dir, 'gone'))).toEqual([])
+  mkdirSync(join(dir, '.agents', 'mcp_config.json')) // a folder: writing files is mocked here
+  symlinkSync('/tmp', join(dir, '_agent'))
+  expect(agySettingsIn(dir).sort()).toEqual(['.agents/mcp_config.json', '_agent'])
+  vi.mocked(spawn).mockClear()
+  const events: AgentEvent[] = []
+  await runAntigravity(options({ cwd: dir, untrusted: true, emit: (e) => events.push(e) }))
+  expect(events).toEqual([{ t: 'error', text: expect.stringContaining('.agents/mcp_config.json') }])
+  expect(spawn).not.toHaveBeenCalled()
 })

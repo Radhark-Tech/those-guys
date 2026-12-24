@@ -19,7 +19,7 @@
   <a href="#pull-requests">Pull requests</a>
 </p>
 
-![Sessions with a chat and a shell tiled, a model switch mid-chat, Code opened beside](docs/media/hero.gif)
+![Two chats and a shell tiled side by side](docs/media/sessions.png)
 
 ---
 
@@ -27,7 +27,7 @@
 
 Agent CLIs live in terminals. Terminals don't know about your other accounts, your PRs, your meetings or each other. **those guys** puts a calm desktop around the CLIs you already use: they stay the engine, the app adds the cockpit.
 
-- **Uses what you have.** Runs your logged-in `claude` and `codex`. No API keys, no extra bill.
+- **Uses what you have.** Runs your logged-in `claude` and `codex`. No API keys: usage counts toward the plan or account you're logged in with.
 - **Many accounts, one chat.** Switch model or account mid-conversation; context just continues.
 - **Local first.** Meetings transcribe on device; their audio stays on your Mac, deleted after a week (or never kept: your choice).
 
@@ -36,8 +36,6 @@ Agent CLIs live in terminals. Terminals don't know about your other accounts, yo
 ### Sessions: chats and shells, tiled
 
 Terminal-native chats next to your own shells (`make dev`, `ngrok`, anything) in a free-form split layout, saved per project. A sidebar keeps every session, done ones included, to pick up later.
-
-![Sessions](docs/media/sessions.png)
 
 ### One model picker, every account
 
@@ -48,8 +46,6 @@ Models grouped by the account they belong to: several Claude and Codex logins si
 ### Split screen
 
 Two projects at once, or one project twice. Each side is the whole app: its own tabs, views and sessions. Middle-click a project tab to split it, drag tabs across.
-
-![Split screen and meetings](src/renderer/src/assets/news/split-meetings.gif)
 
 ### Code
 
@@ -69,15 +65,13 @@ One orchestrator, many workers. The orchestrator plans and validates, workers im
 
 ![Teams](docs/media/teams.png)
 
-### Workflows
+### Loops
 
 Automations that run on your Claude or Codex account: on demand, on a schedule, or after a meeting. Built by describing them in a sentence.
 
-![Workflows](docs/media/workflows.png)
+![A loop that turns bug reports into draft PRs](docs/media/loops.png)
 
 ### Ship
-
-![Ship](docs/media/ship.gif)
 
 `/ship` in a chat asks nothing: it commits what's uncommitted, pushes the branch and opens its pull request, then the chat reviews the change (a Code review card: each finding with its file and line, Apply fixes), fixes the real problems and pushes. From there the app watches the pull request and wakes the chat when its checks fail, it conflicts or someone comments, until it is merged or closed; the watch lists under Loops with Stop, and `/ship stop` ends it. It never merges and never force-pushes. Run on the default branch, it goes by what the repository does: one that has merged pull requests gets a branch of its own (`ship/<name>`) and its pull request; one that never has is asked, that or a push straight to the default branch.
 
@@ -105,15 +99,9 @@ In person, one microphone hears everyone, so there is no Me and Them: switch New
 
 Chats, workflows, meetings and settings follow you to your other computers through a private git repo you own.
 
-![Sync](docs/media/sync.png)
-
 ## Install
 
-**macOS (Apple Silicon):** download the `.dmg` from [Releases](https://github.com/Radhark-Tech/those-guys/releases) and drag the app to Applications. The build isn't notarized yet, so the first launch is blocked: **System Settings → Privacy & Security → Open Anyway**, or
-
-```sh
-xattr -dr com.apple.quarantine "/Applications/Those guys.app"
-```
+**macOS (Apple Silicon):** download the `.dmg` from [Releases](https://github.com/Radhark-Tech/those-guys/releases) and drag the app to Applications. The app is signed and notarized by Apple.
 
 You need `claude` and/or `codex` on your PATH, logged in. On first run the app offers your existing logins as the default accounts. More accounts: any chat's model picker → **Add an account**.
 
@@ -121,7 +109,7 @@ Meetings need macOS 26.
 
 ## Build from source
 
-Needs Node 24 and pnpm 10 (Meetings also need Xcode, to build the Swift recorder).
+Needs [bun](https://bun.sh) 1.3 and a Rust toolchain (`rustup`); on macOS, also `cmake` or [uv](https://docs.astral.sh/uv/), macOS 26 and Xcode, to build the meeting recorder and whisper.cpp.
 
 ```sh
 bun install
@@ -153,7 +141,7 @@ Before opening one: `bun run typecheck` and `bun run test` pass.
 <details>
 <summary><b>How it works</b></summary>
 
-- **Shell and sidecar.** The app is a [Tauri](https://tauri.app) shell (`src-tauri`, Rust) and a Bun sidecar (`sidecar`). The shell owns the OS and local data plane: windows, menu, tray, dialogs, notifications, clipboard, keychain, PTYs (`pty.rs`), project files, Git, workspace state, the editor provider, local LSP and the `tg-asset://` protocol. The sidecar runs the backend (`backend`), compiled with `bun build --compile`: agents, chats, streaming, workflows, MCP and external integrations. It asks the shell for OS capabilities through `sidecar/host`, over JSON lines on stdin/stdout (`sidecar/rpc.ts`, `src-tauri/src/rpc.rs`). The page (React, Vite) reaches the shell through the thin bridge at `src/bridge/tauri.ts`. PTYs are in Rust because node-pty's addon delivers no data on bun (`docs/tauri-migration/SPIKE.md`).
+- **Shell and sidecar.** The app is a [Tauri](https://tauri.app) shell (`src-tauri`, Rust) and a Bun sidecar (`sidecar`). The shell owns the OS and local data plane: windows, menu, tray, dialogs, notifications, clipboard, keychain, PTYs (`pty.rs`), project files, Git, workspace state, the editor provider, local LSP and the `tg-asset://` protocol. The sidecar runs the backend (`backend`), compiled with `bun build --compile`: agents, chats, streaming, workflows, MCP and external integrations. It asks the shell for OS capabilities through `sidecar/host`, over JSON lines on stdin/stdout (`sidecar/rpc.ts`, `src-tauri/src/rpc.rs`). The page (React, Vite) reaches the shell through the thin bridge at `src/bridge/tauri.ts`. PTYs are in Rust because node-pty's addon delivers no data on bun.
 - **Bun backend** (`backend`, in the sidecar) owns agents (`agents/claude.ts` via the Claude Agent SDK, `agents/codex.ts` via `codex exec --json`), chats and integrations. Its Git/files/PTy/LSP handlers remain only as an internal fallback for PR checkouts and WSL paths, where the Bun-side runtime already resolves the project.
 - **Chats** (`chats.ts`) keep one log per chat in `<userData>/chats/<id>.jsonl`. Each account keeps its own CLI session. When you switch models, the account you switch to resumes its session and gets only the turns it missed (`agents/handoff.ts`). An account with no session gets a handoff pack of the whole chat.
 - **Meetings** (`meetings.ts`) record system audio and the mic through `resources/meetingd/main.swift`, a small Swift helper (Core Audio process tap + macOS 26 on-device `SpeechAnalyzer`, no tokens; with `--audio` both sides are mixed into the meeting's `audio.m4a`). `bun run meetingd` builds it into `out/meetingd`; `bun run dev` and `bun run dist:mac` run that for you (needs macOS 26 and Xcode). Each meeting is a folder in `~/those-guys/meetings` with `transcript.md` (appended live) and `summary.md`. Ask/summary chats are ordinary chats working in that folder, every chat is told where meetings live, and a workflow with `on: meeting-transcript` or `on: meeting-summary` runs after each one. `meetingd file <pt-BR|en-US> <audio>` checks the speech pipeline on its own. `meetingd mics` lists the microphones the Meetings view offers. On Apple Silicon the build bundles a signed, CPU-only whisper.cpp helper (CMake or uv required at build time). Meetings switch to it automatically if Apple Speech fails to create a shared event or runs out of retries. The first switch downloads the multilingual Whisper model (190 MB) into the app’s `whisper` folder. Audio stays local. Select the meeting language manually in this mode. Lines appear after pauses or about 15 seconds of continuous speech. While recording, `meetingd screens` (ScreenCaptureKit + Vision, on-device) watches the call's window (Gather, Meet, Teams, Zoom) and saves each new screen someone else shares, once it settles, as `snapshots/<hh-mm-ss>.jpg`. It knows a share by a wide block of text in the window (Vision OCR on a 10×10 grid; chat panels, name tags and captions are too narrow or too flat), or Meet's and Zoom's share labels, and keeps just the shared screen: the window is cut along the solid gutters of the app's stage, leaving out camera tiles and side panels. `meetingd screens <dir> <started-ms> --debug` prints what it sees, to tune its thresholds. Windows named in Settings › Meetings (part of their title or their app's name: a class, a webinar) are watched too, passed as extra arguments; they have no call around what they show, so the whole window is saved each time it settles on something new. `meetingd windows` lists the windows on screen for that setting to offer. While a meeting records and the app isn't in front, a floating pill (`pill.ts`) shows the levels; its mic opens the meeting. **Send to Slack** (`slack.ts`) posts a finished meeting's card image with its summary in the thread, through your own Slack app: the button walks you through creating it from a manifest and pasting its bot token (kept encrypted with a key in the system keychain). `TG_SLACK_API` points it at a fake Slack for testing.
@@ -174,7 +162,7 @@ Before opening one: `bun run typecheck` and `bun run test` pass.
 
 ## Install (macOS, Apple Silicon)
 
-Download the `.dmg` from [Releases](https://github.com/Radhark-Tech/those-guys/releases), drag the app to Applications. The build isn't notarized, so the first launch is blocked: open **System Settings → Privacy & Security → Open Anyway**, or run `xattr -dr com.apple.quarantine "/Applications/Those guys.app"`.
+Download the `.dmg` from [Releases](https://github.com/Radhark-Tech/those-guys/releases), drag the app to Applications.
 
 Build it yourself: `bun run dist:mac` → `src-tauri/target/release/bundle/dmg/*.dmg` (`bun run dist` skips the meeting helper, which needs macOS 26 and Xcode).
 
@@ -188,3 +176,13 @@ Publishing a release runs `.github/workflows/windows.yml`, which builds the inst
 
 The Linux build is produced as an AppImage and `.deb` in CI. The desktop shell, sidecar, terminals, Git and editor run there; meeting recording is coming soon. Install WebKitGTK 4.1 and the tray libraries before building from source.
 </details>
+
+## License
+
+[Apache License 2.0](LICENSE). Third-party parts keep their own: see [NOTICE](NOTICE). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a vulnerability, [SECURITY.md](SECURITY.md).
+
+### Trademarks and forks
+
+The license covers the code, not the "those guys" name, logo or app icon. If you publish a fork or your own build, give it your own name and icon, and make clear it isn't made or endorsed by Radhark.
+
+those guys isn't affiliated with or endorsed by Anthropic, OpenAI or the makers of the other agents it runs. Their names and marks belong to them.

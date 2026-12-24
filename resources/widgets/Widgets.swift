@@ -461,14 +461,14 @@ let sample: Snap = {
       Meet(key: "b", title: "Design crit", who: "Carla", start: now + 12_600_000, end: now + 14_400_000),
     ],
     prs: PRs(count: 5, list: [
-      PR(repo: "radhark/api", title: "Rate limit the webhooks", author: "ana", number: 142, at: now - 259_200_000),
-      PR(repo: "radhark/those-guys", title: "Calendar sync backoff", author: "bruno", number: 88, at: now - 172_800_000),
-      PR(repo: "radhark/billing", title: "Checkout: new tax table", author: "carla", number: 311, at: now - 32_400_000),
-      PR(repo: "radhark/site", title: "Docs: deploy guide", author: "dani", number: 57, at: now - 14_400_000),
+      PR(repo: "acme/api", title: "Rate limit the webhooks", author: "ana", number: 142, at: now - 259_200_000),
+      PR(repo: "acme/those-guys", title: "Calendar sync backoff", author: "bruno", number: 88, at: now - 172_800_000),
+      PR(repo: "acme/billing", title: "Checkout: new tax table", author: "carla", number: 311, at: now - 32_400_000),
+      PR(repo: "acme/site", title: "Docs: deploy guide", author: "dani", number: 57, at: now - 14_400_000),
     ]),
     usage: [
-      Acc(provider: "claude", name: "Claude Code · work", windows: [Win(kind: "5h", left: 41, reset: now + 9_000_000), Win(kind: "week", left: 8, reset: now + 259_200_000)]),
-      Acc(provider: "claude", name: "Claude Code · personal", windows: [Win(kind: "5h", left: 92, reset: now + 12_000_000), Win(kind: "week", left: 67, reset: now + 400_000_000)]),
+      Acc(provider: "claude", name: "Claude · work", windows: [Win(kind: "5h", left: 41, reset: now + 9_000_000), Win(kind: "week", left: 8, reset: now + 259_200_000)]),
+      Acc(provider: "claude", name: "Claude · personal", windows: [Win(kind: "5h", left: 92, reset: now + 12_000_000), Win(kind: "week", left: 67, reset: now + 400_000_000)]),
       Acc(provider: "codex", name: "Codex", windows: [Win(kind: "5h", left: 23, reset: now + 6_000_000), Win(kind: "week", left: 55, reset: now + 180_000_000)]),
     ])
 }()

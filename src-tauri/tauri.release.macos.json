@@ -3,15 +3,14 @@
     "resources": {
       "../resources/tray": "tray",
       "../out/tsc": "tsc",
+      "../out/THIRD-PARTY-LICENSES.txt": "THIRD-PARTY-LICENSES.txt",
       "../out/meetingd/meetingd": "meetingd",
       "../out/meetingd/whisper-cli": "whisper-cli",
       "../out/meetingd/whisper-LICENSE.txt": "whisper-LICENSE.txt",
-      "../out/claude": "claude",
       "../out/widgets/libtgwidgets.dylib": "widgets/libtgwidgets.dylib"
     },
     "macOS": {
       "hardenedRuntime": true,
-      "signingIdentity": "Developer ID Application: RADHARK DESENVOLVIMENTO E CONSULTORIA EM TECNOLOGIA LTDA (L4H67RWUPJ)",
       "files": {
         "PlugIns/TGWidgets.appex": "../out/widgets/TGWidgets.appex"
       }

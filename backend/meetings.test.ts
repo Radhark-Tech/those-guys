@@ -54,11 +54,13 @@ vi.mock('./workflows', () => ({
   },
 }))
 vi.mock('./look', () => ({ getPrefs: () => fake.prefs }))
+const local = vi.hoisted(() => ({ files: {} as Record<string, unknown> }))
+vi.mock('./store', async (orig) => ({ ...(await orig<typeof import('./store')>()), load: (n: string, d: unknown) => local.files[n] ?? d, save: (n: string, d: unknown) => void (local.files[n] = d) }))
 vi.mock('./accounts', () => ({ accountsWithModels: () => [{ account: { id: 'a1' }, models: [{ id: 'm', efforts: ['low', 'high'] }], default: 'm' }] }))
 vi.mock('./quick', () => ({ meetingOn: vi.fn(), meetingOff: vi.fn(), show: vi.fn() }))
 vi.mock('./log', () => ({ log: () => {} }))
 import { audioDelete, audioKeep, audioLive, sweepAudio, exportMeeting, importInfo, importMeeting, writeIndex, joinWav } from './meetings'
-import { appendWithMic, setSpeaker, resumeAutos, askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, setGone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, searchMeetings, setLabel, setMeetingMic, setMeetingMicMuted, withMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
+import { appendWithMic, setSpeaker, resumeAutos, skipAuto, askChat, keepRecording, stopAll, brief, getMeeting, listMeetings, meetingChat, nameFrom, openActions, openItems, pauseMeeting, saveSummary, setDone, setGone, storedItems, prepMeeting, prepped, previous, renameMeeting, saveNotes, searchMeetings, setLabel, setMeetingMic, setMeetingMicMuted, withMeetingMic, snapshotPath, resumeMeeting, startMeeting, stopMeeting, summarize, current, templates } from './meetings'
 import { ARGS, badArgs } from '../shared/api'
 import { actionItems, transcriptLine } from '../shared/types'
 import { spawn } from 'node:child_process'
@@ -878,9 +880,9 @@ describe('briefs', () => {
     expect(previous(ms, { key: 's1@google.com@9', emails: [] }, 2)?.id).toBe('old')
   })
   it('read what is open from actions.json, else the summary’s action items', () => {
-    expect(actionItems('# X\n## Decisions\n- no\n## Action items\n- **Gabriel Panza:** Apply the override. Today.\n- **Team**: go through the PRs\n* Ana to send the deck\n\n## Open questions\n- why?')).toEqual([
-      { text: 'Apply the override. Today.', owner: 'Gabriel Panza' },
-      { text: 'go through the PRs', owner: 'Team' },
+    expect(actionItems('# X\n## Decisions\n- no\n## Action items\n- **Bruno Lima:** Send the agenda. Today.\n- **Team**: go through the drafts\n* Ana to send the deck\n\n## Open questions\n- why?')).toEqual([
+      { text: 'Send the agenda. Today.', owner: 'Bruno Lima' },
+      { text: 'go through the drafts', owner: 'Team' },
       { text: 'Ana to send the deck' },
     ])
     expect(actionItems('## Próximos passos\n1. Revisar o PR')).toEqual([{ text: 'Revisar o PR' }])
@@ -926,13 +928,13 @@ describe('briefs', () => {
     expect(getMeeting('e').meta.edited).toBe(true)
   })
   it('an older actions.json, its earlier items after this meeting\'s and unflagged, keeps them all when one bullet changes', () => {
-    const open = [{ text: 'Disable old KMS key versions', owner: 'Gabriel Panza', due: '2026-10-16 (start)', done: true }, { text: 'Send the tracker link', owner: 'Carla Reis' }, ...Array.from({ length: 8 }, (_, k) => ({ text: `Earlier ${k}`, due: '2026-10-14' }))]
-    put('k', {}, { 'summary.md': '## Action items\n- Gabriel Panza: check the tracker\n- Carla Reis: send the link\n\n## From earlier\n- Earlier 0', 'actions.json': JSON.stringify({ open }) })
+    const open = [{ text: 'Remove the old labels', owner: 'Bruno Lima', due: '2026-10-16 (start)', done: true }, { text: 'Send the tracker link', owner: 'Carla Reis' }, ...Array.from({ length: 8 }, (_, k) => ({ text: `Earlier ${k}`, due: '2026-10-14' }))]
+    put('k', {}, { 'summary.md': '## Action items\n- Bruno Lima: check the tracker\n- Carla Reis: send the link\n\n## From earlier\n- Earlier 0', 'actions.json': JSON.stringify({ open }) })
     expect(getMeeting('k').actions!.filter((x) => x.earlier)).toHaveLength(8)
-    saveSummary('k', '## Action items\n- Gabriel Panza: check the tracker daily\n- Carla Reis: send the link\n\n## From earlier\n- Earlier 0')
+    saveSummary('k', '## Action items\n- Bruno Lima: check the tracker daily\n- Carla Reis: send the link\n\n## From earlier\n- Earlier 0')
     const now = storedItems('k')!
     expect(now).toHaveLength(10)
-    expect(now[0]).toMatchObject({ text: 'check the tracker daily', owner: 'Gabriel Panza', due: '2026-10-16 (start)', done: true })
+    expect(now[0]).toMatchObject({ text: 'check the tracker daily', owner: 'Bruno Lima', due: '2026-10-16 (start)', done: true })
     expect(now[1]).toMatchObject({ text: 'Send the tracker link', owner: 'Carla Reis' })
     expect(now.slice(2).every((x) => x.earlier && x.due === '2026-10-14')).toBe(true)
   })
@@ -1020,8 +1022,16 @@ describe('summarized on its own once it stops', () => {
     await quit
     expect(getMeeting(m.id).meta.auto?.at).toBeLessThanOrEqual(Date.now())
     expect(fake.messages).toEqual([])
+    const { 'autoSummaries.json': mine } = local.files
+    local.files = {} // as if sync had brought the meeting in: another computer's isn't this one's to run
+    const n = fake.created.length
+    resumeAutos()
+    expect(fake.created).toHaveLength(n)
+    local.files = { 'autoSummaries.json': mine }
     resumeAutos()
     expect(fake.created.at(-1)).toMatchObject({ model: { accountId: 'a1', model: 'm', effort: 'high' }, meetingId: m.id })
+    skipAuto(m.id) // over: a synced meeting.json that says it waits again doesn't run it a second time
+    expect(local.files['autoSummaries.json']).toEqual([])
   })
 })
 
@@ -1102,10 +1112,10 @@ describe('sharing', () => {
     expect(exportMeeting(m.id, true).text).toContain('## Notas de Gabriel\n\nsó meu')
 
     expect(importInfo(f.text)).toMatchObject({ title: 'Retro', by: 'Gabriel', lines: 2, summary: true, dup: undefined })
-    const ev = { key: 'k@1', title: 'Retro', start: m.startedAt, end: m.startedAt + 3_600_000, label: 'Radhark', attendees: [] } as any
+    const ev = { key: 'k@1', title: 'Retro', start: m.startedAt, end: m.startedAt + 3_600_000, label: 'Initech', attendees: [] } as any
     const got = importMeeting(f.text, ev)
     expect(got.id).not.toBe(m.id) // a meeting of its own, beside the one recorded here
-    expect(got).toMatchObject({ title: 'Retro', lang: 'pt-BR', startedAt: m.startedAt, label: 'Radhark', from: { name: 'Gabriel', id: m.id }, event: { key: 'k@1' } })
+    expect(got).toMatchObject({ title: 'Retro', lang: 'pt-BR', startedAt: m.startedAt, label: 'Initech', from: { name: 'Gabriel', id: m.id }, event: { key: 'k@1' } })
     const doc = getMeeting(got.id)
     expect(doc.transcript).toContain('**Gabriel** [00:00:03]: Bora.\n\n**Them** [00:00:07]: Saiu.')
     expect(doc.summary).toBe('# Retro\n\nO deploy atrasou.\n\n## Action items\n\n- Pedro: pipeline\n')

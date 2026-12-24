@@ -58,8 +58,11 @@ interface Running {
 }
 const running = new Map<string, Running>() // key: `${projectId}:${serverId}`
 
+/** Servers that only read the files: the others run the project's own code, a pull request's or one you don't trust (rust-analyzer its build.rs, ruby-lsp its Gemfile). The same list is in src-tauri/src/lsp.rs. */
+const READS = ['typescript', 'json', 'css', 'html', 'yaml', 'docker', 'toml', 'markdown']
 /** Start (or reuse) a server for a project. Returns false when it isn't installed. */
-export function startServer(wc: Page, projectId: string, root: string, serverId: string): boolean {
+export function startServer(wc: Page, projectId: string, root: string, serverId: string, trusted = true): boolean {
+  if (!trusted && !READS.includes(serverId)) return false
   const key = `${projectId}:${serverId}`
   // A client asking again means the renderer reloaded; its new client must initialize a fresh server.
   if (running.has(key)) stopServer(key)

@@ -7,21 +7,21 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ChatMeta, GithubEvent, InboxItem, LoopRun, LoopSource, LoopState, ModelChoice, Task, ThenAction, Workflow } from '../shared/types'
 import { notify as systemNotify } from '../sidecar/host'
-import { getAccount } from './accounts'
+import { getAccount, listAccounts } from './accounts'
 import { resolveModel } from './agents/models'
 import { oneTurn } from './agents/turn'
-import { allChats, cheapOnce, createChat, cwdOfChat, getChat, getLimits, interrupt, isBusy, noteIn, refreshLimits, runsOf, send, sendMessage, sendSafe, showApp, titleOf, update } from './chats'
+import { allChats, cheapOnce, createChat, cwdOfChat, getChat, getLimits, interrupt, isBusy, noteIn, refreshLimits, runsOf, send, sendMessage, sendSafe, showApp, titleOf, untrustedIn, update } from './chats'
 import { addInbox, clearRun } from './inbox'
 import { used } from './brain'
 import { getPrefs } from './look'
 import { log } from './log'
 import { execIn } from './platform'
 import { openDraftPr } from './ship'
-import { channelName, person, postSlack, replyInThread, slackLink, slackMe, slackMessage, type SlackEvent } from './slack'
+import { channelName, noPing, person, postSlack, replyInThread, slackLink, slackMe, slackMessage, type SlackEvent } from './slack'
 import { load, save } from './store'
 import { trackerIssue, trackerIssues } from './tasks'
 import { gh } from './sync'
-import { home, listWorkflows, pathOfRemote, projectIdFor, slug, UNATTENDED, workspaceOf } from './workflows'
+import { home, listWorkflows, pathOfRemote, projectIdFor, releaseWorkflow, slug, UNATTENDED, workspaceOf } from './workflows'
 import { loopTree } from './worktrees'
 import { dateLocale, t } from '../shared/i18n'
 
@@ -152,7 +152,7 @@ export function parseVerdict(raw: string, checks: string[], flagIf: string[], cm
   }
 }
 
-async function judge(w: Workflow, run: LoopRun, cwd: string, reply: string): Promise<Verdict> {
+async function judge(w: Workflow, run: LoopRun, cwd: string, reply: string, untrusted: boolean): Promise<Verdict> {
   const checks = w.until ?? []
   const cmd = w.check?.trim() ? await runCheck(cwd, w.check.trim()) : undefined
   const [diff, ticket] = await Promise.all([diffOf(cwd), w.acceptance && run.item && run.item.source !== 'slack' ? trackerIssue(run.item.ref).catch(() => null) : null])
@@ -174,7 +174,7 @@ async function judge(w: Workflow, run: LoopRun, cwd: string, reply: string): Pro
   ].join('\n')
   // a picked checker reads the folder itself (read-only); if it can't answer, the cheapest model does
   const checker = w.checker && getAccount(w.checker.accountId)?.provider !== 'antigravity' ? w.checker : undefined
-  const raw = (checker && (await oneTurn(checker, cwd, `${CHECK} You may read the files here and run read-only commands to verify.\n\n${prompt}`).catch((e) => (log('loops', `checker: ${e?.message ?? e}`), ''))))
+  const raw = (checker && (await oneTurn(checker, cwd, `${CHECK} You may read the files here and run read-only commands to verify.\n\n${prompt}`, undefined, undefined, untrusted).catch((e) => (log('loops', `checker: ${e?.message ?? e}`), ''))))
     || (await cheapOnce(CHECK, prompt, { noAgy: true }).catch((e) => (log('loops', `check: ${e?.message ?? e}`), '')))
   if (!raw) return { met: !!cmd?.ok && !checks.length, impossible: !cmd, reason: t('No Claude or Codex account to check with: add one, or use a check command only.'), checks: checks.map((text) => ({ text, ok: false })), did: '', flags: [], cmd }
   return parseVerdict(raw, checks, w.flagIf ?? [], cmd)
@@ -227,7 +227,7 @@ const nextPrompt = (v: Verdict, turn: number) => [
 ].join('\n')
 
 /** Start a run of `w`: on `item` (a ticket), or in `cwd`. Its chat's id. */
-export async function startRun(w: Workflow, opts: { item?: Item; cwd?: string; extra?: string; text?: string } = {}): Promise<string> {
+export async function startRun(w: Workflow, opts: { item?: Item; cwd?: string; extra?: string; text?: string; hold?: boolean } = {}): Promise<string> {
   const account = getAccount(w.model.accountId)
   if (!account) throw new Error(t("{workflow} can't run: its agent account was removed. Pick another agent.", { workflow: w.name }))
   if (account.provider === 'antigravity') throw new Error(t("{workflow} can't run on Antigravity. Pick another agent.", { workflow: w.name }))
@@ -244,11 +244,18 @@ export async function startRun(w: Workflow, opts: { item?: Item; cwd?: string; e
   const at = new Date().toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' })
   const run: LoopRun = { loopId: w.id, item: opts.item, turn: 0, max: w.turns ?? 12, status: 'running', ...(branch ? { branch } : {}) }
   const meta = createChat(projectId, { ...w.model, model: resolveModel(account, w.model.model).model }, w.mode, {
-    title: opts.item ? `${opts.item.ref} · ${opts.item.title}` : `${w.name} · ${at}`, workflowId: w.id, cwd, dirs: [memoryDir(w.id)], loop: run,
+    title: opts.item ? `${opts.item.ref} · ${opts.item.title}` : `${w.name} · ${at}`, workflowId: w.id, cwd, dirs: [memoryDir(w.id)], loop: run, ...(opts.item?.outside ? { untrusted: true as const } : {}),
   })
   const issue = opts.item && opts.item.source !== 'slack' ? await trackerIssue(opts.item.ref).catch(() => null) : null
   used()
-  void drive(meta.id, firstPrompt(w, run, opts.text ?? issue?.text ?? '', opts.extra ?? ''))
+  const prompt = firstPrompt(w, run, opts.text ?? issue?.text ?? '', opts.extra ?? '')
+  if (opts.hold) {
+    // like GitHub's own "approve and run" for a first-time contributor: its code and its text reach your agent and your commands
+    const why = t('It’s by someone outside the repository. Look at it first; Keep going starts the run.')
+    setRun(meta.id, { status: 'paused', held: prompt, why })
+    noteIn(meta.id, why) // and a time, like a run that started: Runs lists it by that
+    tell(w, meta.id, { tone: 'warn', title: t('{loop} waits for your OK', { loop: who(run, w) }), body: why, url: opts.item?.url, act: 'keep' }, true)
+  } else void drive(meta.id, prompt)
   send('workflows:changed', null)
   return meta.id
 }
@@ -258,6 +265,22 @@ function tell(w: Workflow, chatId: string, x: Omit<InboxItem, 'id' | 'at' | 'loo
   if (system && w.notifyPause && getPrefs().notify !== false) systemNotify({ title: x.title, body: x.body }, () => void (showApp() && send('workflows:reveal', { workflowId: w.id, chatId })))
 }
 const who = (run: LoopRun, w: Workflow) => (run.item ? `${run.item.ref} · ${w.name}` : w.name)
+
+/** Sync changed its loop: its checks and commands aren't the ones this run started with, so it stops to say so. */
+function pauseChanged(w: Workflow, run: LoopRun, chatId: string, keep: Partial<LoopRun> = {}) {
+  const why = t('{workflow} was changed on another computer. Check it in Workflows; Keep going uses it as it is now.', { workflow: w.name })
+  setRun(chatId, { status: 'paused', why, changed: true, ...keep })
+  tell(w, chatId, { tone: 'warn', title: t('{loop} paused at turn {n}', { loop: who(run, w), n: run.turn }), body: why, act: 'keep' }, true)
+}
+/**
+ * Before a run goes on because you said so. True: its loop was changed on another computer and the run hadn't said so yet,
+ * so it stops to say it now (a Keep going meant for a turn limit isn't an OK for commands you haven't seen). Your answer to that puts the loop back in use.
+ */
+function changed(chatId: string, run: LoopRun): boolean {
+  if (run.changed) return (releaseWorkflow(run.loopId), setRun(chatId, { changed: undefined }), false)
+  const w = loopOf(run.loopId)
+  return !!w?.held && (pauseChanged(w, run, chatId), true)
+}
 
 async function drive(chatId: string, prompt: string, force = false) {
   if (driving.has(chatId)) return
@@ -269,11 +292,14 @@ async function drive(chatId: string, prompt: string, force = false) {
       if (!run || run.status === 'stopped') return
       const w = loopOf(run.loopId)
       if (!w) return setRun(chatId, { status: 'stopped', why: t('Its loop was deleted.') })
+      // its first prompt, when it can't go yet (the loop changed, the plan's budget): what lets it go on sends that, not a bare "carry on"
+      const keep = run.turn === 0 && !c.entries.some((e) => e.t === 'user') ? { held: prompt } : {}
+      if (w.held) return pauseChanged(w, run, chatId, keep)
       const acct = c.meta.model.accountId
       if (getAccount(acct)?.provider === 'antigravity') return setRun(chatId, { status: 'stopped', why: t("Antigravity isn't available in loops. Pick another agent.") })
       const g = gate(w, run, acct, force)
       if (g) {
-        setRun(chatId, { status: g.status, why: g.why, resumeAt: g.resumeAt })
+        setRun(chatId, { status: g.status, why: g.why, resumeAt: g.resumeAt, ...keep })
         return tell(w, chatId, g.status === 'waiting'
           ? { tone: 'warn', title: t('{loop} waits until {time}', { loop: who(run, w), time: new Date(g.resumeAt!).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' }) }), body: g.why, act: 'now' }
           : { tone: 'warn', title: t('{loop} paused at turn {n}', { loop: who(run, w), n: run.turn }), body: g.why, act: 'keep' }, g.status === 'paused')
@@ -282,7 +308,7 @@ async function drive(chatId: string, prompt: string, force = false) {
         setRun(chatId, { status: 'failed', why: t('Its folder is gone: {path}', { path: c.meta.cwd }) })
         return tell(w, chatId, { tone: 'err', title: t('{loop} failed', { loop: who(run, w) }), body: t('Its folder is gone: {path}', { path: c.meta.cwd }), act: 'open' })
       }
-      setRun(chatId, { status: 'running', why: undefined, resumeAt: undefined })
+      setRun(chatId, { status: 'running', why: undefined, resumeAt: undefined, held: undefined })
       const from = c.entries.length
       const before = reading(acct)
       await sendMessage(chatId, prompt)
@@ -308,7 +334,7 @@ async function drive(chatId: string, prompt: string, force = false) {
       const reply = fresh.filter((e) => e.t === 'text').map((e) => ('text' in e ? e.text : '')).join('\n')
       const cwd = c.meta.cwd ?? workspaceOf(w.id)
       if (!w.until?.length && !w.check?.trim()) return finish(w, chatId, cwd, null, reply)
-      const v = await judge(w, now, cwd, reply)
+      const v = await judge(w, now, cwd, reply, untrustedIn(c.meta))
       noteIn(chatId, v.met ? t('Loop · turn {n}: met. {reason}', { n: turn, reason: v.reason }) : v.impossible ? t('Loop · turn {n}: can’t be met. {reason}', { n: turn, reason: v.reason }) : t('Loop · turn {n}: not yet. {reason}', { n: turn, reason: v.reason }))
       setRun(chatId, { checks: v.checks, flags: v.flags, did: [...(now.did ?? []), v.did || t('Turn {n}', { n: turn })].slice(-40) })
       if (runOf(chatId)?.status === 'stopped') return
@@ -344,7 +370,9 @@ async function finish(w: Workflow, chatId: string, cwd: string, v: Verdict | nul
   const run = runOf(chatId)!
   let pr: string | undefined
   const errs: string[] = []
-  const fill2 = (s: string) => s.replace(/\{pr\}/g, pr ?? '').replace(/\{summary\}/g, reply.trim() || v?.reason || '').replace(/\{issue\.(key|title)\}/g, (m, k: string) => (!run.item ? m : k === 'key' ? run.item.ref : run.item.title))
+  // Slack reads <!channel> and <url|text> in a message: a ticket's title is someone else's text
+  const slackSafe = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const fill2 = (s: string, safe = (v: string) => v, said = (v: string) => v) => s.replace(/\{(pr|summary|issue\.key|issue\.title)\}/g, (m, k: string) => (k === 'pr' ? pr ?? '' : k === 'summary' ? said(reply.trim() || v?.reason || '') : !run.item ? m : k === 'issue.key' ? run.item.ref : safe(run.item.title))) // one pass: what's filled in isn't filled again
   const act = async (a: ThenAction): Promise<void> => {
     let ok = true
     try {
@@ -363,7 +391,7 @@ async function finish(w: Workflow, chatId: string, cwd: string, v: Verdict | nul
         pr = await openDraftPr(cwd, run.branch, title, body, !a.ready)
         noteIn(chatId, a.ready ? t('Opened a PR: {url}', { url: pr }) : t('Opened a draft PR: {url}', { url: pr }))
       } else if (a.kind === 'slack') {
-        await postSlack(a.to?.trim() || 'me', fill2(a.text?.trim() || '{summary}').slice(0, 3500))
+        await postSlack(a.to?.trim() || 'me', fill2(a.text?.trim() || '{summary}', slackSafe, noPing).slice(0, 3500))
         noteIn(chatId, t('Posted to Slack ({to}).', { to: a.to?.trim() || 'me' }))
       } else if (a.kind === 'notify') {
         const body = fill2(a.text?.trim() || (pr ? t('Draft PR: {url}', { url: pr }) : '{summary}')).slice(0, 300)
@@ -377,7 +405,7 @@ async function finish(w: Workflow, chatId: string, cwd: string, v: Verdict | nul
         const acct = a.model && getAccount(a.model.accountId)
         if (a.model && !acct) throw new Error(t('That agent account is gone. Pick another.'))
         if (acct?.provider === 'antigravity') throw new Error(t("Antigravity isn't available in loops. Pick another agent."))
-        const on = a.model && acct ? createChat(meta.projectId, { ...a.model, model: resolveModel(acct, a.model.model).model }, w.mode, { title: `${who(run, w)} · ${t('step')}`, workflowId: w.id, cwd: meta.cwd, dirs: meta.dirs }).id : chatId
+        const on = a.model && acct ? createChat(meta.projectId, { ...a.model, model: resolveModel(acct, a.model.model).model }, w.mode, { title: `${who(run, w)} · ${t('step')}`, workflowId: w.id, cwd: meta.cwd, dirs: meta.dirs, ...(meta.untrusted && { untrusted: true as const }) }).id : chatId
         const ask = fill2(a.text?.trim() || 'Wrap up.') + (on !== chatId ? `\n\nAnother agent just worked on this in this folder${pr ? ` and opened ${pr}` : ''}. What it said at the end:\n${(reply.trim() || v?.reason || '').slice(-3000)}` : '')
         const from = getChat(on).entries.length
         await sendMessage(on, ask)
@@ -424,8 +452,9 @@ export function takeOver(chatId: string, text: string): boolean {
   const run = runOf(chatId)
   if (!run || !['failed', 'stopped', 'paused'].includes(run.status) || driving.has(chatId) || isBusy(chatId) || !text.trim()) return false
   clearRun(chatId)
-  setRun(chatId, { max: Math.max(run.max, run.turn + 6), status: 'running', why: undefined, resumeAt: undefined })
-  void drive(chatId, text, true)
+  if (changed(chatId, run)) return false // what you wrote goes as a plain turn
+  setRun(chatId, { max: Math.max(run.max, run.turn + 6), status: 'running', why: undefined, resumeAt: undefined, held: undefined })
+  void drive(chatId, run.held ? `${run.held}\n\n${text}` : text, true)
   return true
 }
 /** A paused run goes on: `extra` more turns when it stopped at its limit. */
@@ -433,15 +462,17 @@ export function keepGoing(chatId: string, extra = 6) {
   const run = runOf(chatId)
   if (!run || driving.has(chatId) || isBusy(chatId)) return
   clearRun(chatId)
-  setRun(chatId, { max: run.turn >= run.max ? run.turn + extra : run.max, status: 'running', why: undefined, resumeAt: undefined })
-  void drive(chatId, run.why ? `Keep going. Where it stood: ${run.why}` : 'Keep going.')
+  if (changed(chatId, run)) return
+  setRun(chatId, { max: run.turn >= run.max ? run.turn + extra : run.max, status: 'running', why: undefined, resumeAt: undefined, held: undefined })
+  void drive(chatId, run.held ?? (run.why ? `Keep going. Where it stood: ${run.why}` : 'Keep going.'))
 }
 /** A run waiting on the plan goes now: past the loop's share and the room kept for you. */
 export function startNow(chatId: string) {
   const run = runOf(chatId)
   if (!run || driving.has(chatId)) return
   clearRun(chatId)
-  void drive(chatId, 'Carry on toward the checks.', true)
+  if (changed(chatId, run)) return
+  void drive(chatId, run.held ?? 'Carry on toward the checks.', true)
 }
 /** You say it's done (say you fixed it in its chat after it failed): its Then runs, its checks aside. */
 export function finishRun(chatId: string) {
@@ -451,6 +482,7 @@ export function finishRun(chatId: string) {
   const c = getChat(chatId)
   const reply = c.entries.findLast((e) => e.t === 'text')
   clearRun(chatId)
+  if (changed(chatId, run)) return
   noteIn(chatId, t('Loop · finished by you.'))
   setRun(chatId, { status: 'running', why: undefined, resumeAt: undefined })
   driving.add(chatId)
@@ -517,6 +549,9 @@ const GH: Record<GithubEvent, string[]> = {
 const AGAIN = new Set<GithubEvent>(['review', 'checks', 'changes', 'updated'])
 /** What the loop remembers a hit by: for `updated`, the PR as of its last change, so each change is new. */
 const keyOf = (s: LoopSource, x: Hit) => (s.kind === 'github' && s.event === 'updated' ? `${x.ref}@${x.at ?? ''}` : x.ref)
+/** Whether a PR is by someone who can't push to its repo. Apps (dependabot) can: they were installed there; yours are yours. */
+const isOutside = (x: { author?: { type?: string; is_bot?: boolean }; authorAssociation?: string }) =>
+  !['OWNER', 'MEMBER', 'COLLABORATOR'].includes(x.authorAssociation ?? '') && x.author?.type !== 'Bot' && !x.author?.is_bot
 /** The open issues or PRs on GitHub a When matches now, newest first. ponytail: the newest 100; page it if a When ever matches more */
 export async function githubHits(s: LoopSource): Promise<Hit[]> {
   const event = s.event ?? 'issue'
@@ -524,19 +559,20 @@ export async function githubHits(s: LoopSource): Promise<Hit[]> {
   if ((event === 'pr' || event === 'updated') && !repos.length) throw new Error(t('Name the repos whose PRs start a run.'))
   // the free query goes after --, so GitHub's own -label:x isn't read as a flag; quoted parts stay whole
   const query = s.query?.match(/-?\w+:"[^"]*"|"[^"]*"|\S+/g) ?? []
-  const out = await gh('search', ...GH[event], '--state=open', `--sort=${event === 'updated' ? 'updated' : 'created'}`, '--limit=100', ...repos.map((r) => `--repo=${r}`), '--json=number,title,url,body,repository,labels,author,updatedAt', ...(query.length ? ['--', ...query] : []))
+  const out = await gh('search', ...GH[event], '--state=open', `--sort=${event === 'updated' ? 'updated' : 'created'}`, '--limit=100', ...repos.map((r) => `--repo=${r}`), '--json=number,title,url,body,repository,labels,author,authorAssociation,updatedAt', ...(query.length ? ['--', ...query] : []))
   // ponytail: labels and authors are any-of, checked here on the newest 100 (GitHub's search ANDs repeated flags)
   const labels = (s.labels ?? []).map((l) => l.toLowerCase())
   const login = (a: string) => a.toLowerCase().replace(/^app\//, '').replace(/\[bot\]$/, '') // a bot is app/x in the results, x[bot] on the site
   const want = (s.authors ?? []).filter((a) => !a.startsWith('-')).map(login)
   const skip = (s.authors ?? []).filter((a) => a.startsWith('-')).map((a) => login(a.slice(1)))
-  return (JSON.parse(out) as { number: number; title: string; url: string; body?: string; repository: { nameWithOwner: string }; labels?: { name: string }[]; author?: { login: string }; updatedAt?: string }[])
+  return (JSON.parse(out) as { number: number; title: string; url: string; body?: string; repository: { nameWithOwner: string }; labels?: { name: string }[]; author?: { login: string; type?: string; is_bot?: boolean }; authorAssociation?: string; updatedAt?: string }[])
     .filter((x) => !labels.length || (x.labels ?? []).some((l) => labels.includes(l.name.toLowerCase())))
     .filter((x) => {
       const who = login(x.author?.login ?? '')
       return (!want.length || want.includes(who)) && !skip.includes(who)
     })
-    .map((x) => ({ ref: `${x.repository.nameWithOwner}#${x.number}`, title: x.title, url: x.url, source: 'github', kind: event === 'issue' ? 'Issue' : 'PR', text: x.body ?? '', at: x.updatedAt }))
+    .map((x) => ({ ref: `${x.repository.nameWithOwner}#${x.number}`, title: x.title, url: x.url, source: 'github', kind: event === 'issue' ? 'Issue' : 'PR', text: x.body ?? '', at: x.updatedAt,
+      ...(!['issue', 'checks', 'changes'].includes(event) && !want.includes(login(x.author?.login ?? '')) && isOutside(x) ? { outside: true as const } : {}) }))
 }
 /** What a When matches now: GitHub's own search, or the trackers' tickets it fits. */
 async function hitsOf(s: LoopSource): Promise<{ found: Hit[]; error?: string }> {
@@ -555,8 +591,9 @@ export async function loopIssues(id: string): Promise<{ items: (Item & { kind?: 
 
 /** Run `id` now on ticket `ref`, or (no tracker) in each of its folders. */
 export async function runLoop(id: string, ref?: string): Promise<string[]> {
-  const w = loopOf(id)
-  if (!w) throw new Error(t('That workflow is gone.'))
+  if (!loopOf(id)) throw new Error(t('That workflow is gone.'))
+  releaseWorkflow(id) // a held one never starts by itself: this is you running it
+  const w = loopOf(id)!
   if (ref && w.source?.kind === 'github') {
     const x = (await githubHits(w.source)).find((y) => y.ref.toLowerCase() === ref.toLowerCase())
     if (!x) throw new Error(t('Couldn’t find {ref} among what its When matches on GitHub.', { ref }))
@@ -574,10 +611,11 @@ export async function runLoop(id: string, ref?: string): Promise<string[]> {
   return Promise.all(targets.map((cwd) => startRun(w, { cwd })))
 }
 
-/** Whether a cheap model agrees `what` fits the loop's "only if" sentence (no model to ask: it does). */
+/** Whether a cheap model agrees `what` fits the loop's "only if" sentence (no model to ask: it does; one that failed: it doesn't). */
 async function fits(sentence: string, what: string): Promise<boolean> {
-  const a = await cheapOnce('Answer yes or no, nothing else.', `Does this fit: "${sentence}"?\n\n${what.slice(0, 3500)}`, { noAgy: true }).catch(() => '')
-  return !a || /^\s*yes/i.test(a)
+  const a = await cheapOnce('Answer yes or no, nothing else.', `Does this fit: "${sentence}"?\n\n${what.slice(0, 3500)}`, { noAgy: true }).catch((e) => (log('loops', `only if: ${e?.message ?? e}`), 'no'))
+  // no answer: there was no model (cheapOnce asks Claude whenever there's an account of it), or Claude's call ended without one
+  return a ? /^\s*yes/i.test(a) : !listAccounts().some((x) => x.provider === 'claude')
 }
 async function agrees(sentence: string, x: Hit): Promise<boolean> {
   const issue = x.source === 'github' ? null : await trackerIssue(x.ref).catch(() => null)
@@ -624,8 +662,9 @@ export async function pollSources() {
       }
       // a PR one of its own runs opened never starts it again
       const own = new Set(s.kind === 'github' ? allChats().filter((m) => m.loop?.loopId === w.id && m.loop.pr).map((m) => m.loop!.pr) : [])
-      // one still at work on the same thing isn't joined by a second (checks that fail again mid-run): it starts once that one ends
-      const busy = new Set(s.kind === 'github' ? allChats().filter((m) => m.loop?.loopId === w.id && m.loop.item && (m.loop.status === 'running' || m.loop.status === 'waiting')).map((m) => m.loop!.item!.ref) : [])
+      // one still at work on the same thing, or waiting for your OK to start, isn't joined by a second (checks that fail again mid-run,
+      // a stranger's PR updated again: each would be another worktree): it starts once that one ends
+      const busy = new Set(s.kind === 'github' ? allChats().filter((m) => m.loop?.loopId === w.id && m.loop.item && (m.loop.status === 'running' || m.loop.status === 'waiting' || (m.loop.status === 'paused' && m.loop.held))).map((m) => m.loop!.item!.ref) : [])
       // updated: what changes while its own run is at work, or by the time the next look finds it done, is the run's own doing (pushes, replies)
       const upd = s.kind === 'github' && s.event === 'updated'
       const quiet = upd ? new Set([...busy, ...(loopState(w.id).busy ?? [])]) : new Set<string>()
@@ -647,7 +686,7 @@ export async function pollSources() {
           continue
         }
         const { text, kind: _kind, ...item } = x
-        await startRun(w, { item, ...(s.kind === 'github' ? { text } : {}) }).catch((e) => skip(String(e?.message ?? e)))
+        await startRun(w, { item, hold: item.outside, ...(s.kind === 'github' ? { text } : {}) }).catch((e) => skip(String(e?.message ?? e)))
       }
     }
   } catch (e: any) {
@@ -669,7 +708,7 @@ export function slackMatches(s: LoopSource, e: SlackEvent, chan: string, me?: st
   if (on === 'react' && (s.emoji || 'robot_face').replace(/:/g, '') !== e.reaction) return false
   if (on === 'message' && e.thread_ts && e.thread_ts !== e.ts) return false // a reply in a thread isn't a new message
   if (on !== 'dm' && s.channels?.length && !s.channels.some((c) => c.replace(/^#/, '').toLowerCase() === chan.toLowerCase())) return false
-  return s.who !== 'me' || (!!me && e.user === me)
+  return s.who === 'anyone' || (!!me && e.user === me)
 }
 
 /** Something happened in Slack: each loop it matches starts a run on that message, once per message. */
@@ -692,7 +731,7 @@ export async function fromSlack(e: SlackEvent) {
       continue
     }
     const [who, url] = await Promise.all([person(msg.user ?? ''), slackLink(at.channel, at.ts)])
-    const item: Item = { ref, title: msg.text.split('\n')[0].slice(0, 120) || ref, url, source: 'slack', thread: { channel: at.channel, ts: msg.thread ?? at.ts } }
+    const item: Item = { ref, title: msg.text.split('\n')[0].slice(0, 120) || ref, url, source: 'slack', thread: { channel: at.channel, ts: msg.thread ?? at.ts }, ...(msg.user && msg.user === slackMe()?.id ? {} : { others: true as const }) }
     const extra = `\n\nThis run started from a Slack message${chan ? ` in #${chan}` : ''}${who ? ` by ${who.name}` : ''}${url ? ` (${url})` : ''}:\n\n${msg.text}\n\nWhen it's done, the app posts your last message as a reply in that thread: write it for whoever wrote the message, short.`
     await startRun(w, { item, extra, text: msg.text }).catch((err) => skip(String(err?.message ?? err)))
   }
@@ -705,7 +744,7 @@ export function tick(now: Date) {
   for (const m of allChats()) {
     if (m.loop?.status === 'waiting' && m.loop.resumeAt && m.loop.resumeAt <= now.getTime() && !driving.has(m.id)) {
       clearRun(m.id)
-      void drive(m.id, 'The plan window reset: carry on toward the checks.')
+      void drive(m.id, m.loop.held ?? 'The plan window reset: carry on toward the checks.')
     }
   }
   if (now.getMinutes() % 5 === 0) void pollSources()

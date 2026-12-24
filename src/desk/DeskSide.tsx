@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import DOMPurify from 'dompurify'
+import { sanitize } from '../html'
 import { marked } from 'marked'
 import { useApp, get, set, toast, shown } from '../state/store'
 import { openMeeting, openProject } from '../state/actions'
@@ -172,7 +172,7 @@ function Preview({ chatId, file, path, owned }: { chatId: string; file: Out; pat
   const text = useMemo(() => (bytes && (MD.test(name) || HTML.test(name) || TEXT.test(name)) ? new TextDecoder().decode(bytes) : ''), [bytes])
   const url = useMemo(() => (bytes && MIME[ext] ? URL.createObjectURL(new Blob([bytes as BlobPart], { type: MIME[ext] })) : ''), [bytes])
   useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url])
-  const html = useMemo(() => (MD.test(name) && text ? DOMPurify.sanitize(marked.parse(text, { gfm: true, async: false }) as string) : ''), [text])
+  const html = useMemo(() => (MD.test(name) && text ? sanitize(marked.parse(text, { gfm: true, async: false }) as string) : ''), [text])
   const editable = !rev && (MD.test(name) || TEXT.test(name)) && !!owned
   const select = () => editable && setPicked(getSelection()?.toString().trim() ?? '')
   const save = () => bytes && call('files:saveCopy', name, bytes).catch((x) => toast(errText(x)))

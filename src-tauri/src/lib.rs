@@ -456,8 +456,11 @@ fn direct_lsp_call(
                 .and_then(Value::as_str)
                 .and_then(|id| core::project_root(&state.data_dir, id));
             let language = args.first().and_then(Value::as_str).unwrap_or("");
+            let project_id = args.get(1).and_then(Value::as_str).unwrap_or("");
+            let trusted = core::trusted(&state.data_dir, project_id);
             Some(Ok(json!(lsp::servers_for(language, root.as_deref())
                 .iter()
+                .filter(|s| trusted || lsp::reads_only(s.id))
                 .map(|s| json!({ "id": s.id, "languages": s.languages, "install": s.install }))
                 .collect::<Vec<_>>())))
         }
@@ -468,6 +471,9 @@ fn direct_lsp_call(
             ) else {
                 return Some(Err("lsp:start: missing arguments".into()));
             };
+            if !lsp::reads_only(server_id) && !core::trusted(&state.data_dir, project_id) {
+                return Some(Ok(json!(false)));
+            }
             let Some(root) = core::project_root(&state.data_dir, project_id) else {
                 return None;
             };
@@ -630,7 +636,7 @@ async fn notify_sidecar_change(state: &Shared, name: &str, args: &[Value]) {
         sidecar.when_up().await;
         match name.as_str() {
             "projects:close" => sidecar.notify("project.closed", json!({ "id": id })).await,
-            "projects:create" | "projects:open" | "projects:reopen" | "projects:rename" | "projects:order" | "projects:style" => {
+            "projects:create" | "projects:open" | "projects:reopen" | "projects:rename" | "projects:order" | "projects:style" | "projects:trust" => {
                 sidecar.notify("projects.changed", Value::Null).await
             }
             "prefs:set" => sidecar.notify("prefs.changed", patch).await,
@@ -811,18 +817,22 @@ pub fn run() {
     };
     shared.ptys.restore_from(shared.data_dir.join("shells.json"));
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Some(state) = app.try_state::<Shared>() {
-                    queue_open_files(&app, argv.into_iter().skip(1).collect());
-                    state.sidecar.notify("app.activate", Value::Null).await;
-                }
-            });
-        }))
+        .plugin(tauri_plugin_notification::init());
+    // Not on macOS: the system opens an app once and hands it its files, while the plugin's socket there is a fixed name in
+    // /tmp, which another user of the Mac could take first (the app then wouldn't start).
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Some(state) = app.try_state::<Shared>() {
+                queue_open_files(&app, argv.into_iter().skip(1).collect());
+                state.sidecar.notify("app.activate", Value::Null).await;
+            }
+        });
+    }));
+    let app = builder
         .manage(shared)
         .manage(menus::Checks::default())
         .register_asynchronous_uri_scheme_protocol("tg-asset", assets::handle)

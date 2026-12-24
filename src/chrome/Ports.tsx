@@ -299,7 +299,7 @@ export function PortAsk() {
       </p>
       {a.cmd && <div className="pk-cmd">{a.cmd}</div>}
       <div className="pk-acts">
-        {a.cmd && <button className="btn go" disabled={busy} autoFocus onClick={act(() => call('ports:rerun', a.ptyId, a.cmd!, a.port, a.to))}>{t('Run on {to}', { to: a.to })}</button>}
+        {a.cmd && <button className="btn go" disabled={busy} onClick={act(() => call('ports:rerun', a.ptyId, a.cmd!, a.port, a.to))}>{t('Run on {to}', { to: a.to })}</button>}
         {a.holder && (a.holder.docker || a.holder.pid > 1) && (
           <button className="btn" disabled={busy} onClick={act(() => call('ports:takeover', a.ptyId, a.port, a.original ?? undefined))}>{t('Stop {name}', { name: holder! })}</button>
         )}

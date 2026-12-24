@@ -5,7 +5,7 @@ import { useApp, get, set, useVisible, toast, drafts, leftAt, recaps, acct, acct
 import { addPane, forkChat, moveChat, switchSession, enqueue, sendToShell, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
 import { call, errText, isWin, slash, kbd, OS } from '../api'
 import { popAt, closePop, menuAt, openMenu, noAutocorrect, type MenuItem } from '../ui'
-import DOMPurify from 'dompurify'
+import { sanitize } from '../html'
 import { marked } from 'marked'
 import { ModelPicker } from './ModelPicker'
 import { WorkflowBars, WorkflowCard } from './WorkflowCard'
@@ -202,7 +202,7 @@ export function copyRich(html: string, plain: string) {
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const doc = DOC_LANG.test(lang)
   const [raw, setRaw] = useState(false)
-  const html = useMemo(() => (doc ? DOMPurify.sanitize(marked.parse(code, { gfm: true, async: false }) as string) : ''), [doc, code])
+  const html = useMemo(() => (doc ? sanitize(marked.parse(code, { gfm: true, async: false }) as string) : ''), [doc, code])
   return (
     <div className="mdc">
       <div className="mdch">{lang}

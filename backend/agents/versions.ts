@@ -1,6 +1,6 @@
 // Whether the agent CLIs the user's chats run are behind what's out: an old codex lists old models and can't run
-// new ones. Codex and OpenCode chats run the user's own CLI; Claude chats run the Claude Code bundled with the app (it updates
-// with the app), except in WSL, where they run that Linux's claude. Antigravity's agy updates itself at every start.
+// new ones, and an old claude can't do what the app's Agent SDK asks of it. Chats run the user's own CLIs (Claude's from
+// source run the SDK's own copy, which updates with it). Antigravity's agy updates itself at every start.
 import { execFile } from 'node:child_process'
 import { readFileSync, realpathSync } from 'node:fs'
 import { promisify } from 'node:util'
@@ -10,6 +10,8 @@ import { isNewer } from '../update'
 import { shq } from '../../shared/os'
 import { log } from '../log'
 import { agyBin } from './agyCommand'
+import { claudeBin } from './claude'
+import { app } from '../../sidecar/host'
 
 const run = promisify(execFile)
 // Claude Code's stable channel trails latest; comparing with latest would nag everyone on stable.
@@ -17,10 +19,10 @@ const PKG: Partial<Record<Provider, { name: string; tag: string }>> = { codex: {
 
 /** `<cli> --version` where the agent runs (inside WSL from a login shell, like its chats); null when it isn't there. */
 export async function installedVersion(p: Provider, cwd?: string): Promise<string | null> {
-  const bin = p === 'antigravity' ? (wslOf(cwd) ? 'agy' : agyBin()) : p
-  const h = inHost(bin, ['--version'], cwd, true)
   try {
-    const { stdout } = await run(h.cmd, h.args, { timeout: 20_000, windowsHide: true, shell: !h.wsl && (p === 'antigravity' ? viaShell(h.cmd) : isWin) })
+    const own = wslOf(cwd) ? null : p === 'antigravity' ? agyBin() : p === 'claude' ? claudeBin() : null // a resolved path: run as it is
+    const h = inHost(own ?? (p === 'antigravity' ? 'agy' : p), ['--version'], cwd, true)
+    const { stdout } = await run(h.cmd, h.args, { timeout: 20_000, windowsHide: true, shell: !h.wsl && (own ? viaShell(h.cmd) : isWin) })
     return /\d+\.\d+\.\d+/.exec(stdout)?.[0] ?? null
   } catch {
     return null
@@ -34,8 +36,8 @@ async function latestVersion(p: Provider): Promise<string | null> {
   return r.ok ? ((await r.json()) as Record<string, string>)[pkg.tag] ?? null : null
 }
 
-/** Only Claude Code inside WSL is the user's own; elsewhere the app runs its bundled copy. agy keeps itself current. */
-const checked = (p: Provider, cwd?: string) => p !== 'antigravity' && (p !== 'claude' || !!wslOf(cwd))
+/** agy keeps itself current. From source, Claude chats outside WSL run the SDK's own copy, not the user's. */
+const checked = (p: Provider, cwd?: string) => p !== 'antigravity' && (p !== 'claude' || !!wslOf(cwd) || app.packaged)
 const key = (p: Provider, cwd?: string) => `${p}@${wslOf(cwd)?.distro ?? ''}`
 const cache = new Map<string, Promise<Outdated | null>>()
 const done = new Map<string, Outdated | null>()
@@ -74,7 +76,11 @@ export function updateCmd(p: Provider, cwd: string, home = cwd): string {
   const unix = p === 'claude' ? 'claude update' : `${npm} || sudo ${npm}`
   const w = wslOf(home)
   if (w) return wslOf(cwd)?.distro === w.distro ? unix : `wsl.exe -d ${w.distro} --exec bash -lc ${shq(unix, true)}`
-  if (p === 'claude') return unix
+  if (p === 'claude') {
+    // the one chats run (claudeBin: the native installer's before PATH's), or the offer stays after updating another copy
+    try { if (app.packaged && !isWin) return `${shq(claudeBin(), false)} update` } catch {}
+    return unix
+  }
   return codexUpdate() ?? (isWin ? npm : unix)
 }
 

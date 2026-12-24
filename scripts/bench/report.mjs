@@ -1,5 +1,5 @@
 // Turns the two measurements (measure-electron.mjs and measure-tauri.mjs) into the charts and tables of the migration PR.
-// Usage: bun scripts/bench/report.mjs --electron <json> --tauri <json> --out docs/tauri-migration
+// Usage: bun scripts/bench/report.mjs --electron <json> --tauri <json> --out dist/bench
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -7,7 +7,7 @@ const args = process.argv.slice(2);
 const opt = (name, fallback) => { const at = args.indexOf(`--${name}`); return at >= 0 ? args[at + 1] : fallback; };
 const electron = JSON.parse(readFileSync(opt("electron"), "utf8"));
 const tauri = JSON.parse(readFileSync(opt("tauri"), "utf8"));
-const out = opt("out", "docs/tauri-migration");
+const out = opt("out", "dist/bench");
 mkdirSync(out, { recursive: true });
 
 const MB = 1e6; // what Finder and GitHub call a megabyte

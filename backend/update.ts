@@ -1,7 +1,7 @@
 import { app, desktop, dialog } from '../sidecar/host'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import { access, mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
+import { access, mkdir, readdir, rename, rm } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -29,31 +29,30 @@ const isWin = process.platform === 'win32'
  */
 export const releaseAsset = (name: string, platform = process.platform, arch = process.arch) =>
   platform === 'win32' ? /_x64-setup\.exe$/.test(name) : new RegExp(`_${arch === 'arm64' ? 'aarch64' : 'x64'}\\.dmg$`).test(name)
-const GLOB = isWin ? '*_x64-setup.exe' : `*_${process.arch === 'arm64' ? 'aarch64' : 'x64'}.dmg`
-
-// Windows: the shell runs the installer once the app has quit (lib.rs; the quit dialog can still cancel, it then runs on the
-// next quit). A process started from here doesn't do: the hidden PowerShell that waited for the quit never ran the installer.
-// /P shows only a progress bar, /R relaunches, /UPDATE is what Tauri's own updater passes.
-async function installWin(tag: string): Promise<void> {
-  // the downloads of earlier updates (~130 MB each), run or not
-  for (const d of await readdir(tmpdir())) if (d.startsWith('those-guys-update-')) await rm(join(tmpdir(), d), { recursive: true, force: true }).catch(() => {})
-  const dir = await mkdtemp(join(tmpdir(), 'those-guys-update-'))
-  await run('gh', ['release', 'download', tag, '-R', REPO, '-p', GLOB, '-D', dir], { timeout: 600000 })
-  const exe = (await readdir(dir)).find((f) => f.endsWith('.exe'))
-  if (!exe) throw new Error(t('no Windows installer in release {tag}', { tag }))
-  await app.installOnExit(join(dir, exe))
-  app.quit()
-}
+const GLOB = `*_${process.arch === 'arm64' ? 'aarch64' : 'x64'}.dmg`
 
 const exists = (p: string) => access(p).then(() => true, () => false)
-/** Whether a bundle is whole and signed as shipped: macOS empties old temp files in place, which leaves a staged copy missing parts. */
-const intact = (bundle: string) => run('codesign', ['--verify', '--deep', '--strict', bundle], { timeout: 120000 }).then(() => true, () => false)
+/** The running bundle: …/Those guys.app/Contents/MacOS/<this executable>. */
+const running = () => resolve(process.execPath, '../../..')
+/**
+ * What makes a build ours: the running app's own signing rule (its id and its developer's team), which an update must meet
+ * too. A valid signature alone says only that somebody signed it. Null when there's nothing to compare with: Windows,
+ * whose builds aren't signed, and an app someone built and signed ad hoc. Those are sent to the release page instead.
+ */
+async function signer(): Promise<string | null> {
+  if (isWin) return null
+  const { stdout } = await run('codesign', ['-d', '-r-', running()]).catch(() => ({ stdout: '' }))
+  const rule = /^designated => (.+)$/m.exec(stdout)?.[1] ?? ''
+  return rule.includes('anchor apple generic') && rule.includes('certificate leaf[subject.OU]') ? rule : null
+}
+/** Whether a bundle is whole and signed by the same developer: macOS empties old temp files in place, which leaves a staged copy missing parts. */
+const intact = (bundle: string, rule: string) => run('codesign', ['--verify', '--deep', '--strict', `-R=${rule}`, bundle], { timeout: 120000 }).then(() => true, () => false)
 // Pulls the release DMG with `gh` (no quarantine flag, so no Gatekeeper prompt) and copies the app out, ahead of
 // asking: Install then only swaps it in. One folder per release, so a copy staged before a restart is used again.
-async function prepare(tag: string): Promise<string> {
+async function prepare(tag: string, rule: string): Promise<string> {
   const dir = join(tmpdir(), `those-guys-update-${tag}`)
   const next = join(dir, 'next.app')
-  if ((await exists(next)) && (await intact(next))) return next // renamed into place only once complete
+  if ((await exists(next)) && (await intact(next, rule))) return next // renamed into place only once complete
   await rm(dir, { recursive: true, force: true })
   await mkdir(dir, { recursive: true })
   await run('gh', ['release', 'download', tag, '-R', REPO, '-p', GLOB, '-D', dir], { timeout: 600000 })
@@ -68,16 +67,16 @@ async function prepare(tag: string): Promise<string> {
   } finally {
     await run('hdiutil', ['detach', mnt, '-force']).catch(() => {})
   }
-  if (!(await intact(`${next}.part`))) throw new Error(t('The downloaded app is damaged. Try again, or download it from GitHub.'))
+  if (!(await intact(`${next}.part`, rule))) throw new Error(t("The downloaded app is damaged or isn't signed by the same developer. Try again, or download it from GitHub."))
   await rename(`${next}.part`, next)
   await rm(join(dir, dmg), { force: true })
   return next
 }
 const staged = new Map<string, Promise<string>>() // tag → its next.app, downloading or ready
-function stage(tag: string): Promise<string> {
+function stage(tag: string, rule: string): Promise<string> {
   let p = staged.get(tag)
   if (!p) {
-    staged.set(tag, (p = prepare(tag)))
+    staged.set(tag, (p = prepare(tag, rule)))
     p.catch(() => staged.delete(tag)) // the next check tries again
   }
   return p
@@ -85,9 +84,9 @@ function stage(tag: string): Promise<string> {
 
 /**
  * The macOS swap, run detached with: the installed bundle ($1), the staged one ($2), the log ($3), the app's pid to wait
- * for ($4), whether to relaunch ($5, 0 in tests) and how long to wait for what's left ($6, 30 s). It waits for the app to quit (the shell; the quit dialog can still cancel,
+ * for ($4), whether to relaunch ($5, 0 in tests), how long to wait for what's left ($6, 30 s) and the signing rule the new copy must meet ($7). It waits for the app to quit (the shell; the quit dialog can still cancel,
  * the swap then happens on the next quit), then for everything still running from the bundle: the sidecar is killed on quit,
- * not what it started, so an agent's claude (Resources/claude), meetingd or a language server can still be going. 30 s, then
+ * not what it started, so meetingd or a language server can still be going. 30 s, then
  * they're stopped: moving the bundle away under them crashed them. Not the widget extension (PlugIns/): WidgetKit keeps it
  * running, so waiting on it held every update 30 s, long enough to reopen the old app (then killed); it's stopped after the
  * swap and WidgetKit starts the new one. It swaps only a staged copy that's whole and signed,
@@ -104,8 +103,8 @@ left() { pgrep -lf -- "$PAT" | grep -vF -- "$P/Contents/PlugIns/"; }
 end=$(($(date +%s) + \${6:-30}))
 while left >/dev/null && [ "$(date +%s)" -lt "$end" ]; do sleep 0.3; done
 if left >/dev/null; then log "still running after \${6:-30} s, stopped: $(left | tr '\\n' ' ')"; left | cut -d' ' -f1 | xargs kill -9; sleep 1; fi
-if ! codesign --verify --deep --strict "$N" >>"$LOG" 2>&1; then
-  log "the new copy is damaged: kept the installed app"; rm -rf "$N"
+if ! codesign --verify --deep --strict "-R=$7" "$N" >>"$LOG" 2>&1; then
+  log "the new copy is damaged or signed by someone else: kept the installed app"; rm -rf "$N"
 elif mv "$P" "$N.old"; then
   if mv "$N" "$P"; then log "updated"; rm -rf "$N.old"; pkill -f -- "\${PAT}PlugIns/"; else log "couldn't put the new copy in place: the installed app is back"; mv "$N.old" "$P"; fi
 else log "couldn't move the installed app aside: kept it"; fi
@@ -115,14 +114,14 @@ LS=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.f
 
 // Swaps the staged app over the running bundle once this process exits, then relaunches.
 // Permissions survive only if every build is signed with the same certificate (build.mac.identity).
-async function install(tag: string): Promise<void> {
-  const current = resolve(process.execPath, '../../..') // …/Those guys.app/Contents/MacOS/Those guys
+async function install(tag: string, rule: string): Promise<void> {
+  const current = running()
   // the swap runs after quit with nobody to tell: an app run from the dmg or a folder it can't write to fails here instead
   const movable = !current.startsWith('/Volumes/') && !current.includes('/AppTranslocation/') && (await access(dirname(current), constants.W_OK).then(() => true, () => false))
   if (!movable) throw new Error(t('Move Those guys to Applications (or a folder you can write to) and try again.'))
-  const next = await stage(tag)
+  const next = await stage(tag, rule)
   await mkdir(app.path('logs'), { recursive: true })
-  spawn('/bin/sh', ['-c', SWAP, 'sh', current, next, join(app.path('logs'), 'update.log'), String(process.ppid), '1'], { detached: true, stdio: 'ignore' }).unref()
+  spawn('/bin/sh', ['-c', SWAP, 'sh', current, next, join(app.path('logs'), 'update.log'), String(process.ppid), '1', '30', rule], { detached: true, stdio: 'ignore' }).unref()
   app.quit()
 }
 
@@ -145,9 +144,19 @@ export async function checkForUpdate(manual = false): Promise<void> {
     }
     if (tag === offered && !manual) return
     // ready before asking, so Install is just the swap; Check for Updates… asks right away, and Install waits for it
-    if (!isWin && !manual) await stage(tag)
+    const rule = await signer()
+    if (rule && !manual) await stage(tag, rule)
     if (tag === offered && !manual) return // another check asked while this one downloaded
     offered = tag
+    if (!rule) {
+      const answer = await dialog.ask({
+        title: t('Those guys {version} is available', { version: tag.replace(/^v/, '') }),
+        detail: t('You have {version}. Download the new one from GitHub.', { version: app.version }),
+        buttons: [t('Open on GitHub'), t('Later')],
+      })
+      if (answer === 0) void desktop.open(url)
+      return
+    }
     const response = await dialog.ask({
       title: t('Those guys {version} is available', { version: tag.replace(/^v/, '') }),
       detail: t('You have {version}. Install it and restart?', { version: app.version }),
@@ -158,7 +167,7 @@ export async function checkForUpdate(manual = false): Promise<void> {
     if (response === 1) return void desktop.open(url)
     if (response !== 0 || installing) return
     installing = true
-    await (isWin ? installWin : install)(tag).catch((err) => {
+    await install(tag, rule).catch((err) => {
       installing = false
       dialog.ask({ kind: 'error', title: t('Update failed'), detail: String(err?.message ?? err), buttons: [t('Open on GitHub'), 'OK'] })
         .then((response) => { if (response === 0) void desktop.open(url) })

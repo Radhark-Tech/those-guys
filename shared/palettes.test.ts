@@ -23,7 +23,7 @@ describe('palettes', () => {
       expect(Object.entries(t).filter(([, p]) => 'accents' in p).map(([k]) => k)).toEqual(['neyhub'])
   })
   it('neyhub accents: lime everywhere, a grey warm, err/warn/rec untouched', () => {
-    const lime = ['claude', 'codex', 'gemini', 'opencode', 'antigravity', 'uc', 'dev', 'tunnel', 'db', 'shell', 'new', 'plan', 'ok', 'glow', 'mark', 'sym-class', 'pet', 'spark'] as const
+    const lime = ['claude', 'codex', 'gemini', 'opencode', 'antigravity', 'uc', 'dev', 'tunnel', 'db', 'shell', 'new', 'plan', 'ok', 'glow', 'mark', 'sym-class'] as const
     for (const [p, warm] of [[DARK_THEMES.neyhub, '#6E7179'], [LIGHT_THEMES.neyhub, '#8A8D95']] as const) {
       const a: Record<string, string | undefined> = (p as Surfaces).accents!
       for (const k of lime) expect(a[k], k).toBe('#C6FF3D')

@@ -1,5 +1,5 @@
 import { execFile, execFileSync, type ChildProcess, type ExecFileOptions } from 'node:child_process'
-import { accessSync, constants } from 'node:fs'
+import { accessSync, constants, realpathSync, statSync } from 'node:fs'
 import { promisify } from 'node:util'
 import { delimiter } from 'node:path'
 import { slashPath } from '../shared/os'
@@ -93,9 +93,31 @@ export function inHost(cmd: string, args: string[], cwd?: string, login = false)
 export const wslEnv = (env: NodeJS.ProcessEnv, names: string[], paths: string[] = []) =>
   [env.WSLENV, ...names.filter((k) => env[k] !== undefined).map((k) => `${k}${paths.includes(k) ? '/p' : '/u'}`)].filter(Boolean).join(':')
 
+/**
+ * What Open may hand to the system: a repo can hold an artifact that opening would run (a .command, a program), and those
+ * are shown in their folder instead. As src-tauri/src/core.rs opens_as_document.
+ */
+const DOCS = /\.(html?|pdf|png|jpe?g|gif|webp|svg|bmp|tiff?|heic|avif|ico|md|markdown|txt|log|[ct]sv|jsonl?|ya?ml|toml|xml|css|diff|patch|docx?|xlsx?|pptx?|od[tsp]|rtf|epub|pages|numbers|key|mp4|mov|m4v|webm|mkv|mp3|m4a|wav|aac|flac|ogg|srt|vtt|excalidraw|drawio|fig)$/i
+export function opensAsDocument(path: string): boolean {
+  try {
+    const real = realpathSync(path)
+    return statSync(real).isDirectory() ? !/\.[^./\\]+$/.test(real) : DOCS.test(real)
+  } catch {
+    return false
+  }
+}
+
 const execP = promisify(execFile)
+/** git flags for checking out someone else's branch: a project whose hooks are in the repo (core.hooksPath=.husky) would run that branch's own. */
+export const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null']
 /** execFile, promised, in `cwd`; inside WSL the command is that Linux's (its git, its rg). Missing there: ENOENT, as here. */
 export async function execIn(cmd: string, args: string[], opts: ExecFileOptions = {}): Promise<{ stdout: string; stderr: string }> {
+  if (cmd === 'git') {
+    // looking at a repository must not run what it brings: a .git/config can name a program for fsmonitor, and a status
+    // or diff that rewrites the index calls a hook (only those two: rebase and others need the index they refresh)
+    if (args[0] === 'status' || args[0] === 'diff') opts = { ...opts, env: { ...(opts.env ?? process.env), GIT_OPTIONAL_LOCKS: '0' } }
+    args = ['-c', 'core.fsmonitor=false', ...args]
+  }
   const h = inHost(cmd, args, opts.cwd?.toString())
   try {
     return (await execP(h.cmd, h.args, { ...opts, ...(h.wsl ? { cwd: undefined } : {}), windowsHide: true, encoding: 'utf8' })) as { stdout: string; stderr: string }

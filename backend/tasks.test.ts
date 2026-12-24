@@ -69,7 +69,7 @@ describe('tasks', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: any) => {
       calls.push({ url, auth: init.headers.Authorization, body: init.body })
       const json = url.includes('/myself') ? { displayName: 'Gabriel' }
-        : url.includes('/search/jql') ? { issues: [{ key: 'RAD-91', fields: { summary: 'Dead letter alert', duedate: '2026-10-23', project: { name: 'Radhark' }, status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } }, priority: { name: 'High' }, issuetype: { name: 'Bug' } } }] }
+        : url.includes('/search/jql') ? { issues: [{ key: 'RAD-91', fields: { summary: 'Dead letter alert', duedate: '2026-10-23', project: { name: 'Initech' }, status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } }, priority: { name: 'High' }, issuetype: { name: 'Bug' } } }] }
         : url.includes('linear') && init.body.includes('viewer { name }') ? { data: { viewer: { name: 'Gabriel' } } }
         : { data: { viewer: { assignedIssues: { nodes: [{ identifier: 'PAY-7', title: 'Expense export', url: 'https://linear.app/x/PAY-7', dueDate: null, team: { name: 'Payments' } }] } } } }
       return { ok: true, status: 200, json: async () => json }
@@ -82,7 +82,7 @@ describe('tasks', () => {
     const r = await trackerIssues()
     expect(r.errors).toEqual({})
     expect(r.tasks).toEqual([
-      { key: 'j:acme.atlassian.net:RAD-91', source: 'jira', text: 'Dead letter alert', due: '2026-10-23', label: 'Radhark', ref: 'RAD-91', url: 'https://acme.atlassian.net/browse/RAD-91', mine: true, status: 'In Progress', priority: 'High', kind: 'Bug', doing: true, branch: 'feat/rad-91-dead-letter-alert' },
+      { key: 'j:acme.atlassian.net:RAD-91', source: 'jira', text: 'Dead letter alert', due: '2026-10-23', label: 'Initech', ref: 'RAD-91', url: 'https://acme.atlassian.net/browse/RAD-91', mine: true, status: 'In Progress', priority: 'High', kind: 'Bug', doing: true, branch: 'feat/rad-91-dead-letter-alert' },
       { key: 'n:PAY-7', source: 'linear', text: 'Expense export', due: undefined, label: 'Payments', ref: 'PAY-7', url: 'https://linear.app/x/PAY-7', mine: true },
     ])
     expect(calls.find((c) => c.url.includes('/search/jql'))!.url).toContain(encodeURIComponent('assignee = currentUser() AND resolution = Unresolved'))

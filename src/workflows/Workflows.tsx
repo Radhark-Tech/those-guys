@@ -54,9 +54,9 @@ function slackWhen(s: LoopSource): string {
   const where = s.channels?.length ? s.channels.map((c) => `#${c}`).join(', ') : 'Slack'
   const on = s.on ?? 'react'
   if (on === 'react') return s.who === 'me' ? t('I react with :{emoji}: in {where}', { emoji: s.emoji || 'robot_face', where }) : t('someone reacts with :{emoji}: in {where}', { emoji: s.emoji || 'robot_face', where })
-  if (on === 'mention') return t('someone mentions @Those guys in {where}', { where })
+  if (on === 'mention') return s.who !== 'anyone' ? t('I mention @Those guys in {where}', { where }) : t('someone mentions @Those guys in {where}', { where })
   if (on === 'message') return t('a new message lands in {where}', { where })
-  return t('someone messages Those guys')
+  return s.who !== 'anyone' ? t('I message Those guys') : t('someone messages Those guys')
 }
 /** What the recipe holds, to tell an edited form from the saved one. */
 /** A run's ticket, issue or PR ref; clicking it opens it where it lives (inside a row button, so it doesn't select the row). */
@@ -289,7 +289,7 @@ const TEMPLATES: Tpl[] = [
   { apps: ['github', 'slack'], name: t('Address review comments'), what: t('Changes asked for on your PRs get made and answered, and you hear what changed on Slack.'),
     w: (active) => ({ schedule: '0 */2 * * 1-5', projects: active ? [active] : [], prompt: 'Using gh, find my open PRs in this repo with unresolved review comments or changes requested. For each, check out its branch, make the requested changes, reply to each comment with what changed, and push. A comment that asks something you can\'t answer from the code: leave it and list it. If there are none, stop.', then: [{ id: 'dm', kind: 'slack', to: 'me', text: '{summary}' }] }) },
   { apps: ['slack', 'github'], name: t('Answer questions in #help'), what: t('When someone mentions the app in #help, an agent answers in the thread from your repo, changing nothing.'),
-    w: (active) => ({ source: { kind: 'slack', types: [], projects: [], on: 'mention', channels: ['help'], who: 'anyone' }, projects: active ? [active] : [], prompt: 'Answer the question in the Slack message from this repo\'s code and docs. Read only: change nothing. Be short, and link the files you used. If you can\'t tell, say what you\'d need to know.' }) },
+    w: (active) => ({ source: { kind: 'slack', types: [], projects: [], on: 'mention', channels: ['help'], who: 'anyone' }, mode: 'review', projects: active ? [active] : [], prompt: 'Answer the question in the Slack message from this repo\'s code and docs. Read only: change nothing. Be short, and link the files you used. If you can\'t tell, say what you\'d need to know.' }) },
   { apps: ['jira', 'github'], name: t('Jira bug to draft PR'), what: t('A bug assigned to you gets a test that reproduces it, a fix and a draft PR.'), w: fixTicket('jira') },
   { apps: ['linear', 'github'], name: t('Linear issue to draft PR'), what: t('An issue assigned to you gets a test that reproduces it, a fix and a draft PR.'), w: fixTicket('linear') },
   { apps: ['slack'], name: t('Meeting follow-ups'), what: t('After each meeting, its decisions, action items and open questions, as a Slack message to you.'),
@@ -1280,15 +1280,13 @@ function SlackWhen({ f, upd }: { f: Workflow; upd: (p: Partial<Workflow>) => voi
         </div>
       )}
       <Fld label={t('Start when')}>
-        <Seg value={on} pick={(v) => put({ on: v, ...(v === 'react' && !s.who ? { who: 'me' as const } : {}) })} options={[['react', t('I react with an emoji')], ['mention', t('Someone mentions it')], ['message', t('A new message')], ['dm', t('A DM to it')]]} />
+        <Seg value={on} pick={(v) => put({ on: v, who: s.who ?? 'me' })} options={[['react', t('I react with an emoji')], ['mention', t('Someone mentions it')], ['message', t('A new message')], ['dm', t('A DM to it')]]} />
       </Fld>
       {on === 'react' && <Fld label={t('Emoji')} hint={t('Its name in Slack, e.g. robot_face or eyes.')}><input className="mono" value={s.emoji ?? ''} placeholder="robot_face" onChange={(e) => put({ emoji: e.target.value.replace(/[:\s]/g, '') })} /></Fld>}
-      {(on === 'react' || on === 'message') && (
         <Fld label={on === 'react' ? t('Whose reaction counts') : t('Whose message counts')}>
-          <Seg value={s.who ?? 'anyone'} pick={(who) => put({ who })} options={[['me', t('Only mine')], ['anyone', t('Anyone’s')]]} />
+          <Seg value={s.who ?? 'me'} pick={(who) => put({ who })} options={[['me', t('Only mine')], ['anyone', t('Anyone’s')]]} />
           {s.who === 'me' && (slack?.me ? <MeLine>{t('“Me” is @{name} on Slack, from You', { name: slack.me.name })}</MeLine> : slack && <p className="hint"><button className="link" onClick={() => set({ slackSheet: true })}>{t('Say hi to it once, so it knows which are yours')}</button></p>)}
         </Fld>
-      )}
       {on !== 'dm' && (
         <Fld label={t('In')} hint={t('Only channels Those guys is in; empty: any of them. The message and who wrote it go to the agent, and the run answers in its thread.')}>
           <input value={csv(s.channels?.map((c) => `#${c}`))} placeholder="#bugs, #eng" onChange={(e) => put({ channels: fromCsv(e.target.value).map((c) => c.replace(/^#/, '').toLowerCase()) })} />

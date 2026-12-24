@@ -14,7 +14,8 @@ vi.mock('./agents/claude', () => ({ runClaude: vi.fn() }))
 vi.mock('./agents/codex', () => ({ runCodex: vi.fn() }))
 vi.mock('./chats', () => ({
   send: () => {},
-  getChat: (id: string) => ({ meta: id === 'plan-chat' ? { cwd: '/runs/x' } : undefined }),
+  untrustedIn: (m: any) => !!m.ask,
+  getChat: (id: string) => ({ meta: id === 'plan-chat' ? { cwd: '/runs/x' } : id === 'pr-chat' ? { cwd: '/reviews/1', ask: {} } : undefined }),
   createChat: (projectId: string, model: unknown, mode: string, extra: any) => {
     const meta = { id: `c${fake.created.length}`, projectId, model, mode, ...extra }
     fake.created.push(meta)
@@ -76,6 +77,11 @@ describe('saving and starting', () => {
     writeFileSync(join(fake.home, 'those-guys', 'teams', 'bad.md'), 'oops')
     expect(listTeams()[0]).toMatchObject({ id: 'bad', error: expect.stringMatching(/header/) })
     expect(() => startTeam('p1', 'bad')).toThrow(/gone or its file is broken/)
+  })
+  it('planned in a stranger’s pull request, it leaves that folder’s agent settings out too', () => {
+    const { id } = saveTeam({ ...team, id: '' })
+    expect(startTeam('p1', id, 'pr-chat')).toMatchObject({ cwd: '/reviews/1', untrusted: true })
+    expect(startTeam('p1', id, 'plan-chat').untrusted).toBeUndefined()
   })
   it("starts an orchestrator chat with a snapshot of the team, in the team's mode", () => {
     const saved = saveTeam({ ...team, id: '', model: { ...team.model, model: 'default' } })

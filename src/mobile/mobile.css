@@ -1,4 +1,4 @@
-/* The phone page. Tokens from src/styles/app.css; dense on purpose (design/phone.html). */
+/* The phone page. Tokens from src/styles/app.css; dense on purpose. */
 :root {
   color-scheme:light;
   --chrome:#EDEDED; --bg:#F5F5F5; --pane:#FFFFFF; --raised:#F0F0F0; --sunk:#FAFAFA; --line:#E5E5E5; --line2:#D1D1D1;

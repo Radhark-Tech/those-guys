@@ -12,6 +12,7 @@ vi.mock('../sidecar/host', () => ({ app: { packaged: false, resources: '/nowhere
 
 import { listen } from '../sidecar/rpc'
 import { createShell, writeShell, resizeShell, killShell, killOwnedBy, bufferOf, alive, busyShells, killAll, tailOf, onConflict, shellList } from './pty'
+import { SECRET } from './shellhook'
 import { SERVERS, startServer, sendToServer, stopProject, stopAllServers } from './lsp'
 
 /* ---------- the fake Rust shell on the other end of the sidecar's stdio ---------- */
@@ -151,7 +152,7 @@ describe('liveness and exit', () => {
     feed({ method: 'pty.created', params: { id: 'pty-rust', owner: 'p1', cmd: 'bun run dev' } })
     expect(await list()).toEqual([{ id: 'pty-rust', pid: 42, owner: 'p1', cmd: 'bun run dev' }])
     // the hook's sequence split across two chunks, as it can arrive
-    feed({ method: 'pty.data', params: { id: 'pty-rust', data: 'prompt$ \x1b]633;E;npm run ' } })
+    feed({ method: 'pty.data', params: { id: 'pty-rust', data: `prompt$ \x1b]633;E;${SECRET};npm run ` } })
     feed({ method: 'pty.data', params: { id: 'pty-rust', data: 'start\x07\r\n' } })
     expect((await list())[0].cmd).toBe('npm run start')
     feed({ method: 'pty.exit', params: { id: 'pty-rust' } })

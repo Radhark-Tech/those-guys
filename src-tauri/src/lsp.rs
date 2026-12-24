@@ -201,6 +201,12 @@ pub const SERVERS: &[Spec] = &[
     ),
 ];
 
+/// Whether a server just reads the files: the only ones for a project that isn't trusted (core::trusted), since the others
+/// run its code (rust-analyzer build.rs, ruby-lsp the Gemfile, ...). The same list is in backend/lsp.ts.
+pub fn reads_only(server_id: &str) -> bool {
+    ["typescript", "json", "css", "html", "yaml", "docker", "toml", "markdown"].contains(&server_id)
+}
+
 /// The servers for a language in a project (`root` None: one whose root can't be read here).
 pub fn servers_for(language: &str, root: Option<&Path>) -> Vec<&'static Spec> {
     SERVERS
@@ -497,6 +503,12 @@ mod tests {
                 s.id
             );
         }
+    }
+
+    #[test]
+    fn servers_that_run_the_projects_code_need_trust() {
+        assert!(!["rust", "ruby", "eslint", "python", "go", "java"].into_iter().any(super::reads_only));
+        assert_eq!(super::SERVERS.iter().filter(|s| super::reads_only(s.id)).count(), 8);
     }
 
     #[test]

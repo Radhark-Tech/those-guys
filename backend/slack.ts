@@ -346,11 +346,13 @@ export async function slackMessage(channel: string, ts: string): Promise<{ text:
   return m ? { text: String(m.text ?? ''), user: m.user, thread: m.thread_ts } : null
 }
 export const slackLink = (channel: string, ts: string) => api('chat.getPermalink', { channel, message_ts: ts }, { form: true }).then((r) => String(r.permalink), () => '')
-/** A reply in the thread of the message at `ts` (markdown, as Slack's mrkdwn). */
+/** An agent's words, which someone else's text may have steered: without Slack's `<!channel>`, `<!here>` and the like, so it can't ring everyone. */
+export const noPing = (s: string) => s.replace(/<!/g, '&lt;!')
 /** A message from the app: `to` 'me' is a DM to you (who said hi), else a channel the app is in (#releases). */
 export function postSlack(to: string, text: string) {
   const channel = to === 'me' ? saved()?.me?.id : to.replace(/^#/, '')
   if (!channel) throw new Error(t('Slack doesn’t know who you are yet: say hi to it once, from You → Slack.'))
   return api('chat.postMessage', { channel, text: mrkdwn(text), unfurl_links: false })
 }
-export const replyInThread = (channel: string, ts: string, text: string) => api('chat.postMessage', { channel, thread_ts: ts, text: mrkdwn(text), unfurl_links: false })
+/** A reply in the thread of the message at `ts` (markdown, as Slack's mrkdwn). */
+export const replyInThread = (channel: string, ts: string, text: string) => api('chat.postMessage', { channel, thread_ts: ts, text: mrkdwn(noPing(text)), unfurl_links: false })

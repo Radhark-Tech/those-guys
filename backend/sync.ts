@@ -6,15 +6,15 @@
 // don't find a repo around them. ponytail: git only; another backend (a bucket, a drive) would move this same folder.
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { promisify } from 'node:util'
-import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { appendFileSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { hostname } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import type { ChatMeta, LogEntry, Project, Provider, SyncStatus } from '../shared/types'
+import type { ChatMeta, LogEntry, PermissionMode, Project, Provider, SyncStatus } from '../shared/types'
 import { ARRIVED, deletedSessions, withoutDeletedLinks } from './sessionDelete'
 import { dataDir, load, save } from './store'
 import { getPrefs, setPrefs, type Prefs } from './look'
-import { home } from './workflows'
+import { beforeMerge, holdSynced, home } from './workflows'
 import { remoteKey } from './git'
 import { listAccounts, localAccountId } from './accounts'
 import * as chats from './chats'
@@ -26,9 +26,10 @@ import { t } from '../shared/i18n'
 const run = promisify(execFile)
 const MEETINGS = '_meetings' // meeting chats belong to no project
 const gitDir = () => join(dataDir(), 'sync.git')
+// symlinks: as plain files, or one in the repo would make this computer read (and push) or overwrite any file it points at
 // postBuffer: at git's default 1MB, an HTTPS push of the first sync (all chats) fails with HTTP 400 "remote end hung up"
 const git = async (...args: string[]) =>
-  (await run('git', ['--git-dir', gitDir(), '--work-tree', home(), '-c', 'core.autocrlf=false', '-c', 'core.quotepath=false', '-c', 'http.postBuffer=524288000', '-c', `user.name=${hostname()}`, '-c', 'user.email=sync@those-guys.app', ...args],
+  (await run('git', ['--git-dir', gitDir(), '--work-tree', home(), '-c', 'core.symlinks=false', '-c', 'core.autocrlf=false', '-c', 'core.quotepath=false', '-c', 'http.postBuffer=524288000', '-c', `user.name=${hostname()}`, '-c', 'user.email=sync@those-guys.app', ...args],
     { cwd: home(), timeout: 120_000, maxBuffer: 64 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, windowsHide: true })).stdout
 const errText = (e: any) => String(e?.stderr || e?.message || e).trim().split('\n').filter(Boolean).pop() ?? t('Sync failed')
 const readOr = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : null)
@@ -98,7 +99,10 @@ function metaFiles(): Map<string, string> {
 }
 
 // ponytail: the model's account id differs per computer, so a model change comes over with the chat's next turn (take)
-const META = ['title', 'titlePinned', 'mode', 'work', 'done'] as const
+// how much a chat may do (mode, work) is each computer's own
+const META = ['title', 'titlePinned', 'done'] as const
+/** A chat from another computer never starts out running without asking. */
+const calm = (m?: PermissionMode) => (m === 'bypassPermissions' || m === 'dontAsk' ? 'auto' : m)
 
 /** A file's last 4KB. */
 function tail(file: string, size: number) {
@@ -127,13 +131,14 @@ function reconcile(base: Map<string, string>, remoteLinks: Map<string, ChatMeta>
     const thereFile = join(root, rel.slice(0, -5) + '.jsonl')
     let meta: Meta, size: number
     try {
+      if (![join(root, rel), thereFile].every((f) => lstatSync(f).isFile())) continue // a link, from before links came as plain files
       meta = JSON.parse(readFileSync(join(root, rel), 'utf8'))
       size = statSync(thereFile).size
     } catch {
       continue
     }
     // ids and meeting ids become file names here
-    if (!/^[\w-]+$/.test(meta.id) || (meta.meetingId && !/^[\w-][\w.-]*$/.test(meta.meetingId))) continue
+    if (!/^[\w-]+$/.test(meta.id) || basename(rel, '.json') !== meta.id || typeof meta.title !== 'string' || typeof meta.model?.accountId !== 'string' || (meta.meetingId && !/^[\w-][\w.-]*$/.test(meta.meetingId))) continue
     if (deleted.has(meta.id)) continue
     const detached = withoutDeletedLinks(meta, deleted)
     if (detached !== meta) remoteLinks.set(meta.id, meta)
@@ -153,7 +158,7 @@ function reconcile(base: Map<string, string>, remoteLinks: Map<string, ChatMeta>
         continue
       }
     // rewrite even when theirs has none (an older version drops it): a stale token here would count as a new edit every time
-    const synced = { ...portable(meta), rewrite: meta.rewrite, model: { ...meta.model, accountId: localAccountId(meta.model.accountId) } } as Partial<ChatMeta>
+    const synced = { ...portable(meta), rewrite: meta.rewrite, model: { ...meta.model, accountId: localAccountId(meta.model.accountId) }, mode: mine?.mode ?? calm(meta.mode) ?? 'auto', work: mine ? mine.work : calm(meta.work) } as Partial<ChatMeta>
     // meta the other computer changed since the last sync (a rename, done), its log changed or not: theirs wins
     let was: Partial<Meta> | null = null
     try {
@@ -288,6 +293,10 @@ async function ensureRepo(url: string) {
 
 async function commit(msg: string) {
   await git('add', '-A')
+  // the recordings stay out whatever a .gitignore from the repo says
+  await git('rm', '-r', '-q', '--force', '--cached', '--ignore-unmatch', '--', ':(glob)meetings/*/audio*')
+  const own = (await git('ls-files', '-z')).split('\0').filter((f) => f && refused(f))
+  for (let i = 0; i < own.length; i += 200) await git('rm', '-q', '--force', '--cached', '--ignore-unmatch', '--', ...own.slice(i, i + 200).map((f) => `:(literal)${f}`))
   if (await git('diff', '--cached', '--quiet').then(() => true, () => false)) return
   await git('commit', '-q', '-m', msg)
 }
@@ -300,10 +309,30 @@ async function mergeTasks() {
   await git('add', '--', 'tasks.json')
 }
 
+/** A folder's name as a disk may read it: `Worktrees`, or Windows' `worktrees.` and `WORKTR~1`, is `worktrees` too. */
+const fold = (s: string) => s.normalize('NFKC').replace(/\p{Cf}/gu, '').toUpperCase().toLowerCase()
+/**
+ * What sync neither sends nor takes: folders with code this computer works on, and settings of agents and tools, which run
+ * programs and which Claude Code reads from every folder above the one it's in. Hidden files are all left out but the
+ * app's and git's own; what Desk made (quick/.those-guys) and chats are only files to look at.
+ */
+export function refused(path: string): boolean {
+  const names = path.split('/').map((s) => fold(s).replace(/[. ]+$/, ''))
+  if (/^(worktrees|reviews|workspaces)$|~\d/.test(names[0])) return true
+  if (names[0] === 'chats' || (names[0] === 'quick' && names[1] === '.those-guys')) return false // a chat's folder is its repo's name, maybe .github
+  return names.some((n) => (n.startsWith('.') && !/^\.(gitignore|gitattributes|ds_store|those-guys)$/.test(n)) || /^(opencode\.jsonc?|_agents?|[^.]{1,6}~\d+(\..{1,3})?)$/.test(n))
+}
 /** The other computers' commits. Both changed one file: theirs wins, ours stays beside it as <file>.<computer>.conflict (a chat's, as a fork). */
 async function merge() {
   await git('fetch', '-q', 'origin')
   if (!(await git('rev-parse', '--verify', '-q', 'origin/main').catch(() => ''))) return // an empty repo
+  // refused files could only be planted, unless an older version sent them (gitlinks, mode 160000, or as both sides had them:
+  // commit() took them out here, so the merge does too)
+  const suspects = async (ref: string) => (await git('ls-tree', '-r', '-z', ref)).split('\0').filter((l) => l && !l.startsWith('160000') && refused(l.slice(l.indexOf('\t') + 1)))
+  const theirs = await suspects('origin/main')
+  const base = theirs.length ? await git('merge-base', 'HEAD', 'origin/main').then((x) => suspects(x.trim()), () => []) : []
+  const planted = theirs.find((l) => !base.includes(l))
+  if (planted) throw new Error(t('The sync repo has {file}, which this app never puts there. Remove it from the repo to sync again.', { file: planted.slice(planted.indexOf('\t') + 1) }))
   try {
     await git('merge', '-q', '--no-edit', '--allow-unrelated-histories', 'origin/main')
   } catch {
@@ -338,7 +367,8 @@ export function syncNow(): Promise<void> {
       for (let i = 0; ; i++) {
         const base = metaFiles()
         const was = readOr(settingsFile())
-        await merge()
+        beforeMerge()
+        await merge().finally(holdSynced) // also when it stops halfway: they're on disk
         const remoteLinks = new Map<string, ChatMeta>()
         reconcile(base, remoteLinks)
         syncSettings(was)
@@ -346,6 +376,7 @@ export function syncNow(): Promise<void> {
         writeMachine()
         await commit(`${hostname()} ${new Date().toISOString().slice(0, 16)}`)
         if (!(await ahead())) break
+        await stillPrivate(remoteKey(cfg.url))
         try {
           await git('push', '-q', 'origin', 'HEAD:main')
           break
@@ -446,6 +477,16 @@ async function assertPrivate(key: string) {
     throw new Error(e?.code === 'ENOENT' ? t('Needs the GitHub CLI to check the repo is private: install gh and run gh auth login.') : t("Can't check that {repo} is private: {error}", { repo, error: errText(e) }))
   })
   if (priv !== 'true') throw new Error(t('{repo} is public. Chats can hold secrets: use a private repo.', { repo }))
+}
+
+let checked = 0
+/** Before a push, hourly: a repo made public since. Only a clear answer stops it, as it was private when it was picked; no answer (gh signed out, offline) is asked again at the next push. */
+async function stillPrivate(key: string | null) {
+  if (!key?.startsWith('github.com/') || Date.now() - checked < 3600_000) return
+  const repo = key.split('/').slice(1, 3).join('/')
+  const priv = await gh('repo', 'view', repo, '--json', 'isPrivate', '-q', '.isPrivate').catch(() => '')
+  if (priv === 'false') throw new Error(t('{repo} is public. Chats can hold secrets: use a private repo.', { repo }))
+  if (priv === 'true') checked = Date.now()
 }
 
 /** Sync on, with this repo (it must answer), or off with ''. The synced folder stays either way. */

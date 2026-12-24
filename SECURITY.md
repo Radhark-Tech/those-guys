@@ -1,0 +1,28 @@
+# Security
+
+## Report a vulnerability
+
+Please don't open a public issue. Report it privately on GitHub: this repository's **Security** tab, then **Report a vulnerability**.
+
+Include the app version, your OS, the steps to reproduce it and what an attacker gains. Leave out real tokens and private chats.
+
+We aim to reply within 5 business days, and to agree with you on when the details go public.
+
+## Supported versions
+
+Only the [latest release](https://github.com/Radhark-Tech/those-guys/releases/latest) gets security fixes.
+
+## What the app can do
+
+those guys runs coding agents and shells on your computer, with your user's permissions. A command you typed or approved doing what it says is not a vulnerability. These are the boundaries we care about:
+
+- **Permission modes and prompts**: an agent acting beyond the mode the chat is in, or without the approval it needs.
+- **Untrusted content**: a pull request, repository, issue, web page or message that runs code or gets at data without the user agreeing to it.
+- **Tokens**: integration tokens are encrypted on disk with a key kept in the system keychain. Anything that leaks them, to logs, chats or another program, counts.
+- **Someone else's code**: in a pull request's checkout, agents don't load the hooks, MCP servers or settings that come with it, and git runs none of its hooks. The same goes for a project you open or clone until you say you trust it; its linters and the language servers that would run its code stay off too. Git still reads the `.git/config` of a folder you open, so don't open one that came with its `.git` from someone you don't trust.
+- **Local sockets**: on macOS and Linux, the app's MCP sockets accept only the current user, and not from inside an agent's sandbox. Windows' pipe has no sandbox check yet.
+- **Sync**: whoever can push to your sync repository can change your chats, notes and what your loops remember. Workflows that arrive from it stay off until you turn them on.
+- **Phone access**: traffic between phone and computer is end-to-end encrypted, but whoever runs the relay serves the phone's page and has to be trusted. See [relay/README.md](relay/README.md).
+- **Updates**: anything that makes the app install a build we didn't publish.
+
+Bugs in Claude Code, Codex or another agent's CLI belong to their own projects, unless the way the app uses them causes the problem.

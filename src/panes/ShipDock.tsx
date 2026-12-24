@@ -112,7 +112,7 @@ function ReviewAgain({ chatId, pr, readOnly, onDone }: { chatId: string; pr: num
           <label key={a.id} className="who">
             <input type="checkbox" checked={on.includes(a.id)} onChange={(e) => setOn(e.target.checked ? [...on, a.id] : on.filter((x) => x !== a.id))} />
             <i style={{ background: `var(${acctColor(a.id)})` }} />
-            <b>{AGENT_NAME[a.provider].replace(' Code', '')}</b>
+            <b>{AGENT_NAME[a.provider]}</b>
             <span>{modelLabel({ ...m, effort: '' })}</span>
             {a.id === meta.model.accountId && <em>{t('this chat')}</em>}
           </label>

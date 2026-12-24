@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // chats, in memory: metas, logs, which are busy, what was sent
 const fake = vi.hoisted(() => ({ metas: {} as Record<string, any>, logs: {} as Record<string, any[]>, busy: new Set<string>(), sent: [] as [string, string][], n: 0 }))
 vi.mock('./chats', () => ({
+  untrustedIn: (m: any) => !!m.untrusted,
   getChat: (id: string) => ({ meta: fake.metas[id], entries: (fake.logs[id] ??= []), busy: fake.busy.has(id) }),
   isBusy: (id: string) => fake.busy.has(id),
   createChat: (projectId: string, model: unknown, mode: string, extra: any) => {

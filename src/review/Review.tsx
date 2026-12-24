@@ -1,6 +1,7 @@
 import { hot, hint } from '../shortcuts'
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import DOMPurify from 'dompurify'
+import { sanitize } from '../html'
 import { marked } from 'marked'
 import { useApp, get, set, acct, acctLogo, modelLabel, defaultModel, effortLabel, toast, ago, SideCtx, useVisible, type Side as WinSide } from '../state/store'
 import { refreshPrs, openPr, loadChat, addProject, prFilter, setPrFilter, followUpPr, splitSide, closeSide, type PrFilter } from '../state/actions'
@@ -102,7 +103,7 @@ const external = (e: MouseEvent) => {
 }
 /** Markdown as GitHub writes it (the PR's description, a comment), sanitized. */
 function Md({ text }: { text: string }) {
-  const html = useMemo(() => DOMPurify.sanitize(marked.parse(text, { gfm: true, async: false }) as string), [text])
+  const html = useMemo(() => sanitize(marked.parse(text, { gfm: true, async: false }) as string), [text])
   return <div className="mdbody" onClick={external} dangerouslySetInnerHTML={{ __html: html }} />
 }
 const NO_AGY: Provider[] = ['antigravity']
@@ -1266,7 +1267,9 @@ function Sketch({ html, title, note, themed, className = '' }: { html: string; t
     addEventListener('keydown', esc)
     return () => removeEventListener('keydown', esc)
   }, [big])
-  const doc = themed ? `<style>:root{color-scheme:${dark ? 'dark' : 'light'};${PALETTE[dark ? 'dark' : 'light']}}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif}</style>${html}` : html
+  // nothing loads from outside it: an image's address could carry what the agent read
+  const only = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`
+  const doc = themed ? `${only}<style>:root{color-scheme:${dark ? 'dark' : 'light'};${PALETTE[dark ? 'dark' : 'light']}}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif}</style>${html}` : only + html
   const frame = (large: boolean) => (
     <figure className={`rprev ${className}`} {...(large ? { role: 'dialog', 'aria-modal': true, 'aria-label': title } : {})}>
       <figcaption>

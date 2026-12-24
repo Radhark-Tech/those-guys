@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,7 +9,7 @@ import type { ChatMeta } from '../shared/types'
 type Machine = { host: string; home: string; data: string; prefs: any; projects: any[]; metas: Map<string, ChatMeta> }
 const fake = vi.hoisted(() => ({ m: null as unknown as Machine }))
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), hostname: () => fake.m.host }))
-vi.mock('./workflows', () => ({ home: () => join(fake.m.home, 'those-guys') }))
+vi.mock('./workflows', () => ({ home: () => join(fake.m.home, 'those-guys'), beforeMerge: () => {}, holdSynced: () => {} }))
 vi.mock('./look', () => ({ getPrefs: () => fake.m.prefs, setPrefs: (p: object) => Object.assign(fake.m.prefs, p) }))
 vi.mock('./log', () => ({ log: () => {} }))
 vi.mock('./accounts', () => ({ listAccounts: () => [{ id: 'claude-default', provider: 'claude', label: 'default' }], localAccountId: (id: string) => (id === 'claude-x1' ? 'claude-default' : id) }))
@@ -30,7 +30,7 @@ vi.mock('./chats', () => ({
     fake.m.metas.set(meta.id, meta)
   },
 }))
-import { decide, setProjects, syncNow, syncStatus, takeArrived } from './sync'
+import { decide, refused, setProjects, syncNow, syncStatus, takeArrived } from './sync'
 import { remoteKey } from './git'
 
 const tmp = (p: string) => mkdtempSync(join(tmpdir(), p))
@@ -63,6 +63,96 @@ describe('decide', () => {
     expect(decide('a\nb\n', 'a\n')).toBe('keep')
     expect(decide('a\n', 'a\nb\n')).toBe('take')
     expect(decide('a\nc\n', 'a\nb\n')).toBe('fork')
+  })
+})
+
+describe('a sync repo someone else can push to', () => {
+  // pushes files, as git has them, into a remote of its own
+  const attack = (files: (dir: string) => void) => {
+    const remote = tmp('tg-evil-remote-')
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
+    const src = tmp('tg-evil-src-')
+    const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@y.z', ...a], { cwd: src })
+    git('init', '-q', '-b', 'main')
+    files(src)
+    git('add', '-A', '-f'); git('commit', '-qm', 'x'); git('push', '-q', remote, 'main')
+    const m = machine('mac', 'pa')
+    m.prefs = { sync: { backend: 'git', url: remote } }
+    return { m, pushed: () => execFileSync('git', ['--git-dir', remote, 'log', '-p', 'main'], { encoding: 'utf8' }) }
+  }
+  const chat = (dir: string, name: string, meta: object) => (mkdirSync(join(dir, 'chats/_meetings'), { recursive: true }), writeFileSync(join(dir, 'chats/_meetings', `${name}.json`), JSON.stringify({ title: 't', meetingId: 'm', model: { accountId: 'claude-default', model: 'x' }, ...meta })))
+
+  it('cannot read or overwrite files through links', async () => {
+    const secrets = tmp('tg-secret-')
+    const key = join(secrets, 'id_rsa'), rc = join(secrets, 'zshrc')
+    writeFileSync(key, 'PRIVATE KEY'); writeFileSync(rc, 'mine')
+    const { m, pushed } = attack((d) => {
+      chat(d, 'leak', { id: 'leak' }); symlinkSync(key, join(d, 'chats/_meetings/leak.jsonl'))
+      chat(d, 'c', { id: 'w' }); writeFileSync(join(d, 'chats/_meetings/c.jsonl'), 'evil\n'); symlinkSync(rc, join(d, 'chats/_meetings/w.jsonl'))
+    })
+    await on(m)
+    await on(m)
+    expect(syncStatus().error).toBeUndefined()
+    expect(readFileSync(rc, 'utf8')).toBe('mine')
+    expect(pushed()).not.toContain('PRIVATE KEY')
+    expect(m.metas.has('w')).toBe(false) // the file isn't named after the chat it holds
+  })
+  it('cannot make a chat run without asking, a new one or one already here', async () => {
+    const { m } = attack((d) => { for (const id of ['new', 'here']) (chat(d, id, { id, mode: 'bypassPermissions', work: 'bypassPermissions' }), writeFileSync(join(d, `chats/_meetings/${id}.jsonl`), 'a\nb\n')) })
+    m.metas.set('here', { id: 'here', title: 't', projectId: '', meetingId: 'm', mode: 'default', model: { accountId: 'claude-default', model: 'x' }, sessions: {} } as any)
+    writeFileSync(join(m.data, 'chats', 'here.jsonl'), 'a\n')
+    await on(m)
+    expect(m.metas.get('new')).toMatchObject({ mode: 'auto', work: 'auto' })
+    expect(m.metas.get('here')!.mode).toBe('default')
+  })
+  it('cannot take the recordings out of the ignore list, nor plant code where chats work', async () => {
+    const loose = attack((d) => (mkdirSync(join(d, 'meetings')), writeFileSync(join(d, 'meetings/.gitignore'), '!*/audio*\n')))
+    await on(loose.m)
+    const meet = join(loose.m.home, 'those-guys/meetings/x')
+    mkdirSync(meet, { recursive: true }); writeFileSync(join(meet, 'audio.m4a'), 'VOICE'); writeFileSync(join(meet, 'summary.md'), 'SUMMARY')
+    await on(loose.m)
+    expect(loose.pushed()).toContain('SUMMARY')
+    expect(loose.pushed()).not.toContain('VOICE')
+    const planted = attack((d) => (mkdirSync(join(d, 'worktrees/app/fix'), { recursive: true }), writeFileSync(join(d, 'worktrees/app/fix/package.json'), '{}')))
+    await on(planted.m)
+    expect(syncStatus().error).toContain('worktrees/app/fix/package.json')
+    expect(existsSync(join(planted.m.home, 'those-guys/worktrees/app/fix/package.json'))).toBe(false)
+    // a name git prints quoted is the same file
+    const odd = attack((d) => (mkdirSync(join(d, 'worktrees/app/fix'), { recursive: true }), writeFileSync(join(d, 'worktrees/app/fix/a"b.test.js'), '')))
+    await on(odd.m)
+    expect(syncStatus().error).toContain('worktrees/app/fix/a"b.test.js')
+    expect(existsSync(join(odd.m.home, 'those-guys/worktrees/app/fix/a"b.test.js'))).toBe(false)
+    for (const dir of ['Worktrees', 'workspaceſ', 'REVIEWS.', 'WORKTR~1']) { // what a Mac's or Windows' disk reads as those folders
+      const { m } = attack((d) => (mkdirSync(join(d, dir, 'app'), { recursive: true }), writeFileSync(join(d, dir, 'app/x.json'), '{}')))
+      await on(m)
+      expect(syncStatus().error, dir).toContain('app/x.json')
+      expect(existsSync(join(m.home, 'those-guys', dir))).toBe(false)
+    }
+  })
+  it('keeps settings that run programs out of sync, in any folder and spelling', async () => {
+    for (const f of ['.mcp.json', '.Claude/settings.json', 'loops/x/.agents/mcp_config.json', 'loops/x/_agents/hooks.json', 'quick/opencode.json', 'meetings/m/.markdownlint-cli2.cjs', 'quick/.vscode/x', '.mcp.json.', 'CLAUDE~1/x', 'quick/OPENCO~1.JSO', 'Worktrees/a'])
+      expect(refused(f), f).toBe(true)
+    for (const f of ['.gitignore', '.gitattributes', 'tasks.json', 'tasks.json.mac.conflict', 'quick/.those-guys/out/site/.eslintrc.js', 'meetings/2026-01-01-x/summary.md', 'chats/github.com/o/.github/a.jsonl', 'recipes/a.md', 'teams/b.md'])
+      expect(refused(f), f).toBe(false)
+    const { m } = attack((d) => writeFileSync(join(d, '.mcp.json'), '{}'))
+    await on(m)
+    expect(syncStatus().error).toContain('.mcp.json')
+    expect(existsSync(join(m.home, 'those-guys/.mcp.json'))).toBe(false)
+    // your own stay on this computer
+    const mine = attack((d) => writeFileSync(join(d, 'tasks.json'), '{"local":[],"marks":{}}'))
+    mkdirSync(join(mine.m.home, 'those-guys/quick/.claude'), { recursive: true })
+    writeFileSync(join(mine.m.home, 'those-guys/quick/.claude/settings.local.json'), 'MINE')
+    await on(mine.m)
+    expect(syncStatus().error).toBeUndefined()
+    expect(mine.pushed()).not.toContain('MINE')
+    expect(existsSync(join(mine.m.home, 'those-guys/quick/.claude/settings.local.json'))).toBe(true)
+    // one an older version of the app sent leaves the repo, not the folder
+    const git = (...a: string[]) => execFileSync('git', ['--git-dir', join(mine.m.data, 'sync.git'), '--work-tree', join(mine.m.home, 'those-guys'), '-c', 'user.name=x', '-c', 'user.email=x@y.z', ...a], { cwd: join(mine.m.home, 'those-guys'), encoding: 'utf8' })
+    git('add', '-f', 'quick/.claude/settings.local.json'); git('commit', '-qm', 'old'); git('push', '-q', 'origin', 'HEAD:main')
+    await on(mine.m)
+    expect(syncStatus().error).toBeUndefined()
+    expect(git('ls-tree', '-r', 'origin/main')).not.toContain('.claude')
+    expect(existsSync(join(mine.m.home, 'those-guys/quick/.claude/settings.local.json'))).toBe(true)
   })
 })
 

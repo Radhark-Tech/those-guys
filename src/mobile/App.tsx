@@ -1,5 +1,5 @@
 // The phone page: Home (what needs you, what's working, today's meetings, open tasks), then Chats, Files, Meetings and
-// Tasks; one chat at a time. Dense on purpose: a phone shows a lot at once (design/phone.html).
+// Tasks; one chat at a time. Dense on purpose: a phone shows a lot at once.
 import { remainingText, remainingImages } from './draft'
 import { answerArgs, AsyncQuestion, useQuestionDrafts } from '../AsyncQuestion'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'

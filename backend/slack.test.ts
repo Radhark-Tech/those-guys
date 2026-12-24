@@ -5,7 +5,7 @@ vi.mock('../sidecar/host', () => ({
 }))
 const saved = vi.hoisted(() => ({ v: null as any }))
 vi.mock('./store', () => ({ load: (_n: string, f: unknown) => saved.v ?? f, save: (_n: string, v: unknown) => void (saved.v = v) }))
-import { connectSlack, listenSlack, mrkdwn, onSlackEvent, postCard, postFile, slackPeople, slackStatus, stopListening, waitHi, type SlackEvent } from './slack'
+import { connectSlack, listenSlack, mrkdwn, noPing, onSlackEvent, postCard, postFile, slackPeople, slackStatus, stopListening, waitHi, type SlackEvent } from './slack'
 import { withoutSnapshots } from '../shared/types'
 
 type Call = { method: string; auth?: string; body: any }
@@ -27,13 +27,17 @@ beforeEach(() => {
   saved.v = null
 })
 
+it('an agent’s words can’t ring a whole channel', () => {
+  expect(noPing('done <!channel> <@U1> <https://x|y>')).toBe('done &lt;!channel> <@U1> <https://x|y>')
+})
+
 describe('slack', () => {
   it('keeps a checked bot token encrypted and refuses anything else', async () => {
     await expect(connectSlack('xoxp-user')).rejects.toThrow(/xoxb-/)
-    fakeSlack({ 'auth.test': { ok: true, team: 'Radhark' } })
-    expect(await connectSlack(' xoxb-123 ')).toEqual({ team: 'Radhark' })
+    fakeSlack({ 'auth.test': { ok: true, team: 'Initech' } })
+    expect(await connectSlack(' xoxb-123 ')).toEqual({ team: 'Initech' })
     expect(saved.v.token).not.toContain('xoxb-123')
-    expect(await slackStatus()).toMatchObject({ team: 'Radhark', listening: false })
+    expect(await slackStatus()).toMatchObject({ team: 'Initech', listening: false })
   })
 
   it('posts the card, waits out an image Slack hasn’t processed, and threads the summary', async () => {

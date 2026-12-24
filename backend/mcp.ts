@@ -1,6 +1,7 @@
 // Lets an outside agent (Claude Code in a terminal) drive the app over MCP.
 // Main listens on a Unix socket in userData; the client connects through `nc -U`, so there's no bridge to ship.
 // Windows has no `nc -U`: a named pipe, and the sidecar's own exe (`--relay <pipe>`, see sidecar/main.ts) relays stdio to it.
+// An agent in a sandbox can't connect: these tools would run its commands outside it (peer.ts).
 // Answering permission prompts is deliberately not a tool: an agent must never approve another agent's actions.
 // Turning control off drops every connected client; a tool call already running finishes, nothing new starts.
 import { createServer, type Server, type Socket } from 'node:net'
@@ -21,6 +22,7 @@ import { listTasks } from './tasks'
 import * as workflows from './workflows'
 import { accountsWithModels, getAccount } from './accounts'
 import { isWin } from './platform'
+import { sandboxed } from './peer'
 import { shq } from '../shared/os'
 
 // one pipe per data folder, so a second instance (TG_USER_DATA) doesn't collide
@@ -284,6 +286,7 @@ const socks = new Set<Socket>()
 function serve(path: string, d: Deps, socks: Set<Socket>, cli = false) {
   if (!isWin) rmSync(path, { force: true }) // left over from a crash
   const srv = createServer((sock) => {
+    if (sandboxed(sock)) return void sock.destroy()
     socks.add(sock)
     const mcp = build(d, () => socks.has(sock), cli)
     mcp.connect(new StdioServerTransport(sock, sock)).catch(() => sock.destroy())

@@ -25,7 +25,7 @@ class App extends EventEmitter {
   ready() { return this.up ? Promise.resolve() : new Promise<void>((ok) => this.waiting.push(ok)) }
   /** Asks to quit: the handler of `onQuit` may say no (it asks the person first). */
   quit() { tell('app.requestQuit') }
-  /** Windows: runs this installer once the app has quit (an update). */
+  /** Windows: runs this installer once the app has quit. Not used until the Windows builds are signed (backend/update.ts). */
   installOnExit(path: string) { return host('app.installOnExit', { path }) }
   /** Quits now, whatever. */
   exit(code = 0) { tell('app.exit', { code }) }
