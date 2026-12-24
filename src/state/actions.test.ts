@@ -27,7 +27,7 @@ vi.mock('../panes/terms', () => ({ disposeTerm: () => {} }))
 vi.mock('../look', () => ({ loadLook: async () => {} }))
 vi.mock('./mcp', () => ({ answerMcp: () => {} }))
 vi.mock('../panes/AgentMark', () => ({ AgentLogo: () => null, AgentMark: () => null }))
-import { addPane, boot, deleteSession, toggleFavorite, focusSide, hydrateMeeting, loadChat, loadWs, moveTab, onEvent, startMeeting } from './actions'
+import { addPane, boot, deleteDeskChat, deleteSession, toggleFavorite, focusSide, hydrateMeeting, inList, loadChat, loadWs, moveTab, newDeskChat, onEvent, openQuick, startMeeting } from './actions'
 import { drafts, parseWs, get, set, useApp, sideSid, isDraft, type AppState, type Workspace } from './store'
 
 const sess = (id: string) => ({ id, name: id, panes: [], tree: null, focus: null })
@@ -413,5 +413,55 @@ describe('project session favorites and permanent deletion', () => {
     expect(get().chats.lead.queue).toHaveLength(1)
     expect(drafts.has('worker')).toBe(true)
     expect(get().toast).toContain('denied')
+  })
+})
+
+describe('Desk list folders', () => {
+  const meta = (desk: object) => ({ id: 'c', desk }) as any
+  it("lists a collection's archived chats below it, so opening one keeps the folder", () => {
+    expect(inList(meta({ collection: 'k', archived: true }), 'k')).toBe(true)
+    expect(inList(meta({ collection: 'k', archived: true }), 'all')).toBe(true)
+    expect(inList(meta({ collection: 'k', archived: true }), 'archived')).toBe(true)
+    expect(inList(meta({ collection: 'other', archived: true }), 'k')).toBe(false)
+    expect(inList(meta({ collection: 'k' }), 'archived')).toBe(false)
+  })
+  it('opens the Desk on the collection left open, on its newest chat', async () => {
+    const chat = (id: string, desk: object) => ({ meta: { id, desk }, entries: [] })
+    set({ quick: ['x', 'y'], chats: { x: chat('x', {}), y: chat('y', { collection: 'k' }) } as any, quickSel: 'x', deskFolder: 'k' })
+    await openQuick()
+    expect(get()).toMatchObject({ view: 'quick', quickSel: 'y', deskFolder: 'k' })
+  })
+  it('drops a deleted Desk chat only once the backend confirms it', async () => {
+    const chat = (id: string) => ({ meta: { id, desk: { archived: true } }, entries: [] })
+    set({ quick: ['x', 'y'], chats: { x: chat('x'), y: chat('y') } as any, quickSel: 'x' })
+    call.mockRejectedValueOnce(new Error('denied'))
+    await deleteDeskChat('x')
+    expect(get()).toMatchObject({ quick: ['x', 'y'], quickSel: 'x' })
+    expect(get().toast).toContain('denied')
+    call.mockResolvedValueOnce({ removed: ['x'] })
+    await deleteDeskChat('x')
+    expect(call).toHaveBeenLastCalledWith('desk:delete', 'x')
+    expect(get()).toMatchObject({ quick: ['y'], quickSel: null })
+    expect(get().chats.x).toBeUndefined()
+  })
+  it('holds the queue of a working Desk chat while it is deleted', async () => {
+    const x = { meta: { id: 'q', projectId: 'quick', desk: { archived: true } }, entries: [], busy: true, queue: [{ text: 'later', imgs: [] }] }
+    set({ quick: ['q'], chats: { q: x } as any })
+    let fail!: (e: Error) => void
+    call.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+    const deleting = deleteDeskChat('q')
+    onEvent('chat:busy', { chatId: 'q', busy: false })
+    expect(get().chats.q.queue).toHaveLength(1)
+    fail(new Error('denied'))
+    await deleting
+    expect(get().chats.q.queue).toHaveLength(1)
+  })
+  it('leaves Archived for a new chat, so coming back to the Desk reopens it', async () => {
+    const old = { meta: { id: 'old', desk: { archived: true } }, entries: [] }
+    set({ quick: ['old'], chats: { old } as any, quickSel: 'old', deskFolder: 'archived' })
+    call.mockResolvedValueOnce({ id: 'new', projectId: 'quick' })
+    await newDeskChat('', { accountId: 'a', model: 'm', effort: 'low' })
+    await openQuick()
+    expect(get()).toMatchObject({ quickSel: 'new', deskFolder: 'all' })
   })
 })

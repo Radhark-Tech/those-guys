@@ -738,8 +738,17 @@ export function deletedChats(ids: string[]) {
 
 export const retryDeletedLogs = () => retryCleanup(all())
 
-export async function deleteSession(pid: string, sessionId: string, requested: string[]) {
-  const ids = ownedChats(pid, sessionId, requested, all())
+export const deleteSession = (pid: string, sessionId: string, requested: string[]) =>
+  deleteOwned(pid, () => ownedChats(pid, sessionId, requested, all()))
+/** A Desk chat has no session or team around it: it goes alone. */
+export const deleteDeskChat = (id: string) =>
+  deleteOwned(QUICK, () => {
+    if (!Object.hasOwn(all(), id) || all()[id].projectId !== QUICK) throw new Error(t('That chat no longer exists.'))
+    return [id]
+  })
+
+async function deleteOwned(pid: string, owned: () => string[]) {
+  const ids = owned()
   if (!ids.length) return { removed: [] }
   if (ids.some((id) => deleting.has(id))) throw new Error(t('That chat no longer exists.'))
   let finish!: () => void
@@ -760,7 +769,7 @@ export async function deleteSession(pid: string, sessionId: string, requested: s
     await Promise.all(stopped)
     await flushAppends()
     // A pane or a team may have changed while its agent was stopping.
-    const now = ownedChats(pid, sessionId, requested, all())
+    const now = owned()
     if (now.length !== ids.length || now.some((id) => !ids.includes(id))) throw new Error(t('The session changed. Please try again.'))
     return removeLocal(pid, ids, all(), () => {
       // A surviving worker can still be waiting on a prompt displayed in the deleted lead.

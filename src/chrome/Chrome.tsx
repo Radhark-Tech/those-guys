@@ -2,7 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEven
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { useApp, set, get, curSession, isDraft, acctColor, acctLogo, acctName, shown, toast, tabsOf, limitsOf, sideSid, sideSession, SideCtx, type ChatState } from '../state/store'
-import { addProject, showProject, closeProject, openProject, splitProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, toggleFavorite, deleteSession, duplicateSession, renameSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick, send, deskArchived, inFolder, organizeDesk, saveCollections } from '../state/actions'
+import { addProject, showProject, closeProject, openProject, splitProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, toggleFavorite, deleteSession, duplicateSession, renameSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick, send, deskArchived, inList, organizeDesk, saveCollections, deleteDeskChat } from '../state/actions'
 import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, noAutocorrect, type MenuItem } from '../ui'
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../shared/types'
 import { call, errText, isWin, kbd, OS } from '../api'
@@ -591,12 +591,8 @@ export function SessionList({ pid }: { pid: string }) {
     openMenu(x, y, [
       { icon: FORK_ICON, label: t('Duplicate session'), onClick: () => void duplicateSession(pid, id) },
       { sep: true },
-      { icon: <Stroke d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />, label: t('Delete permanently'), danger: true,
-        onClick: () => confirmDlg({
-          title: t('Delete “{name}” permanently?', { name: shown(name) }),
-          body: t('This will permanently delete the session and its local history. This action can’t be undone.'),
-          yes: t('Delete permanently'), cancelFirst: true, onYes: () => deleteSession(pid, id, visible),
-        }) },
+      { icon: <Stroke d={TRASH} />, label: t('Delete permanently'), danger: true,
+        onClick: () => confirmDelete(shown(name), t('This will permanently delete the session and its local history. This action can’t be undone.'), () => deleteSession(pid, id, visible)) },
     ])
   }
   const setFold = (shut: boolean) => {
@@ -692,12 +688,13 @@ export function QuickList() {
   const folder = useApp((s) => s.deskFolder)
   const [q, setQ] = useState('')
   const [renaming, setRenaming] = useState<string | null>(null)
+  const [archShut, setArchShut] = useState(() => localStorage.getItem('tg.archShut') === '1')
   const needle = q.trim().toLowerCase()
   const hit = (c: ChatState) => !needle || [c.meta.title, ...c.entries.map((e) => ('text' in e && typeof e.text === 'string' ? e.text : ''))].some((s) => s.toLowerCase().includes(needle))
   const rows = ids.flatMap((id) => {
     const c = chats[id]
     // a new one shows while it's open; a folder's archived ones show below it
-    if (!c || (!c.entries.some((e) => e.t === 'user') && id !== sel) || !(inFolder(c.meta, folder) || inFolder({ ...c.meta, done: false, desk: { ...c.meta.desk, archived: false } }, folder)) || !hit(c)) return []
+    if (!c || (!c.entries.some((e) => e.t === 'user') && id !== sel) || !inList(c.meta, folder) || !hit(c)) return []
     const last = c.entries.findLast((e) => e.t === 'user' || e.t === 'text')
     return [{ c, needs: sum(c).needs, working: c.busy, at: c.entries.at(-1)?.ts ?? 0, preview: last && 'text' in last ? last.text.replace(/\s+/g, ' ').trim() : '' }]
   }).sort((a, b) => Number(!!b.c.meta.desk?.pinned) - Number(!!a.c.meta.desk?.pinned) || b.at - a.at)
@@ -734,6 +731,7 @@ export function QuickList() {
       ] },
       { sep: true },
       { label: archived ? t('Restore') : t('Archive'), onClick: () => void organizeDesk(id, { archived: !archived }) },
+      ...(archived ? [{ label: t('Delete permanently'), danger: true, onClick: () => confirmDelete(shown(c.meta.title), t('This will permanently delete the chat and its local history. This action can’t be undone.'), () => deleteDeskChat(id)) }] : []),
     ]
   }
   const rename = (id: string, v: string) => {
@@ -767,14 +765,22 @@ export function QuickList() {
       {ids.length > 0 && <input className="sfind" type="search" placeholder={t('Search {list}…', { list: folderName(folder) })} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />}
       <div className="sscroll">
         {live.map(row)}
-        {old.length > 0 && <div className="sh">{t('Archived')}</div>}
-        {old.map(row)}
+        {old.length > 0 && (
+          <button className={`sh fold${archShut && !needle ? ' shut' : ''}`} aria-expanded={!archShut || !!needle}
+            onClick={() => (setArchShut(!archShut), localStorage.setItem('tg.archShut', archShut ? '0' : '1'))}>
+            <Stroke d="M6 9l6 6 6-6" />{t('Archived')} <small>{old.length}</small>
+          </button>
+        )}
+        {(!archShut || needle) && old.map(row)}
         {!rows.length && <p className="sempty">{needle ? t('No chat matches.') : folder === 'archived' ? t('Archived chats show here.') : folder === 'all' ? t('Chats outside any project show here, the quick bar’s too.') : t('No chats here yet.')}</p>}
       </div>
     </nav>
   )
 }
 const PIN = 'M9 4h6l-1 6 3 3v2H7v-2l3-3zM12 15v5'
+const confirmDelete = (name: string, body: string, onYes: () => Promise<unknown>) =>
+  confirmDlg({ title: t('Delete “{name}” permanently?', { name }), body, yes: t('Delete permanently'), cancelFirst: true, onYes })
+const TRASH = 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7'
 const MORE = 'M5 12h.01M12 12h.01M19 12h.01'
 
 /** A name to type (a collection's): Enter saves, Escape leaves it. */

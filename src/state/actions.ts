@@ -64,6 +64,7 @@ export async function boot() {
   let sides: WinSide[] = [], focus = 0
   try {
     active = localStorage.getItem('tg.active')
+    set({ deskFolder: localStorage.getItem('tg.deskFolder') ?? 'all' }) // the Desk opens on the list left open; refreshQuick drops a gone collection
     // the split comes back while two of its sides still have their project
     const split = JSON.parse(localStorage.getItem('tg.split') ?? 'null')
     const all: WinSide[] = split.sides.slice(0, 2).map((s: WinSide, i: number) => ({ ...s, id: s.id ?? i }))
@@ -83,6 +84,10 @@ export async function boot() {
     if (s.sides !== p.sides || s.focus !== p.focus)
       try {
         localStorage.setItem('tg.split', JSON.stringify({ sides: s.sides, focus: s.focus }))
+      } catch {}
+    if (s.deskFolder !== p.deskFolder)
+      try {
+        localStorage.setItem('tg.deskFolder', s.deskFolder)
       } catch {}
   })
   useApp.subscribe(freshBeside)
@@ -1166,7 +1171,7 @@ export async function revealChat(pid: string, chatId: string) {
 
 /** The Quick group in Sessions: the quick bar's chats with their logs, newest first. */
 export async function refreshQuick() {
-  void call('desk:collections').then((deskCols) => set({ deskCols }), () => {})
+  void call('desk:collections').then((deskCols) => set({ deskCols, ...(knownFolder(deskCols) ? {} : { deskFolder: 'all' }) }), () => {})
   const metas = await call('chats:quick')
   await Promise.all(metas.map((m) => loadChat(m.id)))
   const at = (id: string) => get().chats[id]?.entries.at(-1)?.ts ?? 0
@@ -1177,11 +1182,13 @@ export async function refreshQuick() {
 export async function openQuick(chatId?: string) {
   if (chatId) await loadChat(chatId)
   if (chatId && !get().quick.includes(chatId)) await refreshQuick()
-  const { quick, chats, quickSel } = get()
-  const id = chatId ?? (quickSel && chats[quickSel] ? quickSel : quick.find((x) => chats[x] && !deskArchived(chats[x].meta)) ?? quick[0] ?? null)
+  const { quick, chats, quickSel, deskFolder } = get()
+  // none given: one the open list shows, so the Desk stays on the list (collection) left open
+  const listed = (x: string | null): x is string => !!x && !!chats[x] && inList(chats[x].meta, deskFolder)
+  const id = chatId ?? (listed(quickSel) ? quickSel : quick.find((x) => chats[x] && inFolder(chats[x].meta, deskFolder)) ?? quick.find(listed) ?? null)
   const meta = id ? chats[id]?.meta : undefined
   // a chat opened from a notification shows in its list: Archived if it's there, else All when the list shown leaves it out
-  const folder = !meta ? get().deskFolder : deskArchived(meta) ? 'archived' : inFolder(meta, get().deskFolder) ? get().deskFolder : 'all'
+  const folder = !meta || inList(meta, get().deskFolder) ? get().deskFolder : deskArchived(meta) ? 'archived' : 'all' // stays put when the list shows it
   set({ view: 'quick', quickSel: id, deskArts: false, deskFolder: folder })
 }
 
@@ -1192,17 +1199,35 @@ export const deskArchived = (m: ChatMeta) => m.desk?.archived ?? !!m.done
 /** Whether the Desk list `folder` (all, unfiled, archived or a collection's id) shows this chat. */
 export const inFolder = (m: ChatMeta, folder: string) =>
   folder === 'archived' ? deskArchived(m) : !deskArchived(m) && (folder === 'all' || (folder === 'unfiled' ? !m.desk?.collection : m.desk?.collection === folder))
+/** Whether the Desk list in `folder` lists this chat: a folder's archived ones show below it. */
+export const inList = (m: ChatMeta, folder: string) => inFolder(m, folder) || inFolder({ ...m, done: false, desk: { ...m.desk, archived: false } }, folder)
 export const organizeDesk = (id: string, patch: { pinned?: boolean; archived?: boolean; collection?: string }) =>
   call('desk:organize', id, patch).catch((x) => toast(errText(x)))
+/** Delete an archived Desk chat for good; its files in the Desk's folder stay. */
+export async function deleteDeskChat(id: string) {
+  const going = deleting.get(QUICK) ?? new Set<string>()
+  deleting.set(QUICK, going.add(id)) // stopping it must not send its next queued message
+  try {
+    const { removed, cleanupPending } = await call('desk:delete', id)
+    set({ ...forgetChats(removed), quick: get().quick.filter((x) => !removed.includes(x)), ...(removed.includes(get().quickSel ?? '') ? { quickSel: null } : {}) })
+    if (cleanupPending) toast(t('Chat deleted. Local log cleanup is still pending.'))
+  } catch (e) {
+    toast(t('Could not delete the chat. {error}', { error: errText(e) }))
+  } finally {
+    going.delete(id)
+  }
+}
+/** Whether the open Desk list still exists: a built-in one or a collection in `cols`. */
+const knownFolder = (cols: DeskCollection[], f = get().deskFolder) => ['all', 'unfiled', 'archived'].includes(f) || cols.some((c) => c.id === f)
 export const saveCollections = (list: DeskCollection[]) =>
-  call('desk:setCollections', list).then((deskCols) => set({ deskCols, ...(deskCols.some((c) => c.id === get().deskFolder) || ['all', 'unfiled', 'archived'].includes(get().deskFolder) ? {} : { deskFolder: 'unfiled' }) }), (x) => toast(errText(x)))
+  call('desk:setCollections', list).then((deskCols) => set({ deskCols, ...(knownFolder(deskCols) ? {} : { deskFolder: 'unfiled' }) }), (x) => toast(errText(x)))
 
 /** A new Desk chat, open, with `text` in its composer when given; its id. */
 export async function newDeskChat(text = '', model = defaultModel(), dirs?: string[]) {
   if (!model) return void toast(t('Add an agent account first: open the model picker in any chat.'))
   const meta = await call('chats:create', QUICK, model, undefined, dirs)
   if (text) drafts.set(meta.id, { text, imgs: [] })
-  set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } }, quick: [meta.id, ...get().quick], quickSel: meta.id, view: 'quick', deskArts: false })
+  set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } }, quick: [meta.id, ...get().quick], quickSel: meta.id, view: 'quick', deskArts: false, ...(get().deskFolder === 'archived' ? { deskFolder: 'all' } : {}) }) // Archived wouldn't list it
   return meta.id
 }
 

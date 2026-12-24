@@ -238,6 +238,8 @@ export interface Calls {
   'desk:setCollections': (list: DeskCollection[]) => DeskCollection[]
   /** Pin, archive or file a Desk chat; `collection: ''` unfiles it. */
   'desk:organize': (id: string, patch: { pinned?: boolean; archived?: boolean; collection?: string }) => void
+  /** Delete a Desk chat and its local history for good. */
+  'desk:delete': (id: string) => { removed: string[]; cleanupPending?: boolean }
   /** The sources a Desk chat's next turns get; refused while it works. */
   'desk:sources': (id: string, sources: DeskSource[]) => void
   /** A Desk output's recorded versions (oldest first), one version's bytes, and putting one back as the newest (`current`: the hash the user saw). */
@@ -770,6 +772,7 @@ export const ARGS: { [K in CallName]: string } = {
   'desk:collections': '',
   'desk:setCollections': 'o[]',
   'desk:organize': 's o',
+  'desk:delete': 's',
   'desk:sources': 's o[]',
   'desk:versions': 's s',
   'desk:version': 's s s',

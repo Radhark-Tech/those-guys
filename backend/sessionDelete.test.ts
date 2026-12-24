@@ -324,3 +324,21 @@ it('says to close, not to try again, when the chat is a workflow run or open in 
   await expect(chats.deleteSession('p', 's', [id])).rejects.toThrow('Close the session')
   expect(chats.getChat(id).meta.id).toBe(id)
 })
+
+it('deletes a Desk chat alone, stopping it first, and refuses a project chat', async () => {
+  const id = make('quick'), kept = make('quick'), project = make()
+  let stopped = false
+  const task = chats.chatTask(id, async ({ signal }) => {
+    await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
+    stopped = true
+  })
+  expect(await chats.deleteDeskChat(id)).toEqual({ removed: [id] })
+  await task
+  expect(stopped).toBe(true)
+  expect(existsSync(chats.chatLogFile(id))).toBe(false)
+  expect(chats.deletedChats([id, kept])).toEqual([id])
+  await expect(chats.deleteDeskChat(id)).rejects.toThrow()
+  await expect(chats.deleteDeskChat(project)).rejects.toThrow()
+  expect(chats.getChat(kept).meta.id).toBe(kept)
+  expect(chats.getChat(project).meta.id).toBe(project)
+})

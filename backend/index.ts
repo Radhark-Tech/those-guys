@@ -398,6 +398,7 @@ function registerIpc() {
   handle('desk:collections', () => chats.collections())
   handle('desk:setCollections', (_e, list) => chats.setCollections(list))
   handle('desk:organize', (_e, id, patch) => chats.organize(id, patch))
+  handle('desk:delete', (_e, id) => serial(() => chats.deleteDeskChat(id)))
   handle('desk:sources', (_e, id, sources) => chats.setSources(id, sources))
   handle('desk:versions', (_e, id, name) => deskVersions.versions(id, chats.deskOut(id), name))
   handle('desk:version', (_e, id, name, hash) => deskVersions.versionBytes(id, name, hash))
