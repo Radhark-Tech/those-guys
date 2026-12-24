@@ -1,7 +1,7 @@
 import { hot, hint } from '../shortcuts'
 import { Fragment, memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { answerArgs, AsyncQuestion, useQuestionDrafts } from '../AsyncQuestion'
-import { useApp, get, set, useVisible, toast, drafts, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, effortsOf, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
+import { useApp, get, set, useVisible, toast, drafts, leftAt, recaps, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, effortsOf, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
 import { addPane, forkChat, moveChat, switchSession, enqueue, sendToShell, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
 import { call, errText, isWin, slash, kbd, OS } from '../api'
 import { popAt, closePop, menuAt, openMenu, noAutocorrect, type MenuItem } from '../ui'
@@ -1266,10 +1266,6 @@ function TeamCard({ pid, from }: { pid: string; from: string }) {
 // Unsent drafts outlive the pane, so hopping to Code (which unmounts sessions) and back keeps them.
 
 const AWAY = 3 * 60_000
-/** When each chat was last on screen in this run (its pane closed, its session or view left). One not shown yet this run was left when its last entry came. */
-const leftAt = new Map<string, number>()
-/** Per chat, the recap for the time it was left (written once per return), and whether it was dismissed. */
-const recaps = new Map<string, { at: number; r?: Recap | null; off?: true }>()
 /**
  * Coming back to a chat you left 3 minutes or more ago (another session, view or project, or the app closed): a
  * reminder of what it's about, written by the cheapest model, shown until you send something or dismiss it. Staying on
@@ -1286,7 +1282,7 @@ function useRecap(chatId: string, entries: LogEntry[], on: boolean) {
     const c = get().chats[chatId]
     const left = leftAt.get(chatId) ?? c?.entries.at(-1)?.ts ?? 0
     setAway(left && Date.now() - left > AWAY && !c?.busy ? left : null)
-    return () => void leftAt.set(chatId, Date.now())
+    return () => { if (get().chats[chatId]) leftAt.set(chatId, Date.now()) }
   }, [chatId, on, loaded])
   const sent = (entries.findLast((e) => e.t === 'user')?.ts ?? 0) > (away ?? Infinity) // you've said something since
   const due = on && away != null && !worker && !sent && entries.some((e) => e.t === 'turn_end') // `on`: also turned off in Settings
@@ -1402,7 +1398,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
     const d = drafts.get(chatId)
     setText(d?.text ?? '')
     setImgs(d?.imgs ?? [])
-    return () => { drafts.set(chatId, draft.current) }
+    return () => { if (get().chats[chatId]) drafts.set(chatId, draft.current) }
   }, [chatId])
   useQuestionDrafts(chat?.entries, setText)
   // Desk's Files panel hands a passage to edit: added to the draft, never over it

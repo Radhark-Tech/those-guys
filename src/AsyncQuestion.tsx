@@ -12,6 +12,14 @@ const key = (id: string) => 'tg-question:' + id
 
 const submittedKey = (id: string) => 'tg-question-submitted:' + id
 
+export function clearQuestionDrafts(entries: LogEntry[]) {
+  for (const e of entries) {
+    if (e.t !== 'question' && e.t !== 'question_done') continue
+    sessionStorage.removeItem(key(e.reqId))
+    sessionStorage.removeItem(submittedKey(e.reqId))
+  }
+}
+
 // Another device can answer while this one still has an unsent draft.
 export function takeQuestionDrafts(entries: LogEntry[], storage: Pick<Storage, 'getItem' | 'removeItem'>) {
   const recovered: string[] = []

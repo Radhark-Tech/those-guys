@@ -30,7 +30,7 @@ vi.mock('./chats', () => ({
     fake.m.metas.set(meta.id, meta)
   },
 }))
-import { decide, setProjects, syncNow, syncStatus } from './sync'
+import { decide, setProjects, syncNow, syncStatus, takeArrived } from './sync'
 import { remoteKey } from './git'
 
 const tmp = (p: string) => mkdtempSync(join(tmpdir(), p))
@@ -184,4 +184,32 @@ describe('two computers', () => {
     expect(readFileSync(join(dead, '.git'), 'utf8')).toBe('gitdir: /nowhere\n')
     expect(existsSync(join(wt, 'live', '.git'))).toBe(true)
   })
+})
+
+
+it('keeps local deletions out of Sync and pending arrivals without deleting the remote history', async () => {
+  const a = machine('source', 'src'), b = machine('target', 'dst')
+  for (const id of ['deleted', 'kept', 'worker']) {
+    a.metas.set(id, { id, projectId: 'src', title: id, model: { accountId: 'claude-default', model: 'x' } } as ChatMeta)
+    writeFileSync(join(a.data, 'chats', id + '.jsonl'), JSON.stringify({ t: 'notice', text: id, ts: 1 }) + '\n')
+  }
+  const team = { id: 'team', name: 'Team', instructions: '', workers: [], chats: { role: 'deleted' }, from: 'deleted' }
+  a.metas.get('kept')!.team = team
+  a.metas.get('worker')!.lead = { chatId: 'deleted', role: 'worker' }
+  await on(a)
+  writeFileSync(join(b.data, 'deleted-sessions.json'), JSON.stringify({ chats: ['deleted'], cli: [] }))
+  writeFileSync(join(b.data, 'sync-arrived.json'), JSON.stringify({ dst: [{ meta: { id: 'deleted' } }] }))
+  await on(b)
+  expect(syncStatus().error).toBeUndefined()
+  expect(b.metas.has('deleted')).toBe(false)
+  expect(b.metas.get('kept')?.team).toEqual({ ...team, chats: {}, from: undefined })
+  expect(b.metas.get('worker')?.lead).toBeUndefined()
+  const mirrored = (id: string) => JSON.parse(readFileSync(join(b.home, 'those-guys', 'chats', 'github.com/org/repo', id + '.json'), 'utf8'))
+  expect(mirrored('kept').team).toEqual(team)
+  expect(mirrored('worker').lead).toEqual(a.metas.get('worker')!.lead)
+  const arrived = takeArrived('dst').map((x) => x.meta.id)
+  expect(arrived).toContain('kept')
+  expect(arrived).not.toContain('deleted')
+  expect(existsSync(join(b.data, 'chats', 'deleted.jsonl'))).toBe(false)
+  expect(existsSync(join(b.home, 'those-guys', 'chats', 'github.com/org/repo', 'deleted.jsonl'))).toBe(true)
 })

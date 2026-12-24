@@ -6,6 +6,18 @@ import './state/nav'
 
 document.documentElement.dataset.platform = window.tg.platform
 document.documentElement.lang = window.tg.lang
+
+// WebKit doesn't inherit all writing preferences. Cover dynamically mounted fields before typing.
+document.addEventListener('focus', ({ target }) => {
+  if (!(target instanceof HTMLElement) || target.closest('.monaco-editor, .xterm')) return
+  if (!(target instanceof HTMLTextAreaElement || target.isContentEditable ||
+    (target instanceof HTMLInputElement && ['text', 'search', 'email', 'url', 'tel'].includes(target.type)))) return
+  target.setAttribute('autocorrect', 'off')
+  target.setAttribute('autocapitalize', 'off')
+  target.setAttribute('spellcheck', 'false')
+  target.setAttribute('writingsuggestions', 'false')
+}, true)
+
 // The code font (Settings › Appearance), set before anything measures it; picking another reloads the window.
 const mono = window.tg.call('prefs:get').then((p) => {
   if (p.monoFont === 'jetbrains') document.documentElement.dataset.font = 'jetbrains'

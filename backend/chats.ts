@@ -5,6 +5,7 @@ import { closeOrphanQuestions, AGENT_NAME, QUICK, REACTIONS, SHIP_TURN, SOUNDS, 
 import type { Recap } from '../shared/contracts'
 import { answerAsync, openAsync } from './agents/asyncQuestions'
 import type { Account, AgentEvent, ChatMeta, ChromeStatus, DeskCollection, DeskSource, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
+import { deletedSessions, ownedChats, rememberDetached, removeLocal, retryCleanup } from './sessionDelete'
 import { load, save, appendLine, appendLineAsync, appending, flushAppends, readLines, dataDir, replaceFile } from './store'
 import { log } from './log'
 import { getAccount, listAccounts } from './accounts'
@@ -42,6 +43,7 @@ const logs = new Map<string, LogEntry[]>()
 const MAX_LOG_CACHE = 16
 const logWriteFailures = new Set<string>()
 type Running = { ctrl: AbortController; busy: boolean; done: Promise<void>; finish: () => void; next?: (text: string, images: string[]) => Promise<boolean> }
+const deleting = new Map<string, Promise<void>>()
 const running = new Map<string, Running>()
 /** Messages restarting an idle-kept connection: busy while the old one exits, so a wait doesn't take the last reply as this one's. */
 const starting = new Set<string>()
@@ -62,7 +64,7 @@ export const stopTask = (id: string, taskId: string) => stoppers.get(id)?.(taskI
 const mcps = new Map<string, { accountId: string; cwd: string; mcp: NonNullable<Live['mcp']> }>()
 /** The MCP controls of the running Claude turns of this account in this folder. */
 export const liveMcp = (accountId: string, cwd: string) => [...mcps.values()].filter((m) => m.accountId === accountId && m.cwd === cwd).map((m) => m.mcp)
-const pendingPerms = new Map<string, (d: PermissionDecision) => void>()
+const pendingPerms = new Map<string, { where: string; done: (d: PermissionDecision) => void }>()
 const asks = new Map<string, (reply: any) => void>() // questions and plans waiting on the user
 let limits: Record<string, RateLimit> = {}
 let wc: Page | null = null
@@ -134,6 +136,7 @@ export function react(id: string, emoji: string) {
 }
 
 function append(id: string, entry: LogEntry) {
+  if (!all()[id] || deleting.has(id)) return
   logOf(id).push(entry)
   void appendLineAsync(`chats/${id}.jsonl`, entry).then(() => logWriteFailures.delete(id)).catch((err) => {
     log('chat:write', `${id}: ${err?.message ?? err}`)
@@ -339,6 +342,8 @@ function notifyDone(id: string) {
 }
 
 export const update = (id: string, patch: Partial<ChatMeta>) => {
+  if (!Object.hasOwn(all(), id)) return
+  if (patch.sessions) rememberDetached(all()[id].sessions, patch.sessions)
   all()[id] = { ...all()[id], ...patch }
   persist()
   send('chat:meta', all()[id])
@@ -375,7 +380,7 @@ export function forkChat(id: string, note?: string): ChatMeta {
     const p = getAccount(acct)?.provider
     if (p === 'claude' || p === 'codex') sessions[acct] = { id: s.id, seenUpTo: Math.min(s.seenUpTo, end), fork: true }
   }
-  const { scheduled, done, lead, ...rest } = src // a worker's copy is a chat of its own
+  const { scheduled, done, lead, pastTeam, ...rest } = src // a worker's copy is a chat of its own
   const meta: ChatMeta = { ...rest, id: randomUUID(), title: t('{title} (fork)', { title: src.title }), sessions }
   if (meta.team) meta.team = { ...meta.team, chats: {} } // its workers start afresh: the ones it names are the original's
   all()[meta.id] = meta
@@ -400,6 +405,7 @@ export async function editMessage(id: string, index: number) {
   const log = logOf(id)
   if (log[index]?.t !== 'user') throw new Error(t('That message is no longer in the chat.'))
   await flushAppends()
+  if (!all()[id] || deleting.has(id)) throw new Error(t('That chat no longer exists.'))
   const kept = closeOrphanQuestions(log.slice(0, index))
   const took = new Set(log.slice(index).flatMap((e) => (e.t === 'turn_start' ? [e.accountId] : [])))
   mkdirSync(join(dataDir(), 'chats'), { recursive: true })
@@ -453,11 +459,13 @@ export async function recap(id: string): Promise<Recap | null> {
 let turnEnded = (_id: string) => {}
 export const onTurnEnd = (f: (id: string) => void) => (turnEnded = f)
 export const allChats = () => Object.values(all())
-export const isBusy = (id: string) => !!running.get(id)?.busy || starting.has(id) || handing.has(id)
+export const isBusy = (id: string) => deleting.has(id) || !!running.get(id)?.busy || starting.has(id) || handing.has(id)
 export const flushLogs = () => flushAppends()
 export const chatLogFile = (id: string) => join(dataDir(), 'chats', `${id}.jsonl`)
 /** A chat from another computer, or this one's copy replaced by a longer one from there; an open pane reloads it. */
 export function putSynced(meta: ChatMeta, log: string) {
+  const had = all()[meta.id]
+  if (had) rememberDetached(had.sessions, meta.sessions)
   mkdirSync(join(dataDir(), 'chats'), { recursive: true })
   writeFileSync(chatLogFile(meta.id) + '.tmp', log)
   replaceFile(chatLogFile(meta.id) + '.tmp', chatLogFile(meta.id))
@@ -465,14 +473,13 @@ export function putSynced(meta: ChatMeta, log: string) {
   // an idle connection (kept for background shells) never saw the new turns: the next message starts a fresh one, which gets them
   const r = running.get(meta.id)
   if (r) r.next = async () => (r.ctrl.abort(), false)
-  const had = !!all()[meta.id]
   all()[meta.id] = meta
   persist()
   if (had) send('chat:reload', { chatId: meta.id })
 }
 
 /** Every provider session id some chat already owns. */
-export const knownSessions = () => new Set(Object.values(all()).flatMap((m) => Object.values(m.sessions).map((s) => s.id)))
+export const knownSessions = () => new Set([...deletedSessions().cli, ...allChats().flatMap((m) => Object.values(m.sessions).map((s) => s.id))])
 
 export const getChat = (id: string) => ({ meta: all()[id], entries: logOf(id), busy: isBusy(id) })
 
@@ -723,6 +730,57 @@ async function describe(id: string, text: string) {
   // a newer prompt sent meanwhile has its own line coming
   if (line && all()[id] && logOf(id).findLast((e) => e.t === 'user')?.text === text) update(id, { doing: line })
 }
+
+export function deletedChats(ids: string[]) {
+  const deleted = new Set(deletedSessions().chats)
+  return [...new Set(ids)].filter((id) => deleted.has(id) && !Object.hasOwn(all(), id))
+}
+
+export const retryDeletedLogs = () => retryCleanup(all())
+
+export async function deleteSession(pid: string, sessionId: string, requested: string[]) {
+  const ids = ownedChats(pid, sessionId, requested, all())
+  if (!ids.length) return { removed: [] }
+  if (ids.some((id) => deleting.has(id))) throw new Error(t('That chat no longer exists.'))
+  let finish!: () => void
+  const settled = new Promise<void>((resolve) => { finish = resolve })
+  ids.forEach((id) => deleting.set(id, settled))
+  try {
+    const stopped = ids.map((id) => {
+      const run = running.get(id)
+      interrupt(id)
+      completing.get(id)?.abort()
+      clearTimeout(timers.get(id))
+      timers.delete(id)
+      clearTimeout(retitles.get(id)?.timer)
+      retitles.delete(id)
+      if (all()[id]?.team) crew.stop(id)
+      return run?.done
+    })
+    await Promise.all(stopped)
+    await flushAppends()
+    // A pane or a team may have changed while its agent was stopping.
+    const now = ownedChats(pid, sessionId, requested, all())
+    if (now.length !== ids.length || now.some((id) => !ids.includes(id))) throw new Error(t('The session changed. Please try again.'))
+    return removeLocal(pid, ids, all(), () => {
+      // A surviving worker can still be waiting on a prompt displayed in the deleted lead.
+      for (const { where, done } of pendingPerms.values()) if (ids.includes(where)) done('deny')
+    }, (m) => send('chat:meta', m))
+  } finally {
+    finish()
+    for (const id of ids) {
+      deleting.delete(id)
+      if (all()[id]) arm(id)
+      else {
+        logs.delete(id)
+        runLogs.delete(id)
+        logWriteFailures.delete(id)
+        toldOutdated.delete(id)
+      }
+    }
+  }
+}
+
 /** The user ending chats (closing their panes or session): a worker is its orchestrator's to stop, so it keeps going. */
 export function endChats(ids: string[]) {
   for (const id of ids) {
@@ -799,6 +857,7 @@ export interface Task {
  * says what happens, asks in the question box and shows its commands. Resolves when it's over.
  */
 export async function chatTask(id: string, f: (k: Task) => Promise<void>) {
+  if (deleting.has(id)) return
   const meta = all()[id]
   if (!meta) return
   if (running.has(id)) return send('chat:error', { chatId: id, text: t('Still working on the last message. Press esc to interrupt.') })
@@ -839,7 +898,7 @@ export async function chatTask(id: string, f: (k: Task) => Promise<void>) {
 }
 
 export function answerPermission(reqId: string, decision: PermissionDecision) {
-  pendingPerms.get(reqId)?.(decision)
+  pendingPerms.get(reqId)?.done(decision)
 }
 export function answerAsk(reqId: string, reply: unknown) {
   const ask = asks.get(reqId)
@@ -882,6 +941,7 @@ function tellOutdated(id: string, account: Account, cwd: string) {
 /** One user turn: route it to the chat's current account, resuming or seeding as needed. */
 /** `typed`: the user typed it (the composer, the phone, a send they scheduled), which /ship asks for. */
 export async function sendMessage(id: string, text: string, opts: { raw?: boolean; images?: string[]; typed?: boolean } = {}): Promise<void> {
+  if (deleting.has(id)) return
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
   if (!meta || !account) return send('chat:error', { chatId: id, text: t('That account no longer exists. Pick another model.') })
@@ -958,6 +1018,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   // Claude's, OpenCode's and agy's CLIs only parse a command at the very start of the prompt, so nothing may be packed in front of it.
   const direct = slash && account.provider !== 'codex'
 
+  if (!all()[id] || deleting.has(id)) return
   if (meta.done) update(id, { done: false }) // picking a finished chat back up
   if (meta.desk?.archived) update(id, { desk: { ...all()[id].desk, archived: false } }) // writing in an archived Desk chat brings it back
   const desk = meta.projectId === QUICK
@@ -984,7 +1045,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   let implement = false // Codex ends its plan turn on approval; the chat sends the implement turn
   let run: Running | undefined
   const delivered = () => {
-    const s = all()[id].sessions[account.id]
+    const s = all()[id]?.sessions[account.id]
     if (s && ended && !failed && !direct && !ctrl.signal.aborted) update(id, { sessions: { ...all()[id].sessions, [account.id]: { ...s, seenUpTo: logOf(id).length } } })
   }
   const busy = (value: boolean) => {
@@ -994,6 +1055,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     if (meta.workflowId || meta.followUp) send('workflows:changed', null)
   }
   const emit = (e: AgentEvent) => {
+    if (!all()[id] || deleting.has(id)) return
     // a running workflow reports many times a second: only its final state is kept in the log
     if (e.t === 'workflow' && e.wf.status === 'running') return send('chat:workflow', { chatId: id, wf: e.wf })
     if (e.t === 'bg' && e.bg.status === 'running') return send('chat:bg', { chatId: id, bg: e.bg })
@@ -1050,7 +1112,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     signal: ctrl.signal,
     emit,
     onTextDelta: (text, reset) => { if ((text || reset) && !ctrl.signal.aborted) send('chat:delta', { chatId: id, text, ...(reset && { reset: true }) }) },
-    onSession: (sid) => update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0 } } }),
+    onSession: (sid) => all()[id] && update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0 } } }),
     onRateLimit: saveLimit,
     onMcp: (servers) => void send('mcpsrv:status', { projectId: meta.cwd ? id : meta.projectId, accountId: account.id, servers }), // a chat in its own folder lists under its id
     onBusy: (value) => {
@@ -1080,7 +1142,19 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     },
     askPermission: (tool, summary) =>
       new Promise<PermissionDecision>((resolve) => {
+        if (deleting.has(id) || ctrl.signal.aborted) return resolve('deny')
         const where = whereAsked()
+        const pending = deleting.get(where)
+        // A surviving worker asks in the lead on rollback, or in its own chat after commit.
+        if (pending) {
+          const abort = () => resolve('deny')
+          ctrl.signal.addEventListener('abort', abort, { once: true })
+          void pending.then(() => {
+            ctrl.signal.removeEventListener('abort', abort)
+            if (!ctrl.signal.aborted) resolve(o.askPermission(tool, summary))
+          })
+          return
+        }
         // "Don't ask again" for an MCP tool is kept in the chat's log: the agent's own grant is lost with its process (a new
         // turn after a while, a restart), or never made (Claude suggests no rule for some plugins' tools; Codex's MCP
         // elicitations have no session grant, and their consent is for that exact request).
@@ -1099,7 +1173,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
           resolve(d)
           append(where, { t: 'permission_done', reqId, decision: d, ts: Date.now() })
         }
-        pendingPerms.set(reqId, done)
+        pendingPerms.set(reqId, { where, done })
         ctrl.signal.addEventListener('abort', () => pendingPerms.has(reqId) && done('deny'))
         // an MCP tool asked about in chat after chat: Claude can allow it for good (its user settings), so the prompt offers that
         append(where, { t: 'permission', reqId, tool, summary, ...(where !== id ? { role: meta.lead!.role } : account.provider === 'claude' && tool.startsWith('mcp__') && { forever: true as const }), ts: Date.now() })
@@ -1137,7 +1211,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     log('turn', `${id} ${account.provider} ${o.model ?? ''} ${o.effort ?? ''} ${o.mode} ${((Date.now() - t0) / 1000).toFixed(1)}s ${cost != null ? `$${cost.toFixed(3)} ` : ''}${how}`)
     running.delete(id)
     if (desk) try { snapshot(id, deskOut(id)) } catch (err: any) { log('desk', `versions ${id}: ${err?.message ?? err}`) }
-    else if (meta.projectId) indexOut(meta.projectId, { since: t0, chatId: id })
+    else if (meta.projectId && !deleting.has(id)) indexOut(meta.projectId, { since: t0, chatId: id })
     liveMode.delete(id)
     steers.delete(id)
     stoppers.delete(id)
@@ -1186,6 +1260,7 @@ export function schedule(id: string, at: number, text = '', images?: string[]) {
   arm(id)
 }
 function arm(id: string) {
+  if (deleting.has(id)) return
   const s = all()[id]?.scheduled
   if (!s) return
   // setTimeout tops out at ~24.8 days; a farther one re-arms on the way

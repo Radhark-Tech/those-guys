@@ -26,7 +26,7 @@ interface UiState {
   menu: { x: number; y: number; up?: boolean; items: MenuItem[] } | null
   pop: { x: number; y: number; below?: boolean; node: ReactNode } | null
   /** `form`: not a warning but something to fill in and go on with: its own word for leaving, the plain button, a body that isn't one paragraph. */
-  confirm: { title: string; body: ReactNode; yes: string; onYes: () => void | Promise<unknown>; form?: { no: string } } | null
+  confirm: { title: string; body: ReactNode; yes: string; cancelFirst?: boolean; onYes: () => void | Promise<unknown>; form?: { no: string } } | null
   view: { images: { src: string; alt: string }[]; i: number } | null
 }
 export const useUi = create<UiState>(() => ({ menu: null, pop: null, confirm: null, view: null }))
@@ -135,8 +135,8 @@ function Confirm() {
         <h3>{c.title}</h3>
         {c.form ? <div className="dbody">{c.body}</div> : <p>{c.body}</p>}
         <div className="acts">
-          <button className="btn ghost" onClick={close}>{c.form?.no ?? t('No')}</button>
-          <button className={c.form ? 'btn go' : 'btn danger'} autoFocus onClick={() => { close(); Promise.resolve(c.onYes()).catch((e) => toast(errText(e))) }}>{c.yes}</button>
+          <button className="btn ghost" autoFocus={c.cancelFirst} onClick={close}>{c.form?.no ?? (c.cancelFirst ? t('Cancel') : t('No'))}</button>
+          <button className={c.form ? 'btn go' : 'btn danger'} autoFocus={!c.cancelFirst} onClick={() => { close(); Promise.resolve(c.onYes()).catch((e) => toast(errText(e))) }}>{c.yes}</button>
         </div>
       </div>
     </div>

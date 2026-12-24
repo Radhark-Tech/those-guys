@@ -450,6 +450,11 @@ function registerIpc() {
     return versions.updateCmd(provider, projectPath(projectId), home)
   })
   // chats
+  handle('session:deleted', (_e, ids) => chats.deletedChats(ids))
+  handle('session:delete', (_e, pid, sid, ids) => serial(async () => {
+    if (!projects.some((p) => p.id === pid && !p.closed)) throw new Error(t('Unknown project'))
+    return chats.deleteSession(pid, sid, ids)
+  }))
   handle('chats:create', (_e, projectId, model, mode, dirs) => {
     const meta = chats.createChat(projectId, ModelChoiceSchema.parse(model), mode, { title: 'New chat', ...(dirs?.length ? { dirs: dirs.map((d) => d.replace(/^~(?=\/|$)/, homedir())).filter((d) => existsSync(d)) } : {}) })
     if (projectId === QUICK) chats.send('quick:changed', null)
@@ -959,6 +964,7 @@ app.ready().then(() => {
   worktrees.setProjectLookup((id) => projects.find((p) => p.id === id))
   sync.onSettings((p) => (prefsChanged(p), chats.send('prefs:changed', p))) // another computer's
   chats.onTurnEnd((id) => (sync.syncLater(), prs.testEnded(id)))
+  chats.retryDeletedLogs()
   chats.armSchedules()
   registerIpc()
   if (getPrefs().mcp || mcp.devBuild) mcp.startMcp(mcpDeps)

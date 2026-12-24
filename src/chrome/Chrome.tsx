@@ -2,8 +2,8 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEven
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { useApp, set, get, curSession, isDraft, acctColor, acctLogo, acctName, shown, toast, tabsOf, limitsOf, sideSid, sideSession, SideCtx, type ChatState } from '../state/store'
-import { addProject, showProject, closeProject, openProject, splitProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, duplicateSession, renameSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick, send, deskArchived, inFolder, organizeDesk, saveCollections } from '../state/actions'
-import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, type MenuItem } from '../ui'
+import { addProject, showProject, closeProject, openProject, splitProject, moveTab, dropTab, focusSide, newSession, switchSession, closeSession, finishSession, toggleFavorite, deleteSession, duplicateSession, renameSession, addPane, refreshGit, applyTheme, isDark, openWorkflow, runWorkflow, openMeeting, openQuick, send, deskArchived, inFolder, organizeDesk, saveCollections } from '../state/actions'
+import { menuAt, openMenu, confirmDlg, popAt, closePop, NewButton, noAutocorrect, type MenuItem } from '../ui'
 import type { LightTheme, DarkTheme, LogEntry, MeetingState, Project, Workflow } from '../../shared/types'
 import { call, errText, isWin, kbd, OS } from '../api'
 import { WinControls } from './WinControls'
@@ -584,61 +584,99 @@ export function SessionList({ pid }: { pid: string }) {
     const timer = setTimeout(() => ask(q), 700)
     return () => clearTimeout(timer)
   }, [q])
-  const row = (r: (typeof rows)[number], why?: string) => (
-    <button key={r.x.id} className={`sess${r.x.done ? ' done' : ''}${r.unread ? ' unread' : ''}`} aria-current={r.x.id === here} onClick={() => switchSession(pid, r.x.id)}
-      onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, [{ icon: FORK_ICON, label: t('Duplicate session'), onClick: () => void duplicateSession(pid, r.x.id) }]) }}>
-      {r.x.done ? <span className="ck">✓</span> : <span className={`led on${r.working && !r.needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${r.needs ? '--warn' : r.working ? r.run : '--ok'})` }} />}
-      <span className="nm">{shown(r.x.name)}{(r.preview || r.tree) && <em>{r.tree && <span className="wtb" title={t('Works on {branch} in a worktree of its own', { branch: r.tree })}>{r.tree}</span>}{r.tree && r.preview && ' · '}{r.needs ? t('Waiting for your permission') : r.preview}</em>}{why && <span className="why">{why}</span>}</span>
-      {r.needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : r.working ? <span className="chip" style={{ ['--cc' as any]: `var(${r.run})` }}>{t('Working')}</span>
-        : r.at ? <span className="chip" title={t('Sends {when}', { when: whenText(r.at) })} style={{ ['--cc' as any]: 'var(--muted)' }}><Stroke d={CLOCK} />{whenText(r.at)}</span>
-        : r.ask && <span className="chip" title={`${r.ask.repo} #${r.ask.number}`} style={{ ['--cc' as any]: r.x.done ? 'var(--faint)' : 'var(--ok)' }}>#{r.ask.number}</span>}
-      {r.shells > 0 && <small title={r.shells > 1 ? t('{n} shells running', { n: r.shells }) : t('1 shell running')}>❯ {r.shells}</small>}
-      {r.x.id === there && <span className="there" title={side === 0 ? t('Open on the right side') : t('Open on the left side')}><Stroke d={side === 0 ? SIDE_R : SIDE_L} /></span>}
-      {r.x.done && <span className="x" role="button" aria-label={t('Close session')} title={t('Close')} onClick={(e) => { e.stopPropagation(); closeSession(pid, r.x.id) }}>×</span>}
-    </button>
-  )
+  const scroll = useRef<HTMLDivElement>(null)
+  const menu = (id: string, name: string, x: number, y: number) => {
+    // Use the actual search/group order, excluding folded sessions.
+    const visible = Array.from(scroll.current!.querySelectorAll<HTMLElement>('[data-session-id]'), (el) => el.dataset.sessionId!)
+    openMenu(x, y, [
+      { icon: FORK_ICON, label: t('Duplicate session'), onClick: () => void duplicateSession(pid, id) },
+      { sep: true },
+      { icon: <Stroke d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />, label: t('Delete permanently'), danger: true,
+        onClick: () => confirmDlg({
+          title: t('Delete “{name}” permanently?', { name: shown(name) }),
+          body: t('This will permanently delete the session and its local history. This action can’t be undone.'),
+          yes: t('Delete permanently'), cancelFirst: true, onYes: () => deleteSession(pid, id, visible),
+        }) },
+    ])
+  }
+  const setFold = (shut: boolean) => {
+    setDoneShut(shut)
+    try {
+      localStorage.setItem('tg.doneShut', shut ? '1' : '0')
+    } catch {}
+  }
+  const row = (r: (typeof rows)[number], why?: string) => {
+    const { id, name, favorite, done } = r.x
+    const label = favorite ? t('Remove “{name}” from Favorites', { name: shown(name) }) : t('Add “{name}” to Favorites', { name: shown(name) })
+    return (
+      <div key={id} className={`sess session-row${done ? ' done' : ''}${r.unread ? ' unread' : ''}`} data-session-id={id}
+        onContextMenu={(e) => { e.preventDefault(); menu(id, name, e.clientX, e.clientY) }}
+        onKeyDown={(e) => {
+          if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
+          e.preventDefault()
+          const rect = e.currentTarget.getBoundingClientRect()
+          menu(id, name, rect.left, rect.bottom)
+        }}>
+        <button className="session-open" aria-current={id === here} aria-haspopup="menu" onClick={() => switchSession(pid, id)}>
+          {r.x.done ? <span className="ck">✓</span> : <span className={`led on${r.working && !r.needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${r.needs ? '--warn' : r.working ? r.run : '--ok'})` }} />}
+          <span className="nm">{shown(r.x.name)}{(r.preview || r.tree) && <em>{r.tree && <span className="wtb" title={t('Works on {branch} in a worktree of its own', { branch: r.tree })}>{r.tree}</span>}{r.tree && r.preview && ' · '}{r.needs ? t('Waiting for your permission') : r.preview}</em>}{why && <span className="why">{why}</span>}</span>
+          {r.needs ? <span className="chip" style={{ ['--cc' as any]: 'var(--warn)' }}>{t('Needs you')}</span> : r.working ? <span className="chip" style={{ ['--cc' as any]: `var(${r.run})` }}>{t('Working')}</span>
+            : r.at ? <span className="chip" title={t('Sends {when}', { when: whenText(r.at) })} style={{ ['--cc' as any]: 'var(--muted)' }}><Stroke d={CLOCK} />{whenText(r.at)}</span>
+            : r.ask && <span className="chip" title={`${r.ask.repo} #${r.ask.number}`} style={{ ['--cc' as any]: r.x.done ? 'var(--faint)' : 'var(--ok)' }}>#{r.ask.number}</span>}
+          {r.shells > 0 && <small title={r.shells > 1 ? t('{n} shells running', { n: r.shells }) : t('1 shell running')}>❯ {r.shells}</small>}
+          {r.x.id === there && <span className="there" title={side === 0 ? t('Open on the right side') : t('Open on the left side')}><Stroke d={side === 0 ? SIDE_R : SIDE_L} /></span>}
+        </button>
+        {done && <button className="x" aria-label={t('Close session')} title={t('Close')} onClick={() => void closeSession(pid, id)}>×</button>}
+        <button className="favorite" title={label} aria-label={label} aria-pressed={!!favorite} onClick={() => {
+          if (done && favorite && doneShut) setFold(false)
+          toggleFavorite(pid, id)
+          requestAnimationFrame(() => scroll.current?.querySelector<HTMLButtonElement>(`[data-session-id="${CSS.escape(id)}"] .favorite`)?.focus())
+        }}><Stroke d="M12 2l3.1 6.5 7.1 1-5.1 5 1.2 7.1-6.3-3.4-6.3 3.4 1.2-7.1-5.1-5 7.1-1Z" /></button>
+      </div>
+    )
+  }
   const exact = rows.filter((r) => !needle || `${shown(r.x.name)} ${r.preview}`.toLowerCase().includes(needle))
   const asked = needle && meant?.q.toLowerCase() === needle ? meant : null
-  const byMeaning = (asked?.hits ?? []).flatMap((h) => {
-    const r = rows.find((r) => r.x.id === h.id)
-    return r && !exact.includes(r) ? [{ r, why: h.why }] : []
+  const semantic = new Map((asked?.hits ?? []).map((h) => [h.id, h.why]))
+  const byMeaning = [...semantic].flatMap(([id, why]) => {
+    const r = rows.find((r) => r.x.id === id)
+    return r && !r.x.favorite && !exact.includes(r) ? [{ r, why }] : []
   })
   // needs you, working, unread on top under their own headers, then the rest, then done (folds)
   const kind = (r: (typeof rows)[number]) => (r.x.done ? 'done' : r.needs ? 'needs' : r.working ? 'working' : r.unread ? 'unread' : 'rest')
-  const open = exact.filter((r) => !r.x.done)
+  const favorites = rows.filter((r) => r.x.favorite && (exact.includes(r) || semantic.has(r.x.id)))
+  const open = exact.filter((r) => !r.x.favorite && !r.x.done)
   const rest = open.filter((r) => kind(r) === 'rest')
-  const done = exact.filter((r) => r.x.done)
-  const fold = () => {
-    setDoneShut(!doneShut)
-    try {
-      localStorage.setItem('tg.doneShut', doneShut ? '0' : '1')
-    } catch {}
-  }
+  const done = exact.filter((r) => !r.x.favorite && r.x.done)
   return (
     <nav className="slist" aria-label={t('Sessions')}>
       <div className="shead">
         <b>{t('Sessions')}</b>
         <NewButton title={kbd(t('New session ⌘N'))} onClick={() => newSession(pid)} />
       </div>
-      <input className="sfind" type="search" placeholder={t('Search, or describe it…')} value={q} onChange={(e) => setQ(e.target.value)}
+      <input className="sfind" type="search" {...noAutocorrect} autoCapitalize="off" placeholder={t('Search, or describe it…')} value={q} onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') ask(q); if (e.key === 'Escape') setQ('') }} />
       {asked && !asked.hits && <div className="meaning"><span className="spin" />{t('Reading {n} sessions…', { n: rows.length })}</div>}
-      <div className="sscroll">
+      <div className="sscroll" ref={scroll}>
+        {favorites.length > 0 && <div className="sgroup favorites">
+          <div className="sh">{t('Favorites')} <small>{favorites.length}</small></div>
+          {favorites.map((r) => row(r, exact.includes(r) ? undefined : semantic.get(r.x.id)))}
+        </div>}
         {GROUPS.map(([k, label, color]) => {
           const g = open.filter((r) => kind(r) === k)
           return g.length > 0 && <div key={k} className="sgroup" style={{ ['--cc' as any]: `var(${color})` }}><div className="sh">{label} <small>{g.length}</small></div>{g.map((r) => row(r))}</div>
         })}
-        {rest.length > 0 && rest.length < open.length && <div className="sh">{t('Earlier')}</div>}
+        {rest.length > 0 && (favorites.length > 0 || rest.length < open.length) && <div className="sh">{t('Earlier')}</div>}
         {rest.map((r) => row(r))}
         {byMeaning.length > 0 && <div className="sh">{t('By meaning')}</div>}
         {byMeaning.map(({ r, why }) => row(r, why))}
         {done.length > 0 && (
-          <button className={`sh fold${doneShut && !needle ? ' shut' : ''}`} onClick={fold} aria-expanded={!doneShut || !!needle}>
+          <button className={`sh fold${doneShut && !needle ? ' shut' : ''}`} onClick={() => setFold(!doneShut)} aria-expanded={!doneShut || !!needle}>
             <Stroke d="M6 9l6 6 6-6" />{t('Done::header')} <small>{done.length}</small>
           </button>
         )}
         {(!doneShut || needle) && done.map((r) => row(r))}
-        {!exact.length && !byMeaning.length && (!asked || asked.hits) && <p className="sempty">{needle ? asked ? t('No session matches.') : t('No session matches. Enter searches by meaning.') : t('No sessions yet.')}</p>}
+        {!exact.length && !favorites.length && !byMeaning.length && (!asked || asked.hits) && <p className="sempty">{needle ? asked ? t('No session matches.') : t('No session matches. Enter searches by meaning.') : t('No sessions yet.')}</p>}
       </div>
     </nav>
   )

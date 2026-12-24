@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path'
 import { hostname } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import type { ChatMeta, LogEntry, Project, Provider, SyncStatus } from '../shared/types'
+import { ARRIVED, deletedSessions, withoutDeletedLinks } from './sessionDelete'
 import { dataDir, load, save } from './store'
 import { getPrefs, setPrefs, type Prefs } from './look'
 import { home } from './workflows'
@@ -71,13 +72,15 @@ const lastTs = (log: string) => {
 }
 
 /** Chats that came from another computer, waiting for their project's sidebar (history:sync hands them over); kept across restarts. */
-const ARRIVED = 'sync-arrived.json'
 const arrived = () => load<Record<string, { meta: ChatMeta; updatedAt: number }[]>>(ARRIVED, {})
 export function takeArrived(projectId: string) {
   const all = arrived()
   const a = all[projectId] ?? []
   if (a.length) (delete all[projectId], save(ARRIVED, all))
-  return a
+  if (!a.length) return []
+  const deleted = new Set(deletedSessions().chats)
+  for (const m of chats.allChats()) deleted.delete(m.id)
+  return a.filter(({ meta }) => !deleted.has(meta.id)).map((entry) => ({ ...entry, meta: withoutDeletedLinks(entry.meta, deleted) }))
 }
 function arrive(meta: ChatMeta, log: string) {
   if (!meta.projectId) return
@@ -109,12 +112,13 @@ function tail(file: string, size: number) {
 }
 
 /** Synced chats into this computer, for the repos it has open (several clones of one repo: the open one); `base`: metaFiles() before the merge. */
-function reconcile(base: Map<string, string>) {
+function reconcile(base: Map<string, string>, remoteLinks: Map<string, ChatMeta>) {
   const root = join(home(), 'chats')
   if (!existsSync(root)) return
   const byRemote = new Map<string, Project>()
   for (const p of projects()) if (p.remote && (!byRemote.has(p.remote) || byRemote.get(p.remote)!.closed)) byRemote.set(p.remote, p)
   const local = new Map(chats.allChats().map((m) => [m.id, m]))
+  const deleted = new Set(deletedSessions().chats.filter((id) => !local.has(id)))
   for (const rel of readdirSync(root, { recursive: true }) as string[]) {
     if (!rel.endsWith('.json')) continue
     const key = dirname(rel).replace(/\\/g, '/')
@@ -130,6 +134,10 @@ function reconcile(base: Map<string, string>) {
     }
     // ids and meeting ids become file names here
     if (!/^[\w-]+$/.test(meta.id) || (meta.meetingId && !/^[\w-][\w.-]*$/.test(meta.meetingId))) continue
+    if (deleted.has(meta.id)) continue
+    const detached = withoutDeletedLinks(meta, deleted)
+    if (detached !== meta) remoteLinks.set(meta.id, meta)
+    meta = detached
     const mine: Meta | undefined = local.get(meta.id)
     if (mine && chats.isBusy(mine.id)) continue // a turn is writing it; next time
     // an edited message cut the log on a side (a new rewrite token): it no longer only grows
@@ -169,6 +177,7 @@ function reconcile(base: Map<string, string>) {
     else if (how === 'fork') {
       const copy = { ...mine!, id: randomUUID(), title: `${mine!.title} (${hostname()})` }
       // a forked orchestrator starts its workers afresh: the ones it names are the original's, and their prompts go there
+      delete copy.pastTeam
       if (copy.team) copy.team = { ...copy.team, chats: {} }
       chats.putSynced(copy, here!)
       arrive(copy, here!)
@@ -184,13 +193,19 @@ function writeIfChanged(file: string, text: string) {
 }
 
 /** This computer's chats into the folder: every chat of a project with a remote, and meeting chats. */
-function exportChats() {
+function exportChats(remoteLinks: Map<string, ChatMeta>) {
   const byId = new Map(projects().map((p) => [p.id, p]))
   for (const m of chats.allChats()) {
     const key = m.meetingId && !m.projectId ? MEETINGS : byId.get(m.projectId)?.remote
     if (!key || m.pr || m.ask || chats.isBusy(m.id) || !existsSync(chats.chatLogFile(m.id))) continue // a PR's test and Ask chats work in this computer's checkout
     const dir = join(home(), 'chats', ...key.split('/'))
-    const log = join(dir, `${m.id}.jsonl`), metaFile = join(dir, `${m.id}.json`), metaText = JSON.stringify(portable(m), null, 2) + '\n'
+    // This computer detached these links. Keep the other computers' team intact.
+    const remote = remoteLinks.get(m.id)
+    const out = portable(m)
+    if (remote?.lead && !m.lead) out.lead = remote.lead
+    if (remote?.team && m.team && m.team.id === remote.team.id)
+      out.team = { ...remote.team, ...m.team, from: m.team.from ?? remote.team.from, chats: { ...remote.team.chats, ...m.team.chats } }
+    const log = join(dir, `${m.id}.jsonl`), metaFile = join(dir, `${m.id}.json`), metaText = JSON.stringify(out, null, 2) + '\n'
     // logs only grow, so an unchanged size is an unchanged log; one cut by an edit comes with a new rewrite token in its meta
     if (!existsSync(log) || statSync(log).size !== statSync(chats.chatLogFile(m.id)).size || readOr(metaFile) !== metaText) {
       mkdirSync(dir, { recursive: true })
@@ -324,9 +339,10 @@ export function syncNow(): Promise<void> {
         const base = metaFiles()
         const was = readOr(settingsFile())
         await merge()
-        reconcile(base)
+        const remoteLinks = new Map<string, ChatMeta>()
+        reconcile(base, remoteLinks)
         syncSettings(was)
-        exportChats()
+        exportChats(remoteLinks)
         writeMachine()
         await commit(`${hostname()} ${new Date().toISOString().slice(0, 16)}`)
         if (!(await ahead())) break

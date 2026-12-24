@@ -1,7 +1,8 @@
 import { call, errText } from '../api'
-import { useApp, get, set, drafts, updWs, updSession, curSession, isDraft, shown, toast, defaultModel, acctColor, parseWs, tabsOf, codePid, codeTrees, type AppState, type Pane, type Session, type Side as WinSide } from './store'
+import { useApp, get, set, drafts, leftAt, recaps, updWs, updSession, curSession, isDraft, shown, toast, defaultModel, acctColor, parseWs, tabsOf, codePid, codeTrees, type AppState, type Workspace, type Pane, type Session, type Side as WinSide } from './store'
 import { L, addRight, leaves, splitAt, without, swap, moveTo, mapLeaves, type Node, type Side } from '../panes/tree'
 import { AGENT_NAME, CONSOLE, FILES, QUICK, LIGHT_THEMES, DARK_THEMES, surfaceVars, type CalEvent, type Provider, type MeetingLang, type MeetingState, type ChatMeta, type DeskCollection, type DarkTheme, type LightTheme, type LogEntry, type ModelChoice, type Project, type Surfaces } from '../../shared/types'
+import { clearQuestionDrafts } from '../AsyncQuestion'
 import { disposeTerm, getTerm } from '../panes/terms'
 import { closeProjectCode } from '../code/lifecycle'
 import { loadLook } from '../look'
@@ -219,14 +220,35 @@ export function loadWs(pid: string): Promise<void> {
   if (!loadingWs.has(pid)) loadingWs.set(pid, readWs(pid).finally(() => loadingWs.delete(pid)))
   return loadingWs.get(pid)!
 }
+// The backend may have committed the deletion before the final workspace write failed.
+// A missing chat alone proves nothing. Keep unknown panes, including in mixed sessions.
+function reconcileDeleted(saved: Workspace, removed: Set<string>) {
+  const panes = { ...saved.panes }
+  const sessions = saved.sessions.filter((session) => {
+    const ids = session.panes.flatMap((sid) => saved.panes[sid].chatId ?? [])
+    if (!ids.length || !ids.every((id) => removed.has(id))) return true
+    session.panes.forEach((sid) => delete panes[sid])
+    return false
+  })
+  for (const pane of Object.values(panes)) if (pane.chatId && removed.has(pane.chatId)) delete panes[pane.sid]
+  return parseWs({ ...saved, panes, sessions })! // prune the layout and repair focus and cur
+}
+
 async function readWs(pid: string) {
   if (!get().ws[pid]) {
     const saved = parseWs(await call('ws:get', pid))
-    const ws = saved?.sessions.length ? saved : { sessions: [], cur: '', nextSid: 1, panes: {} }
-    set({ ws: { ...get().ws, [pid]: ws } })
+    const ids = Object.values(saved?.panes ?? {}).flatMap((p) => p.chatId ?? [])
+    const removed = ids.length ? await call('session:deleted', ids).catch(() => []) : []
+    if (get().ws[pid]) return
+    const restored = saved && removed.length ? reconcileDeleted(saved, new Set(removed)) : saved
+    const ws = restored?.sessions.length ? restored : { sessions: [], cur: '', nextSid: 1, panes: {} }
+    set({ ...(removed.length ? forgetChats(removed) : {}), ws: { ...get().ws, [pid]: ws } })
     if (!curSession(ws)) await newSession(pid, pid === CONSOLE ? 'shell' : 'chat') // the Console has terminals only
+    if (removed.length) await saveWorkspace(pid, get().ws[pid]).catch((e) => toast(errText(e)))
     // chats referenced by panes need their logs in memory: the open sessions' first, done ones (the CLIs' history too) after, not waited for
-    const w = get().ws[pid], done = new Set(w.sessions.filter((s) => s.done).flatMap((s) => s.panes))
+    const w = get().ws[pid]
+    if (!w) return
+    const done = new Set(w.sessions.filter((s) => s.done).flatMap((s) => s.panes))
     const chatsOf = (inDone: boolean) => Object.values(w.panes).filter((p) => p.chatId && done.has(p.sid) === inDone).map((p) => loadChat(p.chatId!))
     await Promise.all(chatsOf(false))
     void Promise.all(chatsOf(true)).catch(() => {})
@@ -246,10 +268,11 @@ export async function importHistory(results: { project: Project; chats: { meta: 
   for (const { project, chats } of results) {
     if (!get().projects.find((x) => x.id === project.id)) set({ projects: [...get().projects, project] })
     await loadWs(project.id)
-    const loaded = await Promise.all(chats.map((c) => call('chats:get', c.meta.id)))
-    set({ chats: { ...get().chats, ...Object.fromEntries(loaded.map((c) => [c.meta.id, c])) } })
+    const loaded = await Promise.all(chats.filter((c) => !deletedChats.has(c.meta.id)).map((c) => call('chats:get', c.meta.id)))
+    const live = loaded.filter((c) => c?.meta && !deletedChats.has(c.meta.id))
+    set({ chats: { ...get().chats, ...Object.fromEntries(live.map((c) => [c.meta.id, c])) } })
     // newest ends up on top of the Done list
-    for (const c of [...chats].sort((a, b) => a.updatedAt - b.updatedAt))
+    for (const c of chats.filter((c) => !deletedChats.has(c.meta.id)).sort((a, b) => a.updatedAt - b.updatedAt))
       updWs(project.id, (w) => {
         const sid = w.nextSid
         const pane: Pane = { sid, kind: 'chat', name: c.meta.title, color: acctColor(c.meta.model.accountId), chatId: c.meta.id }
@@ -490,11 +513,12 @@ export async function followUpPr(repo: string, n: number) {
  * repo isn't open here); again after the user closed its session.
  */
 export async function keepInSessions(meta: ChatMeta) {
+  if (deletedChats.has(meta.id)) return
   if (!get().chats[meta.id]) set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
   const pid = meta.projectId
   if (pid === QUICK) return refreshQuick()
   await loadWs(pid)
-  if (Object.values(get().ws[pid]?.panes ?? {}).some((p) => p.chatId === meta.id)) return
+  if (deletedChats.has(meta.id) || Object.values(get().ws[pid]?.panes ?? {}).some((p) => p.chatId === meta.id)) return
   const { sid } = chatPane(pid, meta, meta.title)
   const s: Session = { id: uid(), name: meta.title, panes: [sid], tree: L(sid), focus: sid, done: meta.done }
   updWs(pid, (w) => ({ ...w, sessions: [s, ...w.sessions] }))
@@ -656,9 +680,9 @@ export async function showWorker(pid: string, chatId: string, nextTo?: number) {
 }
 
 export async function loadChat(chatId: string) {
-  if (get().chats[chatId]) return
+  if (deletedChats.has(chatId) || get().chats[chatId]) return
   const c = await call('chats:get', chatId)
-  if (!c?.meta) return
+  if (!c?.meta || deletedChats.has(chatId)) return
   pendingChatEntries.delete(chatId) // the snapshot already holds what streamed in meanwhile
   set({ chats: { ...get().chats, [chatId]: c } })
 }
@@ -825,6 +849,97 @@ export function switchSession(pid: string, id: string) {
   if (left?.id === id) return
   updWs(pid, (w) => ({ ...w, cur: id, sessions: w.sessions.map((s) => (s.id === id || s.id === w.cur ? { ...s, seen: Date.now() } : s)) }))
   if (left && isDraft(w, left)) closeSession(pid, left.id)
+}
+
+export function toggleFavorite(pid: string, id: string) {
+  updWs(pid, (w) => ({ ...w, sessions: w.sessions.map((s) => s.id === id ? { ...s, favorite: !s.favorite || undefined } : s) }))
+}
+
+const deleting = new Map<string, Set<string>>()
+const deletedChats = new Set<string>()
+
+function forgetChats(removed: string[]) {
+  const { chats, liveText, liveFlows, liveBgs } = get()
+  for (const chatId of removed) {
+    deletedChats.add(chatId)
+    pendingChatEntries.delete(chatId)
+    drafts.delete(chatId)
+    leftAt.delete(chatId)
+    recaps.delete(chatId)
+    try { clearQuestionDrafts(get().chats[chatId]?.entries ?? []) } catch {}
+  }
+  const cache = { chats: { ...chats }, liveText: { ...liveText }, liveFlows: { ...liveFlows }, liveBgs: { ...liveBgs } }
+  for (const chatId of removed) for (const entries of Object.values(cache)) delete entries[chatId]
+  return cache
+}
+
+// Keep the debounced save as a retry on failure, without cancelling a newer edit.
+async function saveWorkspace(pid: string, after: Workspace) {
+  await call('ws:set', pid, after)
+  if (get().ws[pid] === after) {
+    clearTimeout(timers[pid])
+    delete timers[pid]
+  }
+}
+
+/** Unlike Close, deletion needs the saved pane ownership and an explicit backend acknowledgement. */
+export async function deleteSession(pid: string, id: string, visible: string[]) {
+  const saved = get().ws[pid]
+  const session = saved?.sessions.find((s) => s.id === id)
+  if (!session || deleting.has(pid)) return toast(t('The session changed. Please try again.'))
+  const owned = session.panes.map((sid) => saved.panes[sid]).filter(Boolean)
+  const chatIds = owned.flatMap((p) => p.chatId ? [p.chatId] : [])
+  const ptyIds = owned.flatMap((p) => p.ptyId ? [p.ptyId] : [])
+  deleting.set(pid, new Set(chatIds))
+  let deleted = false
+  let warning = ''
+  try {
+    await call('ws:set', pid, saved)
+    const latest = get().ws[pid]
+    if (latest?.sessions.find((s) => s.id === id)?.panes !== session.panes || owned.some((p) => latest.panes[p.sid]?.chatId !== p.chatId))
+      throw new Error(t('The session changed. Please try again.'))
+    const result = await call('session:delete', pid, id, chatIds)
+    deleted = true
+    if (result.cleanupPending) warning = t('Session deleted. Local log cleanup is still pending.')
+    const removed = result.removed
+    removed.forEach((chatId) => deletedChats.add(chatId))
+
+    // A split keeps the other side's session. Prefer the next visible row, then the preceding one.
+    const state = get()
+    const occupied = new Set(state.sides.filter((s) => s.pid === pid && s.view === 'sessions').map((s) => s.sid))
+    const at = visible.indexOf(id)
+    const order = [...visible.slice(at + 1), ...visible.slice(0, at).reverse()]
+    const replacing = state.ws[pid]?.cur === id || occupied.has(id)
+    let next = replacing ? order.find((sid) => !occupied.has(sid) && state.ws[pid].sessions.some((s) => s.id === sid)) : undefined
+    let createError: unknown
+    if (replacing && !next) {
+      try { next = await addSession(pid) } catch (e) { createError = e }
+    }
+
+    const { ws, sides } = get()
+    const w = ws[pid] ?? saved, panes = { ...w.panes }
+    session.panes.forEach((sid) => delete panes[sid])
+    for (const pane of Object.values(panes)) if (pane.chatId && removed.includes(pane.chatId)) delete panes[pane.sid]
+    const sessions = w.sessions.filter((s) => s.id !== id).map((s) => s.id === next ? { ...s, seen: Date.now() } : s)
+    const updated = { ...w, panes, sessions, cur: w.cur === id ? next ?? '' : w.cur }
+    set({
+      ...forgetChats(removed),
+      sides: sides.map((s) => s.pid === pid && s.sid === id ? { ...s, sid: next } : s),
+      ws: ws[pid] ? { ...ws, [pid]: updated } : ws,
+    })
+
+    const save = saveWorkspace(pid, get().ws[pid] ?? updated)
+    const stop = ptyIds.length ? call('session:end', ptyIds, []).finally(() => ptyIds.forEach(disposeTerm)) : undefined
+    await Promise.all([save, stop])
+    if (createError) throw createError
+    if (warning) toast(warning)
+  } catch (e) {
+    const error = errText(e)
+    if (warning) toast(warning + ' ' + error)
+    else toast(deleted ? t('Session deleted, but cleanup failed. {error}', { error }) : t('Could not delete the session. {error}', { error }))
+  } finally {
+    deleting.delete(pid)
+  }
 }
 
 /** Close: kill the session's shells, stop its chats (kept on disk) and drop it from the sidebar. */
@@ -1162,6 +1277,7 @@ function dropFlow(chatId: string, id?: string) {
 }
 
 export function onEvent(channel: string, payload: any) {
+  if (channel.startsWith('chat:') && deletedChats.has(payload.chatId ?? payload.id)) return
   if (channel === 'chat:entry' || channel === 'chat:delta') {
     const { chatId } = payload
     const update: ChatUpdate = channel === 'chat:delta' ? { t: 'text_delta', text: payload.text ?? '', reset: !!payload.reset } : payload.entry
@@ -1211,7 +1327,10 @@ export function onEvent(channel: string, payload: any) {
     const pid = c?.meta.projectId
     if (!payload.busy && c?.busy && !c.meta.loop && pid && !get().sides.some((s) => s.pid === pid) && !get().doneTabs.includes(pid)) set({ doneTabs: [...get().doneTabs, pid] })
     if (c) set({ chats: { ...chats, [payload.chatId]: { ...c, busy: payload.busy } } })
-    const next = !payload.busy && !c?.meta.team?.paused && c?.queue?.[0] // a paused orchestrator holds its queue until Resume
+    // Interrupting a running session during deletion must not start its next queued prompt.
+    const pending = pid && deleting.get(pid)
+    const stopping = pending && (pending.has(payload.chatId) || (c?.meta.lead && pending.has(c.meta.lead.chatId)))
+    const next = !stopping && !payload.busy && !c?.meta.team?.paused && c?.queue?.[0] // a paused orchestrator holds its queue until Resume
     if (next) {
       unqueue(payload.chatId, 0)
       send(payload.chatId, next.text, next.imgs)
@@ -1219,7 +1338,7 @@ export function onEvent(channel: string, payload: any) {
   } else if (channel === 'chat:reload') {
     // another computer's longer copy of this chat (sync)
     flushChatEntries()
-    if (chats[payload.chatId]) void call('chats:get', payload.chatId).then((c) => c?.meta && (pendingChatEntries.delete(payload.chatId), clearLiveText(payload.chatId), set({ chats: { ...get().chats, [payload.chatId]: { ...get().chats[payload.chatId], ...c } } })))
+    if (chats[payload.chatId]) void call('chats:get', payload.chatId).then((c) => c?.meta && !deletedChats.has(payload.chatId) && (pendingChatEntries.delete(payload.chatId), clearLiveText(payload.chatId), set({ chats: { ...get().chats, [payload.chatId]: { ...get().chats[payload.chatId], ...c } } })))
   } else if (channel === 'sync:arrived') {
     // chats from other computers: into the sidebars of the projects loaded here (the rest get them when opened)
     for (const pid of payload as string[]) if (get().ws[pid]) void syncHistory(pid)

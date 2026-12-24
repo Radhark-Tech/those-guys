@@ -16,6 +16,7 @@ const call = vi.hoisted(() =>
     if (name === 'pty:create') { await pty.hold; return 'pty' }
     if (name === 'projects:list') return [{ id: 'a', name: 'a', path: '/a' }, { id: 'b', name: 'b', path: '/b' }]
     if (['limits:get', 'prefs:get'].includes(name)) return {}
+    if (name === 'session:delete') return { removed: [] }
     if (name === 'ws:get') seen.ws = true
     if (['ws:get', 'meetings:current', 'cal:get', 'git:status'].includes(name)) return null
     return []
@@ -26,8 +27,8 @@ vi.mock('../panes/terms', () => ({ disposeTerm: () => {} }))
 vi.mock('../look', () => ({ loadLook: async () => {} }))
 vi.mock('./mcp', () => ({ answerMcp: () => {} }))
 vi.mock('../panes/AgentMark', () => ({ AgentLogo: () => null, AgentMark: () => null }))
-import { addPane, boot, focusSide, hydrateMeeting, loadWs, moveTab, onEvent, startMeeting } from './actions'
-import { get, set, useApp, sideSid, isDraft, type AppState, type Workspace } from './store'
+import { addPane, boot, deleteSession, toggleFavorite, focusSide, hydrateMeeting, loadChat, loadWs, moveTab, onEvent, startMeeting } from './actions'
+import { drafts, parseWs, get, set, useApp, sideSid, isDraft, type AppState, type Workspace } from './store'
 
 const sess = (id: string) => ({ id, name: id, panes: [], tree: null, focus: null })
 const wsOf = (cur: string, ...ids: string[]) => ({ sessions: ids.map(sess), cur, nextSid: 1, panes: {} }) as Workspace
@@ -224,5 +225,193 @@ describe('recording microphone', () => {
     status('stopped')
     await start
     expect(get().meetLive).toBeNull()
+  })
+})
+
+describe('project session favorites and permanent deletion', () => {
+  const order = ['other', 'target', 'near']
+  beforeEach(() => {
+    const a = wsOf('target', 'target', 'other', 'near')
+    a.sessions[0] = { ...a.sessions[0], panes: [1, 2], favorite: true }
+    a.panes = {
+      1: { sid: 1, kind: 'chat', chatId: 'lead', name: 'lead', color: '--new' },
+      2: { sid: 2, kind: 'shell', ptyId: 'shell', name: 'shell', color: '--shell' },
+    }
+    a.nextSid = 3
+    a.sessions[1].done = true
+    const chat = { meta: { projectId: 'a' } as any, busy: true, entries: [], queue: [{ text: 'later', imgs: [] }] }
+    set({
+      sides: [{ id: 0, pid: 'a', view: 'sessions', sid: 'target' }], focus: 0,
+      ws: { a, b: wsOf('target', 'target') }, chats: { lead: chat, worker: { ...chat, entries: [] }, keep: chat },
+      liveText: { lead: 'partial', keep: 'kept' }, liveFlows: { worker: {} }, liveBgs: { lead: {} },
+    })
+    drafts.set('worker', { text: 'draft', imgs: [] })
+    call.mockClear()
+    return () => { drafts.delete('worker'); vi.unstubAllGlobals() }
+  })
+
+  it('round trips a favorite on Done without moving or selecting it and ignores malformed flags', () => {
+    toggleFavorite('a', 'other')
+    const saved = JSON.parse(JSON.stringify(get().ws.a))
+    saved.sessions[2].favorite = 'false'
+    const restored = parseWs(saved)!
+    expect(restored.cur).toBe('target')
+    expect(restored.sessions[1]).toMatchObject({ id: 'other', done: true, favorite: true })
+    expect(restored.sessions[2].favorite).toBeFalsy()
+    toggleFavorite('a', 'other')
+    expect(get().ws.a.sessions[1].favorite).toBeFalsy()
+    expect(get().ws.b.sessions[0].favorite).toBeUndefined()
+  })
+
+  it('saves ownership first, waits for deletion, clears workers and persists the visible neighbor', async () => {
+    const removeItem = vi.fn()
+    vi.stubGlobal('sessionStorage', { removeItem })
+    get().chats.worker.entries.push({ t: 'question', reqId: 'worker-q', ts: 1, questions: [] })
+    const before = get().ws.a
+    before.panes[3] = { ...before.panes[1], sid: 3, chatId: 'worker' }
+    before.nextSid = 4
+    let finish!: (result: { removed: string[] }) => void
+    const ack = new Promise<{ removed: string[] }>((resolve) => { finish = resolve })
+    call.mockResolvedValueOnce(undefined).mockReturnValueOnce(ack)
+    const deleting = deleteSession('a', 'target', order)
+    await Promise.resolve()
+    expect(call.mock.calls).toEqual([['ws:set', 'a', before], ['session:delete', 'a', 'target', ['lead']]])
+    onEvent('chat:busy', { chatId: 'lead', busy: false })
+    expect(get().chats.lead.queue).toHaveLength(1)
+    expect(get().ws.a).toBe(before)
+    finish({ removed: ['lead', 'worker'] })
+    await deleting
+    expect(get().ws.a.cur).toBe('near')
+    expect(get().ws.a.sessions.find((s) => s.id === 'near')?.seen).toBeDefined()
+    expect(get().ws.a.panes).toEqual({})
+    expect(get().ws.b.cur).toBe('target')
+    expect(Object.keys(get().chats)).toEqual(['keep'])
+    expect(drafts.has('worker')).toBe(false)
+    expect(removeItem).toHaveBeenCalledWith('tg-question:worker-q')
+    expect(removeItem).toHaveBeenCalledWith('tg-question-submitted:worker-q')
+    expect(get().liveText).toEqual({ keep: 'kept' })
+    expect(get().liveFlows).toEqual({})
+    expect(get().liveBgs).toEqual({})
+    expect(call.mock.calls.slice(2)).toEqual([['ws:set', 'a', get().ws.a], ['session:end', ['shell'], []]])
+  })
+
+  it('replaces only the deleted background side of a split', async () => {
+    set({ sides: [{ id: 0, pid: 'a', view: 'sessions', sid: 'target' }, { id: 1, pid: 'a', view: 'sessions', sid: 'near' }] })
+    await deleteSession('a', 'near', order)
+    expect(get().sides.map((s) => s.sid)).toEqual(['target', 'other'])
+    expect(get().ws.a.cur).toBe('target')
+    expect(get().chats.lead).toBeDefined()
+  })
+
+  it('creates a fresh session instead of selecting a hidden result', async () => {
+    call.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ removed: ['lead'] })
+    await deleteSession('a', 'target', ['target'])
+    const w = get().ws.a
+    expect(w.sessions[0]).toMatchObject({ id: w.cur, name: 'New session' })
+    expect(w.sessions.slice(1).map((s) => s.id)).toEqual(['other', 'near'])
+    expect(call).toHaveBeenCalledWith('ws:set', 'a', w)
+  })
+
+  it('keeps a new empty session after deleting the last one', async () => {
+    const w = get().ws.a
+    set({ ws: { a: { ...w, sessions: [w.sessions[0]] } } })
+    call.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ removed: ['lead'] })
+    await deleteSession('a', 'target', ['target'])
+    const after = get().ws.a
+    expect(after.sessions).toHaveLength(1)
+    expect(after.sessions[0]).toMatchObject({ id: after.cur, name: 'New session' })
+    expect(after.cur).not.toBe('target')
+    expect(call).toHaveBeenCalledWith('ws:set', 'a', after)
+  })
+
+  it('does not restore deleted history or skip PTY cleanup if the final workspace write fails', async () => {
+    const stale = get().ws.a
+    stale.panes[3] = { ...stale.panes[1], sid: 3, chatId: 'worker' }
+    stale.panes[4] = { ...stale.panes[1], sid: 4, chatId: 'keep' }
+    stale.sessions[2].panes = [4]
+    stale.nextSid = 5
+    call.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ removed: ['lead', 'worker'] }).mockRejectedValueOnce(new Error('disk full'))
+    await deleteSession('a', 'target', order)
+    expect(get().ws.a.cur).toBe('near')
+    expect(get().chats.lead).toBeUndefined()
+    expect(call).toHaveBeenCalledWith('session:end', ['shell'], [])
+    expect(get().toast).toContain('disk full')
+
+    set({ ws: {} })
+    call.mockClear()
+    call.mockResolvedValueOnce(stale).mockResolvedValueOnce(['lead', 'worker'])
+    await loadWs('a')
+    expect(call).toHaveBeenCalledWith('session:deleted', ['lead', 'worker', 'keep'])
+    const restored = get().ws.a
+    expect(restored.sessions.map((s) => s.id)).toEqual(['other', 'near'])
+    expect(restored.cur).toBe('near')
+    expect(restored.panes).toEqual({ 4: stale.panes[4] })
+    expect(call).toHaveBeenCalledWith('ws:set', 'a', restored)
+  })
+
+  it('commits a shell-only session with an empty removed list', async () => {
+    const w = get().ws.a
+    delete w.panes[1]
+    w.sessions[0].panes = [2]
+    await deleteSession('a', 'target', order)
+    expect(call).toHaveBeenCalledWith('session:delete', 'a', 'target', [])
+    expect(call).toHaveBeenCalledWith('session:end', ['shell'], [])
+    expect(get().ws.a.cur).toBe('near')
+    expect(get().ws.a.panes).toEqual({})
+    expect(get().chats.keep).toBeDefined()
+  })
+
+  it.each([true, false])('warns about pending log cleanup without rolling back a committed deletion (save failed: %s)', async (failed) => {
+    call.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ removed: ['lead'], cleanupPending: true })
+    if (failed) call.mockRejectedValueOnce(new Error('disk full'))
+    await deleteSession('a', 'target', order)
+    expect(get().toast).toContain('pending')
+    if (failed) expect(get().toast).toContain('disk full')
+    expect(get().ws.a.sessions.some((s) => s.id === 'target')).toBe(false)
+    expect(get().chats.lead).toBeUndefined()
+    expect(call).toHaveBeenCalledWith('ws:set', 'a', get().ws.a)
+  })
+
+  it.each(['unknown', 'offline'])('keeps unconfirmed sessions when checking deletion status (%s)', async (mode) => {
+    const saved = get().ws.a
+    saved.panes[1].chatId = 'unconfirmed'
+    set({ ws: {} })
+    call.mockResolvedValueOnce(saved)
+    if (mode === 'offline') call.mockRejectedValueOnce(new Error('offline'))
+    else call.mockResolvedValueOnce([])
+    await loadWs('a')
+    expect(get().ws.a.cur).toBe('target')
+    expect(get().ws.a.panes).toEqual(saved.panes)
+    expect(call).toHaveBeenCalledWith('chats:get', 'unconfirmed')
+  })
+
+  it('ignores a late chat snapshot for a deleted pane without losing an unknown sibling', async () => {
+    const saved = get().ws.a
+    saved.panes[1].chatId = 'late'
+    saved.panes[3] = { ...saved.panes[1], sid: 3, chatId: 'sibling' }
+    saved.sessions[0].panes.push(3)
+    set({ ws: {} })
+    let finish!: () => void
+    call.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve({ meta: { id: 'late' } }) }))
+    const late = loadChat('late')
+    call.mockResolvedValueOnce(saved).mockResolvedValueOnce(['late'])
+    await loadWs('a')
+    finish()
+    await late
+    expect(get().chats.late).toBeUndefined()
+    expect(get().ws.a.sessions[0].panes).toEqual([2, 3])
+    expect(get().ws.a.panes[3].chatId).toBe('sibling')
+  })
+
+  it.each(['ws:set', 'session:delete'])('leaves selection, chats, drafts and shells intact on %s failure', async (step) => {
+    const before = get().ws.a
+    if (step === 'session:delete') call.mockResolvedValueOnce(undefined)
+    call.mockRejectedValueOnce(new Error('denied'))
+    await deleteSession('a', 'target', order)
+    expect(call.mock.lastCall?.[0]).toBe(step)
+    expect(get().ws.a).toBe(before)
+    expect(get().chats.lead.queue).toHaveLength(1)
+    expect(drafts.has('worker')).toBe(true)
+    expect(get().toast).toContain('denied')
   })
 })

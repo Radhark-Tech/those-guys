@@ -5,6 +5,7 @@ import type { Account, CalEvent, GAccount, ChatMeta, GitStatus, LogEntry, Meetin
 import { isNode, leaves, without, type Node } from '../panes/tree'
 import { AGENT_NAME, CONSOLE, prPid, treePid } from '../../shared/types'
 import { t } from '../../shared/i18n'
+import type { Recap } from '../../shared/contracts'
 import type { PhoneState } from '../../backend/phone'
 
 export interface Pane {
@@ -27,6 +28,7 @@ export interface Session {
   focus: number | null
   seen?: number // when it was last on screen, for Unread
   zoom?: number // pane shown full size, the others hidden
+  favorite?: boolean
   done?: boolean // finished: shells gone, chats kept in the sidebar to pick up again
 }
 
@@ -51,7 +53,7 @@ export function parseWs(x: any): Workspace | null {
     .map((s: any) => {
       const tree = isNode(s.tree) ? leaves(s.tree).filter((sid) => !panes[sid]).reduce<Node | null>(without, s.tree) : null
       const shown = leaves(tree)
-      return { id: s.id, name: s.name, panes: s.panes.filter((sid: unknown) => typeof sid === 'number' && panes[sid]), tree, focus: shown.includes(s.focus) ? s.focus : shown[0] ?? null, done: s.done === true, seen: typeof s.seen === 'number' ? s.seen : undefined }
+      return { id: s.id, name: s.name, panes: s.panes.filter((sid: unknown) => typeof sid === 'number' && panes[sid]), tree, focus: shown.includes(s.focus) ? s.focus : shown[0] ?? null, done: s.done === true, favorite: s.favorite === true || undefined, seen: typeof s.seen === 'number' ? s.seen : undefined }
     })
   const top = Math.max(0, ...Object.keys(panes).map(Number))
   return {
@@ -227,6 +229,10 @@ export const useApp = create<AppState>(() => ({
 
 /** Unsent composer text per chat; set one before its pane mounts to prefill it. */
 export const drafts = new Map<string, { text: string; imgs: string[] }>()
+/** When each chat was last on screen in this run (its pane closed, its session or view left). One not shown yet this run was left when its last entry came. */
+export const leftAt = new Map<string, number>()
+/** Per chat, the recap for the time it was left (written once per return), and whether it was dismissed. */
+export const recaps = new Map<string, { at: number; r?: Recap | null; off?: true }>()
 
 // What a side shows, for keeping two sides from showing the same: an app-wide view (Review, Meetings…) is in one side at a time,
 // a project's Code and Artifacts too. Sessions never clash: two sides on one project's sessions each show their own.

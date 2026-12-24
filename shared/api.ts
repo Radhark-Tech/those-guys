@@ -41,6 +41,8 @@ export interface Calls {
   'log:renderer': (level: string, message: string) => void
   'ws:get': (projectId: string) => unknown
   'ws:set': (projectId: string, data: object) => void
+  'session:delete': (pid: string, sessionId: string, chatIds: string[]) => { removed: string[]; cleanupPending?: boolean }
+  'session:deleted': (chatIds: string[]) => string[]
   /** Stop everything a finished session owned: kill its shells, stop and close its chats. */
   'session:end': (ptyIds: string[], chatIds: string[]) => void
 
@@ -644,6 +646,8 @@ export const ARGS: { [K in CallName]: string } = {
   'log:renderer': 's s',
   'ws:get': 's',
   'ws:set': 's o',
+  'session:delete': 's s s[]',
+  'session:deleted': 's[]',
   'session:end': 's[] s[]',
   'pty:create': 's s? s?',
   'pty:write': 's s',
