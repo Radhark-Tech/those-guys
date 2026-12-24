@@ -18,6 +18,7 @@ bun run test
 ## Pull requests
 
 - Keep each one to a single change, and say why it's needed.
+- Title it like a [conventional commit](https://www.conventionalcommits.org): `type(scope): what changes`, as in `fix(meetings): keep the transcript when recording stops early`. The type is `feat`, `fix`, `docs`, `refactor`, `test`, `ci` or `chore`; the scope is the part of the app it touches. Pull requests are squashed, so the title becomes the commit on `main`; your own commits can be named as you like.
 - `bun run typecheck` and `bun run test` pass. Add a test when you fix a bug or add logic.
 - A change to the UI shows it: see [Show UI changes](#show-ui-changes).
 - No real names, tokens or customer data in code, tests or screenshots.
@@ -31,6 +32,8 @@ bun run test
 - Both themes (light and dark) when colors, borders or shadows changed.
 
 Drag the files into the description on GitHub; they don't go in the repo. Take them from `bun run dev`, with `TG_USER_DATA` on a throwaway folder so nothing private is in the picture. A pull request with no visible change needs none.
+
+The `ui-screenshots` check fails when a pull request touches `.tsx`, `.css`, image or font files in `src/` or `resources/` and its description has no image or video. Add one to the description and it runs again by itself. If nothing looks different (a refactor, say), mention it and a maintainer will add the `no-visual-change` label.
 
 ## Sign off your commits
 
