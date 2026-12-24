@@ -54,10 +54,13 @@ export function canReplay(d: WebhookStatus, row: WebhookDelivery) {
 function Outcome({ row }: { row: WebhookDelivery }) {
   const reason = { tls: t('TLS error'), network: t('Network error'), timeout: t('Timed out'),
     blocked: t('Address blocked'), http: t('Failed'), cancelled: t('Cancelled') }
-  return <span className={row.reason ? 'wh-bad' : 'wh-ok'}>● {row.reason ? reason[row.reason] : t('Delivered')}{row.code && ' · HTTP ' + row.code}</span>
+  return <span className={row.reason ? 'wh-bad' : 'wh-ok'}><i className="wh-dot" />{row.reason ? reason[row.reason] : t('Delivered')}{row.code && ' · HTTP ' + row.code}</span>
 }
 
 const actionIcons = {
+  back: 'M15 6l-6 6 6 6',
+  next: 'M9 6l6 6-6 6',
+  add: 'M12 5v14M5 12h14',
   history: 'M3 12a9 9 0 1 1 3 6.7M3 5v7h7m2-5v5l3 2',
   send: 'M3 10 21 3l-7 18-3-8-8-3Zm8 3L21 3',
   edit: 'm4 16-1 5 5-1L21 7l-4-4L4 16Zm10-10 4 4',
@@ -190,10 +193,10 @@ export function WebhookSettings() {
   return <div className="wh">
     <fieldset disabled={busy}>
       <div className="wh-line">
-        {page.kind !== 'list' && <button className="btn ghost" onClick={back}>← {t('Back')}</button>}
+        {page.kind !== 'list' && <button className="btn ghost" onClick={back}><ActionIcon name="back" />{t('Back')}</button>}
         <h4 ref={heading} tabIndex={-1}>{page.kind === 'list' ? t('Destinations') + (list ? ' · ' + list.destinations.length : '')
           : page.kind === 'create' ? t('New webhook') : (page.kind === 'history' ? t('History') : page.kind === 'test' ? t('Test') : t('Edit')) + ' · ' + (current?.name ?? '')}</h4>
-        {page.kind === 'list' && <button className="btn go" onClick={() => go({ kind: 'create' })}>＋ {t('Add webhook')}</button>}
+        {page.kind === 'list' && <button className="btn go" onClick={() => go({ kind: 'create' })}><ActionIcon name="add" />{t('Add webhook')}</button>}
       </div>
       {loadError && <div role="alert">{loadError} <button className="btn" onClick={() => reload(n => n + 1)}>{t('Retry')}</button></div>}
       {page.kind === 'list' ? <>
@@ -425,7 +428,7 @@ function Editor({ d, controls, reveal }: { d?: WebhookStatus; controls: Controls
     <div className="wh-line wh-block">
       <span className="wh-meta wh-grow" role="status">{problem}</span>
       <button className="btn" onClick={back}>{t('Cancel')}</button>
-      {tab < 3 && <button className="btn" onClick={() => select(tab + 1)}>{t('Next')} →</button>}
+      {tab < 3 && <button className="btn" onClick={() => select(tab + 1)}>{t('Next')}<ActionIcon name="next" /></button>}
       <button className="btn go" disabled={!!problem} onClick={submit}>{d ? t('Save changes') : t('Create webhook')}</button>
     </div>
   </>

@@ -10,6 +10,8 @@ import { eligibleEvent, WebhookDelivery, WebhookId, WebhookInput, WebhookLoss, W
 import { post, validateUrl, type Attempt } from './webhooksTransport'
 
 const DAY = 86400000, STATE = 'state.snapshot'
+/** Heartbeats kept in history: more would push out the deliveries that can be replayed. */
+const SNAPSHOTS = 10
 const digest = (body: string) => createHash('sha256').update(body).digest('hex')
 const key = () => randomBytes(32).toString('base64url')
 const invalid = () => new Error('Invalid webhook configuration')
@@ -119,7 +121,9 @@ class Target {
       this.lose('expired', expired.length)
       s.queue = s.queue.filter((item) => now - item.at < DAY)
     }
-    s.history = s.history.filter((row) => now - row.at < 7 * DAY).slice(0,100)
+    let snapshots = 0
+    s.history = s.history.filter((row) => now - row.at < 7 * DAY &&
+      (!row.body.includes(`"event":"${STATE}"`) || ++snapshots <= SNAPSHOTS)).slice(0,100)
     return before !== s.queue.length + s.history.length
   }
 
@@ -157,8 +161,11 @@ function result(body: string, revision: number, attempts: number, attempt: Attem
   return { ...attempt, body, digest: digest(body), attempts, revision }
 }
 
+// Never reached the receiver: a captive portal or VPN answers for it, or the address isn't allowed.
+const unreached = (a: Pick<Attempt,'reason'>) => a.reason === 'tls' || a.reason === 'blocked'
+
 function retryable(a: Attempt) {
-  return a.reason === 'timeout' || a.reason === 'network' || a.code === 408 || a.code === 429 || (a.code ?? 0) >= 500
+  return unreached(a) || a.reason === 'timeout' || a.reason === 'network' || a.code === 408 || a.code === 429 || (a.code ?? 0) >= 500
 }
 
 function backoff(s: Pick<State,'retryAt'|'failures'>, a: Attempt) {
@@ -198,36 +205,36 @@ export class Webhooks {
     this.vault = deps.vault ?? secrets
   }
 
-  private async vaultCall(method: 'seal' | 'unseal', value: string) {
+  private async seal(credentials: Credentials) {
     let timeout: ReturnType<typeof setTimeout> | undefined
     try {
       return await Promise.race([
-        this.vault[method](value),
+        this.vault.seal(JSON.stringify(credentials)),
         new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(invalid()), this.deps.vaultTimeout ?? 2000) }),
       ])
     } catch { throw new Error('Webhook vault unavailable') }
     finally { clearTimeout(timeout) }
   }
 
-  private seal(credentials: Credentials) {
-    return this.vaultCall('seal', JSON.stringify(credentials))
-  }
-
   private async unlock(target: Target) {
+    // Suspended while the keychain is slow (it may be asking the person), back once it answers. Not asked again: a
+    // declined prompt would come back every time.
+    const slow = setTimeout(() => { target.suspended ??= 'vault' }, this.deps.vaultTimeout ?? 2000)
+    slow.unref()
     try {
-      const text = await this.vaultCall('unseal', target.state.sealed)
-      const creds = JSON.parse(text)
+      const creds = JSON.parse(await this.vault.unseal(target.state.sealed))
       if (!/^[\w-]{43}$/.test(creds.key)) throw invalid()
       validateUrl(creds.url,target.state.options)
       target.credentials = creds
-    } catch { target.suspended = 'vault' }
+      if (target.suspended === 'vault') target.suspended = undefined
+    } catch { target.suspended ??= 'vault' }
+    finally { clearTimeout(slow) }
   }
 
   async start() {
     if (this.timer) return
     this.directory = join(this.deps.directory ?? dataDir(), 'webhooks')
     await mkdir(this.directory, { recursive: true, mode: 0o700 })
-    const unlocking: Promise<void>[] = []
     for (const file of await readdir(this.directory)) {
       const id = file.slice(0,-5)
       if (!file.endsWith('.json') || !WebhookId.safeParse(id).success) continue
@@ -235,12 +242,11 @@ export class Webhooks {
         const state = decode(await readFile(join(this.directory,file),'utf8'), id)
         const target = new Target(this.directory,state)
         this.targets.set(id,target)
-        unlocking.push(this.unlock(target))
+        void this.unlock(target) // the app's start doesn't wait for the keychain
         if (target.prune(Date.now())) await target.save()
         target.snapshot(Date.now())
       } catch { this.corrupt.add(id) }
     }
-    await Promise.all(unlocking)
     this.subscription = this.bus.subscribe((e,c) => this.receive(e,c))
     this.timer = setInterval(() => this.tick(), 200)
     this.timer.unref()
@@ -264,7 +270,7 @@ export class Webhooks {
     const body = JSON.stringify(PublicEventSchema.parse(event))
     for (const t of this.targets.values()) {
       const s = t.state
-      if (event.seq <= t.afterSeq || t.suspended || !s.enabled || !matches(s.options.scope,context)) continue
+      if (event.seq <= t.afterSeq || (t.suspended && t.suspended !== 'vault') || !s.enabled || !matches(s.options.scope,context)) continue
       t.snapshot(Date.now() + 300)
       if (s.options.events.includes(event.event) && eligibleEvent(s.options.scope,event.event)) t.enqueue(event,body)
     }
@@ -293,7 +299,7 @@ export class Webhooks {
     }
     for (let i = 0; i < all.length && this.active.size < 4; i++) {
       const t = all[this.cursor++ % all.length], s = t.state
-      if (!s.enabled || t.suspended || t.editing || t.controller || s.retryAt > now) continue
+      if (!s.enabled || t.suspended || !t.credentials || t.editing || t.controller || s.retryAt > now) continue
       const snapshot = !!t.snapshotAt && t.snapshotAt <= now && (!s.queue.length || !t.lastSnapshot)
       if (!snapshot && !s.queue.length) continue
       const job = this.deliver(t,snapshot).catch(() => { if (!t.suspended) t.suspended = 'corrupt' })
@@ -393,7 +399,7 @@ export class Webhooks {
 
   private async change(id: string, edit: (t: Target) => Promise<void>) {
     const t = this.get(id)
-    if (t.editing || t.suspended) throw new Error('Webhook unavailable')
+    if (t.editing || t.suspended || !t.credentials) throw new Error('Webhook unavailable')
     t.editing = true
     try {
       await edit(t)
@@ -415,6 +421,8 @@ export class Webhooks {
   private activate(t: Target) {
     // A queued bus callback can run long after the event was published.
     t.afterSeq = this.bus.lastSeq
+    // No receiver asked for this wait, and what was just changed may be the fix.
+    if (t.state.history[0] && unreached(t.state.history[0])) t.state.retryAt = t.state.failures = 0
     t.losses = this.subscription?.losses() ?? 0
     t.snapshot(Date.now())
   }
@@ -544,7 +552,7 @@ export class Webhooks {
 
   async test(value: WebhookTest) {
     const { t, options, url } = this.testOptions(value)
-    if (t?.suspended || t?.editing || t?.controller || this.active.size >= 4) throw new Error('Webhook busy')
+    if (t?.suspended || (t && !t.credentials) || t?.editing || t?.controller || this.active.size >= 4) throw new Error('Webhook busy')
     const same = t && t.credentials!.url === url
     const draftKey = this.draftKey(t?.state.id,url)
     const draft = this.drafts.get(draftKey) ?? { history: [], failures: 0, retryAt: 0 }
@@ -560,12 +568,12 @@ export class Webhooks {
       if (ctl.signal.aborted) throw new Error('Webhook test cancelled')
       const delivery = result(body, same ? t.state.revision : 1, 1, a)
       if (same) {
-        if (a.reason) backoff(t.state,a)
+        if (a.reason && !unreached(a)) backoff(t.state,a)
         t.state.history.unshift(delivery)
         t.prune(Date.now())
         await t.commit()
       } else {
-        if (a.reason) backoff(draft,a)
+        if (a.reason && !unreached(a)) backoff(draft,a)
         draft.history.unshift(delivery)
         draft.history = draft.history.slice(0,100)
         this.drafts.set(draftKey,draft)

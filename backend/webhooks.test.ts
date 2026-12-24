@@ -136,7 +136,7 @@ it('suspends unavailable vaults and damaged files without sending or overwriting
   await engine.stop()
   vault.clear()
   await make(send)
-  expect(status().suspended).toBe('vault')
+  await until(() => status().suspended === 'vault')
   await engine.stop()
   const path = join(root.path,'webhooks',id+'.json')
   await writeFile(path,'damaged')
@@ -372,18 +372,61 @@ it('reserves the unsaved draft while a test is running and releases it after com
   expect(engine.history(id)).toHaveLength(2)
 })
 
-it('suspends a stalled vault instead of blocking startup', async () => {
+it('starts without waiting for a stalled vault, queues meanwhile and recovers once it answers', async () => {
   await make()
   const { destination: { id } } = await engine.create(input)
   await engine.enable(id,true)
   await engine.stop()
   const send = vi.fn(async () => ok())
+  let answer!: () => void
+  const answered = new Promise<void>((resolve) => { answer = resolve })
   engine = new Webhooks({ directory: root.path, bus, send, vaultTimeout: 25,
-    vault: { ...credentials, unseal: () => new Promise<string>(() => {}) } })
+    vault: { ...credentials, unseal: async (s) => { await answered; return credentials.unseal(s) } } })
   await engine.start()
-  expect(status().suspended).toBe('vault')
+  expect(status().suspended).toBeUndefined()
+  await expect(engine.enable(id,false)).rejects.toThrow('unavailable')
+  await until(() => status().suspended === 'vault')
+  publish()
+  await until(() => status().pending === 1)
   expect(send).not.toHaveBeenCalled()
+  answer()
+  await until(() => send.mock.calls.length === 1)
+  expect(status().suspended).toBeUndefined()
 })
+
+it.each(['tls','blocked'] as const)('keeps the queue through %s failures, and a settings change retries at once', async (reason) => {
+  let up = false
+  await make(async () => up ? ok() : { ...ok(), code: undefined, reason })
+  const { destination: { id } } = await engine.create(input)
+  await engine.enable(id,true)
+  for (let i=0;i<3;i++) publish()
+  await until(() => engine.history(id).length === 1 && !status().sending)
+  await new Promise((r) => setTimeout(r,500))
+  expect(engine.history(id)).toHaveLength(1)
+  expect(status().pending).toBe(3)
+  up = true
+  await engine.update(id,{ ...input, url: undefined, events: ['agent.completed','agent.failed'] })
+  expect(status().nextAttempt).toBeUndefined()
+})
+
+it('keeps deliveries in history when heartbeats outnumber them', async () => {
+  let now = Date.now()
+  vi.spyOn(Date,'now').mockImplementation(() => now)
+  let sent = 0
+  await make(async () => { sent++; return ok() })
+  const { destination: { id } } = await engine.create({ ...input, heartbeat: 30, events: ['agent.completed','state.snapshot'] })
+  await engine.enable(id,true)
+  publish()
+  await until(() => sent >= 2 && !status().sending && !status().pending)
+  for (let i=0;i<12;i++) {
+    const before = sent
+    now += 31000
+    await until(() => sent > before && !status().sending)
+  }
+  const kinds = engine.history(id).map((r) => JSON.parse(r.body).event)
+  expect(kinds.filter((k) => k === 'state.snapshot')).toHaveLength(10)
+  expect(kinds).toContain('agent.completed')
+}, 15000)
 
 it('blocks creation during a draft test and transfers the 429 history and cooldown on retry', async () => {
   let finish!: () => void

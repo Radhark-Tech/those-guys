@@ -15,7 +15,6 @@ let ready = false
 export async function startWebhooks() {
   try {
     await events.start()
-    // The engine unlocks destinations concurrently with a two-second vault deadline.
     await webhooks.start()
     ready = true
   } catch {

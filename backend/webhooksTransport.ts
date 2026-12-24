@@ -54,10 +54,12 @@ const resolve: Resolver = async (host) => {
   return (await Promise.all([resolve4(host).catch(empty), resolve6(host).catch(empty)])).flat()
 }
 
+/** At most an hour: one bad header must not pause a destination for good. */
 export function retryAfter(value: string, now: number) {
-  if (/^\d+$/.test(value)) return Math.min(8640000000000000, now + Number(value) * 1000)
+  const cap = now + 3600000
+  if (/^\d+$/.test(value)) return Math.min(cap, now + Number(value) * 1000)
   const date = Date.parse(value)
-  return Number.isFinite(date) && date > now ? date : undefined
+  return Number.isFinite(date) && date > now ? Math.min(cap, date) : undefined
 }
 
 export function signature(key: string, timestamp: string, id: string, delivery: string, body: string) {
