@@ -476,11 +476,19 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .session-row { gap:3px; padding:0 3px 0 0 }
 .session-open { flex:1; min-width:0; display:flex; align-items:center; gap:8px; text-align:left; padding:6px 0 6px 10px; border-radius:6px }
 .session-row:focus-within .x { opacity:1 }
-.session-row .favorite { display:grid; place-items:center; width:26px; height:28px; flex:none; border-radius:5px; color:var(--faint) }
-.favorite .g { width:15px; height:15px; color:inherit }
-.favorite[aria-pressed="true"] .g { fill:currentColor }
-.session-row .favorite:hover, .session-row .favorite[aria-pressed="true"] { color:var(--uc) }
-.session-row .favorite:hover { background:var(--raised) }
+.favorite { display:grid; place-items:center; width:26px; height:28px; flex:none; border-radius:5px; color:var(--faint); transition:color .12s, background .12s, opacity .12s, transform .12s }
+.favorite .g { width:15px; height:15px; color:inherit; fill:currentColor; fill-opacity:0 }
+.favorite[aria-pressed="true"] .g { fill-opacity:1 }
+.favorite:hover, .favorite[aria-pressed="true"] { color:var(--uc) }
+.favorite:hover { background:var(--raised) }
+/* In the list the star comes in with the cursor or the keyboard, its place kept so nothing jumps; a favorite's stays. The delay: a cursor crossing the list lights none. */
+@media (hover:hover) {
+  .session-row:not(:hover, :has(:focus-visible)) .favorite[aria-pressed="false"] { opacity:0; transform:scale(.8) }
+  .session-row:hover .favorite { transition-delay:.04s }
+}
+@media (prefers-reduced-motion: reduce) { .favorite { transition:none } }
+.strow { display:flex; align-items:center; gap:3px; min-width:0 }
+.strow .favorite { height:26px } .strow .favorite .g { width:16px; height:16px }
 .session-row button:focus-visible { outline:2px solid var(--brand); outline-offset:-2px }
 .sscroll .favorites { --cc:var(--uc) }
 .sess[aria-current="true"], .session-row:has(.session-open[aria-current="true"]) { background:var(--pane); color:var(--text); box-shadow:0 0 0 1px var(--line), var(--lift) }

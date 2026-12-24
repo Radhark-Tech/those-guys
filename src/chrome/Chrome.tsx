@@ -1,4 +1,5 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
+import { flushSync } from 'react-dom'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { useApp, set, get, curSession, isDraft, acctColor, acctLogo, acctName, shown, toast, tabsOf, limitsOf, sideSid, sideSession, SideCtx, type ChatState } from '../state/store'
@@ -530,6 +531,34 @@ const sum = (c: ChatState) => {
   return m
 }
 
+/** Favorites a session or takes it back: its stars fill or drain, and the rows glide to where they now go.
+ *  Not a view transition: that one is the theme's wipe, and it would freeze a streaming chat. */
+function starSession(pid: string, id: string) {
+  const lists = [...document.querySelectorAll('.sscroll')] // one per side
+  const tops = () => lists.map((l) => new Map(Array.from(l.querySelectorAll<HTMLElement>('[data-session-id]'), (el) => [el.dataset.sessionId!, { el, top: el.getBoundingClientRect().top }])))
+  const before = tops()
+  flushSync(() => toggleFavorite(pid, id))
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  tops().forEach((rows, i) => rows.forEach(({ el, top }, sid) => {
+    const dy = (before[i].get(sid)?.top ?? top) - top
+    const zIndex = sid === id ? 1 : 0
+    if (dy) el.animate([{ transform: `translateY(${dy}px)`, zIndex }, { transform: 'none', zIndex }], { duration: 340, easing: 'cubic-bezier(.3, .8, .2, 1)' })
+  }))
+  document.querySelectorAll(`[data-star="${CSS.escape(id)}"]`).forEach((b) => {
+    const g = b.querySelector('.g')!
+    if (b.getAttribute('aria-pressed') === 'true') g.animate([{ transform: 'scale(.55)', fillOpacity: 0 }, { transform: 'scale(1.28)', fillOpacity: 1, offset: 0.6 }, { transform: 'none', fillOpacity: 1 }], { duration: 380, easing: 'ease-out' })
+    else {
+      g.animate([{ fillOpacity: 1 }, { fillOpacity: 0 }], { duration: 300, easing: 'ease-out' })
+      b.animate([{ color: 'var(--uc)', opacity: 1 }, {}], { duration: 300, easing: 'ease-out' })
+    }
+  })
+}
+
+function Star({ s, onClick }: { s: { id: string; name: string; favorite?: boolean }; onClick: (e: MouseEvent) => void }) {
+  const label = s.favorite ? t('Remove “{name}” from Favorites', { name: shown(s.name) }) : t('Add “{name}” to Favorites', { name: shown(s.name) })
+  return <button className="favorite" data-star={s.id} title={label} aria-label={label} aria-pressed={!!s.favorite} onClick={onClick}><Stroke d="M12 2l3.1 6.5 7.1 1-5.1 5 1.2 7.1-6.3-3.4-6.3 3.4 1.2-7.1-5.1-5 7.1-1Z" /></button>
+}
+
 export function SessionList({ pid }: { pid: string }) {
   const side = useContext(SideCtx)
   const w = useApp((s) => s.ws[pid])
@@ -603,7 +632,6 @@ export function SessionList({ pid }: { pid: string }) {
   }
   const row = (r: (typeof rows)[number], why?: string) => {
     const { id, name, favorite, done } = r.x
-    const label = favorite ? t('Remove “{name}” from Favorites', { name: shown(name) }) : t('Add “{name}” to Favorites', { name: shown(name) })
     return (
       <div key={id} className={`sess session-row${done ? ' done' : ''}${r.unread ? ' unread' : ''}`} data-session-id={id}
         onContextMenu={(e) => { e.preventDefault(); menu(id, name, e.clientX, e.clientY) }}
@@ -623,11 +651,12 @@ export function SessionList({ pid }: { pid: string }) {
           {r.x.id === there && <span className="there" title={side === 0 ? t('Open on the right side') : t('Open on the left side')}><Stroke d={side === 0 ? SIDE_R : SIDE_L} /></span>}
         </button>
         {done && <button className="x" aria-label={t('Close session')} title={t('Close')} onClick={() => void closeSession(pid, id)}>×</button>}
-        <button className="favorite" title={label} aria-label={label} aria-pressed={!!favorite} onClick={() => {
+        <Star s={r.x} onClick={(e) => {
           if (done && favorite && doneShut) setFold(false)
-          toggleFavorite(pid, id)
-          requestAnimationFrame(() => scroll.current?.querySelector<HTMLButtonElement>(`[data-session-id="${CSS.escape(id)}"] .favorite`)?.focus())
-        }}><Stroke d="M12 2l3.1 6.5 7.1 1-5.1 5 1.2 7.1-6.3-3.4-6.3 3.4 1.2-7.1-5.1-5 7.1-1Z" /></button>
+          starSession(pid, id)
+          // the row is a new one in its new group: the keyboard stays on its star (a mouse's focus would keep the star lit)
+          if (!e.detail) scroll.current?.querySelector<HTMLButtonElement>(`[data-star="${CSS.escape(id)}"]`)?.focus()
+        }} />
       </div>
     )
   }
@@ -805,6 +834,7 @@ export function Toolbar({ pid }: { pid: string }) {
     return [cs.filter((c) => sum(c).needs).length, busy.length, busy[0] ? acctColor(busy[0].meta.model.accountId) : '--claude'] as const
   }))
   const shells = useApp((st) => s?.panes.filter((sid) => st.ws[pid].panes[sid]?.kind === 'shell').length ?? 0)
+  const listed = useApp((st) => !!s && !isDraft(st.ws[pid], s)) // a new session joins the list, and can be a favorite, from its first message
   const [editing, setEditing] = useState(false)
   const status = s?.done ? t('Done')
     : [
@@ -814,11 +844,11 @@ export function Toolbar({ pid }: { pid: string }) {
   return (
     <div className="tbar">
       <div className="stitle">
-        <b title={t('Double-click to rename')} contentEditable={editing} suppressContentEditableWarning
+        <div className="strow"><b title={t('Double-click to rename')} contentEditable={editing} suppressContentEditableWarning
           onDoubleClick={(e) => { if (!s) return; setEditing(true); requestAnimationFrame(() => { const el = e.target as HTMLElement; el.focus(); getSelection()?.selectAllChildren(el) }) }}
           onBlur={(e) => { setEditing(false); const v = e.currentTarget.textContent?.trim(); if (s && v && v !== shown(s.name)) renameSession(pid, s.id, v); else e.currentTarget.textContent = shown(s?.name ?? '') }}
           onKeyDown={(e) => { if (e.key === 'Escape') e.currentTarget.textContent = shown(s?.name ?? ''); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur() } }}
-        >{shown(s?.name ?? '')}</b>
+        >{shown(s?.name ?? '')}</b>{s && listed && <Star s={s} onClick={() => starSession(pid, s.id)} />}</div>
         <small>
           <span className={`led on${working && !needs ? ' pulse' : ''}`} style={{ ['--sc' as any]: `var(${needs ? '--warn' : working ? run : s?.done ? '--faint' : '--ok'})` }} />
           <span className="st">{status}</span>
