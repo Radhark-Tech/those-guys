@@ -1,8 +1,10 @@
 name: UI screenshots
 # Apart from ci.yml so that editing a description or a label doesn't rebuild the app.
 # No `paths` filter: a required check that never runs blocks the merge.
+# pull_request_target: runs main's copy of this file, with no approval needed on a fork's pull request.
+# It only reads the pull request through the API. Never check out or run the pull request's code here.
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, reopened, synchronize, edited, labeled, unlabeled]
 permissions:
   pull-requests: read
@@ -21,7 +23,8 @@ jobs:
           if grep -qx 'no-visual-change' <<< "$labels"; then echo "Labeled no-visual-change."; exit 0; fi
 
           files=$(gh api --paginate "$PR/files?per_page=100" --jq '.[].filename')
-          ui=$(grep -E '^src/.*\.(tsx|css)$' <<< "$files" | grep -vE '\.test\.tsx$' || true)
+          # components, styles, and the images and fonts they show (resources/ has the app and tray icons)
+          ui=$(grep -E '^(src|resources)/.*\.(tsx|css|svg|png|gif|jpe?g|webp|woff2?)$' <<< "$files" | grep -vE '\.test\.tsx$' || true)
           if [ -z "$ui" ]; then echo "No UI files changed."; exit 0; fi
 
           # an uploaded video is a bare user-attachments link; the template's comments don't count

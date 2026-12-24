@@ -32,7 +32,7 @@ bun run test
 
 Drag the files into the description on GitHub; they don't go in the repo. Take them from `bun run dev`, with `TG_USER_DATA` on a throwaway folder so nothing private is in the picture. A pull request with no visible change needs none.
 
-The `ui-screenshots` check fails when a pull request touches `.tsx` or `.css` files in `src/` and its description has no image or video. Add one to the description and it runs again by itself. If nothing looks different (a refactor, say), mention it and a maintainer will add the `no-visual-change` label.
+The `ui-screenshots` check fails when a pull request touches `.tsx`, `.css`, image or font files in `src/` or `resources/` and its description has no image or video. Add one to the description and it runs again by itself. If nothing looks different (a refactor, say), mention it and a maintainer will add the `no-visual-change` label.
 
 ## Sign off your commits
 
