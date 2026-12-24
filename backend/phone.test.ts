@@ -241,6 +241,7 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     await until(() => !!state()?.pending)
     phone.confirm(state()!.pending!.reqId, true)
     const real = await first
+    await real.call('remote:files') // answered after the relay heard this phone was let in: before that, a crowd can push it out
     for (let i = 0; i < 12; i++) await open(`${url}/p/${deviceId}`)
     expect(await real.call('remote:files')).toHaveLength(1) // let in, so never the one to go
     real.ws.close()
