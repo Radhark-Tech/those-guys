@@ -1,5 +1,7 @@
 // The one contract between renderer and backend: every `tg:` call, its arguments and its result.
 import { z } from 'zod'
+import type { PublicEvent } from './events'
+import type { WebhookDelivery, WebhookInput, WebhookStatus, WebhookTest } from './webhooks'
 import type { IconEdit, Account, CalEvent, McpAction, McpServer, GAccount, ChatMeta, Outdated, Meeting, MeetingBrief, MeetingHit, MeetingImport, MeetingLang, MeetingState, MicList, StorageUsage, OpenItem, StoredItem, Task, TaskMark, SlackChannel, SummaryTemplate, DirEntry, GitStatus, LogEntry, ModelChoice, TestMode, ModelInfo, PermissionDecision, PermissionMode, Project, PlanReply, Paste, LineComment, Ports, DockerDisk, DockerPrune, Pr, PrDetail, Provider, RateLimit, ReviewEvent, ReviewGuide, ContextSource, GuideInstruction, ReviewLesson, ReviewMemory, ReviewState, Skill, SlashCommand, SyncStatus, Team, TeamDraft, ThenAction, Workflow, WorkflowDraft, InboxItem, LoopState, LoopSource, SessionLoop, Brain, YouApps, SlackState, DeskCollection, DeskSource, DeskVersion } from './types'
 import { SOUNDS, LIGHT_THEMES, DARK_THEMES, type Sound, type LightTheme, type DarkTheme, type ChromeStatus } from './types'
 import { t, type Lang } from './i18n'
@@ -13,6 +15,17 @@ export type Provided<T> = { ok: true; value: T } | { ok: false; code: string; me
 export interface LintDiag { line: number; col: number; endLine: number; endCol: number; severity: 'error' | 'warning' | 'info'; message: string; code: string; source: string }
 
 export interface Calls {
+  'webhooks:list': () => { destinations: WebhookStatus[]; corrupt: string[] }
+  'webhooks:history': (id: string) => WebhookDelivery[]
+  'webhooks:create': (input: WebhookInput) => { destination: WebhookStatus; key: string }
+  'webhooks:update': (id: string, input: WebhookInput) => WebhookStatus
+  'webhooks:enable': (id: string, enabled: boolean) => WebhookStatus
+  'webhooks:rotate': (id: string) => { key: string }
+  'webhooks:remove': (id: string) => void
+  'webhooks:replay': (id: string, deliveryId: string) => WebhookStatus
+  'webhooks:test': (test: WebhookTest) => WebhookDelivery
+  'webhooks:preview': (test: WebhookTest) => PublicEvent
+
   'projects:list': () => Project[]
   'projects:open': (message?: string) => Project | null
   /** Where a new project's folder goes unless picked: the folder pickers' start. */
@@ -633,6 +646,16 @@ export type CallName = keyof Calls
 const MODES = ['agent', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions', 'plan', 'review'] as const
 
 export const ARGS: { [K in CallName]: string } = {
+  'webhooks:list': '',
+  'webhooks:history': 's',
+  'webhooks:create': 'o',
+  'webhooks:update': 's o',
+  'webhooks:enable': 's b',
+  'webhooks:rotate': 's',
+  'webhooks:remove': 's',
+  'webhooks:replay': 's s',
+  'webhooks:test': 'o',
+  'webhooks:preview': 'o',
   'projects:list': '',
   'projects:open': 's?',
   'projects:startDir': '',

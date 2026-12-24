@@ -1,3 +1,4 @@
+import { workflowFacts } from './eventRuns'
 import { desktop, notify as systemNotify } from '../sidecar/host'
 import { existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
@@ -413,9 +414,11 @@ export function runWorkflow(id: string, only?: string, extra = ''): string[] {
     const at = new Date().toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' })
     const meta = createChat(projectIdOf(cwd) ?? '', { ...w.model, model: r.model }, w.mode, { title: `${w.name} · ${at}`, workflowId: id, cwd })
     started.push(meta.id)
-    void sendMessage(meta.id, w.prompt + extra + UNATTENDED(w.name))
+    const workflow = workflowFacts(meta, account.provider)
+    void sendMessage(meta.id, w.prompt + extra + UNATTENDED(w.name), { workflow })
       .catch((err) => log('workflow', `${id}: ${err?.stack ?? err}`))
       .finally(() => {
+        workflow?.finish('interrupted') // no accepted turn or continuation
         changed()
         const run = runsOf(id).find((x) => x.chatId === meta.id)
         if (run?.status === 'error') notify(t('{workflow} failed', { workflow: w.name }), lastError(meta.id), id, meta.id)

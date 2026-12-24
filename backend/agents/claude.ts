@@ -43,6 +43,8 @@ export interface RunOptions {
   onRateLimit: (r: RateLimit) => void
   /** Reports activity independently of background shells. Return true to keep their connection alive while idle. */
   onBusy?: (busy: boolean) => boolean
+  onInterrupted?: (reason: 'signal' | 'premature_exit' | 'interrupted') => void
+  onFailure?: () => void
   askPermission: (tool: string, summary: string) => Promise<PermissionDecision>
   onAsyncQuestion?: (question: Question, itemId: string, send: import('./asyncQuestions').SendAnswer) => () => void
   askQuestions: (questions: Question[]) => Promise<Record<string, string> | null>
@@ -182,7 +184,9 @@ export function claudeBin(): string {
 const inWsl = (cwd: string) => (s: SpawnOptions) => {
   const h = inHost('claude', s.args, cwd, true)
   const names = Object.keys(s.env).filter((k) => /^(CLAUDE|ANTHROPIC)_/.test(k))
-  return spawn(h.cmd, h.args, { env: { ...s.env, WSLENV: wslEnv(s.env, names, ['CLAUDE_CONFIG_DIR']) }, stdio: ['pipe', 'pipe', 'pipe'], signal: s.signal, windowsHide: true })
+  const child = spawn(h.cmd, h.args, { env: { ...s.env, WSLENV: wslEnv(s.env, names, ['CLAUDE_CONFIG_DIR']) }, stdio: ['pipe', 'pipe', 'pipe'], signal: s.signal, windowsHide: true })
+  child.stderr.resume() // the SDK doesn't read a custom spawn's: never stall on a full pipe
+  return child
 }
 
 const envOf = (a: Account) => ({ ...(process.env as Record<string, string>), ...(a.configDir ? { CLAUDE_CONFIG_DIR: a.configDir } : {}) })
@@ -578,6 +582,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
         // ponytail: a CLI without either UUID echo counts everything as answered, so a late steer is dropped.
         const took = m.user_message_uuids ?? (m.user_message_uuid ? [m.user_message_uuid] : [...pending])
         for (const u of took) pending.delete(u)
+        if (m.is_error) o.onFailure?.()
         if (m.subtype !== 'success') o.emit({ t: 'error', text: t('Claude stopped: {reason}', { reason: m.subtype.replace(/_/g, ' ') }) })
         if (pending.size) continue
         // The CLI's own "needs auth" hint only shows in its terminal UI, and a skill whose server isn't signed in just fails.
@@ -593,6 +598,11 @@ export async function runClaude(o: RunOptions): Promise<void> {
         o.emit({ t: 'turn_end', ctx, costUsd: m.total_cost_usd, ...((m as any).usage?.output_tokens && { tokens: (m as any).usage.output_tokens }) })
       }
     }
+  } catch (err: any) {
+    // Read from the SDK's own error, not a custom spawn: that would lose the stderr the SDK puts in it.
+    const died = /^Claude Code process (exited with code|terminated by signal)/.exec(err?.message)
+    if (died && !o.signal.aborted) o.onInterrupted?.(died[1] === 'terminated by signal' ? 'signal' : 'premature_exit')
+    throw err
   } finally {
     for (const id of [...bgs.keys()]) endBg(id, 'stopped') // the CLI went away, and they with it
     if (poll) clearInterval(poll)

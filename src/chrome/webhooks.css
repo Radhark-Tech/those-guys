@@ -1,0 +1,45 @@
+.wh, .wh-modal { font-size:13px; line-height:1.45; overflow-wrap:anywhere; color:var(--text) }
+.wh fieldset, .wh-stack, .wh article, .wh-modal[open] { display:flex; flex-direction:column; gap:10px; min-width:0 }
+.wh fieldset { border:0; padding:4px 0 0; margin:0 }
+.wh article { gap:7px }
+.wh-line { display:flex; flex-wrap:wrap; align-items:center; gap:7px }
+.wh h4, .wh-grow { min-width:0; flex:1 1 140px; margin:0 }
+.wh h4 { font-size:14px }
+.wh .g { flex:none; width:22px; height:22px; color:var(--c) }
+.wh .segs { flex-wrap:wrap; max-width:100% }
+.wh .btn, .wh-modal .btn { font-size:12.5px; padding:5px 9px; white-space:normal }
+.wh .tgl { padding:0 }
+.wh-meta, .wh small, .wh p, .wh-modal p { font-size:12px; color:var(--muted) }
+.wh .wh-ok { color:var(--ok) }
+.wh-dot { display:inline-block; width:7px; height:7px; margin-right:5px; border-radius:50%; background:currentColor }
+.wh .btn.go .ico { color:inherit }
+.wh .wh-warn { color:var(--warn); font-size:12px }
+.wh .wh-bad, .wh [role=alert] { color:var(--err) }
+.wh-block { padding:12px 0 2px; border-top:1px solid var(--line) }
+.wh summary { cursor:pointer; font-weight:550 }
+.wh details[open] > * + * { margin-top:8px }
+.wh details[open] > p { margin-top:8px }
+.wh code, .wh pre, .wh-modal code { display:block; font:12px/1.5 var(--mono); user-select:text; cursor:text }
+.wh article code { color:var(--muted) }
+.wh pre, .wh-modal code { margin:0; padding:10px 12px; background:var(--sunk); border:1px solid var(--line); border-radius:7px; white-space:pre-wrap; overflow:auto; max-height:clamp(150px,35vh,400px) }
+.wh select, .wh input:is([type=text],[type=password]) { display:block; width:100%; min-width:0; margin-top:4px; border:1px solid var(--line2); background:var(--sunk); border-radius:6px; padding:7px 9px }
+.wh-choices { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr)); gap:7px; max-height:160px; overflow:auto; padding:4px }
+.wh-choices label, .wh-event { display:flex; align-items:flex-start; gap:8px; cursor:pointer }
+.wh-event { padding:4px 0 }
+.wh input[type=checkbox] { flex:none; margin:2px 0; accent-color:var(--brand); cursor:pointer }
+.wh :focus-visible, .wh-modal :focus-visible { outline:2px solid var(--brand); outline-offset:2px }
+.wh-modal { width:min(420px,92vw); background:var(--pane); padding:20px; border:1px solid var(--line2); border-radius:12px; box-shadow:0 15px 60px #0005 }
+.wh-modal::backdrop { background:#0007 }
+.wh-modal .wh-line { justify-content:flex-end }
+.wh-feedback { position:sticky; bottom:0; background:var(--pane) }
+.wh-feedback > :not(:empty) { padding:8px 0; border-top:1px solid var(--line) }
+@media (max-width:800px) {
+  .setbody[data-card=webhooks] { padding:16px 12px }
+  .setbody[data-card=webhooks] .card { padding:10px }
+  .wh .wh-line { gap:5px }
+}
+@media (max-width:600px) {
+  .setv:has([data-card=webhooks]) { grid-template-columns:1fr; grid-template-rows:auto minmax(0,1fr) }
+  .setv:has([data-card=webhooks]) .setnav { flex-direction:row; white-space:nowrap; padding:6px; border-bottom:1px solid var(--line) }
+  .setv:has([data-card=webhooks]) .setnav :is(h2,.mono) { display:none }
+}

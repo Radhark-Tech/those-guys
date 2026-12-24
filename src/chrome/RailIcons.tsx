@@ -33,6 +33,7 @@ const SETTINGS = {
   app: <><rect className="f" x="2.5" y="3.5" width="19" height="14" rx="3" /><path d="M8.5 21h7M12 17.5V21" /></>,
   calendar: <><rect className="f" x="3" y="5" width="18" height="16" rx="3" /><path className="k" d="M3 10h18" /><path d="M8 3v4M16 3v4" /></>,
   sync: <><circle className="f" cx="12" cy="12" r="3" /><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3" /><path d="M18 3v3.7h-3.7M6 21v-3.7h3.7" /></>,
+  webhooks: <><path d="M10 8a4 4 0 1 1 6 0M13 6 7 16m1-5a5 5 0 1 0 3 7m-4-2h11m-4-7 4 7m-4 3a5 5 0 1 0 5-8" /></>,
   phone: <><rect className="f" x="6.5" y="2.5" width="11" height="19" rx="2.5" /><path d="M10.5 18.5h3" /></>,
   storage: <><ellipse className="f" cx="12" cy="6.5" rx="8" ry="3" /><path d="M4 6.5v5.5c0 1.7 3.6 3 8 3s8-1.3 8-3V6.5" /><path d="M4 12v5.5c0 1.7 3.6 3 8 3s8-1.3 8-3V12" /></>,
   history: <><path className="f" d="M4 10h16v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" /><path d="M3 6.5h18V10H3z" /><path className="k" d="M12 13v5M9.5 15.5L12 18l2.5-2.5" /></>,

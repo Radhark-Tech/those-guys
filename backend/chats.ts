@@ -1,3 +1,4 @@
+import { turnFacts, type WorkflowFacts } from './eventRuns'
 import { codexFast } from './agents/fast'
 import { randomUUID } from 'node:crypto'
 import { desktop, dialog, notify, Window, type Page } from '../sidecar/host'
@@ -65,7 +66,7 @@ export const stopTask = (id: string, taskId: string) => stoppers.get(id)?.(taskI
 const mcps = new Map<string, { accountId: string; cwd: string; mcp: NonNullable<Live['mcp']> }>()
 /** The MCP controls of the running Claude turns of this account in this folder. */
 export const liveMcp = (accountId: string, cwd: string) => [...mcps.values()].filter((m) => m.accountId === accountId && m.cwd === cwd).map((m) => m.mcp)
-const pendingPerms = new Map<string, { where: string; done: (d: PermissionDecision) => void }>()
+const pendingPerms = new Map<string, { where: string; done: (d: PermissionDecision, cancelled?: boolean) => void }>()
 const asks = new Map<string, (reply: any) => void>() // questions and plans waiting on the user
 let limits: Record<string, RateLimit> = {}
 let wc: Page | null = null
@@ -777,7 +778,7 @@ async function deleteOwned(pid: string, owned: () => string[]) {
     if (now.length !== ids.length || now.some((id) => !ids.includes(id))) throw new Error(t('The session changed. Please try again.'))
     return removeLocal(pid, ids, all(), () => {
       // A surviving worker can still be waiting on a prompt displayed in the deleted lead.
-      for (const { where, done } of pendingPerms.values()) if (ids.includes(where)) done('deny')
+      for (const { where, done } of pendingPerms.values()) if (ids.includes(where)) done('deny', true)
     }, (m) => send('chat:meta', m))
   } finally {
     finish()
@@ -841,17 +842,21 @@ export function leaveTeam(id: string) {
 }
 
 /** Show something a chat is waiting on; the user's reply (or `aborted` on stop) resolves it and is logged. */
-function askIn<T>(id: string, signal: AbortSignal, show: (reqId: string) => AgentEvent, reply: (reqId: string, v: T) => AgentEvent, aborted: T) {
+function askIn<T>(id: string, signal: AbortSignal, show: (reqId: string) => AgentEvent, reply: (reqId: string, v: T) => AgentEvent, aborted: T, facts?: ReturnType<typeof turnFacts>) {
   return new Promise<T>((resolve) => {
     const reqId = randomUUID()
     const done = (v: T) => {
       asks.delete(reqId)
       resolve(v) // first: a failed log write must not leave the agent waiting
-      append(id, { ...reply(reqId, v), ts: Date.now() } as LogEntry)
+      const response = reply(reqId, v)
+      facts?.observe(response, signal.aborted)
+      append(id, { ...response, ts: Date.now() } as LogEntry)
     }
     asks.set(reqId, done)
     signal.addEventListener('abort', () => asks.has(reqId) && done(aborted))
-    append(id, { ...show(reqId), ts: Date.now() } as LogEntry)
+    const request = show(reqId)
+    facts?.observe(request, signal.aborted)
+    append(id, { ...request, ts: Date.now() } as LogEntry)
   })
 }
 
@@ -953,7 +958,7 @@ function tellOutdated(id: string, account: Account, cwd: string) {
 
 /** One user turn: route it to the chat's current account, resuming or seeding as needed. */
 /** `typed`: the user typed it (the composer, the phone, a send they scheduled), which /ship asks for. */
-export async function sendMessage(id: string, text: string, opts: { raw?: boolean; images?: string[]; typed?: boolean } = {}): Promise<void> {
+export async function sendMessage(id: string, text: string, opts: { raw?: boolean; images?: string[]; typed?: boolean; workflow?: WorkflowFacts; parentRun?: string } = {}): Promise<void> {
   if (deleting.has(id)) return
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
@@ -1051,6 +1056,8 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const prompt = pack ? `${pack}\n\n---\n\n${asked}` : asked
 
   const ctrl = new AbortController()
+  let facts: ReturnType<typeof turnFacts>
+  ctrl.signal.addEventListener('abort', () => facts?.interrupt('user_cancelled'))
   let ended = false
   let failed = false
   let why: string | undefined, cost: number | undefined // for the turn's debug log line
@@ -1068,6 +1075,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     if (meta.workflowId || meta.followUp) send('workflows:changed', null)
   }
   const emit = (e: AgentEvent) => {
+    facts?.observe(e, ctrl.signal.aborted)
     if (!all()[id] || deleting.has(id)) return
     // a running workflow reports many times a second: only its final state is kept in the log
     if (e.t === 'workflow' && e.wf.status === 'running') return send('chat:workflow', { chatId: id, wf: e.wf })
@@ -1080,7 +1088,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     append(id, { ...e, ts: Date.now() } as LogEntry)
     if (e.t === 'turn_end' && e.ctx != null) update(id, { ctx: e.ctx })
   }
-  const ask = <T,>(show: (reqId: string) => AgentEvent, reply: (reqId: string, v: T) => AgentEvent, aborted: T) => askIn(id, ctrl.signal, show, reply, aborted)
+  const ask = <T,>(show: (reqId: string) => AgentEvent, reply: (reqId: string, v: T) => AgentEvent, aborted: T) => askIn(id, ctrl.signal, show, reply, aborted, facts)
   // A worker's prompt (its mode didn't cover it) is asked in its orchestrator's chat: the user only talks to the orchestrator.
   const whereAsked = () => meta.lead && all()[meta.lead.chatId] ? meta.lead.chatId : id
   const o: RunOptions = {
@@ -1129,7 +1137,10 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     onSession: (sid) => all()[id] && update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0 } } }),
     onRateLimit: saveLimit,
     onMcp: (servers) => void send('mcpsrv:status', { projectId: meta.cwd ? id : meta.projectId, accountId: account.id, servers }), // a chat in its own folder lists under its id
+    onInterrupted: (reason) => facts?.interrupt(reason),
+    onFailure: () => facts?.fail(),
     onBusy: (value) => {
+      if (!value) facts?.finish(!!handoff || implement)
       if (!value && handoff) return false // close this agent's connection before handing the plan off
       try { if (!value) delivered() } finally { busy(value) }
       return true
@@ -1150,6 +1161,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
         ended = failed = false
         busy(true) // reserve the turn before another queued message can arrive
         if (!(await steer(id, text, images, true))) return false
+        facts = turnFacts(current, account.provider)
         append(id, { t: 'turn_start', accountId: account.id, model: o.model, effort: o.effort, ...(o.ultracode && { ultracode: true }), ...(o.fast && { fast: true }), ts: Date.now() })
         return true
       }
@@ -1182,11 +1194,14 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
           }
         }
         const reqId = randomUUID()
-        const done = (d: PermissionDecision) => {
+        const owner = facts
+        const done = (d: PermissionDecision, cancelled = false) => {
+          owner?.observe({ t: 'permission_done', reqId, decision: d }, cancelled || ctrl.signal.aborted)
           pendingPerms.delete(reqId)
           resolve(d)
           append(where, { t: 'permission_done', reqId, decision: d, ts: Date.now() })
         }
+        owner?.observe({ t: 'permission', reqId, tool, summary })
         pendingPerms.set(reqId, { where, done })
         ctrl.signal.addEventListener('abort', () => pendingPerms.has(reqId) && done('deny'))
         // an MCP tool asked about in chat after chat: Claude can allow it for good (its user settings), so the prompt offers that
@@ -1214,6 +1229,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const t0 = Date.now()
   try {
     run = startRunning(id, ctrl)
+    facts = turnFacts(meta, account.provider, opts.workflow, opts.parentRun)
     append(id, { t: 'turn_start', accountId: account.id, model: meta.model.model, effort: meta.model.effort, ...(o.ultracode && { ultracode: true }), ...(o.fast && { fast: true }), ts: Date.now() })
     await runAgent(o)
   } catch (err: any) {
@@ -1221,6 +1237,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     // an agent started in a folder that's gone (a removed worktree) fails with whatever its CLI says about the spawn: name the folder instead
     if (!ctrl.signal.aborted) emit({ t: 'error', text: existsSync(o.cwd) ? err?.message ?? String(err) : t('Its folder is gone: {path}', { path: o.cwd }) })
   } finally {
+    facts?.finish(!!(handoff || implement) && !ctrl.signal.aborted)
     const how = ctrl.signal.aborted ? 'interrupted' : failed ? `failed: ${why}` : ended ? 'done' : 'no end'
     log('turn', `${id} ${account.provider} ${o.model ?? ''} ${o.effort ?? ''} ${o.mode} ${((Date.now() - t0) / 1000).toFixed(1)}s ${cost != null ? `$${cost.toFixed(3)} ` : ''}${how}`)
     running.delete(id)
@@ -1245,7 +1262,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   if ((handoff || implement) && !ctrl.signal.aborted) {
     try {
       if (handoff) setModel(id, handoff)
-      await sendMessage(id, 'Implement the approved plan above.')
+      await sendMessage(id, 'Implement the approved plan above.', { parentRun: facts?.id, workflow: opts.workflow })
     } finally {
       if (!running.has(id)) send('chat:busy', { chatId: id, busy: false }) // the turn never started, or it's over
     }
@@ -1576,7 +1593,20 @@ export function cwdOfChat(id: string) {
   return cwdOf(m)
 }
 
-export const stopAll = () => running.forEach((r) => r.ctrl.abort())
+export async function stopAll() {
+  // Abort is synchronous, but providers publish terminal facts from the turn's finally.
+  const runs = [...running.values()]
+  for (const run of runs) run.ctrl.abort()
+  if (!runs.length) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      Promise.allSettled(runs.map((run) => run.done)),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, 750) }),
+    ])
+  } finally { clearTimeout(timer) }
+}
+
 export const workingCount = () => [...running.values()].filter((r) => r.busy).length
 export function stopProject(projectId: string) {
   running.forEach((r, id) => all()[id]?.projectId === projectId && r.ctrl.abort())

@@ -69,3 +69,7 @@ In person, one microphone hears everyone, so there is no Me and Them: switch New
 ## Sync
 
 Chats, workflows, meetings and settings follow you to your other computers through a private git repo you own.
+
+## Events & Webhooks
+
+[Send signed events and filtered status snapshots](events-webhooks.md) to your own receiver. Includes local Python and TypeScript examples.

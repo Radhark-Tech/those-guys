@@ -1,3 +1,4 @@
+import { events, freshId } from './events'
 import { app, desktop, notify as systemNotify, permissions } from '../sidecar/host'
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -338,6 +339,9 @@ function nextAudio(id: string) {
   }
 }
 
+const lastRecording = new Map<string, string>()
+const reportedSummary = new Map<string, number>()
+
 /** `audio`: said for this recording; else as the meeting was last recorded (one made without audio stays without), else Settings → Meetings. */
 function record(meta: Meeting, mic: string | undefined, audio: boolean | undefined, micMuted: boolean) {
   if (meta.room) micMuted = false
@@ -351,6 +355,8 @@ function record(meta: Meeting, mic: string | undefined, audio: boolean | undefin
   cur = { id, proc, shots, startedAt: meta.startedAt, status: 'starting', mic, micMuted, room: !!meta.room, micSeq: 0, micAck: 0 } // 'installing' only once meetingd says it's downloading a model
   state({ id, status: 'starting' }) // now rather than on its first status: a calendar nudge hands its corner straight over
   let lines = 0
+  let recording: { meeting_id: string; recording_id: string } | undefined
+  let paused = false
   // Quiet: no one spoke and the call made no sound. 5 minutes warn (in the bar too), 10 count down 30 seconds and stop.
   // The call's window gone (a hang-up, or only another tab in its Chrome window) asks after a quiet minute, not at once.
   let heard = Date.now() // last time anyone spoke
@@ -429,6 +435,14 @@ function record(meta: Meeting, mic: string | undefined, audio: boolean | undefin
     } else if (ev.t === 'status' && (ev.s === 'installing' || ev.s === 'recording' || ev.s === 'paused')) {
       if (cur.status === 'stopping') return
       const was = cur.status
+      if (events.active && ev.s === 'recording' && !recording) {
+        recording = { meeting_id: events.opaque('mtg', id), recording_id: freshId('rec') }
+        lastRecording.set(id, recording.recording_id)
+        events.publish('meeting.started', recording, {})
+      } else if (recording && ev.s !== 'installing' && paused !== (ev.s === 'paused')) {
+        paused = ev.s === 'paused'
+        events.publish(paused ? 'meeting.paused' : 'meeting.resumed', recording, {})
+      }
       if (ev.s !== 'installing') heard = Date.now() // a pause doesn't count toward the quiet stop
       state({ id, status: ev.s })
       // once the speech model's banner is gone, so this one shows
@@ -472,8 +486,14 @@ function record(meta: Meeting, mic: string | undefined, audio: boolean | undefin
   })
   proc.stderr!.on('data', (d) => log('meetingd', String(d).trim()))
   proc.on('error', (err) => log('meetingd', `spawn: ${err.message}`))
-  proc.on('close', (code) => {
+  proc.on('close', (code, signal) => {
     clearInterval(quiet)
+    if (recording) {
+      const failed = !signal && (!!code || !!cur?.error)
+      events.publish('meeting.ended', { ...recording, status: failed ? 'failed' : 'stopped', ...(signal && { reason: 'signal' as const }) }, {})
+      if (lines && code === 0 && !signal && !failed && existsSync(transcript)) events.publish('meeting.transcript_ready', recording, {})
+      recording = undefined
+    }
     if (cur?.id === id) {
       cur.shots?.stdin?.end()
       clearTimeout(cur.ending)
@@ -758,6 +778,7 @@ export function summarize(id: string, model: ModelChoice, template?: string, foc
   setMode(chatId, 'auto') // writing summary.md must not stop on a prompt, also in chats made before this
   const file = join(dirOf(id), 'summary.md')
   const before = mtime(file)
+  const recording_id = lastRecording.get(id)
   const m0 = readMeta(id)
   const write = () => {
   const m = readMeta(id)
@@ -773,7 +794,12 @@ export function summarize(id: string, model: ModelChoice, template?: string, foc
       log('meetings', `summarize ${id}: ${err?.stack ?? err}`)
     })
     .finally(() => {
-      if (mtime(file) <= before) return after?.(failed || t('The agent stopped without writing the summary.'))
+      const written = mtime(file)
+      if (written <= before) return after?.(failed || t('The agent stopped without writing the summary.'))
+      if (events.active && reportedSummary.get(id) !== written && read(id, 'summary.md').trim()) {
+        reportedSummary.set(id, written)
+        events.publish('meeting.summary_ready', { meeting_id: events.opaque('mtg', id), ...(recording_id && { recording_id }) }, {})
+      }
       update(id, { edited: undefined, auto: undefined })
       nameIt(id) // before the workflows run, so they see the name
       changed()

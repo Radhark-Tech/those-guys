@@ -1,3 +1,5 @@
+import { events } from './events'
+import type { PublicEvent } from '../shared/events'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
@@ -9,7 +11,7 @@ const fake = vi.hoisted(() => ({ home: '', ask: vi.fn(async () => true), procs: 
 // macOS 26 (Darwin 25) is what recording needs: CI's runner is older
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), release: () => '25.0.0' }))
 vi.mock('../sidecar/host', () => ({
-  app: { packaged: false, resources: '', path: (name: string) => name }, desktop: { trash: vi.fn() }, notify: () => {}, Window: { all: () => [] },
+  app: { packaged: false, resources: '', path: (name: string) => name === 'userData' ? fake.home : name }, desktop: { trash: vi.fn() }, notify: () => {}, Window: { all: () => [] },
   permissions: { ask: fake.ask, status: () => fake.screen }, // Screen Recording: not allowed unless a test says so
   image: { jpeg: async (b: Buffer) => Buffer.concat([Buffer.from('jpg:'), b]) },
 }))
@@ -156,7 +158,7 @@ describe('a recording', () => {
     say(p, { t: 'status', s: 'recording' })
     await tick()
     expect(current()?.speechNotice).toContain('190 MB')
-    expect(vi.mocked(spawn).mock.lastCall?.[2]?.env?.TG_WHISPER_MODEL).toBe(join('userData', 'whisper', 'ggml-small-q5_1.bin'))
+    expect(vi.mocked(spawn).mock.lastCall?.[2]?.env?.TG_WHISPER_MODEL).toBe(join(fake.home, 'whisper', 'ggml-small-q5_1.bin'))
     say(p, { t: 'whisper', s: 'ready' })
     say(p, { t: 'seg', who: 'me', text: 'Back.', final: true, began: m.startedAt + 4000 })
     say(p, { t: 'warn', text: '' })
@@ -1180,4 +1182,46 @@ describe('joinWav', () => {
     expect([...out.subarray(at + 8)]).toEqual([1, 2, 3, 4, 5, 6])
     expect(out.readUInt32LE(4)).toBe(out.length - 8)
   })
+})
+
+it('publishes only confirmed recording transitions and new final files', async () => {
+  const seen: PublicEvent[] = []
+  await events.start()
+  events.subscribe((e) => { seen.push(e) })
+  const scope = { scope: 'all' as const, projects: [], providers: [], workflows: [] }
+  const m = startMeeting('Private title', 'en-US')
+  const first = fake.procs[0]
+  expect(events.snapshot(scope).data).toMatchObject({ meeting_active: false })
+  for (const s of ['recording', 'recording', 'paused', 'paused']) say(first, { t: 'status', s })
+  await tick()
+  expect(events.snapshot(scope).data).toMatchObject({ meeting_active: true, meeting_paused: true })
+  say(first, { t: 'status', s: 'recording' })
+  say(first, { t: 'seg', text: 'secret', final: false, began: m.startedAt })
+  stopMeeting()
+  expect(events.snapshot(scope).data).toMatchObject({ meeting_active: true })
+  first.emit('close', 0)
+  expect(events.snapshot(scope).data).toMatchObject({ meeting_active: false })
+  for (const code of [null, 1, 0]) {
+    resumeMeeting(m.id)
+    const proc = fake.procs.at(-1)
+    say(proc, { t: 'status', s: 'recording' })
+    say(proc, { t: 'seg', text: 'secret', final: true, began: m.startedAt })
+    await tick()
+    proc.emit('close', code, code === null ? 'SIGKILL' : null)
+  }
+  summarize(m.id, model)
+  await tick()
+  fake.onSend = () => writeFileSync(join(fake.home, 'those-guys', 'meetings', m.id, 'summary.md'), '# Private summary')
+  summarize(m.id, model)
+  await tick()
+  await events.stop()
+  expect(seen.map((e) => e.event)).toEqual(['meeting.started', 'meeting.paused', 'meeting.resumed', 'meeting.ended',
+    'meeting.started', 'meeting.ended', 'meeting.started', 'meeting.ended', 'meeting.started', 'meeting.ended',
+    'meeting.transcript_ready', 'meeting.summary_ready'])
+  expect(seen[5].data).toMatchObject({ status: 'stopped', reason: 'signal' })
+  expect(seen[7].data).toMatchObject({ status: 'failed' })
+  const starts = seen.filter((e) => e.event === 'meeting.started')
+  expect(new Set(starts.map((e) => e.data.meeting_id)).size).toBe(1)
+  expect(new Set(starts.map((e) => e.data.recording_id)).size).toBe(4)
+  expect(JSON.stringify(seen)).not.toMatch(/private|secret/i)
 })
