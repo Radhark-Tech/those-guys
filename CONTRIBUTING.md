@@ -4,7 +4,7 @@ Bug reports, ideas and pull requests are welcome. For a large change, open an is
 
 ## Set up
 
-The README has what you need [to build from source](README.md#build-from-source). Then:
+[Build from source](docs/building.md). Then:
 
 ```sh
 bun install
@@ -19,8 +19,18 @@ bun run test
 
 - Keep each one to a single change, and say why it's needed.
 - `bun run typecheck` and `bun run test` pass. Add a test when you fix a bug or add logic.
-- A change to the UI shows it: see [Pull requests](README.md#pull-requests) in the README.
+- A change to the UI shows it: see [Show UI changes](#show-ui-changes).
 - No real names, tokens or customer data in code, tests or screenshots.
+
+## Show UI changes
+
+**A pull request that changes the design or the UI shows it.** Attach images or GIFs of the new look to the pull request's description, so a reviewer sees what changed without checking out the branch:
+
+- A screenshot of each screen, dialog or menu that looks different; a before and an after when something that already existed changed.
+- A GIF or short video for anything that moves or takes steps: an animation, a drag, a flow through several screens.
+- Both themes (light and dark) when colors, borders or shadows changed.
+
+Drag the files into the description on GitHub; they don't go in the repo. Take them from `bun run dev`, with `TG_USER_DATA` on a throwaway folder so nothing private is in the picture. A pull request with no visible change needs none.
 
 ## Sign off your commits
 
