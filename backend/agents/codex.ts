@@ -459,7 +459,7 @@ export function runCodex(o: RunOptions): Promise<void> {
     } else if (method === 'turn/plan/updated' && Array.isArray(p?.plan)) o.emit({ t: 'steps', items: p.plan.map((x: any) => planStep(String(x.step ?? ''), x.status)) })
     else if (method === 'thread/tokenUsage/updated') {
       lastInput = p.tokenUsage?.last?.inputTokens ?? lastInput
-      if (turnId && p.turnId === turnId) wrote += p.tokenUsage?.last?.outputTokens ?? 0 // a resumed thread first repeats its last turn's
+      if (turnId && (p.turnId ?? turnId) === turnId) wrote += p.tokenUsage?.last?.outputTokens ?? 0 // a resumed thread first repeats its last turn's
       window = p.tokenUsage?.modelContextWindow ?? window
     } else if (method === 'warning' && p?.message && !NOISE.test(p.message)) o.emit({ t: 'notice', text: p.message })
     else if (method === 'item/autoApprovalReview/completed' && (p?.review?.status === 'denied' || p?.review?.status === 'timedOut')) denied(p)

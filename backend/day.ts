@@ -83,6 +83,24 @@ export function turnsOf(log: string, pid: string, since: number): Turn[] {
   return out
 }
 
+/** The turns of many chats' logs, each log read again only when it changed (`stamp`: its time and size, 0 when it is gone). */
+export function turnReader(stamp: (file: string) => { at: number; size: number }, read: (file: string) => Promise<string>) {
+  let kept = new Map<string, { key: string; turns: Turn[] }>()
+  return async (logs: { file: string; pid: string }[], since: number): Promise<Turn[]> => {
+    const next: typeof kept = new Map()
+    const all = await Promise.all(logs.map(async ({ file, pid }) => {
+      const s = stamp(file)
+      if (s.at < since) return []
+      const key = `${s.at}:${s.size}:${pid}`, had = kept.get(file)
+      const got = had?.key === key ? had : { key, turns: turnsOf(await read(file).catch(() => ''), pid, since) }
+      next.set(file, got)
+      return got.turns
+    }))
+    kept = next
+    return all.flat()
+  }
+}
+
 /** `merged`: when pull requests were merged, null when nothing could say. */
 export function usageOf(turns: Turn[], now: number, provider: (account: string) => string, merged: number[] | null, name: (pid: string) => string | undefined): RemoteUsage {
   const starts = Array.from({ length: 14 }, (_, i) => dayStart(now, 13 - i))
@@ -94,7 +112,7 @@ export function usageOf(turns: Turn[], now: number, provider: (account: string) 
   let before = 0
   const add = (o: Record<string, number>, k: string, n: number) => (o[k] = (o[k] ?? 0) + n)
   for (const x of turns) {
-    const i = dayOf(x.at), key = `${x.account}:${x.at}`
+    const i = dayOf(x.at), key = `${x.account}:${x.at}:${x.tokens}:${x.ms}` // not only when: two chats can end a turn in the same millisecond
     if (i < 0 || x.at > now || seen.has(key)) continue
     seen.add(key)
     const d = days[i]

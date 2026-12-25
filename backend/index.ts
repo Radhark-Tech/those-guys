@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { join, basename, dirname, normalize, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, realpathSync, statSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, watch } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import { CONSOLE, FILES, QUICK, isPrPid, treeOf, type ModelChoice, type Project } from '../shared/types'
@@ -27,7 +27,7 @@ import * as workflows from './workflows'
 import * as loops from './loops'
 import * as sessionLoops from './sessionLoops'
 import { createPhone, type PhoneFile, type RemoteChat } from './phone'
-import { dayStart, eventsOf, nextOf, sessionsOf, turnsOf, usageOf } from './day'
+import { dayStart, eventsOf, nextOf, sessionsOf, turnReader, usageOf } from './day'
 import * as inbox from './inbox'
 import * as brain from './brain'
 import * as teams from './teams'
@@ -796,23 +796,40 @@ function remoteChats(): RemoteChat[] {
     .slice(0, 200)
 }
 
-/** What the agents wrote in the last two weeks, from the chats' own logs (a few megabytes, read each time it's asked). */
-async function phoneUsage() {
+/** What the agents wrote in the last two weeks, from the chats' own logs: a log is read again only once it changed, and phones asking together share one answer. */
+const readTurns = turnReader((file) => { const s = statSync(file, { throwIfNoEntry: false }); return { at: s?.mtimeMs ?? 0, size: s?.size ?? 0 } }, (file) => readFile(file, 'utf8'))
+let usageNow: ReturnType<typeof usageRead> | null = null
+const phoneUsage = () => (usageNow ??= usageRead().finally(() => (usageNow = null)))
+async function usageRead() {
   const now = Date.now(), since = dayStart(now, 13)
-  const logs = chats.allChats().map(async (m) => {
-    const file = chats.chatLogFile(m.id)
-    if ((statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) < since) return []
-    return turnsOf(await readFile(file, 'utf8').catch(() => ''), m.projectId, since)
-  })
-  const [turns, prs] = await Promise.all([Promise.all(logs), merged(since)])
-  return usageOf(turns.flat(), now, (id) => accounts.getAccount(id)?.provider ?? '', prs, (pid) => (pid === QUICK ? 'Desk' : projects.find((p) => p.id === pid)?.name))
+  const [turns, prs] = await Promise.all([readTurns(chats.allChats().map((m) => ({ file: chats.chatLogFile(m.id), pid: m.projectId })), since), merged(since)])
+  return usageOf(turns, now, (id) => accounts.getAccount(id)?.provider ?? '', prs, (pid) => (pid === QUICK ? 'Desk' : projects.find((p) => p.id === pid)?.name))
 }
-/** When your pull requests were merged, from GitHub's CLI: asked every 10 minutes at most, null when it can't say. */
+/** The sessions open in each project, from the workspace files the shell writes. Read plainly: these files aren't the backend's to set aside when one doesn't parse. */
+const openSessions = () => projects.filter((p) => !p.closed).flatMap((p) => {
+  try { return sessionsOf(p.id, JSON.parse(readFileSync(join(dataDir(), 'ws', `${p.id}.json`), 'utf8'))) } catch { return [] }
+})
+/** Tells paired phones when a session is opened, closed or renamed: the shell saves workspaces without telling the backend, so their folder is watched. */
+function watchSessions() {
+  let was = '', timer: ReturnType<typeof setTimeout> | undefined
+  const dir = join(dataDir(), 'ws')
+  try {
+    mkdirSync(dir, { recursive: true })
+    watch(dir, () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        const now = JSON.stringify(openSessions())
+        if (now !== was) (was = now, phone.event('day:changed', null))
+      }, 500) // a layout change saves often
+    }).on('error', () => {})
+  } catch (err) { log('phone', `sessions not watched: ${String(err)}`) }
+}
+/** When the pull requests of the account GitHub's CLI is logged into were merged, anywhere on GitHub: asked every 10 minutes at most, null when it can't say. */
 let mergedLast: { at: number; prs: Promise<number[] | null> } | null = null
 function merged(since: number): Promise<number[] | null> {
   if (mergedLast && Date.now() - mergedLast.at < 10 * 60_000) return mergedLast.prs
   const day = new Date(since).toISOString().slice(0, 10)
-  const prs = sync.gh('api', '-X', 'GET', 'search/issues', '-f', `q=is:pr is:merged author:@me merged:>=${day}`, '-f', 'per_page=100', '--jq', '.items[].closed_at')
+  const prs = sync.gh('api', '-X', 'GET', 'search/issues', '-f', `q=is:pr is:merged author:@me merged:>=${day}`, '-f', 'per_page=100', '--paginate', '--jq', '.items[].closed_at')
     .then((out) => out.split('\n').filter(Boolean).map((x) => Date.parse(x)), () => null)
   mergedLast = { at: Date.now(), prs }
   return prs
@@ -857,7 +874,7 @@ const phone = createPhone({
   day: () => {
     const now = Date.now(), { events } = gcal.get()
     return {
-      sessions: projects.filter((p) => !p.closed).flatMap((p) => sessionsOf(p.id, load(`ws/${p.id}.json`, null))),
+      sessions: openSessions(),
       events: eventsOf(now, events, meetings.listMeetings(), (id) => meetings.openItems(id).items.filter((x) => !x.question).length),
       next: nextOf(now, events),
     }
@@ -1027,6 +1044,7 @@ app.ready().then(async () => {
   ports.startPorts(mcpDeps)
   if (getPrefs().awake || getPrefs().phone) setAwake(true)
   chats.onSend(phone.event)
+  watchSessions()
   phone.configure(phonePrefs())
   createWindow().on('focus', () => (sync.syncSoon(), gcal.refreshSoon()))
   // remotes first: a repo's synced chats are matched by them

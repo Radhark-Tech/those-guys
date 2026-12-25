@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dayStart, eventsOf, nextOf, sessionsOf, turnsOf, usageOf, type Turn } from './day'
+import { dayStart, eventsOf, nextOf, sessionsOf, turnReader, turnsOf, usageOf, type Turn } from './day'
 
 const NOW = new Date(2026, 11, 25, 13, 35).getTime()
 const at = (ago: number, h: number, m = 0) => new Date(2026, 11, 25 - ago, h, m).getTime()
@@ -54,5 +54,20 @@ describe('the day a phone shows', () => {
     expect(u.before).toBe(8) // same length as this week so far: not the 7th day's evening
     expect(u.names).toEqual({ p: 'tidepool' })
     expect(usageOf([], NOW, () => '', null, () => '').days[0]).not.toHaveProperty('prs')
+    expect(usageOf([turn(at(0, 9), 100, 'a', 'p'), turn(at(0, 9), 30, 'a', 'q')], NOW, () => 'claude', null, () => '').days[6].tokens).toBe(130) // two chats, the same millisecond
+  })
+  it('reads a log again only once it changed', async () => {
+    const t = at(0, 9), end = (tokens: number, ts: number) => log({ t: 'turn_start', accountId: 'a', ts: ts - 1000 }, { t: 'turn_end', tokens, ts })
+    const files: Record<string, { at: number; text: string }> = { a: { at: t, text: end(5, t) }, old: { at: at(20, 9), text: end(9, at(20, 9)) }, b: { at: t, text: end(7, t + 1) } }
+    const reads: string[] = []
+    const read = turnReader((f) => ({ at: files[f]?.at ?? 0, size: files[f]?.text.length ?? 0 }), async (f) => (reads.push(f), files[f].text))
+    const logs = ['a', 'old', 'b', 'gone'].map((file) => ({ file, pid: file }))
+    const sum = async () => (await read(logs, dayStart(NOW, 13))).reduce((n, x) => n + x.tokens, 0)
+    expect(await sum()).toBe(12)
+    expect(await sum()).toBe(12)
+    expect(reads).toEqual(['a', 'b'])
+    files.a = { at: t + 5000, text: files.a.text + end(1, t + 5000) }
+    expect(await sum()).toBe(13)
+    expect(reads).toEqual(['a', 'b', 'a'])
   })
 })
