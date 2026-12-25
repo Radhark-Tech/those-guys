@@ -18,12 +18,12 @@ describe('push gateway', () => {
     expect(payload(seen[0])).toEqual({ aps: { alert: { 'loc-key': 'PUSH_NEEDS' }, sound: 'default', 'thread-id': 'needs' }, id })
   })
 
-  it('gives a Live Activity one of three words, and ends it with the last', async () => {
+  it('gives a Live Activity one of three words and the time, and ends it with the last', async () => {
     const seen: Note[] = []
     const g = createGateway(async (n) => (seen.push(n), 'ok'))
     expect((await g(post({ token, type: 'live', state: 'needs' }))).status).toBe(204)
-    expect(payload(seen[0], 5000)).toEqual({ aps: { timestamp: 5, event: 'update', 'content-state': { state: 'needs' }, 'stale-date': 3605 } })
-    expect(payload({ token, type: 'live', state: 'done' }, 5000)).toEqual({ aps: { timestamp: 5, event: 'end', 'content-state': { state: 'done' }, 'dismissal-date': 305 } })
+    expect(payload(seen[0], 5000)).toEqual({ aps: { timestamp: 5, event: 'update', 'content-state': { state: 'needs', since: 5 }, 'stale-date': 3605 } })
+    expect(payload({ token, type: 'live', state: 'done' }, 5000)).toEqual({ aps: { timestamp: 5, event: 'end', 'content-state': { state: 'done', since: 5 }, 'dismissal-date': 305 } })
     for (const bad of [{ token, type: 'live', state: 'My chat' }, { token, type: 'live', id }, { token, type: 'needs', state: 'done' }, { token, type: 'live', state: 'done', title: 'x' }]) expect((await g(post(bad))).status, JSON.stringify(bad)).toBe(400)
   })
 

@@ -64,7 +64,8 @@ export function findSaid(log: string, q: string): string | null {
 /** How often the computer pings the relay; silence for 2.5 of these means the socket is dead. */
 export const HEARTBEAT = 20_000
 
-export interface RemoteAccount { id: string; label: string; provider: string; models: { id: string; label: string; efforts: string[]; about?: string }[] }
+/** `fast`: the model has a fast mode, and whether it is on. */
+export interface RemoteAccount { id: string; label: string; provider: string; models: { id: string; label: string; efforts: string[]; about?: string; fast?: boolean }[] }
 
 export interface PhoneDeps {
   read: () => PhoneFile
@@ -88,6 +89,8 @@ export interface PhoneDeps {
   day?: () => RemoteDay
   usage?: () => Promise<RemoteUsage>
   saveImage: (projectId: string, data: Uint8Array, ext: string) => string
+  /** Its path from the project's root. */
+  saveFile: (projectId: string, name: string, data: Uint8Array) => string
   /** Done (stopped, a ✓ in the sidebar) or picked back up. */
   done?: (id: string, done: boolean) => void
   /** The person's picture from a connected Google account: a data URL, '' for none. */
@@ -96,6 +99,12 @@ export interface PhoneDeps {
   look?: () => { mode: 'auto' | 'light' | 'dark'; light?: string; dark?: string }
   /** The agent accounts and their models, for the phone's model picker. */
   models?: () => RemoteAccount[]
+  /** A copy of a chat, to take another way from here. */
+  fork?: (id: string) => ChatMeta
+  /** What the person wrote before, the newest first. */
+  prompts?: () => Promise<string[]>
+  /** Fast mode, for the models that have one. */
+  fast?: (on: boolean) => Promise<void> | void
   /** Puts the computer to sleep or shuts it down. */
   power?: (what: 'sleep' | 'shutdown') => void
   asset: (url: string) => Promise<Uint8Array | null>
@@ -114,7 +123,7 @@ export interface PhoneDeps {
 }
 
 /** Passed straight to the window's own handlers. */
-export const PASS = new Set<CallName>(['chats:get', 'chats:send', 'chats:steer', 'chats:interrupt', 'chats:permission', 'chats:answer', 'chats:plan', 'chats:model', 'limits:get', 'limits:refresh', 'meetings:list', 'meetings:get', 'tasks:list', 'tasks:issues', 'tasks:mark', 'tasks:edit', 'meetings:done'])
+export const PASS = new Set<CallName>(['chats:get', 'chats:send', 'chats:steer', 'chats:schedule', 'chats:commands', 'chats:interrupt', 'chats:permission', 'chats:answer', 'chats:plan', 'chats:model', 'limits:get', 'limits:refresh', 'meetings:list', 'meetings:get', 'tasks:list', 'tasks:issues', 'tasks:mark', 'tasks:edit', 'meetings:done'])
 /** Events a phone hears; `chat:entry` only for the chat it watches, or when a chat needs someone or ends a turn. */
 const EVENTS = new Set(['look:changed', 'limits', 'chat:busy', 'chat:meta', 'chat:error', 'chat:reload', 'quick:changed', 'meetings:changed', 'day:changed'])
 /** The largest file a phone opens: it crosses in 256 KiB records. */
@@ -363,8 +372,17 @@ export function createPhone(deps: PhoneDeps) {
         if (!deps.projects().some((p) => p.id === pid)) throw new Error('chats:image: unknown project')
         return deps.saveImage(pid, data, ext)
       }
+      case 'chats:file': {
+        const bad = badArgs(ARGS['chats:file'], args)
+        if (bad) throw new Error(`chats:file: ${bad}`)
+        const [pid, name, data] = args as [string, string, Uint8Array]
+        if (data.length > 20 * 1024 * 1024) throw new Error('chats:file: too big')
+        if (!name || name.length > 200 || name.includes('\0')) throw new Error('chats:file: bad name')
+        if (!deps.projects().some((p) => p.id === pid)) throw new Error('chats:file: unknown project')
+        return deps.saveFile(pid, name, data)
+      }
       case 'remote:chats':
-        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '', host: deps.host?.() ?? '', look: deps.look?.(), v: 2 } // v: 2 has remote:day, remote:usage and a model for a new chat
+        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '', host: deps.host?.() ?? '', look: deps.look?.(), v: 3 } // v: 2 has remote:day, remote:usage and a model for a new chat; 3 has chats:file, chats:title, chats:schedule, chats:commands, remote:fork, remote:prompts and remote:fast
       case 'remote:needs':
         return deps.chats().filter((c) => c.needs).map((c) => ({ chat: c.id, prompts: openPrompts(deps.entries?.(c.id) ?? []) })).filter((n) => n.prompts.length)
       case 'remote:search': {
@@ -413,6 +431,27 @@ export function createPhone(deps: PhoneDeps) {
         if (!str(id, 200) || typeof done !== 'boolean') throw new Error('remote:done: bad arguments')
         if (!deps.chats().some((c) => c.id === id)) throw new Error('remote:done: unknown chat')
         return void deps.done?.(id, done)
+      }
+      case 'chats:title': {
+        const [id, title] = args
+        if (args.length !== 2 || !str(id, 200) || !str(title, 140) || !title.trim()) throw new Error('chats:title: bad arguments')
+        if (!deps.chats().some((c) => c.id === id)) throw new Error('chats:title: unknown chat')
+        return deps.call('chats:title', [id, title.trim()])
+      }
+      case 'remote:fork': {
+        const [id] = args
+        if (args.length !== 1 || !str(id, 200)) throw new Error('remote:fork: bad arguments')
+        if (!deps.chats().some((c) => c.id === id)) throw new Error('remote:fork: unknown chat')
+        if (!deps.fork) throw new Error('remote:fork: not supported')
+        return deps.fork(id)
+      }
+      case 'remote:prompts':
+        return (await deps.prompts?.()) ?? []
+      case 'remote:fast': {
+        const [on] = args
+        if (args.length !== 1 || typeof on !== 'boolean') throw new Error('remote:fast: bad arguments')
+        if (!deps.fast) throw new Error('remote:fast: not supported')
+        return void (await deps.fast(on))
       }
       case 'remote:power': {
         const [what] = args

@@ -27,7 +27,7 @@ import * as workflows from './workflows'
 import * as loops from './loops'
 import * as sessionLoops from './sessionLoops'
 import { createPhone, type PhoneFile, type RemoteChat } from './phone'
-import { dayStart, eventsOf, nextOf, sessionsOf, turnReader, usageOf } from './day'
+import { dayStart, eventsOf, nextOf, promptsOf, sessionsOf, turnReader, usageOf } from './day'
 import * as inbox from './inbox'
 import * as brain from './brain'
 import * as teams from './teams'
@@ -889,8 +889,22 @@ const phone = createPhone({
         : ['systemctl', [what === 'sleep' ? 'suspend' : 'poweroff']]
     execFile(cmd as string, args as string[], () => {})
   },
-  models: () => accounts.listAccounts().map((a) => ({ id: a.id, label: a.label, provider: a.provider, models: modelsFor(a).map(({ id, label, efforts, description }) => ({ id, label, efforts, about: description })) })),
+  models: () => accounts.listAccounts().map((a) => ({ id: a.id, label: a.label, provider: a.provider, models: modelsFor(a).map(({ id, label, efforts, description, supportsFast }) => ({ id, label, efforts, about: description, ...(a.provider === 'codex' && supportsFast ? { fast: !!getPrefs().codexFast } : {}) })) })),
+  fork: (id) => {
+    const meta = chats.forkChat(id)
+    if (meta.projectId === QUICK) chats.send('quick:changed', null)
+    chats.send('phone:opened', meta)
+    return meta
+  },
+  // the chats a phone lists, worked in this month
+  prompts: async () => promptsOf(await Promise.all(remoteChats().filter((c) => c.at > Date.now() - 30 * 86_400_000).map((c) => readFile(chats.chatLogFile(c.id), 'utf8').catch(() => '')))),
+  fast: async (on) => {
+    await setPrefs({ codexFast: on })
+    prefsChanged({ codexFast: on })
+    chats.send('prefs:changed', { codexFast: on })
+  },
   saveImage: (pid, data, ext) => chats.saveImage(pid, data, ext),
+  saveFile: (pid, name, data) => chats.saveFile(pid, name, data),
   asset: async (url) => {
     const u = new URL(url)
     if (u.host === 'meet' && !u.pathname.endsWith('.jpg')) return null // a meeting's snapshots only: its audio stays on this computer

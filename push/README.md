@@ -6,7 +6,7 @@ Tells the iOS app that a chat needs its owner, or that a turn ended. Apple takes
 
 A computer sends three things: the phone's push token, `needs` or `done`, and an id. The id is the chat's, encrypted with a key only that phone and computer have. The words of the notification are in the app, so no title, project or message reaches the gateway or Apple.
 
-For a Live Activity it sends that activity's own token, `live`, and one word: `working`, `needs` or `done`. The title it shows never leaves the phone.
+For a Live Activity it sends that activity's own token, `live`, and one word: `working`, `needs` or `done`; the gateway adds the time. The title and project it shows never leave the phone.
 
 What they do learn: that a phone was notified, when, and from which address. The gateway stores nothing and never logs a token.
 

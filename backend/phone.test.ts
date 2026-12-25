@@ -31,6 +31,7 @@ function setup(o: Parameters<typeof createRelay>[0] = {}, more: Partial<Paramete
     files: () => [{ pid: 'p1', name: 'mock.html', ts: 1, size: 10 }],
     newChat: async (pid) => ({ id: 'new', projectId: pid }) as any,
     saveImage: () => 'img.png',
+    saveFile: (_p, name) => `.those-guys/pastes/x/${name}`,
     asset: async () => new Uint8Array([1, 2, 3]),
     changed: (s) => (last = s),
     log: () => {},
@@ -102,6 +103,9 @@ describe.skipIf(!Bun)('phone endpoint', () => {
     await expect(p.call('remote:asset', 'tg-asset://look/x.css')).rejects.toThrow('not allowed')
     expect(await p.call('remote:asset', 'tg-asset://img/a.png')).toEqual(new Uint8Array([1, 2, 3]))
     expect(await p.call('remote:files')).toEqual([{ pid: 'p1', name: 'mock.html', ts: 1, size: 10 }])
+    expect(await p.call('chats:file', 'p1', 'plan.pdf', new Uint8Array([1]))).toBe('.those-guys/pastes/x/plan.pdf')
+    await expect(p.call('chats:file', 'elsewhere', 'plan.pdf', new Uint8Array([1]))).rejects.toThrow('unknown project')
+    await expect(p.call('chats:file', 'p1', '', new Uint8Array([1]))).rejects.toThrow('bad name')
     await expect(p.call('remote:newChat', 'elsewhere', 'hi')).rejects.toThrow('unknown project')
     expect((await p.call('remote:newChat', 'p1', 'hi')).id).toBe('new')
     await expect(p.call('remote:done', 'nope', true)).rejects.toThrow('unknown chat')
@@ -310,7 +314,7 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     await until(() => !!state()?.pending)
     phone.confirm(state()!.pending!.reqId, true)
     const p = await client
-    expect((await p.call('remote:chats')).v).toBe(2)
+    expect((await p.call('remote:chats')).v).toBe(3)
     expect((await p.call('remote:day')).sessions[0].name).toBe('Main')
     expect((await p.call('remote:usage')).usual).toBe(0)
     await p.call('remote:newChat', 'p1', 'hi', [], { accountId: 'acc', model: 'm1', effort: 'low', extra: 'x' })
@@ -415,7 +419,7 @@ describe('relay address', () => {
     const server = Bun.serve({ port: 0, fetch: (req: Request, srv: any) => (srv.upgrade(req) ? undefined : new Response('no')), websocket: { open: () => void opened++, message: (_ws: unknown, m: string) => void pings.push(String(m)) } })
     const phone = createPhone({
       read: () => ({ devices: [] }), write: () => {}, seal: async (s) => s, unseal: async (s) => s, call: async () => null,
-      projects: () => [], chats: () => [], files: () => [], newChat: async () => ({}) as any, saveImage: () => '', asset: async () => null,
+      projects: () => [], chats: () => [], files: () => [], newChat: async () => ({}) as any, saveImage: () => '', saveFile: () => '', asset: async () => null,
       changed: () => {}, log: () => {}, heartbeat: 60,
     })
     phone.configure({ on: true, relay: `http://127.0.0.1:${server.port}` })
@@ -477,6 +481,35 @@ describe('relay address', () => {
     site.close()
     other.close()
     stream.close()
+  })
+
+  it('renames and forks a chat it knows, lists past prompts and turns fast mode on, each checked first', async () => {
+    const did: unknown[] = []
+    const { server, url, phone, calls, state } = setup({}, {
+      chats: () => [{ id: 'c1', projectId: 'p1', title: 'Old', busy: false, needs: false, done: false, at: 1 }],
+      fork: (id) => ({ id: `${id}-copy` }) as any, prompts: async () => ['fix it'], fast: (on) => void did.push(on),
+    })
+    await until(() => state()?.status === 'online')
+    const [deviceId, secret] = (await phone.pair()).link!.url.split('#')[1].split('.')
+    const client = phoneClient(url, deviceId, await newIdentity(false), { secret, name: 'Pixel' })
+    await until(() => !!state()?.pending)
+    phone.confirm(state()!.pending!.reqId, true)
+    const p = await client
+    expect((await p.call('remote:chats')).v).toBe(3)
+    await p.call('chats:title', 'c1', '  New name ')
+    expect(calls).toEqual([['chats:title', ['c1', 'New name']]])
+    for (const bad of [['c1'], ['c1', ' '], ['c1', 'x'.repeat(141)], ['c1', 'a', 'b']]) await expect(p.call('chats:title', ...bad)).rejects.toThrow('bad arguments')
+    await expect(p.call('chats:title', 'nope', 'A name')).rejects.toThrow('unknown chat')
+    expect(await p.call('remote:fork', 'c1')).toEqual({ id: 'c1-copy' })
+    await expect(p.call('remote:fork', 'nope')).rejects.toThrow('unknown chat')
+    expect(await p.call('remote:prompts')).toEqual(['fix it'])
+    await p.call('remote:fast', true)
+    await expect(p.call('remote:fast', 'yes')).rejects.toThrow('bad arguments')
+    expect(did).toEqual([true])
+    expect(calls).toHaveLength(1) // what was refused reached no handler
+    p.ws.close()
+    phone.stop()
+    server.stop(true)
   })
 
   it('gives a chat’s Live Activity one word, and nothing after its end', async () => {
