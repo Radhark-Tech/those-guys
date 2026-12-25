@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dayStart, eventsOf, nextOf, sessionsOf, turnReader, turnsOf, usageOf, type Turn } from './day'
+import { dayStart, eventsOf, nextOf, promptsOf, sessionsOf, turnReader, turnsOf, usageOf, type Turn } from './day'
 
 const NOW = new Date(2026, 11, 25, 13, 35).getTime()
 const at = (ago: number, h: number, m = 0) => new Date(2026, 11, 25 - ago, h, m).getTime()
@@ -69,5 +69,11 @@ describe('the day a phone shows', () => {
     files.a = { at: t + 5000, text: files.a.text + end(1, t + 5000) }
     expect(await sum()).toBe(13)
     expect(reads).toEqual(['a', 'b', 'a'])
+  })
+  it('lists what the person wrote, each once and the newest first', () => {
+    const a = log({ t: 'user', text: 'fix the tests', ts: 1 }, { t: 'text', text: 'done', ts: 2 }, { t: 'user', text: ' again ', ts: 5 })
+    const b = log({ t: 'user', text: 'fix the tests', ts: 9 }, { t: 'user', text: 'x'.repeat(4001), ts: 10 }, { t: 'user', text: '  ', ts: 11 }) + '{"t":"user","text":'
+    expect(promptsOf([a, b])).toEqual(['fix the tests', 'again'])
+    expect(promptsOf([a, b], 1)).toEqual(['fix the tests'])
   })
 })

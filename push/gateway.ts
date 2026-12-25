@@ -1,6 +1,6 @@
 /**
  * The push gateway: takes a phone's push token, one of two notification types and an id only that phone can read, and
- * hands Apple a fixed sentence; or a Live Activity's token and one of three words. It never learns which chat, project or person a notification is about, stores nothing,
+ * hands Apple a fixed sentence; or a Live Activity's token and one of three words, to which it adds the time. It never learns which chat, project or person a notification is about, stores nothing,
  * and logs no tokens.
  */
 import { validPushId, validPushToken, type LiveState, type PushType } from '../shared/phone'
@@ -45,7 +45,7 @@ export function parseNote(text: string): Note | null {
 export const payload = (n: Note, now = Date.now()) => {
   if (n.type !== 'live') return { aps: { alert: { 'loc-key': n.type === 'needs' ? 'PUSH_NEEDS' : 'PUSH_DONE' }, sound: 'default', 'thread-id': n.type }, id: n.id }
   const timestamp = Math.floor(now / 1000)
-  return { aps: { timestamp, event: n.state === 'done' ? 'end' : 'update', 'content-state': { state: n.state }, ...(n.state === 'done' ? { 'dismissal-date': timestamp + 300 } : { 'stale-date': timestamp + 3600 }) } }
+  return { aps: { timestamp, event: n.state === 'done' ? 'end' : 'update', 'content-state': { state: n.state, since: timestamp }, ...(n.state === 'done' ? { 'dismissal-date': timestamp + 300 } : { 'stale-date': timestamp + 3600 }) } }
 }
 
 /** `proxied`: a proxy in front (Cloud Run's) adds the caller's address to X-Forwarded-For. Without one the header is the caller's own word. */

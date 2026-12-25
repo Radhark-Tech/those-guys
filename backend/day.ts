@@ -130,3 +130,16 @@ export function usageOf(turns: Turn[], now: number, provider: (account: string) 
   const names = Object.fromEntries([...new Set(week.flatMap((d) => Object.keys(d.projects)))].flatMap((pid) => { const n = name(pid); return n ? [[pid, n]] : [] }))
   return { hours, days: week, usual: worked.length ? Math.round(worked.reduce((a, b) => a + b, 0) / worked.length) : 0, before, names }
 }
+
+/** What the person wrote in these chat logs (JSONL), each text once, the newest first: a phone's past prompts. */
+export function promptsOf(logs: string[], max = 300): string[] {
+  const said: { text: string; ts: number }[] = []
+  for (const log of logs) for (const line of log.split('\n')) {
+    if (!line.startsWith('{"t":"user"')) continue
+    try {
+      const e = JSON.parse(line)
+      if (typeof e.text === 'string' && e.text.trim() && e.text.length <= 4000) said.push({ text: e.text.trim(), ts: e.ts ?? 0 })
+    } catch { /* a line cut off by a crash */ }
+  }
+  return [...new Set(said.sort((a, b) => b.ts - a.ts).map((p) => p.text))].slice(0, max)
+}
