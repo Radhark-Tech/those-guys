@@ -259,10 +259,10 @@ export function parsePairLink(text: string): PairLink | null {
 
 // ---- push notifications --------------------------------------------------------------------------------------------
 
-/** What a notification may say: these two, and nothing about the chat. */
+/** What the gateway and Apple may learn: these two, and nothing about the chat. */
 export type PushType = 'needs' | 'done'
-/** What a phone gives its computer (over the encrypted channel) to be notified. `key` seals the ids below. */
-export interface PushReg { token: string; key: string; needs: boolean; done: boolean }
+/** What a phone gives its computer (over the encrypted channel) to be notified. `key` seals the ids below. `names`: it reads a chat's title out of one. */
+export interface PushReg { token: string; key: string; needs: boolean; done: boolean; names?: true }
 /** What a Live Activity can say. Its push token (one per activity, from iOS) comes with nothing else. */
 export type LiveState = 'working' | 'needs' | 'done'
 export const validPushToken = (v: unknown): v is string => typeof v === 'string' && /^(?:[0-9a-f]{2}){32,200}$/.test(v)
@@ -270,19 +270,28 @@ export const validPushToken = (v: unknown): v is string => typeof v === 'string'
 export const validPushId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{38,400}$/.test(v)
 export function validPushReg(v: unknown): v is PushReg {
   const r = v as PushReg
-  return !!r && typeof r === 'object' && Object.keys(r).length === 4 && validPushToken(r.token) && typeof r.key === 'string' && /^[A-Za-z0-9_-]{43}$/.test(r.key) && typeof r.needs === 'boolean' && typeof r.done === 'boolean'
+  return !!r && typeof r === 'object' && Object.keys(r).length === ('names' in r ? 5 : 4) && (r.names === undefined || r.names === true) && validPushToken(r.token) && typeof r.key === 'string' && /^[A-Za-z0-9_-]{43}$/.test(r.key) && typeof r.needs === 'boolean' && typeof r.done === 'boolean'
 }
 const pushKey = (key: string, use: KeyUsage) => subtle.importKey('raw', unb64(key) as BufferSource, 'AES-GCM', false, [use])
-/** The chat a notification is about, readable only by the phone that made `key`: the gateway and Apple see noise, different each time. */
-export async function sealPushId(key: string, chatId: string): Promise<string> {
+/** With a title, every id is this long: its length would say something about the title. The most validPushId takes, sealed. */
+const NAMED = 272
+/** The chat a notification is about, readable only by the phone that made `key`: the gateway and Apple see noise, different each time.
+ *  `title` only for a phone that asked for names: the others take all of it for the chat's id. */
+export async function sealPushId(key: string, chatId: string, title?: string): Promise<string> {
   const iv = randomBytes(12)
-  return b64(cat(iv, new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource }, await pushKey(key, 'encrypt'), enc.encode(chatId) as BufferSource))))
+  let text = enc.encode(chatId)
+  if (title !== undefined && text.length < NAMED) {
+    const named = new Uint8Array(NAMED).fill(32)
+    enc.encodeInto(`${chatId}\n${title.replace(/\s+/g, ' ').trim()}`, named) // stops at the last whole character that fits
+    text = named
+  }
+  return b64(cat(iv, new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource }, await pushKey(key, 'encrypt'), text as BufferSource))))
 }
 /** The chat id, or null when `key` isn't the one that sealed it (another computer's notification). */
 export async function openPushId(key: string, id: string): Promise<string | null> {
   try {
     const b = unb64(id)
-    return dec.decode(await subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) as BufferSource }, await pushKey(key, 'decrypt'), b.subarray(12) as BufferSource))
+    return dec.decode(await subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) as BufferSource }, await pushKey(key, 'decrypt'), b.subarray(12) as BufferSource)).split('\n')[0]
   } catch {
     return null
   }

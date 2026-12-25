@@ -5,6 +5,7 @@
  * A paired phone can prompt agents and answer their permission prompts: that is running code as the user. The list
  * below narrows what a phone reaches (no shells, files, git, settings), it is not a sandbox.
  */
+import type { RemoteBattery } from './battery'
 import { getCACertificates, rootCertificates } from 'node:tls'
 import { connect as dial, type Socket } from 'node:net'
 import { Inbox, PAIR_MS, b64, desktopHandshake, deviceIdOf, exportIdentity, importIdentity, newIdentity, phoneIdOf, randomBytes, relayProof, sealPushId, validPushReg, validRelay, type Channel, type Identity, type LiveState, type PushReg, type PushType, validPushToken } from '../shared/phone'
@@ -114,6 +115,8 @@ export interface PhoneDeps {
   push?: (n: { token: string; type: PushType; id: string } | { token: string; type: 'live'; state: LiveState }) => Promise<number>
   /** The web servers the open projects run now: the only ports a phone can reach. */
   apps?: () => Promise<WebApp[]>
+  /** Null for a computer without one. */
+  battery?: () => Promise<RemoteBattery | null>
   /** The Settings section follows this. */
   changed: (s: PhoneState) => void
   log: (what: string) => void
@@ -484,6 +487,8 @@ export function createPhone(deps: PhoneDeps) {
         s.ports = new Set(apps.map((a) => a.port))
         return apps
       }
+      case 'remote:battery':
+        return (await deps.battery?.()) ?? null
       case 'remote:dial': {
         const [id, port] = args
         if (args.length !== 2 || !Number.isSafeInteger(id) || (id as number) < 1 || typeof port !== 'number' || s.pipes.has(id as number)) throw new Error('remote:dial: bad arguments')
@@ -535,11 +540,13 @@ export function createPhone(deps: PhoneDeps) {
 
   /** Tells the phones that asked, live or not: a phone in a pocket keeps a dead socket for a while, and iOS shows nothing while the app is open. */
   function notify(type: PushType, chatId: string) {
-    if (!deps.push || !file().devices.some((d) => d.push?.[type]) || !deps.chats().some((c) => c.id === chatId)) return
+    if (!deps.push || !file().devices.some((d) => d.push?.[type])) return
+    const chat = deps.chats().find((c) => c.id === chatId)
+    if (!chat) return
     for (const d of file().devices) {
       const reg = d.push
       if (!reg?.[type]) continue
-      void sealPushId(reg.key, chatId).then((id) => deps.push!({ token: reg.token, type, id })).then((status) => {
+      void sealPushId(reg.key, chatId, reg.names && chat.title).then((id) => deps.push!({ token: reg.token, type, id })).then((status) => {
         if (status === 410 && file().devices.find((x) => x.id === d.id)?.push?.token === reg.token) setPush(d.id, null) // the app was deleted
         else if (status >= 400) deps.log(`push: the gateway answered ${status}`)
       }).catch(() => deps.log('push: the gateway did not answer'))

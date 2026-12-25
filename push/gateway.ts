@@ -41,9 +41,10 @@ export function parseNote(text: string): Note | null {
   return validPushToken(v.token) && validPushId(v.id) && (v.type === 'needs' || v.type === 'done') ? v : null
 }
 
-/** What Apple gets. The words live in the app (Localizable.strings), so the phone's language is used and nothing here can carry content. */
+/** What Apple gets. The words live in the app (Localizable.strings), so the phone's language is used and nothing here can carry content.
+ *  `mutable-content` lets the app put in the chat's name on the phone, out of the sealed id. */
 export const payload = (n: Note, now = Date.now()) => {
-  if (n.type !== 'live') return { aps: { alert: { 'loc-key': n.type === 'needs' ? 'PUSH_NEEDS' : 'PUSH_DONE' }, sound: 'default', 'thread-id': n.type }, id: n.id }
+  if (n.type !== 'live') return { aps: { alert: { 'loc-key': n.type === 'needs' ? 'PUSH_NEEDS' : 'PUSH_DONE' }, sound: 'default', 'thread-id': n.type, 'mutable-content': 1 }, id: n.id }
   const timestamp = Math.floor(now / 1000)
   return { aps: { timestamp, event: n.state === 'done' ? 'end' : 'update', 'content-state': { state: n.state, since: timestamp }, ...(n.state === 'done' ? { 'dismissal-date': timestamp + 300 } : { 'stale-date': timestamp + 3600 }) } }
 }
