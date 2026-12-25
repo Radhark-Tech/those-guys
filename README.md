@@ -9,7 +9,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Radhark-Tech/those-guys/releases/latest"><b>Download for macOS</b></a> ·
+  <a href="https://github.com/Radhark-Tech/those-guys/releases/download/v1.0.1/Those.guys_1.0.1_aarch64.dmg"><img src="docs/media/download-macos.svg" height="44" alt="Download for macOS"></a>
+  <a href="https://github.com/Radhark-Tech/those-guys/releases/download/v1.0.1/Those.guys_1.0.1_x64-setup.exe"><img src="docs/media/download-windows.svg" height="44" alt="Download for Windows"></a>
+</p>
+
+<p align="center">
   <a href="#what-it-fixes">What it fixes</a> ·
   <a href="#meetings">Meetings</a> ·
   <a href="#install">Install</a> ·
@@ -62,12 +66,13 @@ There are 32 color themes, half dark and half light, and it can follow macOS.
 
 ## Install
 
-Download the `.dmg` from [Releases](https://github.com/Radhark-Tech/those-guys/releases/latest) and drag the app to Applications. It is signed and notarized by Apple.
+Download it with the buttons at the top, or pick a version from [Releases](https://github.com/Radhark-Tech/those-guys/releases). On macOS, open the `.dmg` and drag the app to Applications. It is signed and notarized by Apple.
 
 | | |
 | --- | --- |
 | **macOS** | Apple Silicon. Meetings need macOS 26. |
-| **Windows, Linux** | [Build from source](docs/building.md). Recording meetings is macOS only for now. |
+| **Windows** | 64-bit (x64). The installer isn't signed yet, so SmartScreen asks first: **More info**, then **Run anyway**. It can be a version behind macOS. |
+| **Linux** | [Build from source](docs/building.md). No meeting recording yet. |
 
 You need at least one agent installed and signed in:
 
