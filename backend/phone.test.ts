@@ -296,6 +296,34 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     server.stop(true)
   })
 
+  it('gives the day and usage, and starts a chat only on a model it offers', async () => {
+    const made: unknown[] = []
+    const { phone, server, url, state } = setup({}, {
+      day: () => ({ sessions: [{ id: 's', pid: 'p1', name: 'Main', chats: ['c1'], shells: 1 }], events: [], next: [] }),
+      usage: async () => ({ hours: [], days: [], usual: 0, before: 0, names: {} }),
+      models: () => [{ id: 'acc', label: 'me', provider: 'claude', models: [{ id: 'm1', label: 'M1', efforts: ['low', 'high'] }, { id: 'm2', label: 'M2', efforts: [] }] }],
+      newChat: async (...a) => (made.push(a), { id: 'new' } as any),
+    })
+    await until(() => state()?.status === 'online')
+    const [deviceId, secret] = (await phone.pair()).link!.url.split('#')[1].split('.')
+    const client = phoneClient(url, deviceId, await newIdentity(false), { secret, name: 'iPhone' })
+    await until(() => !!state()?.pending)
+    phone.confirm(state()!.pending!.reqId, true)
+    const p = await client
+    expect((await p.call('remote:chats')).v).toBe(2)
+    expect((await p.call('remote:day')).sessions[0].name).toBe('Main')
+    expect((await p.call('remote:usage')).usual).toBe(0)
+    await p.call('remote:newChat', 'p1', 'hi', [], { accountId: 'acc', model: 'm1', effort: 'low', extra: 'x' })
+    await p.call('remote:newChat', 'p1', 'hi', [], { accountId: 'acc', model: 'm2', effort: 'medium' })
+    await p.call('remote:newChat', 'p1', 'hi')
+    expect(made).toEqual([['p1', 'hi', [], { accountId: 'acc', model: 'm1', effort: 'low' }], ['p1', 'hi', [], { accountId: 'acc', model: 'm2', effort: 'medium' }], ['p1', 'hi', []]])
+    for (const m of [{ accountId: 'acc', model: 'nope', effort: 'low' }, { accountId: 'other', model: 'm1', effort: 'low' }, { accountId: 'acc', model: 'm1', effort: 'max' }, 'm1']) await expect(p.call('remote:newChat', 'p1', 'hi', [], m)).rejects.toThrow('unknown model')
+    phone.event('cal:changed', { secret: 1 })
+    await until(() => p.events.some((m) => m.ev === 'day:changed'))
+    expect(JSON.stringify(p.events)).not.toContain('secret')
+    phone.stop()
+    server.stop(true)
+  })
   it('notifies a phone only of what it asked for, with nothing about the chat, and stops once it is forgotten or gone', async () => {
     const sent: { token: string; type: string; id?: string }[] = []
     let status = 204
