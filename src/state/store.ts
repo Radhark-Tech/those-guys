@@ -469,8 +469,29 @@ export function autoModel(): { model: ModelChoice; why: string } | null {
     : t('{used}% used today', { used: pct })
   return { model: { accountId: pick.account.id, model: id, effort }, why }
 }
-export const rememberModel = ({ ultracode, ...m }: ModelChoice) => {
+export const sameModel = (a: ModelChoice, b: ModelChoice) => a.accountId === b.accountId && a.model === b.model
+const RECENT_KEY = 'tg.recentModels'
+const RECENT_MAX = 6 // the chat's own and five to go back to
+const storedRecent = (): ModelChoice[] => {
   try {
-    localStorage.setItem(MODEL_KEY, JSON.stringify(m)) // Ultracode stays with its chat, like the CLI's session-only toggle
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]')
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
+}
+/** `from`: the model a chat leaves for this one, so there's a way back even when it was never picked by hand. */
+export const rememberModel = (now: ModelChoice, from = now) => {
+  const [m, left] = [now, from].map(({ ultracode, ...x }): ModelChoice => x) // Ultracode stays with its chat, like the CLI's session-only toggle
+  try {
+    localStorage.setItem(MODEL_KEY, JSON.stringify(m))
+    const list = [m, left, ...storedRecent()]
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list.filter((x, i) => list.findIndex((y) => sameModel(x, y)) === i).slice(0, RECENT_MAX)))
   } catch {}
 }
+/** The models last used in any chat, newest first and each at its last effort, without the one `now` on and those that are gone. */
+export const recentModels = (now: ModelChoice, exclude?: Provider[]): ModelChoice[] =>
+  storedRecent().filter((m) => {
+    const a = acct(m.accountId)
+    return a && !sameModel(m, now) && !exclude?.includes(a.account.provider) && (m.model === 'default' || a.models.some((x) => x.id === m.model))
+  }).slice(0, RECENT_MAX - 1)

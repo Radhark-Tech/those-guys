@@ -1,12 +1,13 @@
 import { hot, hint } from '../shortcuts'
 import { Fragment, memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { answerArgs, AsyncQuestion, useQuestionDrafts } from '../AsyncQuestion'
-import { useApp, get, set, useVisible, toast, drafts, leftAt, recaps, acct, acctColor, acctIcon, acctLogo, acctName, effortLabel, effortShort, effortsOf, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
+import { useApp, get, set, useVisible, toast, drafts, leftAt, recaps, acct, acctColor, acctIcon, acctName, effortLabel, effortShort, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
 import { addPane, forkChat, moveChat, switchSession, enqueue, sendToShell, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
 import { call, errText, isWin, slash, kbd, OS } from '../api'
 import { popAt, closePop, menuAt, openMenu, noAutocorrect, type MenuItem } from '../ui'
 import { sanitize } from '../html'
 import { marked } from 'marked'
+import { ModelButton } from './ModelButton'
 import { ModelPicker } from './ModelPicker'
 import { WorkflowBars, WorkflowCard } from './WorkflowCard'
 import { BgCard } from './BgCard'
@@ -1389,11 +1390,11 @@ function ChromeControl({ meta, focused, busy }: { meta: ChatMeta; focused: boole
   </button>
 }
 
+const NO_AGY = ['antigravity' as const]
 export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: string; focused: boolean }) {
   const visible = useVisible()
   const focused = on && visible // in a view kept hidden (a meeting's chat): not its shortcuts
   const chat = useApp((s) => s.chats[chatId])
-  const fast = useCodexFast(chat?.meta.model)
   const [text, setText] = useState(() => drafts.get(chatId)?.text ?? '')
   const [imgs, setImgs] = useState<string[]>(() => drafts.get(chatId)?.imgs ?? [])
   const draft = useRef({ text, imgs })
@@ -1417,6 +1418,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
     return () => removeEventListener('tg-compose', take)
   }, [chatId])
   const ta = useRef<HTMLTextAreaElement>(null)
+  const stepEffort = useRef<(by: 1 | -1) => void>(() => {}) // the model button's, for its shortcut in the text
   const ro = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (focused) ta.current?.focus()
@@ -1733,6 +1735,8 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
     )
   const team = meta.team
   const agy = acct(meta.model.accountId)?.account.provider === 'antigravity'
+  const exclude = meta.pr || meta.ask || meta.loop ? NO_AGY : undefined
+  const pickModel = (m: ModelChoice) => { rememberModel(m, meta.model); setChatModel(pid, chatId, m) }
   const body = (
     <>
       {steps && <StepsBar s={steps} busy={busy} size={stepsSize} setSize={setStepsSize} color={color} />}
@@ -1853,9 +1857,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
             const delta = hot(e, 'more') ? 1 : hot(e, 'less') ? -1 : 0
             if (delta) {
               e.preventDefault()
-              const es = effortsOf(meta.model)
-              const next = es[es.indexOf(meta.model.effort) + delta]
-              if (next) { const m = { ...meta.model, effort: next }; rememberModel(m); setChatModel(pid, chatId, m) }
+              stepEffort.current(delta)
               return
             }
             if (hot(e, 'stage')) { e.preventDefault(); setStage(STAGES[(STAGES.findIndex(([s]) => s === stage) + 1) % STAGES.length][0]); return }
@@ -1885,11 +1887,8 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
         <div className="crow">
           <button className="attach" title={t('Attach files')} aria-label={t('Attach files')} onClick={browseFiles}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg></button>
           <input ref={pickFiles} type="file" multiple hidden onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = '' }} />
-          <button className="agent" title={acctName(meta.model.accountId)} onClick={(e) => popAt(e.currentTarget, <ModelPicker value={meta.model} onPick={(m) => { rememberModel(m); setChatModel(pid, chatId, m) }} exclude={meta.pr || meta.ask || meta.loop ? ['antigravity'] : undefined} work={meta.work ?? (stage === 'build' ? meta.mode : 'auto')} onWork={(m) => call('chats:work', chatId, m)} />)}>
-            <span className="ag">{acctLogo(meta.model.accountId)}</span>
-            <span className="agt"><b>{modelLabel(meta.model)}</b><small>· {effortLabel(meta.model.effort).toLowerCase()}{fast && <span className="fast-mark" title={t('Fast mode')}> <svg viewBox="0 0 12 16" aria-hidden><path d="M7.5 1 1 9h4l-.6 6L11 6.6H7z" /></svg>Fast</span>}{meta.model.ultracode && acct(meta.model.accountId)?.account.provider === 'claude' && <> · <span className="uct">Ultracode</span></>}</small></span>
-            <svg className="g cv" viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
-          </button>
+          <ModelButton key={chatId} model={meta.model} exclude={exclude} onPick={pickModel} stepEffort={stepEffort} focusDraft={() => ta.current?.focus()}
+            settings={<ModelPicker value={meta.model} onPick={pickModel} exclude={exclude} work={meta.work ?? (stage === 'build' ? meta.mode : 'auto')} onWork={(m) => call('chats:work', chatId, m)} />} />
           <ModeSwitch stage={readOnly ? undefined : stage} onPick={setStage} agy={agy} />
           <BranchChip pid={pid} chatId={chatId} started={entries.some((e) => e.t === 'user')} />
           {acct(meta.model.accountId)?.account.provider === 'claude' && <ChromeControl key={`${chatId}:${meta.model.accountId}`} meta={meta} focused={focused} busy={busy} />}

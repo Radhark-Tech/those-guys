@@ -27,7 +27,7 @@ vi.mock('../panes/terms', () => ({ disposeTerm: () => {} }))
 vi.mock('../look', () => ({ loadLook: async () => {} }))
 vi.mock('./mcp', () => ({ answerMcp: () => {} }))
 vi.mock('../panes/AgentMark', () => ({ AgentLogo: () => null, AgentMark: () => null }))
-import { addPane, boot, deleteDeskChat, deleteSession, toggleFavorite, focusSide, hydrateMeeting, inList, loadChat, loadWs, moveTab, newDeskChat, onEvent, openQuick, startMeeting } from './actions'
+import { addPane, boot, deleteDeskChat, deleteSession, toggleFavorite, focusSide, hydrateMeeting, inList, loadChat, loadWs, moveTab, newDeskChat, onEvent, openQuick, send, setChatModel, startMeeting } from './actions'
 import { drafts, parseWs, get, set, useApp, sideSid, isDraft, type AppState, type Workspace } from './store'
 
 const sess = (id: string) => ({ id, name: id, panes: [], tree: null, focus: null })
@@ -464,4 +464,23 @@ describe('Desk list folders', () => {
     await openQuick()
     expect(get()).toMatchObject({ quickSel: 'new', deskFolder: 'all' })
   })
+})
+
+it('a message sent right after a model change goes to that model', async () => {
+  set({ chats: { m: { meta: { id: 'm', projectId: 'a', model: { accountId: 'c', model: 'old', effort: 'high' } }, entries: [], busy: false } } as any })
+  let landed!: () => void
+  const names = () => call.mock.calls.map(([name, , x]) => (name === 'chats:model' ? (x as { model: string }).model : name)).filter((n) => ['new', 'newer', 'chats:send'].includes(n))
+  call.mockClear()
+  call.mockReturnValueOnce(new Promise<void>((r) => { landed = r }))
+  setChatModel('a', 'm', { accountId: 'c', model: 'new', effort: 'high' })
+  setChatModel('a', 'm', { accountId: 'c', model: 'newer', effort: 'high' })
+  expect(get().chats.m.meta.model.model).toBe('newer') // on screen at once
+  send('m', 'hi')
+  await tick()
+  expect(names()).toEqual(['new'])
+  landed()
+  await tick()
+  expect(names()).toEqual(['new', 'newer', 'chats:send'])
+  send('m', 'again')
+  expect(names()).toHaveLength(4) // nothing to wait for
 })
