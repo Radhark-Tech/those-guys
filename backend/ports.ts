@@ -221,6 +221,23 @@ export async function list(): Promise<Ports> {
   if (isWin) return { list: [], tunnel: null, docker: false }
   return state(await scan())
 }
+/** The open projects' ports that speak HTTP, for the phone's preview; `page`: one that answers with a page. */
+export async function webApps(): Promise<{ port: number; pid: string; page: boolean }[]> {
+  // a shell's owner can also be Files or a pull request's checkout: not what a phone lists
+  const open = new Set([QUICK, ...(deps?.projects() ?? []).filter((p) => !p.closed).map((p) => p.id)])
+  const mine = new Map((await list()).list.filter((l) => l.projectId && open.has(l.projectId) && !l.dead).map((l) => [l.port, l.projectId!]))
+  const all = await Promise.all([...mine].map(async ([port, pid]) => {
+    try {
+      const r = await fetch(`http://localhost:${port}/`, { headers: { accept: 'text/html' }, redirect: 'manual', signal: AbortSignal.timeout(2500) })
+      void r.body?.cancel()
+      const page = /text\/html/.test(r.headers.get('content-type') ?? '') ? r.status < 400 : r.status >= 300 && r.status < 400
+      return [{ port, pid, page }]
+    } catch {
+      return [] // a database, or nothing that answers
+    }
+  }))
+  return all.flat().sort((a, b) => a.port - b.port)
+}
 /** The popover is open: scan every 2s (for at most 10 minutes, should it never say it closed). */
 export function watch(on: boolean) {
   watchUntil = on ? Date.now() + 600_000 : 0

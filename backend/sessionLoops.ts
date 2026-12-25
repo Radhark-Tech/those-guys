@@ -1,7 +1,7 @@
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import { randomBytes } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { ChatCron, PrSnap, PrTree, PrWatch, SessionLoop } from '../shared/types'
@@ -12,6 +12,7 @@ import { listAccounts } from './accounts'
 import { nextRun, parseCron } from './workflows'
 import { execIn, freshPath, which } from './platform'
 import { log } from './log'
+import { transcript } from './agents/goal'
 
 /*
  * /loop in the app's chats, and the /loops of Claude Code sessions outside it.
@@ -24,7 +25,7 @@ import { log } from './log'
  * session's are read back from there.
  *
  * /ship's watch is one more job on the chat: due when its pull request changes (watchTick), not at a time.
- * The same server carries React, the chat's way to put an emoji under your message.
+ * The same server carries EndGoal ("stop the loop" ends a /goal, which Claude can't clear itself) and React, the chat's way to put an emoji under your message.
  */
 
 export const WEEK = 7 * 24 * 3600_000
@@ -111,6 +112,10 @@ export function serverFor(chatId: string) {
         put(chatId, [...rest, { id: randomBytes(4).toString('hex'), prompt, at, recurring: false, createdAt: Date.now() }])
         return text(`Wakeup scheduled for ${clock(at)}.`)
       }),
+      tool('EndGoal', "End the /goal set in this chat, so its checks stop sending you back in. Call it when the user says, in their own words, to stop, drop or pause the goal or its loop, or that they'll pick it up later; then reply in one short line. Never call it because the goal is met, hard or blocked: only the user ends a goal early.", {}, async () => {
+        chats.setGoal(chatId, '')
+        return text('The goal ends with this turn.')
+      }, { alwaysLoad: true }),
       tool('React', 'React to the user\'s latest message with one emoji, shown under that message. Use it sparingly, when a reaction is the natural answer (an "ok" or a thanks that needs no reply, good news, a joke): it can stand in for a reply or come with one. Never for a question or a request.', { emoji: z.string().describe(`One of ${REACTIONS.join(' ')}`) }, async ({ emoji }) => {
         const e = reactionOf(emoji)
         if (!e) return text(`React with one of ${REACTIONS.join(' ')}.`, true)
@@ -329,15 +334,6 @@ export function cliLoops(): SessionLoop[] {
     }
   }
   return out
-}
-
-function transcript(dir: string, cwd: string, id: string): string | null {
-  const guess = join(dir, 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'), `${id}.jsonl`)
-  if (existsSync(guess)) return guess
-  try {
-    for (const p of readdirSync(join(dir, 'projects'))) if (existsSync(join(dir, 'projects', p, `${id}.jsonl`))) return join(dir, 'projects', p, `${id}.jsonl`)
-  } catch {}
-  return null
 }
 
 /** Every /loop running: the app's chats', then the terminal sessions'. */

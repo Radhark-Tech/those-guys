@@ -63,6 +63,78 @@ test('inbox yields what was pushed, waits for more, and ends on close', async ()
   expect(got).toEqual(['a', 'b'])
 })
 
+test('a goal that keeps sending Claude back with nothing to do ends early, and the chat says how to clear it', async () => {
+  let env: any
+  vi.mocked(query).mockImplementation(((args: any) => {
+    env = args.options.env
+    return (async function* () {
+      yield { type: 'system', subtype: 'informational', content: 'A hook blocked the turn from ending 3 consecutive times—overriding and ending turn.' }
+    })()
+  }) as any)
+  const events: AgentEvent[] = []
+  await runClaude({ ...options(), emit: (e) => events.push(e) })
+  expect(env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP).toBe('2')
+  expect(events).toEqual([{ t: 'notice', text: expect.stringContaining('/goal clear') }])
+})
+
+const says = (text: string, model = 'm') => ({ type: 'assistant', session_id: 's', message: { model, content: [{ type: 'text', text }] } })
+const unmet = (reason: string) => ({ type: 'user', isSynthetic: true, session_id: 's', message: { content: [{ type: 'text', text: `Stop hook feedback:\n[ship it]: ${reason}` }] } })
+const ended = { type: 'result', subtype: 'success', session_id: 's', total_cost_usd: 0 }
+const gaveUp = { type: 'system', subtype: 'informational', content: 'A hook blocked the turn from ending 3 consecutive times—overriding and ending turn.' }
+
+test('a goal that waits on the user shows one row, with the idle replies folded into its checks', async () => {
+  vi.mocked(query).mockImplementation((() => (async function* () {
+    yield says('Goal set: ship it', '<synthetic>')
+    yield says('On it.')
+    yield unmet('no build')
+    yield says('Building.') // held until it's clear that work follows
+    yield { type: 'assistant', session_id: 's', message: { model: 'm', content: [{ type: 'tool_use', id: '1', name: 'Bash', input: { command: 'make' } }] } }
+    yield says('Built. The rest needs your phone.')
+    yield unmet('phone untested')
+    yield says('Stopped.')
+    yield unmet('still untested')
+    yield gaveUp
+    yield ended
+  })()) as any)
+  const events: AgentEvent[] = []
+  const goals: any[] = []
+  await runClaude({ ...options(), emit: (e) => events.push(e), onGoal: (g) => goals.push(g) })
+  expect(events.flatMap((e) => e.t === 'text' ? [e.text] : [])).toEqual(['On it.', 'Building.', 'Built. The rest needs your phone.'])
+  expect(events.filter((e) => e.t === 'goal')).toEqual([{ t: 'goal', state: 'wait', text: 'ship it', checks: [
+    { at: expect.any(Number), reason: 'phone untested' }, { at: expect.any(Number), reason: 'still untested', reply: 'Stopped.' }] }])
+  expect(events.some((e) => e.t === 'notice')).toBe(false)
+  expect(goals.at(-1)).toMatchObject({ text: 'ship it', sid: 's', n: 3, stuck: true, reason: 'still untested' })
+})
+
+test('ending a goal mid-turn cuts its next check and clears it, without an error in the chat', async () => {
+  let live: Live
+  const interrupt = vi.fn(async () => {})
+  const sent: string[] = []
+  vi.mocked(query).mockImplementation(((args: any) => {
+    const input = args.prompt[Symbol.asyncIterator]()
+    const next = async () => { const m = (await input.next()).value; sent.push(m.message.content[0]?.text ?? m.message.content) ; return m }
+    return Object.assign((async function* () {
+      await next()
+      live.setGoal!('')
+      yield says('Stopped.')
+      expect(interrupt).not.toHaveBeenCalled() // the turn finishes what it was saying
+      yield unmet('no build')
+      expect(interrupt).toHaveBeenCalledOnce()
+      yield { ...ended, subtype: 'error_during_execution', is_error: true }
+      const m = await next()
+      yield says('Goal cleared: ship it', '<synthetic>')
+      yield { ...ended, user_message_uuid: m.uuid }
+    })(), { interrupt, mcpServerStatus: async () => [] })
+  }) as any)
+  const events: AgentEvent[] = []
+  const goals: any[] = []
+  await runClaude({ ...options(), goal: { text: 'ship it', sid: 's', since: 0, n: 0 }, onLive: (l) => { live = l }, emit: (e) => events.push(e), onGoal: (g) => goals.push(g) })
+  expect(sent[1]).toBe('/goal clear')
+  expect(events.map((e) => e.t)).toEqual(['text', 'goal', 'turn_end'])
+  expect(events[1]).toEqual({ t: 'goal', state: 'ended', text: 'ship it' })
+  expect(goals).toEqual([undefined])
+})
+
 test('input stays open while a background task runs, so the follow-up turn can still ask the user', async () => {
   let prompt: any
   const closedAt: string[] = []
