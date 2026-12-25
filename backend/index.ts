@@ -238,7 +238,7 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
 const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:last', 'prs:state', 'prs:file', 'prs:context', 'prs:sourcesMissing', 'prs:copyScorecard', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'loops:state', 'loops:issues', 'loops:test', 'loops:memory', 'inbox:list', 'brain:get', 'brain:apps', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'meetings:windows', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:jiraFields', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename', 'history:sync', 'history:prompts', 'install:missing', 'chats:commands', 'chats:complete', 'worktree:stat', 'worktree:branches', 'worktree:list', 'agents:outdated', 'links:take', 'antigravity:noAuto'])
 // What the user typed stays out of the log.
-const PRIVATE = new Set<CallName>(['sync:set', 'projects:clone', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'slack:listen', 'slack:post', 'brain:tell', 'brain:edit', 'tasks:connect', 'chats:send', 'chats:edit', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build', 'loops:setMemory'])
+const PRIVATE = new Set<CallName>(['sync:set', 'projects:clone', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'slack:listen', 'slack:post', 'brain:tell', 'brain:edit', 'tasks:connect', 'chats:send', 'chats:edit', 'chats:goal', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build', 'loops:setMemory'])
 
 // Imports run one at a time, so two at once can't bring in the same session twice.
 let queue: Promise<unknown> = Promise.resolve()
@@ -495,6 +495,7 @@ function registerIpc() {
   handle('chats:chrome', (_e, id, action) => chats.chrome(id, action))
   handle('chats:title', (_e, id, title) => chats.setTitle(id, title, true))
   handle('chats:interrupt', (_e, id) => chats.interrupt(id))
+  handle('chats:goal', (_e, id, text) => chats.setGoal(id, text))
   handle('chats:stopTask', (_e, id, taskId) => chats.stopTask(id, taskId))
   handle('chats:steer', (_e, id, text, images) => chats.steer(id, text, images))
   handle('chats:compact', (_e, id) => chats.compactSafe(id))

@@ -62,6 +62,18 @@ const liveMode = new Map<string, (m: PermissionMode) => void>()
 const steers = new Map<string, Live['steer']>()
 const stoppers = new Map<string, NonNullable<Live['stopTask']>>()
 /** Stops a background task (a workflow) of the chat's running turn. */
+const goals = new Map<string, NonNullable<Live['setGoal']>>()
+/** Sets or changes the chat's /goal, '' ends it: in the running session when there is one, else in a turn of its own. */
+export function setGoal(id: string, text: string) {
+  const g = all()[id]?.goal
+  if (!text && g?.met) return update(id, { goal: undefined }) // over already: only its line goes
+  if (goals.get(id)?.(text)) {
+    if (text) append(id, { t: 'user', text: `/goal ${text}`, ts: Date.now() })
+    else if (g) update(id, { goal: { ...g, ending: true } })
+    return
+  }
+  void sendMessage(id, text ? `/goal ${text}` : '/goal clear', { quiet: !text }).catch((err) => send('chat:error', { chatId: id, text: err?.message ?? String(err) }))
+}
 export const stopTask = (id: string, taskId: string) => stoppers.get(id)?.(taskId)
 const mcps = new Map<string, { accountId: string; cwd: string; mcp: NonNullable<Live['mcp']> }>()
 /** The MCP controls of the running Claude turns of this account in this folder. */
@@ -957,8 +969,9 @@ function tellOutdated(id: string, account: Account, cwd: string) {
 }
 
 /** One user turn: route it to the chat's current account, resuming or seeding as needed. */
+/** `quiet`: a command the app sends for a button: no message of yours, no notification. */
 /** `typed`: the user typed it (the composer, the phone, a send they scheduled), which /ship asks for. */
-export async function sendMessage(id: string, text: string, opts: { raw?: boolean; images?: string[]; typed?: boolean; workflow?: WorkflowFacts; parentRun?: string } = {}): Promise<void> {
+export async function sendMessage(id: string, text: string, opts: { raw?: boolean; quiet?: boolean; images?: string[]; typed?: boolean; workflow?: WorkflowFacts; parentRun?: string } = {}): Promise<void> {
   if (deleting.has(id)) return
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
@@ -1045,8 +1058,9 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   if (meta.team?.paused) update(id, { team: { ...meta.team, paused: false } }) // talking to a paused orchestrator picks it back up
   const before = logOf(id).slice()
   const images = (opts.images ?? []).filter((n) => imagePath(n))
-  if (!opts.raw) append(id, { t: 'user', text, ...(images.length ? { images } : {}), ts: Date.now() })
-  if (meta.title === 'New chat' && !opts.raw && text.trim()) update(id, { title: titleOf(text) })
+  if (meta.goal?.met) update(id, { goal: undefined })
+  if (!opts.raw && !opts.quiet) append(id, { t: 'user', text, ...(images.length ? { images } : {}), ts: Date.now() })
+  if (meta.title === 'New chat' && !opts.raw && !opts.quiet && text.trim()) update(id, { title: titleOf(text) })
   tellOutdated(id, account, cwd)
 
   const sess = meta.sessions[account.id]
@@ -1135,6 +1149,8 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     emit,
     onTextDelta: (text, reset) => { if ((text || reset) && !ctrl.signal.aborted) send('chat:delta', { chatId: id, text, ...(reset && { reset: true }) }) },
     onSession: (sid) => all()[id] && update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0 } } }),
+    goal: ((g) => (g?.met || g?.sid !== sess?.id ? undefined : g))(meta.goal),
+    onGoal: (goal) => all()[id] && update(id, { goal }),
     onRateLimit: saveLimit,
     onMcp: (servers) => void send('mcpsrv:status', { projectId: meta.cwd ? id : meta.projectId, accountId: account.id, servers }), // a chat in its own folder lists under its id
     onInterrupted: (reason) => facts?.interrupt(reason),
@@ -1149,6 +1165,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       if (live.setMode) liveMode.set(id, live.setMode)
       steers.set(id, live.steer)
       if (live.stopTask) stoppers.set(id, live.stopTask)
+      if (live.setGoal) goals.set(id, live.setGoal)
       if (live.mcp) mcps.set(id, { accountId: account.id, cwd, mcp: live.mcp })
       if (run) run.next = async (text, images) => {
         const current = all()[id]
@@ -1246,6 +1263,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     liveMode.delete(id)
     steers.delete(id)
     stoppers.delete(id)
+    goals.delete(id)
     mcps.delete(id)
     // A failed log or save below must not leave the renderer showing the chat as busy.
     try {
@@ -1268,9 +1286,10 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     }
     return
   }
+  if (all()[id]?.goal?.ending && !opts.quiet) setGoal(id, '') // the turn it was to end with was interrupted first
   const p = getPrefs()
   const now = all()[id]
-  if (p.notifyDone && ended && !failed && !ctrl.signal.aborted && now && !now.loop) notifyDone(id)
+  if (p.notifyDone && !opts.quiet && ended && !failed && !ctrl.signal.aborted && now && !now.loop) notifyDone(id)
   if (p.autoHandoff && ended && !failed && !ctrl.signal.aborted && !direct && now && !now.team && !now.lead && now.ctx >= (p.handoffAt ?? 80))
     await handoffChat(id, true).catch((err) => send('chat:error', { chatId: id, text: err?.message ?? String(err) }))
 }

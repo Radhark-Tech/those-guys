@@ -23,6 +23,7 @@ import { ARCHIVE, DOCUMENT, IMAGE, deskOutName, openChatFile, resolveDeskFile } 
 import { showArtifact } from '../chrome/Artifacts'
 import { openSettings, showNews, useAutocomplete, useCodexFast, useRecapPref, useStepsPref } from '../chrome/Onboarding'
 import { StepsBar, type StepsSize } from './Steps'
+import { GoalBar, GoalRow } from './GoalBar'
 import { turnSteps } from './turnSteps'
 import { McpCard } from '../chrome/Mcp'
 import { useDictation } from './Dictate'
@@ -482,6 +483,9 @@ export const Transcript = memo(function Transcript({ pid, chatId, entries, busy,
         )
         break
       }
+      case 'goal':
+        out.push(<GoalRow key={k} e={e} chatId={chatId} />)
+        break
       case 'notice':
         out.push(
           <div key={k} className="res">
@@ -1737,6 +1741,7 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
       <WorkflowBars chatId={chatId} />
       <WorktreeStrip chatId={chatId} busy={busy} />
       <ShipDock chatId={chatId} busy={busy} />
+      <GoalBar chatId={chatId} busy={busy} />
       {busy && <WorkKeys chatId={chatId} entries={entries} color={color} stopping={stopping} />}
       <div className="comp" data-stage={stage} style={{ ['--ac' as any]: `var(${color})`, ['--tah' as any]: localStorage.getItem(COMP_H) ?? undefined }}>
         <div className="grow" role="separator" title={t('Drag to resize · double-click to reset')}
@@ -1874,7 +1879,8 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
           onSelect={(e) => e.currentTarget.selectionEnd < text.length && guess && setGuess(null)}
           onScroll={(e) => ghostEl.current && (ghostEl.current.scrollTop = e.currentTarget.scrollTop)} />
         {dict.vol ? <div className="ghost" ref={ghostEl} aria-hidden>{text}<span>{text && !/\s$/.test(text) ? ' ' : ''}{dict.vol}</span></div>
-          : rest && <div className="ghost" ref={ghostEl} aria-hidden>{text}<span>{rest}</span><kbd>tab</kbd></div>}
+          : rest ? <div className="ghost" ref={ghostEl} aria-hidden>{text}<span>{rest}</span><kbd>tab</kbd></div>
+          : /^\/goal $/.test(text) && <div className="ghost" aria-hidden>{text}<span>{t('What has to be true when it’s done?')}</span></div>}
         </div>
         <div className="crow">
           <button className="attach" title={t('Attach files')} aria-label={t('Attach files')} onClick={browseFiles}><svg className="g" viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg></button>
