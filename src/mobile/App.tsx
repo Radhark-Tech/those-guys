@@ -1,5 +1,6 @@
 // The phone page: Home (what needs you, what's working, today's meetings, open tasks), then Chats, Files, Meetings and
 // Tasks; one chat at a time. Dense on purpose: a phone shows a lot at once.
+import { goalLine } from '../../shared/goal'
 import { remainingText, remainingImages } from './draft'
 import { answerArgs, AsyncQuestion, useQuestionDrafts } from '../AsyncQuestion'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
@@ -553,7 +554,7 @@ function Entries({ entries, pid, openFile, busy }: { busy: boolean; entries: Log
       const bad = results.get(e.id)?.ok === false ? 1 : 0
       if (last?.k === 'tools') (last.items.push(e), (last.failed += bad))
       else groups.push({ k: 'tools', items: [e], failed: bad })
-    } else if (['user', 'text', 'notice', 'error', 'plan', 'permission', 'question', 'handoff'].includes(e.t)) groups.push({ k: 'one', e, i })
+    } else if (['user', 'text', 'notice', 'goal', 'error', 'plan', 'permission', 'question', 'handoff'].includes(e.t)) groups.push({ k: 'one', e, i })
   })
   const files = (text: string) => [...text.matchAll(/(?:^|[\s(`])((?:[\w.-]+\/)*[\w.-]+\.(?:html|pdf|png|jpe?g|gif|webp|svg|md|csv|docx|xlsx|pptx|zip|txt|json|mp4|mov|mp3))(?=[\s).,`]|$)/gi)].map((m) => m[1])
   return (
@@ -569,6 +570,7 @@ function Entries({ entries, pid, openFile, busy }: { busy: boolean; entries: Log
             </div>
           }
           case 'notice': return <div key={gi} className="note">{e.text}</div>
+          case 'goal': return <div key={gi} className="note">{goalLine(e)}</div>
           case 'error': return <div key={gi} className="note bad">{e.text}</div>
           case 'handoff': return <div key={gi} className="note">{t('Continued in a fresh session.')}</div>
           case 'plan': return <details key={gi} className="plan"><summary><I n="plan" s />{t('Plan')}</summary><div className="md" dangerouslySetInnerHTML={{ __html: md(e.plan) }} /></details>

@@ -248,6 +248,7 @@ export type AgentEvent =
   | { t: 'bg'; bg: BgTask } // the same: kept once the command ends, sent live while it runs
   | { t: 'error'; text: string }
   | { t: 'mcp'; accountId: string } // /mcp: a card listing that account's MCP servers for the chat's folder
+  | { t: 'goal'; state: 'wait' | 'met' | 'ended'; text: string; n?: number; ms?: number; checks?: GoalCheck[] } // Claude's /goal paused for want of the user (`checks`: the ones with nothing done between them), was met (after `n` checks, in `ms`), or was ended
   | { t: 'react'; emoji: string; say?: true } // the agent's reaction to the user's message before it, shown under that message; `say`: with a few passing words
 
 /** `always`: for the chat. `forever`: in every chat, offered where the agent can keep it (`forever` on the prompt): Claude writes the rule to its own user settings. */
@@ -309,6 +310,25 @@ export function closeOrphanQuestions(entries: LogEntry[]) {
   return entries
 }
 
+/** One check of a /goal that found it not met; `reply`: what Claude answered it with, when that was all it did. */
+export interface GoalCheck { at: number; reason: string; reply?: string }
+/** Claude's /goal in a chat. It lives in the Claude session `sid`: on another account, or after a hand-off, it isn't there. */
+export interface Goal {
+  text: string
+  sid: string
+  since: number
+  /** how many checks so far, and what the last one said and when */
+  n: number
+  reason?: string
+  at?: number
+  /** it stopped: nothing more to do without the user */
+  stuck?: boolean
+  met?: boolean
+  /** ended while a turn runs: it goes when that turn does */
+  ending?: boolean
+}
+export const goalOf = (m: ChatMeta | undefined): Goal | undefined => (m?.goal && m.sessions[m.model.accountId]?.id === m.goal.sid ? m.goal : undefined)
+
 export interface ChatMeta {
   id: string
   projectId: string
@@ -351,6 +371,7 @@ export interface ChatMeta {
   scheduled?: { text: string; images?: string[]; at: number }
   /** Prompts Claude scheduled in this chat with /loop (CronCreate, or ScheduleWakeup's `at`): the app sends each as a message when due and the chat is idle. */
   crons?: ChatCron[]
+  goal?: Goal
   /** What the agent is doing on the last prompt, in a few words ("Adding drag-and-drop…"), written by the cheapest model; the pane's header shows it. */
   doing?: string
   /** A loop's run (with workflowId): its turns, last check and state. */

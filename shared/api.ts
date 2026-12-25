@@ -274,6 +274,8 @@ export interface Calls {
   'chats:interrupt': (id: string) => void
   /** Stop one background task of a chat's running turn (a workflow), leaving the turn going. */
   'chats:stopTask': (id: string, taskId: string) => void
+  /** Set or change the chat's /goal, working or not; '' ends it. */
+  'chats:goal': (id: string, text: string) => void
   /** Add a message to the running turn without stopping it; false when no turn can take it. */
   'chats:steer': (id: string, text: string, images?: string[]) => boolean | 'later' // later: its bubble shows once the agent takes it in
   'chats:compact': (id: string) => void
@@ -812,6 +814,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:title': 's s',
   'chats:interrupt': 's',
   'chats:stopTask': 's s',
+  'chats:goal': 's s',
   'chats:steer': 's s s[]?',
   'chats:compact': 's',
   'chats:pick': 's',

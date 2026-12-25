@@ -1064,6 +1064,10 @@ export function enqueue(chatId: string, text: string, imgs: string[]) {
 export async function steer(chatId: string, text: string, imgs: string[]) {
   if (!text.trim() && !imgs.length) return
   if (/^\/mcp\b/.test(text.trim())) return send(chatId, text, imgs) // its card acts on the running turn
+  // a goal is set, changed or ended (the CLI's words for it) in the running turn: queued, it would wait for the goal it changes
+  const goal = !imgs.length && /^\/goal\s+(\S[\s\S]*)$/.exec(text.trim())?.[1]
+  const meta = get().chats[chatId]?.meta
+  if (goal && meta && get().accounts.find((a) => a.account.id === meta.model.accountId)?.account.provider === 'claude') return void call('chats:goal', chatId, /^(clear|stop|off|reset|none|cancel)$/i.test(goal) ? '' : goal)
   const took = !text.trimStart().startsWith('/') && (await call('chats:steer', chatId, text, imgs))
   if (!took) return enqueue(chatId, text, imgs)
   const c = get().chats[chatId]
