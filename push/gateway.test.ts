@@ -15,7 +15,7 @@ describe('push gateway', () => {
     const g = createGateway(async (n) => (seen.push(n), 'ok'))
     expect((await g(post(good))).status).toBe(204)
     expect(seen).toEqual([good])
-    expect(payload(seen[0])).toEqual({ aps: { alert: { 'loc-key': 'PUSH_NEEDS' }, sound: 'default', 'thread-id': 'needs' }, id })
+    expect(payload(seen[0])).toEqual({ aps: { alert: { 'loc-key': 'PUSH_NEEDS' }, sound: 'default', 'thread-id': 'needs', 'mutable-content': 1 }, id })
   })
 
   it('gives a Live Activity one of three words and the time, and ends it with the last', async () => {

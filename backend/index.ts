@@ -26,6 +26,7 @@ import * as history from './history'
 import * as workflows from './workflows'
 import * as loops from './loops'
 import * as sessionLoops from './sessionLoops'
+import { battery } from './battery'
 import { createPhone, type PhoneFile, type RemoteChat } from './phone'
 import { dayStart, eventsOf, nextOf, promptsOf, sessionsOf, turnReader, usageOf } from './day'
 import * as inbox from './inbox'
@@ -917,6 +918,7 @@ const phone = createPhone({
     return file ? new Uint8Array(await readFile(file).catch(() => Buffer.alloc(0))) : null
   },
   apps: ports.webApps,
+  battery,
   host: () => hostname().replace(/\.(local|lan|home)$/i, ''),
   push: async (n) => (await fetch(`${PUSH_GATEWAY}/v1/push`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(n), signal: AbortSignal.timeout(15_000) })).status,
   changed: (s) => chats.sendTo('app', 'phone:state', s),

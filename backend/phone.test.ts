@@ -355,12 +355,16 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     expect(Object.keys(sent[0]).sort()).toEqual(['id', 'token', 'type'])
     expect(JSON.stringify(sent[0])).not.toMatch(/"c1"|secret|"p1"/i) // as values: the sealed id is random, and has "c1" in it now and then
     expect(await openPushId(reg.key, sent[0].id!)).toBe('c1')
+    expect(sent[0].id!.length).toBeLessThan(60) // no title: this phone didn't say it reads one
 
-    await p.call('remote:push', { ...reg, done: true })
+    await p.call('remote:push', { ...reg, done: true, names: true })
     entry('c2', 'error')
     entry('c2', 'turn_end') // the same end
     await until(() => sent.length === 2)
     expect(sent[1].type).toBe('done')
+    expect(sent[1].id).toHaveLength(400) // with the title, sealed
+    expect(JSON.stringify(sent[1])).not.toContain('Secret plans')
+    expect(await openPushId(reg.key, sent[1].id!)).toBe('c2')
 
     // a plan's turn ends and the one that implements it starts: done once the chat stops, and not for one stopped by hand
     const busy = (busy: boolean) => phone.event('chat:busy', { chatId: 'c1', busy })

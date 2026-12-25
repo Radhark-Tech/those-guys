@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CHUNK, Inbox, b64, desktopHandshake, deviceIdOf, exportIdentity, importIdentity, newIdentity, openPushId, parsePairLink, phoneHandshake, randomBytes, relayProof, sealPushId, validPushId, validPushReg, sameBytes, type Admit, type Channel } from './phone'
+import { CHUNK, Inbox, b64, desktopHandshake, deviceIdOf, exportIdentity, importIdentity, newIdentity, openPushId, parsePairLink, phoneHandshake, randomBytes, relayProof, sealPushId, unb64, validPushId, validPushReg, sameBytes, type Admit, type Channel } from './phone'
 import { createRelay } from '../relay/relay'
 
 /** Two ends wired to each other, with a hook to tamper with what crosses. */
@@ -237,9 +237,21 @@ describe('push ids', () => {
     expect(await openPushId(other, a)).toBeNull()
     expect(await openPushId(key, 'nonsense')).toBeNull()
   })
+  it('carries a title of any length, all as long, and still opens as the chat', async () => {
+    const key = b64(randomBytes(32)), chat = 'b2b57fec-a63c-40da-9889-1c6d7eb84f9f'
+    const read = async (id: string) => new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(id).slice(0, 12) }, await crypto.subtle.importKey('raw', unb64(key).slice(), 'AES-GCM', false, ['decrypt']), unb64(id).slice(12))).trimEnd()
+    for (const [title, want] of [['', ''], ['Fix\n the  login', 'Fix the login'], ['Correção 🚀', 'Correção 🚀'], ['a' + '🚀'.repeat(200), 'a' + '🚀'.repeat(58)]]) {
+      const id = await sealPushId(key, chat, title)
+      expect(validPushId(id)).toBe(true)
+      expect(id).toHaveLength(400)
+      expect(await openPushId(key, id)).toBe(chat)
+      expect(await read(id)).toBe(`${chat}\n${want}`.trimEnd())
+    }
+  })
   it('checks a registration', () => {
     const ok = { token: 'ab'.repeat(32), key: b64(randomBytes(32)), needs: true, done: false }
     expect(validPushReg(ok)).toBe(true)
-    for (const bad of [null, 'x', {}, { ...ok, token: 'zz' }, { ...ok, token: 'AB'.repeat(32) }, { ...ok, key: 'short' }, { ...ok, needs: 1 }, { ...ok, url: 'https://x' }]) expect(validPushReg(bad)).toBe(false)
+    expect(validPushReg({ ...ok, names: true })).toBe(true)
+    for (const bad of [null, 'x', {}, { ...ok, token: 'zz' }, { ...ok, token: 'AB'.repeat(32) }, { ...ok, key: 'short' }, { ...ok, needs: 1 }, { ...ok, names: false }, { ...ok, names: true, url: 'x' }, { ...ok, url: 'https://x' }]) expect(validPushReg(bad)).toBe(false)
   })
 })
