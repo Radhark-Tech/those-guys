@@ -11,4 +11,9 @@ if (conf.version !== version) {
 const cargo = readFileSync('src-tauri/Cargo.toml', 'utf8')
 const next = cargo.replace(/^version = ".*"$/m, `version = "${version}"`)
 if (next !== cargo) writeFileSync('src-tauri/Cargo.toml', next)
+// The README's Mac button downloads this version. The Windows one is left alone: its installer is built by hand, not for
+// every release, so its link is changed once the new installer is up.
+const readme = readFileSync('README.md', 'utf8')
+const linked = readme.replace(/download\/v[^/]+\/Those\.guys_[^/"]+_aarch64\.dmg/g, `download/v${version}/Those.guys_${version}_aarch64.dmg`)
+if (linked !== readme) writeFileSync('README.md', linked)
 console.log(`version ${version}`)
