@@ -373,7 +373,8 @@ export async function runClaude(o: RunOptions): Promise<void> {
       // Headless Claude has no task tools unless asked; they're its plan, shown as the chat's steps.
       // REPORT_FINDINGS: /code-review hands its findings to ReportFindings (the chat's review card) instead of printing them.
       // An exported default wins over the account default. A per-chat choice wins over both.
-      env: { ...(chromeByDefault(o.account) && { CLAUDE_CODE_ENABLE_CFC: '1' }), ...envOf(o.account), ...(o.chrome != null && { CLAUDE_CODE_ENABLE_CFC: o.chrome ? '1' : '0' }), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_CODE_REPORT_FINDINGS: '1' },
+      // STOP_HOOK_BLOCK_CAP: an unmet /goal sends Claude back in even when it only waits on the user (8 times by default), holding their messages; tool use restarts the count.
+      env: { CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: '2', ...(chromeByDefault(o.account) && { CLAUDE_CODE_ENABLE_CFC: '1' }), ...envOf(o.account), ...(o.chrome != null && { CLAUDE_CODE_ENABLE_CFC: o.chrome ? '1' : '0' }), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_CODE_REPORT_FINDINGS: '1' },
       canUseTool: async (tool, input, { suggestions }): Promise<PermissionResult> => {
         // Claude asking the user something: the answers ride back in the tool's input.
         if (tool === 'AskUserQuestion') {
@@ -481,6 +482,8 @@ export async function runClaude(o: RunOptions): Promise<void> {
       }
       // a failed request is retried from the start: what it streamed would show twice
       else if (m.type === 'system' && m.subtype === 'api_retry') { if (streamed) (streamed = false), o.onTextDelta?.('', true) }
+      // the CLI gave up on a goal (or the user's own Stop hook) that kept sending Claude back with nothing done
+      else if (m.type === 'system' && m.subtype === 'informational' && /blocked the turn from ending/.test(m.content)) o.emit({ t: 'notice', text: t('Stopped: a goal or Stop hook kept sending Claude back with nothing left to do. A goal is checked again after your next message; /goal clear ends it.') })
       else if (m.type === 'system' && m.subtype === 'background_tasks_changed') {
         bgTasks = m.tasks.length
         bgWork = m.tasks.filter((t) => !t.ambient && t.task_type !== 'local_bash').map((t) => t.description)

@@ -63,6 +63,20 @@ test('inbox yields what was pushed, waits for more, and ends on close', async ()
   expect(got).toEqual(['a', 'b'])
 })
 
+test('a goal that keeps sending Claude back with nothing to do ends early, and the chat says how to clear it', async () => {
+  let env: any
+  vi.mocked(query).mockImplementation(((args: any) => {
+    env = args.options.env
+    return (async function* () {
+      yield { type: 'system', subtype: 'informational', content: 'A hook blocked the turn from ending 3 consecutive times—overriding and ending turn.' }
+    })()
+  }) as any)
+  const events: AgentEvent[] = []
+  await runClaude({ ...options(), emit: (e) => events.push(e) })
+  expect(env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP).toBe('2')
+  expect(events).toEqual([{ t: 'notice', text: expect.stringContaining('/goal clear') }])
+})
+
 test('input stays open while a background task runs, so the follow-up turn can still ask the user', async () => {
   let prompt: any
   const closedAt: string[] = []

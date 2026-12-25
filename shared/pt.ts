@@ -1021,6 +1021,7 @@ export const PT: Record<string, string> = {
   "Claude can't use auto mode here (your plan, this model, fast mode or disableAutoMode in your settings), so it's asking for each action. Pick Auto-approve edits or another model.": 'O Claude não pode usar o modo auto aqui (seu plano, este modelo, o modo rápido ou disableAutoMode nas suas configurações), então está pedindo permissão para cada ação. Escolha Aprovar edições automaticamente ou outro modelo.',
   'Claude is running in {mode} mode, not {want}.': 'O Claude está rodando no modo {mode}, não {want}.',
   "Claude didn't switch modes: {reason}": 'O Claude não trocou de modo: {reason}',
+  'Stopped: a goal or Stop hook kept sending Claude back with nothing left to do. A goal is checked again after your next message; /goal clear ends it.': 'Parado: uma meta ou um hook Stop ficava mandando o Claude de volta sem nada a fazer. A meta é verificada de novo após sua próxima mensagem; /goal clear encerra a meta.',
   'Waiting on background work: {work}. Send a message to steer, esc to stop.': 'Aguardando trabalho em segundo plano: {work}. Envie uma mensagem para redirecionar, esc para parar.',
   'Claude stopped: {reason}': 'O Claude parou: {reason}',
   '{servers} need sign-in. Run /mcp or use the MCP button.': '{servers} precisam de login. Rode /mcp ou use o botão MCP.',
