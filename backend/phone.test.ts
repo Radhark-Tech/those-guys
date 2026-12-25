@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { createPhone, validRelay, type PhoneFile, type PhoneState } from './phone'
+import { createPhone, findSaid, openPrompts, validRelay, type PhoneFile, type PhoneState } from './phone'
 import { createRelay } from '../relay/relay'
-import { Inbox, b64, newIdentity, phoneHandshake, phoneIdOf, relayProof, type Channel, type Identity } from '../shared/phone'
+import { Inbox, b64, newIdentity, openPushId, phoneHandshake, phoneIdOf, randomBytes, relayProof, type Channel, type Identity } from '../shared/phone'
 import { fromWire, toWire } from '../shared/wire'
 
 const Bun = (globalThis as any).Bun
@@ -13,7 +13,7 @@ const until = async (f: () => boolean, ms = 3000) => {
   }
 }
 
-function setup(o: Parameters<typeof createRelay>[0] = {}) {
+function setup(o: Parameters<typeof createRelay>[0] = {}, more: Partial<Parameters<typeof createPhone>[0]> = {}) {
   const relay = createRelay(o)
   const server = Bun.serve({ port: 0, fetch: relay.fetch, websocket: relay.websocket })
   const url = `http://127.0.0.1:${server.port}`
@@ -34,6 +34,7 @@ function setup(o: Parameters<typeof createRelay>[0] = {}) {
     asset: async () => new Uint8Array([1, 2, 3]),
     changed: (s) => (last = s),
     log: () => {},
+    ...more,
   })
   phone.configure({ on: true, relay: url })
   return { server, relay, url, phone, calls, state: () => last, disk: () => disk }
@@ -273,6 +274,85 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     phone.stop()
     server.stop(true)
   })
+
+  it('finds open prompts and what was said, only in the chats phones list', async () => {
+    const log = [{ t: 'user', text: 'Water the "Tomatoes" daily', ts: 1 }, { t: 'permission', reqId: 'r1', tool: 'Bash', summary: 'ls' }] as any[]
+    const chat = (id: string, needs: boolean) => ({ id, projectId: 'p1', title: `Chat ${id}`, busy: needs, needs, done: false, at: 1 })
+    const read: string[] = []
+    const { server, url, phone, state } = setup({}, { chats: () => [chat('c1', true), chat('c2', false)], entries: () => log, chatLog: async (id) => (read.push(id), id === 'c1' ? log.map((e) => JSON.stringify(e)).join('\n') : Promise.reject(new Error('gone'))) })
+    await until(() => state()?.status === 'online')
+    const [deviceId, secret] = (await phone.pair()).link!.url.split('#')[1].split('.')
+    const client = phoneClient(url, deviceId, await newIdentity(false), { secret, name: 'iPhone' })
+    await until(() => !!state()?.pending)
+    phone.confirm(state()!.pending!.reqId, true)
+    const p = await client
+    expect(await p.call('remote:needs')).toEqual([{ chat: 'c1', prompts: [log[1]] }])
+    expect(await p.call('remote:search', '"tomatoes"')).toEqual([{ chat: 'c1', said: 'Water the "Tomatoes" daily' }])
+    expect(await p.call('remote:search', 'chat c2')).toEqual([{ chat: 'c2' }])
+    expect(new Set(read)).toEqual(new Set(['c1', 'c2']))
+    for (const bad of [[], [' a '], [1], ['x'.repeat(201)], ['ok', 1]]) await expect(p.call('remote:search', ...bad)).rejects.toThrow('bad arguments')
+    p.ws.close()
+    phone.stop()
+    server.stop(true)
+  })
+
+  it('notifies a phone only of what it asked for, with nothing about the chat, and stops once it is forgotten or gone', async () => {
+    const sent: { token: string; type: string; id?: string }[] = []
+    let status = 204
+    const chat = (id: string) => ({ id, projectId: 'p1', title: 'Secret plans', busy: true, needs: true, done: false, at: 1 })
+    const { server, url, phone, state, disk } = setup({}, { chats: () => [chat('c1'), chat('c2')], push: async (n) => (sent.push(n), status) })
+    await until(() => state()?.status === 'online')
+    const [deviceId, secret] = (await phone.pair()).link!.url.split('#')[1].split('.')
+    const client = phoneClient(url, deviceId, await newIdentity(false), { secret, name: 'iPhone' })
+    await until(() => !!state()?.pending)
+    phone.confirm(state()!.pending!.reqId, true)
+    const p = await client
+    const entry = (chatId: string, t: string) => phone.event('chat:entry', { chatId, entry: { t, summary: 'rm -rf secret' } })
+    entry('c1', 'permission') // not registered yet
+    const reg = { token: 'ab'.repeat(32), key: b64(randomBytes(32)), needs: true, done: false }
+    for (const bad of [[], [{ ...reg, token: 'x' }], [{ ...reg, extra: 1 }], [reg, 1]]) await expect(p.call('remote:push', ...bad)).rejects.toThrow('bad arguments')
+    await p.call('remote:push', reg)
+    expect(JSON.stringify(state())).not.toContain(reg.token) // Settings has no use for it
+    entry('c1', 'question')
+    entry('c1', 'text')
+    entry('c1', 'turn_end') // off
+    entry('workflow-run', 'permission') // not a chat phones list
+    await until(() => sent.length === 1)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(sent).toHaveLength(1)
+    expect(Object.keys(sent[0]).sort()).toEqual(['id', 'token', 'type'])
+    expect(JSON.stringify(sent[0])).not.toMatch(/c1|secret|p1/i)
+    expect(await openPushId(reg.key, sent[0].id!)).toBe('c1')
+
+    await p.call('remote:push', { ...reg, done: true })
+    entry('c2', 'error')
+    entry('c2', 'turn_end') // the same end
+    await until(() => sent.length === 2)
+    expect(sent[1].type).toBe('done')
+
+    status = 410 // the app was deleted from the phone
+    entry('c1', 'plan')
+    await until(() => !disk().devices[0].push)
+    await p.call('remote:push', reg)
+    phone.forget(disk().devices[0].id)
+    entry('c1', 'permission')
+    await new Promise((r) => setTimeout(r, 50))
+    expect(sent).toHaveLength(3)
+    p.ws.close()
+    phone.stop()
+    server.stop(true)
+  })
+})
+
+describe('reading chats for the phone', () => {
+  it('drops answered prompts', () => {
+    expect(openPrompts([{ t: 'plan', reqId: 'a', plan: 'x' }, { t: 'question', reqId: 'b', questions: [] }, { t: 'plan_done', reqId: 'a', reply: {} }] as any).map((e) => e.reqId)).toEqual(['b'])
+  })
+  it('finds the last thing said, not tool output, and survives a broken line', () => {
+    const log = ['{"t":"text","text":"first apple"}', '{"t":"text","text":"second\\nApple"}', '{"t":"tool_result","id":"1","ok":true,"summary":"apple"}', '{"t":"text","text":"appl'].join('\n')
+    expect(findSaid(log, 'APPLE')).toBe('second Apple')
+    expect(findSaid(log, 'pear')).toBeNull()
+  })
 })
 
 describe('relay address', () => {
@@ -297,6 +377,57 @@ describe('relay address', () => {
     phone.configure({ on: true, relay: `http://127.0.0.1:${server.port}` })
     await until(() => opened >= 2, 4000)
     expect(pings.some((p) => p.includes('ping'))).toBe(true)
+    phone.stop()
+    server.stop(true)
+  })
+
+  it('carries a web app preview only to the ports the projects run', async () => {
+    const { createServer } = await import('node:http')
+    const site = createServer((q, r) => r.end(`hello ${q.url}`)).listen(0, 'localhost')
+    const other = createServer((_q, r) => r.end('secret')).listen(0, 'localhost')
+    await until(() => site.listening && other.listening)
+    const port = (site.address() as { port: number }).port, shut = (other.address() as { port: number }).port
+    const { server, url, phone, state } = setup({}, { apps: async () => [{ port, pid: 'p1', page: true }] })
+    await until(() => state()?.status === 'online')
+    const [deviceId, secret] = (await phone.pair()).link!.url.split('#')[1].split('.')
+    const client = phoneClient(url, deviceId, await newIdentity(false), { secret, name: 'Pixel' })
+    await until(() => !!state()?.pending)
+    phone.confirm(state()!.pending!.reqId, true)
+    const p = await client
+    await expect(p.call('remote:dial', 1, port)).rejects.toThrow('not one of') // before asking what runs
+    expect(await p.call('remote:apps')).toEqual([{ port, pid: 'p1', page: true }])
+    await expect(p.call('remote:dial', 1, shut)).rejects.toThrow('not one of')
+    for (const bad of [[0, port], ['1', port], [1, String(port)], [1]]) await expect(p.call('remote:dial', ...bad)).rejects.toThrow('bad arguments')
+    await p.call('remote:dial', 1, port)
+    await expect(p.call('remote:dial', 1, port)).rejects.toThrow('bad arguments') // taken
+    await expect(p.call('remote:pipe', 1, 'text')).rejects.toThrow('bad arguments')
+    await p.call('remote:pipe', 1, new TextEncoder().encode('GET /a HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n'))
+    await until(() => p.events.some((e) => e.ev === 'pipe' && e.p.data === null))
+    const got = p.events.filter((e) => e.ev === 'pipe' && e.p.data).map((e) => new TextDecoder().decode(e.p.data)).join('')
+    expect(got).toContain('hello /a')
+    p.ws.close()
+    phone.stop()
+    server.stop(true)
+    site.close()
+    other.close()
+  })
+
+  it('gives a chat’s Live Activity one word, and nothing after its end', async () => {
+    const sent: unknown[] = []
+    const { server, url, phone, state } = setup({}, { chats: () => [{ id: 'c1', projectId: 'p1', title: 'Secret plan', busy: true, needs: false, done: false, at: 1 }], push: async (n) => (sent.push(n), 204) })
+    await until(() => state()?.status === 'online')
+    const [deviceId, secret] = (await phone.pair()).link!.url.split('#')[1].split('.')
+    const client = phoneClient(url, deviceId, await newIdentity(false), { secret, name: 'Pixel' })
+    await until(() => !!state()?.pending)
+    phone.confirm(state()!.pending!.reqId, true)
+    const p = await client
+    const token = 'ab'.repeat(40)
+    for (const bad of [['c1'], ['c1', 'zz'], [1, token], ['c1', token, 1]]) await expect(p.call('remote:live', ...bad)).rejects.toThrow('bad arguments')
+    await expect(p.call('remote:live', 'nope', token)).rejects.toThrow('unknown chat')
+    await p.call('remote:live', 'c1', token)
+    for (const t of ['permission', 'permission_done', 'turn_end', 'permission']) phone.event('chat:entry', { chatId: 'c1', entry: { t } })
+    expect(sent).toEqual(['needs', 'working', 'done'].map((state) => ({ token, type: 'live', state })))
+    p.ws.close()
     phone.stop()
     server.stop(true)
   })

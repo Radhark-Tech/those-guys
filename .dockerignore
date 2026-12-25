@@ -11,3 +11,4 @@ release
 .those-guys
 .env
 .env.*
+*.p8

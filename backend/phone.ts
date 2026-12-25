@@ -6,12 +6,15 @@
  * below narrows what a phone reaches (no shells, files, git, settings), it is not a sandbox.
  */
 import { getCACertificates, rootCertificates } from 'node:tls'
-import { Inbox, PAIR_MS, b64, desktopHandshake, deviceIdOf, exportIdentity, importIdentity, newIdentity, phoneIdOf, randomBytes, relayProof, type Channel, type Identity } from '../shared/phone'
+import { connect as dial, type Socket } from 'node:net'
+import { Inbox, PAIR_MS, b64, desktopHandshake, deviceIdOf, exportIdentity, importIdentity, newIdentity, phoneIdOf, randomBytes, relayProof, sealPushId, validPushReg, validRelay, type Channel, type Identity, type LiveState, type PushReg, type PushType, validPushToken } from '../shared/phone'
+export { validRelay }
 import { ARGS, badArgs, type CallName } from '../shared/api'
 import { fromWire, toWire } from '../shared/wire'
 import type { ChatMeta, LogEntry, Project } from '../shared/types'
 
-export interface PhoneDevice { id: string; name: string; pub: string; added: number; seen?: number }
+/** `push`: how to notify it, as the phone itself registered; never leaves this file but for its token, to the gateway. */
+export interface PhoneDevice { id: string; name: string; pub: string; added: number; seen?: number; push?: PushReg }
 export interface PhoneFile { identity?: string; devices: PhoneDevice[] }
 export interface PhoneState {
   on: boolean
@@ -23,10 +26,38 @@ export interface PhoneState {
   link?: { url: string; until: number }
   /** A phone that used the link, waiting on the person here: they compare `code` with the phone's. */
   pending?: { reqId: string; name: string; code: string }
-  devices: (PhoneDevice & { live: boolean })[]
+  devices: (Omit<PhoneDevice, 'push'> & { live: boolean })[]
 }
 export interface RemoteFile { pid: string; name: string; ts: number; size: number }
 export interface RemoteChat { id: string; projectId: string; title: string; busy: boolean; needs: boolean; done: boolean; doing?: string; at: number }
+
+/** A web server a project runs on this computer. `page`: it answers with a page to look at, not only an API. */
+export interface WebApp { port: number; pid: string; page: boolean }
+
+/** What a chat waits on someone for, answered from the phone's inbox with chats:permission, chats:answer or chats:plan. */
+export type RemotePrompt = Extract<LogEntry, { t: 'permission' | 'question' | 'plan' }>
+export function openPrompts(entries: LogEntry[]): RemotePrompt[] {
+  const done = new Set(entries.flatMap((e) => (e.t === 'permission_done' || e.t === 'question_done' || e.t === 'plan_done' ? [e.reqId] : [])))
+  return entries.filter((e): e is RemotePrompt => (e.t === 'permission' || e.t === 'plan' || (e.t === 'question' && !e.blocked)) && !done.has(e.reqId))
+}
+
+/** The last thing said in a chat (by the person or the agent) that has `q`, cut around it; null when nothing does. `log`: its JSONL. */
+export function findSaid(log: string, q: string): string | null {
+  const want = q.toLowerCase()
+  const raw = JSON.stringify(want).slice(1, -1) // as it is in the file: most lines are ruled out without parsing them
+  const lines = log.split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].toLowerCase().includes(raw)) continue
+    let e: LogEntry
+    try { e = JSON.parse(lines[i]) } catch { continue }
+    if (e.t !== 'user' && e.t !== 'text') continue
+    const at = e.text.toLowerCase().indexOf(want)
+    if (at < 0) continue
+    const from = Math.max(0, at - 40)
+    return (from ? '…' : '') + e.text.slice(from, at + want.length + 100).replace(/\s+/g, ' ').trim()
+  }
+  return null
+}
 
 /** How often the computer pings the relay; silence for 2.5 of these means the socket is dead. */
 export const HEARTBEAT = 20_000
@@ -42,6 +73,9 @@ export interface PhoneDeps {
   call: (name: CallName, args: unknown[]) => Promise<unknown>
   projects: () => Pick<Project, 'id' | 'name' | 'color'>[]
   chats: () => RemoteChat[]
+  entries?: (id: string) => LogEntry[]
+  /** A chat's log as it is on disk (JSONL), for search. */
+  chatLog?: (id: string) => Promise<string>
   /** The person's name, for the phone's greeting. */
   me?: () => string
   /** What agents saved for the user (Artifacts), newest first. */
@@ -59,6 +93,12 @@ export interface PhoneDeps {
   /** Puts the computer to sleep or shuts it down. */
   power?: (what: 'sleep' | 'shutdown') => void
   asset: (url: string) => Promise<Uint8Array | null>
+  /** This computer's name, for a phone paired with several. */
+  host?: () => string
+  /** The push gateway (push/): its status code for one notification. */
+  push?: (n: { token: string; type: PushType; id: string } | { token: string; type: 'live'; state: LiveState }) => Promise<number>
+  /** The web servers the open projects run now: the only ports a phone can reach. */
+  apps?: () => Promise<WebApp[]>
   /** The Settings section follows this. */
   changed: (s: PhoneState) => void
   log: (what: string) => void
@@ -73,16 +113,16 @@ export const PASS = new Set<CallName>(['chats:get', 'chats:send', 'chats:steer',
 const EVENTS = new Set(['look:changed', 'limits', 'chat:busy', 'chat:meta', 'chat:error', 'chat:reload', 'quick:changed', 'meetings:changed'])
 /** The largest file a phone opens: it crosses in 256 KiB records. */
 const MAX_ASSET = 40 * 1024 * 1024
+/** Connections a phone's web app preview may have open at once. */
+const MAX_PIPES = 48
 const LOUD: LogEntry['t'][] = ['permission', 'question', 'plan', 'permission_done', 'question_done', 'plan_done', 'turn_end', 'error']
 
-/** A relay address the app connects to: HTTPS, or plain HTTP on this computer (a relay run locally to try it). */
-export const validRelay = (u: string) => /^(https:\/\/[^\s/#?@]+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)\/?$/.test(u)
 /** Bun trusts only its bundled CAs: add the system's (Keychain), so a relay behind a locally trusted certificate (mkcert, a company CA) connects. */
 let cas: string[] | undefined
 const trusted = () => (cas ??= [...rootCertificates, ...getCACertificates('system')])
 const wsUrl = (relay: string) => relay.replace(/\/$/, '').replace(/^http/, 'ws') + '/d'
 
-interface Session { sid: string; inbox: Inbox; ch?: Channel; phone?: string; watch?: string; inq: Promise<unknown>; outq: Promise<unknown> }
+interface Session { sid: string; inbox: Inbox; ch?: Channel; phone?: string; watch?: string; inq: Promise<unknown>; outq: Promise<unknown>; ports: Set<number>; pipes: Map<number, Socket> }
 
 export function createPhone(deps: PhoneDeps) {
   let on = false
@@ -98,6 +138,14 @@ export function createPhone(deps: PhoneDeps) {
   let pairing: { secret: string; until: number } | null = null
   let pending: { reqId: string; name: string; code: string; answer: (ok: boolean) => void } | null = null
   const sessions = new Map<string, Session>()
+  /** Live Activities' tokens, by phone and chat. Not kept: a phone gives them again each time it connects. */
+  const live = new Map<string, Map<string, string>>()
+  /** Lets go of what a session held. */
+  const bye = (s: Session) => {
+    s.inbox.close()
+    for (const p of s.pipes.values()) p.destroy()
+    s.pipes.clear()
+  }
   const enc = new TextEncoder()
   const dec = new TextDecoder()
 
@@ -112,7 +160,7 @@ export function createPhone(deps: PhoneDeps) {
       ...(deviceId ? { deviceId } : {}),
       ...(pairing && pairing.until > Date.now() && deviceId ? { link: { url: `${relay.replace(/\/$/, '')}/#${deviceId}.${pairing.secret}`, until: pairing.until } } : {}),
       ...(pending ? { pending: { reqId: pending.reqId, name: pending.name, code: pending.code } } : {}),
-      devices: file().devices.map((d) => ({ ...d, live: live.has(d.id) })),
+      devices: file().devices.map(({ push: _, ...d }) => ({ ...d, live: live.has(d.id) })),
     }
   }
   const changed = () => deps.changed(state())
@@ -158,7 +206,7 @@ export function createPhone(deps: PhoneDeps) {
     const gone = () => {
       ws = null
       clearInterval(beat)
-      for (const s of sessions.values()) s.inbox.close()
+      for (const s of sessions.values()) bye(s)
       sessions.clear()
       if (!on) return
       setStatus('offline')
@@ -203,14 +251,14 @@ export function createPhone(deps: PhoneDeps) {
     const s = sessions.get(sid)
     if (!s) return
     sessions.delete(sid)
-    s.inbox.close()
+    bye(s)
     if (tellRelay) ws?.send(JSON.stringify({ t: 'close', sid }))
     if (s.ch) changed()
   }
 
   function open(sid: string, id: Identity) {
     if (sessions.size >= 16) return void ws?.send(JSON.stringify({ t: 'close', sid }))
-    const s: Session = { sid, inbox: new Inbox(), inq: Promise.resolve(), outq: Promise.resolve() }
+    const s: Session = { sid, inbox: new Inbox(), inq: Promise.resolve(), outq: Promise.resolve(), ports: new Set(), pipes: new Map() }
     sessions.set(sid, s)
     desktopHandshake({ inbox: s.inbox, send: (b) => frame(sid, b) }, id, { known: (pub) => file().devices.some((d) => d.pub === b64(pub)), pair: askToPair })
       .then(async ({ channel, phone }) => {
@@ -300,7 +348,20 @@ export function createPhone(deps: PhoneDeps) {
         return deps.saveImage(pid, data, ext)
       }
       case 'remote:chats':
-        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '', look: deps.look?.() }
+        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '', host: deps.host?.() ?? '', look: deps.look?.() }
+      case 'remote:needs':
+        return deps.chats().filter((c) => c.needs).map((c) => ({ chat: c.id, prompts: openPrompts(deps.entries?.(c.id) ?? []) })).filter((n) => n.prompts.length)
+      case 'remote:search': {
+        const [q] = args
+        if (args.length !== 1 || !str(q, 200) || q.trim().length < 2) throw new Error('remote:search: bad arguments')
+        const hits: { chat: string; said?: string }[] = []
+        for (const c of deps.chats()) {
+          const said = findSaid((await deps.chatLog?.(c.id).catch(() => '')) ?? '', q.trim())
+          if (said || c.title.toLowerCase().includes(q.trim().toLowerCase())) hits.push({ chat: c.id, ...(said ? { said } : {}) })
+          if (hits.length === 50 || !sessions.has(s.sid)) break
+        }
+        return hits
+      }
       case 'remote:files':
         return deps.files()
       case 'remote:photo':
@@ -333,6 +394,46 @@ export function createPhone(deps: PhoneDeps) {
         setTimeout(() => deps.power!(what), 500) // the answer reaches the phone before the link drops
         return null
       }
+      case 'remote:push': {
+        const [reg] = args
+        if (args.length !== 1 || (reg !== null && !validPushReg(reg))) throw new Error('remote:push: bad arguments')
+        setPush(s.phone!, reg)
+        return null
+      }
+      case 'remote:live': {
+        const [chat, token] = args
+        if (args.length !== 2 || !str(chat, 200) || (token !== null && !validPushToken(token))) throw new Error('remote:live: bad arguments')
+        const mine = live.get(s.phone!) ?? new Map<string, string>()
+        live.set(s.phone!, mine)
+        mine.delete(chat)
+        if (token === null) return null
+        if (!deps.chats().some((c) => c.id === chat)) throw new Error('remote:live: unknown chat')
+        mine.set(chat, token)
+        if (mine.size > 10) mine.delete(mine.keys().next().value!)
+        return null
+      }
+      case 'remote:apps': {
+        if (args.length) throw new Error('remote:apps: bad arguments')
+        const apps = (await deps.apps?.()) ?? []
+        s.ports = new Set(apps.map((a) => a.port))
+        return apps
+      }
+      case 'remote:dial': {
+        const [id, port] = args
+        if (args.length !== 2 || !Number.isSafeInteger(id) || (id as number) < 1 || typeof port !== 'number' || s.pipes.has(id as number)) throw new Error('remote:dial: bad arguments')
+        if (!s.ports.has(port)) throw new Error('remote:dial: not one of the projects’ web apps')
+        if (s.pipes.size >= MAX_PIPES) throw new Error('remote:dial: too many connections')
+        pipe(s, id as number, port)
+        return null
+      }
+      case 'remote:pipe': {
+        const [id, data] = args
+        if (args.length !== 2 || !Number.isSafeInteger(id) || (data !== null && !(data instanceof Uint8Array))) throw new Error('remote:pipe: bad arguments')
+        const sock = s.pipes.get(id as number)
+        if (data === null) (sock?.end(), s.pipes.delete(id as number))
+        else sock?.write(data as Uint8Array)
+        return null
+      }
       case 'remote:watch': {
         const [id] = args
         if (id !== undefined && !str(id, 200)) throw new Error('remote:watch: bad arguments')
@@ -343,8 +444,64 @@ export function createPhone(deps: PhoneDeps) {
     throw new Error(`${name}: not available from a phone`)
   }
 
+  /** One connection of a phone's web app preview, to a port of this computer that `remote:apps` listed. */
+  function pipe(s: Session, id: number, port: number) {
+    const sock = dial({ host: 'localhost', port, autoSelectFamily: true })
+    s.pipes.set(id, sock)
+    sock.on('data', (d: Buffer) => {
+      post(s, { ev: 'pipe', p: { id, data: new Uint8Array(d) } })
+      sock.pause() // reads on once this is on its way, so a large file doesn't pile up here
+      void s.outq.then(() => sock.resume())
+    })
+    sock.on('error', () => {}) // the close follows
+    sock.on('close', () => {
+      if (s.pipes.get(id) === sock) s.pipes.delete(id)
+      post(s, { ev: 'pipe', p: { id, data: null } })
+    })
+  }
+
+  function setPush(phoneId: string, reg: PushReg | null) {
+    const f = file()
+    // a token is one phone's: paired again, it left an older entry that would notify it twice
+    deps.write({ ...f, devices: f.devices.map(({ push, ...d }) => (d.id === phoneId ? { ...d, ...(reg ? { push: reg } : {}) } : { ...d, ...(push && push.token !== reg?.token ? { push } : {}) })) })
+  }
+
+  const doneAt = new Map<string, number>() // an error and the turn's end come together: one notification
+  /** Tells the phones that asked, live or not: a phone in a pocket keeps a dead socket for a while, and iOS shows nothing while the app is open. */
+  function notify(type: PushType, chatId: string) {
+    if (!deps.push || !file().devices.some((d) => d.push?.[type]) || !deps.chats().some((c) => c.id === chatId)) return
+    if (type === 'done') {
+      if (Date.now() - (doneAt.get(chatId) ?? 0) < 5000) return
+      doneAt.set(chatId, Date.now())
+    }
+    for (const d of file().devices) {
+      const reg = d.push
+      if (!reg?.[type]) continue
+      void sealPushId(reg.key, chatId).then((id) => deps.push!({ token: reg.token, type, id })).then((status) => {
+        if (status === 410 && file().devices.find((x) => x.id === d.id)?.push?.token === reg.token) setPush(d.id, null) // the app was deleted
+        else if (status >= 400) deps.log(`push: the gateway answered ${status}`)
+      }).catch(() => deps.log('push: the gateway did not answer'))
+    }
+  }
+
+  /** The word on a chat's Live Activities, where phones have one. */
+  function tellLive(chatId: string, state: LiveState) {
+    for (const chats of live.values()) {
+      const token = chats.get(chatId)
+      if (!token || !deps.push) continue
+      if (state === 'done') chats.delete(chatId)
+      void deps.push({ token, type: 'live', state }).then((status) => { if (status === 410 && chats.get(chatId) === token) chats.delete(chatId) }).catch(() => deps.log('push: the gateway did not answer'))
+    }
+  }
+
   /** From chats.send: what phones hear. */
   function event(ch: string, payload: any) {
+    if (on && ch === 'chat:entry') {
+      const what = payload?.entry?.t
+      if (what === 'permission' || what === 'question' || what === 'plan') (notify('needs', payload.chatId), tellLive(payload.chatId, 'needs'))
+      else if (what === 'permission_done' || what === 'question_done' || what === 'plan_done') tellLive(payload.chatId, 'working')
+      else if (what === 'turn_end' || what === 'error') (notify('done', payload.chatId), tellLive(payload.chatId, 'done'))
+    }
     if (!sessions.size) return
     // only that the theme changed: the rest of prefs stays on the computer
     if (ch === 'prefs:changed' && payload && ['theme', 'lightTheme', 'darkTheme'].some((k) => k in payload)) return event('look:changed', null)
@@ -370,7 +527,7 @@ export function createPhone(deps: PhoneDeps) {
       const old = ws
       ws = null
       old?.close()
-      for (const s of sessions.values()) s.inbox.close()
+      for (const s of sessions.values()) bye(s)
       sessions.clear()
       pairing = null
       pending?.answer(false)
@@ -393,6 +550,7 @@ export function createPhone(deps: PhoneDeps) {
     forget(id: string) {
       const f = file()
       deps.write({ ...f, devices: f.devices.filter((d) => d.id !== id) })
+      live.delete(id)
       for (const s of [...sessions.values()]) if (s.phone === id) drop(s.sid, true)
       changed()
     },

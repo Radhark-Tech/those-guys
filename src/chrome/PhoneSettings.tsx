@@ -60,6 +60,7 @@ export function PhoneSettings({ usePrefs, setPref }: { usePrefs: () => Prefs; se
               <div>
                 <b>{t('Scan to pair')}</b>
                 <small>{t("With the phone's camera. Works once.")} <Left until={st.link.until} /></small>
+                <button className="btn ghost sm" style={{ marginLeft: -10 }} onClick={() => act(async () => (await navigator.clipboard.writeText(st.link!.url), toast(t('Copied'))))}>{t('Copy link')}</button>
               </div>
             </div>
           ) : (
