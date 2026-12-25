@@ -40,4 +40,6 @@ PROJECT=my-project APNS_KEY_ID=ABC123DEFG APNS_TEAM_ID=TEAM123456 push/deploy.sh
 
 The service runs as its own account, which can read that one secret. To change the key, add a new version of the secret and deploy again with the new `APNS_KEY_ID`.
 
+The limit per address reads `X-Forwarded-For` only on Cloud Run, whose front end adds the caller's address. Behind another proxy that does the same, set `TRUST_PROXY=1`. With no proxy, leave it unset: the header would be the caller's own word.
+
 A build of the app with its own bundle id needs its own gateway: deploy with `APNS_TOPIC=<bundle id>` and set `PUSH_GATEWAY` in `backend/index.ts`. In development, `TG_PUSH_GATEWAY=http://localhost:8080 bun run dev` points the desktop at a local one.

@@ -321,7 +321,7 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     await new Promise((r) => setTimeout(r, 50))
     expect(sent).toHaveLength(1)
     expect(Object.keys(sent[0]).sort()).toEqual(['id', 'token', 'type'])
-    expect(JSON.stringify(sent[0])).not.toMatch(/c1|secret|p1/i)
+    expect(JSON.stringify(sent[0])).not.toMatch(/"c1"|secret|"p1"/i) // as values: the sealed id is random, and has "c1" in it now and then
     expect(await openPushId(reg.key, sent[0].id!)).toBe('c1')
 
     await p.call('remote:push', { ...reg, done: true })
@@ -330,6 +330,22 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     await until(() => sent.length === 2)
     expect(sent[1].type).toBe('done')
 
+    // a plan's turn ends and the one that implements it starts: done once the chat stops, and not for one stopped by hand
+    const busy = (busy: boolean) => phone.event('chat:busy', { chatId: 'c1', busy })
+    busy(true)
+    entry('c1', 'turn_end')
+    busy(true)
+    entry('c1', 'error')
+    entry('c1', 'turn_end')
+    await new Promise((r) => setTimeout(r, 50))
+    expect(sent).toHaveLength(2)
+    busy(false)
+    await until(() => sent.length === 3)
+    busy(true)
+    busy(false) // stopped
+    await new Promise((r) => setTimeout(r, 50))
+    expect(sent).toHaveLength(3)
+
     status = 410 // the app was deleted from the phone
     entry('c1', 'plan')
     await until(() => !disk().devices[0].push)
@@ -337,7 +353,7 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     phone.forget(disk().devices[0].id)
     entry('c1', 'permission')
     await new Promise((r) => setTimeout(r, 50))
-    expect(sent).toHaveLength(3)
+    expect(sent).toHaveLength(4)
     p.ws.close()
     phone.stop()
     server.stop(true)
@@ -385,9 +401,13 @@ describe('relay address', () => {
     const { createServer } = await import('node:http')
     const site = createServer((q, r) => r.end(`hello ${q.url}`)).listen(0, 'localhost')
     const other = createServer((_q, r) => r.end('secret')).listen(0, 'localhost')
-    await until(() => site.listening && other.listening)
-    const port = (site.address() as { port: number }).port, shut = (other.address() as { port: number }).port
-    const { server, url, phone, state } = setup({}, { apps: async () => [{ port, pid: 'p1', page: true }] })
+    // one that says a byte when asked, and writes on after its client's FIN
+    let far: import('node:net').Socket | undefined, gone = false
+    const stream = (await import('node:net')).createServer({ allowHalfOpen: true }, (c) => { far = c; c.on('error', () => {}); c.on('close', () => (gone = true)); c.write('x') }).listen(0, 'localhost')
+    await until(() => site.listening && other.listening && stream.listening)
+    const port = (site.address() as { port: number }).port, shut = (other.address() as { port: number }).port, raw = (stream.address() as { port: number }).port
+    const apps = [{ port, pid: 'p1', page: true }, { port: raw, pid: 'p1', page: false }]
+    const { server, url, phone, state } = setup({}, { apps: async () => apps })
     await until(() => state()?.status === 'online')
     const [deviceId, secret] = (await phone.pair()).link!.url.split('#')[1].split('.')
     const client = phoneClient(url, deviceId, await newIdentity(false), { secret, name: 'Pixel' })
@@ -395,7 +415,7 @@ describe('relay address', () => {
     phone.confirm(state()!.pending!.reqId, true)
     const p = await client
     await expect(p.call('remote:dial', 1, port)).rejects.toThrow('not one of') // before asking what runs
-    expect(await p.call('remote:apps')).toEqual([{ port, pid: 'p1', page: true }])
+    expect(await p.call('remote:apps')).toEqual(apps)
     await expect(p.call('remote:dial', 1, shut)).rejects.toThrow('not one of')
     for (const bad of [[0, port], ['1', port], [1, String(port)], [1]]) await expect(p.call('remote:dial', ...bad)).rejects.toThrow('bad arguments')
     await p.call('remote:dial', 1, port)
@@ -405,16 +425,36 @@ describe('relay address', () => {
     await until(() => p.events.some((e) => e.ev === 'pipe' && e.p.data === null))
     const got = p.events.filter((e) => e.ev === 'pipe' && e.p.data).map((e) => new TextDecoder().decode(e.p.data)).join('')
     expect(got).toContain('hello /a')
+
+    // a server as fast as the phone reads: paced, so the relay doesn't close the socket every phone shares for going too fast
+    const base = p.events.length
+    await p.call('remote:dial', 2, raw)
+    await until(() => p.events.length > base)
+    const t0 = Date.now()
+    for (let i = 1; i <= 450; i++) {
+      far!.write('x')
+      for (let n = 0; p.events.length <= base + i; n++) await new Promise((r) => (n < 50 ? setImmediate(r) : setTimeout(r, 5))) // no spinning while it is paced
+    }
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(990) // 450 frames can't all leave in the first two seconds' worth
+    expect(state()?.status).toBe('online')
+
+    // the phone ends it: closed here at once, though its server would write on
+    const beat = setInterval(() => far!.write('x'), 5)
+    await p.call('remote:pipe', 2, null)
+    await until(() => gone)
+    clearInterval(beat)
     p.ws.close()
     phone.stop()
     server.stop(true)
     site.close()
     other.close()
+    stream.close()
   })
 
   it('gives a chat’s Live Activity one word, and nothing after its end', async () => {
     const sent: unknown[] = []
-    const { server, url, phone, state } = setup({}, { chats: () => [{ id: 'c1', projectId: 'p1', title: 'Secret plan', busy: true, needs: false, done: false, at: 1 }], push: async (n) => (sent.push(n), 204) })
+    let open: any[] = [] // the chat's log, for what still waits on someone
+    const { server, url, phone, state } = setup({}, { chats: () => [{ id: 'c1', projectId: 'p1', title: 'Secret plan', busy: true, needs: false, done: false, at: 1 }], entries: () => open, push: async (n) => (sent.push(n), 204) })
     await until(() => state()?.status === 'online')
     const [deviceId, secret] = (await phone.pair()).link!.url.split('#')[1].split('.')
     const client = phoneClient(url, deviceId, await newIdentity(false), { secret, name: 'Pixel' })
@@ -425,7 +465,15 @@ describe('relay address', () => {
     for (const bad of [['c1'], ['c1', 'zz'], [1, token], ['c1', token, 1]]) await expect(p.call('remote:live', ...bad)).rejects.toThrow('bad arguments')
     await expect(p.call('remote:live', 'nope', token)).rejects.toThrow('unknown chat')
     await p.call('remote:live', 'c1', token)
-    for (const t of ['permission', 'permission_done', 'turn_end', 'permission']) phone.event('chat:entry', { chatId: 'c1', entry: { t } })
+    const entry = (t: string) => phone.event('chat:entry', { chatId: 'c1', entry: { t } })
+    entry('permission')
+    open = [{ t: 'permission', reqId: 'r2' }]
+    entry('permission_done') // another prompt still waits: not working yet
+    open = []
+    entry('permission_done')
+    entry('turn_end') // a turn's end isn't the chat's, and a chat stopped by hand has none
+    phone.event('chat:busy', { chatId: 'c1', busy: false })
+    entry('permission')
     expect(sent).toEqual(['needs', 'working', 'done'].map((state) => ({ token, type: 'live', state })))
     p.ws.close()
     phone.stop()

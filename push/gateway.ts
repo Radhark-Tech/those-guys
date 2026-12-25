@@ -48,7 +48,8 @@ export const payload = (n: Note, now = Date.now()) => {
   return { aps: { timestamp, event: n.state === 'done' ? 'end' : 'update', 'content-state': { state: n.state }, ...(n.state === 'done' ? { 'dismissal-date': timestamp + 300 } : { 'stale-date': timestamp + 3600 }) } }
 }
 
-export function createGateway(send: (n: Note) => Promise<Sent>, now = Date.now) {
+/** `proxied`: a proxy in front (Cloud Run's) adds the caller's address to X-Forwarded-For. Without one the header is the caller's own word. */
+export function createGateway(send: (n: Note) => Promise<Sent>, now = Date.now, proxied = false) {
   // ponytail: counted in memory, so per instance; the deploy caps instances at 2. A shared counter if it ever needs more.
   const ipFull = limiter(PER_IP, now)
   const tokenFull = limiter(PER_TOKEN, now)
@@ -57,8 +58,8 @@ export function createGateway(send: (n: Note) => Promise<Sent>, now = Date.now) 
     if (path === '/health') return new Response('ok')
     if (path !== '/v1/push') return reply(404)
     if (req.method !== 'POST') return reply(405)
-    // the last address is the one Cloud Run's front end added; those before it are the client's own word
-    if (ipFull(req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || address)) return reply(429)
+    // the last address is the one the proxy added; those before it are the client's own word
+    if (ipFull((proxied && req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim()) || address)) return reply(429)
     if (Number(req.headers.get('content-length') ?? 0) > MAX_BODY) return reply(413)
     const text = await req.text().catch(() => '')
     if (text.length > MAX_BODY) return reply(413)

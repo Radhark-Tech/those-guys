@@ -34,7 +34,9 @@ export function createApns(key: ApnsKey, hosts = [PRODUCTION, SANDBOX]) {
   }
   const post = (host: string, n: Note) =>
     new Promise<{ status: number; reason: string }>((ok, no) => {
-      const r = session(host).request({
+      const s = session(host)
+      const fail = (err: Error) => (s.destroy(), no(err)) // out of the pool: what is tried next gets a new connection
+      const r = s.request({
         ':method': 'POST', ':path': `/3/device/${n.token}`,
         authorization: `bearer ${token()}`,
         ...(n.type === 'live'
@@ -44,11 +46,11 @@ export function createApns(key: ApnsKey, hosts = [PRODUCTION, SANDBOX]) {
       })
       let status = 0
       let body = ''
-      r.setTimeout(10_000, () => (r.close(), no(new Error('timed out'))))
+      r.setTimeout(10_000, () => fail(new Error('timed out')))
       r.on('response', (h) => (status = Number(h[':status'])))
       r.on('data', (b) => (body += b))
       r.on('end', () => { let reason = ''; try { reason = String(JSON.parse(body).reason ?? '') } catch { /* a success has no body */ } ok({ status, reason }) })
-      r.on('error', no)
+      r.on('error', fail)
       r.end(JSON.stringify(payload(n)))
     })
 

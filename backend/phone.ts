@@ -45,16 +45,17 @@ export function openPrompts(entries: LogEntry[]): RemotePrompt[] {
 export function findSaid(log: string, q: string): string | null {
   const want = q.toLowerCase()
   const raw = JSON.stringify(want).slice(1, -1) // as it is in the file: most lines are ruled out without parsing them
+  const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') // found in the text as written: lower-casing can change its length
   const lines = log.split('\n')
   for (let i = lines.length - 1; i >= 0; i--) {
     if (!lines[i].toLowerCase().includes(raw)) continue
     let e: LogEntry
     try { e = JSON.parse(lines[i]) } catch { continue }
     if (e.t !== 'user' && e.t !== 'text') continue
-    const at = e.text.toLowerCase().indexOf(want)
-    if (at < 0) continue
-    const from = Math.max(0, at - 40)
-    return (from ? '…' : '') + e.text.slice(from, at + want.length + 100).replace(/\s+/g, ' ').trim()
+    const m = re.exec(e.text)
+    if (!m) continue
+    const from = Math.max(0, m.index - 40)
+    return (from ? '…' : '') + e.text.slice(from, m.index + m[0].length + 100).replace(/\s+/g, ' ').trim()
   }
   return null
 }
@@ -115,6 +116,9 @@ const EVENTS = new Set(['look:changed', 'limits', 'chat:busy', 'chat:meta', 'cha
 const MAX_ASSET = 40 * 1024 * 1024
 /** Connections a phone's web app preview may have open at once. */
 const MAX_PIPES = 48
+/** Before a pipe reads on: the frames sent this second, and the bytes the relay socket hasn't taken yet. The relay closes a socket over 400 frames a second (relay.ts), and one socket carries every phone. */
+const PIPE_FRAMES = 200
+const PIPE_BUFFER = 4 * 1024 * 1024
 const LOUD: LogEntry['t'][] = ['permission', 'question', 'plan', 'permission_done', 'question_done', 'plan_done', 'turn_end', 'error']
 
 /** Bun trusts only its bundled CAs: add the system's (Keychain), so a relay behind a locally trusted certificate (mkcert, a company CA) connects. */
@@ -122,7 +126,7 @@ let cas: string[] | undefined
 const trusted = () => (cas ??= [...rootCertificates, ...getCACertificates('system')])
 const wsUrl = (relay: string) => relay.replace(/\/$/, '').replace(/^http/, 'ws') + '/d'
 
-interface Session { sid: string; inbox: Inbox; ch?: Channel; phone?: string; watch?: string; inq: Promise<unknown>; outq: Promise<unknown>; ports: Set<number>; pipes: Map<number, Socket> }
+interface Session { sid: string; inbox: Inbox; ch?: Channel; phone?: string; watch?: string; inq: Promise<unknown>; outq: Promise<unknown>; ports: Set<number>; pipes: Map<number, Socket>; search?: number }
 
 export function createPhone(deps: PhoneDeps) {
   let on = false
@@ -241,7 +245,14 @@ export function createPhone(deps: PhoneDeps) {
     else if (c.t === 'close' && c.sid) drop(c.sid, false)
   }
 
+  let sent = { at: 0, n: 0 } // frames this second
+  /** Until the relay socket has room for what a pipe reads next. */
+  const room = async () => {
+    while ((Date.now() - sent.at < 1000 && sent.n >= PIPE_FRAMES) || (ws?.bufferedAmount ?? 0) > PIPE_BUFFER) await new Promise((r) => setTimeout(r, 20))
+  }
   const frame = (sid: string, b: Uint8Array) => {
+    if (Date.now() - sent.at >= 1000) sent = { at: Date.now(), n: 0 }
+    sent.n++
     const out = new Uint8Array(8 + b.length)
     out.set(enc.encode(sid))
     out.set(b, 8)
@@ -355,10 +366,11 @@ export function createPhone(deps: PhoneDeps) {
         const [q] = args
         if (args.length !== 1 || !str(q, 200) || q.trim().length < 2) throw new Error('remote:search: bad arguments')
         const hits: { chat: string; said?: string }[] = []
+        const mine = (s.search = (s.search ?? 0) + 1) // typed on: this phone's next search ends this one
         for (const c of deps.chats()) {
           const said = findSaid((await deps.chatLog?.(c.id).catch(() => '')) ?? '', q.trim())
           if (said || c.title.toLowerCase().includes(q.trim().toLowerCase())) hits.push({ chat: c.id, ...(said ? { said } : {}) })
-          if (hits.length === 50 || !sessions.has(s.sid)) break
+          if (hits.length === 50 || sessions.get(s.sid) !== s || s.search !== mine) break
         }
         return hits
       }
@@ -430,7 +442,7 @@ export function createPhone(deps: PhoneDeps) {
         const [id, data] = args
         if (args.length !== 2 || !Number.isSafeInteger(id) || (data !== null && !(data instanceof Uint8Array))) throw new Error('remote:pipe: bad arguments')
         const sock = s.pipes.get(id as number)
-        if (data === null) (sock?.end(), s.pipes.delete(id as number))
+        if (data === null) (s.pipes.delete(id as number), sock?.destroy()) // not end(): a server that writes on would be read and relayed for nobody
         else sock?.write(data as Uint8Array)
         return null
       }
@@ -450,12 +462,13 @@ export function createPhone(deps: PhoneDeps) {
     s.pipes.set(id, sock)
     sock.on('data', (d: Buffer) => {
       post(s, { ev: 'pipe', p: { id, data: new Uint8Array(d) } })
-      sock.pause() // reads on once this is on its way, so a large file doesn't pile up here
-      void s.outq.then(() => sock.resume())
+      sock.pause() // reads on once this is sent and the relay socket has room: a fast server neither piles up here nor floods the relay
+      void s.outq.then(room).then(() => sock.resume())
     })
     sock.on('error', () => {}) // the close follows
     sock.on('close', () => {
-      if (s.pipes.get(id) === sock) s.pipes.delete(id)
+      if (s.pipes.get(id) !== sock) return // the phone ended it, and may use the id again
+      s.pipes.delete(id)
       post(s, { ev: 'pipe', p: { id, data: null } })
     })
   }
@@ -466,14 +479,9 @@ export function createPhone(deps: PhoneDeps) {
     deps.write({ ...f, devices: f.devices.map(({ push, ...d }) => (d.id === phoneId ? { ...d, ...(reg ? { push: reg } : {}) } : { ...d, ...(push && push.token !== reg?.token ? { push } : {}) })) })
   }
 
-  const doneAt = new Map<string, number>() // an error and the turn's end come together: one notification
   /** Tells the phones that asked, live or not: a phone in a pocket keeps a dead socket for a while, and iOS shows nothing while the app is open. */
   function notify(type: PushType, chatId: string) {
     if (!deps.push || !file().devices.some((d) => d.push?.[type]) || !deps.chats().some((c) => c.id === chatId)) return
-    if (type === 'done') {
-      if (Date.now() - (doneAt.get(chatId) ?? 0) < 5000) return
-      doneAt.set(chatId, Date.now())
-    }
     for (const d of file().devices) {
       const reg = d.push
       if (!reg?.[type]) continue
@@ -494,13 +502,34 @@ export function createPhone(deps: PhoneDeps) {
     }
   }
 
+  /** Where a chat's turn is: running, ended with the chat still busy, or over and said. A turn's end alone isn't the chat's: a plan's turn hands off to the one that implements it. */
+  const turns = new Map<string, 'busy' | 'ended' | 'told'>()
+
   /** From chats.send: what phones hear. */
   function event(ch: string, payload: any) {
+    if (ch === 'chat:busy' && payload) {
+      const id: string = payload.chatId
+      const at = turns.get(id)
+      if (payload.busy) turns.set(id, 'busy')
+      else if (at === 'busy') turns.delete(id) // stopped by hand, or its end is still to come
+      else if (at === 'ended') turns.set(id, 'told')
+      if (on && !payload.busy) {
+        if (at === 'ended') notify('done', id)
+        tellLive(id, 'done')
+      }
+    }
     if (on && ch === 'chat:entry') {
       const what = payload?.entry?.t
-      if (what === 'permission' || what === 'question' || what === 'plan') (notify('needs', payload.chatId), tellLive(payload.chatId, 'needs'))
-      else if (what === 'permission_done' || what === 'question_done' || what === 'plan_done') tellLive(payload.chatId, 'working')
-      else if (what === 'turn_end' || what === 'error') (notify('done', payload.chatId), tellLive(payload.chatId, 'done'))
+      const id: string = payload?.chatId
+      if (what === 'permission' || what === 'question' || what === 'plan') (notify('needs', id), tellLive(id, 'needs'))
+      else if (what === 'permission_done' || what === 'question_done' || what === 'plan_done') {
+        if (!openPrompts(deps.entries?.(id) ?? []).length) tellLive(id, 'working') // unless something else in the chat still waits on someone
+      } else if (what === 'turn_end' || what === 'error') {
+        // an error and the turn's end come together: one notification, and only once the chat has stopped too
+        const at = turns.get(id)
+        if (at === 'busy') turns.set(id, 'ended')
+        else if (!at) (turns.set(id, 'told'), notify('done', id))
+      }
     }
     if (!sessions.size) return
     // only that the theme changed: the rest of prefs stays on the computer

@@ -39,14 +39,17 @@ describe('push gateway', () => {
 
   it('limits each address and each phone, by the address the front end saw', async () => {
     let now = 0
-    const g = createGateway(async () => 'ok', () => now)
-    const from = (ip: string, t = token) => g(post({ ...good, token: t }, { 'x-forwarded-for': `1.1.1.${Math.random()}, ${ip}` })).then((r) => r.status)
+    const g = createGateway(async () => 'ok', () => now, true)
+    const from = (ip: string, t = token, to = g) => to(post({ ...good, token: t }, { 'x-forwarded-for': `1.1.1.${Math.random()}, ${ip}` })).then((r) => r.status)
     for (let i = 0; i < 30; i++) expect(await from(`9.9.9.${i}`)).toBe(204)
     expect(await from('8.8.8.8')).toBe(429) // the phone's limit, whoever asks
     for (let i = 0; i < 120; i++) await from('7.7.7.7', i.toString(16).padStart(64, '0'))
     expect(await from('7.7.7.7', 'cd'.repeat(32))).toBe(429) // one address, many phones
     now = 61_000
     expect(await from('7.7.7.7')).toBe(204)
+    const direct = createGateway(async () => 'ok') // no proxy in front: the header is the caller's own word, so it names no bucket
+    for (let i = 0; i < 120; i++) await from(`6.6.6.${i}`, i.toString(16).padStart(64, '0'), direct)
+    expect(await from('5.5.5.5', 'cd'.repeat(32), direct)).toBe(429)
   })
 
   it('tells the computer when a token is gone, and logs none', async () => {
