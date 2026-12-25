@@ -798,6 +798,9 @@ function remoteChats(): RemoteChat[] {
 
 /** What the agents wrote in the last two weeks, from the chats' own logs: a log is read again only once it changed, and phones asking together share one answer. */
 const readTurns = turnReader((file) => { const s = statSync(file, { throwIfNoEntry: false }); return { at: s?.mtimeMs ?? 0, size: s?.size ?? 0 } }, (file) => readFile(file, 'utf8'))
+/** What the person wrote in the chats a phone lists, worked in this month. Kept half a minute: every call reads each of those logs whole. */
+let said: { at: number; got: Promise<string[]> } | null = null
+const saidRead = async () => promptsOf(await Promise.all(remoteChats().filter((c) => c.at > Date.now() - 30 * 86_400_000).map((c) => readFile(chats.chatLogFile(c.id), 'utf8').catch(() => ''))))
 let usageNow: ReturnType<typeof usageRead> | null = null
 const phoneUsage = () => (usageNow ??= usageRead().finally(() => (usageNow = null)))
 async function usageRead() {
@@ -889,15 +892,17 @@ const phone = createPhone({
         : ['systemctl', [what === 'sleep' ? 'suspend' : 'poweroff']]
     execFile(cmd as string, args as string[], () => {})
   },
-  models: () => accounts.listAccounts().map((a) => ({ id: a.id, label: a.label, provider: a.provider, models: modelsFor(a).map(({ id, label, efforts, description, supportsFast }) => ({ id, label, efforts, about: description, ...(a.provider === 'codex' && supportsFast ? { fast: !!getPrefs().codexFast } : {}) })) })),
+  models: () => {
+    const fast = !!getPrefs().codexFast
+    return accounts.listAccounts().map((a) => ({ id: a.id, label: a.label, provider: a.provider, models: modelsFor(a).map(({ id, label, efforts, description, supportsFast }) => ({ id, label, efforts, about: description, ...(a.provider === 'codex' && supportsFast ? { fast } : {}) })) }))
+  },
   fork: (id) => {
     const meta = chats.forkChat(id)
     if (meta.projectId === QUICK) chats.send('quick:changed', null)
     chats.send('phone:opened', meta)
     return meta
   },
-  // the chats a phone lists, worked in this month
-  prompts: async () => promptsOf(await Promise.all(remoteChats().filter((c) => c.at > Date.now() - 30 * 86_400_000).map((c) => readFile(chats.chatLogFile(c.id), 'utf8').catch(() => '')))),
+  prompts: () => (said && Date.now() - said.at < 30_000 ? said : (said = { at: Date.now(), got: saidRead() })).got,
   fast: async (on) => {
     await setPrefs({ codexFast: on })
     prefsChanged({ codexFast: on })

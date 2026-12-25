@@ -436,7 +436,7 @@ export function createPhone(deps: PhoneDeps) {
         const [id, title] = args
         if (args.length !== 2 || !str(id, 200) || !str(title, 140) || !title.trim()) throw new Error('chats:title: bad arguments')
         if (!deps.chats().some((c) => c.id === id)) throw new Error('chats:title: unknown chat')
-        return deps.call('chats:title', [id, title.trim()])
+        return deps.call('chats:title', [id, title.trim().replace(/\s+/g, ' ')]) // one line: it names a row
       }
       case 'remote:fork': {
         const [id] = args

@@ -496,7 +496,7 @@ describe('relay address', () => {
     phone.confirm(state()!.pending!.reqId, true)
     const p = await client
     expect((await p.call('remote:chats')).v).toBe(3)
-    await p.call('chats:title', 'c1', '  New name ')
+    await p.call('chats:title', 'c1', '  New\n name ')
     expect(calls).toEqual([['chats:title', ['c1', 'New name']]])
     for (const bad of [['c1'], ['c1', ' '], ['c1', 'x'.repeat(141)], ['c1', 'a', 'b']]) await expect(p.call('chats:title', ...bad)).rejects.toThrow('bad arguments')
     await expect(p.call('chats:title', 'nope', 'A name')).rejects.toThrow('unknown chat')
