@@ -887,6 +887,20 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .agt small { color:var(--faint); font-size:12px; overflow:hidden; text-overflow:ellipsis }
 .agent .cv { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; opacity:.6; flex:none }
 .crow .agent { flex-shrink:0 }
+/* The model button and what a swipe or a scroll on it is doing: over it while it happens, never in the pointer's way */
+.mbtn { position:relative; display:flex; flex:none }
+.mbtn .cv { margin-left:auto }
+.mtip { position:absolute; z-index:5; left:0; bottom:calc(100% + 8px); width:max-content; max-width:calc(100cqi - 76px); display:flex; gap:2px; padding:3px; border:1px solid var(--line2); border-radius:11px; background:var(--pane); box-shadow:var(--shadow); overflow:hidden; pointer-events:none; opacity:0; visibility:hidden; transform:translateY(4px); transition:opacity .16s, transform .16s, visibility .16s }
+.mtip.show { opacity:1; visibility:visible; transform:none }
+.mtip .meff { background:none; margin:0; padding:0 }
+.mtip .meff > span { display:grid; place-items:center; padding:0 10px }
+.mtip .mnone { padding:4px 9px }
+.mstop { display:flex; align-items:center; gap:6px; height:28px; padding:0 10px 0 8px; border-radius:8px; color:var(--muted); font-size:12.5px; white-space:nowrap; flex:none; transition:background-color .12s, color .12s }
+.mstop small { color:var(--faint); font-size:11px }
+.mstop.on { background:color-mix(in srgb, var(--ac) 20%, transparent); color:var(--text); font-weight:550 }
+.menu:has(.mby) button:focus { outline:none; background:var(--raised) } /* it opens with the last one used ready for Enter */
+.menu .mby { margin-left:auto; padding-left:16px; color:var(--faint); font-size:11.5px }
+@media (prefers-reduced-motion: reduce) { .mtip, .mstop { transition:none } }
 .chrome-ctl { display:inline-flex; align-items:center; gap:5px; min-height:28px; padding:0 7px; border-radius:7px; color:var(--muted); font-size:11px; white-space:nowrap }
 .chrome-ctl:hover:not(:disabled) { background:var(--raised); color:var(--text) }
 .chrome-ctl:disabled { opacity:.65 }
@@ -1220,9 +1234,9 @@ kbd { font-size:10px; color:var(--muted); border:1px solid var(--line2); border-
 .mrow.more { color:var(--faint); font-size:12px } .mrow.more .mico { width:12px; height:12px; margin-left:auto; transition:transform .15s } .mrow.more.open .mico { transform:rotate(90deg) }
 /* effort, a scale */
 .meff { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; padding:2px; border-radius:9px; background:var(--raised); margin:0 4px }
-.meff button { height:28px; padding:0 4px; border-radius:7px; color:var(--faint); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.meff > * { height:28px; padding:0 4px; border-radius:7px; color:var(--faint); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .meff button:hover { color:var(--text) }
-.meff button[aria-checked="true"] { background:var(--ac); color:var(--pane); font-weight:500 }
+.meff > [aria-checked="true"] { background:var(--ac); color:var(--pane); font-weight:500 }
 /* permissions: an icon, the mode and what it does */
 .mrow.perm { align-items:flex-start; gap:10px; padding:5px 9px; white-space:normal }
 .mrow.perm .mico { margin-top:1px }

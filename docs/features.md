@@ -12,6 +12,8 @@ Terminal-native chats next to your own shells (`make dev`, `ngrok`, anything) in
 
 Models grouped by the account they belong to: several Claude and Codex logins side by side. Pick one and keep talking. The new model resumes with only the turns it missed.
 
+Without opening it: double-click the model for the ones you used last, swipe sideways on it to go through them, and scroll up or down on it to change the reasoning effort.
+
 ![Model picker](media/model-picker.png)
 
 ## Split screen

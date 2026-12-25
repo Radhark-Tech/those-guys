@@ -1006,7 +1006,8 @@ export function send(chatId: string, text: string, images?: string[]) {
   if (/^\/clear\s*$/.test(text.trim())) return pid && sid != null ? void freshChatIn(pid, sid, chatId) : undefined
   if (/^\/fork\s*$/.test(text.trim())) return pid && sid != null ? void forkChat(pid, sid) : undefined
   if (/^\/new\s*$/.test(text.trim())) return pid && sid != null ? void finishSession(pid, get().ws[pid].sessions.find((s) => s.panes.includes(sid))?.id) : undefined // Done, and a new session
-  call('chats:send', chatId, text, images)
+  const go = () => call('chats:send', chatId, text, images)
+  void (picking.get(chatId)?.then(go) ?? go())
   if (pid && sid != null) updWs(pid, (w) => ({ ...w, sessions: w.sessions.map((s) => (s.done && s.panes.includes(sid) ? { ...s, done: false } : s)) }))
 }
 
@@ -1089,8 +1090,14 @@ export function unqueue(chatId: string, i: number) {
   if (c) set({ chats: { ...get().chats, [chatId]: { ...c, queue: c.queue?.filter((_, j) => j !== i) } } })
 }
 
+/** Model changes still on their way, per chat. The shell runs calls side by side, so a message sent right after one waits for it. */
+const picking = new Map<string, Promise<unknown>>()
 export function setChatModel(pid: string, chatId: string, m: ModelChoice) {
-  call('chats:model', chatId, m)
+  const change = () => call('chats:model', chatId, m)
+  const done = (picking.get(chatId)?.then(change) ?? change()).catch((e) => toast(errText(e))).finally(() => picking.get(chatId) === done && picking.delete(chatId))
+  picking.set(chatId, done)
+  const c = get().chats[chatId]
+  if (c) set({ chats: { ...get().chats, [chatId]: { ...c, meta: { ...c.meta, model: m } } } }) // shown at once; the backend's own copy follows
   const w = get().ws[pid]
   const sid = w && Object.values(w.panes).find((p) => p.chatId === chatId)?.sid // workflow runs have no pane
   if (sid != null) updWs(pid, (w) => ({ ...w, panes: { ...w.panes, [sid]: { ...w.panes[sid], color: acctColor(m.accountId) } } }))

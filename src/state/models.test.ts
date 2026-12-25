@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { autoModel, defaultModel, pickedModels, rememberModel, set, setPickedModels, shownModels } from './store'
+import { autoModel, defaultModel, pickedModels, recentModels, rememberModel, set, setPickedModels, shownModels } from './store'
 import type { Account, ModelInfo } from '../../shared/types'
 
 beforeEach(() => {
@@ -66,4 +66,26 @@ test('defaultModel skips excluded providers even when one was last picked', () =
   expect(defaultModel(['antigravity'])?.accountId).toBe('c1')
   set({ accounts: [acct('agy', 'antigravity')] })
   expect(defaultModel(['antigravity'])).toBeNull()
+})
+
+test('recent models: newest first, one per account and model, with the way back and without what is gone', () => {
+  const models = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => ({ id, label: id, efforts: ['low', 'high'] }) as ModelInfo)
+  const acct = (id: string, provider: string) => ({ account: { id, provider, label: id } as Account, models, default: 'a' })
+  const pick = (accountId: string, model: string, effort = 'high') => ({ accountId, model, effort })
+  const names = (now: ReturnType<typeof pick>, exclude?: 'antigravity'[]) => recentModels(now, exclude).map((m) => `${m.accountId}:${m.model}:${m.effort}`)
+  set({ accounts: [acct('c1', 'claude'), acct('c2', 'claude'), acct('agy', 'antigravity')] })
+  expect(names(pick('c1', 'a'))).toEqual([])
+  rememberModel(pick('c1', 'b'), { ...pick('c1', 'a'), ultracode: true })
+  expect(recentModels(pick('c1', 'b'))).toEqual([pick('c1', 'a')]) // Ultracode stays with its chat
+  rememberModel(pick('c2', 'b'), pick('c1', 'b')) // the same model on another account is another one
+  rememberModel(pick('c2', 'b', 'low'), pick('c2', 'b')) // a new effort isn't
+  expect(names(pick('c1', 'a'))).toEqual(['c2:b:low', 'c1:b:high'])
+  rememberModel(pick('agy', 'a'))
+  expect(names(pick('c1', 'a'), ['antigravity'])).toEqual(['c2:b:low', 'c1:b:high'])
+  for (const m of ['c', 'd', 'e', 'f', 'g']) rememberModel(pick('c1', m))
+  expect(names(pick('c1', 'g'))).toEqual(['c1:f:high', 'c1:e:high', 'c1:d:high', 'c1:c:high', 'agy:a:high'])
+  set({ accounts: [{ ...acct('c1', 'claude'), models: models.filter((m) => m.id !== 'e') }] })
+  expect(names(pick('c1', 'g'))).toEqual(['c1:f:high', 'c1:d:high', 'c1:c:high'])
+  localStorage.setItem('tg.recentModels', '{"not":"a list"}')
+  expect(names(pick('c1', 'a'))).toEqual([])
 })
