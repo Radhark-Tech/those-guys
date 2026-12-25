@@ -1,7 +1,7 @@
 import { query, type McpSdkServerConfigWithInstance, type McpServerStatus, type SDKMessage, type SDKUserMessage, type PermissionResult, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import type { Account, AgentEvent, ChromeStatus, McpServer, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit, WorkflowView, BgTask } from '../../shared/types'
+import type { Account, AgentEvent, ChromeStatus, McpServer, ModelInfo, PermissionDecision, ModelChoice, PermissionMode, Question, RateLimit, WorkflowView, BgTask, Goal, GoalCheck } from '../../shared/types'
 import { planStep, type PlanStep } from '../../shared/types'
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -10,6 +10,7 @@ import { createRequire } from 'node:module'
 import { CLAUDE, contextWindowOf } from './models'
 import { inHost, isWin, pathFor, which, wslEnv, wslOf } from '../platform'
 import { lookupMiss } from './shell'
+import { goalReason, isFeedback, lastGoal, transcript } from './goal'
 import { t } from '../../shared/i18n'
 import { app } from '../../sidecar/host'
 
@@ -54,6 +55,9 @@ export interface RunOptions {
   mcp?: { command: string; args: string[]; env?: Record<string, string> }
   /** the app's own cron tools for this chat (sessionLoops.ts): /loop's jobs outlive the turn's CLI */
   loop?: McpSdkServerConfigWithInstance
+  /** Claude's /goal already on in the session, and told each time it's set, checked, met or ended (undefined) */
+  goal?: Goal
+  onGoal?: (goal: Goal | undefined) => void
   /** tools this chat may not use */
   disallow?: string[]
   /** Claude runs each task as a workflow of agents */
@@ -74,6 +78,8 @@ export interface Live {
   steer: (text: string, images: string[], show?: () => void) => Promise<boolean | 'later'>
   /** Stops one background task (a workflow) and leaves the turn going (Claude only). */
   stopTask?: (taskId: string) => void
+  /** Changes the session's /goal, or ends it (''), without waiting for its checks; false when the connection is closing (Claude only). */
+  setGoal?: (text: string) => boolean
   /** Reconnects, or turns on or off, one of the running turn's MCP servers (Claude only). */
   mcp?: { reconnect: (name: string) => void; toggle: (name: string, on: boolean) => void }
 }
@@ -403,8 +409,37 @@ export async function runClaude(o: RunOptions): Promise<void> {
     },
   })
 
+  // /goal: what's known of it, a change asked for that the CLI takes once this turn is over ('' ends it), and the replies held back while a check may be going nowhere
+  let goal = o.goal
+  let change: string | undefined
+  let changeSent = false
+  let cut = false // interrupted by the app for that change, not by the user
+  let idle = false
+  let capped = false
+  let held: string[] | undefined
+  let checks: GoalCheck[] = []
+  const setGoal = (g: Goal | undefined) => { goal = g; o.onGoal?.(g) }
+  const sendChange = () => {
+    if (changeSent) return
+    changeSent = true
+    const m = userMsg(change ? `/goal ${change}` : '/goal clear', [])
+    pending.add(m.uuid!)
+    input.push(m)
+  }
+  const cutTurn = () => { cut = true; q.interrupt().catch(() => {}) }
+  const release = () => { held?.forEach((text) => o.emit({ t: 'text', text })); held = undefined }
+  const readGoal = (sid: string) => lastGoal(transcript(o.account.configDir ?? join(homedir(), '.claude'), o.cwd, sid))
+
   // 'agent' defers to the user's settings, which can't be re-applied mid-turn; it takes effect next turn.
   o.onLive?.({
+    setGoal: (text) => {
+      if (input.closed) return false
+      change = text
+      changeSent = false
+      if (idle) sendChange()
+      else if (text) cutTurn() // a new goal: go on with it now. An ended one lets the turn finish
+      return true
+    },
     stopTask: (id) => void q.stopTask(id).catch(() => {}),
     mcp: {
       reconnect: (name) => void q.reconnectMcpServer(name).catch(() => {}),
@@ -470,6 +505,19 @@ export async function runClaude(o: RunOptions): Promise<void> {
   try {
     for await (const m of q as AsyncIterable<SDKMessage>) {
       if (o.signal.aborted) break // whatever the CLI says while it shuts down (abort errors, retries) is not part of the chat
+      // the CLI's own answer to /goal: the chat shows the goal itself instead
+      const said = m.type === 'assistant' && (m.message as any).model === '<synthetic>' ? (m.message as any).content?.[0]?.text : undefined
+      const set = typeof said === 'string' ? /^(?:Goal set: ([\s\S]+)|Goal cleared: |No goal set$)/.exec(said) : null
+      if (set) {
+        change = undefined
+        if (set[1]) setGoal({ text: set[1], sid: m.session_id!, since: Date.now(), n: 0 })
+        else {
+          if (goal) o.emit({ t: 'goal', state: 'ended', text: goal.text })
+          setGoal(undefined)
+        }
+        checks = []
+        continue
+      }
       if (m.type === 'system' && (m as any).subtype === 'init') {
         o.onSession(m.session_id)
         // The CLI quietly runs a mode it can't use (auto off for the plan, model, fast mode or settings) as default, saying so only in its terminal UI.
@@ -483,7 +531,13 @@ export async function runClaude(o: RunOptions): Promise<void> {
       // a failed request is retried from the start: what it streamed would show twice
       else if (m.type === 'system' && m.subtype === 'api_retry') { if (streamed) (streamed = false), o.onTextDelta?.('', true) }
       // the CLI gave up on a goal (or the user's own Stop hook) that kept sending Claude back with nothing done
-      else if (m.type === 'system' && m.subtype === 'informational' && /blocked the turn from ending/.test(m.content)) o.emit({ t: 'notice', text: t('Stopped: a goal or Stop hook kept sending Claude back with nothing left to do. A goal is checked again after your next message; /goal clear ends it.') })
+      else if (m.type === 'system' && m.subtype === 'informational' && /blocked the turn from ending/.test(m.content)) {
+        capped = true
+        if (goal && checks.length) {
+          o.emit({ t: 'goal', state: 'wait', text: goal.text, checks })
+          setGoal({ ...goal, stuck: true })
+        } else o.emit({ t: 'notice', text: t('Stopped: a goal or Stop hook kept sending Claude back with nothing left to do. A goal is checked again after your next message; /goal clear ends it.') })
+      }
       else if (m.type === 'system' && m.subtype === 'background_tasks_changed') {
         bgTasks = m.tasks.length
         bgWork = m.tasks.filter((t) => !t.ambient && t.task_type !== 'local_bash').map((t) => t.description)
@@ -511,6 +565,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
       // Close only once nothing is left: permission prompts, questions and plans answer over this input, so the
       // turn that follows a background task needs it open (and closing it makes the CLI kill running tasks).
       else if (m.type === 'system' && m.subtype === 'session_state_changed') {
+        idle = m.state === 'idle'
         if (m.state === 'idle' && !pending.size && !bgWork.length) {
           // A preview server may run indefinitely. Keep its input alive without keeping the chat busy.
           const keepAlive = o.onBusy?.(false)
@@ -524,7 +579,7 @@ export async function runClaude(o: RunOptions): Promise<void> {
         }
       } else if (m.type === 'stream_event') {
         const e = m.event
-        if (m.parent_tool_use_id) continue // a subagent's text stays inside its Task line
+        if (m.parent_tool_use_id || held) continue // a subagent's text stays inside its Task line; a held reply may never show
         // a new request with text still unreplaced is a retry: start the preview over
         if (e.type === 'message_start' && streamed) (streamed = false), o.onTextDelta?.('', true)
         else if (e.type === 'content_block_start' && e.content_block.type === 'text' && streamed) o.onTextDelta?.('\n\n') // a second text block of one reply
@@ -535,7 +590,8 @@ export async function runClaude(o: RunOptions): Promise<void> {
         if (u) lastInput = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
         for (const b of (m.message as any).content ?? []) {
           if (b.type === 'text') streamed = false // the complete text replaces its preview
-          if (b.type === 'text' && b.text.trim()) o.emit({ t: 'text', text: b.text })
+          if (b.type === 'tool_use') release(), (checks = []) // it's getting on with the goal
+          if (b.type === 'text' && b.text.trim()) held ? held.push(b.text) : o.emit({ t: 'text', text: b.text })
           if (b.type === 'tool_use') o.emit({ t: 'tool_start', id: b.id, name: b.name, summary: summarizeTool(b.name, b.input), input: b.input })
           if (b.type === 'tool_use' && b.name === 'Bash') bash.set(b.id, String(b.input?.command ?? '')), commands.set(b.id, String(b.input?.command ?? '')), b.input?.run_in_background === true && inBg.add(b.id), typeof b.input?.description === 'string' && b.input.description.trim() && abouts.set(b.id, b.input.description.trim())
           if (b.type !== 'tool_use') continue
@@ -553,6 +609,21 @@ export async function runClaude(o: RunOptions): Promise<void> {
         }
       } else if (m.type === 'user' && !m.parent_tool_use_id) {
         const content = (m.message as any).content
+        const note: string = (m as any).isSynthetic ? (typeof content === 'string' ? content : content?.[0]?.text ?? '') : ''
+        if (isFeedback(note)) {
+          if (change !== undefined) { cutTurn(); continue }
+          if (!goal) { // set before the app kept track of it
+            const g = readGoal(m.session_id!)
+            if (g && !g.met) goal = { text: g.condition, sid: m.session_id!, since: Date.now(), n: 0 }
+          }
+          const reason = goal && goalReason(note, goal.text)
+          if (goal && reason !== undefined) {
+            checks.push({ at: Date.now(), reason, ...(held?.length && { reply: held.join('\n\n') }) })
+            held = []
+            setGoal({ ...goal, n: goal.n + 1, reason, at: Date.now(), stuck: false })
+          }
+          continue
+        }
         if (Array.isArray(content))
           for (const b of content)
             if (b.type === 'tool_result') {
@@ -585,9 +656,23 @@ export async function runClaude(o: RunOptions): Promise<void> {
         // ponytail: a CLI without either UUID echo counts everything as answered, so a late steer is dropped.
         const took = m.user_message_uuids ?? (m.user_message_uuid ? [m.user_message_uuid] : [...pending])
         for (const u of took) pending.delete(u)
-        if (m.is_error) o.onFailure?.()
-        if (m.subtype !== 'success') o.emit({ t: 'error', text: t('Claude stopped: {reason}', { reason: m.subtype.replace(/_/g, ' ') }) })
+        release()
+        if (change !== undefined) sendChange()
+        const ours = cut
+        cut = false
+        if (m.is_error && !ours) o.onFailure?.()
+        if (m.subtype !== 'success' && !ours) o.emit({ t: 'error', text: t('Claude stopped: {reason}', { reason: m.subtype.replace(/_/g, ' ') }) })
         if (pending.size) continue
+        // over without the CLI giving up: the goal was met, which only the transcript says (it's written a moment later)
+        for (let i = 0; goal && !goal.met && !capped && !m.is_error && i < 8; i++) {
+          const g = readGoal(m.session_id)
+          if (g?.met && !g.sentinel && g.condition === goal.text) {
+            o.emit({ t: 'goal', state: 'met', text: goal.text, n: g.iterations ?? goal.n + 1, ms: g.durationMs ?? Date.now() - goal.since })
+            setGoal({ ...goal, met: true, reason: g.reason, at: Date.now() })
+          } else await new Promise((r) => setTimeout(r, 150))
+        }
+        capped = false
+        checks = []
         // The CLI's own "needs auth" hint only shows in its terminal UI, and a skill whose server isn't signed in just fails.
         const mcp = (await Promise.resolve().then(() => q.mcpServerStatus()).catch(() => [])).filter((s) => !(o.mcp && s.name === 'crew') && !(o.loop && s.name === 'loop'))
         if (mcp.length) o.onMcp?.(mcp.map(claudeServer))
