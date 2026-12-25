@@ -9,9 +9,10 @@ import { getCACertificates, rootCertificates } from 'node:tls'
 import { connect as dial, type Socket } from 'node:net'
 import { Inbox, PAIR_MS, b64, desktopHandshake, deviceIdOf, exportIdentity, importIdentity, newIdentity, phoneIdOf, randomBytes, relayProof, sealPushId, validPushReg, validRelay, type Channel, type Identity, type LiveState, type PushReg, type PushType, validPushToken } from '../shared/phone'
 export { validRelay }
-import { ARGS, badArgs, type CallName } from '../shared/api'
+import { ARGS, badArgs, ModelChoiceSchema, type CallName } from '../shared/api'
 import { fromWire, toWire } from '../shared/wire'
-import type { ChatMeta, LogEntry, Project } from '../shared/types'
+import type { ChatMeta, LogEntry, ModelChoice, Project } from '../shared/types'
+import type { RemoteDay, RemoteUsage } from './day'
 
 /** `push`: how to notify it, as the phone itself registered; never leaves this file but for its token, to the gateway. */
 export interface PhoneDevice { id: string; name: string; pub: string; added: number; seen?: number; push?: PushReg }
@@ -29,7 +30,7 @@ export interface PhoneState {
   devices: (Omit<PhoneDevice, 'push'> & { live: boolean })[]
 }
 export interface RemoteFile { pid: string; name: string; ts: number; size: number }
-export interface RemoteChat { id: string; projectId: string; title: string; busy: boolean; needs: boolean; done: boolean; doing?: string; at: number }
+export interface RemoteChat { id: string; projectId: string; title: string; busy: boolean; needs: boolean; done: boolean; doing?: string; at: number; model?: ModelChoice }
 
 /** A web server a project runs on this computer. `page`: it answers with a page to look at, not only an API. */
 export interface WebApp { port: number; pid: string; page: boolean }
@@ -63,7 +64,7 @@ export function findSaid(log: string, q: string): string | null {
 /** How often the computer pings the relay; silence for 2.5 of these means the socket is dead. */
 export const HEARTBEAT = 20_000
 
-export interface RemoteAccount { id: string; label: string; provider: string; models: { id: string; label: string; efforts: string[] }[] }
+export interface RemoteAccount { id: string; label: string; provider: string; models: { id: string; label: string; efforts: string[]; about?: string }[] }
 
 export interface PhoneDeps {
   read: () => PhoneFile
@@ -81,7 +82,11 @@ export interface PhoneDeps {
   me?: () => string
   /** What agents saved for the user (Artifacts), newest first. */
   files: () => RemoteFile[]
-  newChat: (projectId: string, text: string, images: string[]) => Promise<ChatMeta>
+  /** Without `model`: the one of the project's last chat. */
+  newChat: (projectId: string, text: string, images: string[], model?: ModelChoice) => Promise<ChatMeta>
+  /** What the app's Home shows besides the chats: open sessions, today's meetings and the next ones; and what the agents wrote. */
+  day?: () => RemoteDay
+  usage?: () => Promise<RemoteUsage>
   saveImage: (projectId: string, data: Uint8Array, ext: string) => string
   /** Done (stopped, a ✓ in the sidebar) or picked back up. */
   done?: (id: string, done: boolean) => void
@@ -111,7 +116,7 @@ export interface PhoneDeps {
 /** Passed straight to the window's own handlers. */
 export const PASS = new Set<CallName>(['chats:get', 'chats:send', 'chats:steer', 'chats:interrupt', 'chats:permission', 'chats:answer', 'chats:plan', 'chats:model', 'limits:get', 'limits:refresh', 'meetings:list', 'meetings:get', 'tasks:list', 'tasks:issues', 'tasks:mark', 'tasks:edit', 'meetings:done'])
 /** Events a phone hears; `chat:entry` only for the chat it watches, or when a chat needs someone or ends a turn. */
-const EVENTS = new Set(['look:changed', 'limits', 'chat:busy', 'chat:meta', 'chat:error', 'chat:reload', 'quick:changed', 'meetings:changed'])
+const EVENTS = new Set(['look:changed', 'limits', 'chat:busy', 'chat:meta', 'chat:error', 'chat:reload', 'quick:changed', 'meetings:changed', 'day:changed'])
 /** The largest file a phone opens: it crosses in 256 KiB records. */
 const MAX_ASSET = 40 * 1024 * 1024
 /** Connections a phone's web app preview may have open at once. */
@@ -359,7 +364,7 @@ export function createPhone(deps: PhoneDeps) {
         return deps.saveImage(pid, data, ext)
       }
       case 'remote:chats':
-        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '', host: deps.host?.() ?? '', look: deps.look?.() }
+        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '', host: deps.host?.() ?? '', look: deps.look?.(), v: 2 } // v: 2 has remote:day, remote:usage and a model for a new chat
       case 'remote:needs':
         return deps.chats().filter((c) => c.needs).map((c) => ({ chat: c.id, prompts: openPrompts(deps.entries?.(c.id) ?? []) })).filter((n) => n.prompts.length)
       case 'remote:search': {
@@ -381,11 +386,21 @@ export function createPhone(deps: PhoneDeps) {
       case 'remote:models':
         return deps.models?.() ?? []
       case 'remote:newChat': {
-        const [pid, text, images] = args
+        const [pid, text, images, want] = args
         if (!str(pid, 200) || !str(text) || !text.trim() || (images !== undefined && !strs(images))) throw new Error('remote:newChat: bad arguments')
         if (!deps.projects().some((p) => p.id === pid)) throw new Error('remote:newChat: unknown project')
-        return deps.newChat(pid, text, images ?? [])
+        if (want == null) return deps.newChat(pid, text, images ?? [])
+        const m = ModelChoiceSchema.safeParse(want).data
+        const known = m && deps.models?.().find((a) => a.id === m.accountId)?.models.find((x) => x.id === m.model)
+        if (!known || (known.efforts.length && !known.efforts.includes(m.effort))) throw new Error('remote:newChat: unknown model')
+        return deps.newChat(pid, text, images ?? [], { accountId: m.accountId, model: m.model, effort: m.effort })
       }
+      case 'remote:day':
+        if (!deps.day) break
+        return deps.day()
+      case 'remote:usage':
+        if (!deps.usage) break
+        return deps.usage()
       case 'remote:asset': {
         const [url] = args
         if (!str(url, 2000) || !/^tg-asset:\/\/(img|out|meet)\//.test(url)) throw new Error('remote:asset: not allowed')
@@ -534,6 +549,7 @@ export function createPhone(deps: PhoneDeps) {
     if (!sessions.size) return
     // only that the theme changed: the rest of prefs stays on the computer
     if (ch === 'prefs:changed' && payload && ['theme', 'lightTheme', 'darkTheme'].some((k) => k in payload)) return event('look:changed', null)
+    if (ch === 'cal:changed') return event('day:changed', null)
     for (const s of sessions.values()) {
       if (!s.ch) continue
       if (EVENTS.has(ch) || (ch === 'chat:entry' && (payload?.chatId === s.watch || LOUD.includes(payload?.entry?.t)))) post(s, { ev: ch, p: payload })

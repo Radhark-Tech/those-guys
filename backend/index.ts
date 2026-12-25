@@ -3,10 +3,10 @@ import { pathToFileURL } from 'node:url'
 import { join, basename, dirname, normalize, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, realpathSync, statSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, watch } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
-import { CONSOLE, FILES, QUICK, isPrPid, treeOf, type Project } from '../shared/types'
+import { CONSOLE, FILES, QUICK, isPrPid, treeOf, type ModelChoice, type Project } from '../shared/types'
 import { ARGS, badArgs, GuideInstructionsSchema, LoopPartsSchema, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, ReviewMarkSchema, ReviewMemorySchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
 import { dataDir, load, save, withLock } from './store'
 import { host, onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
@@ -27,6 +27,7 @@ import * as workflows from './workflows'
 import * as loops from './loops'
 import * as sessionLoops from './sessionLoops'
 import { createPhone, type PhoneFile, type RemoteChat } from './phone'
+import { dayStart, eventsOf, nextOf, sessionsOf, turnReader, usageOf } from './day'
 import * as inbox from './inbox'
 import * as brain from './brain'
 import * as teams from './teams'
@@ -789,17 +790,56 @@ function remoteChats(): RemoteChat[] {
     .filter((m) => open.has(m.projectId) && !m.workflowId && !m.pr && !m.lead && !m.loop && !m.followUp)
     .map((m) => {
       const busy = chats.isBusy(m.id)
-      return { id: m.id, projectId: m.projectId, title: m.title, busy, needs: busy && chats.needsYou(m.id), done: !!m.done, ...(m.doing ? { doing: m.doing } : {}), at: at(m.id) }
+      return { id: m.id, projectId: m.projectId, title: m.title, busy, needs: busy && chats.needsYou(m.id), done: !!m.done, ...(m.doing ? { doing: m.doing } : {}), at: at(m.id), model: m.model }
     })
     .sort((a, b) => Number(b.busy) - Number(a.busy) || b.at - a.at)
     .slice(0, 200)
 }
 
-/** A chat started from a phone: the project's latest chat's model, else the first account's default. In the sidebar here, the window not raised. */
-async function phoneChat(projectId: string, text: string, images: string[]) {
+/** What the agents wrote in the last two weeks, from the chats' own logs: a log is read again only once it changed, and phones asking together share one answer. */
+const readTurns = turnReader((file) => { const s = statSync(file, { throwIfNoEntry: false }); return { at: s?.mtimeMs ?? 0, size: s?.size ?? 0 } }, (file) => readFile(file, 'utf8'))
+let usageNow: ReturnType<typeof usageRead> | null = null
+const phoneUsage = () => (usageNow ??= usageRead().finally(() => (usageNow = null)))
+async function usageRead() {
+  const now = Date.now(), since = dayStart(now, 13)
+  const [turns, prs] = await Promise.all([readTurns(chats.allChats().map((m) => ({ file: chats.chatLogFile(m.id), pid: m.projectId })), since), merged(since)])
+  return usageOf(turns, now, (id) => accounts.getAccount(id)?.provider ?? '', prs, (pid) => (pid === QUICK ? 'Desk' : projects.find((p) => p.id === pid)?.name))
+}
+/** The sessions open in each project, from the workspace files the shell writes. Read plainly: these files aren't the backend's to set aside when one doesn't parse. */
+const openSessions = () => projects.filter((p) => !p.closed).flatMap((p) => {
+  try { return sessionsOf(p.id, JSON.parse(readFileSync(join(dataDir(), 'ws', `${p.id}.json`), 'utf8'))) } catch { return [] }
+})
+/** Tells paired phones when a session is opened, closed or renamed: the shell saves workspaces without telling the backend, so their folder is watched. */
+function watchSessions() {
+  let was = '', timer: ReturnType<typeof setTimeout> | undefined
+  const dir = join(dataDir(), 'ws')
+  try {
+    mkdirSync(dir, { recursive: true })
+    watch(dir, () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        const now = JSON.stringify(openSessions())
+        if (now !== was) (was = now, phone.event('day:changed', null))
+      }, 500) // a layout change saves often
+    }).on('error', () => {})
+  } catch (err) { log('phone', `sessions not watched: ${String(err)}`) }
+}
+/** When the pull requests of the account GitHub's CLI is logged into were merged, anywhere on GitHub: asked every 10 minutes at most, null when it can't say. */
+let mergedLast: { at: number; prs: Promise<number[] | null> } | null = null
+function merged(since: number): Promise<number[] | null> {
+  if (mergedLast && Date.now() - mergedLast.at < 10 * 60_000) return mergedLast.prs
+  const day = new Date(since).toISOString().slice(0, 10)
+  const prs = sync.gh('api', '-X', 'GET', 'search/issues', '-f', `q=is:pr is:merged author:@me merged:>=${day}`, '-f', 'per_page=100', '--paginate', '--jq', '.items[].closed_at')
+    .then((out) => out.split('\n').filter(Boolean).map((x) => Date.parse(x)), () => null)
+  mergedLast = { at: Date.now(), prs }
+  return prs
+}
+
+/** A chat started from a phone, on `picked` or else the project's latest chat's model, else the first account's default. In the sidebar here, the window not raised. */
+async function phoneChat(projectId: string, text: string, images: string[], picked?: ModelChoice) {
   const at = (id: string) => statSync(chats.chatLogFile(id), { throwIfNoEntry: false })?.mtimeMs ?? 0
   const last = chats.allChats().filter((m) => m.projectId === projectId && !m.workflowId && !m.pr && !m.lead && accounts.getAccount(m.model.accountId)).sort((a, b) => at(b.id) - at(a.id))[0]
-  let model = last?.model
+  let model = picked ?? last?.model
   if (!model) {
     const account = accounts.listAccounts()[0]
     const m = account && modelsFor(account)[0]
@@ -831,6 +871,15 @@ const phone = createPhone({
     .sort((a, b) => b.ts - a.ts)
     .slice(0, 200),
   newChat: phoneChat,
+  day: () => {
+    const now = Date.now(), { events } = gcal.get()
+    return {
+      sessions: openSessions(),
+      events: eventsOf(now, events, meetings.listMeetings(), (id) => meetings.openItems(id).items.filter((x) => !x.question).length),
+      next: nextOf(now, events),
+    }
+  },
+  usage: phoneUsage,
   done: (id, done) => (done ? chats.endChats([id]) : chats.update(id, { done: false })),
   power: (what) => {
     const [cmd, args] = process.platform === 'darwin'
@@ -840,7 +889,7 @@ const phone = createPhone({
         : ['systemctl', [what === 'sleep' ? 'suspend' : 'poweroff']]
     execFile(cmd as string, args as string[], () => {})
   },
-  models: () => accounts.listAccounts().map((a) => ({ id: a.id, label: a.label, provider: a.provider, models: modelsFor(a).map(({ id, label, efforts }) => ({ id, label, efforts })) })),
+  models: () => accounts.listAccounts().map((a) => ({ id: a.id, label: a.label, provider: a.provider, models: modelsFor(a).map(({ id, label, efforts, description }) => ({ id, label, efforts, about: description })) })),
   saveImage: (pid, data, ext) => chats.saveImage(pid, data, ext),
   asset: async (url) => {
     const u = new URL(url)
@@ -995,6 +1044,7 @@ app.ready().then(async () => {
   ports.startPorts(mcpDeps)
   if (getPrefs().awake || getPrefs().phone) setAwake(true)
   chats.onSend(phone.event)
+  watchSessions()
   phone.configure(phonePrefs())
   createWindow().on('focus', () => (sync.syncSoon(), gcal.refreshSoon()))
   // remotes first: a repo's synced chats are matched by them

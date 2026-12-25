@@ -275,6 +275,7 @@ export function runCodex(o: RunOptions): Promise<void> {
   let turnId: string | undefined
   let over = false
   let lastInput = 0
+  let wrote = 0 // tokens, over the turn's model calls
   let window = 0
   let plan = ''
   const summaries = new Map<string, string>() // item id → what it does, for its approval prompt
@@ -351,7 +352,7 @@ export function runCodex(o: RunOptions): Promise<void> {
     if (!o.signal.aborted && !over) o.emit({ t: 'error', text: withHint(`Codex: ${err.message}`, o.cwd) })
     finish()
   }
-  const end = () => o.emit({ t: 'turn_end', ctx: Math.round((lastInput / (window || contextWindowOf(o.account, model))) * 100) })
+  const end = () => o.emit({ t: 'turn_end', ctx: Math.round((lastInput / (window || contextWindowOf(o.account, model))) * 100), ...(wrote && { tokens: wrote }) })
   /** Plan mode's proposed plan: approving ends the turn and the chat implements it next turn; feedback keeps planning. */
   const offer = async (text: string) => {
     const r = await o.askPlan(text)
@@ -458,6 +459,7 @@ export function runCodex(o: RunOptions): Promise<void> {
     } else if (method === 'turn/plan/updated' && Array.isArray(p?.plan)) o.emit({ t: 'steps', items: p.plan.map((x: any) => planStep(String(x.step ?? ''), x.status)) })
     else if (method === 'thread/tokenUsage/updated') {
       lastInput = p.tokenUsage?.last?.inputTokens ?? lastInput
+      if (turnId && (p.turnId ?? turnId) === turnId) wrote += p.tokenUsage?.last?.outputTokens ?? 0 // a resumed thread first repeats its last turn's
       window = p.tokenUsage?.modelContextWindow ?? window
     } else if (method === 'warning' && p?.message && !NOISE.test(p.message)) o.emit({ t: 'notice', text: p.message })
     else if (method === 'item/autoApprovalReview/completed' && (p?.review?.status === 'denied' || p?.review?.status === 'timedOut')) denied(p)
