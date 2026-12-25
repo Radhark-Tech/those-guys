@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CHUNK, Inbox, b64, desktopHandshake, deviceIdOf, exportIdentity, importIdentity, newIdentity, phoneHandshake, relayProof, sameBytes, type Admit, type Channel } from './phone'
+import { CHUNK, Inbox, b64, desktopHandshake, deviceIdOf, exportIdentity, importIdentity, newIdentity, openPushId, parsePairLink, phoneHandshake, randomBytes, relayProof, sealPushId, validPushId, validPushReg, sameBytes, type Admit, type Channel } from './phone'
 import { createRelay } from '../relay/relay'
 
 /** Two ends wired to each other, with a hook to tamper with what crosses. */
@@ -209,5 +209,37 @@ describe.skipIf(!Bun)('relay', () => {
     desk.ws.close()
     expect(await gone).toBe(4004)
     server.stop(true)
+  })
+})
+
+describe('pairing link', () => {
+  const id = 'A'.repeat(22), secret = 'b'.repeat(22)
+  it('reads the relay, the computer and the secret', () => {
+    const want = { relay: 'https://relay.example.com', deviceId: id, secret }
+    expect(parsePairLink(`https://relay.example.com/#${id}.${secret}`)).toEqual(want)
+    expect(parsePairLink(`  https://relay.example.com#${id}.${secret}\n`)).toEqual(want)
+    expect(parsePairLink(`http://localhost:8787/#${id}.${secret}`)?.relay).toBe('http://localhost:8787')
+  })
+  it('refuses anything else', () => {
+    for (const bad of ['', 'hello', `#${id}.${secret}`, `http://relay.example.com/#${id}.${secret}`, `javascript:alert(1)//#${id}.${secret}`, `https://user@relay.example.com/#${id}.${secret}`,
+      `https://relay.example.com/path/#${id}.${secret}`, `https://relay.example.com/#${id}`, `https://relay.example.com/#short.${secret}`, `https://relay.example.com/#${id}.short`, `https://a.com/?x=https://b.com/#${id}.${secret}`]) expect(parsePairLink(bad), bad).toBeNull()
+  })
+})
+
+describe('push ids', () => {
+  it('only the phone that made the key reads the chat, and no two ids match', async () => {
+    const [key, other] = [b64(randomBytes(32)), b64(randomBytes(32))]
+    const chat = 'b2b57fec-a63c-40da-9889-1c6d7eb84f9f'
+    const [a, b] = [await sealPushId(key, chat), await sealPushId(key, chat)]
+    expect(validPushId(a)).toBe(true)
+    expect(a).not.toBe(b)
+    expect(await openPushId(key, a)).toBe(chat)
+    expect(await openPushId(other, a)).toBeNull()
+    expect(await openPushId(key, 'nonsense')).toBeNull()
+  })
+  it('checks a registration', () => {
+    const ok = { token: 'ab'.repeat(32), key: b64(randomBytes(32)), needs: true, done: false }
+    expect(validPushReg(ok)).toBe(true)
+    for (const bad of [null, 'x', {}, { ...ok, token: 'zz' }, { ...ok, token: 'AB'.repeat(32) }, { ...ok, key: 'short' }, { ...ok, needs: 1 }, { ...ok, url: 'https://x' }]) expect(validPushReg(bad)).toBe(false)
   })
 })

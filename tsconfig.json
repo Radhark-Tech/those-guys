@@ -24,6 +24,7 @@
     "backend",
     "shared",
     "sidecar",
+    "push",
     "vite.config.ts"
   ]
 }

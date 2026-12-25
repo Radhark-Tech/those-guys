@@ -51,15 +51,15 @@ export interface Identity {
   pub: Uint8Array // raw public key (65 bytes)
 }
 
-/** A new identity; the desktop's is extractable (sealed to disk), the phone's is not (kept in IndexedDB). */
+/** A new identity; extractable where it is sealed to disk or a keychain (the desktop, the phone app), not in a browser (IndexedDB). */
 export async function newIdentity(extractable: boolean): Promise<Identity> {
   const pair = (await subtle.generateKey(ECDSA, extractable, ['sign', 'verify'])) as CryptoKeyPair
   return { key: pair.privateKey, pub: new Uint8Array(await subtle.exportKey('raw', pair.publicKey)) }
 }
 export const exportIdentity = async (id: Identity) => JSON.stringify({ jwk: await subtle.exportKey('jwk', id.key), pub: b64(id.pub) })
-export async function importIdentity(text: string): Promise<Identity> {
+export async function importIdentity(text: string, extractable = true): Promise<Identity> {
   const { jwk, pub } = JSON.parse(text)
-  return { key: await subtle.importKey('jwk', jwk, ECDSA, true, ['sign']), pub: unb64(pub) }
+  return { key: await subtle.importKey('jwk', { ...jwk, ext: true }, ECDSA, extractable, ['sign']), pub: unb64(pub) }
 }
 export const deviceIdOf = async (pub: Uint8Array) => b64((await sha(pub)).subarray(0, 16))
 /** A phone's id in the device list: same derivation, it's only a name for its key. */
@@ -194,7 +194,8 @@ export async function phoneHandshake(io: { send: (b: Uint8Array) => void; inbox:
   const e = await ephemeral()
   io.send(json({ t: 'h1', v: VERSION, e: b64(e.pub) }))
   const h2 = parse(await io.inbox.next())
-  if (h2.t !== 'h2') throw new Error(h2.t === 'denied' ? 'denied' : 'unexpected reply')
+  // a refusal counts only from the computer itself, inside the channel (below): here it could be the relay's word
+  if (h2.t !== 'h2') throw new Error('unexpected reply')
   const [eD, D, sig] = [unb64(h2.e), unb64(h2.id), unb64(h2.sig)]
   if ((await deviceIdOf(D)) !== deviceId) throw new Error('not the paired computer')
   const th = await sha(enc.encode(VERSION), e.pub, eD, D)
@@ -243,3 +244,46 @@ export async function desktopHandshake(io: { send: (b: Uint8Array) => void; inbo
 }
 
 export { same as sameBytes }
+
+// ---- the pairing link ----------------------------------------------------------------------------------------------
+
+/** A relay address the computer or the app connects to: HTTPS, or plain HTTP on this machine (a relay run locally to try it). */
+export const validRelay = (u: string) => u.length <= 300 && /^(https:\/\/[^\s/#?@]+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)\/?$/.test(u)
+
+export interface PairLink { relay: string; deviceId: string; secret: string }
+/** What a pairing QR code says: `<relay>/#<deviceId>.<secret>`. Null for anything else, so a scanned poster never becomes an address. */
+export function parsePairLink(text: string): PairLink | null {
+  const m = text.trim().match(/^([^#]+?)\/?#([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{16,64})$/)
+  return m && validRelay(m[1]) ? { relay: m[1], deviceId: m[2], secret: m[3] } : null
+}
+
+// ---- push notifications --------------------------------------------------------------------------------------------
+
+/** What a notification may say: these two, and nothing about the chat. */
+export type PushType = 'needs' | 'done'
+/** What a phone gives its computer (over the encrypted channel) to be notified. `key` seals the ids below. */
+export interface PushReg { token: string; key: string; needs: boolean; done: boolean }
+/** What a Live Activity can say. Its push token (one per activity, from iOS) comes with nothing else. */
+export type LiveState = 'working' | 'needs' | 'done'
+export const validPushToken = (v: unknown): v is string => typeof v === 'string' && /^(?:[0-9a-f]{2}){32,200}$/.test(v)
+/** An id as it crosses the gateway: base64url, short. */
+export const validPushId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{38,400}$/.test(v)
+export function validPushReg(v: unknown): v is PushReg {
+  const r = v as PushReg
+  return !!r && typeof r === 'object' && Object.keys(r).length === 4 && validPushToken(r.token) && typeof r.key === 'string' && /^[A-Za-z0-9_-]{43}$/.test(r.key) && typeof r.needs === 'boolean' && typeof r.done === 'boolean'
+}
+const pushKey = (key: string, use: KeyUsage) => subtle.importKey('raw', unb64(key) as BufferSource, 'AES-GCM', false, [use])
+/** The chat a notification is about, readable only by the phone that made `key`: the gateway and Apple see noise, different each time. */
+export async function sealPushId(key: string, chatId: string): Promise<string> {
+  const iv = randomBytes(12)
+  return b64(cat(iv, new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource }, await pushKey(key, 'encrypt'), enc.encode(chatId) as BufferSource))))
+}
+/** The chat id, or null when `key` isn't the one that sealed it (another computer's notification). */
+export async function openPushId(key: string, id: string): Promise<string | null> {
+  try {
+    const b = unb64(id)
+    return dec.decode(await subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) as BufferSource }, await pushKey(key, 'decrypt'), b.subarray(12) as BufferSource))
+  } catch {
+    return null
+  }
+}

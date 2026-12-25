@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, realpathSync, statSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { CONSOLE, FILES, QUICK, isPrPid, treeOf, type Project } from '../shared/types'
 import { ARGS, badArgs, GuideInstructionsSchema, LoopPartsSchema, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, ReviewMarkSchema, ReviewMemorySchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
 import { dataDir, load, save, withLock } from './store'
@@ -821,6 +821,8 @@ const phone = createPhone({
   call: localCall,
   projects: () => [{ id: QUICK, name: 'Desk', color: '--claude' }, ...projects.filter((p) => !p.closed).map(({ id, name, color }) => ({ id, name, color }))],
   chats: remoteChats,
+  entries: (id) => chats.getChat(id).entries,
+  chatLog: (id) => readFile(chats.chatLogFile(id), 'utf8'),
   me: () => getPrefs().name ?? '',
   photo: () => getPrefs().photo ?? '',
   look: () => { const p = getPrefs(); return { mode: !p.theme || p.theme === 'system' ? 'auto' : p.theme, light: p.lightTheme, dark: p.darkTheme } },
@@ -846,12 +848,17 @@ const phone = createPhone({
     const file = assetFile(u)
     return file ? new Uint8Array(await readFile(file).catch(() => Buffer.alloc(0))) : null
   },
+  apps: ports.webApps,
+  host: () => hostname().replace(/\.(local|lan|home)$/i, ''),
+  push: async (n) => (await fetch(`${PUSH_GATEWAY}/v1/push`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(n), signal: AbortSignal.timeout(15_000) })).status,
   changed: (s) => chats.sendTo('app', 'phone:state', s),
   log: (what) => log('phone', what),
 })
 const phonePrefs = () => ({ on: !!getPrefs().phone, relay: getPrefs().phoneRelay || PHONE_RELAY })
 /** No relay is built in: Settings asks for its address. TG_PHONE_RELAY stands in for it in development. */
 const PHONE_RELAY = process.env.TG_PHONE_RELAY ?? ''
+/** Where notifications for the phone app go (push/README.md): a token, a type and a sealed id, never what the chat says. */
+const PUSH_GATEWAY = process.env.TG_PUSH_GATEWAY ?? 'https://tg-push-89000162236.us-central1.run.app'
 
 const mcpDeps = { projects: () => projects, openPath, window: () => chats.appWindow()?.page }
 function setAgentControl(on: boolean) {
