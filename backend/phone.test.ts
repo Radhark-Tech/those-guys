@@ -380,6 +380,26 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     t.server.stop(true)
   })
 
+  it('shares one identity across pairing and a relay change during startup, connecting only once', async () => {
+    let keys = 0, sockets = 0
+    const t = setup({}, {
+      seal: async (s) => { keys++; return s },
+      socket: (url) => { sockets++; return new WebSocket(url) },
+    })
+    try {
+      const link = t.phone.pair()
+      t.phone.configure({ on: true, relay: t.url + '/' })
+      const device = (await link).link!.url.split('#')[1].split('.')[0]
+      await until(() => t.state()?.status === 'online')
+      expect(keys).toBe(1)
+      expect(sockets).toBe(1)
+      expect(t.state()?.deviceId).toBe(device)
+    } finally {
+      t.phone.stop()
+      t.server.stop(true)
+    }
+  })
+
   it('makes its key again when the Keychain refused to keep the first', async () => {
     let refuse = true
     const t = setup({}, { seal: async (s) => { if (refuse) throw new Error('refused'); return s } })
@@ -582,7 +602,9 @@ describe('relay address', () => {
     const did: unknown[] = [], reopened: string[] = []
     const { server, url, phone, calls, state } = setup({}, {
       chats: () => [{ id: 'c1', projectId: 'p1', title: 'Old', busy: false, needs: false, done: false, at: 1 }],
-      closed: () => [{ id: 'old', name: 'old', color: '--db', closedAt: 5, chats: [{ id: 'o1', title: 'Before', at: 4 }] }], reopen: (id) => void reopened.push(id),
+      closed: () => [{ id: 'old', name: 'old', color: '--db', closedAt: 5, chats: [{ id: 'o1', title: 'Before', at: 4 }] }],
+      archived: (id) => id === 'o1' && !reopened.length,
+      reopen: (id) => id === 'old' && !reopened.length && !!reopened.push(id),
       fork: (id) => ({ id: `${id}-copy` }) as any, prompts: async () => ['fix it'], fast: (on) => void did.push(on),
     })
     await until(() => state()?.status === 'online')
@@ -599,7 +621,15 @@ describe('relay address', () => {
     expect(await p.call('remote:fork', 'c1')).toEqual({ id: 'c1-copy' })
     // the closed projects, and one of them opened again: only one that is closed
     expect(await p.call('remote:closed')).toEqual([{ id: 'old', name: 'old', color: '--db', closedAt: 5, chats: [{ id: 'o1', title: 'Before', at: 4 }] }])
+    await expect(p.call('remote:closed', 'extra')).rejects.toThrow('bad arguments')
+    expect((await p.call('chats:get', 'o1')).meta.id).toBe('o1')
+    for (const name of ['chats:send', 'chats:steer', 'chats:schedule', 'chats:model', 'chats:commands'])
+      await expect(p.call(name, 'o1', 'stale')).rejects.toThrow('Reopen the project')
+    expect(calls).toHaveLength(2)
     await p.call('remote:reopen', 'old')
+    await expect(p.call('remote:reopen', 'old')).rejects.toThrow('unknown project')
+    await p.call('chats:send', 'o1', 'ok')
+    expect(calls.at(-1)).toEqual(['chats:send', ['o1', 'ok']])
     expect(reopened).toEqual(['old'])
     await expect(p.call('remote:reopen', 'p1')).rejects.toThrow('unknown project')
     for (const bad of [[], [1], ['old', 'x']]) await expect(p.call('remote:reopen', ...bad)).rejects.toThrow('bad arguments')
@@ -608,7 +638,7 @@ describe('relay address', () => {
     await p.call('remote:fast', true)
     await expect(p.call('remote:fast', 'yes')).rejects.toThrow('bad arguments')
     expect(did).toEqual([true])
-    expect(calls).toHaveLength(1) // what was refused reached no handler
+    expect(calls).toHaveLength(3) // only the rename, read and send reached a handler
     p.ws.close()
     phone.stop()
     server.stop(true)

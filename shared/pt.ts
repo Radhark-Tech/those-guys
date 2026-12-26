@@ -1204,6 +1204,7 @@ export const PT: Record<string, string> = {
   "{name} doesn't exist yet": '{name} ainda não existe',
   'Not a valid branch name.': 'Nome de branch inválido.',
   'Write a commit message first.': 'Escreva uma mensagem de commit primeiro.',
+  'Reopen the project on your computer first.': 'Reabra o projeto no computador primeiro.',
   'Unknown project': 'Projeto desconhecido',
   'No agent account to start a chat with.': 'Nenhuma conta de agente para começar um chat.',
   "File not found": "Arquivo não encontrado",

@@ -11,6 +11,7 @@ import { connect as dial, type Socket } from 'node:net'
 import { Inbox, PAIR_MS, b64, desktopHandshake, deviceIdOf, exportIdentity, importIdentity, newIdentity, phoneIdOf, randomBytes, relayProof, sealLiveNote, sealPushId, validLiveKey, validPushReg, validRelay, type Channel, type Identity, type LiveState, type PushReg, type PushType, validPushToken } from '../shared/phone'
 import { liveNote } from './live'
 export { validRelay }
+import { t } from '../shared/i18n'
 import { ARGS, badArgs, ModelChoiceSchema, type CallName } from '../shared/api'
 import { fromWire, toWire } from '../shared/wire'
 import type { ChatMeta, LogEntry, ModelChoice, Project } from '../shared/types'
@@ -32,9 +33,9 @@ export interface PhoneState {
   devices: (Omit<PhoneDevice, 'push'> & { live: boolean })[]
 }
 export interface RemoteFile { pid: string; name: string; ts: number; size: number }
-/** `fav`: a favorite here (its session's star, a Desk chat's pin); missing from a computer that doesn't tell. */
 /** A project closed on the computer, with the chats it keeps. */
 export interface RemoteClosed { id: string; name: string; color: string; closedAt: number; chats: { id: string; title: string; at: number }[] }
+/** `fav`: a favorite here (its session's star, a Desk chat's pin); missing from a computer that doesn't tell. */
 export interface RemoteChat { id: string; projectId: string; title: string; busy: boolean; needs: boolean; done: boolean; doing?: string; at: number; model?: ModelChoice; fav?: boolean }
 
 /** A web server a project runs on this computer. `page`: it answers with a page to look at, not only an API. */
@@ -109,8 +110,10 @@ export interface PhoneDeps {
   models?: () => RemoteAccount[]
   /** The closed projects whose folder is still there, the last closed first. */
   closed?: () => RemoteClosed[]
-  /** Opens a closed project again, as its Closed button does. */
-  reopen?: (id: string) => void
+  /** True only when it was still closed and could be reopened. */
+  reopen?: (id: string) => boolean
+  /** A chat of a closed project stays readable, even when the phone missed the close. */
+  archived?: (chatId: string) => boolean
   /** A copy of a chat, to take another way from here. */
   fork?: (id: string) => ChatMeta
   /** What the person wrote before, the newest first. */
@@ -164,7 +167,8 @@ export function createPhone(deps: PhoneDeps) {
   let relay = ''
   let status: PhoneState['status'] = 'off'
   let error: string | undefined
-  let me: Identity | null = null
+  let identityReady: Promise<Identity> | undefined
+  let generation = 0
   let deviceId: string | undefined
   let ws: WebSocket | null = null
   let tries = 0
@@ -207,15 +211,13 @@ export function createPhone(deps: PhoneDeps) {
   const changed = () => deps.changed(state())
   const setStatus = (s: PhoneState['status'], why?: string) => ((status = s), (error = why), changed())
 
-  async function identity(): Promise<Identity> {
-    if (me) return me
+  // Pairing and reconnecting can start together. They must use the same identity, including while the
+  // Keychain is still saving it. Let a later attempt try again if that failed.
+  const identity = () => (identityReady ??= loadIdentity().catch((err) => { identityReady = undefined; throw err }))
+  async function loadIdentity(): Promise<Identity> {
     const f = file()
-    if (f.identity) me = await importIdentity(await deps.unseal(f.identity))
-    else {
-      const made = await newIdentity(true)
-      deps.write({ ...file(), identity: await deps.seal(await exportIdentity(made)) })
-      me = made // once it's kept: with the Keychain refused, the next try starts over
-    }
+    const me = f.identity ? await importIdentity(await deps.unseal(f.identity)) : await newIdentity(true)
+    if (!f.identity) deps.write({ ...file(), identity: await deps.seal(await exportIdentity(me)) })
     deviceId = await deviceIdOf(me.pub)
     return me
   }
@@ -225,14 +227,16 @@ export function createPhone(deps: PhoneDeps) {
   async function connect() {
     clearTimeout(timer)
     if (!on) return
+    const attempt = ++generation
     if (!validRelay(relay)) return setStatus('error', 'Set a relay address (https://…).')
     let id: Identity
     try {
       id = await identity()
     } catch (err) {
+      if (!on || attempt !== generation) return
       return setStatus('error', `Could not read this computer's key: ${String((err as Error)?.message ?? err)}`)
     }
-    if (!on) return
+    if (!on || attempt !== generation) return
     setStatus('connecting')
     const sock = (ws = deps.socket ? deps.socket(wsUrl(relay)) : new WebSocket(wsUrl(relay), { tls: { ca: trusted() } } as never))
     sock.binaryType = 'arraybuffer'
@@ -390,7 +394,11 @@ export function createPhone(deps: PhoneDeps) {
   const strs = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 20 && v.every((x) => str(x, 300))
 
   async function run(s: Session, name: string, args: unknown[]): Promise<unknown> {
-    if (PASS.has(name as CallName)) return deps.call(name as CallName, args)
+    if (PASS.has(name as CallName)) {
+      if (['chats:send', 'chats:steer', 'chats:schedule', 'chats:model', 'chats:commands'].includes(name) && deps.archived?.(String(args[0])))
+        throw new Error(t('Reopen the project on your computer first.'))
+      return deps.call(name as CallName, args)
+    }
     switch (name) {
       case 'chats:image': {
         const bad = badArgs(ARGS['chats:image'], args)
@@ -410,7 +418,7 @@ export function createPhone(deps: PhoneDeps) {
         return deps.saveFile(pid, name, data)
       }
       case 'remote:chats':
-        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '', host: deps.host?.() ?? '', look: deps.look?.(), v: 4 } // v: 2 has remote:day, remote:usage and a model for a new chat; 3 has chats:file, chats:title, chats:schedule, chats:commands, remote:fork, remote:prompts and remote:fast
+        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '', host: deps.host?.() ?? '', look: deps.look?.(), v: 4 } // v: 2 has remote:day, remote:usage and a model for a new chat; 3 has chats:file, chats:title, chats:schedule, chats:commands, remote:fork, remote:prompts and remote:fast; 4 has remote:closed and remote:reopen
       case 'remote:needs':
         return deps.chats().filter((c) => c.needs).map((c) => ({ chat: c.id, prompts: openPrompts(deps.entries?.(c.id) ?? []) })).filter((n) => n.prompts.length)
       case 'remote:search': {
@@ -486,8 +494,7 @@ export function createPhone(deps: PhoneDeps) {
       case 'remote:reopen': {
         const [id] = args
         if (args.length !== 1 || !str(id, 200)) throw new Error('remote:reopen: bad arguments')
-        if (!deps.reopen || !deps.closed?.().some((p) => p.id === id)) throw new Error('remote:reopen: unknown project')
-        deps.reopen(id)
+        if (!deps.reopen?.(id)) throw new Error('remote:reopen: unknown project')
         return null
       }
       case 'remote:prompts':
