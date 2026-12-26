@@ -263,6 +263,17 @@ describe('project session favorites and permanent deletion', () => {
     expect(get().ws.b.sessions[0].favorite).toBeUndefined()
   })
 
+  it('follows a favorite set on a phone, bringing back a closed session', async () => {
+    const meta = { id: 'lead', projectId: 'a' }
+    onEvent('phone:favorite', { meta, on: false })
+    await vi.waitFor(() => expect(get().ws.a.sessions[0].favorite).toBeFalsy())
+    onEvent('phone:favorite', { meta, on: true })
+    await vi.waitFor(() => expect(get().ws.a.sessions[0].favorite).toBe(true))
+    onEvent('phone:favorite', { meta: { id: 'keep', projectId: 'a', title: 'Closed', model: { accountId: 'x' } }, on: true })
+    await vi.waitFor(() => expect(get().ws.a.sessions[0]).toMatchObject({ name: 'Closed', favorite: true }))
+    expect(get().ws.a.cur).toBe('target')
+  })
+
   it('saves ownership first, waits for deletion, clears workers and persists the visible neighbor', async () => {
     const removeItem = vi.fn()
     vi.stubGlobal('sessionStorage', { removeItem })

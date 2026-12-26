@@ -866,6 +866,15 @@ export function toggleFavorite(pid: string, id: string) {
   updWs(pid, (w) => ({ ...w, sessions: w.sessions.map((s) => s.id === id ? { ...s, favorite: !s.favorite || undefined } : s) }))
 }
 
+/** A favorite set or taken back on a phone: its chat's session, put back in the sidebar if it was closed. */
+async function favoriteChat(meta: ChatMeta, on: boolean) {
+  await loadChat(meta.id)
+  await (on ? keepInSessions(meta) : loadWs(meta.projectId))
+  const w = get().ws[meta.projectId]
+  const s = w?.sessions.find((x) => x.panes.some((sid) => w.panes[sid]?.chatId === meta.id))
+  if (s && !!s.favorite !== on) toggleFavorite(meta.projectId, s.id)
+}
+
 const deleting = new Map<string, Set<string>>()
 const deletedChats = new Set<string>()
 
@@ -1407,6 +1416,7 @@ export function onEvent(channel: string, payload: any) {
   else if (channel === 'cal:home') set({ view: 'meetings', meetSel: { id: null } })
   else if (channel === 'quick:changed') void refreshQuick()
   else if (channel === 'phone:opened') void keepInSessions(payload) // a chat started from Phone access: in the sidebar, the window stays where it is
+  else if (channel === 'phone:favorite') void favoriteChat(payload.meta, payload.on)
   else if (channel === 'phone:state') set({ phone: payload })
   else if (channel === 'prs:changed') refreshPrs()
   else if (channel === 'meetings:open') openMeeting(payload.id)

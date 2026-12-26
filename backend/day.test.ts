@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dayStart, eventsOf, nextOf, promptsOf, sessionsOf, turnReader, turnsOf, usageOf, type Turn } from './day'
+import { dayStart, eventsOf, favoritesOf, nextOf, promptsOf, sessionsOf, turnReader, turnsOf, usageOf, type Turn } from './day'
 
 const NOW = new Date(2026, 11, 25, 13, 35).getTime()
 const at = (ago: number, h: number, m = 0) => new Date(2026, 11, 25 - ago, h, m).getTime()
@@ -11,6 +11,11 @@ describe('the day a phone shows', () => {
     const ws = { panes, sessions: [{ id: 's1', name: 'Search', panes: [1, 2, 99] }, { id: 's2', name: 'Old', panes: [3], done: true }, { id: 's3', name: 'Empty', panes: [] }, null, { id: 4 }] }
     expect(sessionsOf('p', ws)).toEqual([{ id: 's1', pid: 'p', name: 'Search', chats: ['a'], shells: 1 }])
     for (const bad of [null, {}, { sessions: {} }, { sessions: [{ id: 's', name: 'n', panes: [1] }] }]) expect(sessionsOf('p', bad)).toEqual([])
+  })
+  it('finds the chats of favorite sessions, done ones too', () => {
+    const panes = { 1: { sid: 1, kind: 'chat', chatId: 'a' }, 2: { sid: 2, kind: 'shell' }, 3: { sid: 3, kind: 'chat', chatId: 'b' } }
+    expect(favoritesOf({ panes, sessions: [{ id: 's1', panes: [1, 2, 99], favorite: true, done: true }, { id: 's2', panes: [3] }, null, { favorite: true }] })).toEqual(['a'])
+    for (const bad of [null, {}, { sessions: {} }, { sessions: [{ favorite: true, panes: [1] }] }]) expect(favoritesOf(bad)).toEqual([])
   })
   it('joins the calendar with what was recorded, by name only', () => {
     const ev = (key: string, start: number, more = {}) => ({ key, title: key, start, end: start + 1800e3, color: '#123', attendees: [{ email: 'ana.souza@x.co' }], account: '', calendarId: '', id: key, editable: true, ...more })
