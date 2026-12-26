@@ -1,6 +1,6 @@
 import { generateKeyPairSync, verify } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
-import { b64, randomBytes, sealPushId } from '../shared/phone'
+import { b64, randomBytes, sealLiveNote, sealPushId } from '../shared/phone'
 import { providerToken } from './apns'
 import { createGateway, payload, type Note, type Sent } from './gateway'
 
@@ -24,7 +24,10 @@ describe('push gateway', () => {
     expect((await g(post({ token, type: 'live', state: 'needs' }))).status).toBe(204)
     expect(payload(seen[0], 5000)).toEqual({ aps: { timestamp: 5, event: 'update', 'content-state': { state: 'needs', since: 5 }, 'stale-date': 3605 } })
     expect(payload({ token, type: 'live', state: 'done' }, 5000)).toEqual({ aps: { timestamp: 5, event: 'end', 'content-state': { state: 'done', since: 5 }, 'dismissal-date': 305 } })
-    for (const bad of [{ token, type: 'live', state: 'My chat' }, { token, type: 'live', id }, { token, type: 'needs', state: 'done' }, { token, type: 'live', state: 'done', title: 'x' }]) expect((await g(post(bad))).status, JSON.stringify(bad)).toBe(400)
+    const note = await sealLiveNote(b64(randomBytes(32)), { k: 'run', a: 'npm test' })
+    expect((await g(post({ token: 'ab'.repeat(200), type: 'live', state: 'working', note, quiet: true }))).status).toBe(204) // the longest token fits
+    expect(payload(seen[1], 5000)).toMatchObject({ aps: { 'content-state': { state: 'working', since: 5, note } } })
+    for (const bad of [{ token, type: 'live', state: 'working', note: 'npm test' }, { token, type: 'live', state: 'working', note, quiet: 'yes' }, { token, type: 'live', state: 'working', quiet: true }, { token, type: 'live', state: 'My chat' }, { token, type: 'live', id }, { token, type: 'needs', state: 'done' }, { token, type: 'live', state: 'done', title: 'x' }]) expect((await g(post(bad))).status, JSON.stringify(bad)).toBe(400)
   })
 
   it('refuses anything malformed before it reaches Apple', async () => {

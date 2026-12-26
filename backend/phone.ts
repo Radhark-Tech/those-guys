@@ -8,7 +8,8 @@
 import type { RemoteBattery } from './battery'
 import { getCACertificates, rootCertificates } from 'node:tls'
 import { connect as dial, type Socket } from 'node:net'
-import { Inbox, PAIR_MS, b64, desktopHandshake, deviceIdOf, exportIdentity, importIdentity, newIdentity, phoneIdOf, randomBytes, relayProof, sealPushId, validPushReg, validRelay, type Channel, type Identity, type LiveState, type PushReg, type PushType, validPushToken } from '../shared/phone'
+import { Inbox, PAIR_MS, b64, desktopHandshake, deviceIdOf, exportIdentity, importIdentity, newIdentity, phoneIdOf, randomBytes, relayProof, sealLiveNote, sealPushId, validLiveKey, validPushReg, validRelay, type Channel, type Identity, type LiveState, type PushReg, type PushType, validPushToken } from '../shared/phone'
+import { liveNote } from './live'
 export { validRelay }
 import { ARGS, badArgs, ModelChoiceSchema, type CallName } from '../shared/api'
 import { fromWire, toWire } from '../shared/wire'
@@ -64,6 +65,8 @@ export function findSaid(log: string, q: string): string | null {
 
 /** How often the computer pings the relay; silence for 2.5 of these means the socket is dead. */
 export const HEARTBEAT = 20_000
+/** Between two updates of what the agent does, on a Live Activity. */
+const LIVE_EVERY = 15_000
 
 /** `fast`: the model has a fast mode, and whether it is on. */
 export interface RemoteAccount { id: string; label: string; provider: string; models: { id: string; label: string; efforts: string[]; about?: string; fast?: boolean }[] }
@@ -112,7 +115,7 @@ export interface PhoneDeps {
   /** This computer's name, for a phone paired with several. */
   host?: () => string
   /** The push gateway (push/): its status code for one notification. */
-  push?: (n: { token: string; type: PushType; id: string } | { token: string; type: 'live'; state: LiveState }) => Promise<number>
+  push?: (n: { token: string; type: PushType; id: string } | { token: string; type: 'live'; state: LiveState; note?: string; quiet?: true }) => Promise<number>
   /** The web servers the open projects run now: the only ports a phone can reach. */
   apps?: () => Promise<WebApp[]>
   /** Null for a computer without one. */
@@ -123,6 +126,8 @@ export interface PhoneDeps {
   socket?: (url: string) => WebSocket
   /** Tests: a shorter heartbeat. */
   heartbeat?: number
+  /** Tests: how often a Live Activity hears what the agent does. */
+  liveEvery?: number
 }
 
 /** Passed straight to the window's own handlers. */
@@ -159,8 +164,10 @@ export function createPhone(deps: PhoneDeps) {
   let pairing: { secret: string; until: number } | null = null
   let pending: { reqId: string; name: string; code: string; answer: (ok: boolean) => void } | null = null
   const sessions = new Map<string, Session>()
-  /** Live Activities' tokens, by phone and chat. Not kept: a phone gives them again each time it connects. */
-  const live = new Map<string, Map<string, string>>()
+  /** Live Activities, by phone and chat: the token, the key for what they say besides one word (none: an older app), and what is being sealed and pushed. Not kept: a phone gives them again each time it connects. */
+  const live = new Map<string, Map<string, { token: string; key?: string; sealed: Promise<string | undefined>; sent: Promise<unknown> }>>()
+  /** When a chat's Live Activities last heard what it does, what that was, and the timer for the next. */
+  const told = new Map<string, { at: number; note?: string; timer?: ReturnType<typeof setTimeout> }>()
   /** Lets go of what a session held. */
   const bye = (s: Session) => {
     s.inbox.close()
@@ -470,14 +477,19 @@ export function createPhone(deps: PhoneDeps) {
         return null
       }
       case 'remote:live': {
-        const [chat, token] = args
-        if (args.length !== 2 || !str(chat, 200) || (token !== null && !validPushToken(token))) throw new Error('remote:live: bad arguments')
-        const mine = live.get(s.phone!) ?? new Map<string, string>()
+        const [chat, token, key] = args
+        if (args.length < 2 || args.length > 3 || !str(chat, 200) || (token !== null && !validPushToken(token)) || (args.length === 3 && !validLiveKey(key))) throw new Error('remote:live: bad arguments')
+        const mine = live.get(s.phone!) ?? new Map()
         live.set(s.phone!, mine)
         mine.delete(chat)
         if (token === null) return null
         if (!deps.chats().some((c) => c.id === chat)) throw new Error('remote:live: unknown chat')
-        mine.set(chat, token)
+        mine.set(chat, { token, key: key as string | undefined, sealed: Promise.resolve(undefined), sent: Promise.resolve() })
+        // it may have connected in the middle of a turn: what goes on now, over the link alone
+        if (key && deps.chats().some((c) => c.id === chat && c.busy)) {
+          const { state, note } = liveNow(chat)
+          void sealLiveNote(key as string, note).then((sealed) => post(s, { ev: 'chat:live', p: { chatId: chat, state, note: sealed } })).catch(() => {})
+        }
         if (mine.size > 10) mine.delete(mine.keys().next().value!)
         return null
       }
@@ -553,14 +565,51 @@ export function createPhone(deps: PhoneDeps) {
     }
   }
 
-  /** The word on a chat's Live Activities, where phones have one. */
-  function tellLive(chatId: string, state: LiveState) {
-    for (const chats of live.values()) {
-      const token = chats.get(chatId)
-      if (!token || !deps.push) continue
+  const liveNow = (chatId: string, as?: LiveState) => {
+    const entries = deps.entries?.(chatId) ?? []
+    const open = openPrompts(entries).at(-1)
+    const state = as ?? (open ? 'needs' : 'working')
+    return { state, note: liveNote(entries, state, deps.chats().find((c) => c.id === chatId)?.doing, open) }
+  }
+  /** What a chat's Live Activities show, where phones have one. `quiet`: the word is the same, only what the agent does is new. */
+  function tellLive(chatId: string, as: LiveState, quiet = false) {
+    clearTimeout(told.get(chatId)?.timer)
+    told.delete(chatId)
+    if (![...live.values()].some((chats) => chats.has(chatId))) return
+    const { state, note } = liveNow(chatId, as)
+    if (state !== 'done') told.set(chatId, { at: Date.now(), note: JSON.stringify(note) })
+    for (const [phone, chats] of live) {
+      const a = chats.get(chatId)
+      if (!a || (quiet && !a.key)) continue
       if (state === 'done') chats.delete(chatId)
-      void deps.push({ token, type: 'live', state }).then((status) => { if (status === 410 && chats.get(chatId) === token) chats.delete(chatId) }).catch(() => deps.log('push: the gateway did not answer'))
+      // one after the other: an older word must not land on a newer one. The link doesn't wait for the gateway, or the app would end the activity before it hears how
+      const noted = (a.sealed = a.sealed.then(async () => {
+        const sealed = a.key && (await sealLiveNote(a.key, note))
+        if (sealed) for (const s of sessions.values()) if (s.ch && s.phone === phone) post(s, { ev: 'chat:live', p: { chatId, state, note: sealed } })
+        return sealed
+      }))
+      a.sent = a.sent.then(async () => {
+        const sealed = await noted
+        if (!deps.push) return
+        const n = { token: a.token, type: 'live' as const, state }
+        let status = await deps.push({ ...n, ...(sealed && { note: sealed }), ...(sealed && quiet && { quiet }) })
+        if (status === 400 && sealed && !quiet) status = await deps.push(n) // a gateway from before notes
+        if (status === 410 && chats.get(chatId) === a) chats.delete(chatId)
+      }).catch(() => deps.log('push: the gateway did not answer'))
     }
+  }
+  /** The agent moved on: told at most every LIVE_EVERY, as iOS takes only so many, and only when it changed what is shown. */
+  function moveLive(chatId: string) {
+    if (told.get(chatId)?.timer || ![...live.values()].some((chats) => chats.get(chatId)?.key)) return
+    const was = told.get(chatId) ?? { at: 0 }
+    const timer = setTimeout(() => {
+      told.set(chatId, { at: was.at, note: was.note })
+      if (!on || !deps.chats().some((c) => c.id === chatId && c.busy)) return
+      const { state, note } = liveNow(chatId)
+      if (state === 'working' && JSON.stringify(note) !== was.note) tellLive(chatId, 'working', true)
+    }, Math.max(0, was.at + (deps.liveEvery ?? LIVE_EVERY) - Date.now()))
+    timer.unref?.()
+    told.set(chatId, { ...was, timer })
   }
 
   /** Where a chat's turn is: running, ended with the chat still busy, or over and said. A turn's end alone isn't the chat's: a plan's turn hands off to the one that implements it. */
@@ -584,13 +633,15 @@ export function createPhone(deps: PhoneDeps) {
       const id: string = payload?.chatId
       if (what === 'permission' || what === 'question' || what === 'plan') (notify('needs', id), tellLive(id, 'needs'))
       else if (what === 'permission_done' || what === 'question_done' || what === 'plan_done') {
-        if (!openPrompts(deps.entries?.(id) ?? []).length) tellLive(id, 'working') // unless something else in the chat still waits on someone
+        // something else in the chat may still wait on someone: then that is what it shows
+        if (!openPrompts(deps.entries?.(id) ?? []).length) tellLive(id, 'working')
+        else tellLive(id, 'needs', true)
       } else if (what === 'turn_end' || what === 'error') {
         // an error and the turn's end come together: one notification, and only once the chat has stopped too
         const at = turns.get(id)
         if (at === 'busy') turns.set(id, 'ended')
         else if (!at) (turns.set(id, 'told'), notify('done', id))
-      }
+      } else if (what === 'tool_start' || what === 'steps') moveLive(id)
     }
     if (!sessions.size) return
     // only that the theme changed: the rest of prefs stays on the computer
@@ -647,6 +698,7 @@ export function createPhone(deps: PhoneDeps) {
     },
     stop() {
       on = false
+      for (const x of told.values()) clearTimeout(x.timer)
       clearTimeout(timer)
       ws?.close()
       ws = null

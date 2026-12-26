@@ -1,17 +1,17 @@
 /**
  * The push gateway: takes a phone's push token, one of two notification types and an id only that phone can read, and
- * hands Apple a fixed sentence; or a Live Activity's token and one of three words, to which it adds the time. It never learns which chat, project or person a notification is about, stores nothing,
+ * hands Apple a fixed sentence; or a Live Activity's token, one of three words, to which it adds the time, and a sealed note of a fixed length. It never learns which chat, project or person a notification is about, stores nothing,
  * and logs no tokens.
  */
-import { validPushId, validPushToken, type LiveState, type PushType } from '../shared/phone'
+import { validLiveNote, validPushId, validPushToken, type LiveState, type PushType } from '../shared/phone'
 
 export type Note = { token: string; type: PushType; id: string } | LiveNote
-/** One word for a Live Activity, which has its own token and is already on the phone. */
-export type LiveNote = { token: string; type: 'live'; state: LiveState }
+/** For a Live Activity, which has its own token and is already on the phone. `quiet`: only the note is new, so it can wait. */
+export type LiveNote = { token: string; type: 'live'; state: LiveState; note?: string; quiet?: true }
 /** What the sender (apns.ts) reports: sent, a token that no longer exists, or not now. */
 export type Sent = 'ok' | 'gone' | 'failed'
 
-const MAX_BODY = 1024
+const MAX_BODY = 2048
 /** Requests a minute from one address, and notifications a minute to one phone. */
 const PER_IP = 120
 const PER_TOKEN = 30
@@ -36,7 +36,9 @@ export function parseNote(text: string): Note | null {
   try { v = JSON.parse(text) } catch { return null }
   if (!v || typeof v !== 'object') return null
   const keys = Object.keys(v).sort().join()
-  if (keys === 'state,token,type') return v.type === 'live' && validPushToken(v.token) && ['working', 'needs', 'done'].includes(v.state) ? v : null
+  if (['state,token,type', 'note,state,token,type', 'note,quiet,state,token,type'].includes(keys)) {
+    return v.type === 'live' && validPushToken(v.token) && ['working', 'needs', 'done'].includes(v.state) && (!('note' in v) || validLiveNote(v.note)) && (!('quiet' in v) || v.quiet === true) ? v : null
+  }
   if (keys !== 'id,token,type') return null
   return validPushToken(v.token) && validPushId(v.id) && (v.type === 'needs' || v.type === 'done') ? v : null
 }
@@ -46,7 +48,7 @@ export function parseNote(text: string): Note | null {
 export const payload = (n: Note, now = Date.now()) => {
   if (n.type !== 'live') return { aps: { alert: { 'loc-key': n.type === 'needs' ? 'PUSH_NEEDS' : 'PUSH_DONE' }, sound: 'default', 'thread-id': n.type, 'mutable-content': 1 }, id: n.id }
   const timestamp = Math.floor(now / 1000)
-  return { aps: { timestamp, event: n.state === 'done' ? 'end' : 'update', 'content-state': { state: n.state, since: timestamp }, ...(n.state === 'done' ? { 'dismissal-date': timestamp + 300 } : { 'stale-date': timestamp + 3600 }) } }
+  return { aps: { timestamp, event: n.state === 'done' ? 'end' : 'update', 'content-state': { state: n.state, since: timestamp, ...(n.note && { note: n.note }) }, ...(n.state === 'done' ? { 'dismissal-date': timestamp + 300 } : { 'stale-date': timestamp + 3600 }) } }
 }
 
 /** `proxied`: a proxy in front (Cloud Run's) adds the caller's address to X-Forwarded-For. Without one the header is the caller's own word. */

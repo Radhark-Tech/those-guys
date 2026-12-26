@@ -263,8 +263,11 @@ export function parsePairLink(text: string): PairLink | null {
 export type PushType = 'needs' | 'done'
 /** What a phone gives its computer (over the encrypted channel) to be notified. `key` seals the ids below. `names`: it reads a chat's title out of one. */
 export interface PushReg { token: string; key: string; needs: boolean; done: boolean; names?: true }
-/** What a Live Activity can say. Its push token (one per activity, from iOS) comes with nothing else. */
+/** What a Live Activity can say in the open. The rest is a LiveNote, sealed. */
 export type LiveState = 'working' | 'needs' | 'done'
+/** What only the phone reads. `k`: what the agent does, or what it waits for (ok, ask, plan), or how it ended (done, fail).
+ *  `h`: the step it is on, the question, the answer or the error; `a`: the file, command or tool; `c`: what it asks leave for; step `i` of `n`, between `p` and `x`; `q`: answers to choose from; `f`: files changed. */
+export interface LiveNote { k: 'read' | 'edit' | 'run' | 'find' | 'web' | 'work' | 'ok' | 'ask' | 'plan' | 'done' | 'fail'; h?: string; a?: string; c?: string; i?: number; n?: number; p?: string; x?: string; q?: number; f?: number }
 export const validPushToken = (v: unknown): v is string => typeof v === 'string' && /^(?:[0-9a-f]{2}){32,200}$/.test(v)
 /** An id as it crosses the gateway: base64url, short. */
 export const validPushId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{38,400}$/.test(v)
@@ -272,6 +275,9 @@ export function validPushReg(v: unknown): v is PushReg {
   const r = v as PushReg
   return !!r && typeof r === 'object' && Object.keys(r).length === ('names' in r ? 5 : 4) && (r.names === undefined || r.names === true) && validPushToken(r.token) && typeof r.key === 'string' && /^[A-Za-z0-9_-]{43}$/.test(r.key) && typeof r.needs === 'boolean' && typeof r.done === 'boolean'
 }
+/** The key of one Live Activity, made on the phone. */
+export const validLiveKey = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{43}$/.test(v)
+export const validLiveNote = (v: unknown): v is string => typeof v === 'string' && v.length === LIVE_SEALED && /^[A-Za-z0-9_-]+$/.test(v)
 const pushKey = (key: string, use: KeyUsage) => subtle.importKey('raw', unb64(key) as BufferSource, 'AES-GCM', false, [use])
 /** With a title, every id is this long: its length would say something about the title. The most validPushId takes, sealed. */
 const NAMED = 272
@@ -286,6 +292,27 @@ export async function sealPushId(key: string, chatId: string, title?: string): P
     text = named
   }
   return b64(cat(iv, new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource }, await pushKey(key, 'encrypt'), text as BufferSource))))
+}
+/** Every note is this long before it is sealed: its length says nothing. */
+const LIVE_PLAIN = 640
+const LIVE_SEALED = Math.ceil(((12 + LIVE_PLAIN + 16) * 4) / 3)
+export async function sealLiveNote(key: string, note: LiveNote): Promise<string> {
+  const n = { ...note }
+  let text = enc.encode(JSON.stringify(n))
+  for (const k of ['x', 'p', 'a', 'h', 'c'] as const) {
+    if (text.length <= LIVE_PLAIN) break
+    if (k === 'h' || k === 'c') n[k] = n[k] && `${[...n[k]].slice(0, 60).join('')}…`
+    else delete n[k]
+    text = enc.encode(JSON.stringify(n))
+  }
+  const full = new Uint8Array(LIVE_PLAIN).fill(32)
+  full.set(text)
+  const iv = randomBytes(12)
+  return b64(cat(iv, new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource }, await pushKey(key, 'encrypt'), full as BufferSource))))
+}
+export async function openLiveNote(key: string, note: string): Promise<LiveNote> {
+  const b = unb64(note)
+  return JSON.parse(dec.decode(await subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) as BufferSource }, await pushKey(key, 'decrypt'), b.subarray(12) as BufferSource)))
 }
 /** The chat id, or null when `key` isn't the one that sealed it (another computer's notification). */
 export async function openPushId(key: string, id: string): Promise<string | null> {

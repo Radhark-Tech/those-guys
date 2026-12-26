@@ -40,7 +40,7 @@ export function createApns(key: ApnsKey, hosts = [PRODUCTION, SANDBOX]) {
         ':method': 'POST', ':path': `/3/device/${n.token}`,
         authorization: `bearer ${token()}`,
         ...(n.type === 'live'
-          ? { 'apns-topic': `${key.topic}.push-type.liveactivity`, 'apns-push-type': 'liveactivity', 'apns-priority': n.state === 'working' ? '5' : '10' } // iOS limits how many 10s an activity gets
+          ? { 'apns-topic': `${key.topic}.push-type.liveactivity`, 'apns-push-type': 'liveactivity', 'apns-priority': n.quiet || n.state === 'working' ? '5' : '10' } // iOS limits how many 10s an activity gets
           : { 'apns-topic': key.topic, 'apns-push-type': 'alert', 'apns-priority': '10' }),
         'apns-expiration': String(Math.floor(Date.now() / 1000) + 6 * 3600), // a phone off all night gets no stale pile
       })
