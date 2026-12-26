@@ -269,9 +269,39 @@ describe('project session favorites and permanent deletion', () => {
     await vi.waitFor(() => expect(get().ws.a.sessions[0].favorite).toBeFalsy())
     onEvent('phone:favorite', { meta, on: true })
     await vi.waitFor(() => expect(get().ws.a.sessions[0].favorite).toBe(true))
-    onEvent('phone:favorite', { meta: { id: 'keep', projectId: 'a', title: 'Closed', model: { accountId: 'x' } }, on: true })
+    const closed = { id: 'keep', projectId: 'a', title: 'Closed', model: { accountId: 'x' } } as any
+    set({ chats: { ...get().chats, keep: { ...get().chats.keep, meta: closed } } })
+    onEvent('phone:favorite', { meta: closed, on: true })
     await vi.waitFor(() => expect(get().ws.a.sessions[0]).toMatchObject({ name: 'Closed', favorite: true }))
     expect(get().ws.a.cur).toBe('target')
+  })
+
+  it('keeps a chat a phone forked, with its log and the title it got meanwhile', async () => {
+    const meta = { id: 'forked', projectId: 'a', title: 'New chat', model: { accountId: 'x' } } as any
+    call.mockResolvedValueOnce({ meta: { ...meta, title: 'Login fix' }, entries: [{ t: 'user', text: 'fix it', ts: 1 }], busy: false })
+    onEvent('phone:opened', meta)
+    await vi.waitFor(() => expect(get().ws.a.sessions[0].name).toBe('Login fix'))
+    expect(isDraft(get().ws.a, get().ws.a.sessions[0])).toBe(false) // a draft is hidden, and dropped when it's left
+  })
+
+  it('moves a session to Done from a phone once every chat in it is done', async () => {
+    const chat = (id: string, done?: boolean) => ({ meta: { id, projectId: 'a', title: id, done } as any, busy: false, entries: [] })
+    const a = get().ws.a
+    set({ chats: { ...get().chats, lead: chat('lead'), two: chat('two') }, ws: { ...get().ws, a: { ...a, panes: { ...a.panes, 2: { sid: 2, kind: 'chat', chatId: 'two', name: 'two', color: '' } } } } })
+    onEvent('chat:meta', chat('lead', true).meta)
+    expect(get().ws.a.sessions[0].done).toBeFalsy()
+    onEvent('chat:meta', chat('two', true).meta)
+    expect(get().ws.a.sessions[0].done).toBe(true)
+    onEvent('chat:meta', chat('two').meta)
+    expect(get().ws.a.sessions[0].done).toBe(false)
+  })
+
+  it('brings a phone’s Done and new name to a project not opened since the start', async () => {
+    const meta = { id: 'far', projectId: 'c', title: 'New name', done: true, model: { accountId: 'x' } } as any
+    call.mockImplementationOnce(async () => ({ sessions: [{ ...sess('s'), panes: [1], name: 'Old name' }], cur: 's', nextSid: 2, panes: { 1: { sid: 1, kind: 'chat', chatId: 'far', name: 'Old name', color: '' } } }))
+    onEvent('phone:changed', { meta, was: { title: 'Old name' } })
+    await vi.waitFor(() => expect(get().ws.c?.sessions[0]).toMatchObject({ name: 'New name', done: true }))
+    expect(get().ws.c.panes[1].name).toBe('New name')
   })
 
   it('saves ownership first, waits for deletion, clears workers and persists the visible neighbor', async () => {

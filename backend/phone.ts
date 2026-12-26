@@ -137,7 +137,7 @@ export const PASS = new Set<CallName>(['chats:get', 'chats:send', 'chats:steer',
 /** Events a phone hears; `chat:entry` only for the chat it watches, or when a chat needs someone or ends a turn. */
 const EVENTS = new Set(['look:changed', 'limits', 'chat:busy', 'chat:meta', 'chat:error', 'chat:reload', 'quick:changed', 'meetings:changed', 'day:changed', 'favorites:changed'])
 /** The largest file a phone opens: it crosses in 256 KiB records. */
-const MAX_ASSET = 40 * 1024 * 1024
+export const MAX_ASSET = 40 * 1024 * 1024
 /** Connections a phone's web app preview may have open at once. */
 const MAX_PIPES = 48
 /** Before a pipe reads on: the frames sent this second, and the bytes the relay socket hasn't taken yet. The relay closes a socket over 400 frames a second (relay.ts), and one socket carries every phone. */
@@ -150,6 +150,7 @@ let cas: string[] | undefined
 const trusted = () => (cas ??= [...rootCertificates, ...getCACertificates('system')])
 const wsUrl = (relay: string) => relay.replace(/\/$/, '').replace(/^http/, 'ws') + '/d'
 
+interface Live { token: string; key?: string; sealed: Promise<string | undefined>; sent: Promise<unknown> }
 interface Session { sid: string; inbox: Inbox; ch?: Channel; phone?: string; watch?: string; inq: Promise<unknown>; outq: Promise<unknown>; ports: Set<number>; pipes: Map<number, Socket>; search?: number }
 
 export function createPhone(deps: PhoneDeps) {
@@ -164,14 +165,18 @@ export function createPhone(deps: PhoneDeps) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let beat: ReturnType<typeof setInterval> | undefined
   let pairing: { secret: string; until: number } | null = null
-  let pending: { reqId: string; name: string; code: string; answer: (ok: boolean) => void } | null = null
+  let pending: { reqId: string; name: string; code: string; from: Session; answer: (ok: boolean) => void } | null = null
   const sessions = new Map<string, Session>()
   /** Live Activities, by phone and chat: the token, the key for what they say besides one word (none: an older app), and what is being sealed and pushed. Not kept: a phone gives them again each time it connects. */
-  const live = new Map<string, Map<string, { token: string; key?: string; sealed: Promise<string | undefined>; sent: Promise<unknown> }>>()
+  const live = new Map<string, Map<string, Live>>()
+  /** Pushes the gateway hasn't answered yet. */
+  const pushing = new Set<Promise<unknown>>()
+  const underway = <T>(p: Promise<T>) => (pushing.add(p), void p.finally(() => pushing.delete(p)), p)
   /** When a chat's Live Activities last heard what it does, what that was, and the timer for the next. */
   const told = new Map<string, { at: number; note?: string; timer?: ReturnType<typeof setTimeout> }>()
   /** Lets go of what a session held. */
   const bye = (s: Session) => {
+    if (pending?.from === s) pending.answer(false) // it gave up: the question here goes too, or it would keep the next code out
     s.inbox.close()
     for (const p of s.pipes.values()) p.destroy()
     s.pipes.clear()
@@ -201,8 +206,9 @@ export function createPhone(deps: PhoneDeps) {
     const f = file()
     if (f.identity) me = await importIdentity(await deps.unseal(f.identity))
     else {
-      me = await newIdentity(true)
-      deps.write({ ...file(), identity: await deps.seal(await exportIdentity(me)) })
+      const made = await newIdentity(true)
+      deps.write({ ...file(), identity: await deps.seal(await exportIdentity(made)) })
+      me = made // once it's kept: with the Keychain refused, the next try starts over
     }
     deviceId = await deviceIdOf(me.pub)
     return me
@@ -226,10 +232,12 @@ export function createPhone(deps: PhoneDeps) {
     sock.binaryType = 'arraybuffer'
     // A relay that went away without closing (its revision deleted, this Mac asleep, a new network) leaves the socket
     // open and silent: ping it, and start over when nothing has come back for a while.
-    let heard = Date.now()
+    let heard = Date.now(), left = 0
     clearInterval(beat)
     beat = setInterval(() => {
       if (sock !== ws) return clearInterval(beat)
+      if (sock.bufferedAmount < left) heard = Date.now() // still sending a big file, with the pings queued behind it (Bun 1.3.2 always says 0, 1.4.4 doesn't)
+      left = sock.bufferedAmount
       if (Date.now() - heard > (deps.heartbeat ?? HEARTBEAT) * 2.5) return dead()
       if (sock.readyState === 1) sock.send(JSON.stringify({ t: 'ping' }))
     }, deps.heartbeat ?? HEARTBEAT)
@@ -297,7 +305,7 @@ export function createPhone(deps: PhoneDeps) {
     if (sessions.size >= 16) return void ws?.send(JSON.stringify({ t: 'close', sid }))
     const s: Session = { sid, inbox: new Inbox(), inq: Promise.resolve(), outq: Promise.resolve(), ports: new Set(), pipes: new Map() }
     sessions.set(sid, s)
-    desktopHandshake({ inbox: s.inbox, send: (b) => frame(sid, b) }, id, { known: (pub) => file().devices.some((d) => d.pub === b64(pub)), pair: askToPair })
+    desktopHandshake({ inbox: s.inbox, send: (b) => frame(sid, b) }, id, { known: (pub) => file().devices.some((d) => d.pub === b64(pub)), pair: (pub, offer, code) => askToPair(s, pub, offer, code) })
       .then(async ({ channel, phone }) => {
         if (sessions.get(sid) !== s) return
         const phoneId = await phoneIdOf(phone)
@@ -307,6 +315,7 @@ export function createPhone(deps: PhoneDeps) {
         if (!f.devices.some((d) => d.id === phoneId)) return drop(sid, true)
         s.ch = channel
         s.phone = phoneId
+        for (const b of s.inbox.drain()) incoming(s, b) // came in right behind the handshake
         ws?.send(JSON.stringify({ t: 'ok', sid })) // the relay keeps its place when others crowd in
         deps.write({ ...f, devices: f.devices.map((d) => (d.id === s.phone ? { ...d, seen: Date.now() } : d)) })
         changed()
@@ -318,12 +327,12 @@ export function createPhone(deps: PhoneDeps) {
   }
 
   /** An unknown phone came with the QR secret: once only, and the person here confirms. */
-  async function askToPair(pub: Uint8Array, offer: { secret: string; name: string }, code: string): Promise<boolean> {
+  async function askToPair(from: Session, pub: Uint8Array, offer: { secret: string; name: string }, code: string): Promise<boolean> {
     const p = pairing
     if (!p || p.until < Date.now() || offer.secret !== p.secret || pending) return false
     pairing = null // single use, whatever the answer
     const ok = await new Promise<boolean>((answer) => {
-      pending = { reqId: b64(randomBytes(9)), name: offer.name || 'Phone', code, answer }
+      pending = { reqId: b64(randomBytes(9)), name: offer.name || 'Phone', code, from, answer }
       changed()
       setTimeout(() => answer(false), PAIR_MS)
     })
@@ -356,8 +365,9 @@ export function createPhone(deps: PhoneDeps) {
   function post(s: Session, msg: unknown) {
     const ch = s.ch
     if (!ch) return
+    const wire = toWire(msg) // now: a reply can hold a chat's log itself, and what is added while this waits also goes as events
     s.outq = s.outq.then(async () => {
-      for (const f of await ch.seal(toWire(msg))) if (sessions.get(s.sid) === s) frame(s.sid, f)
+      for (const f of await ch.seal(wire)) if (sessions.get(s.sid) === s) frame(s.sid, f)
     }).catch(() => {})
   }
 
@@ -567,10 +577,10 @@ export function createPhone(deps: PhoneDeps) {
     for (const d of file().devices) {
       const reg = d.push
       if (!reg?.[type]) continue
-      void sealPushId(reg.key, chatId, reg.names && chat.title).then((id) => deps.push!({ token: reg.token, type, id })).then((status) => {
+      void underway(sealPushId(reg.key, chatId, reg.names && chat.title).then((id) => deps.push!({ token: reg.token, type, id })).then((status) => {
         if (status === 410 && file().devices.find((x) => x.id === d.id)?.push?.token === reg.token) setPush(d.id, null) // the app was deleted
         else if (status >= 400) deps.log(`push: the gateway answered ${status}`)
-      }).catch(() => deps.log('push: the gateway did not answer'))
+      }).catch(() => deps.log('push: the gateway did not answer')))
     }
   }
 
@@ -597,15 +607,20 @@ export function createPhone(deps: PhoneDeps) {
         if (sealed) for (const s of sessions.values()) if (s.ch && s.phone === phone) post(s, { ev: 'chat:live', p: { chatId, state, note: sealed } })
         return sealed
       }))
-      a.sent = a.sent.then(async () => {
+      a.sent = underway(a.sent.then(async () => {
         const sealed = await noted
         if (!deps.push) return
         const n = { token: a.token, type: 'live' as const, state }
         let status = await deps.push({ ...n, ...(sealed && { note: sealed }), ...(sealed && quiet && { quiet }) })
         if (status === 400 && sealed && !quiet) status = await deps.push(n) // a gateway from before notes
         if (status === 410 && chats.get(chatId) === a) chats.delete(chatId)
-      }).catch(() => deps.log('push: the gateway did not answer'))
+      }).catch(() => deps.log('push: the gateway did not answer')))
     }
+  }
+  /** Ends a phone's Live Activities: nothing will move them on from here, and they would say "Working" for an hour. */
+  function endLives(phone: string) {
+    for (const a of live.get(phone)?.values() ?? []) a.sent = underway(a.sent.then(() => deps.push?.({ token: a.token, type: 'live', state: 'done' })).catch(() => {}))
+    live.delete(phone)
   }
   /** The agent moved on: told at most every LIVE_EVERY, as iOS takes only so many, and only when it changed what is shown. */
   function moveLive(chatId: string) {
@@ -683,8 +698,9 @@ export function createPhone(deps: PhoneDeps) {
       pairing = null
       pending?.answer(false)
       tries = 0
-      if (on) void connect()
-      else setStatus('off')
+      if (on) return void connect()
+      for (const phone of [...live.keys()]) endLives(phone)
+      setStatus('off')
     },
     /** A fresh pairing link, for PAIR_MS. */
     async pair(): Promise<PhoneState> {
@@ -701,10 +717,12 @@ export function createPhone(deps: PhoneDeps) {
     forget(id: string) {
       const f = file()
       deps.write({ ...f, devices: f.devices.filter((d) => d.id !== id) })
-      live.delete(id)
+      endLives(id)
       for (const s of [...sessions.values()]) if (s.phone === id) drop(s.sid, true)
       changed()
     },
+    /** The app is quitting: waits for what phones are being told, for a moment. */
+    flush: () => Promise.race([Promise.allSettled([...pushing]), new Promise((r) => setTimeout(r, 3000))]),
     stop() {
       on = false
       for (const x of told.values()) clearTimeout(x.timer)

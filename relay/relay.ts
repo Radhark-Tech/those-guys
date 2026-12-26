@@ -29,6 +29,8 @@ interface Handlers {
   maxPayloadLength: number
   idleTimeout: number
   sendPings: boolean
+  backpressureLimit: number
+  closeOnBackpressureLimit: boolean
   open(ws: Sock): void
   message(ws: Sock, msg: string | ArrayBuffer | Uint8Array): unknown
   close(ws: Sock): void
@@ -92,6 +94,9 @@ export function createRelay(opts: { static?: (path: string) => Response | null |
     maxPayloadLength: MAX_FRAME,
     idleTimeout: 120,
     sendPings: true,
+    // What waits here for a socket slower than the other end: a whole message (64 MB, Channel.open). Past the limit Bun drops frames without a word (from 16 MB, by default), and the message never ends.
+    backpressureLimit: 64 * 1024 * 1024,
+    closeOnBackpressureLimit: true,
     open(ws) {
       const d = ws.data
       ips.set(d.ip, (ips.get(d.ip) ?? 0) + 1)

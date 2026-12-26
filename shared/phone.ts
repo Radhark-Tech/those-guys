@@ -146,6 +146,10 @@ export class Inbox {
     if (this.waiting) (this.waiting(b), (this.waiting = null))
     else this.items.push(b)
   }
+  /** What nobody read: once the handshake is over, those frames are the channel's. */
+  drain() {
+    return this.items.splice(0)
+  }
   close() {
     this.closed = true
     this.waiting?.(null)

@@ -107,8 +107,10 @@ export function createLink() {
       heard = Date.now()
       if (typeof e.data === 'string') return void (gone ||= e.data === 'offline')
       const b = new Uint8Array(e.data as ArrayBuffer)
-      const c = ch
-      if (!c) return inbox.push(b)
+      if (!ch) return inbox.push(b)
+      take(b, ch)
+    }
+    const take = (b: Uint8Array, c: Channel) => {
       q = q.then(async () => {
         let m: any
         try {
@@ -145,6 +147,7 @@ export function createLink() {
         if (sock !== ws) return
         pair = undefined
         ch = c
+        for (const b of inbox.drain()) take(b, c) // came in right behind the handshake
         tries = 0
         setState({ s: 'online' })
         listeners.forEach((f) => f('link:online', null))
@@ -161,7 +164,7 @@ export function createLink() {
 
   // A socket can die silently (the phone locked, a network change, the relay restarted): ping the relay, and start over
   // when nothing has come back for a while.
-  let heard = 0
+  let heard = 0, left = 0
   const restart = () => {
     const old = ws
     ws = null
@@ -173,6 +176,8 @@ export function createLink() {
   }
   setInterval(() => {
     if (!ws || document.visibilityState !== 'visible') return
+    if (ws.bufferedAmount < left) heard = Date.now() // still sending a big file, with the pings queued behind it
+    left = ws.bufferedAmount
     if (Date.now() - heard > 45_000) return restart()
     if (ws.readyState === 1) ws.send('ping')
   }, 15_000)
@@ -182,8 +187,10 @@ export function createLink() {
     if (!ws) return void ((tries = 0), connect())
     if (ws.readyState !== 1) return restart()
     const asked = Date.now()
-    ws.send('ping')
-    setTimeout(() => heard < asked && restart(), 4000)
+    const sock = ws
+    const queued = sock.bufferedAmount
+    sock.send('ping')
+    setTimeout(() => sock === ws && heard < asked && !(sock.bufferedAmount < queued) && restart(), 4000) // the queue got shorter: it is sending, and the ping waits its turn
   })
 
   return {

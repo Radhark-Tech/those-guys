@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, watch } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
-import { CONSOLE, FILES, QUICK, isPrPid, treeOf, type ModelChoice, type Project } from '../shared/types'
+import { CONSOLE, FILES, QUICK, isPrPid, isStage, treeOf, type ModelChoice, type Project } from '../shared/types'
 import { ARGS, badArgs, GuideInstructionsSchema, LoopPartsSchema, LineCommentSchema, ModelChoiceSchema, PlanReplySchema, ReviewMarkSchema, ReviewMemorySchema, TeamDraftSchema, TeamSchema, WorkflowDraftSchema, WorkflowSchema, type Calls, type CallName } from '../shared/api'
 import { dataDir, load, save, withLock } from './store'
 import { host, onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
@@ -27,7 +27,7 @@ import * as workflows from './workflows'
 import * as loops from './loops'
 import * as sessionLoops from './sessionLoops'
 import { battery } from './battery'
-import { createPhone, type PhoneFile, type RemoteChat } from './phone'
+import { MAX_ASSET, createPhone, type PhoneFile, type RemoteChat } from './phone'
 import { dayStart, eventsOf, favoritesOf, nextOf, promptsOf, sessionsOf, turnReader, usageOf } from './day'
 import * as inbox from './inbox'
 import * as brain from './brain'
@@ -64,8 +64,11 @@ const checkouts = () => chats.allChats().flatMap((m) => [...(m.cwd ? [m.cwd] : [
 const COLORS = ['--claude', '--codex', '--gemini', '--dev', '--tunnel', '--db']
 let projects: Project[] = []
 const diskProjects = () => load<Project[]>('projects.json', []).map((p) => ({ ...p, path: slash(p.path) }))
+/** For what a phone lists its chats by and nothing else tells: a project opened or closed, a chat deleted. A list again is what this event asks of it. */
+const phoneRelist = () => phone.event('favorites:changed', null)
 const reloadProjects = () => {
   projects = diskProjects()
+  phoneRelist()
   void Promise.all(projects.filter((p) => !p.closed).map(readRemote)).then(() => sync.syncNow())
 }
 onNotice('projects.changed', reloadProjects)
@@ -407,7 +410,7 @@ function registerIpc() {
   handle('desk:collections', () => chats.collections())
   handle('desk:setCollections', (_e, list) => chats.setCollections(list))
   handle('desk:organize', (_e, id, patch) => chats.organize(id, patch))
-  handle('desk:delete', (_e, id) => serial(() => chats.deleteDeskChat(id)))
+  handle('desk:delete', (_e, id) => serial(() => chats.deleteDeskChat(id)).finally(phoneRelist))
   handle('desk:sources', (_e, id, sources) => chats.setSources(id, sources))
   handle('desk:versions', (_e, id, name) => deskVersions.versions(id, chats.deskOut(id), name))
   handle('desk:version', (_e, id, name, hash) => deskVersions.versionBytes(id, name, hash))
@@ -464,14 +467,17 @@ function registerIpc() {
   handle('session:delete', (_e, pid, sid, ids) => serial(async () => {
     if (!projects.some((p) => p.id === pid && !p.closed)) throw new Error(t('Unknown project'))
     return chats.deleteSession(pid, sid, ids)
-  }))
+  }).finally(phoneRelist))
   handle('chats:create', (_e, projectId, model, mode, dirs) => {
     const meta = chats.createChat(projectId, ModelChoiceSchema.parse(model), mode, { title: 'New chat', ...(dirs?.length ? { dirs: dirs.map((d) => d.replace(/^~(?=\/|$)/, homedir())).filter((d) => existsSync(d)) } : {}) })
     if (projectId === QUICK) chats.send('quick:changed', null)
     return meta
   })
   handle('chats:fork', (_e, id) => chats.forkChat(id))
-  handle('chats:edit', (_e, id, index) => chats.editMessage(id, index))
+  handle('chats:edit', async (_e, id, index) => {
+    await chats.editMessage(id, index)
+    phone.event('chat:reload', { chatId: id }) // the window cuts its own copy; a phone with the chat open would keep the dropped turns
+  })
   handle('chats:recap', (_e, id) => chats.recap(id))
   handle('worktree:branches', (_e, projectId) => worktrees.branches(projectId))
   handle('worktree:open', (_e, id, branch, create) => worktrees.openTree(id, branch, create))
@@ -792,7 +798,7 @@ function remoteChats(): RemoteChat[] {
     .filter((m) => open.has(m.projectId) && !m.workflowId && !m.pr && !m.lead && !m.loop && !m.followUp)
     .map((m) => {
       const busy = chats.isBusy(m.id)
-      return { id: m.id, projectId: m.projectId, title: m.title, busy, needs: busy && chats.needsYou(m.id), done: !!m.done, ...(m.doing ? { doing: m.doing } : {}), at: at(m.id), model: m.model, fav: m.projectId === QUICK ? !!m.desk?.pinned : favs.has(m.id) }
+      return { id: m.id, projectId: m.projectId, title: m.title, busy, needs: busy && chats.needsYou(m.id), done: (m.projectId === QUICK ? m.desk?.archived : undefined) ?? !!m.done, ...(m.doing ? { doing: m.doing } : {}), at: at(m.id), model: m.model, fav: m.projectId === QUICK ? !!m.desk?.pinned : favs.has(m.id) }
     })
     .sort((a, b) => Number(b.busy) - Number(a.busy) || b.at - a.at)
     .filter((c, i) => i < 200 || c.fav)
@@ -844,6 +850,15 @@ function merged(since: number): Promise<number[] | null> {
   return prs
 }
 
+/** Runs a phone's change to a chat, and gives the window what it changed: the sidebar's sessions are the window's, and it doesn't follow the chats of a project not opened since the app started. */
+async function followed<T>(id: string, change: () => T | Promise<T>): Promise<T> {
+  const was = chats.getChat(id).meta
+  const got = await change()
+  const { meta } = chats.getChat(id)
+  if (was && meta && meta.projectId !== QUICK && (meta.title !== was.title || !!meta.done !== !!was.done)) chats.sendTo('app', 'phone:changed', { meta, was: { title: was.title, done: was.done } })
+  return got
+}
+
 /** A chat started from a phone, on `picked` or else the project's latest chat's model, else the first account's default. In the sidebar here, the window not raised. */
 async function phoneChat(projectId: string, text: string, images: string[], picked?: ModelChoice) {
   const at = (id: string) => statSync(chats.chatLogFile(id), { throwIfNoEntry: false })?.mtimeMs ?? 0
@@ -855,7 +870,7 @@ async function phoneChat(projectId: string, text: string, images: string[], pick
     if (!m) throw new Error(t('No agent account to start a chat with.'))
     model = { accountId: account.id, model: m.id, effort: m.efforts.includes('high') ? 'high' : m.efforts[0] ?? 'medium' }
   }
-  const meta = chats.createChat(projectId, model, last?.work ?? last?.mode ?? 'auto', { title: 'New chat' })
+  const meta = chats.createChat(projectId, model, last?.work ?? (last && !isStage(last.mode) ? last.mode : 'auto'), { title: 'New chat' })
   if (projectId === QUICK) chats.send('quick:changed', null)
   chats.send('phone:opened', meta)
   chats.sendSafe(meta.id, text, images, true) // typed on the phone
@@ -867,7 +882,11 @@ const phone = createPhone({
   write: (f) => save('phone.json', f),
   seal: (text) => secrets.seal(text),
   unseal: (text) => secrets.unseal(text),
-  call: localCall,
+  call: (name, args) => {
+    // a busy chat takes no new turn, and chats:send only tells the windows so: the phone has to know, to keep what was written
+    if (name === 'chats:send' && chats.midTurn(String(args[0]))) throw new Error(t('The agent is still busy. Send it once it is done.'))
+    return name === 'chats:send' || name === 'chats:title' ? followed(String(args[0]), () => localCall(name, args)) : localCall(name, args)
+  },
   projects: () => [{ id: QUICK, name: 'Desk', color: '--claude' }, ...projects.filter((p) => !p.closed).map(({ id, name, color }) => ({ id, name, color }))],
   chats: remoteChats,
   entries: (id) => chats.getChat(id).entries,
@@ -889,7 +908,11 @@ const phone = createPhone({
     }
   },
   usage: phoneUsage,
-  done: (id, done) => (done ? chats.endChats([id]) : chats.update(id, { done: false })),
+  done: (id, done) => void followed(id, () => {
+    if (done) chats.endChats([id])
+    else chats.update(id, { done: false })
+    if (chats.getChat(id).meta.projectId === QUICK) chats.organize(id, { archived: done }) // what Done is on the Desk
+  }),
   favorite: (id, on) => {
     const { meta } = chats.getChat(id)
     if (meta.projectId === QUICK) chats.organize(id, { pinned: on })
@@ -925,7 +948,9 @@ const phone = createPhone({
     const u = new URL(url)
     if (u.host === 'meet' && !u.pathname.endsWith('.jpg')) return null // a meeting's snapshots only: its audio stays on this computer
     const file = assetFile(u)
-    return file ? new Uint8Array(await readFile(file).catch(() => Buffer.alloc(0))) : null
+    if (file && (statSync(file, { throwIfNoEntry: false })?.size ?? 0) > MAX_ASSET) throw new Error('remote:asset: too big for the phone') // before it is read: a film is gigabytes
+    const bytes = file && (await readFile(file).catch(() => null)) // null: deleted since it was listed, and the phone says so
+    return bytes ? new Uint8Array(bytes) : null
   },
   apps: ports.webApps,
   battery,
@@ -1182,7 +1207,7 @@ app.onQuit(async () => {
     await Promise.race([sync.syncNow(), new Promise((r) => setTimeout(r, 5000))]) // the last turns, to the other computers; best effort
     quitting = true
     await Promise.all([stopWork(), pty.killAll()])
-    await Promise.all([stopWebhooks(), chats.flushLogs().catch(() => {})]) // the denials of prompts the stop just answered, before the sidecar goes
+    await Promise.all([stopWebhooks(), phone.flush(), chats.flushLogs().catch(() => {})]) // the denials of prompts the stop just answered, and Live Activities' ends, before the sidecar goes
   } finally {
     asking = false
   }

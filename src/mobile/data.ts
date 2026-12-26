@@ -51,33 +51,38 @@ export const outUrl = (pid: string, name: string) => `tg-asset://out/${encodeURI
 export const imgUrl = (name: string) => `tg-asset://img/${enc(name)}`
 export const meetUrl = (id: string, file: string) => `tg-asset://meet/${encodeURIComponent(id)}/${enc(file)}`
 
-/** A file's bytes from the computer, once per URL while the page lives. */
+/** A file's bytes from the computer, once per URL while the page lives. `v`: when the file was written, so one written again is fetched again. */
 const blobs = new Map<string, Promise<Blob>>()
-export function fetchBlob(url: string, name = url): Promise<Blob> {
-  let p = blobs.get(url)
+const keyOf = (url: string, v?: number) => (v ? `${url}@${v}` : url)
+export function fetchBlob(url: string, name = url, v?: number): Promise<Blob> {
+  const key = keyOf(url, v)
+  let p = blobs.get(key)
   if (!p) {
     p = link.call<Uint8Array | null>('remote:asset', url).then((b) => {
       if (!b) throw new Error(t('File not found'))
       return new Blob([b as BlobPart], { type: mimeOf(name) })
     })
-    p.catch(() => blobs.delete(url))
-    blobs.set(url, p)
+    p.catch(() => blobs.delete(key))
+    blobs.set(key, p)
   }
   return p
 }
 const urls = new Map<string, string>()
-export function useBlobUrl(url: string | null, name?: string): string | null {
-  const [u, setU] = useState<string | null>(url ? urls.get(url) ?? null : null)
+export function useBlobUrl(url: string | null, name?: string, v?: number): string | null {
+  const key = url && keyOf(url, v)
+  const [u, setU] = useState<string | null>(key ? urls.get(key) ?? null : null)
   useEffect(() => {
-    if (!url || urls.has(url)) return void setU(url ? urls.get(url)! : null)
+    if (!url || !key || urls.has(key)) return void setU(key ? urls.get(key)! : null)
     let on = true
-    void fetchBlob(url, name).then((b) => {
-      const made = URL.createObjectURL(b)
-      urls.set(url, made)
+    const load = () => void fetchBlob(url, name, v).then((b) => {
+      const made = urls.get(key) ?? URL.createObjectURL(b)
+      urls.set(key, made)
       if (on) setU(made)
     }, () => {})
-    return () => void (on = false)
-  }, [url])
+    load()
+    const off = link.on((ev) => { if (ev === 'link:online' && !urls.has(key)) load() }) // asked for with the link down
+    return () => ((on = false), off())
+  }, [key])
   return u
 }
 
