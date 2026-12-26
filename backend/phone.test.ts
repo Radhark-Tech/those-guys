@@ -301,8 +301,10 @@ describe.skipIf(!Bun)('relay under abuse', () => {
   })
 
   it('gives the day and usage, and starts a chat only on a model it offers', async () => {
-    const made: unknown[] = []
+    const made: unknown[] = [], stars: unknown[] = []
     const { phone, server, url, state } = setup({}, {
+      chats: () => [{ id: 'c1', projectId: 'p1', title: 'One', busy: false, needs: false, done: false, at: 1, fav: true }],
+      favorite: (...a) => void stars.push(a),
       day: () => ({ sessions: [{ id: 's', pid: 'p1', name: 'Main', chats: ['c1'], shells: 1 }], events: [], next: [] }),
       usage: async () => ({ hours: [], days: [], usual: 0, before: 0, names: {} }),
       models: () => [{ id: 'acc', label: 'me', provider: 'claude', models: [{ id: 'm1', label: 'M1', efforts: ['low', 'high'] }, { id: 'm2', label: 'M2', efforts: [] }] }],
@@ -322,8 +324,13 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     await p.call('remote:newChat', 'p1', 'hi')
     expect(made).toEqual([['p1', 'hi', [], { accountId: 'acc', model: 'm1', effort: 'low' }], ['p1', 'hi', [], { accountId: 'acc', model: 'm2', effort: 'medium' }], ['p1', 'hi', []]])
     for (const m of [{ accountId: 'acc', model: 'nope', effort: 'low' }, { accountId: 'other', model: 'm1', effort: 'low' }, { accountId: 'acc', model: 'm1', effort: 'max' }, 'm1']) await expect(p.call('remote:newChat', 'p1', 'hi', [], m)).rejects.toThrow('unknown model')
+    expect((await p.call('remote:chats')).chats[0].fav).toBe(true)
+    await p.call('remote:favorite', 'c1', false)
+    for (const bad of [['c1'], ['c1', 'yes'], ['nope', true]]) await expect(p.call('remote:favorite', ...bad)).rejects.toThrow(/bad arguments|unknown chat/)
+    expect(stars).toEqual([['c1', false]])
+    phone.event('favorites:changed', null)
     phone.event('cal:changed', { secret: 1 })
-    await until(() => p.events.some((m) => m.ev === 'day:changed'))
+    await until(() => p.events.some((m) => m.ev === 'favorites:changed') && p.events.some((m) => m.ev === 'day:changed'))
     expect(JSON.stringify(p.events)).not.toContain('secret')
     phone.stop()
     server.stop(true)

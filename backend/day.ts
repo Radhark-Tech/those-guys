@@ -31,6 +31,12 @@ export function sessionsOf(pid: string, ws: any): RemoteSession[] {
   })
 }
 
+/** The chats in a project's favorite sessions, from its workspace file. */
+export function favoritesOf(ws: any): string[] {
+  if (!Array.isArray(ws?.sessions) || !ws.panes) return []
+  return ws.sessions.flatMap((s: any) => (s?.favorite === true && Array.isArray(s.panes) ? s.panes.flatMap((sid: unknown) => (typeof sid === 'number' && typeof ws.panes[sid]?.chatId === 'string' ? [ws.panes[sid].chatId] : [])) : []))
+}
+
 const shown = (e: CalEvent): RemoteEvent => ({ key: e.key, title: e.title, start: e.start, end: e.end, color: e.color, who: e.attendees.map(personName), ...(e.meetUrl?.startsWith('https://') ? { url: e.meetUrl } : {}) })
 /** The calendar's first 5 meetings that start after today, within a week. */
 export const nextOf = (now: number, events: CalEvent[]): RemoteEvent[] =>

@@ -32,7 +32,8 @@ export interface PhoneState {
   devices: (Omit<PhoneDevice, 'push'> & { live: boolean })[]
 }
 export interface RemoteFile { pid: string; name: string; ts: number; size: number }
-export interface RemoteChat { id: string; projectId: string; title: string; busy: boolean; needs: boolean; done: boolean; doing?: string; at: number; model?: ModelChoice }
+/** `fav`: a favorite here (its session's star, a Desk chat's pin); missing from a computer that doesn't tell. */
+export interface RemoteChat { id: string; projectId: string; title: string; busy: boolean; needs: boolean; done: boolean; doing?: string; at: number; model?: ModelChoice; fav?: boolean }
 
 /** A web server a project runs on this computer. `page`: it answers with a page to look at, not only an API. */
 export interface WebApp { port: number; pid: string; page: boolean }
@@ -97,6 +98,7 @@ export interface PhoneDeps {
   saveFile: (projectId: string, name: string, data: Uint8Array) => string
   /** Done (stopped, a ✓ in the sidebar) or picked back up. */
   done?: (id: string, done: boolean) => void
+  favorite?: (id: string, on: boolean) => void
   /** The person's picture from a connected Google account: a data URL, '' for none. */
   photo?: () => string
   /** The computer's theme, which the phone follows unless it picked its own. */
@@ -133,7 +135,7 @@ export interface PhoneDeps {
 /** Passed straight to the window's own handlers. */
 export const PASS = new Set<CallName>(['chats:get', 'chats:send', 'chats:steer', 'chats:schedule', 'chats:commands', 'chats:interrupt', 'chats:permission', 'chats:answer', 'chats:plan', 'chats:model', 'limits:get', 'limits:refresh', 'meetings:list', 'meetings:get', 'tasks:list', 'tasks:issues', 'tasks:mark', 'tasks:edit', 'meetings:done'])
 /** Events a phone hears; `chat:entry` only for the chat it watches, or when a chat needs someone or ends a turn. */
-const EVENTS = new Set(['look:changed', 'limits', 'chat:busy', 'chat:meta', 'chat:error', 'chat:reload', 'quick:changed', 'meetings:changed', 'day:changed'])
+const EVENTS = new Set(['look:changed', 'limits', 'chat:busy', 'chat:meta', 'chat:error', 'chat:reload', 'quick:changed', 'meetings:changed', 'day:changed', 'favorites:changed'])
 /** The largest file a phone opens: it crosses in 256 KiB records. */
 const MAX_ASSET = 40 * 1024 * 1024
 /** Connections a phone's web app preview may have open at once. */
@@ -441,6 +443,13 @@ export function createPhone(deps: PhoneDeps) {
         if (!str(id, 200) || typeof done !== 'boolean') throw new Error('remote:done: bad arguments')
         if (!deps.chats().some((c) => c.id === id)) throw new Error('remote:done: unknown chat')
         return void deps.done?.(id, done)
+      }
+      case 'remote:favorite': {
+        const [id, on] = args
+        if (args.length !== 2 || !str(id, 200) || typeof on !== 'boolean') throw new Error('remote:favorite: bad arguments')
+        if (!deps.chats().some((c) => c.id === id)) throw new Error('remote:favorite: unknown chat')
+        if (!deps.favorite) throw new Error('remote:favorite: not supported')
+        return void deps.favorite(id, on)
       }
       case 'chats:title': {
         const [id, title] = args

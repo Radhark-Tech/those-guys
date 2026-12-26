@@ -28,7 +28,7 @@ import * as loops from './loops'
 import * as sessionLoops from './sessionLoops'
 import { battery } from './battery'
 import { createPhone, type PhoneFile, type RemoteChat } from './phone'
-import { dayStart, eventsOf, nextOf, promptsOf, sessionsOf, turnReader, usageOf } from './day'
+import { dayStart, eventsOf, favoritesOf, nextOf, promptsOf, sessionsOf, turnReader, usageOf } from './day'
 import * as inbox from './inbox'
 import * as brain from './brain'
 import * as teams from './teams'
@@ -787,14 +787,15 @@ function assetFile(u: URL): string | null {
 function remoteChats(): RemoteChat[] {
   const open = new Set([QUICK, ...projects.filter((p) => !p.closed).map((p) => p.id)])
   const at = (id: string) => { try { return statSync(chats.chatLogFile(id)).mtimeMs } catch { return 0 } }
+  const favs = new Set(favorites())
   return chats.allChats()
     .filter((m) => open.has(m.projectId) && !m.workflowId && !m.pr && !m.lead && !m.loop && !m.followUp)
     .map((m) => {
       const busy = chats.isBusy(m.id)
-      return { id: m.id, projectId: m.projectId, title: m.title, busy, needs: busy && chats.needsYou(m.id), done: !!m.done, ...(m.doing ? { doing: m.doing } : {}), at: at(m.id), model: m.model }
+      return { id: m.id, projectId: m.projectId, title: m.title, busy, needs: busy && chats.needsYou(m.id), done: !!m.done, ...(m.doing ? { doing: m.doing } : {}), at: at(m.id), model: m.model, fav: m.projectId === QUICK ? !!m.desk?.pinned : favs.has(m.id) }
     })
     .sort((a, b) => Number(b.busy) - Number(a.busy) || b.at - a.at)
-    .slice(0, 200)
+    .filter((c, i) => i < 200 || c.fav)
 }
 
 /** What the agents wrote in the last two weeks, from the chats' own logs: a log is read again only once it changed, and phones asking together share one answer. */
@@ -809,21 +810,25 @@ async function usageRead() {
   const [turns, prs] = await Promise.all([readTurns(chats.allChats().map((m) => ({ file: chats.chatLogFile(m.id), pid: m.projectId })), since), merged(since)])
   return usageOf(turns, now, (id) => accounts.getAccount(id)?.provider ?? '', prs, (pid) => (pid === QUICK ? 'Desk' : projects.find((p) => p.id === pid)?.name))
 }
-/** The sessions open in each project, from the workspace files the shell writes. Read plainly: these files aren't the backend's to set aside when one doesn't parse. */
-const openSessions = () => projects.filter((p) => !p.closed).flatMap((p) => {
-  try { return sessionsOf(p.id, JSON.parse(readFileSync(join(dataDir(), 'ws', `${p.id}.json`), 'utf8'))) } catch { return [] }
+/** The open projects' workspace files, which the shell writes. Read plainly: they aren't the backend's to set aside when one doesn't parse. */
+const workspaces = () => projects.filter((p) => !p.closed).flatMap((p) => {
+  try { return [{ pid: p.id, ws: JSON.parse(readFileSync(join(dataDir(), 'ws', `${p.id}.json`), 'utf8')) }] } catch { return [] }
 })
-/** Tells paired phones when a session is opened, closed or renamed: the shell saves workspaces without telling the backend, so their folder is watched. */
+const openSessions = () => workspaces().flatMap(({ pid, ws }) => sessionsOf(pid, ws))
+/** The chats in the projects' favorite sessions. */
+const favorites = () => workspaces().flatMap(({ ws }) => favoritesOf(ws))
+/** Tells paired phones when a session is opened, closed, renamed or made a favorite: the shell saves workspaces without telling the backend, so their folder is watched. */
 function watchSessions() {
-  let was = '', timer: ReturnType<typeof setTimeout> | undefined
+  let was = '', stars = '', timer: ReturnType<typeof setTimeout> | undefined
   const dir = join(dataDir(), 'ws')
   try {
     mkdirSync(dir, { recursive: true })
     watch(dir, () => {
       clearTimeout(timer)
       timer = setTimeout(() => {
-        const now = JSON.stringify(openSessions())
+        const now = JSON.stringify(openSessions()), favs = JSON.stringify(favorites())
         if (now !== was) (was = now, phone.event('day:changed', null))
+        if (favs !== stars) (stars = favs, phone.event('favorites:changed', null))
       }, 500) // a layout change saves often
     }).on('error', () => {})
   } catch (err) { log('phone', `sessions not watched: ${String(err)}`) }
@@ -885,6 +890,11 @@ const phone = createPhone({
   },
   usage: phoneUsage,
   done: (id, done) => (done ? chats.endChats([id]) : chats.update(id, { done: false })),
+  favorite: (id, on) => {
+    const { meta } = chats.getChat(id)
+    if (meta.projectId === QUICK) chats.organize(id, { pinned: on })
+    else chats.sendTo('app', 'phone:favorite', { meta, on }) // the window has the sessions; watchSessions hears it save them
+  },
   power: (what) => {
     const [cmd, args] = process.platform === 'darwin'
       ? what === 'sleep' ? ['pmset', ['sleepnow']] : ['osascript', ['-e', 'tell application "loginwindow" to «event aevtrsdn»']]
