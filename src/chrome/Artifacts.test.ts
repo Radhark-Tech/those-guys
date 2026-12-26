@@ -17,3 +17,8 @@ it('honors qualified paths and retains legacy, non-Desk matching', () => {
   expect(wanted(items, 'report.pdf')?.file).toBe('report.pdf')
   expect(wanted(items, 'report', 'missing1-full-id')).toBeUndefined()
 })
+it('selects a file whose name the link wrote encoded or cut at its first space', () => {
+  const spaced = [{ file: 'proto/Nova consulta.html', name: 'proto/Nova consulta.html' }]
+  expect(wanted(spaced, 'Nova%20consulta.html')?.file).toBe('proto/Nova consulta.html')
+  expect(wanted(spaced, 'Nova')?.file).toBe('proto/Nova consulta.html')
+})

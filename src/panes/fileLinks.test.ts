@@ -3,7 +3,7 @@ const { call, code, viewer } = vi.hoisted(() => ({ call: vi.fn(), code: vi.fn(),
 vi.mock('../api', () => ({ call }))
 vi.mock('../state/actions', () => ({ openInCode: code }))
 vi.mock('../ui', () => ({ viewImages: viewer }))
-import { downloadFile, openChatFile, resolveDeskFile } from './fileLinks'
+import { downloadFile, linkPath, openChatFile, resolveDeskFile, savedOut } from './fileLinks'
 
 beforeEach(() => vi.resetAllMocks())
 it('opens generated images in the image viewer, without opening Code', async () => {
@@ -53,4 +53,20 @@ it('keeps absolute paths and never substitutes another chat’s same-named outpu
   expect(call).not.toHaveBeenCalled()
   call.mockImplementation(async (name, path) => name === 'desk:dir' ? '/desk' : { ok: path === '/desk/.those-guys/out/other123/report.pdf' })
   await expect(resolveDeskFile('report.pdf', 'chat1234')).rejects.toThrow("report.pdf doesn't exist yet")
+})
+it('reads a link target with spaces however the agent wrote it', () => {
+  expect(linkPath('Nova%20consulta.html')).toBe('Nova consulta.html')
+  expect(linkPath('<.those-guys/out/Nova consulta.html>')).toBe('.those-guys/out/Nova consulta.html')
+  expect(linkPath('file:///Users/me/Relat%C3%B3rio.pdf')).toBe('/Users/me/Relatório.pdf')
+  expect(linkPath('100%.txt')).toBe('100%.txt')
+})
+it('finds a link’s file in the out folder by name, in a subfolder or with the spaces the link lost', async () => {
+  const outs = [{ name: 'proto/Nova consulta.html' }, { name: 'run1/report.html' }, { name: 'chat1234/Meu plano.md' }, { name: 'other123/secret.md' }]
+  call.mockImplementation(async (name) => name === 'desk:dir' ? '/desk' : outs)
+  await expect(savedOut('p1', '/repo', '/repo/report.html')).resolves.toBe('/repo/.those-guys/out/run1/report.html')
+  await expect(savedOut('p1', '/repo', '/repo/consulta.html', 'Atualizei Nova consulta.html agora')).resolves.toBe('/repo/.those-guys/out/proto/Nova consulta.html')
+  await expect(savedOut('p1', '/repo', '/repo/consulta.html', 'outra consulta.html')).resolves.toBeNull()
+  // Desk: only the chat's own folder
+  await expect(savedOut('quick', '', 'plano.md', 'veja Meu plano.md', 'chat1234-full')).resolves.toBe('/desk/.those-guys/out/chat1234/Meu plano.md')
+  await expect(savedOut('quick', '', 'secret.md', '', 'chat1234-full')).resolves.toBeNull()
 })

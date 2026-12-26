@@ -50,3 +50,10 @@ it('labels image and ZIP links by their action and keeps source links in Code', 
   expect(html('See export.zip')).toContain('data-file="export.zip" title="Download"')
   expect(html('See main.ts:12')).toContain('data-file="main.ts:12" title="Open in Code"')
 })
+
+it('links files with accents, spaces and encoded names whole', () => {
+  const html = (s: string) => renderToStaticMarkup(<>{prose(s)}</>)
+  expect(html('salvei protótipo.html aqui')).toContain('<a data-file="protótipo.html"')
+  expect(html('veja [o protótipo](Nova%20consulta.html)')).toContain('<a data-file="Nova%20consulta.html"')
+  expect(html('veja [o protótipo](<out/Nova consulta.html>).')).toContain('<a data-file="&lt;out/Nova consulta.html&gt;"')
+})

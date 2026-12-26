@@ -15,6 +15,12 @@ export async function downloadFile(path: string) {
   return call('files:saveCopy', path.split(/[\\/]/).pop()!, r.value)
 }
 
+/** A markdown link's target as a path: agents write `Nova%20consulta.html`, `file:///abs/x` or `<a b.html>` for files with spaces. */
+export function linkPath(raw: string): string {
+  const p = raw.replace(/^<(.*)>$/, '$1').replace(/^file:\/\/(?:localhost)?(?=\/)/i, '')
+  try { return decodeURIComponent(p) } catch { return p } // a literal % in the name
+}
+
 /** Chat attachments open by type; Desk documents and media use the save dialog. */
 export async function openChatFile(pid: string, path: string, line?: number) {
   if (ARCHIVE.test(path) || (pid === QUICK && DOCUMENT.test(path))) return downloadFile(path)
@@ -45,6 +51,20 @@ export async function resolveDeskFile(name: string, chatId?: string, root?: stri
     if ((await call('fsp:probe', path)).ok) return path
   }
   throw new Error(t("{name} doesn't exist yet", { name }))
+}
+
+/**
+ * A link whose file isn't where it says: the one saved in .those-guys/out under that name, in any folder there.
+ * A name with spaces links only its last word, so `near` (the text around the link) completes it.
+ * Desk looks only in its chat's own folder.
+ */
+export async function savedOut(pid: string, root: string, path: string, near = '', chatId?: string): Promise<string | null> {
+  const name = path.split(/[\\/]/).pop()!.normalize()
+  const all = await call('chats:out', pid).catch(() => [])
+  const outs = pid !== QUICK ? all : chatId ? all.filter((o) => o.name.startsWith(`${chatId.slice(0, 8)}/`)) : []
+  const base = (o: { name: string }) => o.name.split('/').pop()!.normalize()
+  const hit = outs.find((o) => base(o) === name) ?? outs.find((o) => base(o).endsWith(` ${name}`) && near.normalize().includes(base(o)))
+  return hit ? `${pid === QUICK ? await call('desk:dir') : root}/.those-guys/out/${hit.name}` : null
 }
 
 /** A Desk file's name in the out folder (what Artifacts lists), or null when it's elsewhere. */

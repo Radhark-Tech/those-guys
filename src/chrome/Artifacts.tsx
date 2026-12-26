@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ARCHIVE, DOCUMENT, IMAGE, downloadFile } from '../panes/fileLinks'
+import { ARCHIVE, DOCUMENT, IMAGE, downloadFile, linkPath } from '../panes/fileLinks'
 import { call, errText, OS } from '../api'
 import { openInCode, openProject, revealChat } from '../state/actions'
 import { get, set, toast } from '../state/store'
@@ -106,10 +106,12 @@ export function claimArtifact<T extends { file: string; name: string }>(items: T
   return w
 }
 export function wanted<T extends { file: string; name: string }>(items: T[], name: string, chatId?: string): T | undefined {
+  name = linkPath(name).normalize() // an agent may write it Nova%20consulta.html
   const exact = items.find((i) => i.file === name)
   if (exact && (!chatId || name.includes('/'))) return exact
   const scoped = chatId ? items.filter((i) => i.file.startsWith(`${chatId.slice(0, 8)}/`)) : items
   return scoped.find((i) => i.name === name || i.name.endsWith(`/${name}`) || i.name.split('/').pop()!.startsWith(`${name}.`)) ?? exact
+    ?? scoped.find((i) => i.name.split('/').pop()!.startsWith(`${name} `)) // a name with spaces links only its first word
 }
 
 /** Images pasted into this project's chats (.those-guys/pastes) and files agents saved (.those-guys/out), as a file list with a preview. */
