@@ -20,7 +20,7 @@ import type { ChatMeta, ChromeStatus, LogEntry, ModelChoice, PermissionDecision,
 import type { PastPrompt, Recap } from '../../shared/contracts'
 import { envCmd, shq } from '../../shared/os'
 import { dateLocale, t } from '../../shared/i18n'
-import { ARCHIVE, DOCUMENT, IMAGE, deskOutName, openChatFile, resolveDeskFile } from './fileLinks'
+import { ARCHIVE, DOCUMENT, IMAGE, deskOutName, linkPath, openChatFile, resolveDeskFile, savedOut } from './fileLinks'
 import { showArtifact } from '../chrome/Artifacts'
 import { openSettings, showNews, useAutocomplete, useCodexFast, useRecapPref, useStepsPref } from '../chrome/Onboarding'
 import { StepsBar, type StepsSize } from './Steps'
@@ -85,25 +85,34 @@ function fileLink(a: HTMLAnchorElement) {
   const root = (a.closest('[data-root]') as HTMLElement | null)?.dataset.root ?? get().projects.find((p) => p.id === pid)?.path ?? ''
   // an agent in WSL writes its Linux paths (/home/me/x): on Windows they're under the distro's //wsl.localhost/<name>
   const wsl = /^\/\/wsl(?:\.localhost|\$)\/[^/]+/i.exec(root)?.[0]
-  const path = slash(f[1])
+  const path = slash(linkPath(f[1]))
   const linux = wsl && /^\/[^/]/.test(path)
   const relative = !linux && !/^([a-z]:)?\//i.test(path)
   const name = path.replace(/^\.\//, '')
   const full = linux ? wsl + path : relative ? `${root}/${name}` : path
   // a name an agent saved to .those-guys/out ("it's in Artifacts") is there, not at the root
   return {
-    pid, path: full,
+    pid, path: full, near: a.hasAttribute('data-plain') ? (a.previousSibling?.nodeValue ?? '') + f[1] : '',
+    home: relative || full.startsWith(`${root}/`) ? get().projects.find((p) => p.id === pid)?.path : undefined,
     ...(pid === QUICK ? { desk: { name: path, root, chatId: (a.closest('[data-chat-id]') as HTMLElement | null)?.dataset.chatId } } : {}),
     out: relative ? `${root}/.those-guys/out/${name}` : undefined,
     line: Number(f[2] ?? f[3]) || undefined,
   }
 }
-/** The link's file, or its copy in .those-guys/out when only that one exists. */
-async function located<F extends { path: string; out?: string; desk?: { name: string; root?: string; chatId?: string } }>(f: F): Promise<F> {
-  if (f.desk) return { ...f, path: await resolveDeskFile(f.desk.name, f.desk.chatId, f.desk.root) }
-  if (!f.out) return f
+/** The link's file, or the one in .those-guys/out with its name when it isn't there. A path outside the project is left alone. */
+async function located<F extends { pid: string; path: string; out?: string; near?: string; home?: string; desk?: { name: string; root?: string; chatId?: string } }>(f: F): Promise<F> {
+  if (f.desk) {
+    const name = f.desk.name, chatId = f.desk.chatId
+    return { ...f, path: await resolveDeskFile(name, chatId, f.desk.root).catch(async (x) => (await savedOut(QUICK, '', name, f.near, chatId)) ?? Promise.reject(x)) }
+  }
   const found = async (p: string) => (await call('fsp:probe', p).catch(() => null))?.ok
-  return !(await found(f.path)) && (await found(f.out)) ? { ...f, path: f.out } : f
+  if (await found(f.path)) return f
+  if (f.out && (await found(f.out))) return { ...f, path: f.out }
+  if (!f.home) return f
+  const saved = await savedOut(f.pid, f.home, f.path, f.near)
+  // said here, in the chat, not by Code after it took the chat's place
+  if (!saved) throw new Error(t("{name} doesn't exist yet", { name: f.path.split(/[\\/]/).pop()! }))
+  return { ...f, path: saved }
 }
 const HTML = /\.html?$/i
 const browse = (pid: string, path: string) => call('fs:browse', pid, path, t("{name} doesn't exist yet", { name: path.split(/[\\/]/).pop() ?? path })).catch((x) => toast(errText(x)))
@@ -138,7 +147,7 @@ addEventListener('contextmenu', (e) => {
   e.stopPropagation()
   openMenu(e.clientX, e.clientY, [
     { label: t('Open in Browser'), onClick: () => void located(f).then((f) => browse(f.pid, f.path)).catch((x) => toast(errText(x))) },
-    { label: t('Open in Code'), onClick: () => void located(f).then((f) => openInCode(f.pid, f.path, f.line)) },
+    { label: t('Open in Code'), onClick: () => void located(f).then((f) => openInCode(f.pid, f.path, f.line)).catch((x) => toast(errText(x))) },
   ])
 }, true)
 
@@ -148,11 +157,11 @@ const links = (text: string, key = ''): ReactNode[] =>
   text.split(URL_RE).map((p, i) => (i % 2 ? <a key={key + i} href={p} title={kbd(t('⌘-click to open'))}>{p}</a> : p))
 
 /** Known file paths (optionally :line[:col]) become links, opened by type. */
-const FILE_RE = /(?<![\w/.@-])((?:\.{0,2}\/)?(?:[\w@.-]+\/)*[\w@-][\w@.-]*\.(?:tsx?|jsx?|mjs|cjs|json|jsonl|mdx?|css|scss|html?|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|ya?ml|toml|sql|txt|csv|env|xml|svg|lock|png|jpe?g|gif|webp|bmp|ico|avif|zip|tar|gz|tgz|bz2|xz|7z|rar|pdf|docx?|xlsx?|pptx?|odt|ods|odp|mp4|webm|mov|m4v|mp3|wav|ogg|flac|m4a)(?::\d+(?::\d+)?)?)(?![\w/])/g
+const FILE_RE = /(?<![\p{L}\p{M}\p{N}_/.@-])((?:\.{0,2}\/)?(?:[\p{L}\p{M}\p{N}_@.-]+\/)*[\p{L}\p{M}\p{N}_@-][\p{L}\p{M}\p{N}_@.-]*\.(?:tsx?|jsx?|mjs|cjs|json|jsonl|mdx?|css|scss|html?|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|ya?ml|toml|sql|txt|csv|env|xml|svg|lock|png|jpe?g|gif|webp|bmp|ico|avif|zip|tar|gz|tgz|bz2|xz|7z|rar|pdf|docx?|xlsx?|pptx?|odt|ods|odp|mp4|webm|mov|m4v|mp3|wav|ogg|flac|m4a)(?::\d+(?::\d+)?)?)(?![\p{L}\p{M}\p{N}_/])/gu
 const fileTitle = (p: string) => IMAGE.test(p) ? t('Open image') : ARCHIVE.test(p) ? t('Download') : DOCUMENT.test(p) ? t('Open') : (HTML.test(p) ? t('Open in browser\nRight-click to open in Code') : t('Open in Code'))
 const files = (text: string, key = ''): ReactNode[] =>
   text.split(/(\bArtifacts\b(?: \(`?[^)`\n]+`?\))?)/g).flatMap((part, j) => j % 2 ? [part] :
-    part.split(FILE_RE).map((p, i) => (i % 2 && !(p.includes('.those-guys/out/') && (IMAGE.test(p) || ARCHIVE.test(p) || DOCUMENT.test(p))) ? <a key={`${key}${j}-${i}`} data-file={p} title={fileTitle(p)}>{p}</a> : p)))
+    part.split(FILE_RE).map((p, i) => (i % 2 && !(p.includes('.those-guys/out/') && (IMAGE.test(p) || ARCHIVE.test(p) || DOCUMENT.test(p))) ? <a key={`${key}${j}-${i}`} data-file={p} title={fileTitle(p)} data-plain="">{p}</a> : p)))
 
 /** A file agents saved (any type: the code ones are already file links) and the word Artifacts, with the file named in parentheses after it if any: they open Artifacts there. */
 const ART_RE = /(?:[^\s`'"()<>]*\/)?\.those-guys\/out\/([^\s`'"()<>]*[^\s`'"()<>.,;:!?])|\bArtifacts\b(?: \(`?([^)`\n]+?)`?\))?/g
@@ -172,12 +181,13 @@ const rich = (text: string, key = ''): ReactNode[] => strings(strings(links(text
 
 /** `code`, **bold** and [links](url) inside agent text, nothing fancier: the transcript is a terminal. */
 const inline = (text: string): ReactNode[] =>
-  text.split(/(\bArtifacts \(`[^`\n]+`\)|`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^\s)]+\))/g).flatMap((p, i) => {
+  text.split(/(\bArtifacts \(`[^`\n]+`\)|`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\((?:<[^>\n]+>|(?:[^\s()]|\([^\s()]*\))+)\))/g).flatMap((p, i) => {
     const art = /^Artifacts \(`([^`]+)`\)$/.exec(p) // the agent names the file it saved: Artifacts (`report`)
     if (art) return <a key={i} data-artifact={art[1]} title={t('Show in Artifacts')}>Artifacts (<code>{art[1]}</code>)</a>
     if (p.startsWith('`') && p.endsWith('`')) return <code key={i}>{rich(p.slice(1, -1), `${i}-`)}</code>
     if (p.startsWith('**') && p.endsWith('**')) return <b key={i}>{rich(p.slice(2, -2), `${i}-`)}</b>
-    const m = /^\[([^\]]+)\]\(([^\s)]+)\)$/.exec(p)
+    const m = i % 2 ? /^\[([^\]]+)\]\((.+)\)$/.exec(p) : null
+    if (m) m[2] = m[2].replace(/^<(.*)>$/, '$1')
     if (m && m[2].startsWith('meeting:')) return <a key={i} className="mcite" data-meeting={m[2].slice(8)} title={t('Open the meeting there')}>{m[1]}</a>
     // Codex cites files as [name](/abs/path:12)
     if (m) return /^https?:/.test(m[2]) ? <a key={i} href={m[2]} title={`${m[2]}\n${kbd(t('⌘-click to open'))}`}>{m[1]}</a> : <a key={i} data-file={m[2]} title={`${m[2]}\n${fileTitle(m[2])}`}>{m[1]}</a>
