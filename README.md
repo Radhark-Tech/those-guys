@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Radhark-Tech/those-guys/releases/download/v1.0.6/Those.guys_1.0.6_aarch64.dmg"><img src="docs/media/download-macos.svg" height="44" alt="Download for macOS"></a>
+  <a href="https://github.com/Radhark-Tech/those-guys/releases/download/v1.0.7/Those.guys_1.0.7_aarch64.dmg"><img src="docs/media/download-macos.svg" height="44" alt="Download for macOS"></a>
   <a href="https://github.com/Radhark-Tech/those-guys/releases/download/v1.0.5/Those.guys_1.0.5_x64-setup.exe"><img src="docs/media/download-windows.svg" height="44" alt="Download for Windows"></a>
 </p>
 
