@@ -406,7 +406,7 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     const tells = probe.bufferedAmount > 0
     probe.close()
     for (const [mine, theirs] of [[server.port, slow.port], ...(tells ? [[slow.port, server.port]] : [])]) {
-      const t = setup({}, { asset: async () => new Uint8Array(size), heartbeat: 250 })
+      const t = setup({}, { asset: async () => new Uint8Array(size), ...(mine === slow.port ? { heartbeat: 250 } : {}) })
       t.phone.configure({ on: true, relay: `http://127.0.0.1:${mine}` })
       const p = await paired(t, `http://127.0.0.1:${theirs}`)
       expect((await p.call('remote:asset', 'tg-asset://img/a.png')).length).toBe(size)
