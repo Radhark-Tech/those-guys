@@ -57,3 +57,10 @@ it('links files with accents, spaces and encoded names whole', () => {
   expect(html('veja [o protótipo](Nova%20consulta.html)')).toContain('<a data-file="Nova%20consulta.html"')
   expect(html('veja [o protótipo](<out/Nova consulta.html>).')).toContain('<a data-file="&lt;out/Nova consulta.html&gt;"')
 })
+
+it('keeps parentheses in a Markdown filename and leaves enclosing punctuation outside', () => {
+  const html = renderToStaticMarkup(<>{prose('(veja [arquivo](Nova%20consulta(2).html)). [outro](doc.md)')}</>)
+  expect(html).toContain('data-file="Nova%20consulta(2).html"')
+  expect(html).toContain('arquivo</a>).')
+  expect(html).toContain('data-file="doc.md"')
+})

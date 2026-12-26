@@ -181,12 +181,12 @@ const rich = (text: string, key = ''): ReactNode[] => strings(strings(links(text
 
 /** `code`, **bold** and [links](url) inside agent text, nothing fancier: the transcript is a terminal. */
 const inline = (text: string): ReactNode[] =>
-  text.split(/(\bArtifacts \(`[^`\n]+`\)|`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\((?:<[^>\n]+>|[^\s)]+)\))/g).flatMap((p, i) => {
+  text.split(/(\bArtifacts \(`[^`\n]+`\)|`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\((?:<[^>\n]+>|(?:[^\s()]|\([^\s()]*\))+)\))/g).flatMap((p, i) => {
     const art = /^Artifacts \(`([^`]+)`\)$/.exec(p) // the agent names the file it saved: Artifacts (`report`)
     if (art) return <a key={i} data-artifact={art[1]} title={t('Show in Artifacts')}>Artifacts (<code>{art[1]}</code>)</a>
     if (p.startsWith('`') && p.endsWith('`')) return <code key={i}>{rich(p.slice(1, -1), `${i}-`)}</code>
     if (p.startsWith('**') && p.endsWith('**')) return <b key={i}>{rich(p.slice(2, -2), `${i}-`)}</b>
-    const m = /^\[([^\]]+)\]\((<[^>]+>|[^\s)]+)\)$/.exec(p)
+    const m = i % 2 ? /^\[([^\]]+)\]\((.+)\)$/.exec(p) : null
     if (m && m[2].startsWith('meeting:')) return <a key={i} className="mcite" data-meeting={m[2].slice(8)} title={t('Open the meeting there')}>{m[1]}</a>
     // Codex cites files as [name](/abs/path:12)
     if (m) return /^https?:/.test(m[2]) ? <a key={i} href={m[2]} title={`${m[2]}\n${kbd(t('⌘-click to open'))}`}>{m[1]}</a> : <a key={i} data-file={m[2]} title={`${m[2]}\n${fileTitle(m[2])}`}>{m[1]}</a>
