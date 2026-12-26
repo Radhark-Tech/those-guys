@@ -177,6 +177,8 @@ export interface Project {
   /** Its own linters, language servers and agent settings don't run: you haven't answered yet (`ask`) or said not now (`no`). Unset: trusted. */
   trust?: 'ask' | 'no'
   closed?: boolean // closed projects keep their id, layout and chats for when they're reopened
+  /** When it was closed, for the order of the closed ones. */
+  closedAt?: number
   remote?: string // its git remote as a key (github.com/org/repo): the same repo on another computer, for sync
   /** Its tab's picture as a PNG data URL, drawn in the icon editor; unset: the repo's own icon, else its letter. */
   icon?: string

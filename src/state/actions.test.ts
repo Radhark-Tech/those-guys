@@ -263,6 +263,16 @@ describe('project session favorites and permanent deletion', () => {
     expect(get().ws.b.sessions[0].favorite).toBeUndefined()
   })
 
+  it('adds a project reopened by phone once and keeps the current desktop session in front', () => {
+    const { projects, sides } = get()
+    const reopened = { id: 'back', name: 'Back', path: '/back', color: '--db' }
+    onEvent('phone:reopened', reopened)
+    onEvent('phone:reopened', reopened)
+    expect(get().projects).toEqual([...projects, reopened])
+    expect(get().sides).toEqual(sides)
+    set({ projects })
+  })
+
   it('follows a favorite set on a phone, bringing back a closed session', async () => {
     const meta = { id: 'lead', projectId: 'a' }
     onEvent('phone:favorite', { meta, on: false })
