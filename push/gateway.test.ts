@@ -1,7 +1,9 @@
 import { generateKeyPairSync, verify } from 'node:crypto'
+import { createServer, type Http2Stream, type ServerHttp2Session, type ServerHttp2Stream } from 'node:http2'
+import type { AddressInfo } from 'node:net'
 import { describe, expect, it, vi } from 'vitest'
 import { b64, randomBytes, sealLiveNote, sealPushId } from '../shared/phone'
-import { providerToken } from './apns'
+import { createApns, providerToken } from './apns'
 import { createGateway, payload, type Note, type Sent } from './gateway'
 
 const token = 'ab'.repeat(32)
@@ -71,5 +73,41 @@ describe('push gateway', () => {
     expect(JSON.parse(Buffer.from(h, 'base64url').toString())).toEqual({ alg: 'ES256', kid: 'KEY' })
     expect(JSON.parse(Buffer.from(p, 'base64url').toString())).toEqual({ iss: 'TEAM', iat: 5 })
     expect(verify('sha256', Buffer.from(`${h}.${p}`), { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(s, 'base64url'))).toBe(true)
+  })
+})
+
+describe('the connection to Apple', () => {
+  const p8 = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' }) as string
+  const note: Note = { token, type: 'live', state: 'done' }
+  /** Apple, with `on` for each push it gets. */
+  const apple = async (on: (n: number, s: ServerHttp2Stream) => void) => {
+    let n = 0
+    const all: ServerHttp2Session[] = []
+    const srv = createServer()
+    srv.on('session', (s) => (all.push(s), s.on('error', () => {})))
+    srv.on('stream', (s: Http2Stream) => (s.on('error', () => {}), on(++n, s as ServerHttp2Stream)))
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()))
+    const send = createApns({ p8, keyId: 'K', teamId: 'T', topic: 'com.x' }, [`http://127.0.0.1:${(srv.address() as AddressInfo).port}`])
+    return { send, seen: () => n, stop: () => (all.forEach((s) => s.destroy()), srv.close()) }
+  }
+  const ok = (s: ServerHttp2Stream) => (s.respond({ ':status': 200 }), s.end())
+
+  it('sends again when the connection goes while a push is on it', async () => {
+    const a = await apple((n, s) => (n === 2 ? s.session?.destroy() : ok(s)))
+    expect(await a.send(note)).toBe('ok')
+    expect(await a.send(note)).toBe('ok')
+    expect(a.seen()).toBe(3)
+    a.stop()
+  })
+
+  it('sends one push on a new connection until it is answered: more are refused', async () => {
+    let open = 0, first = true
+    const a = await apple((_n, s) => {
+      s.on('close', () => open--)
+      if (open++ && first) return s.close(7)
+      setTimeout(() => ((first = false), ok(s)), 30)
+    })
+    expect(await Promise.all([a.send(note), a.send(note), a.send(note)])).toEqual(['ok', 'ok', 'ok'])
+    a.stop()
   })
 })

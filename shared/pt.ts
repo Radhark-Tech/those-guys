@@ -2695,6 +2695,7 @@ export const PT: Record<string, string> = {
   'Switch {name} to {base} first: the merge happens there.': 'Troque {name} para {base} antes: o merge acontece lá.',
   '{name} has uncommitted changes. Commit or stash them first.': '{name} tem alterações sem commit. Faça commit ou stash antes.',
   '{branch} conflicts with {base}, so nothing was merged: {why}': '{branch} tem conflitos com {base}, então nada foi mesclado: {why}',
+  'The agent is still busy. Send it once it is done.': 'O agente ainda está ocupado. Envie quando ele terminar.',
   'Stop the chat first (esc), then edit.': 'Pare a conversa antes (esc) e depois edite.',
   'That message is no longer in the chat.': 'Essa mensagem não está mais na conversa.',
   'Kept the worktree {dir}: it has changes.': 'A worktree {dir} ficou: ela tem alterações.',

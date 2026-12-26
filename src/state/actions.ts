@@ -525,11 +525,13 @@ export async function followUpPr(repo: string, n: number) {
  */
 export async function keepInSessions(meta: ChatMeta) {
   if (deletedChats.has(meta.id)) return
+  await loadChat(meta.id).catch(() => {}) // with its log: a chat the window has isn't read again, and one with nothing said counts as a draft
   if (!get().chats[meta.id]) set({ chats: { ...get().chats, [meta.id]: { meta, entries: [], busy: false } } })
   const pid = meta.projectId
   if (pid === QUICK) return refreshQuick()
   await loadWs(pid)
   if (deletedChats.has(meta.id) || Object.values(get().ws[pid]?.panes ?? {}).some((p) => p.chatId === meta.id)) return
+  meta = get().chats[meta.id]?.meta ?? meta // it can get its title while the project loads
   const { sid } = chatPane(pid, meta, meta.title)
   const s: Session = { id: uid(), name: meta.title, panes: [sid], tree: L(sid), focus: sid, done: meta.done }
   updWs(pid, (w) => ({ ...w, sessions: [s, ...w.sessions] }))
@@ -873,6 +875,23 @@ async function favoriteChat(meta: ChatMeta, on: boolean) {
   const w = get().ws[meta.projectId]
   const s = w?.sessions.find((x) => x.panes.some((sid) => w.panes[sid]?.chatId === meta.id))
   if (s && !!s.favorite !== on) toggleFavorite(meta.projectId, s.id)
+}
+
+/** A chat's title names its pane and session, which follow it as it changes unless the user renamed them. Done (or picked back up) from a phone: the session's ✓ follows, once every chat in it is done. */
+function followMeta(meta: ChatMeta, before: Pick<ChatMeta, 'title' | 'done'>) {
+  const pid = meta.projectId, w = get().ws[pid]
+  const pane = w && Object.values(w.panes).find((p) => p.chatId === meta.id)
+  if (!pane) return
+  const was = (n: string, fresh: string) => n === fresh || n === before.title
+  const ended = (s: Session) => !!meta.done && s.panes.every((sid) => { const id = w.panes[sid]?.chatId; return !id || id === meta.id || !!get().chats[id]?.meta.done })
+  if (!!meta.done !== !!before.done) updWs(pid, (w) => ({ ...w, sessions: w.sessions.map((s) => (s.panes.includes(pane.sid) && !!s.done !== ended(s) ? { ...s, done: ended(s), seen: Date.now() } : s)) }))
+  if (meta.title !== before.title && was(pane.name, 'New chat')) {
+    updWs(pid, (w) => ({
+      ...w,
+      panes: { ...w.panes, [pane.sid]: { ...pane, name: meta.title } },
+      sessions: w.sessions.map((s) => (s.panes.includes(pane.sid) && was(s.name, 'New session') ? { ...s, name: meta.title } : s)),
+    }))
+  }
 }
 
 const deleting = new Map<string, Set<string>>()
@@ -1351,20 +1370,7 @@ export function onEvent(channel: string, payload: any) {
     const c = chats[payload.id]
     if (c) {
       set({ chats: { ...chats, [payload.id]: { ...c, meta: payload } } })
-      // the chat's title names its pane and session, and they follow it as it changes, unless the user renamed them
-      const pid = payload.projectId
-      const w = get().ws[pid]
-      const pane = w && Object.values(w.panes).find((p) => p.chatId === payload.id)
-      const was = (n: string, fresh: string) => n === fresh || n === c.meta.title
-      // Done (or picked back up) from a phone: the session's ✓ follows
-      if (pane && !!payload.done !== !!c.meta.done) updWs(pid, (w) => ({ ...w, sessions: w.sessions.map((s) => (s.panes.includes(pane.sid) ? { ...s, done: !!payload.done, seen: Date.now() } : s)) }))
-      if (pane && payload.title !== c.meta.title && was(pane.name, 'New chat')) {
-        updWs(pid, (w) => ({
-          ...w,
-          panes: { ...w.panes, [pane.sid]: { ...pane, name: payload.title } },
-          sessions: w.sessions.map((s) => (s.panes.includes(pane.sid) && was(s.name, 'New session') ? { ...s, name: payload.title } : s)),
-        }))
-      }
+      followMeta(payload, c.meta)
     }
   } else if (channel === 'chat:bg') {
     const lb = get().liveBgs
@@ -1417,6 +1423,7 @@ export function onEvent(channel: string, payload: any) {
   else if (channel === 'quick:changed') void refreshQuick()
   else if (channel === 'phone:opened') void keepInSessions(payload) // a chat started from Phone access: in the sidebar, the window stays where it is
   else if (channel === 'phone:favorite') void favoriteChat(payload.meta, payload.on)
+  else if (channel === 'phone:changed') void loadWs(payload.meta.projectId).then(() => followMeta(payload.meta, payload.was)) // in a project not loaded here, chat:meta found no session to change
   else if (channel === 'phone:state') set({ phone: payload })
   else if (channel === 'prs:changed') refreshPrs()
   else if (channel === 'meetings:open') openMeeting(payload.id)

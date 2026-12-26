@@ -884,7 +884,7 @@ function Usage() {
 
 function Files({ projects, open }: { projects: Project[]; open: (f: RemoteFile) => void }) {
   const [pid, setPid] = useState<string | null>(null)
-  const [files, , error] = useLive(() => link.call<RemoteFile[]>('remote:files'), [], [], 'files')
+  const [files, , error] = useLive(() => link.call<RemoteFile[]>('remote:files'), ['chat:busy'], [], 'files')
   const list = (files ?? []).filter((f) => !pid || f.pid === pid)
   const has = new Set((files ?? []).map((f) => f.pid))
   return (
@@ -906,7 +906,7 @@ function Files({ projects, open }: { projects: Project[]; open: (f: RemoteFile) 
   )
 }
 function Thumb({ f }: { f: RemoteFile }) {
-  const u = useBlobUrl(f.size < 3_000_000 ? outUrl(f.pid, f.name) : null, f.name)
+  const u = useBlobUrl(f.size < 3_000_000 ? outUrl(f.pid, f.name) : null, f.name, f.ts)
   return u ? <img className="thumb" src={u} alt="" /> : <Ext name={f.name} />
 }
 
@@ -931,8 +931,8 @@ function Viewer({ f, projects, close }: { f: RemoteFile; projects: Project[]; cl
   const page = ext === 'html' || ext === 'htm' || ext === 'svg'
   const textual = page || ['md', 'txt', 'csv', 'json', 'log', 'ts', 'js', 'py', 'yml', 'yaml', 'toml'].includes(ext)
   useEffect(() => {
-    void fetchBlob(outUrl(f.pid, f.name), f.name).then(async (b) => (setBlob(b), textual && setText(await b.text())), (e) => setError(String(e?.message ?? e)))
-  }, [f.pid, f.name])
+    void fetchBlob(outUrl(f.pid, f.name), f.name, f.ts).then(async (b) => (setBlob(b), textual && setText(await b.text())), (e) => setError(String(e?.message ?? e)))
+  }, [f.pid, f.name, f.ts])
   const name = f.name.split('/').pop()!
   const share = async () => {
     if (!blob) return

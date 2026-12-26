@@ -476,6 +476,8 @@ export async function recap(id: string): Promise<Recap | null> {
 let turnEnded = (_id: string) => {}
 export const onTurnEnd = (f: (id: string) => void) => (turnEnded = f)
 export const allChats = () => Object.values(all())
+/** Its turn is running, so `sendMessage` would refuse another; one sent during a hand-off waits for it instead. */
+export const midTurn = (id: string) => !handing.has(id) && !!running.get(id)?.busy
 export const isBusy = (id: string) => deleting.has(id) || !!running.get(id)?.busy || starting.has(id) || handing.has(id)
 export const flushLogs = () => flushAppends()
 export const chatLogFile = (id: string) => join(dataDir(), 'chats', `${id}.jsonl`)

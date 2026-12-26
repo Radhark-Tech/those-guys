@@ -1,3 +1,4 @@
+import { connect, createServer, type AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
 import { createPhone, findSaid, openPrompts, validRelay, type PhoneFile, type PhoneState } from './phone'
 import { createRelay } from '../relay/relay'
@@ -42,8 +43,9 @@ function setup(o: Parameters<typeof createRelay>[0] = {}, more: Partial<Paramete
 }
 
 /** A phone: its own socket to the relay, the handshake, then calls by id and events. */
-async function phoneClient(url: string, deviceId: string, me: Identity, pair?: { secret: string; name: string }) {
+async function phoneClient(url: string, deviceId: string, me: Identity, pair?: { secret: string; name: string }, opened?: (ws: WebSocket) => void) {
   const ws = new WebSocket(`${url.replace('http', 'ws')}/p/${deviceId}`)
+  opened?.(ws)
   ws.binaryType = 'arraybuffer'
   const inbox = new Inbox()
   let ch: Channel | null = null
@@ -51,6 +53,7 @@ async function phoneClient(url: string, deviceId: string, me: Identity, pair?: {
   const waiting = new Map<number, (m: any) => void>()
   let q: Promise<unknown> = Promise.resolve()
   ws.onmessage = (e) => {
+    if (typeof e.data === 'string') return // the relay's word that the computer went
     const b = new Uint8Array(e.data as ArrayBuffer)
     if (!ch) return inbox.push(b)
     const c = ch
@@ -75,6 +78,30 @@ async function phoneClient(url: string, deviceId: string, me: Identity, pair?: {
     return m.v
   }
   return { ws, call, events, codes }
+}
+
+/** A slow line to a port of this computer: `rate` bytes a second, each way. */
+function throttle(to: number, rate: number) {
+  return new Promise<{ port: number; close(): void }>((ok) => {
+    const s = createServer((c) => {
+      const u = connect(to, '127.0.0.1')
+      for (const [a, b] of [[c, u], [u, c]]) {
+        a.on('data', (d: Buffer) => (b.write(d), a.pause(), setTimeout(() => a.resume(), (d.length / rate) * 1000)))
+        a.on('close', () => b.destroy())
+        a.on('error', () => {})
+      }
+    }).listen(0, '127.0.0.1', () => ok({ port: (s.address() as AddressInfo).port, close: () => s.close() }))
+  })
+}
+
+/** A phone that paired and was let in. */
+async function paired(t: ReturnType<typeof setup>, url = t.url) {
+  await until(() => t.state()?.status === 'online')
+  const [deviceId, secret] = (await t.phone.pair()).link!.url.split('#')[1].split('.')
+  const client = phoneClient(url, deviceId, await newIdentity(false), { secret, name: 'iPhone' })
+  await until(() => !!t.state()?.pending)
+  t.phone.confirm(t.state()!.pending!.reqId, true)
+  return client
 }
 
 describe.skipIf(!Bun)('phone endpoint', () => {
@@ -335,6 +362,57 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     phone.stop()
     server.stop(true)
   })
+  it('drops the question when the phone gives up on pairing, so the next code works', async () => {
+    const t = setup()
+    await until(() => t.state()?.status === 'online')
+    const [deviceId, secret] = (await t.phone.pair()).link!.url.split('#')[1].split('.')
+    const me = await newIdentity(false)
+    let ws: WebSocket | undefined
+    void phoneClient(t.url, deviceId, me, { secret, name: 'iPhone' }, (x) => (ws = x)).catch(() => {})
+    await until(() => !!t.state()?.pending)
+    ws!.close()
+    await until(() => !t.state()?.pending)
+    expect(t.disk().devices).toHaveLength(0)
+    const p = await paired(t)
+    expect(t.disk().devices).toHaveLength(1)
+    p.ws.close()
+    t.phone.stop()
+    t.server.stop(true)
+  })
+
+  it('makes its key again when the Keychain refused to keep the first', async () => {
+    let refuse = true
+    const t = setup({}, { seal: async (s) => { if (refuse) throw new Error('refused'); return s } })
+    await until(() => t.state()?.status === 'error')
+    refuse = false
+    t.phone.configure({ on: false, relay: t.url })
+    t.phone.configure({ on: true, relay: t.url })
+    await until(() => t.state()?.status === 'online')
+    expect(t.disk().identity).toBeTruthy()
+    expect((await t.phone.pair()).link?.url).toContain('#')
+    t.phone.stop()
+    t.server.stop(true)
+  })
+
+  it('gets a big file to a phone slower than the computer, and to the relay over a slow line, with the link up', async () => {
+    const size = 24 * 1024 * 1024
+    const relay = createRelay()
+    const server = Bun.serve({ port: 0, fetch: relay.fetch, websocket: relay.websocket })
+    const slow = await throttle(server.port, 16e6)
+    for (const [mine, theirs] of [[server.port, slow.port], [slow.port, server.port]]) {
+      const t = setup({}, { asset: async () => new Uint8Array(size), heartbeat: 250 })
+      t.phone.configure({ on: true, relay: `http://127.0.0.1:${mine}` })
+      const p = await paired(t, `http://127.0.0.1:${theirs}`)
+      expect((await p.call('remote:asset', 'tg-asset://img/a.png')).length).toBe(size)
+      expect(t.state()?.status).toBe('online')
+      p.ws.close()
+      t.phone.stop()
+      t.server.stop(true)
+    }
+    slow.close()
+    server.stop(true)
+  }, 30_000)
+
   it('notifies a phone only of what it asked for, with nothing about the chat, and stops once it is forgotten or gone', async () => {
     const sent: { token: string; type: string; id?: string }[] = []
     let status = 204
@@ -523,6 +601,26 @@ describe('relay address', () => {
     server.stop(true)
   })
 
+  it('answers with a log as it was when it was asked for: what comes in while the answer waits goes as events', async () => {
+    const entries: unknown[] = [{ t: 'user', text: 'one', ts: 1 }]
+    const t = setup({}, { asset: async () => new Uint8Array(6 * 1024 * 1024), call: async () => ({ meta: { id: 'c1' }, entries, busy: true }) })
+    await until(() => t.state()?.status === 'online')
+    const c = await paired(t)
+    await c.call('remote:watch', 'c1')
+    const big = c.call('remote:asset', 'tg-asset://img/a.png') // ahead of it in the queue
+    let before = 0
+    const got = c.call('chats:get', 'c1').then((v) => ((before = c.events.length), v)) // what came before the answer is in it
+    let n = 0
+    const timer = setInterval(() => { const entry = { t: 'text', text: `t${++n}`, ts: n }; entries.push(entry); t.phone.event('chat:entry', { chatId: 'c1', entry }) }, 1)
+    const { entries: log } = ((await Promise.all([got, big]))[0]) as { entries: { text: string }[] }
+    clearInterval(timer)
+    await until(() => c.events.length === n)
+    const all = [...log, ...c.events.slice(before).filter((e) => e.ev === 'chat:entry').map((e) => e.p.entry as { text: string })].map((e) => e.text)
+    expect(all).toEqual(['one', ...Array.from({ length: n }, (_, i) => `t${i + 1}`)])
+    c.ws.close()
+    t.phone.stop()
+    t.server.stop(true)
+  }, 15_000)
   it('gives a chat’s Live Activity one word, and nothing after its end', async () => {
     const sent: unknown[] = []
     let open: any[] = [] // the chat's log, for what still waits on someone
@@ -551,6 +649,29 @@ describe('relay address', () => {
     p.ws.close()
     phone.stop()
     server.stop(true)
+  })
+
+  it('ends a phone’s Live Activities when it is forgotten or phone access goes off, and waits for them when the app quits', async () => {
+    const sent: any[] = []
+    const t = setup({}, { chats: () => [{ id: 'c1', projectId: 'p1', title: 'Plan', busy: true, needs: false, done: false, at: 1 }], push: async (n) => (await new Promise((r) => setTimeout(r, 100)), sent.push((n as any).state), 204) })
+    const token = 'ab'.repeat(40)
+    const p = await paired(t)
+    await p.call('remote:live', 'c1', token)
+    t.phone.event('chat:entry', { chatId: 'c1', entry: { t: 'permission' } })
+    t.phone.event('chat:busy', { chatId: 'c1', busy: false })
+    await t.phone.flush()
+    expect(sent).toEqual(['needs', 'done'])
+    await p.call('remote:live', 'c1', token)
+    t.phone.forget(t.disk().devices[0].id)
+    await t.phone.flush()
+    expect(sent).toEqual(['needs', 'done', 'done'])
+    const back = await paired(t)
+    await back.call('remote:live', 'c1', token)
+    t.phone.configure({ on: false, relay: t.url })
+    await t.phone.flush()
+    expect(sent).toHaveLength(4)
+    t.phone.stop()
+    t.server.stop(true)
   })
 
   it('seals what the agent does for a Live Activity, and falls back to the word at an older gateway', async () => {

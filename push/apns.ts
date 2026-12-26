@@ -32,9 +32,21 @@ export function createApns(key: ApnsKey, hosts = [PRODUCTION, SANDBOX]) {
     sessions.set(host, s)
     return s
   }
-  const post = (host: string, n: Note) =>
+  /** The first push of each connection: Apple takes one at a time until it has checked the token on it, so the others wait for its answer. */
+  const first = new WeakMap<ClientHttp2Session, Promise<unknown>>()
+  const post = async (host: string, n: Note): Promise<{ status: number; reason: string }> => {
+    const s = session(host)
+    const before = first.get(s)
+    if (!before) {
+      const r = ask(s, n)
+      first.set(s, r.catch(() => {}))
+      return r
+    }
+    await before
+    return s.closed || s.destroyed ? post(host, n) : ask(s, n)
+  }
+  const ask = (s: ClientHttp2Session, n: Note) =>
     new Promise<{ status: number; reason: string }>((ok, no) => {
-      const s = session(host)
       const fail = (err: Error) => (s.destroy(), no(err)) // out of the pool: what is tried next gets a new connection
       const r = s.request({
         ':method': 'POST', ':path': `/3/device/${n.token}`,
@@ -49,7 +61,10 @@ export function createApns(key: ApnsKey, hosts = [PRODUCTION, SANDBOX]) {
       r.setTimeout(10_000, () => fail(new Error('timed out')))
       r.on('response', (h) => (status = Number(h[':status'])))
       r.on('data', (b) => (body += b))
-      r.on('end', () => { let reason = ''; try { reason = String(JSON.parse(body).reason ?? '') } catch { /* a success has no body */ } ok({ status, reason }) })
+      r.on('end', () => {
+        if (!status) return fail(new Error('closed')) // Bun ends the stream like this when the connection goes
+        let reason = ''; try { reason = String(JSON.parse(body).reason ?? '') } catch { /* a success has no body */ } ok({ status, reason })
+      })
       r.on('error', fail)
       r.end(JSON.stringify(payload(n)))
     })
