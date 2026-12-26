@@ -64,9 +64,16 @@ it('finds a link’s file in the out folder by name, in a subfolder or with the 
   const outs = [{ name: 'proto/Nova consulta.html' }, { name: 'run1/report.html' }, { name: 'chat1234/Meu plano.md' }, { name: 'other123/secret.md' }]
   call.mockImplementation(async (name) => name === 'desk:dir' ? '/desk' : outs)
   await expect(savedOut('p1', '/repo', '/repo/report.html')).resolves.toBe('/repo/.those-guys/out/run1/report.html')
-  await expect(savedOut('p1', '/repo', '/repo/consulta.html', 'Atualizei Nova consulta.html agora')).resolves.toBe('/repo/.those-guys/out/proto/Nova consulta.html')
+  await expect(savedOut('p1', '/repo', '/repo/consulta.html', 'Atualizei Nova consulta.html')).resolves.toBe('/repo/.those-guys/out/proto/Nova consulta.html')
   await expect(savedOut('p1', '/repo', '/repo/consulta.html', 'outra consulta.html')).resolves.toBeNull()
   // Desk: only the chat's own folder
   await expect(savedOut('quick', '', 'plano.md', 'veja Meu plano.md', 'chat1234-full')).resolves.toBe('/desk/.those-guys/out/chat1234/Meu plano.md')
   await expect(savedOut('quick', '', 'secret.md', '', 'chat1234-full')).resolves.toBeNull()
+})
+
+it('uses only the clicked phrase and avoids guessing between duplicate outputs', async () => {
+  call.mockResolvedValue([{ name: 'a/Old plan.md' }, { name: 'b/New plan.md' }, { name: 'a/x.md' }, { name: 'b/x.md' }])
+  await expect(savedOut('p', '/repo', '/repo/plan.md', 'Old plan.md and New plan.md')).resolves.toBe('/repo/.those-guys/out/b/New plan.md')
+  await expect(savedOut('p', '/repo', '/repo/x.md')).resolves.toBeNull()
+  await expect(savedOut('p', '/repo', '/repo/b/x.md')).resolves.toBe('/repo/.those-guys/out/b/x.md')
 })

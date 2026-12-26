@@ -107,11 +107,17 @@ export function claimArtifact<T extends { file: string; name: string }>(items: T
 }
 export function wanted<T extends { file: string; name: string }>(items: T[], name: string, chatId?: string): T | undefined {
   name = linkPath(name).normalize() // an agent may write it Nova%20consulta.html
-  const exact = items.find((i) => i.file === name)
+  const exact = items.find((i) => i.file.normalize() === name)
   if (exact && (!chatId || name.includes('/'))) return exact
   const scoped = chatId ? items.filter((i) => i.file.startsWith(`${chatId.slice(0, 8)}/`)) : items
-  return scoped.find((i) => i.name === name || i.name.endsWith(`/${name}`) || i.name.split('/').pop()!.startsWith(`${name}.`)) ?? exact
-    ?? scoped.find((i) => i.name.split('/').pop()!.startsWith(`${name} `)) // a name with spaces links only its first word
+  const matches = scoped.filter((i) => i.name.normalize() === name || i.name.normalize().endsWith('/' + name))
+  if (matches.length) return matches.length === 1 ? matches[0] : undefined
+  if (exact) return exact
+  const partial = scoped.filter((i) => {
+    const file = i.name.normalize().split('/').pop()!
+    return file.startsWith(name + '.') || file.startsWith(name + ' ') || i.name.normalize().startsWith(name + ' ')
+  })
+  return partial.length === 1 ? partial[0] : undefined
 }
 
 /** Images pasted into this project's chats (.those-guys/pastes) and files agents saved (.those-guys/out), as a file list with a preview. */

@@ -53,9 +53,12 @@ it('labels image and ZIP links by their action and keeps source links in Code', 
 
 it('links files with accents, spaces and encoded names whole', () => {
   const html = (s: string) => renderToStaticMarkup(<>{prose(s)}</>)
+  expect(html('[site](<https://example.com/a>)')).toContain('href="https://example.com/a"')
+  const decomposed = 'protótipo.html'.normalize('NFD')
+  expect(html(decomposed)).toContain('data-file="' + decomposed + '"')
   expect(html('salvei protótipo.html aqui')).toContain('<a data-file="protótipo.html"')
   expect(html('veja [o protótipo](Nova%20consulta.html)')).toContain('<a data-file="Nova%20consulta.html"')
-  expect(html('veja [o protótipo](<out/Nova consulta.html>).')).toContain('<a data-file="&lt;out/Nova consulta.html&gt;"')
+  expect(html('veja [o protótipo](<out/Nova consulta.html>).')).toContain('<a data-file="out/Nova consulta.html"')
 })
 
 it('keeps parentheses in a Markdown filename and leaves enclosing punctuation outside', () => {

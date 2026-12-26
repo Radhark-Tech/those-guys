@@ -92,7 +92,7 @@ function fileLink(a: HTMLAnchorElement) {
   const full = linux ? wsl + path : relative ? `${root}/${name}` : path
   // a name an agent saved to .those-guys/out ("it's in Artifacts") is there, not at the root
   return {
-    pid, path: full, near: a.parentElement?.textContent ?? '',
+    pid, path: full, near: a.hasAttribute('data-plain') ? (a.previousSibling?.nodeValue ?? '') + f[1] : '',
     home: relative || full.startsWith(`${root}/`) ? get().projects.find((p) => p.id === pid)?.path : undefined,
     ...(pid === QUICK ? { desk: { name: path, root, chatId: (a.closest('[data-chat-id]') as HTMLElement | null)?.dataset.chatId } } : {}),
     out: relative ? `${root}/.those-guys/out/${name}` : undefined,
@@ -157,11 +157,11 @@ const links = (text: string, key = ''): ReactNode[] =>
   text.split(URL_RE).map((p, i) => (i % 2 ? <a key={key + i} href={p} title={kbd(t('⌘-click to open'))}>{p}</a> : p))
 
 /** Known file paths (optionally :line[:col]) become links, opened by type. */
-const FILE_RE = /(?<![\p{L}\p{N}_/.@-])((?:\.{0,2}\/)?(?:[\p{L}\p{N}_@.-]+\/)*[\p{L}\p{N}_@-][\p{L}\p{N}_@.-]*\.(?:tsx?|jsx?|mjs|cjs|json|jsonl|mdx?|css|scss|html?|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|ya?ml|toml|sql|txt|csv|env|xml|svg|lock|png|jpe?g|gif|webp|bmp|ico|avif|zip|tar|gz|tgz|bz2|xz|7z|rar|pdf|docx?|xlsx?|pptx?|odt|ods|odp|mp4|webm|mov|m4v|mp3|wav|ogg|flac|m4a)(?::\d+(?::\d+)?)?)(?![\p{L}\p{N}_/])/gu
+const FILE_RE = /(?<![\p{L}\p{M}\p{N}_/.@-])((?:\.{0,2}\/)?(?:[\p{L}\p{M}\p{N}_@.-]+\/)*[\p{L}\p{M}\p{N}_@-][\p{L}\p{M}\p{N}_@.-]*\.(?:tsx?|jsx?|mjs|cjs|json|jsonl|mdx?|css|scss|html?|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|ya?ml|toml|sql|txt|csv|env|xml|svg|lock|png|jpe?g|gif|webp|bmp|ico|avif|zip|tar|gz|tgz|bz2|xz|7z|rar|pdf|docx?|xlsx?|pptx?|odt|ods|odp|mp4|webm|mov|m4v|mp3|wav|ogg|flac|m4a)(?::\d+(?::\d+)?)?)(?![\p{L}\p{M}\p{N}_/])/gu
 const fileTitle = (p: string) => IMAGE.test(p) ? t('Open image') : ARCHIVE.test(p) ? t('Download') : DOCUMENT.test(p) ? t('Open') : (HTML.test(p) ? t('Open in browser\nRight-click to open in Code') : t('Open in Code'))
 const files = (text: string, key = ''): ReactNode[] =>
   text.split(/(\bArtifacts\b(?: \(`?[^)`\n]+`?\))?)/g).flatMap((part, j) => j % 2 ? [part] :
-    part.split(FILE_RE).map((p, i) => (i % 2 && !(p.includes('.those-guys/out/') && (IMAGE.test(p) || ARCHIVE.test(p) || DOCUMENT.test(p))) ? <a key={`${key}${j}-${i}`} data-file={p} title={fileTitle(p)}>{p}</a> : p)))
+    part.split(FILE_RE).map((p, i) => (i % 2 && !(p.includes('.those-guys/out/') && (IMAGE.test(p) || ARCHIVE.test(p) || DOCUMENT.test(p))) ? <a key={`${key}${j}-${i}`} data-file={p} title={fileTitle(p)} data-plain="">{p}</a> : p)))
 
 /** A file agents saved (any type: the code ones are already file links) and the word Artifacts, with the file named in parentheses after it if any: they open Artifacts there. */
 const ART_RE = /(?:[^\s`'"()<>]*\/)?\.those-guys\/out\/([^\s`'"()<>]*[^\s`'"()<>.,;:!?])|\bArtifacts\b(?: \(`?([^)`\n]+?)`?\))?/g
@@ -187,6 +187,7 @@ const inline = (text: string): ReactNode[] =>
     if (p.startsWith('`') && p.endsWith('`')) return <code key={i}>{rich(p.slice(1, -1), `${i}-`)}</code>
     if (p.startsWith('**') && p.endsWith('**')) return <b key={i}>{rich(p.slice(2, -2), `${i}-`)}</b>
     const m = i % 2 ? /^\[([^\]]+)\]\((.+)\)$/.exec(p) : null
+    if (m) m[2] = m[2].replace(/^<(.*)>$/, '$1')
     if (m && m[2].startsWith('meeting:')) return <a key={i} className="mcite" data-meeting={m[2].slice(8)} title={t('Open the meeting there')}>{m[1]}</a>
     // Codex cites files as [name](/abs/path:12)
     if (m) return /^https?:/.test(m[2]) ? <a key={i} href={m[2]} title={`${m[2]}\n${kbd(t('⌘-click to open'))}`}>{m[1]}</a> : <a key={i} data-file={m[2]} title={`${m[2]}\n${fileTitle(m[2])}`}>{m[1]}</a>

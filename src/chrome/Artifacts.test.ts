@@ -22,3 +22,13 @@ it('selects a file whose name the link wrote encoded or cut at its first space',
   expect(wanted(spaced, 'Nova%20consulta.html')?.file).toBe('proto/Nova consulta.html')
   expect(wanted(spaced, 'Nova')?.file).toBe('proto/Nova consulta.html')
 })
+
+it('matches decomposed accents and only expands a unique partial name', () => {
+  const files = ['a/Próxima versão.pdf', 'b/Próxima edição.pdf'].map((path) => {
+    const file = path.normalize('NFD')
+    return { file, name: file }
+  })
+  expect(wanted(files, 'Próxima')).toBeUndefined()
+  expect(wanted(files, 'a/Próxima')).toBe(files[0])
+  expect(wanted(files, 'Próxima%20edição.pdf')).toBe(files[1])
+})

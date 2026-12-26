@@ -63,7 +63,14 @@ export async function savedOut(pid: string, root: string, path: string, near = '
   const all = await call('chats:out', pid).catch(() => [])
   const outs = pid !== QUICK ? all : chatId ? all.filter((o) => o.name.startsWith(`${chatId.slice(0, 8)}/`)) : []
   const base = (o: { name: string }) => o.name.split('/').pop()!.normalize()
-  const hit = outs.find((o) => base(o) === name) ?? outs.find((o) => base(o).endsWith(` ${name}`) && near.normalize().includes(base(o)))
+  const target = path.replaceAll('\\', '/').normalize()
+  const context = near.normalize()
+  const matches = outs.filter((o) => base(o) === name)
+  const qualified = matches.filter((o) => o.name.includes('/') && ('/' + target).endsWith('/' + o.name.normalize()))
+  const completed = outs.filter((o) => base(o).endsWith(' ' + name) && context.endsWith(base(o)))
+  const candidates = qualified.length ? qualified : completed.length ? completed : matches
+  // A bare filename cannot distinguish two runs. Never silently open the newest copy.
+  const hit = candidates.length === 1 ? candidates[0] : undefined
   return hit ? `${pid === QUICK ? await call('desk:dir') : root}/.those-guys/out/${hit.name}` : null
 }
 
