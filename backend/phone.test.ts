@@ -399,7 +399,13 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     const relay = createRelay()
     const server = Bun.serve({ port: 0, fetch: relay.fetch, websocket: relay.websocket })
     const slow = await throttle(server.port, 16e6)
-    for (const [mine, theirs] of [[server.port, slow.port], [slow.port, server.port]]) {
+    // Bun 1.3.2 (CI's) always says a client socket has nothing left to send, so there the computer can't tell a slow line from a dead one
+    const probe = new WebSocket(`ws://127.0.0.1:${slow.port}/d`)
+    await new Promise((r) => (probe.onopen = r))
+    probe.send(new Uint8Array(8e6))
+    const tells = probe.bufferedAmount > 0
+    probe.close()
+    for (const [mine, theirs] of [[server.port, slow.port], ...(tells ? [[slow.port, server.port]] : [])]) {
       const t = setup({}, { asset: async () => new Uint8Array(size), heartbeat: 250 })
       t.phone.configure({ on: true, relay: `http://127.0.0.1:${mine}` })
       const p = await paired(t, `http://127.0.0.1:${theirs}`)

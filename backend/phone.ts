@@ -236,7 +236,7 @@ export function createPhone(deps: PhoneDeps) {
     clearInterval(beat)
     beat = setInterval(() => {
       if (sock !== ws) return clearInterval(beat)
-      if (sock.bufferedAmount < left) heard = Date.now() // still sending a big file, with the pings queued behind it
+      if (sock.bufferedAmount < left) heard = Date.now() // still sending a big file, with the pings queued behind it (Bun 1.3.2 always says 0, 1.4.4 doesn't)
       left = sock.bufferedAmount
       if (Date.now() - heard > (deps.heartbeat ?? HEARTBEAT) * 2.5) return dead()
       if (sock.readyState === 1) sock.send(JSON.stringify({ t: 'ping' }))
