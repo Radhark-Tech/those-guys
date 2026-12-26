@@ -943,7 +943,7 @@ function BuildChat({ f, upd, put, saved, isNew, ask }: { f: Workflow; upd: (p: P
     return a && a.account.provider !== 'antigravity' ? f.model : defaultModel(NO_AGY)
   })
   const end = useRef<HTMLDivElement>(null)
-  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [msgs.length, busy])
+  useEffect(() => void end.current?.scrollIntoView({ block: 'end' }), [msgs.length, busy]) // void: new Chrome returns a promise, and React would call it as the cleanup
   const send = async (say: string) => {
     if (!say.trim() || busy) return
     if (!model) return toast(t('Pick an agent to build with.'))
