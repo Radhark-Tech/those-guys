@@ -1422,6 +1422,7 @@ export function onEvent(channel: string, payload: any) {
   else if (channel === 'cal:home') set({ view: 'meetings', meetSel: { id: null } })
   else if (channel === 'quick:changed') void refreshQuick()
   else if (channel === 'phone:opened') void keepInSessions(payload) // a chat started from Phone access: in the sidebar, the window stays where it is
+  else if (channel === 'phone:reopened') { if (!get().projects.some((p) => p.id === payload.id)) set({ projects: [...get().projects, payload] }) }
   else if (channel === 'phone:favorite') void favoriteChat(payload.meta, payload.on)
   else if (channel === 'phone:changed') void loadWs(payload.meta.projectId).then(() => followMeta(payload.meta, payload.was)) // in a project not loaded here, chat:meta found no session to change
   else if (channel === 'phone:state') set({ phone: payload })

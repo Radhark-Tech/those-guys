@@ -33,6 +33,8 @@ export interface PhoneState {
 }
 export interface RemoteFile { pid: string; name: string; ts: number; size: number }
 /** `fav`: a favorite here (its session's star, a Desk chat's pin); missing from a computer that doesn't tell. */
+/** A project closed on the computer, with the chats it keeps. */
+export interface RemoteClosed { id: string; name: string; color: string; closedAt: number; chats: { id: string; title: string; at: number }[] }
 export interface RemoteChat { id: string; projectId: string; title: string; busy: boolean; needs: boolean; done: boolean; doing?: string; at: number; model?: ModelChoice; fav?: boolean }
 
 /** A web server a project runs on this computer. `page`: it answers with a page to look at, not only an API. */
@@ -105,6 +107,10 @@ export interface PhoneDeps {
   look?: () => { mode: 'auto' | 'light' | 'dark'; light?: string; dark?: string }
   /** The agent accounts and their models, for the phone's model picker. */
   models?: () => RemoteAccount[]
+  /** The closed projects whose folder is still there, the last closed first. */
+  closed?: () => RemoteClosed[]
+  /** Opens a closed project again, as its Closed button does. */
+  reopen?: (id: string) => void
   /** A copy of a chat, to take another way from here. */
   fork?: (id: string) => ChatMeta
   /** What the person wrote before, the newest first. */
@@ -404,7 +410,7 @@ export function createPhone(deps: PhoneDeps) {
         return deps.saveFile(pid, name, data)
       }
       case 'remote:chats':
-        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '', host: deps.host?.() ?? '', look: deps.look?.(), v: 3 } // v: 2 has remote:day, remote:usage and a model for a new chat; 3 has chats:file, chats:title, chats:schedule, chats:commands, remote:fork, remote:prompts and remote:fast
+        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '', host: deps.host?.() ?? '', look: deps.look?.(), v: 4 } // v: 2 has remote:day, remote:usage and a model for a new chat; 3 has chats:file, chats:title, chats:schedule, chats:commands, remote:fork, remote:prompts and remote:fast
       case 'remote:needs':
         return deps.chats().filter((c) => c.needs).map((c) => ({ chat: c.id, prompts: openPrompts(deps.entries?.(c.id) ?? []) })).filter((n) => n.prompts.length)
       case 'remote:search': {
@@ -473,6 +479,16 @@ export function createPhone(deps: PhoneDeps) {
         if (!deps.chats().some((c) => c.id === id)) throw new Error('remote:fork: unknown chat')
         if (!deps.fork) throw new Error('remote:fork: not supported')
         return deps.fork(id)
+      }
+      case 'remote:closed':
+        if (args.length) throw new Error('remote:closed: bad arguments')
+        return deps.closed?.() ?? []
+      case 'remote:reopen': {
+        const [id] = args
+        if (args.length !== 1 || !str(id, 200)) throw new Error('remote:reopen: bad arguments')
+        if (!deps.reopen || !deps.closed?.().some((p) => p.id === id)) throw new Error('remote:reopen: unknown project')
+        deps.reopen(id)
+        return null
       }
       case 'remote:prompts':
         return (await deps.prompts?.()) ?? []

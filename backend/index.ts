@@ -27,7 +27,7 @@ import * as workflows from './workflows'
 import * as loops from './loops'
 import * as sessionLoops from './sessionLoops'
 import { battery } from './battery'
-import { MAX_ASSET, createPhone, type PhoneFile, type RemoteChat } from './phone'
+import { MAX_ASSET, createPhone, type PhoneFile, type RemoteChat, type RemoteClosed } from './phone'
 import { dayStart, eventsOf, favoritesOf, nextOf, promptsOf, sessionsOf, turnReader, usageOf } from './day'
 import * as inbox from './inbox'
 import * as brain from './brain'
@@ -804,6 +804,16 @@ function remoteChats(): RemoteChat[] {
     .filter((c, i) => i < 200 || c.fav)
 }
 
+/** A phone's Archived: the projects closed here whose folder is still there, the last closed first, with the chats a phone would list were they open. */
+function remoteClosed(): RemoteClosed[] {
+  const at = (id: string) => { try { return statSync(chats.chatLogFile(id)).mtimeMs } catch { return 0 } }
+  const all = chats.allChats().filter((m) => !m.workflowId && !m.pr && !m.lead && !m.loop && !m.followUp)
+  return projects.filter((p) => p.closed && existsSync(p.path))
+    .sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))
+    .slice(0, 100)
+    .map((p) => ({ id: p.id, name: p.name, color: p.color, closedAt: p.closedAt ?? 0, chats: all.filter((m) => m.projectId === p.id).map((m) => ({ id: m.id, title: m.title, at: at(m.id) })).sort((a, b) => b.at - a.at).slice(0, 100) }))
+}
+
 /** What the agents wrote in the last two weeks, from the chats' own logs: a log is read again only once it changed, and phones asking together share one answer. */
 const readTurns = turnReader((file) => { const s = statSync(file, { throwIfNoEntry: false }); return { at: s?.mtimeMs ?? 0, size: s?.size ?? 0 } }, (file) => readFile(file, 'utf8'))
 /** What the person wrote in the chats a phone lists, worked in this month. Kept half a minute: every call reads each of those logs whole. */
@@ -929,6 +939,12 @@ const phone = createPhone({
   models: () => {
     const fast = !!getPrefs().codexFast
     return accounts.listAccounts().map((a) => ({ id: a.id, label: a.label, provider: a.provider, models: modelsFor(a).map(({ id, label, efforts, description, supportsFast }) => ({ id, label, efforts, about: description, ...(a.provider === 'codex' && supportsFast ? { fast } : {}) })) }))
+  },
+  closed: remoteClosed,
+  reopen: (id) => {
+    const p = openPath(projects.find((x) => x.id === id)!.path)
+    reloadProjects()
+    chats.sendTo('app', 'phone:reopened', p) // among the window's projects, and the window stays where it is
   },
   fork: (id) => {
     const meta = chats.forkChat(id)

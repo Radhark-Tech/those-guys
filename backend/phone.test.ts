@@ -343,7 +343,7 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     await until(() => !!state()?.pending)
     phone.confirm(state()!.pending!.reqId, true)
     const p = await client
-    expect((await p.call('remote:chats')).v).toBe(3)
+    expect((await p.call('remote:chats')).v).toBe(4)
     expect((await p.call('remote:day')).sessions[0].name).toBe('Main')
     expect((await p.call('remote:usage')).usual).toBe(0)
     await p.call('remote:newChat', 'p1', 'hi', [], { accountId: 'acc', model: 'm1', effort: 'low', extra: 'x' })
@@ -579,9 +579,10 @@ describe('relay address', () => {
   })
 
   it('renames and forks a chat it knows, lists past prompts and turns fast mode on, each checked first', async () => {
-    const did: unknown[] = []
+    const did: unknown[] = [], reopened: string[] = []
     const { server, url, phone, calls, state } = setup({}, {
       chats: () => [{ id: 'c1', projectId: 'p1', title: 'Old', busy: false, needs: false, done: false, at: 1 }],
+      closed: () => [{ id: 'old', name: 'old', color: '--db', closedAt: 5, chats: [{ id: 'o1', title: 'Before', at: 4 }] }], reopen: (id) => void reopened.push(id),
       fork: (id) => ({ id: `${id}-copy` }) as any, prompts: async () => ['fix it'], fast: (on) => void did.push(on),
     })
     await until(() => state()?.status === 'online')
@@ -590,12 +591,18 @@ describe('relay address', () => {
     await until(() => !!state()?.pending)
     phone.confirm(state()!.pending!.reqId, true)
     const p = await client
-    expect((await p.call('remote:chats')).v).toBe(3)
+    expect((await p.call('remote:chats')).v).toBe(4)
     await p.call('chats:title', 'c1', '  New\n name ')
     expect(calls).toEqual([['chats:title', ['c1', 'New name']]])
     for (const bad of [['c1'], ['c1', ' '], ['c1', 'x'.repeat(141)], ['c1', 'a', 'b']]) await expect(p.call('chats:title', ...bad)).rejects.toThrow('bad arguments')
     await expect(p.call('chats:title', 'nope', 'A name')).rejects.toThrow('unknown chat')
     expect(await p.call('remote:fork', 'c1')).toEqual({ id: 'c1-copy' })
+    // the closed projects, and one of them opened again: only one that is closed
+    expect(await p.call('remote:closed')).toEqual([{ id: 'old', name: 'old', color: '--db', closedAt: 5, chats: [{ id: 'o1', title: 'Before', at: 4 }] }])
+    await p.call('remote:reopen', 'old')
+    expect(reopened).toEqual(['old'])
+    await expect(p.call('remote:reopen', 'p1')).rejects.toThrow('unknown project')
+    for (const bad of [[], [1], ['old', 'x']]) await expect(p.call('remote:reopen', ...bad)).rejects.toThrow('bad arguments')
     await expect(p.call('remote:fork', 'nope')).rejects.toThrow('unknown chat')
     expect(await p.call('remote:prompts')).toEqual(['fix it'])
     await p.call('remote:fast', true)
