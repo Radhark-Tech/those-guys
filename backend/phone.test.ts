@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createPhone, findSaid, openPrompts, validRelay, type PhoneFile, type PhoneState } from './phone'
 import { createRelay } from '../relay/relay'
-import { Inbox, b64, newIdentity, openPushId, phoneHandshake, phoneIdOf, randomBytes, relayProof, type Channel, type Identity } from '../shared/phone'
+import { Inbox, b64, newIdentity, openLiveNote, openPushId, phoneHandshake, phoneIdOf, randomBytes, relayProof, type Channel, type Identity } from '../shared/phone'
 import { fromWire, toWire } from '../shared/wire'
 
 const Bun = (globalThis as any).Bun
@@ -539,7 +539,52 @@ describe('relay address', () => {
     entry('turn_end') // a turn's end isn't the chat's, and a chat stopped by hand has none
     phone.event('chat:busy', { chatId: 'c1', busy: false })
     entry('permission')
+    await until(() => sent.length === 3)
     expect(sent).toEqual(['needs', 'working', 'done'].map((state) => ({ token, type: 'live', state })))
+    p.ws.close()
+    phone.stop()
+    server.stop(true)
+  })
+
+  it('seals what the agent does for a Live Activity, and falls back to the word at an older gateway', async () => {
+    const sent: any[] = []
+    let old = false
+    let log: any[] = [{ t: 'user', text: 'go' }]
+    const { server, url, phone, state } = setup({}, { liveEvery: 20, chats: () => [{ id: 'c1', projectId: 'p1', title: 'Secret plan', busy: true, needs: false, done: false, at: 1 }], entries: () => log, push: async (n) => (sent.push(n), old && 'note' in n ? 400 : 204) })
+    await until(() => state()?.status === 'online')
+    const [deviceId, secret] = (await phone.pair()).link!.url.split('#')[1].split('.')
+    const client = phoneClient(url, deviceId, await newIdentity(false), { secret, name: 'Pixel' })
+    await until(() => !!state()?.pending)
+    phone.confirm(state()!.pending!.reqId, true)
+    const p = await client
+    const token = 'ab'.repeat(40)
+    const key = b64(randomBytes(32))
+    await expect(p.call('remote:live', 'c1', token, 'short')).rejects.toThrow('bad arguments')
+    await p.call('remote:live', 'c1', token, key)
+    const add = (e: any) => (log = [...log, e], phone.event('chat:entry', { chatId: 'c1', entry: e }))
+    add({ t: 'tool_start', id: '1', name: 'Bash', summary: 'npm test' })
+    await until(() => sent.length === 1)
+    expect(sent[0]).toMatchObject({ token, type: 'live', state: 'working', quiet: true })
+    expect(JSON.stringify(sent[0])).not.toContain('npm')
+    expect(await openLiveNote(key, sent[0].note)).toEqual({ k: 'run', a: 'npm test' })
+    add({ t: 'tool_start', id: '2', name: 'Bash', summary: 'npm test' }) // nothing new to show
+    await new Promise((r) => setTimeout(r, 60))
+    expect(sent).toHaveLength(1)
+    old = true
+    add({ t: 'permission', reqId: 'r', tool: 'Bash', summary: 'rm x' })
+    await until(() => sent.length === 3)
+    expect(sent[1].note).toBeTruthy()
+    expect(sent[2]).toEqual({ token, type: 'live', state: 'needs' })
+    old = false
+    add({ t: 'permission', reqId: 'r2', tool: 'Bash', summary: 'rm y' })
+    await until(() => sent.length === 4)
+    add({ t: 'permission_done', reqId: 'r2', decision: 'allow' }) // the other one still waits
+    await until(() => sent.length === 5)
+    expect(sent[4]).toMatchObject({ state: 'needs', quiet: true })
+    expect(await openLiveNote(key, sent[4].note)).toMatchObject({ k: 'ok', c: 'rm x' })
+    add({ t: 'tool_start', id: '3', name: 'Read', summary: 'a.ts' }) // still waits on someone
+    await new Promise((r) => setTimeout(r, 60))
+    expect(sent).toHaveLength(5)
     p.ws.close()
     phone.stop()
     server.stop(true)

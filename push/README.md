@@ -6,11 +6,11 @@ Tells the iOS app that a chat needs its owner, or that a turn ended. Apple takes
 
 A computer sends three things: the phone's push token, `needs` or `done`, and an id. The id is the chat's, with its title, encrypted with a key only that phone and computer have, and always the same length. The app opens it on the phone to name the chat; the rest of the words are in the app too. No title, project or message reaches the gateway or Apple in a form they can read.
 
-For a Live Activity it sends that activity's own token, `live`, and one word: `working`, `needs` or `done`; the gateway adds the time. The title and project it shows never leave the phone.
+For a Live Activity it sends that activity's own token, `live`, and one word: `working`, `needs` or `done`; the gateway adds the time. With it goes a note: the agent's step, file, command or question, encrypted with a key the phone made for that activity, and always the same length. The title it shows never leaves the phone.
 
 What they do learn: that a phone was notified, when, and from which address. The gateway stores nothing and never logs a token.
 
-`POST /v1/push` with `{"token", "type", "id"}`, or `{"token", "type": "live", "state"}`, and nothing else answers:
+`POST /v1/push` with `{"token", "type", "id"}`, or `{"token", "type": "live", "state"}` with an optional `note` (and `quiet` when only the note is new), and nothing else answers:
 
 | Status | Meaning |
 | --- | --- |
