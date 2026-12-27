@@ -142,7 +142,7 @@ export interface PhoneDeps {
 }
 
 /** Passed straight to the window's own handlers. */
-export const PASS = new Set<CallName>(['chats:get', 'chats:send', 'chats:steer', 'chats:schedule', 'chats:commands', 'chats:interrupt', 'chats:permission', 'chats:answer', 'chats:plan', 'chats:model', 'limits:get', 'limits:refresh', 'meetings:list', 'meetings:get', 'tasks:list', 'tasks:issues', 'tasks:mark', 'tasks:edit', 'meetings:done'])
+export const PASS = new Set<CallName>(['chats:get', 'chats:send', 'chats:steer', 'chats:schedule', 'chats:queue', 'chats:unqueue', 'chats:commands', 'chats:interrupt', 'chats:permission', 'chats:answer', 'chats:plan', 'chats:model', 'limits:get', 'limits:refresh', 'meetings:list', 'meetings:get', 'tasks:list', 'tasks:issues', 'tasks:mark', 'tasks:edit', 'meetings:done'])
 /** Events a phone hears; `chat:entry` only for the chat it watches, or when a chat needs someone or ends a turn. */
 const EVENTS = new Set(['look:changed', 'limits', 'chat:busy', 'chat:meta', 'chat:error', 'chat:reload', 'quick:changed', 'meetings:changed', 'day:changed', 'favorites:changed'])
 /** The largest file a phone opens: it crosses in 256 KiB records. */
@@ -395,7 +395,7 @@ export function createPhone(deps: PhoneDeps) {
 
   async function run(s: Session, name: string, args: unknown[]): Promise<unknown> {
     if (PASS.has(name as CallName)) {
-      if (['chats:send', 'chats:steer', 'chats:schedule', 'chats:model', 'chats:commands'].includes(name) && deps.archived?.(String(args[0])))
+      if (['chats:send', 'chats:steer', 'chats:schedule', 'chats:queue', 'chats:unqueue', 'chats:model', 'chats:commands'].includes(name) && deps.archived?.(String(args[0])))
         throw new Error(t('Reopen the project on your computer first.'))
       return deps.call(name as CallName, args)
     }
@@ -418,7 +418,7 @@ export function createPhone(deps: PhoneDeps) {
         return deps.saveFile(pid, name, data)
       }
       case 'remote:chats':
-        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '', host: deps.host?.() ?? '', look: deps.look?.(), v: 4 } // v: 2 has remote:day, remote:usage and a model for a new chat; 3 has chats:file, chats:title, chats:schedule, chats:commands, remote:fork, remote:prompts and remote:fast; 4 has remote:closed and remote:reopen
+        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '', host: deps.host?.() ?? '', look: deps.look?.(), v: 5 } // v: 2 has remote:day, remote:usage and a model for a new chat; 3 has chats:file, chats:title, chats:schedule, chats:commands, remote:fork, remote:prompts and remote:fast; 4 has remote:closed and remote:reopen; 5 has chats:queue and chats:unqueue
       case 'remote:needs':
         return deps.chats().filter((c) => c.needs).map((c) => ({ chat: c.id, prompts: openPrompts(deps.entries?.(c.id) ?? []) })).filter((n) => n.prompts.length)
       case 'remote:search': {

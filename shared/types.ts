@@ -371,6 +371,10 @@ export interface ChatMeta {
   meetingsAsk?: { scope: string; ids: string[]; all?: true }
   /** A prompt set to send later (the composer's Send later): at `at` (ms), sent as a normal message. */
   scheduled?: { text: string; images?: string[]; at: number }
+  /** Sent one by one, each once the agent is done with the last (Tab in the composer, "When it's done" on the phone). */
+  queue?: { id: string; text: string; images?: string[] }[]
+  /** The turn is over but the queue waits for the user: the agent asked something, was stopped, or failed. */
+  held?: 'ask' | 'stop' | 'error'
   /** Prompts Claude scheduled in this chat with /loop (CronCreate, or ScheduleWakeup's `at`): the app sends each as a message when due and the chat is idle. */
   crons?: ChatCron[]
   goal?: Goal

@@ -397,7 +397,7 @@ export function forkChat(id: string, note?: string): ChatMeta {
     const p = getAccount(acct)?.provider
     if (p === 'claude' || p === 'codex') sessions[acct] = { id: s.id, seenUpTo: Math.min(s.seenUpTo, end), fork: true }
   }
-  const { scheduled, done, lead, pastTeam, ...rest } = src // a worker's copy is a chat of its own
+  const { scheduled, queue, held, done, lead, pastTeam, ...rest } = src // a worker's copy is a chat of its own
   const meta: ChatMeta = { ...rest, id: randomUUID(), title: t('{title} (fork)', { title: src.title }), sessions }
   if (meta.team) meta.team = { ...meta.team, chats: {} } // its workers start afresh: the ones it names are the original's
   all()[meta.id] = meta
@@ -798,7 +798,7 @@ async function deleteOwned(pid: string, owned: () => string[]) {
     finish()
     for (const id of ids) {
       deleting.delete(id)
-      if (all()[id]) arm(id)
+      if (all()[id]) (arm(id), hold(id))
       else {
         logs.delete(id)
         runLogs.delete(id)
@@ -820,9 +820,9 @@ export function endChats(ids: string[]) {
 /** Done stops the agent too: a chat nobody can see anymore must not keep working or asking for permissions. */
 export function markDone(id: string) {
   interrupt(id)
-  clearTimeout(timers.get(id)) // a prompt set for later must not bring it back
+  clearTimeout(timers.get(id)) // a prompt set for later must not bring it back, nor a queued one
   timers.delete(id)
-  if (all()[id]) update(id, { done: true, scheduled: undefined })
+  if (all()[id]) update(id, { done: true, scheduled: undefined, queue: undefined, held: undefined })
   const team = all()[id]?.team
   if (!team) return
   Object.values(team.chats).forEach(markDone) // an orchestrator's workers go with it
@@ -924,7 +924,7 @@ export async function chatTask(id: string, f: (k: Task) => Promise<void>) {
     try {
       if (ctrl.signal.aborted) say('Interrupted.')
     } finally {
-      try { send('chat:busy', { chatId: id, busy: false }) } finally { run.finish() }
+      try { idle(id) } finally { run.finish() }
     }
   }
 }
@@ -978,6 +978,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const meta = all()[id]
   const account = meta && getAccount(meta.model.accountId)
   if (!meta || !account) return send('chat:error', { chatId: id, text: t('That account no longer exists. Pick another model.') })
+  if (meta.held && !opts.raw) update(id, { held: undefined }) // answered: the queue goes on once this turn is done
   if (account.provider === 'antigravity' && (meta.pr || meta.ask)) return send('chat:error', { chatId: id, text: t("Antigravity isn't available in Review. Pick another agent.") }) // a Review chat switched to agy, or made on it before
   if (!opts.raw && (account.provider === 'claude' || account.provider === 'codex') && /^\/mcp\b/.test(text.trim())) return mcpCommand(id, account)
   // Claude Code's /autofix-pr is the app's /ship:steward
@@ -994,7 +995,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       return await sendMessage(id, text, opts) // starts its run before the finally below: busy never drops in between
     } finally {
       starting.delete(id)
-      if (!running.has(id)) send('chat:busy', { chatId: id, busy: false }) // it never started a run: the renderer may send the next
+      if (!running.has(id)) idle(id) // it never started a run: the next may go
     }
   }
   let cwd: string
@@ -1087,7 +1088,8 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   const busy = (value: boolean) => {
     if (!run || run.busy === value) return
     run.busy = value
-    send('chat:busy', { chatId: id, busy: value })
+    if (value) send('chat:busy', { chatId: id, busy: true })
+    else idle(id)
     if (meta.workflowId || meta.followUp) send('workflows:changed', null)
   }
   const emit = (e: AgentEvent) => {
@@ -1274,9 +1276,9 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       // so the next turn hands it the missed context again (a repeat beats a silent gap). A command turn carried no pack either.
       delivered()
     } finally {
-      // An implement turn follows: stay busy so the renderer keeps its queue until that turn ends (else a queued message races it and is lost)
-      // nor while a queued message restarts the connection: the renderer would send the next one into this one's turn, and lose it
-      try { if (!((handoff || implement) && !ctrl.signal.aborted) && !starting.has(id)) send('chat:busy', { chatId: id, busy: false }) } finally { run?.finish() }
+      // An implement turn follows: stay busy so the queue waits until that turn ends (else a queued message races it and is lost)
+      // nor while a message restarts the connection: the next one would go into this one's turn, and be lost
+      try { if (!((handoff || implement) && !ctrl.signal.aborted) && !starting.has(id)) idle(id) } finally { run?.finish() }
     }
   }
   if ((handoff || implement) && !ctrl.signal.aborted) {
@@ -1284,7 +1286,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       if (handoff) setModel(id, handoff)
       await sendMessage(id, 'Implement the approved plan above.', { parentRun: facts?.id, workflow: opts.workflow })
     } finally {
-      if (!running.has(id)) send('chat:busy', { chatId: id, busy: false }) // the turn never started, or it's over
+      if (!running.has(id)) idle(id) // the turn never started, or it's over
     }
     return
   }
@@ -1302,6 +1304,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
  */
 /** For fire-and-forget callers (IPC, MCP): a failure shows in the chat instead of vanishing as an unhandled rejection. */
 export const sendSafe = (id: string, text: string, images?: string[], typed?: boolean) => void sendMessage(id, text, { images, typed }).catch((err) => send('chat:error', { chatId: id, text: err?.message ?? String(err) }))
+  .then(() => isCmd(text) && drain(id)) // a command may start no turn, whose end would send the next in the queue
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
 /** Send later: keeps the prompt on the chat (so it outlives a restart) and sends it at `at`; `at` 0 cancels. */
 export function schedule(id: string, at: number, text = '', images?: string[]) {
@@ -1325,8 +1328,65 @@ function arm(id: string) {
     sendSafe(id, s.text, s.images, true) // the user wrote it, to go later
   }, Math.min(Math.max(0, s.at - Date.now()), 2 ** 31 - 1)))
 }
-/** At launch: each chat's prompt set for later, one that came due while the app was closed goes now. */
-export const armSchedules = () => Object.keys(all()).forEach(arm)
+/** At launch: each chat's prompt set for later, one that came due while the app was closed goes now. A queue the app closed on waits for the user. */
+export const armSchedules = () => Object.keys(all()).forEach((id) => (arm(id), hold(id)))
+
+/* ---------- the queue: messages that wait for the agent to be done ---------- */
+
+/** How a queued message goes in, as if typed now. index.ts sets it: a loop's run and the window's own commands take some. */
+let typed = (id: string, text: string, images?: string[]) => sendSafe(id, text, images, true)
+export const onTyped = (f: typeof typed) => void (typed = f)
+
+/** Ends in a question: its last line does, or the one over the options it lists last (a heading there, "What changed?", asks nothing). */
+export function asksYou(text: string) {
+  const lines = text.trim().split('\n').filter((l) => l.trim())
+  const q = (l = '') => /[?？][\s"'”’»)\]*_`]*$/.test(l)
+  const over = lines.findLast((l) => !/^\s*([-*•]|\d{1,2}[.)]|[a-z][.)])\s/i.test(l))
+  return q(lines.at(-1)) || (q(over) && !/^\s*(#|\*\*)/.test(over!))
+}
+/** Why the queue waits though the turn is over, read off the log's end. */
+export function heldBy(log: LogEntry[]): ChatMeta['held'] {
+  const answered = new Set<string>()
+  for (let i = log.length - 1; i >= 0; i--) {
+    const e = log[i]
+    if (e.t === 'text') return asksYou(e.text) ? 'ask' : undefined
+    if (e.t === 'error') return 'error'
+    if (e.t === 'notice' && e.text === 'Interrupted.') return 'stop'
+    if (e.t === 'question' && !answered.has(e.reqId)) return 'ask'
+    if (e.t === 'question_done' && (e.answers || e.discarded)) answered.add(e.reqId) // null and not discarded: the turn ended on it
+    if (e.t === 'user' && !isCmd(e.text)) return // a command answers nothing
+  }
+}
+const hold = (id: string) => { if (all()[id]?.queue?.length && !all()[id].held) update(id, { held: 'stop' }) }
+
+/** The chat's turn is over: says so, and the next queued message goes once what follows a turn (a hand-off) has had its go. */
+function idle(id: string) {
+  send('chat:busy', { chatId: id, busy: false })
+  if (all()[id]?.queue?.length) setTimeout(() => drain(id))
+}
+function drain(id: string) {
+  const meta = all()[id]
+  if (!meta?.queue?.length || isBusy(id) || meta.team?.paused) return // a paused orchestrator holds its queue until Resume
+  const held = getAccount(meta.model.accountId) ? heldBy(logOf(id)) : 'error'
+  if (held) return void (held !== meta.held && update(id, { held }))
+  const [next, ...rest] = meta.queue
+  update(id, { queue: rest.length ? rest : undefined, held: undefined })
+  typed(id, next.text, next.images)
+}
+/** Sends `text` once the agent is done, now if it is. */
+export function queue(id: string, text: string, images?: string[]) {
+  const meta = all()[id]
+  if (!meta || deleting.has(id) || (!text.trim() && !images?.length)) return
+  if (!isBusy(id) && !meta.queue?.length) return typed(id, text, images)
+  update(id, { queue: [...(meta.queue ?? []), { id: randomUUID(), text, ...(images?.length && { images }) }] })
+}
+/** Takes a message off the queue; false when it went already, so nobody sends it twice. */
+export function unqueue(id: string, item: string) {
+  const was = all()[id]?.queue ?? [], rest = was.filter((m) => m.id !== item)
+  if (rest.length === was.length) return false
+  update(id, rest.length ? { queue: rest } : { queue: undefined, held: undefined })
+  return true
+}
 export const compactSafe = (id: string) => void compact(id).catch((err) => send('chat:error', { chatId: id, text: err?.message ?? String(err) }))
 
 const BRIEF = 'You hand a coding task over to a fresh session of yourself that will see none of this chat, only what you write. From the chat below, write the brief it starts from, in markdown, with these bold labels and nothing else:\n' +
@@ -1356,15 +1416,21 @@ async function writeBrief(meta: ChatMeta, pack: string): Promise<string> {
 export async function handoffTo(from: string, to: string, note = '') {
   const meta = all()[from]
   if (!meta || !all()[to]) return
-  send('chat:busy', { chatId: to, busy: true })
-  try {
-    const pack = packFor(logOf(from))
-    if (!pack) return
-    const brief = await writeBrief(meta, pack)
-    append(to, { t: 'handoff', brief: [brief, note.trim()].filter(Boolean).join('\n\n'), ctx: meta.ctx, from: meta.title, ts: Date.now() })
-  } finally {
-    if (!running.has(to)) send('chat:busy', { chatId: to, busy: false })
-  }
+  const job = (async () => {
+    send('chat:busy', { chatId: to, busy: true })
+    await null // `handing` is set before this can end
+    try {
+      const pack = packFor(logOf(from))
+      if (!pack) return
+      const brief = await writeBrief(meta, pack)
+      append(to, { t: 'handoff', brief: [brief, note.trim()].filter(Boolean).join('\n\n'), ctx: meta.ctx, from: meta.title, ts: Date.now() })
+    } finally {
+      handing.delete(to)
+      if (!running.has(to)) idle(to)
+    }
+  })()
+  handing.set(to, job)
+  return job
 }
 export const handoffToSafe = (from: string, to: string, note?: string) => void handoffTo(from, to, note).catch((err) => send('chat:error', { chatId: to, text: err?.message ?? String(err) }))
 const handing = new Map<string, Promise<void>>()
@@ -1382,7 +1448,8 @@ export function handoffChat(id: string, auto = false): Promise<void> {
   const account = getAccount(meta.model.accountId)
   if (!account) return Promise.reject(new Error(t('That account no longer exists. Pick another model.')))
   const job = (async () => {
-    send('chat:busy', { chatId: id, busy: true }) // the composer queues what you send meanwhile
+    send('chat:busy', { chatId: id, busy: true }) // what you send meanwhile is queued
+    await null // `handing` is set before this can end
     try {
       const log = logOf(id)
       if (log.findLastIndex((e) => e.t === 'handoff') > log.findLastIndex((e) => e.t === 'user')) return // nothing said since the last one
@@ -1392,7 +1459,7 @@ export function handoffChat(id: string, auto = false): Promise<void> {
       update(id, { sessions: {}, ctx: 0 })
     } finally {
       handing.delete(id)
-      if (!running.has(id)) send('chat:busy', { chatId: id, busy: false })
+      if (!running.has(id)) idle(id)
     }
   })()
   handing.set(id, job)

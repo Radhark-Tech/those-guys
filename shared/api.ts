@@ -232,6 +232,8 @@ export interface Calls {
   'chats:send': (id: string, text: string, images?: string[]) => void
   /** Send `text` at `at` (ms) instead of now, replacing any already set; `at` 0 cancels it. */
   'chats:schedule': (id: string, at: number, text?: string, images?: string[]) => void
+  'chats:queue': (id: string, text: string, images?: string[]) => void // once the agent is done; now if it is
+  'chats:unqueue': (id: string, item: string) => boolean // false: it went already
   /** Save a pasted image in <repo>/.those-guys/pastes; returns its name, served at tg-asset://img/<name>. */
   'chats:image': (projectId: string, data: Uint8Array, ext: string) => string
   /** Copy a dropped file from outside the project into <repo>/.those-guys/pastes; returns its path from the project root. */
@@ -789,6 +791,8 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:flush': '',
   'chats:send': 's s s[]?',
   'chats:schedule': 's n s? s[]?',
+  'chats:queue': 's s s[]?',
+  'chats:unqueue': 's s',
   'chats:image': 's u8 png|jpeg|gif|webp',
   'chats:file': 's s u8',
   'chats:pastes': 's',

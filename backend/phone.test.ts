@@ -343,7 +343,7 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     await until(() => !!state()?.pending)
     phone.confirm(state()!.pending!.reqId, true)
     const p = await client
-    expect((await p.call('remote:chats')).v).toBe(4)
+    expect((await p.call('remote:chats')).v).toBe(5)
     expect((await p.call('remote:day')).sessions[0].name).toBe('Main')
     expect((await p.call('remote:usage')).usual).toBe(0)
     await p.call('remote:newChat', 'p1', 'hi', [], { accountId: 'acc', model: 'm1', effort: 'low', extra: 'x' })
@@ -613,7 +613,7 @@ describe('relay address', () => {
     await until(() => !!state()?.pending)
     phone.confirm(state()!.pending!.reqId, true)
     const p = await client
-    expect((await p.call('remote:chats')).v).toBe(4)
+    expect((await p.call('remote:chats')).v).toBe(5)
     await p.call('chats:title', 'c1', '  New\n name ')
     expect(calls).toEqual([['chats:title', ['c1', 'New name']]])
     for (const bad of [['c1'], ['c1', ' '], ['c1', 'x'.repeat(141)], ['c1', 'a', 'b']]) await expect(p.call('chats:title', ...bad)).rejects.toThrow('bad arguments')
@@ -623,7 +623,7 @@ describe('relay address', () => {
     expect(await p.call('remote:closed')).toEqual([{ id: 'old', name: 'old', color: '--db', closedAt: 5, chats: [{ id: 'o1', title: 'Before', at: 4 }] }])
     await expect(p.call('remote:closed', 'extra')).rejects.toThrow('bad arguments')
     expect((await p.call('chats:get', 'o1')).meta.id).toBe('o1')
-    for (const name of ['chats:send', 'chats:steer', 'chats:schedule', 'chats:model', 'chats:commands'])
+    for (const name of ['chats:send', 'chats:steer', 'chats:schedule', 'chats:queue', 'chats:unqueue', 'chats:model', 'chats:commands'])
       await expect(p.call(name, 'o1', 'stale')).rejects.toThrow('Reopen the project')
     expect(calls).toHaveLength(2)
     await p.call('remote:reopen', 'old')

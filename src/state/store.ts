@@ -68,7 +68,6 @@ export interface ChatState {
   meta: ChatMeta
   entries: LogEntry[]
   busy: boolean
-  queue?: { text: string; imgs: string[] }[] // sent one by one as the chat goes idle
   steering?: string[] // sent to the running turn, not taken in yet: shown over the composer until the agent reads them
 }
 
