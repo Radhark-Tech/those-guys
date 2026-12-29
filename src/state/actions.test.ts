@@ -27,7 +27,7 @@ vi.mock('../panes/terms', () => ({ disposeTerm: () => {} }))
 vi.mock('../look', () => ({ loadLook: async () => {} }))
 vi.mock('./mcp', () => ({ answerMcp: () => {} }))
 vi.mock('../panes/AgentMark', () => ({ AgentLogo: () => null, AgentMark: () => null }))
-import { addPane, boot, deleteDeskChat, deleteSession, toggleFavorite, focusSide, hydrateMeeting, inList, loadChat, loadWs, moveTab, newDeskChat, onEvent, openQuick, send, setChatModel, startMeeting } from './actions'
+import { addPane, boot, deleteDeskChat, deleteSession, enqueue, sendQueued, toggleFavorite, focusSide, hydrateMeeting, inList, loadChat, loadWs, moveTab, newDeskChat, onEvent, openQuick, send, setChatModel, startMeeting } from './actions'
 import { drafts, parseWs, get, set, useApp, sideSid, isDraft, type AppState, type Workspace } from './store'
 
 const sess = (id: string) => ({ id, name: id, panes: [], tree: null, focus: null })
@@ -239,7 +239,7 @@ describe('project session favorites and permanent deletion', () => {
     }
     a.nextSid = 3
     a.sessions[1].done = true
-    const chat = { meta: { projectId: 'a' } as any, busy: true, entries: [], queue: [{ text: 'later', imgs: [] }] }
+    const chat = { meta: { projectId: 'a' } as any, busy: true, entries: [] }
     set({
       sides: [{ id: 0, pid: 'a', view: 'sessions', sid: 'target' }], focus: 0,
       ws: { a, b: wsOf('target', 'target') }, chats: { lead: chat, worker: { ...chat, entries: [] }, keep: chat },
@@ -328,7 +328,6 @@ describe('project session favorites and permanent deletion', () => {
     await Promise.resolve()
     expect(call.mock.calls).toEqual([['ws:set', 'a', before], ['session:delete', 'a', 'target', ['lead']]])
     onEvent('chat:busy', { chatId: 'lead', busy: false })
-    expect(get().chats.lead.queue).toHaveLength(1)
     expect(get().ws.a).toBe(before)
     finish({ removed: ['lead', 'worker'] })
     await deleting
@@ -461,9 +460,33 @@ describe('project session favorites and permanent deletion', () => {
     await deleteSession('a', 'target', order)
     expect(call.mock.lastCall?.[0]).toBe(step)
     expect(get().ws.a).toBe(before)
-    expect(get().chats.lead.queue).toHaveLength(1)
+    expect(get().chats.lead).toBeDefined()
     expect(drafts.has('worker')).toBe(true)
     expect(get().toast).toContain('denied')
+  })
+})
+
+describe('the queue', () => {
+  const chat = (busy: boolean, queue?: object[]) => ({ meta: { id: 'c', projectId: 'a', queue }, entries: [], busy }) as any
+  const said = () => call.mock.calls.filter(([n]) => /^chats:(queue|unqueue|send|steer)$/.test(n))
+  beforeEach(() => void call.mockClear())
+
+  it('is the backend’s: Tab sends to an idle chat, else lines up there', () => {
+    set({ chats: { c: chat(false) } })
+    enqueue('c', 'now', [])
+    set({ chats: { c: chat(true) } })
+    enqueue('c', 'after', ['p/x.png'])
+    set({ chats: { c: chat(false, [{ id: 'q1', text: 'first' }]) } }) // held: idle with a message waiting
+    enqueue('c', 'last', [])
+    expect(said()).toEqual([['chats:send', 'c', 'now', []], ['chats:queue', 'c', 'after', ['p/x.png']], ['chats:queue', 'c', 'last', []]])
+  })
+  it('sends a queued message now, once: not when it went meanwhile', async () => {
+    set({ chats: { c: chat(false) } })
+    call.mockResolvedValueOnce(true)
+    await sendQueued('c', { id: 'q1', text: 'go' })
+    call.mockResolvedValueOnce(false)
+    await sendQueued('c', { id: 'q2', text: 'gone' })
+    expect(said()).toEqual([['chats:unqueue', 'c', 'q1'], ['chats:send', 'c', 'go', undefined], ['chats:unqueue', 'c', 'q2']])
   })
 })
 
@@ -494,18 +517,6 @@ describe('Desk list folders', () => {
     expect(call).toHaveBeenLastCalledWith('desk:delete', 'x')
     expect(get()).toMatchObject({ quick: ['y'], quickSel: null })
     expect(get().chats.x).toBeUndefined()
-  })
-  it('holds the queue of a working Desk chat while it is deleted', async () => {
-    const x = { meta: { id: 'q', projectId: 'quick', desk: { archived: true } }, entries: [], busy: true, queue: [{ text: 'later', imgs: [] }] }
-    set({ quick: ['q'], chats: { q: x } as any })
-    let fail!: (e: Error) => void
-    call.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
-    const deleting = deleteDeskChat('q')
-    onEvent('chat:busy', { chatId: 'q', busy: false })
-    expect(get().chats.q.queue).toHaveLength(1)
-    fail(new Error('denied'))
-    await deleting
-    expect(get().chats.q.queue).toHaveLength(1)
   })
   it('leaves Archived for a new chat, so coming back to the Desk reopens it', async () => {
     const old = { meta: { id: 'old', desk: { archived: true } }, entries: [] }

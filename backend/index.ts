@@ -243,7 +243,7 @@ serve('local.fallback', async ({ window, name, args }: { window: number; name: s
 // Per-keystroke, per-frame and polling calls: logged only when they fail.
 const QUIET = new Set<CallName>(['quick:size', 'chats:quick', 'chats:flush', 'perms:get', 'prs:list', 'prs:last', 'prs:state', 'prs:file', 'prs:context', 'prs:sourcesMissing', 'prs:copyScorecard', 'prs:commitDiff', 'workflows:list', 'teams:list', 'workflows:next', 'loops:state', 'loops:issues', 'loops:test', 'loops:memory', 'inbox:list', 'brain:get', 'brain:apps', 'meetings:list', 'meetings:get', 'meetings:actions', 'meetings:notes', 'meetings:summary', 'meetings:current', 'meetings:mics', 'meetings:windows', 'slack:status', 'tasks:list', 'tasks:issues', 'tasks:jiraFields', 'tasks:trackers', 'tasks:base', 'cal:get', 'cal:nudged', 'pty:write', 'pty:resize', 'pty:buffer', 'pty:alive', 'pty:tail', 'ports:list', 'ports:watch', 'mcpsrv:list', 'log:renderer', 'ws:get', 'ws:set', 'git:status', 'git:head', 'git:show', 'git:changes', 'git:log', 'git:commitFiles', 'fs:list', 'lsp:send', 'limits:get', 'limits:refresh', 'chats:get', 'code:dirty', 'mcp:reply', 'fsp:stat', 'fsp:readdir', 'fsp:read', 'fsp:probe', 'fsp:write', 'fsp:mkdir', 'fsp:delete', 'fsp:rename', 'history:sync', 'history:prompts', 'install:missing', 'chats:commands', 'chats:complete', 'worktree:stat', 'worktree:branches', 'worktree:list', 'agents:outdated', 'links:take', 'antigravity:noAuto'])
 // What the user typed stays out of the log.
-const PRIVATE = new Set<CallName>(['sync:set', 'projects:clone', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'slack:listen', 'slack:post', 'brain:tell', 'brain:edit', 'tasks:connect', 'chats:send', 'chats:edit', 'chats:goal', 'chats:schedule', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build', 'loops:setMemory'])
+const PRIVATE = new Set<CallName>(['sync:set', 'projects:clone', 'prs:mark', 'prs:review', 'prs:comment', 'prs:setMemory', 'slack:connect', 'slack:listen', 'slack:post', 'brain:tell', 'brain:edit', 'tasks:connect', 'chats:send', 'chats:edit', 'chats:goal', 'chats:schedule', 'chats:queue', 'chats:find', 'chats:steer', 'chats:answer', 'chats:plan', 'workflows:build', 'teams:build', 'loops:setMemory'])
 
 // Imports run one at a time, so two at once can't bring in the same session twice.
 let queue: Promise<unknown> = Promise.resolve()
@@ -495,7 +495,12 @@ function registerIpc() {
   handle('chats:get', (_e, id) => chats.getChat(id))
   handle('chats:flush', () => chats.flushLogs())
   // in a loop's run that failed or stopped, what you write is its next turn (loops.takeOver)
-  handle('chats:send', (_e, id, text, images) => void ((images?.length || !loops.takeOver(id, text)) && chats.sendSafe(id, text, images, true)))
+  const typed = (id: string, text: string, images?: string[]) => void ((images?.length || !loops.takeOver(id, text)) && chats.sendSafe(id, text, images, true))
+  handle('chats:send', (_e, id, text, images) => typed(id, text, images))
+  // a queued /clear, /fork or /new is the window's, as when it's typed there
+  chats.onTyped((id, text, images) => { if (/^\/(clear|fork|new)\s*$/.test(text.trim())) chats.sendTo('app', 'chat:typed', { chatId: id, text }); else typed(id, text, images) })
+  handle('chats:queue', (_e, id, text, images) => chats.queue(id, text, images))
+  handle('chats:unqueue', (_e, id, item) => chats.unqueue(id, item))
   handle('chats:schedule', (_e, id, at, text, images) => chats.schedule(id, at, text, images))
   handle('chats:model', (_e, id, model) => chats.setModel(id, ModelChoiceSchema.parse(model)))
   handle('chats:mode', (_e, id, mode) => chats.setMode(id, mode))
@@ -899,7 +904,7 @@ const phone = createPhone({
   call: (name, args) => {
     // a busy chat takes no new turn, and chats:send only tells the windows so: the phone has to know, to keep what was written
     if (name === 'chats:send' && chats.midTurn(String(args[0]))) throw new Error(t('The agent is still busy. Send it once it is done.'))
-    return name === 'chats:send' || name === 'chats:title' ? followed(String(args[0]), () => localCall(name, args)) : localCall(name, args)
+    return name === 'chats:send' || name === 'chats:queue' || name === 'chats:title' ? followed(String(args[0]), () => localCall(name, args)) : localCall(name, args)
   },
   projects: () => [{ id: QUICK, name: 'Desk', color: '--claude' }, ...projects.filter((p) => !p.closed).map(({ id, name, color }) => ({ id, name, color }))],
   chats: remoteChats,

@@ -26,7 +26,7 @@ const codexOnce = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ''))
 vi.mock('./agents/codex', () => ({ runCodex, expandCodexSkill, codexOnce }))
 const modelsFor = vi.hoisted(() => vi.fn((): { id: string; efforts: string[]; supportsFast?: boolean }[] => []))
 vi.mock('./agents/models', async (orig) => ({ ...(await orig<object>()), modelsFor }))
-import { editMessage, answerAsk, answerPermission, artifactPath, attach, attachQuick, chrome, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, imagePath, interrupt, outFiles, outPath, pauseTeam, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, stopAll, update, workingCount } from './chats'
+import { armSchedules, asksYou, editMessage, answerAsk, answerPermission, artifactPath, attach, attachQuick, chrome, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, handoffChat, heldBy, imagePath, interrupt, outFiles, outPath, pauseTeam, queue, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, stopAll, unqueue, update, workingCount } from './chats'
 import { events } from './events'
 import { workflowFacts } from './eventRuns'
 import { MEETING_FILES } from '../shared/types'
@@ -281,6 +281,122 @@ it('a prompt sent later is dropped when the chat is done', async () => {
   } finally {
     vi.useRealTimers()
   }
+})
+
+describe('the queue', () => {
+  it('knows a question to the user from an answer', () => {
+    for (const yes of ['Done. Shall I open the PR?', 'Quer que eu avise o cliente?**', '“Ready?”', 'Which one?\n\n1. This\n2. That', 'Two doubts:\n- A?\n- B?', 'どちらですか？', 'Go on? \n\n'])
+      expect([yes, asksYou(yes)]).toEqual([yes, true])
+    for (const no of ['Done.', 'Why did it fail? The cache was stale.', '## What changed?\n- The cache\n- The tests', '**Why?**\n- Speed', '', 'See https://x.dev/?a=1'])
+      expect([no, asksYou(no)]).toEqual([no, false])
+  })
+
+  it('reads why it waits off the end of the log', () => {
+    const e = (...x: any[]) => heldBy(x)
+    const asked = { t: 'text', text: 'Go on?' }, end = { t: 'turn_end' }
+    expect(e({ t: 'text', text: 'Done.' }, end)).toBeUndefined()
+    expect(e(asked, { t: 'tool_start' }, end)).toBe('ask')
+    expect(e(asked, end, { t: 'user', text: '/status' }, { t: 'notice', text: 'All good' })).toBe('ask')
+    expect(e(asked, end, { t: 'user', text: 'yes' }, { t: 'turn_start' }, end)).toBeUndefined()
+    expect(e(asked, { t: 'notice', text: 'Interrupted.' })).toBe('stop')
+    expect(e({ t: 'error', text: 'limit' }, end)).toBe('error')
+    expect(e({ t: 'question', reqId: 'q' }, end)).toBe('ask')
+    expect(e({ t: 'question', reqId: 'q' }, end, { t: 'question_done', reqId: 'q', answers: null })).toBe('ask')
+    expect(e({ t: 'text', text: 'Done.' }, { t: 'question', reqId: 'q' }, { t: 'question_done', reqId: 'q', answers: { a: 'b' } }, end)).toBeUndefined()
+  })
+
+  const setup = () => {
+    setProjectResolver(() => '/p')
+    const chat = createChat('p', { accountId: 'a1', model: 'm', effort: 'high' })
+    const said = () => getChat(chat.id).entries.flatMap((x) => (x.t === 'user' ? [x.text] : []))
+    const lined = () => getChat(chat.id).meta.queue?.map((m) => m.text)
+    /** The next turn says `text` once let go; '' fails it. */
+    const turn = (text: string) => {
+      let go!: () => void
+      const gate = new Promise<void>((r) => (go = r))
+      runClaude.mockImplementationOnce(async (o: any) => {
+        await Promise.race([gate, new Promise((r) => o.signal.addEventListener('abort', r))])
+        if (o.signal.aborted) return
+        o.emit(text ? { t: 'text', text } : { t: 'error', text: 'limit' })
+        o.emit({ t: 'turn_end' })
+      })
+      return go
+    }
+    return { id: chat.id, said, lined, turn, held: () => getChat(chat.id).meta.held, idle: () => vi.waitFor(() => expect(getChat(chat.id).busy).toBe(false)) }
+  }
+
+  it('sends one message per turn, and waits when the agent asked something until that is answered', async () => {
+    const { id, said, lined, held, turn } = setup()
+    const one = turn('Done.'), two = turn('Shall I open the PR?'), three = turn('Opened.'), four = turn('Bye.')
+    queue(id, 'first') // idle: goes now
+    queue(id, 'second')
+    queue(id, 'third', ['p/x.png'])
+    expect([said(), lined()]).toEqual([['first'], ['second', 'third']])
+    one()
+    await vi.waitFor(() => expect([said(), lined()]).toEqual([['first', 'second'], ['third']]))
+    two()
+    await vi.waitFor(() => expect(held()).toBe('ask'))
+    expect(said()).toEqual(['first', 'second'])
+    void sendMessage(id, 'yes')
+    expect(held()).toBeUndefined()
+    three()
+    await vi.waitFor(() => expect([said(), lined()]).toEqual([['first', 'second', 'yes', 'third'], undefined]))
+    four()
+  })
+
+  it.each(['stop', 'error'] as const)('waits for the user after a %s, and lets a message be taken off once', async (why) => {
+    const { id, said, lined, held, turn, idle } = setup()
+    const end = turn('')
+    queue(id, 'first')
+    queue(id, 'second')
+    queue(id, 'third')
+    if (why === 'stop') interrupt(id)
+    else end()
+    await vi.waitFor(() => expect(held()).toBe(why))
+    expect(said()).toEqual(['first'])
+    const [a, b] = getChat(id).meta.queue!
+    expect([unqueue(id, a.id), unqueue(id, a.id)]).toEqual([true, false])
+    expect([lined(), held()]).toEqual([['third'], why])
+    expect(unqueue(id, b.id)).toBe(true)
+    expect([lined(), held()]).toEqual([undefined, undefined])
+    await idle()
+  })
+
+  it('goes on after a command that starts no turn', async () => {
+    const { id, said, turn, idle } = setup()
+    const end = turn('Done.')
+    queue(id, 'first')
+    queue(id, '/plan')
+    queue(id, 'second')
+    end()
+    await vi.waitFor(() => expect(said()).toEqual(['first', 'second']))
+    expect(getChat(id).meta.mode).toBe('plan')
+    await idle()
+  })
+
+  it('is not brought back by Done, a fork or a restart', async () => {
+    const { id, lined, held, turn, idle } = setup()
+    turn('Done.')
+    queue(id, 'first')
+    queue(id, 'second')
+    expect(forkChat(id).queue).toBeUndefined()
+    armSchedules() // as at launch: whatever was running is gone
+    expect(held()).toBe('stop')
+    endChats([id])
+    expect([lined(), held()]).toEqual([undefined, undefined])
+    await idle()
+    expect(getChat(id).meta.done).toBe(true)
+  })
+
+  it('a hand-off with nothing new to say leaves the chat free', async () => {
+    const { id, turn } = setup()
+    turn('Done.')()
+    await sendMessage(id, 'hi')
+    claudeOnce.mockResolvedValueOnce('**Goal:** x')
+    await handoffChat(id)
+    await handoffChat(id)
+    expect(getChat(id).busy).toBe(false)
+  })
 })
 
 describe('titles', () => {

@@ -2,7 +2,7 @@ import { hot, hint } from '../shortcuts'
 import { Fragment, memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { answerArgs, AsyncQuestion, useQuestionDrafts } from '../AsyncQuestion'
 import { useApp, get, set, useVisible, toast, drafts, leftAt, recaps, acct, acctColor, acctIcon, acctName, effortLabel, effortShort, modelLabel, rememberModel, shown, type ChatState } from '../state/store'
-import { addPane, forkChat, moveChat, switchSession, enqueue, sendToShell, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, showWorker, steer, unqueue, updateAgent } from '../state/actions'
+import { addPane, forkChat, moveChat, switchSession, enqueue, sendToShell, loadChat, openInCode, openMeeting, openTeam, orchestrate, revealChat, send, setChatModel, sendQueued, showWorker, steer, updateAgent } from '../state/actions'
 import { call, errText, isWin, slash, kbd, OS } from '../api'
 import { popAt, closePop, menuAt, openMenu, noAutocorrect, type MenuItem } from '../ui'
 import { sanitize } from '../html'
@@ -20,6 +20,7 @@ import type { ChatMeta, ChromeStatus, LogEntry, ModelChoice, PermissionDecision,
 import type { PastPrompt, Recap } from '../../shared/contracts'
 import { envCmd, shq } from '../../shared/os'
 import { dateLocale, t } from '../../shared/i18n'
+import { heldText } from '../../shared/queue'
 import { ARCHIVE, DOCUMENT, IMAGE, deskOutName, linkPath, openChatFile, resolveDeskFile, savedOut } from './fileLinks'
 import { showArtifact } from '../chrome/Artifacts'
 import { openSettings, showNews, useAutocomplete, useCodexFast, useRecapPref, useStepsPref } from '../chrome/Onboarding'
@@ -1801,9 +1802,16 @@ export function ChatPane({ pid, chatId, focused: on }: { pid: string; chatId: st
             {chat.steering.map((m, i) => <li key={i}><span>{m}</span><small>{t('sent · read when the current step ends')}</small></li>)}
           </ol>
         ) : null}
-        {chat.queue?.length ? (
+        {meta.queue?.length && meta.held ? (
+          <div className="sched held" role="status">
+            <G><path d="M9 5v14M15 5v14" /></G>
+            <span>{heldText(meta.held)}</span>
+            <button onClick={() => void sendQueued(chatId, meta.queue![0])}>{t('Send now')}</button>
+          </div>
+        ) : null}
+        {meta.queue?.length ? (
           <ol className="queue" aria-label={t('Queued messages')}>
-            {chat.queue.map((m, i) => <li key={i}><span>{m.text}</span>{m.imgs.length > 0 && <small>+{m.imgs.length} img</small>}<button title={t('Remove from queue')} onClick={() => unqueue(chatId, i)}>×</button></li>)}
+            {meta.queue.map((m) => <li key={m.id}><span>{m.text}</span>{m.images && <small>+{m.images.length} img</small>}<button title={t('Remove from queue')} aria-label={t('Remove from queue')} onClick={() => call('chats:unqueue', chatId, m.id)}>×</button></li>)}
           </ol>
         ) : null}
         {armed != null && (

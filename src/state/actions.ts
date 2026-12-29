@@ -894,7 +894,7 @@ function followMeta(meta: ChatMeta, before: Pick<ChatMeta, 'title' | 'done'>) {
   }
 }
 
-const deleting = new Map<string, Set<string>>()
+const deleting = new Set<string>() // projects with a session on its way out
 const deletedChats = new Set<string>()
 
 function forgetChats(removed: string[]) {
@@ -929,7 +929,7 @@ export async function deleteSession(pid: string, id: string, visible: string[]) 
   const owned = session.panes.map((sid) => saved.panes[sid]).filter(Boolean)
   const chatIds = owned.flatMap((p) => p.chatId ? [p.chatId] : [])
   const ptyIds = owned.flatMap((p) => p.ptyId ? [p.ptyId] : [])
-  deleting.set(pid, new Set(chatIds))
+  deleting.add(pid)
   let deleted = false
   let warning = ''
   try {
@@ -1085,8 +1085,8 @@ export async function startFresh(chatId: string, shipped: { pr: number; url: str
 export function enqueue(chatId: string, text: string, imgs: string[]) {
   const c = get().chats[chatId]
   if (!c || (!text.trim() && !imgs.length)) return
-  if (!c.busy && !c.queue?.length) return send(chatId, text, imgs)
-  set({ chats: { ...get().chats, [chatId]: { ...c, queue: [...(c.queue ?? []), { text, imgs }] } } })
+  if (!c.busy && !c.meta.queue?.length) return send(chatId, text, imgs)
+  void call('chats:queue', chatId, text, imgs) // the backend sends it: the phone lines messages up too
 }
 
 /** Enter while the agent works: hand the message to the running turn. Commands, or a turn that just ended, fall back to the queue. */
@@ -1113,9 +1113,10 @@ function steered(chatId: string, text?: string) {
   set({ chats: { ...get().chats, [chatId]: { ...c, steering: text == null ? undefined : c.steering.filter((_, j) => j !== i) } } })
 }
 
-export function unqueue(chatId: string, i: number) {
-  const c = get().chats[chatId]
-  if (c) set({ chats: { ...get().chats, [chatId]: { ...c, queue: c.queue?.filter((_, j) => j !== i) } } })
+/** A queued message goes ahead of the turn's end, or of the answer the queue waits for. */
+export async function sendQueued(chatId: string, m: NonNullable<ChatMeta['queue']>[number]) {
+  if (!(await call('chats:unqueue', chatId, m.id))) return // it went meanwhile
+  return get().chats[chatId]?.busy ? steer(chatId, m.text, m.images ?? []) : send(chatId, m.text, m.images)
 }
 
 /** Model changes still on their way, per chat. The shell runs calls side by side, so a message sent right after one waits for it. */
@@ -1250,16 +1251,12 @@ export const organizeDesk = (id: string, patch: { pinned?: boolean; archived?: b
   call('desk:organize', id, patch).catch((x) => toast(errText(x)))
 /** Delete an archived Desk chat for good; its files in the Desk's folder stay. */
 export async function deleteDeskChat(id: string) {
-  const going = deleting.get(QUICK) ?? new Set<string>()
-  deleting.set(QUICK, going.add(id)) // stopping it must not send its next queued message
   try {
     const { removed, cleanupPending } = await call('desk:delete', id)
     set({ ...forgetChats(removed), quick: get().quick.filter((x) => !removed.includes(x)), ...(removed.includes(get().quickSel ?? '') ? { quickSel: null } : {}) })
     if (cleanupPending) toast(t('Chat deleted. Local log cleanup is still pending.'))
   } catch (e) {
     toast(t('Could not delete the chat. {error}', { error: errText(e) }))
-  } finally {
-    going.delete(id)
   }
 }
 /** Whether the open Desk list still exists: a built-in one or a collection in `cols`. */
@@ -1384,14 +1381,6 @@ export function onEvent(channel: string, payload: any) {
     const pid = c?.meta.projectId
     if (!payload.busy && c?.busy && !c.meta.loop && pid && !get().sides.some((s) => s.pid === pid) && !get().doneTabs.includes(pid)) set({ doneTabs: [...get().doneTabs, pid] })
     if (c) set({ chats: { ...chats, [payload.chatId]: { ...c, busy: payload.busy } } })
-    // Interrupting a running session during deletion must not start its next queued prompt.
-    const pending = pid && deleting.get(pid)
-    const stopping = pending && (pending.has(payload.chatId) || (c?.meta.lead && pending.has(c.meta.lead.chatId)))
-    const next = !stopping && !payload.busy && !c?.meta.team?.paused && c?.queue?.[0] // a paused orchestrator holds its queue until Resume
-    if (next) {
-      unqueue(payload.chatId, 0)
-      send(payload.chatId, next.text, next.imgs)
-    }
   } else if (channel === 'chat:reload') {
     // another computer's longer copy of this chat (sync)
     flushChatEntries()
@@ -1422,6 +1411,7 @@ export function onEvent(channel: string, payload: any) {
   else if (channel === 'cal:home') set({ view: 'meetings', meetSel: { id: null } })
   else if (channel === 'quick:changed') void refreshQuick()
   else if (channel === 'phone:opened') void keepInSessions(payload) // a chat started from Phone access: in the sidebar, the window stays where it is
+  else if (channel === 'chat:typed') send(payload.chatId, payload.text) // a queued /clear, /fork or /new, its turn come
   else if (channel === 'phone:reopened') { if (!get().projects.some((p) => p.id === payload.id)) set({ projects: [...get().projects, payload] }) }
   else if (channel === 'phone:favorite') void favoriteChat(payload.meta, payload.on)
   else if (channel === 'phone:changed') void loadWs(payload.meta.projectId).then(() => followMeta(payload.meta, payload.was)) // in a project not loaded here, chat:meta found no session to change
