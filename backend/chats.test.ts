@@ -1,4 +1,4 @@
-import { describe, it, expect, test, vi } from 'vitest'
+import { describe, it, expect, test, vi, beforeEach, afterAll } from 'vitest'
 
 const openExternal = vi.hoisted(() => vi.fn(async (_url: string) => {}))
 vi.mock('../sidecar/host', () => ({ app: { packaged: false }, Window: { ofPage: () => null }, notify: () => {}, desktop: { open: openExternal } }))
@@ -28,6 +28,7 @@ const modelsFor = vi.hoisted(() => vi.fn((): { id: string; efforts: string[]; su
 vi.mock('./agents/models', async (orig) => ({ ...(await orig<object>()), modelsFor }))
 import { armSchedules, asksYou, editMessage, answerAsk, answerPermission, artifactPath, attach, attachQuick, chrome, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, handoffChat, heldBy, imagePath, interrupt, outFiles, outPath, pauseTeam, queue, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, stopAll, unqueue, update, workingCount, seen, steer } from './chats'
 import { events } from './events'
+import { parseClaude, parseCodex, parseOpencode } from './history'
 import { workflowFacts } from './eventRuns'
 import { MEETING_FILES } from '../shared/types'
 
@@ -400,12 +401,19 @@ describe('the queue', () => {
 })
 
 describe('where the user is', () => {
-  const start = (accountId = 'a1') => {
+  // an agent that keeps a session, as the real ones do: what it was told is kept with it
+  const done = async (o: any) => { o.onSession(`${o.account.id}-session`); o.emit({ t: 'turn_end' }) }
+  const plain = [runClaude.getMockImplementation()!, runCodex.getMockImplementation()!] as const
+  beforeEach(() => void (runClaude.mockImplementation(done), runCodex.mockImplementation(done)))
+  afterAll(() => void (runClaude.mockImplementation(plain[0]), runCodex.mockImplementation(plain[1])))
+  const model = (accountId: string) => ({ accountId, model: 'm', effort: 'low' })
+  const start = () => {
     setProjectResolver(() => '/p')
-    return createChat('p', { accountId, model: 'm', effort: 'low' }).id
+    return createChat('p', model('a1')).id
   }
-  const got = () => (runClaude.mock.lastCall![0].prompt as string).split('\n\n---\n\n').at(-1)! // past the history: the fake keeps no session
+  const got = (run = runClaude) => (run.mock.lastCall![0].prompt as string).split('\n\n---\n\n').at(-1)! // past what another agent did meanwhile
   const typed = (id: string, text: string) => sendMessage(id, text, { typed: true })
+  const told = (id: string) => getChat(id).meta.sessions.a1?.phone
   const AWAY = /<app-note>.*on their phone, away from this computer/, BACK = /<app-note>.*back at this computer/
 
   it('goes with each message from the phone, and once with the first from the computer; the log keeps what was written', async () => {
@@ -448,6 +456,7 @@ describe('where the user is', () => {
     const took = vi.fn(async (_text: string) => true)
     let end!: () => void
     runClaude.mockImplementationOnce(async (o: any) => {
+      o.onSession('a1-session')
       o.onLive({ steer: took })
       await new Promise<void>((r) => (end = r))
       o.emit({ t: 'text', text: 'Done.' })
@@ -460,14 +469,57 @@ describe('where the user is', () => {
     seen(true)
     took.mockResolvedValueOnce(false) // not taken in: not told either
     expect(await steer(id, 'also')).toBe(false)
-    expect(getChat(id).meta.toldPhone).toBeUndefined()
+    expect(told(id)).toBeUndefined()
     await steer(id, 'also')
     expect(took.mock.lastCall![0]).toMatch(AWAY)
-    expect(getChat(id).meta.toldPhone).toBe(true)
+    expect(told(id)).toBe(true)
     end()
     await first
     await vi.waitFor(() => expect(got()).toMatch(/^then this/))
     expect(got()).toMatch(AWAY)
+  })
+
+  it('is told to each agent of the chat for itself, and a fork knows what its session was told', async () => {
+    const id = start()
+    seen(true)
+    await typed(id, 'check the build')
+    expect(forkChat(id).sessions.a1.phone).toBe(true)
+    seen(false)
+    setModel(id, model('codex'))
+    await typed(id, 'review it')
+    expect(got(runCodex)).toBe('review it') // it never heard of the phone
+    setModel(id, model('a1'))
+    await typed(id, 'continue')
+    expect(runClaude.mock.lastCall![0].resume).toBe('a1-session')
+    expect(got()).toMatch(BACK)
+    expect(told(id)).toBeUndefined()
+  })
+
+  it('says they are back again when the turn that said it failed', async () => {
+    const id = start()
+    seen(true)
+    await typed(id, 'first')
+    seen(false)
+    runClaude.mockRejectedValueOnce(new Error('no such CLI'))
+    await typed(id, 'next')
+    expect(got()).toMatch(BACK)
+    expect(told(id)).toBe(true)
+    await typed(id, 'retry')
+    expect(got()).toMatch(BACK)
+    await typed(id, 'on we go')
+    expect(got()).toBe('on we go')
+  })
+
+  it("comes back out of the CLIs' own logs, which a review reads for what the user asked", async () => {
+    const id = start()
+    seen(true)
+    await typed(id, 'check <app-note> in the build')
+    const sent = runClaude.mock.lastCall![0].prompt as string
+    expect(sent).toMatch(AWAY)
+    const claude = parseClaude([JSON.stringify({ type: 'user', sessionId: 's', cwd: '/p', message: { content: [{ type: 'text', text: sent }] } })], 'a1')
+    const codex = parseCodex([JSON.stringify({ type: 'session_meta', payload: { id: 's', cwd: '/p' } }), JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: sent } })], 'codex')
+    const opencode = parseOpencode({ info: { id: 's', directory: '/p' }, messages: [{ info: { role: 'user' }, parts: [{ type: 'text', text: sent }] }] }, 'oc')
+    for (const p of [claude, codex, opencode]) expect(p?.entries[0]).toMatchObject({ t: 'user', text: 'check <app-note> in the build' })
   })
 })
 

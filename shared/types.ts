@@ -341,8 +341,8 @@ export interface ChatMeta {
   mode: PermissionMode
   work?: PermissionMode // the mode Build returns to when plan/review is left
   ctx: number // % of context window used, last known
-  /** Provider session per account, so returning to an account resumes its own session. `fork`: a forked chat's, branched off on its next turn. */
-  sessions: Record<string, { id: string; seenUpTo: number; fork?: true }>
+  /** Provider session per account, so returning to an account resumes its own session. `fork`: a forked chat's, branched off on its next turn. `phone`: it was last told the user is on their phone, so their first message from the computer tells it they're back. */
+  sessions: Record<string, { id: string; seenUpTo: number; fork?: true; phone?: true }>
   done?: boolean
   /** A workflow run: the workflow it belongs to, and the folder it ran in (kept out of the Sessions sidebar). */
   workflowId?: string
@@ -375,8 +375,6 @@ export interface ChatMeta {
   queue?: { id: string; text: string; images?: string[] }[]
   /** The turn is over but the queue waits for the user: the agent asked something, was stopped, or failed. */
   held?: 'ask' | 'stop' | 'error'
-  /** The agent was last told the user is on their phone: their first message from the computer says they're back. */
-  toldPhone?: true
   /** Prompts Claude scheduled in this chat with /loop (CronCreate, or ScheduleWakeup's `at`): the app sends each as a message when due and the chat is idle. */
   crons?: ChatCron[]
   goal?: Goal

@@ -59,7 +59,7 @@ function startRunning(id: string, ctrl: AbortController): Running {
 /** switches the permission mode of a chat's running Claude turn */
 const liveMode = new Map<string, (m: PermissionMode) => void>()
 /** adds a message to a chat's running turn */
-const steers = new Map<string, Live['steer']>()
+const steers = new Map<string, (text: string, images: string[], show: () => void, typed: boolean) => Promise<boolean | 'later'>>()
 const stoppers = new Map<string, NonNullable<Live['stopTask']>>()
 /** Stops a background task (a workflow) of the chat's running turn. */
 const goals = new Map<string, NonNullable<Live['setGoal']>>()
@@ -395,7 +395,7 @@ export function forkChat(id: string, note?: string): ChatMeta {
   const sessions: ChatMeta['sessions'] = {}
   for (const [acct, s] of Object.entries(src.sessions)) {
     const p = getAccount(acct)?.provider
-    if (p === 'claude' || p === 'codex') sessions[acct] = { id: s.id, seenUpTo: Math.min(s.seenUpTo, end), fork: true }
+    if (p === 'claude' || p === 'codex') sessions[acct] = { ...s, seenUpTo: Math.min(s.seenUpTo, end), fork: true }
   }
   const { scheduled, queue, held, done, lead, pastTeam, ...rest } = src // a worker's copy is a chat of its own
   const meta: ChatMeta = { ...rest, id: randomUUID(), title: t('{title} (fork)', { title: src.title }), sessions }
@@ -952,13 +952,16 @@ const note = (text: string) => `<app-note>From the app, not the user: ${text}</a
 const ON_PHONE = note(
   "they are on their phone, away from this computer. They can't type in a terminal here, or see or click what opens on this screen. " +
   "On the phone they can reply, open web links, read the files you make for them (the phone app lists those under Files) and open the web apps their projects are running (from the phone app; a localhost link won't open). " +
-  "So don't hand them commands: run them yourself where you're allowed to. For a sign-in, start a flow that can be finished on another device, keep it waiting in the background, send them the link, and give it the one-time code they reply with (gcloud auth login --no-launch-browser works that way). " +
-  'If a step really needs the computer, say so and do the rest.')
+  "So don't hand them commands: run them yourself where you're allowed to. For a sign-in, start a flow that can be finished on another device, keep it waiting in the background and send them the link. " +
+  'Prefer one where they only approve on the page, or type there a code you show them. When the flow wants a code back instead (gcloud auth login --no-launch-browser does), a single-use code is the only thing to ask for: ' +
+  'never a password, key, token or recovery code, because what they write in this chat is kept in its log. If a step really needs the computer, say so and do the rest.')
 const BACK = note('they are back at this computer, no longer on their phone.')
-/** What the agent is told of it along with the user's message; the log keeps only what they wrote. Not with a command: the CLIs would take it as its arguments. */
-const whereNote = (id: string, text: string) => text.trimStart().startsWith('/') ? '' : onPhone ? ON_PHONE : onPhone === false && all()[id]?.toldPhone ? BACK : ''
+/**
+ * What the agent is told of it along with the user's message; the log keeps only what they wrote, and history.ts takes it
+ * back out of the CLIs' own logs. `told`: its session was last told they're on their phone. Not with a command: the CLIs would take it as its arguments.
+ */
+const whereNote = (text: string, told: boolean) => text.trimStart().startsWith('/') ? '' : onPhone ? ON_PHONE : onPhone === false && told ? BACK : ''
 const withNote = (text: string, where: string) => (where ? `${text}\n\n${where}`.trimStart() : text)
-const told = (id: string, where: string) => { if (where && !!all()[id]?.toldPhone !== (where === ON_PHONE)) update(id, { toldPhone: where === ON_PHONE || undefined }) }
 
 /**
  * A message for the turn that's running: the agent takes it in without stopping. False: no turn to take it, send it next.
@@ -970,10 +973,8 @@ export async function steer(id: string, text: string, images: string[] = [], fre
   const names = images.filter((n) => imagePath(n))
   let shown = false
   const show = () => shown || ((shown = true), append(id, { t: 'user', text, ...(names.length ? { images: names } : {}), ts: Date.now() }))
-  const where = typed ? whereNote(id, text) : ''
-  const took = s && (await s(withNote(text, where), names.map((n) => imagePath(n)!), show))
+  const took = s && (await s(text, names.map((n) => imagePath(n)!), show, typed))
   if (!took) return false
-  told(id, where)
   if (took !== 'later' || fresh) show()
   return shown || 'later'
 }
@@ -1090,9 +1091,19 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   // Resume the account's own session and tell it only what it missed; else seed a new session.
   const pack = opts.raw || direct ? '' : packFor(before, sess ? sess.seenUpTo : 0)
   const asked = meta.mode === 'review' && !direct && !meta.ask && !meta.meetingsAsk ? `${REVIEW}\n\n${body}` : body // a question about a PR or meetings is answered, not reviewed
-  const where = opts.typed ? whereNote(id, text) : ''
+  // Where the user is, as this account's session knows it (each agent of the chat has its own). On their phone counts as told
+  // once sent; back at the computer only once the turn that said it ends well, so one that failed or was stopped says it again.
+  let phone = !!sess?.phone, back = false
+  const noted = (where: string) => {
+    if (where === BACK) back = true
+    if (where !== ON_PHONE) return
+    ;(phone = true), (back = false)
+    const s = all()[id]?.sessions[account.id]
+    if (s && !s.phone) update(id, { sessions: { ...all()[id].sessions, [account.id]: { ...s, phone: true } } })
+  }
+  const where = opts.typed ? whereNote(text, phone) : ''
   const prompt = withNote(pack ? `${pack}\n\n---\n\n${asked}` : asked, where)
-  told(id, where)
+  noted(where)
 
   const ctrl = new AbortController()
   let facts: ReturnType<typeof turnFacts>
@@ -1104,8 +1115,11 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   let implement = false // Codex ends its plan turn on approval; the chat sends the implement turn
   let run: Running | undefined
   const delivered = () => {
+    const ok = ended && !failed && !direct && !ctrl.signal.aborted
+    if (ok && back) phone = false
+    back = false
     const s = all()[id]?.sessions[account.id]
-    if (s && ended && !failed && !direct && !ctrl.signal.aborted) update(id, { sessions: { ...all()[id].sessions, [account.id]: { ...s, seenUpTo: logOf(id).length } } })
+    if (s && ok) update(id, { sessions: { ...all()[id].sessions, [account.id]: { ...s, seenUpTo: logOf(id).length, phone: phone || undefined } } })
   }
   const busy = (value: boolean) => {
     if (!run || run.busy === value) return
@@ -1174,7 +1188,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     signal: ctrl.signal,
     emit,
     onTextDelta: (text, reset) => { if ((text || reset) && !ctrl.signal.aborted) send('chat:delta', { chatId: id, text, ...(reset && { reset: true }) }) },
-    onSession: (sid) => all()[id] && update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0 } } }),
+    onSession: (sid) => all()[id] && update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0, ...(phone && { phone: true as const }) } } }),
     goal: ((g) => (g?.met || g?.sid !== sess?.id ? undefined : g))(meta.goal),
     onGoal: (goal) => all()[id] && update(id, { goal }),
     onRateLimit: saveLimit,
@@ -1189,7 +1203,12 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     },
     onLive: (live) => {
       if (live.setMode) liveMode.set(id, live.setMode)
-      steers.set(id, live.steer)
+      steers.set(id, async (text, images, show, typed) => {
+        const where = typed ? whereNote(text, phone) : ''
+        const took = await live.steer(withNote(text, where), images, show)
+        if (took) noted(where)
+        return took
+      })
       if (live.stopTask) stoppers.set(id, live.stopTask)
       if (live.setGoal) goals.set(id, live.setGoal)
       if (live.mcp) mcps.set(id, { accountId: account.id, cwd, mcp: live.mcp })
