@@ -341,8 +341,8 @@ export interface ChatMeta {
   mode: PermissionMode
   work?: PermissionMode // the mode Build returns to when plan/review is left
   ctx: number // % of context window used, last known
-  /** Provider session per account, so returning to an account resumes its own session. `fork`: a forked chat's, branched off on its next turn. */
-  sessions: Record<string, { id: string; seenUpTo: number; fork?: true }>
+  /** Provider session per account, so returning to an account resumes its own session. `fork`: a forked chat's, branched off on its next turn. `phone`: it was last told the user is on their phone, so their first message from the computer tells it they're back. */
+  sessions: Record<string, { id: string; seenUpTo: number; fork?: true; phone?: true }>
   done?: boolean
   /** A workflow run: the workflow it belongs to, and the folder it ran in (kept out of the Sessions sidebar). */
   workflowId?: string

@@ -186,6 +186,8 @@ function createWindow() {
 /** Every renderer call is `tg.call(name, …)`, typed by `Calls` and checked against `ARGS` before the backend handler runs. `e` is the page that called. */
 type Result<K extends CallName> = ReturnType<Calls[K]> | Promise<ReturnType<Calls[K]>>
 const local = new Map<CallName, (e: Page, ...args: any[]) => unknown>()
+/** What only the user does in a chat: from the phone or from here, it says where they are (chats.seen). ponytail: an agent's chat_start sends through the window too, so it counts as here until they next write. */
+const BY_USER = new Set<CallName>(['chats:send', 'chats:steer', 'chats:queue', 'chats:schedule', 'chats:answer', 'chats:permission', 'chats:plan'])
 /** A call made here on the window's behalf (Phone access): the same checks and handler, no window to check. */
 async function localCall(name: CallName, args: unknown[]): Promise<unknown> {
   const fn = local.get(name)
@@ -193,6 +195,7 @@ async function localCall(name: CallName, args: unknown[]): Promise<unknown> {
   const bad = badArgs(ARGS[name], args)
   if (bad) throw new Error(`${name}: ${bad}`)
   if (!QUIET.has(name)) log('call', `phone ${name}(${PRIVATE.has(name) ? '…' : args.map(brief).join(', ')})`)
+  if (BY_USER.has(name)) chats.seen(true)
   return fn(mainWin.page, ...args)
 }
 const handle = <K extends CallName>(name: K, fn: (e: Page, ...args: Parameters<Calls[K]>) => Result<K>) =>
@@ -204,6 +207,7 @@ const handle = <K extends CallName>(name: K, fn: (e: Page, ...args: Parameters<C
       if (e !== mainWin?.page && e !== quick.contents()) throw new Error(`${name}: refused from another window`)
       const bad = badArgs(ARGS[name], args)
       if (bad) throw new Error(`${name}: ${bad}`)
+      if (BY_USER.has(name)) chats.seen(false)
       return await fn(e, ...(args as Parameters<Calls[K]>))
     } catch (err) {
       log('error', `${name} after ${Date.now() - t0}ms: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`)
@@ -892,6 +896,7 @@ async function phoneChat(projectId: string, text: string, images: string[], pick
   const meta = chats.createChat(projectId, model, last?.work ?? (last && !isStage(last.mode) ? last.mode : 'auto'), { title: 'New chat' })
   if (projectId === QUICK) chats.send('quick:changed', null)
   chats.send('phone:opened', meta)
+  chats.seen(true)
   chats.sendSafe(meta.id, text, images, true) // typed on the phone
   return meta
 }

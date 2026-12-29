@@ -37,6 +37,8 @@ const json = (l: string) => {
 }
 // Hooks, slash commands and system reminders the CLIs log as user lines.
 const noise = (t: string) => !t.trim() || t.trimStart().startsWith('<') || t.startsWith('[Request interrupted')
+// The app's note that went to the agent after a message (chats.ts, whereNote): the user didn't write it.
+const own = (t: string) => t.replace(/\s*<app-note>(?:(?!<app-note>)[\s\S])*<\/app-note>\s*$/, '')
 
 function turn(out: LogEntry[], accountId: string, model: string, ts: number) {
   if (out.at(-1)?.t === 'user') out.push({ t: 'turn_start', accountId, model, ts })
@@ -58,7 +60,7 @@ export function parseClaude(lines: string[], accountId: string): Parsed | null {
     const c = o.message?.content
     const texts: string[] = typeof c === 'string' ? [c] : Array.isArray(c) ? c.filter((p: any) => p?.type === 'text').map((p: any) => p.text) : []
     if (o.type === 'user') {
-      const t = texts.filter((x) => !noise(x)).join('\n')
+      const t = texts.filter((x) => !noise(x)).map(own).join('\n')
       if (!t) continue
       close(out, ts)
       out.push({ t: 'user', text: t, ts })
@@ -95,7 +97,7 @@ export function parseCodex(lines: string[], accountId: string): Parsed | null {
       if (!who || noise(text)) continue
       if (who === 'user') {
         close(out, ts)
-        out.push({ t: 'user', text, ts })
+        out.push({ t: 'user', text: own(text), ts })
       } else if (out.length) {
         turn(out, accountId, model ?? 'codex', ts)
         out.push({ t: 'text', text, ts })
@@ -119,7 +121,7 @@ export function parseOpencode(x: any, accountId: string): Parsed | null {
     if (!text || noise(text)) continue
     if (m.info?.role === 'user') {
       close(out, ts)
-      out.push({ t: 'user', text, ts })
+      out.push({ t: 'user', text: own(text), ts })
     } else if (out.length) {
       turn(out, accountId, model ?? 'opencode', ts)
       out.push({ t: 'text', text, ts })
