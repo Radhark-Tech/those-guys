@@ -26,7 +26,7 @@ const codexOnce = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ''))
 vi.mock('./agents/codex', () => ({ runCodex, expandCodexSkill, codexOnce }))
 const modelsFor = vi.hoisted(() => vi.fn((): { id: string; efforts: string[]; supportsFast?: boolean }[] => []))
 vi.mock('./agents/models', async (orig) => ({ ...(await orig<object>()), modelsFor }))
-import { armSchedules, asksYou, editMessage, answerAsk, answerPermission, artifactPath, attach, attachQuick, chrome, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, handoffChat, heldBy, imagePath, interrupt, outFiles, outPath, pauseTeam, queue, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, stopAll, unqueue, update, workingCount } from './chats'
+import { armSchedules, asksYou, editMessage, answerAsk, answerPermission, artifactPath, attach, attachQuick, chrome, collections, complete, createChat, organize, setCollections, setSources, endChats, forkChat, getChat, handoffChat, heldBy, imagePath, interrupt, outFiles, outPath, pauseTeam, queue, runsOf, schedule, sendMessage, setModel, setProjectResolver, setTitle, stopAll, unqueue, update, workingCount, seen, steer } from './chats'
 import { events } from './events'
 import { workflowFacts } from './eventRuns'
 import { MEETING_FILES } from '../shared/types'
@@ -396,6 +396,78 @@ describe('the queue', () => {
     await handoffChat(id)
     await handoffChat(id)
     expect(getChat(id).busy).toBe(false)
+  })
+})
+
+describe('where the user is', () => {
+  const start = (accountId = 'a1') => {
+    setProjectResolver(() => '/p')
+    return createChat('p', { accountId, model: 'm', effort: 'low' }).id
+  }
+  const got = () => (runClaude.mock.lastCall![0].prompt as string).split('\n\n---\n\n').at(-1)! // past the history: the fake keeps no session
+  const typed = (id: string, text: string) => sendMessage(id, text, { typed: true })
+  const AWAY = /<app-note>.*on their phone, away from this computer/, BACK = /<app-note>.*back at this computer/
+
+  it('goes with each message from the phone, and once with the first from the computer; the log keeps what was written', async () => {
+    const id = start()
+    seen(false)
+    await typed(id, 'one')
+    expect(got()).toBe('one')
+    seen(true)
+    await typed(id, 'two')
+    expect(got()).toMatch(/^two\n\n<app-note>/)
+    expect(got()).toMatch(AWAY)
+    await typed(id, 'three')
+    expect(got()).toMatch(AWAY)
+    seen(false)
+    await typed(id, 'four')
+    expect(got()).toMatch(BACK)
+    expect(got()).not.toMatch(AWAY)
+    await typed(id, 'five')
+    expect(got()).toBe('five')
+    expect(getChat(id).entries.flatMap((e) => (e.t === 'user' ? [e.text] : []))).toEqual(['one', 'two', 'three', 'four', 'five'])
+  })
+
+  it('stays out of commands and of what the app sends, and being back is still said after them', async () => {
+    const id = start()
+    seen(true)
+    await typed(id, 'hi')
+    await typed(id, '/review this')
+    expect(got()).toBe('/review this')
+    await sendMessage(id, 'a scheduled wake')
+    expect(got()).toBe('a scheduled wake')
+    seen(false)
+    await typed(id, '/review that')
+    expect(got()).toBe('/review that')
+    await typed(id, 'home')
+    expect(got()).toMatch(BACK)
+  })
+
+  it('goes with what is added to a running turn, and a queued message says where they are when it goes', async () => {
+    const id = start()
+    const took = vi.fn(async (_text: string) => true)
+    let end!: () => void
+    runClaude.mockImplementationOnce(async (o: any) => {
+      o.onLive({ steer: took })
+      await new Promise<void>((r) => (end = r))
+      o.emit({ t: 'text', text: 'Done.' })
+      o.emit({ t: 'turn_end' })
+    })
+    seen(false)
+    const first = typed(id, 'go')
+    await vi.waitFor(() => expect(getChat(id).busy).toBe(true))
+    queue(id, 'then this')
+    seen(true)
+    took.mockResolvedValueOnce(false) // not taken in: not told either
+    expect(await steer(id, 'also')).toBe(false)
+    expect(getChat(id).meta.toldPhone).toBeUndefined()
+    await steer(id, 'also')
+    expect(took.mock.lastCall![0]).toMatch(AWAY)
+    expect(getChat(id).meta.toldPhone).toBe(true)
+    end()
+    await first
+    await vi.waitFor(() => expect(got()).toMatch(/^then this/))
+    expect(got()).toMatch(AWAY)
   })
 })
 

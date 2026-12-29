@@ -44,7 +44,7 @@ export function titleOf(text: string, max = 140): string {
 const logs = new Map<string, LogEntry[]>()
 const MAX_LOG_CACHE = 16
 const logWriteFailures = new Set<string>()
-type Running = { ctrl: AbortController; busy: boolean; done: Promise<void>; finish: () => void; next?: (text: string, images: string[]) => Promise<boolean> }
+type Running = { ctrl: AbortController; busy: boolean; done: Promise<void>; finish: () => void; next?: (text: string, images: string[], typed: boolean) => Promise<boolean> }
 const deleting = new Map<string, Promise<void>>()
 const running = new Map<string, Running>()
 /** Messages restarting an idle-kept connection: busy while the old one exits, so a wait doesn't take the last reply as this one's. */
@@ -943,17 +943,37 @@ export function interrupt(id: string) {
   running.get(id)?.ctrl.abort()
 }
 
+/* ---------- where the user is: sent to a terminal, someone on their phone is stuck ---------- */
+
+let onPhone: boolean | undefined // by what they last did in any chat; undefined: nothing since launch
+/** The user just wrote in a chat, or answered one, from their phone or from this computer. */
+export const seen = (phone: boolean) => void (onPhone = phone)
+const note = (text: string) => `<app-note>From the app, not the user: ${text}</app-note>`
+const ON_PHONE = note(
+  "they are on their phone, away from this computer. They can't type in a terminal here, or see or click what opens on this screen. " +
+  "On the phone they can reply, open web links, read the files you make for them (the phone app lists those under Files) and open the web apps their projects are running (from the phone app; a localhost link won't open). " +
+  "So don't hand them commands: run them yourself where you're allowed to. For a sign-in, start a flow that can be finished on another device, keep it waiting in the background, send them the link, and give it the one-time code they reply with (gcloud auth login --no-launch-browser works that way). " +
+  'If a step really needs the computer, say so and do the rest.')
+const BACK = note('they are back at this computer, no longer on their phone.')
+/** What the agent is told of it along with the user's message; the log keeps only what they wrote. Not with a command: the CLIs would take it as its arguments. */
+const whereNote = (id: string, text: string) => text.trimStart().startsWith('/') ? '' : onPhone ? ON_PHONE : onPhone === false && all()[id]?.toldPhone ? BACK : ''
+const withNote = (text: string, where: string) => (where ? `${text}\n\n${where}`.trimStart() : text)
+const told = (id: string, where: string) => { if (where && !!all()[id]?.toldPhone !== (where === ON_PHONE)) update(id, { toldPhone: where === ON_PHONE || undefined }) }
+
 /**
  * A message for the turn that's running: the agent takes it in without stopping. False: no turn to take it, send it next.
  * Shown where the agent took it in when it says (Claude finishes what it was writing first); `fresh`: it starts a turn, shown now.
+ * `typed`: as in sendMessage.
  */
-export async function steer(id: string, text: string, images: string[] = [], fresh = false): Promise<boolean | 'later'> {
+export async function steer(id: string, text: string, images: string[] = [], fresh = false, typed = true): Promise<boolean | 'later'> {
   const s = steers.get(id)
   const names = images.filter((n) => imagePath(n))
   let shown = false
   const show = () => shown || ((shown = true), append(id, { t: 'user', text, ...(names.length ? { images: names } : {}), ts: Date.now() }))
-  const took = s && (await s(text, names.map((n) => imagePath(n)!), show))
+  const where = typed ? whereNote(id, text) : ''
+  const took = s && (await s(withNote(text, where), names.map((n) => imagePath(n)!), show))
   if (!took) return false
+  told(id, where)
   if (took !== 'later' || fresh) show()
   return shown || 'later'
 }
@@ -972,7 +992,7 @@ function tellOutdated(id: string, account: Account, cwd: string) {
 
 /** One user turn: route it to the chat's current account, resuming or seeding as needed. */
 /** `quiet`: a command the app sends for a button: no message of yours, no notification. */
-/** `typed`: the user typed it (the composer, the phone, a send they scheduled), which /ship asks for. */
+/** `typed`: the user typed it (the composer, the phone, a send they scheduled), which /ship asks for, and the agent is told where from (whereNote). */
 export async function sendMessage(id: string, text: string, opts: { raw?: boolean; quiet?: boolean; images?: string[]; typed?: boolean; workflow?: WorkflowFacts; parentRun?: string } = {}): Promise<void> {
   if (deleting.has(id)) return
   const meta = all()[id]
@@ -990,7 +1010,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     if (active.busy) return send('chat:error', { chatId: id, text: t('Still working on the last message. Press esc to interrupt.') })
     starting.add(id)
     try {
-      if (await active.next?.(text, opts.images ?? [])) return
+      if (await active.next?.(text, opts.images ?? [], !!opts.typed)) return
       await active.done
       return await sendMessage(id, text, opts) // starts its run before the finally below: busy never drops in between
     } finally {
@@ -1070,7 +1090,9 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   // Resume the account's own session and tell it only what it missed; else seed a new session.
   const pack = opts.raw || direct ? '' : packFor(before, sess ? sess.seenUpTo : 0)
   const asked = meta.mode === 'review' && !direct && !meta.ask && !meta.meetingsAsk ? `${REVIEW}\n\n${body}` : body // a question about a PR or meetings is answered, not reviewed
-  const prompt = pack ? `${pack}\n\n---\n\n${asked}` : asked
+  const where = opts.typed ? whereNote(id, text) : ''
+  const prompt = withNote(pack ? `${pack}\n\n---\n\n${asked}` : asked, where)
+  told(id, where)
 
   const ctrl = new AbortController()
   let facts: ReturnType<typeof turnFacts>
@@ -1171,7 +1193,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       if (live.stopTask) stoppers.set(id, live.stopTask)
       if (live.setGoal) goals.set(id, live.setGoal)
       if (live.mcp) mcps.set(id, { accountId: account.id, cwd, mcp: live.mcp })
-      if (run) run.next = async (text, images) => {
+      if (run) run.next = async (text, images, typed) => {
         const current = all()[id]
         if (direct || text.trimStart().startsWith('/') || current.mode !== o.mode || current.chrome !== o.chrome ||
           current.model.accountId !== account.id || current.model.model !== o.model || current.model.effort !== o.effort ||
@@ -1181,7 +1203,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
         }
         ended = failed = false
         busy(true) // reserve the turn before another queued message can arrive
-        if (!(await steer(id, text, images, true))) return false
+        if (!(await steer(id, text, images, true, typed))) return false
         facts = turnFacts(current, account.provider)
         append(id, { t: 'turn_start', accountId: account.id, model: o.model, effort: o.effort, ...(o.ultracode && { ultracode: true }), ...(o.fast && { fast: true }), ts: Date.now() })
         return true

@@ -375,6 +375,8 @@ export interface ChatMeta {
   queue?: { id: string; text: string; images?: string[] }[]
   /** The turn is over but the queue waits for the user: the agent asked something, was stopped, or failed. */
   held?: 'ask' | 'stop' | 'error'
+  /** The agent was last told the user is on their phone: their first message from the computer says they're back. */
+  toldPhone?: true
   /** Prompts Claude scheduled in this chat with /loop (CronCreate, or ScheduleWakeup's `at`): the app sends each as a message when due and the chat is idle. */
   crons?: ChatCron[]
   goal?: Goal
