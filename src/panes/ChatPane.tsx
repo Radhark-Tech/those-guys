@@ -1109,15 +1109,15 @@ const EDIT_ICON = <G><path d="M4 20h4L19 9l-4-4L4 16z" /></G>
 
 export const teamLine = (x: Team) => [t('{model} leads', { model: modelLabel(x.model) }), ...x.workers.map((w) => modelLabel(w.model))].join(' · ')
 
-/** The teams to pick from (Orchestrate…, or a plan's "orchestrate with…"); none yet: make one in Workflows → Teams. */
-export function teamMenu(pid: string, o: { nextTo?: number; onPick?: (teamId: string) => void } = {}): MenuItem[] {
+/** The teams to pick from (Orchestrate…, a plan's "orchestrate with…", or a chat's "Continue with a team…", which leads with its own model: `lead`); none yet: make one in Workflows → Teams. */
+export function teamMenu(pid: string, o: { nextTo?: number; onPick?: (teamId: string) => void; lead?: ModelChoice } = {}): MenuItem[] {
   const teams = get().teams.filter((x) => !x.error)
   return [
     { heading: t('Teams') },
     ...teams.map((x) => {
       return {
         icon: TEAM_ICON,
-        label: <span className="tm">{x.name}<em>{teamLine(x)}</em></span>,
+        label: <span className="tm">{x.name}<em>{teamLine(o.lead ? { ...x, model: o.lead } : x)}</em></span>,
         onClick: () => (o.onPick ? o.onPick(x.id) : void orchestrate(pid, x.id, { nextTo: o.nextTo })),
       }
     }),

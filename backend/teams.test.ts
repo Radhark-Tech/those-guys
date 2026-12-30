@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const fake = vi.hoisted(() => ({ home: '', created: [] as any[] }))
+const fake = vi.hoisted(() => ({ home: '', created: [] as any[], metas: {} as Record<string, any>, busy: '', notes: [] as string[] }))
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), homedir: () => fake.home }))
 vi.mock('../sidecar/host', () => ({ Window: { all: () => [] }, notify: () => {}, desktop: {} }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => (id === 'gone' ? undefined : { id, provider: 'claude', label: 'a' }), localAccountId: (id: string) => id, accountsWithModels: () => [] }))
@@ -15,14 +15,17 @@ vi.mock('./agents/codex', () => ({ runCodex: vi.fn() }))
 vi.mock('./chats', () => ({
   send: () => {},
   untrustedIn: (m: any) => !!m.ask,
-  getChat: (id: string) => ({ meta: id === 'plan-chat' ? { cwd: '/runs/x' } : id === 'pr-chat' ? { cwd: '/reviews/1', ask: {} } : undefined }),
+  getChat: (id: string) => ({ meta: id === 'plan-chat' ? { cwd: '/runs/x' } : id === 'pr-chat' ? { cwd: '/reviews/1', ask: {} } : fake.metas[id] }),
+  isBusy: (id: string) => id === fake.busy,
+  noteIn: (_id: string, text: string) => fake.notes.push(text),
+  update: (id: string, patch: object) => Object.assign(fake.metas[id], patch),
   createChat: (projectId: string, model: unknown, mode: string, extra: any) => {
     const meta = { id: `c${fake.created.length}`, projectId, model, mode, ...extra }
     fake.created.push(meta)
     return meta
   },
 }))
-import { parseTeam, serializeTeam, parseTeamDraft, saveTeam, listTeams, startTeam } from './teams'
+import { parseTeam, serializeTeam, parseTeamDraft, saveTeam, listTeams, startTeam, joinTeam } from './teams'
 import type { Team } from '../shared/types'
 
 const team: Team = {
@@ -65,6 +68,7 @@ describe('saving and starting', () => {
   beforeEach(() => {
     fake.home = mkdtempSync(join(tmpdir(), 'tg-teams-'))
     fake.created = []
+    Object.assign(fake, { metas: {}, busy: '', notes: [] })
   })
   it('gives a new team a free id, apart from workflows', () => {
     const a = saveTeam({ ...team, id: '' })
@@ -88,5 +92,25 @@ describe('saving and starting', () => {
     const meta = startTeam('p1', saved.id, 'plan-chat')
     expect(meta).toMatchObject({ projectId: 'p1', mode: 'auto', title: 'Build & review', model: { model: 'm-new' }, cwd: '/runs/x' })
     expect(meta.team).toEqual({ id: saved.id, name: team.name, instructions: team.instructions, workers: team.workers, chats: {}, from: 'plan-chat' })
+  })
+  it('brings a team into a chat that already exists, keeping its model and mode', () => {
+    const { id } = saveTeam({ ...team, id: '' })
+    const model = { accountId: 'claude-default', model: 'opus', effort: 'low' }
+    fake.metas.c = { id: 'c', projectId: 'p1', model, mode: 'acceptEdits', sessions: { a: { id: 's' } } }
+    joinTeam('c', id)
+    expect(fake.metas.c).toMatchObject({ model, mode: 'acceptEdits', sessions: { a: { id: 's' } }, team: { id, name: team.name, workers: team.workers, chats: {} } })
+    expect(fake.notes).toHaveLength(1)
+  })
+  it('leaves alone a chat that is working, a team’s already, or not a plain project chat', () => {
+    const { id } = saveTeam({ ...team, id: '' })
+    const plain = { projectId: 'p1', model: team.model, mode: 'auto' }
+    Object.assign(fake.metas, { busy: { ...plain }, led: { ...plain, team: { id: 'x' } }, worker: { ...plain, lead: { chatId: 'led', role: 'r' } }, desk: { ...plain, projectId: 'quick' }, loop: { ...plain, loop: {} } })
+    fake.busy = 'busy'
+    expect(() => joinTeam('busy', id)).toThrow(/still working/)
+    for (const c of ['led', 'worker', 'desk', 'loop', 'pr-chat', 'nope']) expect(() => joinTeam(c, id), c).toThrow(/can’t lead/)
+    expect(() => joinTeam('busy', 'gone-team')).toThrow(/gone or its file is broken/)
+    expect(fake.metas.busy.team).toBeUndefined()
+    expect(fake.metas.led.team).toEqual({ id: 'x' })
+    expect(fake.notes).toEqual([])
   })
 })

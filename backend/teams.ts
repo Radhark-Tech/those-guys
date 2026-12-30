@@ -3,12 +3,12 @@
 import { desktop } from '../sidecar/host'
 import { existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
-import type { ChatMeta, ModelChoice, Team, TeamDraft, Worker } from '../shared/types'
+import { QUICK, type ChatMeta, type ModelChoice, type Team, type TeamDraft, type Worker } from '../shared/types'
 import { TeamDraftSchema, TeamSchema } from '../shared/api'
 import { accountsWithModels, getAccount, localAccountId } from './accounts'
 import { resolveModel } from './agents/models'
 import { oneTurn } from './agents/turn'
-import { createChat, getChat, send, untrustedIn } from './chats'
+import { createChat, getChat, isBusy, noteIn, send, untrustedIn, update } from './chats'
 import { replaceFile } from './store'
 import { home, parseHeader, slug } from './workflows'
 import { t } from '../shared/i18n'
@@ -131,6 +131,17 @@ export function startTeam(projectId: string, teamId: string, from?: string): Cha
   const source = from ? getChat(from).meta : undefined
   const cwd = source?.cwd // the planner's folder, when it isn't the project's
   return createChat(projectId, model, team.mode, { title: team.name, ...(cwd && { cwd }), ...(cwd && untrustedIn(source) && { untrusted: true as const }), team: { id: team.id, name: team.name, instructions: team.instructions, workers: team.workers, chats: {}, ...(from ? { from } : {}) } })
+}
+
+/** A chat that takes a team on: same chat, session and model, orchestrating from its next message. Continue alone undoes it. */
+export function joinTeam(chatId: string, teamId: string) {
+  const team = getTeam(teamId)
+  if (!team) throw new Error(t('That team is gone or its file is broken. Fix it in Workflows → Teams.'))
+  const m = getChat(chatId).meta
+  if (!m || m.team || m.lead || m.pr || m.ask || m.meetingId || m.meetingsAsk || m.loop || m.projectId === QUICK) throw new Error(t('This chat can’t lead a team.'))
+  if (isBusy(chatId)) throw new Error(t('This chat is still working. Stop it or wait, then bring the team in.')) // the turn under way would go on editing
+  update(chatId, { team: { id: team.id, name: team.name, instructions: team.instructions, workers: team.workers, chats: {} } })
+  noteIn(chatId, t('Now leading the team {name} · its workers make the changes from here', { name: team.name }))
 }
 
 /* ---------- the builder: the picked agent turns a sentence into a team ---------- */

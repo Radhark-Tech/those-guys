@@ -300,6 +300,8 @@ export interface Calls {
   'chats:pause': (id: string, on: boolean) => void
   /** An orchestrator goes on alone in the same chat; its workers stop for good. */
   'chats:leaveTeam': (id: string) => void
+  /** A chat takes a team on and orchestrates from its next message: same chat, session and model. */
+  'chats:joinTeam': (id: string, teamId: string) => void
   'limits:get': () => Record<string, RateLimit>
   'limits:refresh': () => void
 
@@ -833,6 +835,7 @@ export const ARGS: { [K in CallName]: string } = {
   'chats:team': 's s s?',
   'chats:pause': 's b',
   'chats:leaveTeam': 's',
+  'chats:joinTeam': 's s',
   'limits:get': '',
   'limits:refresh': '',
   'look:detect': '',

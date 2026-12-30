@@ -851,7 +851,8 @@ export function leaveTeam(id: string) {
   interrupt(id)
   Object.values(m.team.chats).forEach(markDone)
   crew.stop(id)
-  update(id, { team: undefined, pastTeam: { name: m.team.name, chats: m.team.chats } })
+  const before = Object.entries(m.pastTeam?.chats ?? {}).map(([role, chat]) => [`${role} · ${m.pastTeam!.name}`, chat]) // an earlier team's, still this chat's to show and delete
+  update(id, { team: undefined, pastTeam: { name: m.team.name, chats: { ...Object.fromEntries(before), ...m.team.chats } } })
   append(id, { t: 'notice', text: t('Left the team · continuing alone'), team: true, ts: Date.now() })
 }
 
@@ -1169,7 +1170,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       meta.pr ? `This chat tests GitHub PR #${meta.pr.number} of ${meta.pr.repo}, checked out in ${pathFor(cwd, cwd)}. Build, run and use it from there to check the PR does what it says, then report what passed, what failed with steps to reproduce, and what you couldn't check. Don't change the PR's code, commit or push; scratch files go in the Artifacts folder.` : '',
       meta.ask ? askNote(meta, cwd) : '',
       meta.meetingsAsk ? meetingsNote(meta.meetingsAsk) : '',
-      meta.pastTeam ? `Earlier in this chat you led the team "${meta.pastTeam.name}"; that is over. You now work alone: make the changes yourself.` : '',
+      meta.pastTeam && !meta.team ? `Earlier in this chat you led the team "${meta.pastTeam.name}"; that is over. You now work alone: make the changes yourself.` : '',
       desk && meta.desk?.sources?.length ? sourcesNote(meta.desk.sources) : '',
       opts.typed && !direct ? 'On longer interactive work, briefly tell the user what you are about to check, then share a concrete finding or change of direction as it happens. Keep quick replies and exact-format responses to the requested output.' : '',
       !meta.loop && !meta.lead ? `When a message of the user's needs no answer (an ok, a thanks, good news, a joke), react instead of answering: reply with exactly one of ${REACTIONS.join(' ')} and nothing else, and the app shows it under their message.${account.provider === 'claude' ? ' To react and also say something, call the mcp__loop__React tool, then write the reply.' : ''}` : '',

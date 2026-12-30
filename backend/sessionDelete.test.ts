@@ -137,6 +137,19 @@ it.each([true, false])('deletes legacy forks independently of former teams, orig
   }
 })
 
+it('deletes the workers of every team a chat led, one team after another', async () => {
+  const lead = make(), first = make(), second = make()
+  const team = { id: 't', name: 'T', instructions: '', workers: [] }
+  for (const w of [first, second]) chats.update(w, { lead: { chatId: lead, role: 'role' } })
+  chats.update(lead, { team: { ...team, chats: { role: first } } })
+  chats.leaveTeam(lead)
+  chats.update(lead, { team: { ...team, chats: { role: second } } }) // Continue with a team, the same role again
+  chats.leaveTeam(lead)
+  expect(chats.getChat(lead).meta.pastTeam?.chats).toEqual({ 'role · T': first, role: second })
+  save('ws/p.json', workspace(lead))
+  expect((await chats.deleteSession('p', 's', [lead])).removed.sort()).toEqual([lead, first, second].sort())
+})
+
 it('reports committed deletion on unlink failure and retries only safe deleted logs', async () => {
   const id = make(), live = make()
   chats.noteIn(id, 'removed')
