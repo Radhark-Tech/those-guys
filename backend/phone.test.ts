@@ -605,7 +605,7 @@ describe('relay address', () => {
       closed: () => [{ id: 'old', name: 'old', color: '--db', closedAt: 5, chats: [{ id: 'o1', title: 'Before', at: 4 }] }],
       archived: (id) => id === 'o1' && !reopened.length,
       reopen: (id) => id === 'old' && !reopened.length && !!reopened.push(id),
-      fork: (id) => ({ id: `${id}-copy` }) as any, prompts: async () => ['fix it'], fast: (on) => void did.push(on),
+      fork: (id) => ({ id: `${id}-copy` }) as any, prompts: async () => ['fix it'], branches: async () => ({ p1: 'main' }), fast: (on) => void did.push(on),
     })
     await until(() => state()?.status === 'online')
     const [deviceId, secret] = (await phone.pair()).link!.url.split('#')[1].split('.')
@@ -635,6 +635,10 @@ describe('relay address', () => {
     for (const bad of [[], [1], ['old', 'x']]) await expect(p.call('remote:reopen', ...bad)).rejects.toThrow('bad arguments')
     await expect(p.call('remote:fork', 'nope')).rejects.toThrow('unknown chat')
     expect(await p.call('remote:prompts')).toEqual(['fix it'])
+    // only the names of the branches: git itself stays out of a phone's reach
+    expect(await p.call('remote:branches')).toEqual({ p1: 'main' })
+    await expect(p.call('remote:branches', 'p1')).rejects.toThrow('bad arguments')
+    await expect(p.call('git:status', 'p1')).rejects.toThrow('not available from a phone')
     await p.call('remote:fast', true)
     await expect(p.call('remote:fast', 'yes')).rejects.toThrow('bad arguments')
     expect(did).toEqual([true])

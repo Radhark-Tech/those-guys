@@ -12,7 +12,7 @@ import { dataDir, load, save, withLock } from './store'
 import { host, onNotice, onShellGone, serve, tell } from '../sidecar/rpc'
 import * as pty from './pty'
 import * as ports from './ports'
-import { gitRemote, gitWebUrl, gitStatus, gitBranches, gitFetch, gitCleanBranches, gitBranchGroups, gitSwitch, gitPush, gitPull, gitPullBranch, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitStageContent, gitStash, gitStashPop, gitStashApply, gitStashDrop, gitStashList, gitLog, gitCommitFiles, gitClone, gitBase, isSha } from './git'
+import { gitRemote, gitWebUrl, gitBranch, gitStatus, gitBranches, gitFetch, gitCleanBranches, gitBranchGroups, gitSwitch, gitPush, gitPull, gitPullBranch, gitChanges, gitInit, gitStage, gitUnstage, gitDiscard, gitCommit, gitStageContent, gitStash, gitStashPop, gitStashApply, gitStashDrop, gitStashList, gitLog, gitCommitFiles, gitClone, gitBase, isSha } from './git'
 import { inside, insideAny, listDir, createPath, renamePath, copyPath, trashPath, allFiles, search, replaceIn, headText, watchProject, viaProvider, pStat, pReaddir, pRead, pProbe, pWrite, pMkdir, pDelete, pRename } from './files'
 import * as lsp from './lsp'
 import { getPrefs, setPrefs, lookAssetPath, type Prefs } from './look'
@@ -999,6 +999,10 @@ const phone = createPhone({
   },
   apps: ports.webApps,
   battery,
+  branches: async () => {
+    const all = await Promise.all(projects.filter((p) => !p.closed).map(async (p) => [p.id, await gitBranch(p.path)] as const))
+    return Object.fromEntries(all.filter((x): x is [string, string] => x[1] !== null))
+  },
   host: () => hostname().replace(/\.(local|lan|home)$/i, ''),
   push: async (n) => (await fetch(`${PUSH_GATEWAY}/v1/push`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(n), signal: AbortSignal.timeout(15_000) })).status,
   changed: (s) => chats.sendTo('app', 'phone:state', s),
