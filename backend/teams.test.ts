@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const fake = vi.hoisted(() => ({ home: '', created: [] as any[], metas: {} as Record<string, any>, busy: '', notes: [] as string[] }))
+const fake = vi.hoisted(() => ({ home: '', created: [] as any[], metas: {} as Record<string, any>, busy: '', notes: [] as string[], closed: [] as string[] }))
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), homedir: () => fake.home }))
 vi.mock('../sidecar/host', () => ({ Window: { all: () => [] }, notify: () => {}, desktop: {} }))
 vi.mock('./accounts', () => ({ getAccount: (id: string) => (id === 'gone' ? undefined : { id, provider: 'claude', label: 'a' }), localAccountId: (id: string) => id, accountsWithModels: () => [] }))
@@ -17,6 +17,7 @@ vi.mock('./chats', () => ({
   untrustedIn: (m: any) => !!m.ask,
   getChat: (id: string) => ({ meta: id === 'plan-chat' ? { cwd: '/runs/x' } : id === 'pr-chat' ? { cwd: '/reviews/1', ask: {} } : fake.metas[id] }),
   isBusy: (id: string) => id === fake.busy,
+  interrupt: (id: string) => fake.closed.push(id),
   noteIn: (_id: string, text: string) => fake.notes.push(text),
   update: (id: string, patch: object) => Object.assign(fake.metas[id], patch),
   createChat: (projectId: string, model: unknown, mode: string, extra: any) => {
@@ -68,7 +69,7 @@ describe('saving and starting', () => {
   beforeEach(() => {
     fake.home = mkdtempSync(join(tmpdir(), 'tg-teams-'))
     fake.created = []
-    Object.assign(fake, { metas: {}, busy: '', notes: [] })
+    Object.assign(fake, { metas: {}, busy: '', notes: [], closed: [] })
   })
   it('gives a new team a free id, apart from workflows', () => {
     const a = saveTeam({ ...team, id: '' })
@@ -100,6 +101,7 @@ describe('saving and starting', () => {
     joinTeam('c', id)
     expect(fake.metas.c).toMatchObject({ model, mode: 'acceptEdits', sessions: { a: { id: 's' } }, team: { id, name: team.name, workers: team.workers, chats: {} } })
     expect(fake.notes).toHaveLength(1)
+    expect(fake.closed).toEqual(['c'])
   })
   it('leaves alone a chat that is working, a team’s already, or not a plain project chat', () => {
     const { id } = saveTeam({ ...team, id: '' })
@@ -112,5 +114,6 @@ describe('saving and starting', () => {
     expect(fake.metas.busy.team).toBeUndefined()
     expect(fake.metas.led.team).toEqual({ id: 'x' })
     expect(fake.notes).toEqual([])
+    expect(fake.closed).toEqual([])
   })
 })

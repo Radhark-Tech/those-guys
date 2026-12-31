@@ -331,6 +331,10 @@ export interface Goal {
 }
 export const goalOf = (m: ChatMeta | undefined): Goal | undefined => (m?.goal && m.sessions[m.model.accountId]?.id === m.goal.sid ? m.goal : undefined)
 
+type PastTeam = { name: string; chats: Record<string, string> }
+/** The teams a chat led and left, latest first. */
+export const pastTeams = (m: ChatMeta): PastTeam[] => (m.pastTeam ? [m.pastTeam, ...(m.pastTeam.earlier ?? [])] : [])
+
 export interface ChatMeta {
   id: string
   projectId: string
@@ -341,8 +345,8 @@ export interface ChatMeta {
   mode: PermissionMode
   work?: PermissionMode // the mode Build returns to when plan/review is left
   ctx: number // % of context window used, last known
-  /** Provider session per account, so returning to an account resumes its own session. `fork`: a forked chat's, branched off on its next turn. `phone`: it was last told the user is on their phone, so their first message from the computer tells it they're back. */
-  sessions: Record<string, { id: string; seenUpTo: number; fork?: true; phone?: true }>
+  /** Provider session per account, so returning to an account resumes its own session. `fork`: a forked chat's, branched off on its next turn. `phone`: it was last told the user is on their phone, so their first message from the computer tells it they're back. `led`: the part in a team it was last told it has (chats.ts, roleOf). */
+  sessions: Record<string, { id: string; seenUpTo: number; fork?: true; phone?: true; led?: string }>
   done?: boolean
   /** A workflow run: the workflow it belongs to, and the folder it ran in (kept out of the Sessions sidebar). */
   workflowId?: string
@@ -358,7 +362,7 @@ export interface ChatMeta {
   /** An orchestrator: its team as it was when started, each role's chat, the chat whose plan it took (`from`), paused by Stop now. */
   team?: { id: string; name: string; instructions: string; workers: Worker[]; chats: Record<string, string>; from?: string; paused?: boolean }
   /** A former orchestrator that went on alone: its team's name and each role's chat, read only now. */
-  pastTeam?: { name: string; chats: Record<string, string> }
+  pastTeam?: PastTeam & { earlier?: PastTeam[] } // earlier: the teams it led before that one, latest first
   /** A team worker: the orchestrator chat it works for, and its role there. Only the orchestrator talks to it. */
   lead?: { chatId: string; role: string }
   /** Tests a GitHub PR in its checkout (Review): kept out of the Sessions sidebar, opened from the PR's Test tab. */

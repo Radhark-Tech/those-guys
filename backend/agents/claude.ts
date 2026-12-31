@@ -108,7 +108,7 @@ const LOOP_TOOLS = ['CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup']
 export const planOnly = (plans: string) => async (input: any) => {
   const p = String(input.tool_input?.file_path ?? '').replaceAll('\\', '/')
   if (p.startsWith(`${plans.replaceAll('\\', '/')}/`) && !p.split('/').includes('..')) return {}
-  return { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: "You don't edit files here: only your plan file. Hand the edit to a worker." } }
+  return { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: "You don't edit files here: only your plan file. You lead a team: hand the edit to a worker with worker_send, one of your crew tools." } }
 }
 const sdkMode = (m: PermissionMode) => (m === 'agent' ? undefined : m === 'review' ? 'default' : m)
 

@@ -1,6 +1,6 @@
 import { lstatSync, readdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { QUICK, type ChatMeta } from '../shared/types'
+import { pastTeams, QUICK, type ChatMeta } from '../shared/types'
 import { t } from '../shared/i18n'
 import { log } from './log'
 import { dataDir, load, save } from './store'
@@ -15,7 +15,7 @@ const usedElsewhere = () => new Error(t('This session’s chat is also used else
 const validId = (id: string) => typeof id === 'string' && /^[\w-]+$/.test(id) && !Object.hasOwn(Object.prototype, id)
 // Older forks copied pastTeam, but the workers still belong to the original lead.
 function workers(m: ChatMeta, metas: Record<string, ChatMeta>) {
-  const past = Object.values(m.pastTeam?.chats ?? {}).filter((id) => {
+  const past = pastTeams(m).flatMap((x) => Object.values(x.chats)).filter((id) => {
     const child = metas[id]
     return child && (!child.lead || child.lead.chatId === m.id)
   })
@@ -101,11 +101,12 @@ export function withoutDeletedLinks(m: ChatMeta, deleted: Set<string>): ChatMeta
   let next = m
   if (m.lead && deleted.has(m.lead.chatId)) next = { ...next, lead: undefined }
   if (m.team?.from && deleted.has(m.team.from)) next = { ...next, team: { ...m.team, from: undefined } }
-  for (const key of ['team', 'pastTeam'] as const) {
-    const team = next[key]
-    if (!team || !Object.values(team.chats).some((id) => deleted.has(id))) continue
-    const chats = Object.fromEntries(Object.entries(team.chats).filter(([, id]) => !deleted.has(id)))
-    next = { ...next, [key]: { ...team, chats } }
+  const gone = (x?: { chats: Record<string, string> }) => !!x && Object.values(x.chats).some((id) => deleted.has(id))
+  const without = <T extends { chats: Record<string, string> }>(x: T): T => ({ ...x, chats: Object.fromEntries(Object.entries(x.chats).filter(([, id]) => !deleted.has(id))) })
+  if (gone(next.team)) next = { ...next, team: without(next.team!) }
+  if (pastTeams(next).some(gone)) {
+    const { earlier, ...last } = next.pastTeam!
+    next = { ...next, pastTeam: { ...without(last), ...(earlier && { earlier: earlier.map(without) }) } }
   }
   return next
 }

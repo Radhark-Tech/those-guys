@@ -8,7 +8,7 @@ import { TeamDraftSchema, TeamSchema } from '../shared/api'
 import { accountsWithModels, getAccount, localAccountId } from './accounts'
 import { resolveModel } from './agents/models'
 import { oneTurn } from './agents/turn'
-import { createChat, getChat, isBusy, noteIn, send, untrustedIn, update } from './chats'
+import { createChat, getChat, interrupt, isBusy, noteIn, send, untrustedIn, update } from './chats'
 import { replaceFile } from './store'
 import { home, parseHeader, slug } from './workflows'
 import { t } from '../shared/i18n'
@@ -141,6 +141,7 @@ export function joinTeam(chatId: string, teamId: string) {
   if (!m || m.team || m.lead || m.pr || m.ask || m.meetingId || m.meetingsAsk || m.loop || m.projectId === QUICK) throw new Error(t('This chat can’t lead a team.'))
   if (isBusy(chatId)) throw new Error(t('This chat is still working. Stop it or wait, then bring the team in.')) // the turn under way would go on editing
   update(chatId, { team: { id: team.id, name: team.name, instructions: team.instructions, workers: team.workers, chats: {} } })
+  interrupt(chatId) // a connection kept open for a background command has no crew tools and may edit: the next message, or that command ending, must not go on in it
   noteIn(chatId, t('Now leading the team {name} · its workers make the changes from here', { name: team.name }))
 }
 
