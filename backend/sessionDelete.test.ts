@@ -16,7 +16,8 @@ vi.mock('../sidecar/host', () => ({ app: { path: () => home.path }, Window: {}, 
 import * as chats from './chats'
 import { runCodex } from './agents/codex'
 import { load, save } from './store'
-import { deletedSessions } from './sessionDelete'
+import { deletedSessions, withoutDeletedLinks } from './sessionDelete'
+import { pastTeams } from '../shared/types'
 
 home.path = mkdtempSync(join(tmpdir(), 'tg-delete-'))
 afterAll(() => rmSync(home.path, { recursive: true, force: true }))
@@ -135,6 +136,25 @@ it.each([true, false])('deletes legacy forks independently of former teams, orig
     save('ws/p.json', workspace(id))
     expect(await chats.deleteSession('p', 's', [id])).toEqual({ removed: id === lead ? [lead, worker] : [copy.id] })
   }
+})
+
+it('deletes the workers of every team a chat led, one team after another', async () => {
+  const lead = make()
+  const led = (name: string, role: string) => {
+    const worker = make()
+    chats.update(worker, { lead: { chatId: lead, role } })
+    chats.update(lead, { team: { id: name, name, instructions: '', workers: [], chats: { [role]: worker } } })
+    chats.leaveTeam(lead)
+    return worker
+  }
+  // the same role again, and one named like another team's
+  const a = led('A', 'dev'), b = led('B', 'dev'), c = led('C', 'dev · A')
+  const past = [{ name: 'C', chats: { 'dev · A': c } }, { name: 'B', chats: { dev: b } }, { name: 'A', chats: { dev: a } }]
+  expect(pastTeams(chats.getChat(lead).meta)).toMatchObject(past)
+  const { pastTeam } = withoutDeletedLinks(chats.getChat(lead).meta, new Set([b]))
+  expect(pastTeam).toEqual({ ...past[0], earlier: [{ name: 'B', chats: {} }, past[2]] })
+  save('ws/p.json', workspace(lead))
+  expect((await chats.deleteSession('p', 's', [lead])).removed.sort()).toEqual([lead, a, b, c].sort())
 })
 
 it('reports committed deletion on unlink failure and retries only safe deleted logs', async () => {

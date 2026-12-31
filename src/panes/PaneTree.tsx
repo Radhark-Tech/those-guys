@@ -1,14 +1,14 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { useApp, curSession, acctColor, shown, sideSession, sideSid, SideCtx, type ChatState } from '../state/store'
+import { useApp, curSession, acctColor, shown, sideSession, sideSid, SideCtx, toast, type ChatState } from '../state/store'
 import { addPane, closePane, focusPane, focusSide, forkChat, moveChat, movePane, recolorPane, renamePane, setTree, swapPanes, toggleZoom } from '../state/actions'
 import { isLeaf, leaves, setSizes, type Node, type Side, type Split } from './tree'
 import { menuAt, openMenu, type MenuItem } from '../ui'
-import { call, kbd } from '../api'
+import { call, errText, kbd } from '../api'
 import { ShellPane } from './ShellPane'
 import { ChatPane, AUTO_ICON, CHAT_ICON, DESK_ICON, FORK_ICON, HANDOFF_ICON, SHELL_ICON, TEAM_ICON, teamMenu } from './ChatPane'
 import { setPref, useHandoffPrefs } from '../chrome/Onboarding'
 import { BranchChip } from './Worktree'
-import { CONSOLE, QUICK } from '../../shared/types'
+import { CONSOLE, QUICK, type ChatMeta } from '../../shared/types'
 import { t } from '../../shared/i18n'
 
 const Ico = ({ d }: { d: string }) => <svg className="g" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
@@ -85,6 +85,9 @@ function ContextRing({ chatId, ctx, busy, tip, onTipClose }: { chatId: string; c
 
 // 'New chat' is the stored default name (main and actions.ts compare it), so it's translated only where shown.
 
+/** A plain chat of a project: not a team's already, nor a PR's, a meeting's or a loop's. */
+const canLead = (m?: ChatMeta) => !!m && !m.team && !m.lead && !m.pr && !m.ask && !m.meetingId && !m.meetingsAsk && !m.loop
+
 export function paneMenu(pid: string, sid: number | null): MenuItem[] {
   const pane = sid != null ? useApp.getState().ws[pid].panes[sid] : null
   const add: MenuItem[] = [
@@ -104,6 +107,9 @@ export function paneMenu(pid: string, sid: number | null): MenuItem[] {
     ...(focus != null && focus !== sid && !zoomed ? [{ icon: '⇄', label: t('Swap with focused pane'), onClick: () => swapPanes(pid, sid, focus) }] : []),
     // a worker is its orchestrator's to run
     ...(pane.kind === 'chat' && !useApp.getState().chats[pane.chatId ?? '']?.meta.lead ? [{ icon: FORK_ICON, label: t('Fork chat'), onClick: () => forkChat(pid, sid) }] : []),
+    // the same chat goes on with a team (it leads, they edit), or back to working alone
+    ...(pane.kind === 'chat' && pane.chatId && pid !== CONSOLE && pid !== QUICK && canLead(useApp.getState().chats[pane.chatId]?.meta) ? [{ icon: TEAM_ICON, label: t('Continue with a team…'), onClick: () => teamMenu(pid, { lead: useApp.getState().chats[pane.chatId!]?.meta.model, onPick: (team) => void call('chats:joinTeam', pane.chatId!, team).catch((e) => toast(errText(e))) }) }] : []),
+    ...(pane.kind === 'chat' && pane.chatId && useApp.getState().chats[pane.chatId]?.meta.team ? [{ icon: CHAT_ICON, label: t('Continue alone'), onClick: () => void call('chats:leaveTeam', pane.chatId!) }] : []),
     // a chat that turned out not to be about this project's code: on to Desk, history and all
     ...(pane.kind === 'chat' && pane.chatId && pid !== CONSOLE && pid !== QUICK && !useApp.getState().chats[pane.chatId]?.meta.lead && !useApp.getState().chats[pane.chatId]?.meta.team ? [{ icon: DESK_ICON, label: t('Move to Desk'), onClick: () => void moveChat(pane.chatId!, QUICK) }] : []),
     { icon: SPLIT_RIGHT, label: t('Split right'), onClick: () => addPane(pid, pane.kind, { nextTo: sid, dir: 'row' }) },

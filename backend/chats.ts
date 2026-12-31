@@ -1,8 +1,8 @@
 import { turnFacts, type WorkflowFacts } from './eventRuns'
 import { codexFast } from './agents/fast'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { desktop, dialog, notify, Window, type Page } from '../sidecar/host'
-import { closeOrphanQuestions, CLI_NAME, QUICK, REACTIONS, SHIP_TURN, SOUNDS, isStage, reactionOf, type Sound, MEETING_FILES, MEETINGS_INDEX } from '../shared/types'
+import { closeOrphanQuestions, CLI_NAME, QUICK, REACTIONS, SHIP_TURN, SOUNDS, isStage, pastTeams, reactionOf, type Sound, MEETING_FILES, MEETINGS_INDEX } from '../shared/types'
 import type { Recap } from '../shared/contracts'
 import { answerAsync, openAsync } from './agents/asyncQuestions'
 import type { Account, AgentEvent, ChatMeta, ChromeStatus, DeskCollection, DeskSource, LogEntry, ModelChoice, Paste, PermissionDecision, PermissionMode, PlanReply, Question, RateLimit, WorkflowRun } from '../shared/types'
@@ -851,7 +851,8 @@ export function leaveTeam(id: string) {
   interrupt(id)
   Object.values(m.team.chats).forEach(markDone)
   crew.stop(id)
-  update(id, { team: undefined, pastTeam: { name: m.team.name, chats: m.team.chats } })
+  const earlier = pastTeams(m).map(({ name, chats }) => ({ name, chats })) // still this chat's to show and delete
+  update(id, { team: undefined, pastTeam: { name: m.team.name, chats: m.team.chats, ...(earlier.length && { earlier }) } })
   append(id, { t: 'notice', text: t('Left the team · continuing alone'), team: true, ts: Date.now() })
 }
 
@@ -961,6 +962,11 @@ const BACK = note('they are back at this computer, no longer on their phone.')
  * back out of the CLIs' own logs. `told`: its session was last told they're on their phone. Not with a command: the CLIs would take it as its arguments.
  */
 const whereNote = (text: string, told: boolean) => text.trimStart().startsWith('/') ? '' : onPhone ? ON_PHONE : onPhone === false && told ? BACK : ''
+/** Its part in a team, as a session has to be told it: a resumed one keeps the system prompt it started with. Undefined: it leads none. */
+const roleOf = (m: ChatMeta) => (m.team ? createHash('sha1').update(teamNote(m)).digest('hex').slice(0, 12) : undefined)
+const roleNote = (m: ChatMeta) => note(m.team
+  ? `your part in this chat is now this one, whatever you were told before about leading a team or making the changes yourself.\n${teamNote(m)}`
+  : 'you no longer lead a team in this chat, whatever you were told before: its workers stopped. You work alone now, so make the changes yourself.')
 const withNote = (text: string, where: string) => (where ? `${text}\n\n${where}`.trimStart() : text)
 
 /**
@@ -1064,11 +1070,13 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
   if (slash && account.provider === 'codex') {
     if (/^\/goal\s*$/.test(text.trim())) return append(id, { t: 'user', text: text.trim(), ts: Date.now() }), noteIn(id, t('Usage: /goal <condition>. Codex keeps working until it is met.'))
     const x = expandCodexPrompt(account, text)
+    const was = all()[id]
     const s = x == null ? await expandCodexSkill(account, cwd, text) : null
     if (x == null && !s) return send('chat:error', { chatId: id, text: t('Codex has no {cmd} here. /help lists commands and skills. Custom prompts run as /prompts:<name>.', { cmd: text.trim().split(/\s/)[0] }) })
     body = x ?? s!.text
     skill = s?.skill
-    if (running.has(id)) return sendMessage(id, text, opts) // another message started a run while the skill was looked up: this one is told it's busy, or queued
+    // while the skill was looked up another message started a run (this one is told it's busy, or queued), or the chat changed (a team, its model or mode): start over from how it is now
+    if (running.has(id) || (all()[id] && all()[id] !== was)) return sendMessage(id, text, opts)
   }
   // Claude's, OpenCode's and agy's CLIs only parse a command at the very start of the prompt, so nothing may be packed in front of it.
   const direct = slash && account.provider !== 'codex'
@@ -1102,7 +1110,10 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     if (s && !s.phone) update(id, { sessions: { ...all()[id].sessions, [account.id]: { ...s, phone: true } } })
   }
   const where = opts.typed ? whereNote(text, phone) : ''
-  const prompt = withNote(pack ? `${pack}\n\n---\n\n${asked}` : asked, where)
+  // A session that started before the chat took its team on, or left it, is told with the message; a new one has it in its instructions.
+  const tell = !!sess && !opts.raw && !direct && sess.led !== roleOf(meta)
+  const led = !sess || tell ? roleOf(meta) : sess.led
+  const prompt = withNote(withNote(pack ? `${pack}\n\n---\n\n${asked}` : asked, tell ? roleNote(meta) : ''), where)
   noted(where)
 
   const ctrl = new AbortController()
@@ -1119,7 +1130,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     if (ok && back) phone = false
     back = false
     const s = all()[id]?.sessions[account.id]
-    if (s && ok) update(id, { sessions: { ...all()[id].sessions, [account.id]: { ...s, seenUpTo: logOf(id).length, phone: phone || undefined } } })
+    if (s && ok) update(id, { sessions: { ...all()[id].sessions, [account.id]: { ...s, seenUpTo: logOf(id).length, phone: phone || undefined, led } } })
   }
   const busy = (value: boolean) => {
     if (!run || run.busy === value) return
@@ -1169,7 +1180,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       meta.pr ? `This chat tests GitHub PR #${meta.pr.number} of ${meta.pr.repo}, checked out in ${pathFor(cwd, cwd)}. Build, run and use it from there to check the PR does what it says, then report what passed, what failed with steps to reproduce, and what you couldn't check. Don't change the PR's code, commit or push; scratch files go in the Artifacts folder.` : '',
       meta.ask ? askNote(meta, cwd) : '',
       meta.meetingsAsk ? meetingsNote(meta.meetingsAsk) : '',
-      meta.pastTeam ? `Earlier in this chat you led the team "${meta.pastTeam.name}"; that is over. You now work alone: make the changes yourself.` : '',
+      meta.pastTeam && !meta.team ? `Earlier in this chat you led the team "${meta.pastTeam.name}"; that is over. You now work alone: make the changes yourself.` : '',
       desk && meta.desk?.sources?.length ? sourcesNote(meta.desk.sources) : '',
       opts.typed && !direct ? 'On longer interactive work, briefly tell the user what you are about to check, then share a concrete finding or change of direction as it happens. Keep quick replies and exact-format responses to the requested output.' : '',
       !meta.loop && !meta.lead ? `When a message of the user's needs no answer (an ok, a thanks, good news, a joke), react instead of answering: reply with exactly one of ${REACTIONS.join(' ')} and nothing else, and the app shows it under their message.${account.provider === 'claude' ? ' To react and also say something, call the mcp__loop__React tool, then write the reply.' : ''}` : '',
@@ -1188,7 +1199,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
     signal: ctrl.signal,
     emit,
     onTextDelta: (text, reset) => { if ((text || reset) && !ctrl.signal.aborted) send('chat:delta', { chatId: id, text, ...(reset && { reset: true }) }) },
-    onSession: (sid) => all()[id] && update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0, ...(phone && { phone: true as const }) } } }),
+    onSession: (sid) => all()[id] && update(id, { sessions: { ...all()[id].sessions, [account.id]: { id: sid, seenUpTo: sess?.seenUpTo ?? 0, ...(phone && { phone: true as const }), ...(sess?.led && { led: sess.led }) } } }),
     goal: ((g) => (g?.met || g?.sid !== sess?.id ? undefined : g))(meta.goal),
     onGoal: (goal) => all()[id] && update(id, { goal }),
     onRateLimit: saveLimit,
@@ -1214,7 +1225,7 @@ export async function sendMessage(id: string, text: string, opts: { raw?: boolea
       if (live.mcp) mcps.set(id, { accountId: account.id, cwd, mcp: live.mcp })
       if (run) run.next = async (text, images, typed) => {
         const current = all()[id]
-        if (direct || text.trimStart().startsWith('/') || current.mode !== o.mode || current.chrome !== o.chrome ||
+        if (ctrl.signal.aborted || direct || text.trimStart().startsWith('/') || current.mode !== o.mode || current.chrome !== o.chrome ||
           current.model.accountId !== account.id || current.model.model !== o.model || current.model.effort !== o.effort ||
           codexFast(account, current.model.model) !== o.fast || !!current.model.ultracode !== !!o.ultracode) {
           ctrl.abort() // settings/commands need a fresh query, not a steer into the old one

@@ -527,6 +527,7 @@ function registerIpc() {
   handle('chats:team', (_e, projectId, teamId, from) => teams.startTeam(projectId, teamId, from))
   handle('chats:pause', (_e, id, on) => chats.pauseTeam(id, on))
   handle('chats:leaveTeam', (_e, id) => chats.leaveTeam(id))
+  handle('chats:joinTeam', (_e, id, teamId) => teams.joinTeam(id, teamId))
   handle('limits:get', () => chats.getLimits())
   handle('limits:refresh', () => chats.refreshLimits())
 

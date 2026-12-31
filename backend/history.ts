@@ -37,8 +37,8 @@ const json = (l: string) => {
 }
 // Hooks, slash commands and system reminders the CLIs log as user lines.
 const noise = (t: string) => !t.trim() || t.trimStart().startsWith('<') || t.startsWith('[Request interrupted')
-// The app's note that went to the agent after a message (chats.ts, whereNote): the user didn't write it.
-const own = (t: string) => t.replace(/\s*<app-note>(?:(?!<app-note>)[\s\S])*<\/app-note>\s*$/, '')
+// The app's notes that went to the agent after a message (chats.ts, whereNote and roleNote): the user didn't write it.
+const own = (t: string) => t.replace(/(?:\s*<app-note>(?:(?!<app-note>)[\s\S])*?<\/app-note>)+\s*$/, '')
 
 function turn(out: LogEntry[], accountId: string, model: string, ts: number) {
   if (out.at(-1)?.t === 'user') out.push({ t: 'turn_start', accountId, model, ts })

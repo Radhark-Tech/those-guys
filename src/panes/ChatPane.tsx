@@ -15,7 +15,7 @@ import { FindingsCard, ShippedCard } from './FindingsCard'
 import { ShipDock } from './ShipDock'
 import { AgentPet } from './AgentMark'
 import { EDITS, toolDigest, turnStats } from './digest'
-import { closeOrphanQuestions, AGENT_NAME, QUICK, SHIP_TURN, reactionOf } from '../../shared/types'
+import { closeOrphanQuestions, AGENT_NAME, QUICK, SHIP_TURN, pastTeams, reactionOf } from '../../shared/types'
 import type { ChatMeta, ChromeStatus, LogEntry, ModelChoice, PermissionDecision, PlanReply, Question, SlashCommand, Team, WorkflowView, BgTask } from '../../shared/types'
 import type { PastPrompt, Recap } from '../../shared/contracts'
 import { envCmd, shq } from '../../shared/os'
@@ -1109,15 +1109,15 @@ const EDIT_ICON = <G><path d="M4 20h4L19 9l-4-4L4 16z" /></G>
 
 export const teamLine = (x: Team) => [t('{model} leads', { model: modelLabel(x.model) }), ...x.workers.map((w) => modelLabel(w.model))].join(' · ')
 
-/** The teams to pick from (Orchestrate…, or a plan's "orchestrate with…"); none yet: make one in Workflows → Teams. */
-export function teamMenu(pid: string, o: { nextTo?: number; onPick?: (teamId: string) => void } = {}): MenuItem[] {
+/** The teams to pick from (Orchestrate…, a plan's "orchestrate with…", or a chat's "Continue with a team…", which leads with its own model: `lead`); none yet: make one in Workflows → Teams. */
+export function teamMenu(pid: string, o: { nextTo?: number; onPick?: (teamId: string) => void; lead?: ModelChoice } = {}): MenuItem[] {
   const teams = get().teams.filter((x) => !x.error)
   return [
     { heading: t('Teams') },
     ...teams.map((x) => {
       return {
         icon: TEAM_ICON,
-        label: <span className="tm">{x.name}<em>{teamLine(x)}</em></span>,
+        label: <span className="tm">{x.name}<em>{teamLine(o.lead ? { ...x, model: o.lead } : x)}</em></span>,
         onClick: () => (o.onPick ? o.onPick(x.id) : void orchestrate(pid, x.id, { nextTo: o.nextTo })),
       }
     }),
@@ -1160,10 +1160,14 @@ function Led({ st, accountId }: { st: WStatus; accountId: string }) {
 
 /** After Continue alone: each worker's chat, read only. */
 function pastTeamMenu(pid: string, chatId: string, el: HTMLElement) {
-  const past = get().chats[chatId]?.meta.pastTeam
-  if (!past) return
+  const meta = get().chats[chatId]?.meta
+  const teams = meta ? pastTeams(meta).filter((x) => Object.keys(x.chats).length) : [] // one left before it was given work has nothing to read
+  if (!teams.length) return
   const r = el.getBoundingClientRect()
-  openMenu(r.left, r.bottom + 4, Object.entries(past.chats).map(([role, id]) => ({ label: role, onClick: () => void showWorker(pid, id) })))
+  openMenu(r.left, r.bottom + 4, teams.flatMap((x) => [
+    ...(teams.length > 1 ? [{ heading: x.name }] : []),
+    ...Object.entries(x.chats).map(([role, id]) => ({ label: role, onClick: () => void showWorker(pid, id) })),
+  ]))
 }
 
 /** What the orchestrator is up to, in words, with the tool's own line (the command, the file) under it. */
