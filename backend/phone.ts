@@ -3,7 +3,7 @@
  * (shared/phone.ts), and a short list of calls a phone may make. No port is opened here.
  *
  * A paired phone can prompt agents and answer their permission prompts: that is running code as the user. The list
- * below narrows what a phone reaches (no shells, files, git, settings), it is not a sandbox.
+ * below narrows what a phone reaches (no shells, files, settings, nor git but for a branch's name), it is not a sandbox.
  */
 import type { RemoteBattery } from './battery'
 import { getCACertificates, rootCertificates } from 'node:tls'
@@ -131,6 +131,8 @@ export interface PhoneDeps {
   apps?: () => Promise<WebApp[]>
   /** Null for a computer without one. */
   battery?: () => Promise<RemoteBattery | null>
+  /** The branch each open project's folder is on, by project: '' when detached, left out when it isn't a repo. */
+  branches?: () => Promise<Record<string, string>>
   /** The Settings section follows this. */
   changed: (s: PhoneState) => void
   log: (what: string) => void
@@ -543,6 +545,9 @@ export function createPhone(deps: PhoneDeps) {
       }
       case 'remote:battery':
         return (await deps.battery?.()) ?? null
+      case 'remote:branches':
+        if (args.length) throw new Error('remote:branches: bad arguments')
+        return (await deps.branches?.()) ?? {}
       case 'remote:dial': {
         const [id, port] = args
         if (args.length !== 2 || !Number.isSafeInteger(id) || (id as number) < 1 || typeof port !== 'number' || s.pipes.has(id as number)) throw new Error('remote:dial: bad arguments')

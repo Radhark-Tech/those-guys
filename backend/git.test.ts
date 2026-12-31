@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, readFileSync, realpathSync, mkdirSync, rena
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, gitWebUrl, gitStatus, gitCleanBranches, gitBranchGroups, gitPullBranch } from './git'
+import { gitInit, gitChanges, gitStage, gitUnstage, gitDiscard, gitCommit, gitLog, gitCommitFiles, gitWebUrl, gitBranch, gitStatus, gitCleanBranches, gitBranchGroups, gitPullBranch } from './git'
 import { headText } from './files'
 
 vi.mock('../sidecar/host', () => ({ desktop: {} }))
@@ -76,6 +76,16 @@ describe('source control', () => {
     expect(await gitCommitFiles(sub, (await gitLog(sub, 0))[0].sha)).toEqual([{ code: 'A', path: 'README.md' }])
     expect(await gitCommit(sub, 'sub', true)).toBeNull() // commit all: only the project's
     expect((await gitChanges(r))!.unstaged).toEqual([{ path: 'top.txt', code: 'M' }])
+  })
+
+  it('names the branch checked out, nothing when detached and null outside a repo', async () => {
+    expect(await gitBranch(r)).toBe('main')
+    git(r, 'checkout', '-q', '-b', 'feat/x')
+    expect(await gitBranch(r)).toBe('feat/x')
+    git(r, 'commit', '-q', '--allow-empty', '-m', 'x')
+    git(r, 'checkout', '-q', '--detach')
+    expect(await gitBranch(r)).toBe('')
+    expect(await gitBranch(realpathSync(mkdtempSync(join(tmpdir(), 'tg-nogit-'))))).toBeNull()
   })
 
   it('is null outside a repo, until initialized', async () => {
