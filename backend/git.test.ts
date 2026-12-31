@@ -88,6 +88,21 @@ describe('source control', () => {
     expect(await gitBranch(realpathSync(mkdtempSync(join(tmpdir(), 'tg-nogit-'))))).toBeNull()
   })
 
+  it.skipIf(process.platform === 'win32')('gives up on a git that does not answer, instead of waiting on it', async () => {
+    const bin = realpathSync(mkdtempSync(join(tmpdir(), 'tg-slow-')))
+    writeFileSync(join(bin, 'git'), '#!/bin/sh\nexec sleep 20\n', { mode: 0o755 }) // a folder on a disk that stopped answering
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+    try {
+      const from = Date.now()
+      expect(await gitBranch(r, 300)).toBeNull()
+      expect(Date.now() - from).toBeLessThan(5000)
+    } finally {
+      process.env.PATH = path
+    }
+    expect(await gitBranch(r)).toBe('main')
+  })
+
   it('is null outside a repo, until initialized', async () => {
     const d = realpathSync(mkdtempSync(join(tmpdir(), 'tg-nogit-')))
     expect(await gitChanges(d)).toBeNull()

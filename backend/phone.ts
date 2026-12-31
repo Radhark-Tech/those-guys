@@ -131,8 +131,10 @@ export interface PhoneDeps {
   apps?: () => Promise<WebApp[]>
   /** Null for a computer without one. */
   battery?: () => Promise<RemoteBattery | null>
-  /** The branch each open project's folder is on, by project: '' when detached, left out when it isn't a repo. */
-  branches?: () => Promise<Record<string, string>>
+  /** The branch a project's folder is on: '' when detached, null when it isn't a repo. */
+  projectBranch?: (projectId: string) => Promise<string | null>
+  /** The branch of the folder a chat works in, which can be a worktree: '' when detached, null without git. */
+  chatBranch?: (chatId: string) => Promise<string | null>
   /** The Settings section follows this. */
   changed: (s: PhoneState) => void
   log: (what: string) => void
@@ -177,6 +179,7 @@ export function createPhone(deps: PhoneDeps) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let beat: ReturnType<typeof setInterval> | undefined
   let pairing: { secret: string; until: number } | null = null
+  let branches: Promise<Record<string, string>> | undefined // one round of git at a time, however many phones and screens ask
   let pending: { reqId: string; name: string; code: string; from: Session; answer: (ok: boolean) => void } | null = null
   const sessions = new Map<string, Session>()
   /** Live Activities, by phone and chat: the token, the key for what they say besides one word (none: an older app), and what is being sealed and pushed. Not kept: a phone gives them again each time it connects. */
@@ -420,7 +423,7 @@ export function createPhone(deps: PhoneDeps) {
         return deps.saveFile(pid, name, data)
       }
       case 'remote:chats':
-        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '', host: deps.host?.() ?? '', look: deps.look?.(), v: 5 } // v: 2 has remote:day, remote:usage and a model for a new chat; 3 has chats:file, chats:title, chats:schedule, chats:commands, remote:fork, remote:prompts and remote:fast; 4 has remote:closed and remote:reopen; 5 has chats:queue and chats:unqueue
+        return { projects: deps.projects(), chats: deps.chats(), me: deps.me?.() ?? '', host: deps.host?.() ?? '', look: deps.look?.(), v: 6 } // v: 2 has remote:day, remote:usage and a model for a new chat; 3 has chats:file, chats:title, chats:schedule, chats:commands, remote:fork, remote:prompts and remote:fast; 4 has remote:closed and remote:reopen; 5 has chats:queue and chats:unqueue; 6 has remote:branches and remote:branch
       case 'remote:needs':
         return deps.chats().filter((c) => c.needs).map((c) => ({ chat: c.id, prompts: openPrompts(deps.entries?.(c.id) ?? []) })).filter((n) => n.prompts.length)
       case 'remote:search': {
@@ -547,7 +550,15 @@ export function createPhone(deps: PhoneDeps) {
         return (await deps.battery?.()) ?? null
       case 'remote:branches':
         if (args.length) throw new Error('remote:branches: bad arguments')
-        return (await deps.branches?.()) ?? {}
+        // by open project, those without git left out
+        return (branches ??= Promise.all(deps.projects().map(async (p) => [p.id, (await deps.projectBranch?.(p.id).catch(() => null)) ?? null] as const))
+          .then((all) => Object.fromEntries(all.filter((x): x is [string, string] => x[1] !== null)))
+          .finally(() => (branches = undefined)))
+      case 'remote:branch': {
+        const [id] = args
+        if (args.length !== 1 || !str(id, 200)) throw new Error('remote:branch: bad arguments')
+        return (await deps.chatBranch?.(id)) ?? null
+      }
       case 'remote:dial': {
         const [id, port] = args
         if (args.length !== 2 || !Number.isSafeInteger(id) || (id as number) < 1 || typeof port !== 'number' || s.pipes.has(id as number)) throw new Error('remote:dial: bad arguments')

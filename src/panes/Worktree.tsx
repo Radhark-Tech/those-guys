@@ -9,7 +9,7 @@ import { call, errText, OS } from '../api'
 import { closePop, confirmDlg, menuAt, popAt } from '../ui'
 import { BranchPop } from '../chrome/Chrome'
 import type { WorktreeBranches, WorktreeInfo, WorktreeStat } from '../../shared/contracts'
-import { agentTree, changesTrees } from './agentTree'
+import { agentTree, changesTrees } from '../../shared/agentTree'
 import { t } from '../../shared/i18n'
 
 const G = ({ d, className }: { d: string; className?: string }) => <svg className={className ?? 'g'} viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>
