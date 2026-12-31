@@ -343,7 +343,7 @@ describe.skipIf(!Bun)('relay under abuse', () => {
     await until(() => !!state()?.pending)
     phone.confirm(state()!.pending!.reqId, true)
     const p = await client
-    expect((await p.call('remote:chats')).v).toBe(5)
+    expect((await p.call('remote:chats')).v).toBe(6)
     expect((await p.call('remote:day')).sessions[0].name).toBe('Main')
     expect((await p.call('remote:usage')).usual).toBe(0)
     await p.call('remote:newChat', 'p1', 'hi', [], { accountId: 'acc', model: 'm1', effort: 'low', extra: 'x' })
@@ -599,13 +599,21 @@ describe('relay address', () => {
   })
 
   it('renames and forks a chat it knows, lists past prompts and turns fast mode on, each checked first', async () => {
-    const did: unknown[] = [], reopened: string[] = []
+    const did: unknown[] = [], reopened: string[] = [], asked: string[] = []
     const { server, url, phone, calls, state } = setup({}, {
+      projects: () => [{ id: 'p1', name: 'one', color: '--dev' }, { id: 'p2', name: 'two', color: '--db' }, { id: 'p3', name: 'three', color: '--db' }],
+      projectBranch: async (id) => {
+        asked.push(id)
+        await new Promise((ok) => setTimeout(ok, 200))
+        if (id === 'p3') throw new Error('its folder is gone')
+        return id === 'p1' ? 'main' : null
+      },
+      chatBranch: async (id) => (id === 'c1' ? 'feat/x' : id === 'c2' ? '' : null),
       chats: () => [{ id: 'c1', projectId: 'p1', title: 'Old', busy: false, needs: false, done: false, at: 1 }],
       closed: () => [{ id: 'old', name: 'old', color: '--db', closedAt: 5, chats: [{ id: 'o1', title: 'Before', at: 4 }] }],
       archived: (id) => id === 'o1' && !reopened.length,
       reopen: (id) => id === 'old' && !reopened.length && !!reopened.push(id),
-      fork: (id) => ({ id: `${id}-copy` }) as any, prompts: async () => ['fix it'], branches: async () => ({ p1: 'main' }), fast: (on) => void did.push(on),
+      fork: (id) => ({ id: `${id}-copy` }) as any, prompts: async () => ['fix it'], fast: (on) => void did.push(on),
     })
     await until(() => state()?.status === 'online')
     const [deviceId, secret] = (await phone.pair()).link!.url.split('#')[1].split('.')
@@ -613,7 +621,7 @@ describe('relay address', () => {
     await until(() => !!state()?.pending)
     phone.confirm(state()!.pending!.reqId, true)
     const p = await client
-    expect((await p.call('remote:chats')).v).toBe(5)
+    expect((await p.call('remote:chats')).v).toBe(6)
     await p.call('chats:title', 'c1', '  New\n name ')
     expect(calls).toEqual([['chats:title', ['c1', 'New name']]])
     for (const bad of [['c1'], ['c1', ' '], ['c1', 'x'.repeat(141)], ['c1', 'a', 'b']]) await expect(p.call('chats:title', ...bad)).rejects.toThrow('bad arguments')
@@ -635,9 +643,15 @@ describe('relay address', () => {
     for (const bad of [[], [1], ['old', 'x']]) await expect(p.call('remote:reopen', ...bad)).rejects.toThrow('bad arguments')
     await expect(p.call('remote:fork', 'nope')).rejects.toThrow('unknown chat')
     expect(await p.call('remote:prompts')).toEqual(['fix it'])
-    // only the names of the branches: git itself stays out of a phone's reach
-    expect(await p.call('remote:branches')).toEqual({ p1: 'main' })
+    // only the names of the branches: git itself stays out of a phone's reach. A project without git, or whose folder fails, is left out
+    expect(await Promise.all([p.call('remote:branches'), p.call('remote:branches')])).toEqual([{ p1: 'main' }, { p1: 'main' }])
+    expect(asked).toEqual(['p1', 'p2', 'p3']) // one round of git for the two that asked at once
+    await p.call('remote:branches')
+    expect(asked).toHaveLength(6) // and a new one for who asks later
     await expect(p.call('remote:branches', 'p1')).rejects.toThrow('bad arguments')
+    // a chat's: the folder it works in
+    expect([await p.call('remote:branch', 'c1'), await p.call('remote:branch', 'c2'), await p.call('remote:branch', 'nope')]).toEqual(['feat/x', '', null])
+    for (const bad of [[], [1], ['c1', 'x']]) await expect(p.call('remote:branch', ...bad)).rejects.toThrow('bad arguments')
     await expect(p.call('git:status', 'p1')).rejects.toThrow('not available from a phone')
     await p.call('remote:fast', true)
     await expect(p.call('remote:fast', 'yes')).rejects.toThrow('bad arguments')

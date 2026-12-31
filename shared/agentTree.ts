@@ -1,4 +1,4 @@
-import type { LogEntry } from '../../shared/types'
+import type { LogEntry } from './types'
 
 type ToolStart = Extract<LogEntry, { t: 'tool_start' }>
 const READS = new Set(['Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'WebSearch'])

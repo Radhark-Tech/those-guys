@@ -44,8 +44,11 @@ export async function gitWebUrl(cwd: string): Promise<string | undefined> {
   return `https://${[(host ?? alias).replace(/^(alt)?ssh\./, ''), ...path].join('/')}`
 }
 
-/** The branch checked out: '' for none (detached), null outside a repo. Doesn't look at the files, unlike gitStatus. */
-export const gitBranch = (cwd: string): Promise<string | null> => run('git', ['branch', '--show-current'], { cwd }).then((r) => r.stdout.trim(), () => null)
+/**
+ * The branch checked out: '' for none (detached), null outside a repo, and when git takes longer than `ms` (a folder on
+ * a disk that stopped answering). Doesn't look at the files, unlike gitStatus.
+ */
+export const gitBranch = (cwd: string, ms = 5000): Promise<string | null> => run('git', ['branch', '--show-current'], { cwd, timeout: ms }).then((r) => r.stdout.trim(), () => null)
 
 /** The project folder's changes (not the rest of a repo it's a subfolder of), paths relative to it. */
 export async function gitStatus(cwd: string): Promise<GitStatus | null> {

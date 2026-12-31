@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { agentTree, changesTrees } from './agentTree'
-import type { LogEntry } from '../../shared/types'
+import type { LogEntry } from './types'
 
 type ToolStart = Extract<LogEntry, { t: 'tool_start' }>
 let nextId = 0

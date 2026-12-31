@@ -999,10 +999,8 @@ const phone = createPhone({
   },
   apps: ports.webApps,
   battery,
-  branches: async () => {
-    const all = await Promise.all(projects.filter((p) => !p.closed).map(async (p) => [p.id, await gitBranch(p.path)] as const))
-    return Object.fromEntries(all.filter((x): x is [string, string] => x[1] !== null))
-  },
+  projectBranch: async (id) => (id === QUICK ? null : gitBranch(projectPath(id))), // the Desk's folder is no repo
+  chatBranch: worktrees.branchOf,
   host: () => hostname().replace(/\.(local|lan|home)$/i, ''),
   push: async (n) => (await fetch(`${PUSH_GATEWAY}/v1/push`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(n), signal: AbortSignal.timeout(15_000) })).status,
   changed: (s) => chats.sendTo('app', 'phone:state', s),

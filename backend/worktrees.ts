@@ -7,13 +7,14 @@ import { basename, dirname, join } from 'node:path'
 import { QUICK, type ChatMeta, type Project } from '../shared/types'
 import type { WorktreeBranches, WorktreeInfo, WorktreeStat } from '../shared/contracts'
 import { allChats, forkChat, isBusy, logOf, markDone, noteIn, update } from './chats'
-import { gitBase, gitStatus } from './git'
+import { gitBase, gitBranch, gitStatus } from './git'
 import { getPrefs } from './look'
 import { execIn, isWin, pathFor, samePath, wslOf } from './platform'
 import { shellState, writeShell } from './pty'
 import { home } from './workflows'
 import { unc } from './wsl'
 import { t } from '../shared/i18n'
+import { agentTree } from '../shared/agentTree'
 
 // Set by index.ts: a project by id.
 let projectOf: (id: string) => Project | undefined = () => undefined
@@ -202,6 +203,24 @@ export async function whereIs(projectId: string, cwd: string): Promise<{ branch?
   const tree = rest.filter((x) => inside(x.dir)).sort((a, b) => real(b.dir).length - real(a.dir).length)[0]
   if (tree) return tree.branch ? { branch: tree.branch } : {}
   return home && inside(home.dir) ? {} : null
+}
+
+/**
+ * The branch of the folder a chat works in, for a phone, which only shows it: its own folder's (a worktree, a pull
+ * request's checkout), else the worktree its agent went into on its own, else the project folder's. Asked of git each
+ * time, so a switch made in there shows. '' when detached, null without git and for a chat or project that is gone.
+ */
+export async function branchOf(id: string): Promise<string | null> {
+  const m = allChats().find((x) => x.id === id)
+  if (!m) return null
+  if (m.cwd) return gitBranch(m.cwd)
+  const p = projectOf(m.projectId)
+  if (!p || p.closed) return null
+  const here = await gitBranch(p.path)
+  if (here === null) return null // before the worktrees are listed: that one waits two minutes on a folder that stopped answering
+  const [, ...rest] = await trees(p).catch(() => [])
+  const went = rest.length ? agentTree(logOf(id), rest, p.path) : undefined
+  return went ? went.branch ?? '' : here
 }
 
 /** The folder `name` is checked out in, made if it has none (`create`: a new branch from the base, without tracking it). */
